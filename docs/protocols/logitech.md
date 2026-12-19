@@ -21,7 +21,7 @@ confirmed** by our own capture; they are marked as such.
 | Device | Connection | Vendor ID | Product ID | Interface / usage page |
 | ------ | ---------- | --------- | ---------- | ---------------------- |
 | LIGHTSPEED receiver (Superlight 2) | USB | `0x046D` | `0xC54D` | interface 2: `0xFF00` usage `0x0001` (short reports), `0xFF00` usage `0x0002` (long reports) [S6][S9] |
-| PRO X Superlight 2 | USB cable | `0x046D` | `0xC09B` | `0xFF00` (not yet captured) [S4] |
+| PRO X Superlight 2 | USB cable | `0x046D` | `0xC09B` | interface 2: `0xFF00` usage `0x0001` (7-byte reports), usage `0x0002` (20-byte reports); device index `0xFF` [S4][S9] |
 | PRO X Superlight 2 | behind the receiver | wireless PID `0x40A9` | | device index 1 on the receiver [S5][S9] |
 
 On Windows the two `FF00` collections are two separate HID device paths.
@@ -189,7 +189,8 @@ examples the software ID is `x` (any of 1..15), the feature index `ii`
     `[2]` charging status (0 discharging, 1 charging, 2 charging slowly,
     3 full, 4 error), `[3]` external power present.
   - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
-    full, discharging).
+    full, discharging, on the receiver; `5b 08 01 01` over the cable:
+    charging, external power).
 - Function 0 returns the battery capabilities. The device also sends an
   event (function 0, software ID 0) with the status layout above when it
   changes [S7]. Not used yet.
@@ -289,9 +290,14 @@ index [S2][S4]:
   "Open questions"); both sources name function 3 as the only setter.
   Logs of this mouse show `0x001F` (up to
   2000 Hz) before the 8 kHz firmware and `0x007F` after it [S5][S10].
-  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`0x007F` with parameter 0 and with 1).
+  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md):
+  `0x007F` (up to 8000 Hz) on the receiver and `0x000F` (up to 1000 Hz)
+  over the cable, each the same with parameter 0 and with 1. The list
+  describes the connection in use (this rests on one wired and one
+  wireless reading), so a driver reads it again after every connect and
+  never offers a rate from the other connection.
 - **getRate** (function 2): reply `[0]` = current index [S2][S4].
-  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (3 = 1000 Hz with parameter 0 and with 1).
+  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (3 = 1000 Hz with parameter 0 and with 1, on the receiver and over the cable).
 - **setRate** (function 3, **not yet confirmed**): request `[0]` = index
   [S2][S4].
 - See "Open questions" for the connection-type parameter.
@@ -322,8 +328,53 @@ out [S2][S6]:
 | 5 | 1 | wireless PID, low byte |
 | 6 | 1 | wireless PID, high byte |
 
-Example: `10 01 41 11 32 a9 40`: slot 1, LIGHTSPEED, mouse, link up,
-wireless PID `0x40A9` [S5]. Not yet confirmed by our own capture.
+Example from another project's log: `10 01 41 11 32 a9 40`: slot 1,
+LIGHTSPEED, mouse, link up, wireless PID `0x40A9` [S5].
+
+Confirmed by our [capture](captures/logitech-pro-x-superlight-2.md)
+(only the flags byte changed):
+
+| Moment | Flags | Link |
+| ------ | ----- | ---- |
+| mouse switched off | `0x62` | down |
+| mouse switched on | `0xA2` | up |
+| cable plugged in (the mouse moves to the cable) | `0x62` | down |
+| cable unplugged (the mouse returns to the receiver) | `0xA2` | up |
+
+Right after G HUB's receiver register requests the receiver also sent
+0x41 notifications with mixed flags (`0x62`, `0xA2`, `0x22`) while
+nothing changed; the cause is unknown (see "Open questions"). Driver
+rule: a link-up after a link-down is a (re)connect and triggers sending
+the saved settings again. A spurious down/up pair only costs one extra,
+harmless re-apply. While the link is down, requests to the slot get
+HID++ 1.0 error `0x08` (unknown device).
+
+### Cable connection
+
+Over the cable the mouse is its own USB device `046D:C09B` and is
+addressed with device index `0xFF` [S1][S12]. It has the same two `FF00`
+collections as the receiver, the same feature indexes and the same
+answers as on the receiver, except the report-rate list (see 0x8061) and
+the battery status (charging, external power) [S9]. Unplugging closes the
+cable's HID handles ("device not connected"); about 40 ms later the
+receiver reports the link up again [S9].
+
+### Events after a (re)connect
+
+Software ID 0, sent by the mouse on its own [S1][S9]. Each arrived right
+after the receiver's link-up notification, after power-on and after the
+cable was unplugged:
+
+| Feature (index on this mouse) | Report params | Meaning |
+| ----------------------------- | ------------- | ------- |
+| 0x1D4B wireless device status (`0x04`) | `01 01 01` | `[1]` = 1: the device asks software to configure it again; `[2]` = 1: powered on. **Single source** [S2]. Sent twice at power-on, once after the cable was unplugged [S9] |
+| 0x2202 (`0x09`) | `00 03 20 03 20 02` | **inferred**, not confirmed: the getDpi layout without defaults (sensor, X, Y, lift-off distance); X and Y were equal in every capture [S9][S11] |
+| 0x8061 (`0x0C`) | `01 03` | `[1]` = current rate index; `[0]` unknown (see "Open questions") [S9] |
+| 0x1004 (`0x06`) | `5c 08 00 00` | the getStatus layout [S7][S9] |
+
+The 0x1D4B "configure me again" event is the signal to send the saved
+settings again (see "Decisions"). Index `0x04` = 0x1D4B was read with
+getFeatureId [S9].
 
 ## Decisions
 
@@ -352,9 +403,12 @@ Never send these to a device.
   logs of this mouse function 0 only shows up as an event (software ID 0,
   e.g. `11 01 0b 00 01 04 ...`) [S5]. Our capture: function 1 returns the
   list and function 2 the rate, each the same with parameter 0 and 1
-  ([capture](captures/logitech-pro-x-superlight-2.md)), so on this firmware the parameter makes no difference
-  while the mouse is on the receiver. Function 0 is not sent until two
-  sources agree what it does; the meaning of the event is unknown.
+  ([capture](captures/logitech-pro-x-superlight-2.md)), on the receiver
+  and over the cable: the parameter makes no difference, the connection
+  in use does. Function 0 is not sent until two
+  sources agree what it does. The event (function 0) carries two bytes,
+  `01 03` on our receiver capture; `[1]` matches the current rate index,
+  `[0]` may be the connection type but is unconfirmed.
 - **0x2202 getSensorCapabilities**: byte `[1]` (`0x05`) and flag bits 2
   and 3 (`0x0F`) are not understood.
 - **Response to a short request** comes as a long report: is this always
@@ -368,8 +422,15 @@ Never send these to a device.
   unknown. It matters for the lift-off distance (see "Lift-off distance
   and surface mode").
 - **HERO sensor calibration**: unknown; never sent.
-- **Cable connection**: not captured yet (device index `0xFF`, which
-  collections, which report rates the list gives there).
+- **Bit 7 of the 0x41 flags byte**: set in the receiver's own link-up
+  notifications (`0xA2`), but also clear (`0x22`) in one that followed
+  another program's receiver register request; meaning unknown, a driver
+  ignores it.
+- **0x41 notifications after another program's receiver requests**: the
+  receiver sent `0x62`, `0xA2` and `0x22` right after G HUB's receiver
+  register requests, without a real change; why is unknown.
+- **Event of 0x8110 at index `0x0E`** (`11 01 0e 00 00 01` / `00 00`) seen
+  while G HUB ran; meaning unknown, ignored.
 
 ## Sources
 
@@ -400,9 +461,9 @@ from it.
   <https://github.com/pwr-Solaar/Solaar/issues/3372>.
 - [S9] Our capture,
   [captures/logitech-pro-x-superlight-2.md](captures/logitech-pro-x-superlight-2.md),
-  2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11. Not yet
-  captured: the receiver's connection notification (needs a reconnect),
-  the cable connection, and every set function.
+  2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11: receiver,
+  cable, connection notifications and events. Not yet captured: every set
+  function.
 - [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
   <https://github.com/pwr-Solaar/Solaar/issues/2631>.
 - [S11] Solaar issue 2823, "Optical/mechanical button switches support"

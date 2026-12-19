@@ -190,3 +190,186 @@ Function 2 (onboard mode):
 > 10 01 0d 2a 00 00 00
 < 11 01 0d 2a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 ```
+
+## Cable
+
+Recorded 2026-12-19, later the same day. Connection: USB cable,
+`046D:C09B`, device index `0xFF`; the receiver stayed plugged in. Same
+throwaway script: short requests to the cable's `FF00` usage `0x0001`
+(interface 2, Col01, 7-byte reports), every reply on usage `0x0002`
+(Col02, 20-byte reports). G HUB running. Read only. Function bytes
+`xa` / `xb` differ only in the software ID (A or B, alternating).
+
+Ping:
+
+```text
+> 10 ff 00 1a 00 00 5a
+< 11 ff 00 1a 04 02 5a 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+getFeature `0x0001`, `0x1004`, `0x2202`, `0x8061`, `0x8100`:
+
+```text
+> 10 ff 00 0a 00 01 00
+< 11 ff 00 0a 01 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 00 0a 10 04 00
+< 11 ff 00 0a 06 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 00 0a 22 02 00
+< 11 ff 00 0a 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 00 0a 80 61 00
+< 11 ff 00 0a 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 00 0a 81 00 00
+< 11 ff 00 0a 0d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Feature set getCount:
+
+```text
+> 10 ff 01 0a 00 00 00
+< 11 ff 01 0a 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Unified battery getStatus (function 1):
+
+```text
+> 10 ff 06 1a 00 00 00
+< 11 ff 06 1a 5b 08 01 01 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+0x2202 function 0, function 1 (sensor 0), function 5 (sensor 0):
+
+```text
+> 10 ff 09 0a 00 00 00
+< 11 ff 09 0a 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 09 1a 00 00 00
+< 11 ff 09 1a 00 05 0f 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 09 5a 00 00 00
+< 11 ff 09 5a 00 03 20 03 20 03 20 03 20 02 00 00 00 00 00 00
+```
+
+0x2202 function 2 (DPI list), sensor 0, axis X, pages 0 to 3 (axis Y: the
+same bytes with `00 01 0p`):
+
+```text
+> 10 ff 09 2a 00 00 00
+< 11 ff 09 2a 00 00 00 00 64 e0 01 00 c8 e0 02 01 f4 e0 05 03
+> 10 ff 09 2b 00 00 01
+< 11 ff 09 2b 00 00 01 e8 e0 0a 07 d0 e0 14 13 88 e0 32 27 10
+> 10 ff 09 2a 00 00 02
+< 11 ff 09 2a 00 00 02 e0 64 4e 20 e0 7d 7d 00 e0 c8 ab e0 00
+> 10 ff 09 2b 00 00 03
+< 11 ff 09 2b 00 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+0x8061 function 1 (rate list), parameter 0 and parameter 1:
+
+```text
+> 10 ff 0c 1a 00 00 00
+< 11 ff 0c 1a 00 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 0c 1b 01 00 00
+< 11 ff 0c 1b 00 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+0x8061 function 2 (current rate), parameter 0 and parameter 1:
+
+```text
+> 10 ff 0c 2a 00 00 00
+< 11 ff 0c 2a 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 ff 0c 2b 01 00 00
+< 11 ff 0c 2b 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+0x8100 function 2 (onboard mode):
+
+```text
+> 10 ff 0d 2a 00 00 00
+< 11 ff 0d 2a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Receiver slot 1 ping while the mouse was on the cable:
+
+```text
+> 10 01 00 1b 00 00 5b
+< 10 01 8f 00 1b 08 00
+```
+
+Battery event over the cable (software ID 0), unsolicited:
+
+```text
+< 11 ff 06 00 5c 08 01 01 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+## Connection notifications
+
+Recorded 2026-12-19. A listener read the receiver's two `FF00`
+collections (and the cable's while present) for 120 s and sent nothing,
+while the owner switched the mouse off and on, then plugged the cable in
+and unplugged it; an earlier run recorded one unplug. Times are seconds
+from the start of each run. G HUB ran; its requests and replies (they
+include the unit ID) are left out.
+
+Mouse switched off (t = 26.5):
+
+```text
+< 10 01 41 11 62 a9 40
+```
+
+Mouse switched on (t = 34.0), then the mouse's events:
+
+```text
+< 10 01 41 11 a2 a9 40
+< 11 01 04 00 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 04 00 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 03 20 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 00 01 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 06 00 5c 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Cable plugged in (t = 53.5): battery event (charging), then link down:
+
+```text
+< 11 01 06 00 5c 08 01 01 00 00 00 00 00 00 00 00 00 00 00 00
+< 10 01 41 11 62 a9 40
+```
+
+Cable unplugged (t = 75.1), then the mouse's events:
+
+```text
+< 10 01 41 11 a2 a9 40
+< 11 01 09 00 00 03 20 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 04 00 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 00 01 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 06 00 5c 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Cable unplugged, earlier run: the cable's handles closed with "device not
+connected" at t = 32.408, then the receiver at t = 32.449:
+
+```text
+< 10 01 41 11 a2 a9 40
+```
+
+0x41 reports that each followed G HUB's receiver register traffic
+(sub-ID `0x80` / `0x81` / `0x83` replies) with no off/on or cable change:
+
+```text
+< 10 01 41 11 62 a9 40
+< 10 01 41 11 a2 a9 40
+< 10 01 41 11 22 a9 40
+```
+
+Event of the feature at index `0x0E`, unsolicited (t = 85.0):
+
+```text
+< 11 01 0e 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+getFeatureId of index `0x04` and `0x0E` (receiver, slot 1):
+
+```text
+> 10 01 01 1a 04 00 00
+< 11 01 01 1a 1d 4b 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 01 1a 0e 00 00
+< 11 01 01 1a 81 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
