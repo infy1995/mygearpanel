@@ -40,9 +40,12 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
 - Close every other app that talks to the device (G Hub, iCUE, Audio Hub,
   SteelSeries GG, ...) while testing our own code: they overwrite settings
   and fight over the device.
-- Save the relevant reports as fixtures (`crates/omnigear-<vendor>/tests/fixtures/`,
-  or byte arrays in the test file) with the capture date, the device's
-  firmware version and the vendor app version.
+- Write the relevant reports into
+  `docs/protocols/captures/<vendor>-<model>.md` (template in
+  [protocols/README.md](protocols/README.md)) with the capture date, the
+  tool, the connection, the firmware versions and the software that ran
+  alongside. Tests copy the bytes they use as arrays into the test code,
+  with a comment pointing to the capture entry.
 
 ## 5. Write the protocol notes
 

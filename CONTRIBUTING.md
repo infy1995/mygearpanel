@@ -38,7 +38,10 @@ docs/
   ARCHITECTURE.md       layers and roadmap
   ADDING_A_DEVICE.md    the recipe for supporting a new device
   RELEASING.md          how to publish a release
-  protocols/<vendor>.md protocol notes, one file per vendor
+  protocols/            protocol research (layout: protocols/README.md)
+    README.md           rules and templates
+    <vendor>.md         the protocol: facts, byte layouts, sources
+    captures/<vendor>-<model>.md  recorded request/reply bytes
 .github/workflows/
   ci.yml                checks on every push (Linux) + Windows build
                         + guardrails (see "Guardrails")
@@ -94,7 +97,6 @@ crates/omnigear-<vendor>/
     driver.rs       the `Device` impl, generic over `T: Transport`
   tests/
     driver.rs       driver tests with `MockTransport`
-    fixtures/       captured reports too long to inline
 ```
 
 - **`protocol.rs`**: `encode_<command>` builds report bytes,
@@ -355,9 +357,11 @@ How to test a driver:
 
 1. Capture the real exchange with the device (e.g. Wireshark + USBPcap while
    the vendor app changes a setting).
-2. Store the captured reports as fixtures: byte arrays in the test file, or
-   files in `crates/<crate>/tests/fixtures/` for long captures. Note where
-   and how they were captured.
+2. Write the captured reports into
+   `docs/protocols/captures/<vendor>-<model>.md` (template in
+   [docs/protocols/README.md](docs/protocols/README.md)). Tests keep the
+   bytes they use as arrays in the test code, with a comment
+   `// capture: docs/protocols/captures/<file>.md, <entry label>`.
 3. Queue the device's answers with `MockTransport::push_response`, apply the
    setting, compare `MockTransport::written()` with the expected reports.
 
