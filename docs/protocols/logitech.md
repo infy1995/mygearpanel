@@ -376,6 +376,66 @@ The 0x1D4B "configure me again" event is the signal to send the saved
 settings again (see "Decisions"). Index `0x04` = 0x1D4B was read with
 getFeatureId [S9].
 
+## Features of the PRO X Superlight 2
+
+Every entry of the feature set, read with getFeatureId over the receiver
+(firmware 32.5.29), [capture](captures/logitech-pro-x-superlight-2.md)
+[S9]. Flags: H = hidden (bit 6) [S12], I = internal (bit 5) [S2]; bits 4
+and 3 are set on some entries and are not understood (`b4`, `b3`). Names
+come from Logitech's feature list [S12] where it has one, else from
+Solaar's constants [S2]; IDs neither names are "unknown". The OmniGear
+column: used; later (a goal, not yet understood); not planned (buttons);
+internal (firmware, pairing, diagnostics, identity, and every hidden or
+internal entry, see the notes); unknown (what it does for us is not
+known yet).
+
+| Index | ID | Name | Flags | Ver | OmniGear |
+| ----- | -- | ---- | ----- | --- | -------- |
+| `0x00` | `0x0000` | Root [S12] | | 2 | used |
+| `0x01` | `0x0001` | Feature set [S12] | | 2 | used |
+| `0x02` | `0x0003` | Device information [S12] | | 7 | internal |
+| `0x03` | `0x0005` | Device name and type [S12] | | 5 | internal |
+| `0x04` | `0x1D4B` | Wireless device status [S12] | | 0 | used (reconnect event) |
+| `0x05` | `0x0020` | Config change [S12] | | 0 | internal |
+| `0x06` | `0x1004` | Unified battery [S2] | | 5 | used |
+| `0x07` | `0x2250` | XY stats [S2] | | 1 | unknown |
+| `0x08` | `0x2251` | Wheel stats [S2] | | 0 | unknown |
+| `0x09` | `0x2202` | Extended adjustable DPI [S2] | | 0 | used |
+| `0x0A` | `0x8090` | Mode status [S12] | | 3 | unknown |
+| `0x0B` | `0x80E0` | Bunny hopping [S2] | | 0 | later (BHOP) |
+| `0x0C` | `0x8061` | Extended adjustable report rate [S2] | | 0 | used |
+| `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode only) |
+| `0x0E` | `0x8110` | Mouse button filter [S12] ("mouse button spy" [S2]) | | 0 | not planned (buttons) |
+| `0x0F` | `0x1500` | Force pairing [S2] | | 0 | internal |
+| `0x10` | `0x1801` | unknown | H I b4 | 0 | internal |
+| `0x11` | `0x1802` | Device reset [S2] | H I b4 | 0 | internal |
+| `0x12` | `0x1803` | unknown | H I b4 | 1 | internal |
+| `0x13` | `0x1806` | Config device props [S2] | H I b4 | 8 | internal |
+| `0x14` | `0x1817` | unknown | H I b4 | 0 | internal |
+| `0x15` | `0x1805` | OOB state [S2] | H I | 0 | internal |
+| `0x16` | `0x1830` | unknown | H I b4 | 0 | internal |
+| `0x17` | `0x1875` | unknown | H I b4 | 0 | internal |
+| `0x18` | `0x1861` | unknown | H I b4 | 1 | internal |
+| `0x19` | `0x1890` | unknown | H I b3 | 9 | internal |
+| `0x1A` | `0x18A1` | unknown | H I b4 | 0 | internal |
+| `0x1B` | `0x1E00` | Enable hidden features [S2] | H | 0 | internal |
+| `0x1C` | `0x1E02` | unknown | H I | 0 | internal |
+| `0x1D` | `0x1E22` | unknown | H I b4 | 1 | internal |
+| `0x1E` | `0x1602` | unknown | | 0 | unknown |
+| `0x1F` | `0x1EB0` | unknown | H I b4 | 0 | internal |
+| `0x20` | `0x18B1` | unknown | H I b4 | 0 | internal |
+
+Notes:
+
+- The hidden and internal entries (`0x10`..`0x20` except `0x1E`) are
+  marked "internal" because of their flags, not because we know what they
+  do. OmniGear never sends anything to them.
+- LIGHTFORCE (optical / mechanical switches), surface tuning and sensor
+  calibration have no feature we can name in this list. Logitech's list
+  names surface tuning `0x2240` [S12]; this mouse does not have it.
+- The list differs from Solaar's listing of the same model on older
+  firmware: there `0x8061` was at `0x0B` and `0x80E0` was absent [S10].
+
 ## Decisions
 
 - **Host mode instead of profile writes.** In onboard mode the Superlight 2
