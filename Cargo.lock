@@ -559,6 +559,9 @@ version = "0.1.0"
 [[package]]
 name = "omnigear-logitech"
 version = "0.1.0"
+dependencies = [
+ "omnigear-core",
+]
 
 [[package]]
 name = "omnigear-ui"
