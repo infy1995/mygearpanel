@@ -38,6 +38,10 @@ use windows::core::{GUID, HRESULT, PCWSTR};
 use crate::Error;
 use crate::window::size_of_u32;
 
+mod interface;
+
+pub use interface::HidInterfaceTransport;
+
 /// How long a write may take before it is given up.
 ///
 /// A write normally finishes at once; it only hangs when the device stops
@@ -65,6 +69,22 @@ pub struct HidDeviceInfo {
     pub usage_page: u16,
     /// Usage of the interface's top-level collection.
     pub usage: u16,
+}
+
+impl HidDeviceInfo {
+    /// Returns an ID shared by every top-level collection of the same USB
+    /// interface.
+    ///
+    /// Windows gives each top-level collection its own path. The paths of
+    /// one interface differ only in the collection number, in two places:
+    /// `&Col02` in the hardware ID and the last `&0001` of the instance ID,
+    /// as in `\\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{...}`.
+    /// The ID is the path without both, in lower case. A path without
+    /// collections is its own ID.
+    #[must_use]
+    pub fn interface_id(&self) -> String {
+        interface_id(&self.path)
+    }
 }
 
 /// An open HID interface that reports can be written to and read from.
@@ -144,21 +164,32 @@ impl HidTransport {
         // caller's buffer until then and the caller drops both when we
         // return. So every failed wait (a timeout, ERROR_IO_INCOMPLETE from
         // a zero timeout, or anything unexpected) cancels and then waits.
-        // The cancel fails if the operation finished in the meantime; the
-        // wait below covers both cases.
+        match (
+            self.cancel_and_wait(overlapped),
+            classify_wait_error(error.code()),
+        ) {
+            // The operation finished just before the cancel.
+            (Ok(transferred), _) => Ok(transferred),
+            (Err(_), WaitFailure::TimedOut) => Err(omnigear_core::Error::Timeout),
+            (Err(_), WaitFailure::Failed) => Err(transport_error(&error)),
+        }
+    }
+
+    /// Cancels the overlapped operation started on `overlapped` and waits
+    /// until Windows is done with it; returns the bytes it moved.
+    ///
+    /// The cancel fails if the operation finished in the meantime; the wait
+    /// covers both cases. An operation that was cancelled returns
+    /// `ERROR_OPERATION_ABORTED`.
+    fn cancel_and_wait(&self, overlapped: &mut OVERLAPPED) -> windows::core::Result<usize> {
+        let handle = raw(&self.handle);
+        let mut transferred = 0_u32;
         // SAFETY: cancels only the operation started on `overlapped`.
         let _ = unsafe { CancelIoEx(handle, Some(&raw mut *overlapped)) };
         // SAFETY: as above; waiting without a limit makes sure Windows is
         // done with `overlapped` and the buffer before the caller drops them.
-        let cancelled = unsafe {
-            GetOverlappedResult(handle, &raw mut *overlapped, &raw mut transferred, true)
-        };
-        match (cancelled, classify_wait_error(error.code())) {
-            // The operation finished just before the cancel.
-            (Ok(()), _) => Ok(transferred as usize),
-            (Err(_), WaitFailure::TimedOut) => Err(omnigear_core::Error::Timeout),
-            (Err(_), WaitFailure::Failed) => Err(transport_error(&error)),
-        }
+        unsafe { GetOverlappedResult(handle, &raw mut *overlapped, &raw mut transferred, true) }?;
+        Ok(transferred as usize)
     }
 
     /// Returns a fresh overlapped structure that signals our event.
@@ -450,6 +481,31 @@ fn split_multi_sz(buffer: &[u16]) -> Vec<String> {
         .collect()
 }
 
+/// Returns the ID of the USB interface a collection path belongs to (see
+/// [`HidDeviceInfo::interface_id`]).
+// path: \\?\HID#<hardware id with &ColNN>#<instance id ending in &NNNN>#{class}
+fn interface_id(path: &str) -> String {
+    let path = path.to_lowercase();
+    let mut parts: Vec<&str> = path.split('#').collect();
+    let (Some(hardware), Some(instance)) = (parts.get(1), parts.get(2)) else {
+        return path;
+    };
+    if !hardware.split('&').any(|field| field.starts_with("col")) {
+        return path;
+    }
+    let hardware: String = hardware
+        .split('&')
+        .filter(|field| !field.starts_with("col"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let instance = instance
+        .rsplit_once('&')
+        .map_or(*instance, |(rest, _)| rest);
+    parts[1] = &hardware;
+    parts[2] = instance;
+    parts.join("#")
+}
+
 /// Returns `timeout` in whole milliseconds, capped below `INFINITE` so a
 /// wait always ends.
 fn timeout_millis(timeout: Duration) -> u32 {
@@ -542,6 +598,36 @@ mod tests {
         let millis = timeout_millis(Duration::MAX);
 
         assert_eq!(millis, u32::MAX - 1);
+    }
+
+    // Paths as `omnigear hid list` showed them for the owner's receiver.
+    const RECEIVER_SHORT: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col01#c&3b871a59&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    const RECEIVER_LONG: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    const RECEIVER_CONSUMER: &str = r"\\?\HID#VID_046D&PID_C54D&MI_01&Col02#c&2856fe1b&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    const RECEIVER_MOUSE: &str =
+        r"\\?\HID#VID_046D&PID_C54D&MI_00#c&1526e1dd&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+
+    #[test]
+    fn interface_id_of_collections_of_one_interface_is_equal() {
+        assert_eq!(interface_id(RECEIVER_SHORT), interface_id(RECEIVER_LONG));
+    }
+
+    #[test]
+    fn interface_id_of_other_interface_differs() {
+        assert_ne!(interface_id(RECEIVER_LONG), interface_id(RECEIVER_CONSUMER));
+        assert_ne!(interface_id(RECEIVER_LONG), interface_id(RECEIVER_MOUSE));
+    }
+
+    #[test]
+    fn interface_id_ignores_case() {
+        let lower = RECEIVER_LONG.to_lowercase();
+
+        assert_eq!(interface_id(&lower), interface_id(RECEIVER_SHORT));
+    }
+
+    #[test]
+    fn interface_id_of_path_without_collections_is_the_path() {
+        assert_eq!(interface_id(RECEIVER_MOUSE), RECEIVER_MOUSE.to_lowercase());
     }
 
     #[test]

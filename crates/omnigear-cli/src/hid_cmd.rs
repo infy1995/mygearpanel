@@ -63,8 +63,12 @@ fn interfaces() -> Result<Vec<HidInterface>, CliError> {
         .collect())
 }
 
-/// `hid send <VID:PID> <usage_page> <hex bytes>`: writes one report and
-/// prints every report that arrives within [`HID_READ_WINDOW`].
+/// `hid send <VID:PID> <usage_page[:usage]> <hex bytes>`: writes one report
+/// and prints every report that arrives within [`HID_READ_WINDOW`].
+///
+/// Without a usage, the first collection with the usage page is used; a
+/// usage picks one collection of several (a Logitech receiver has `ff00:0001`
+/// for short and `ff00:0002` for long reports).
 fn hid_send(args: &[String]) -> Result<String, CliError> {
     use std::time::Instant;
 
@@ -72,15 +76,15 @@ fn hid_send(args: &[String]) -> Result<String, CliError> {
 
     let [ids, page, bytes @ ..] = args else {
         return Err(CliError::Usage(
-            "usage: hid send <VID:PID> <USAGE_PAGE> <HEX BYTES>".to_owned(),
+            "usage: hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>".to_owned(),
         ));
     };
     let (vendor_id, product_id) = parse_vid_pid(ids)?;
-    let usage_page = parse_usage_page(page)?;
+    let (usage_page, usage) = parse_usage(page)?;
     let report = parse_hex_bytes(&bytes.join(" "))?;
 
     let all = interfaces()?;
-    let interface = find_interface(&all, vendor_id, product_id, usage_page)?;
+    let interface = find_interface(&all, vendor_id, product_id, usage_page, usage)?;
     let mut transport = omnigear_win::HidTransport::open(&interface.path)
         .map_err(|err| CliError::Failed(format!("cannot open {}: {err}", interface.path)))?;
 
@@ -136,13 +140,23 @@ fn parse_vid_pid(text: &str) -> Result<(u16, u16), CliError> {
     Ok((vid, pid))
 }
 
-/// Parses a usage page in hex, like `ff00`.
-fn parse_usage_page(text: &str) -> Result<u16, CliError> {
-    u16::from_str_radix(text, 16).map_err(|_| {
+/// Parses a usage page in hex with an optional usage, like `ff00` or
+/// `ff00:0002`.
+fn parse_usage(text: &str) -> Result<(u16, Option<u16>), CliError> {
+    let usage = || {
         CliError::Usage(format!(
-            "expected a usage page in hex, like ff00, got: {text}"
+            "expected a usage page in hex with an optional usage, like ff00 or ff00:0002, got: {text}"
         ))
-    })
+    };
+    let (page, usage_text) = match text.split_once(':') {
+        Some((page, usage)) => (page, Some(usage)),
+        None => (text, None),
+    };
+    let page = u16::from_str_radix(page, 16).map_err(|_| usage())?;
+    let usage_value = usage_text
+        .map(|value| u16::from_str_radix(value, 16).map_err(|_| usage()))
+        .transpose()?;
+    Ok((page, usage_value))
 }
 
 /// Formats bytes as lowercase hex separated by spaces.
@@ -171,16 +185,23 @@ fn format_hid_list(interfaces: &[HidInterface]) -> String {
         .join("\n")
 }
 
-/// Picks the first interface with the given ids and usage page.
+/// Picks the first interface with the given ids, usage page and, if given,
+/// usage.
 fn find_interface(
     interfaces: &[HidInterface],
     vendor_id: u16,
     product_id: u16,
     usage_page: u16,
+    usage: Option<u16>,
 ) -> Result<&HidInterface, CliError> {
     interfaces
         .iter()
-        .find(|i| i.vendor_id == vendor_id && i.product_id == product_id && i.usage_page == usage_page)
+        .find(|i| {
+            i.vendor_id == vendor_id
+                && i.product_id == product_id
+                && i.usage_page == usage_page
+                && usage.is_none_or(|usage| i.usage == usage)
+        })
         .ok_or_else(|| {
             CliError::Failed(format!(
                 "no HID interface {vendor_id:04x}:{product_id:04x} with usage page {usage_page:04x} (see `omnigear hid list`)"
@@ -223,9 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_usage_page_reads_hex() {
-        assert_eq!(parse_usage_page("ff00"), Ok(0xff00));
-        assert!(matches!(parse_usage_page("0xzz"), Err(CliError::Usage(_))));
+    fn parse_usage_reads_hex_page_and_optional_usage() {
+        assert_eq!(parse_usage("ff00"), Ok((0xff00, None)));
+        assert_eq!(parse_usage("FF00:0002"), Ok((0xff00, Some(0x0002))));
+        assert!(matches!(parse_usage("0xzz"), Err(CliError::Usage(_))));
+        assert!(matches!(parse_usage("ff00:zz"), Err(CliError::Usage(_))));
     }
 
     #[test]
@@ -264,16 +287,27 @@ mod tests {
             iface(0x046d, 0xc54d, 0xff00, "second"),
         ];
 
-        let found = find_interface(&all, 0x046d, 0xc54d, 0xff00).unwrap();
+        let found = find_interface(&all, 0x046d, 0xc54d, 0xff00, None).unwrap();
 
         assert_eq!(found.path, "first");
+    }
+
+    #[test]
+    fn find_interface_with_usage_picks_that_collection() {
+        let mut long = iface(0x046d, 0xc54d, 0xff00, "long");
+        long.usage = 2;
+        let all = [iface(0x046d, 0xc54d, 0xff00, "short"), long];
+
+        let found = find_interface(&all, 0x046d, 0xc54d, 0xff00, Some(2)).unwrap();
+
+        assert_eq!(found.path, "long");
     }
 
     #[test]
     fn find_interface_without_match_is_runtime_error() {
         let all = [iface(0x046d, 0xc54d, 0x0001, "mouse")];
 
-        let err = find_interface(&all, 0x046d, 0xc54d, 0xff00).unwrap_err();
+        let err = find_interface(&all, 0x046d, 0xc54d, 0xff00, None).unwrap_err();
 
         assert!(matches!(err, CliError::Failed(_)));
     }

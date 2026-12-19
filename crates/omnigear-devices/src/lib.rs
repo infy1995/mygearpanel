@@ -1,0 +1,160 @@
+//! Finding the connected devices OmniGear supports.
+//!
+//! Every frontend asks this crate, so all of them show the same list. It is
+//! the one crate that knows every driver: it lists the HID interfaces and
+//! asks the driver of each vendor which devices answer behind them.
+
+#![forbid(unsafe_code)]
+
+use omnigear_core::{Connection, Device};
+
+#[cfg(windows)]
+mod hid;
+
+/// Returns every supported device that is connected and answers.
+///
+/// A device that is asleep, out of range or does not answer is left out.
+/// When the same model is reachable over a cable and through a receiver,
+/// only the cable is listed (a design decision: it is the direct link). On
+/// systems other than Windows the list is empty.
+#[must_use]
+pub fn connected_devices() -> Vec<Box<dyn Device + Send>> {
+    prefer_cable(found_devices())
+}
+
+/// Keeps one device per vendor and product ID, the one on a cable when
+/// there is one.
+fn prefer_cable(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device + Send>> {
+    let ids = |device: &(dyn Device + Send)| (device.info().vendor_id, device.info().product_id);
+    let wired: Vec<(u16, u16)> = devices
+        .iter()
+        .filter(|device| device.connection() == Connection::Wired)
+        .map(|device| ids(device.as_ref()))
+        .collect();
+    devices
+        .into_iter()
+        .filter(|device| {
+            device.connection() == Connection::Wired || !wired.contains(&ids(device.as_ref()))
+        })
+        .collect()
+}
+
+/// Asks every driver for its devices.
+#[cfg(windows)]
+fn found_devices() -> Vec<Box<dyn Device + Send>> {
+    hid::logitech_devices()
+}
+
+/// Finds nothing: only Windows is supported for now.
+#[cfg(not(windows))]
+fn found_devices() -> Vec<Box<dyn Device + Send>> {
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use omnigear_core::{
+        Battery, Capabilities, DeviceEvent, DeviceInfo, DeviceKind, Setting, SettingKind,
+    };
+
+    use super::*;
+
+    /// A device that only has an identity and a connection.
+    struct FakeDevice {
+        info: DeviceInfo,
+        connection: Connection,
+    }
+
+    impl FakeDevice {
+        fn boxed(product_id: u16, connection: Connection) -> Box<dyn Device + Send> {
+            Box::new(Self {
+                info: DeviceInfo {
+                    vendor_id: 0x046D,
+                    product_id,
+                    name: format!("{product_id:04x}"),
+                    kind: DeviceKind::Mouse,
+                },
+                connection,
+            })
+        }
+    }
+
+    impl Device for FakeDevice {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[]
+        }
+
+        fn apply(&mut self, setting: Setting) -> omnigear_core::Result<()> {
+            Err(omnigear_core::Error::UnsupportedSetting(setting.kind()))
+        }
+
+        fn connection(&self) -> Connection {
+            self.connection
+        }
+
+        fn capabilities(&mut self) -> omnigear_core::Result<Capabilities> {
+            Err(omnigear_core::Error::Disconnected)
+        }
+
+        fn read(&mut self, kind: SettingKind) -> omnigear_core::Result<Setting> {
+            Err(omnigear_core::Error::UnsupportedSetting(kind))
+        }
+
+        fn battery(&mut self) -> omnigear_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(&mut self, _timeout: Duration) -> omnigear_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+    }
+
+    fn summary(devices: &[Box<dyn Device + Send>]) -> Vec<(u16, Connection)> {
+        devices
+            .iter()
+            .map(|device| (device.info().product_id, device.connection()))
+            .collect()
+    }
+
+    #[test]
+    fn prefer_cable_same_model_on_both_keeps_only_the_cable() {
+        let devices = vec![
+            FakeDevice::boxed(0x40A9, Connection::Wireless),
+            FakeDevice::boxed(0x40A9, Connection::Wired),
+        ];
+
+        let kept = prefer_cable(devices);
+
+        assert_eq!(summary(&kept), [(0x40A9, Connection::Wired)]);
+    }
+
+    #[test]
+    fn prefer_cable_different_models_keeps_all_in_order() {
+        let devices = vec![
+            FakeDevice::boxed(0x40A9, Connection::Wireless),
+            FakeDevice::boxed(0xC0FF, Connection::Wired),
+        ];
+
+        let kept = prefer_cable(devices);
+
+        assert_eq!(
+            summary(&kept),
+            [(0x40A9, Connection::Wireless), (0xC0FF, Connection::Wired)]
+        );
+    }
+
+    #[test]
+    fn prefer_cable_only_wireless_keeps_it() {
+        let devices = vec![FakeDevice::boxed(0x40A9, Connection::Wireless)];
+
+        let kept = prefer_cable(devices);
+
+        assert_eq!(summary(&kept), [(0x40A9, Connection::Wireless)]);
+    }
+}

@@ -23,7 +23,8 @@ language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 ## Status
 
-**Early development.** No device is supported yet. What exists:
+**Early development.** The first device, the Logitech PRO X Superlight 2,
+works from the command line. What exists:
 
 - `omnigear-core`: shared types (`Setting`, `Dpi`, `PollingRate`), the
   `Device` and `Transport` traits and a `MockTransport` for tests,
@@ -31,7 +32,11 @@ language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
   Direct2D, DirectWrite) with reusable widgets,
 - `omnigear-i18n`: every text of the app in English and Polish,
 - `omnigear-app`: the desktop app with an update check,
-- `omnigear-cli`: the `omnigear` command (`--help`, `--version`, `list`).
+- `omnigear-logitech`: the driver for Logitech HID++ 2.0 mice (PRO X
+  Superlight 2),
+- `omnigear-devices`: finds the connected devices for every frontend,
+- `omnigear-cli`: the `omnigear` command (`list`, `get`, `set`, `hid`),
+  described in [docs/CLI.md](docs/CLI.md).
 
 Design and roadmap: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

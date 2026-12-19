@@ -1,0 +1,142 @@
+# The `omnigear` command
+
+`omnigear` is OmniGear's command line tool. It reads and changes the
+settings of the connected devices, for scripts and for checking a driver
+without the app, and it has two developer commands for protocol work.
+
+Build and run it from the repository:
+
+```powershell
+cargo run -p omnigear-cli -- list
+```
+
+`omnigear --help` prints the same commands as this page; a unit test
+(`crates/omnigear-cli/src/main.rs`) checks that every command of the help
+is described here. A new or changed command updates this page.
+
+## Device settings
+
+`list`, `get` and `set` look for the connected devices first (Windows
+only; elsewhere none are found). A mouse that is asleep or switched off is
+not found: move it and run the command again. When a known model is
+connected by cable and through its receiver, it is listed once, on the
+cable; an unknown model may be listed twice.
+
+`get` and `set` work on the first device that `list` shows.
+
+### `omnigear list`
+
+Lists the supported devices that are connected: vendor and product ID
+(for a mouse behind a receiver, its wireless PID), kind, name, connection
+(`wired` or `wireless`) and battery. A known model shows its product
+name; any other mouse shows the name it gives itself.
+
+```text
+> omnigear list
+046d:40a9  Mouse  PRO X SUPERLIGHT 2  wireless  battery 92%
+```
+
+Without a device it prints `No supported devices found.`
+
+### `omnigear get <SETTING>`
+
+Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate` or
+`battery`.
+
+```text
+> omnigear get dpi
+800 DPI
+> omnigear get dpi-xy
+X 800 DPI, Y 800 DPI
+> omnigear get lift-off
+medium
+> omnigear get polling-rate
+1000 Hz
+> omnigear get battery
+92%
+```
+
+A charging battery shows as `92%, charging`.
+
+### `omnigear set <SETTING> <VALUE>`
+
+Changes one setting. The value is checked before anything is sent: DPI
+must be in the mouse's range and on its step, the polling rate must be one
+the connection in use offers, lift-off is `low`, `medium` or `high`
+(lower case; `Low` is refused).
+
+```text
+> omnigear set dpi 1600
+DPI set to 1600 DPI
+> omnigear set dpi-xy 1600 800
+DPI (X/Y) set to X 1600 DPI, Y 800 DPI
+> omnigear set lift-off low
+lift-off distance set to low
+> omnigear set polling-rate 2000
+polling rate set to 2000 Hz
+```
+
+The mouse does not store these values: it is switched to host mode
+(see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
+they last until it is switched off or another program changes them.
+
+## Protocol work
+
+Developer commands for reading a device's protocol (Windows only). How
+protocol notes and captures are written: [protocols/README.md](protocols/README.md).
+
+### `omnigear hid list`
+
+Lists every HID collection: vendor and product ID, usage page and usage,
+and the path Windows gives it.
+
+```text
+> omnigear hid list
+046d:c54d ff00:0001 \\?\HID#VID_046D&PID_C54D&MI_02&Col01#c&3b871a59&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+046d:c54d ff00:0002 \\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+```
+
+### `omnigear hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+
+Writes one report to the first collection with these IDs and usage page
+(and usage, if given), then prints every report that collection receives
+within 500 ms. The usage picks one of several collections with the same
+usage page, e.g. `ff00:0002` for the long HID++ collection of a Logitech
+receiver. Only the chosen collection is read.
+
+```text
+> omnigear hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a
+using \\?\HID#VID_046D&PID_C54D&MI_02&Col01#...
+> 10 01 00 1a 00 00 5a
+< 10 01 8f 00 1a 08 00
+```
+
+Send only requests whose effect is known: never anything that writes
+firmware or device memory (see [CONTRIBUTING.md](../CONTRIBUTING.md),
+"Firmware").
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | done; the output is on stdout |
+| 1 | the arguments were fine, but talking to the device failed |
+| 2 | wrong usage: unknown command or setting, a missing or extra argument, or a value the device does not accept |
+
+Errors go to stderr, starting with `error:`.
+
+## Errors you may see
+
+| Message | Why | What to do |
+| ------- | --- | ---------- |
+| `no supported device found` | no device is connected, or the mouse is asleep or off | move or switch on the mouse, check the cable or receiver |
+| `device not connected` | the mouse went to sleep or out of range during the command, or its cable was unplugged | wake the mouse and run the command again |
+| `timed out` | the device did not answer within one second | run it again; check the connection |
+| `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
+| `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
+| `setting not supported by this device: ...` | the mouse cannot change this setting | - |
+| `protocol error: ...` | the device refused the request; the message names the feature and the error code | report it with the message |
+
+**G HUB running**: the commands still work, but G HUB talks to the same
+mouse and may change the values back (for example when its profile is
+applied again). Close G HUB before changing settings.

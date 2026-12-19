@@ -7,6 +7,9 @@ OmniGear is split into layers. Each layer only depends on the layers below it.
 |  frontends      omnigear-app  (desktop app)   |  user input, output
 |                 omnigear-cli                  |
 +-----------------------------------------------+
+|  discovery      omnigear-devices              |  which devices are
+|                                               |  connected
++-----------------------------------------------+
 |  UI             omnigear-win  (Windows only)  |  window, Direct2D,
 |                 omnigear-ui   (any OS)        |  widgets, layout,
 |                 omnigear-i18n (any OS)        |  texts (en, pl)
@@ -14,7 +17,7 @@ OmniGear is split into layers. Each layer only depends on the layers below it.
 |  drivers        omnigear-logitech, ...        |  vendor protocols
 |                 (one crate per protocol)      |  bytes <-> Settings
 +-----------------------------------------------+
-|  transports     omnigear-hid (wraps hidapi)   |  the ONLY code that
+|  transports     omnigear-win (Windows HID)    |  the ONLY code that
 |                 MockTransport (tests)         |  talks to devices
 +-----------------------------------------------+
 |  core           omnigear-core                 |  types and traits,
@@ -31,11 +34,16 @@ know nothing about devices, and the drivers know nothing about windows. Only
 - **core** (`omnigear-core`): the vocabulary. `Setting` and validated value
   types (`Dpi`, `PollingRate`), the `Device` trait every driver implements,
   the `Transport` trait every connection implements, and the shared `Error`.
-  No OS calls, no vendor knowledge. It also holds `connected_devices`, the
-  one list of devices every frontend shows; it moves to a crate above the
-  drivers once the first driver exists.
-- **transports**: implementations of `Transport`. The future `omnigear-hid`
-  crate wraps hidapi and is the only place that opens devices. `MockTransport`
+  No OS calls, no vendor knowledge.
+- **discovery** (`omnigear-devices`): `connected_devices`, the one list of
+  devices every frontend shows. The only crate that knows every driver: it
+  lists the HID interfaces (through `omnigear-win`), opens a transport to
+  each one a driver claims and asks that driver which devices answer
+  behind it (Logitech: `omnigear_logitech::find_mice`). A device that is
+  asleep is left out; a mouse on cable and receiver is listed once, on the
+  cable. On other systems the list is empty.
+- **transports**: implementations of `Transport`. `omnigear-win` holds the
+  Windows HID transports and is the only place that opens devices. `MockTransport`
   (in core, behind the `testing` feature) records writes and replays answers
   for tests.
 - **drivers**: one crate per vendor protocol (e.g. Logitech HID++ 2.0,
@@ -145,4 +153,7 @@ Cutting a release: [RELEASING.md](RELEASING.md).
    USB captures of the vendor app, document findings in
    `docs/protocols/turtle-beach.md` before writing a driver.
 
-The `omnigear-hid` crate is added together with the first real driver.
+The first driver talks to the OS through `omnigear-win` (`HidTransport`
+for one HID collection, `HidInterfaceTransport` for all collections of one
+interface); a separate `omnigear-hid` crate comes only if a second
+platform needs it.

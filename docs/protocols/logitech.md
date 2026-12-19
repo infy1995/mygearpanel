@@ -30,7 +30,10 @@ Our capture [S9]: a short request may be written to usage `0x0001`, but
 `0x0002`**, also for short requests. The receiver's own HID++ 1.0 errors
 (for example "unknown device") arrive as short reports on usage `0x0001`.
 A driver therefore opens both collections, or sends long requests on
-usage `0x0002` and reads both.
+usage `0x0002` and reads both. OmniGear does the latter: a long ping to the
+receiver itself (index `0xFF`) and a long request to an empty slot were
+answered with short 1.0 errors on usage `0x0001`
+([capture](captures/logitech-pro-x-superlight-2.md), "Receiver") [S9].
 
 The wireless PID is not a USB product ID: the receiver reports it in its
 connection notification (see below), and the mouse returns it in its model
@@ -451,6 +454,29 @@ Notes:
   never writes profile memory. Cost: the values are not stored in the mouse,
   so OmniGear sends them again on every connect. On exit OmniGear leaves
   the mouse in host mode (owner's decision).
+
+- **Finding the mice (discovery).** Every Logitech HID interface with an
+  `FF00` usage `0x0002` collection is probed, known model or not. A ping
+  (root getProtocolVersion) to index `0xFF` tells the two apart: a HID++
+  2.0 reply means a device on a cable, which is used at `0xFF`; a HID++
+  1.0 error other than "unknown device" means a receiver [S12][S9]. On a
+  receiver OmniGear tries slots 1 to 6. This is our choice, not a
+  documented limit: the Superlight 2 receiver has two slots [S10], and a
+  slot beyond that answered "unknown device" like an empty one [S9]. A
+  slot that answers "unknown device" (empty, or the mouse sleeps) is left
+  out. Every device with 0x2202 and 0x8061 becomes a mouse.
+- **Naming a mouse.** On a cable its USB product ID names the model. Behind a
+  receiver the wireless PID would, but it only comes in the 0x41
+  notification, which the receiver sends on a link change and not on
+  request, and the 0x0003 model ID function is not described here. So a
+  mouse behind a receiver is taken for the model that ships with that
+  receiver when exactly one known model does (the Superlight 2 for
+  `0xC54D`); otherwise it is shown as an untested "Logitech HID++ mouse"
+  with the interface's product ID. The name from 0x0005 is not used for
+  the same reason (its functions are not described here).
+- **Cable before receiver.** When the same mouse is found on both, it is
+  listed once, on the cable. In practice the receiver already answers
+  "unknown device" for a mouse on the cable (see "Cable").
 
 ## Open questions
 

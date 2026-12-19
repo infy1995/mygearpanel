@@ -30,12 +30,15 @@ crates/
     src/app.rs          model, messages, update and the main page
     src/gallery.rs      the `--gallery` page: every widget with sample values
     src/main.rs         starts Velopack and the window (or a screenshot)
-  omnigear-cli/         the `omnigear` binary
-  (later) omnigear-hid/ the only crate that talks to the OS (wraps hidapi)
-  (later) omnigear-<vendor>/  one driver crate per vendor protocol
+  omnigear-devices/     `connected_devices`: the one list of connected devices,
+                        the only crate that knows every driver
+  omnigear-cli/         the `omnigear` binary (documented in docs/CLI.md)
+  omnigear-<vendor>/    one driver crate per vendor protocol
+                        (omnigear-logitech: HID++ 2.0)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 docs/
   ARCHITECTURE.md       layers and roadmap
+  CLI.md                the `omnigear` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
   RELEASING.md          how to publish a release
   protocols/            protocol research (layout: protocols/README.md)
@@ -67,7 +70,10 @@ What goes where:
 - A type or trait used by more than one crate → `omnigear-core`.
 - Anything vendor specific (report IDs, byte layouts, quirks) → that vendor's
   driver crate, never `omnigear-core`.
-- Anything that opens or talks to devices (USB/HID) → `omnigear-hid` only.
+- Anything that opens or talks to devices (USB/HID) → `omnigear-win` only
+  (its HID transports); drivers get a `Transport`.
+- Finding which devices are connected → `omnigear-devices`, which asks each
+  driver crate.
 - Frontends (`omnigear-app`, `omnigear-cli`) contain no protocol logic. They
   take user input, call drivers and show results. Something both of them need
   moves to `omnigear-core` (rule of two, see "Reuse").
@@ -95,6 +101,8 @@ crates/omnigear-<vendor>/
                     (or protocol.rs + protocol/ when it grows)
     models.rs       const table of supported models
     driver.rs       the `Device` impl, generic over `T: Transport`
+    discovery.rs    which devices answer behind one interface, generic over
+                    `T: Transport` (called by omnigear-devices)
   tests/
     driver.rs       driver tests with `MockTransport`
 ```
@@ -123,6 +131,10 @@ crates/omnigear-<vendor>/
 - **`driver.rs`**: `struct <Vendor>Device<T: Transport>`. It looks up its
   model row, calls `encode_*`, writes through the transport, reads and calls
   `decode_*`. It contains no byte layouts and no per-model `match`.
+- **`discovery.rs`**: one public function, `find_<devices>(product_id, open)`,
+  that probes one HID interface through transports it opens with `open` and
+  returns the connected devices behind it. Not finding a device is not an
+  error. `omnigear-devices` calls it for every interface of the vendor.
 
 ## Reuse
 
@@ -415,6 +427,9 @@ that fits our architecture.
 - Functions returning `Result` have an `# Errors` section; add `# Panics` if
   something can panic (it should not).
 - Add an example (it becomes a doc-test) where usage is not obvious.
+- A new or changed command of the `omnigear` CLI updates
+  [docs/CLI.md](docs/CLI.md) in the same commit (a test checks that every
+  command of `omnigear --help` has a section there).
 
 ## Tests
 

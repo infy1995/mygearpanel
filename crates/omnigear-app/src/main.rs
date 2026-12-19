@@ -51,7 +51,7 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     use omnigear_app::app::{self, APP_NAME, DeviceSummary, Effect, Model};
-    use omnigear_core::connected_devices;
+    use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
     use omnigear_ui::{Size, Theme};
     use omnigear_win::WindowConfig;

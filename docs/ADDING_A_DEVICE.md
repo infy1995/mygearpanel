@@ -86,8 +86,13 @@ unsupported setting (nothing may be written).
 
 ## 10. Wire it into the frontends
 
-Register the driver where frontends discover devices (`connected_devices`,
-in `omnigear-core` for now; both the app and the CLI use it).
+Write `discovery.rs` in the driver crate: `find_<devices>(product_id, open)`
+probes one HID interface and returns the devices behind it (see
+CONTRIBUTING.md, "Driver crate structure"). Then register it in
+`omnigear-devices` (`connected_devices`, used by the app and the CLI): pick
+the vendor's HID interfaces and open a transport from `omnigear-win` for
+them. Check the result with `omnigear list` and `omnigear get`
+([CLI.md](CLI.md)).
 
 ## 11. Check and commit
 
@@ -107,5 +112,5 @@ in `omnigear-core` for now; both the app and the CLI use it).
 - [ ] Driver tests with `MockTransport` for success, device error and unsupported setting
 - [ ] Code follows "Code style (one voice)" in CONTRIBUTING.md
 - [ ] Tested on the real device; nothing firmware-related is sent
-- [ ] Driver registered in `connected_devices`
+- [ ] `discovery.rs` written and registered in `omnigear-devices`
 - [ ] `scripts/check.ps1` passes all four steps

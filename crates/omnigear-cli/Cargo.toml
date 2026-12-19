@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 omnigear-core = { path = "../omnigear-core" }
+omnigear-devices = { path = "../omnigear-devices" }
 
 # The raw HID commands need the Windows backend; elsewhere they say so.
 [target.'cfg(windows)'.dependencies]

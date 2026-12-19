@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 omnigear-core = { path = "../omnigear-core" }
+omnigear-devices = { path = "../omnigear-devices" }
 omnigear-i18n = { path = "../omnigear-i18n" }
 omnigear-ui = { path = "../omnigear-ui" }
 velopack.workspace = true

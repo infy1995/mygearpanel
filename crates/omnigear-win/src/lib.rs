@@ -13,7 +13,8 @@
 //!   the look can be checked without opening a window,
 //! - tells the language Windows is shown in (`user_language`),
 //! - lists HID interfaces (`hid_devices`) and implements
-//!   `omnigear_core::Transport` over one of them (`HidTransport`),
+//!   `omnigear_core::Transport` over one collection (`HidTransport`) or
+//!   over all collections of one interface (`HidInterfaceTransport`),
 //! - tells whether a program runs (`is_process_running`).
 //!
 //! Every `unsafe` block does one thing and says why it is sound in a
@@ -51,7 +52,7 @@ mod window;
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]
-pub use hid::{HidDeviceInfo, HidTransport, hid_devices};
+pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
 pub use locale::user_language;
 #[cfg(windows)]

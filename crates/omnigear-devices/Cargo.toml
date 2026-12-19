@@ -1,0 +1,19 @@
+[package]
+name = "omnigear-devices"
+description = "Finds the connected devices OmniGear supports, for every frontend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+omnigear-core = { path = "../omnigear-core" }
+
+# Devices are found through the Windows HID API; elsewhere the list is empty.
+[target.'cfg(windows)'.dependencies]
+omnigear-logitech = { path = "../omnigear-logitech" }
+omnigear-win = { path = "../omnigear-win" }
+
+[lints]
+workspace = true

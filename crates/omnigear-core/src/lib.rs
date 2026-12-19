@@ -7,7 +7,6 @@
 //!   *what* can be changed on a device,
 //! - [`Device`]: a driver for one physical device,
 //! - [`Transport`]: the only way a driver may send and receive bytes,
-//! - [`connected_devices`]: the devices every frontend shows,
 //! - [`Error`] and [`Result`]: the error type used across the project.
 //!
 //! # Examples
@@ -25,7 +24,6 @@
 mod battery;
 mod capabilities;
 mod device;
-mod discovery;
 mod error;
 mod setting;
 mod transport;
@@ -33,7 +31,6 @@ mod transport;
 pub use battery::Battery;
 pub use capabilities::{Capabilities, DpiRange, DpiSegment};
 pub use device::{Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
-pub use discovery::connected_devices;
 pub use error::{Error, Result};
 pub use setting::{Dpi, LiftOff, PollingRate, Setting, SettingKind};
 #[cfg(any(test, feature = "testing"))]

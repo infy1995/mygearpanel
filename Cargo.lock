@@ -530,6 +530,7 @@ version = "0.1.0"
 dependencies = [
  "embed-resource",
  "omnigear-core",
+ "omnigear-devices",
  "omnigear-i18n",
  "omnigear-ui",
  "omnigear-win",
@@ -541,6 +542,7 @@ name = "omnigear-cli"
 version = "0.1.0"
 dependencies = [
  "omnigear-core",
+ "omnigear-devices",
  "omnigear-win",
 ]
 
@@ -550,6 +552,15 @@ version = "0.1.0"
 dependencies = [
  "omnigear-core",
  "thiserror",
+]
+
+[[package]]
+name = "omnigear-devices"
+version = "0.1.0"
+dependencies = [
+ "omnigear-core",
+ "omnigear-logitech",
+ "omnigear-win",
 ]
 
 [[package]]

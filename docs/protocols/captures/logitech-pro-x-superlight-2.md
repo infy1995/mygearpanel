@@ -35,6 +35,26 @@ Ping to slot 1 while the mouse was asleep (hid send):
 < 10 01 8f 00 1a 08 00
 ```
 
+Long requests to usage `0x0002`, read from both collections (2026-12-20,
+throwaway probe over `HidInterfaceTransport`, G HUB running): the receiver
+answers on usage `0x0001`; slot 2 is empty.
+
+```text
+> 11 ff 00 1a 00 00 5a 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 10 ff 8f 00 1a 01 00
+> 11 02 00 0a 22 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 10 02 8f 00 0a 08 00
+```
+
+Short pings to slots 3 and 6 (hid send, usage `0x0001`):
+
+```text
+> 10 03 00 1a 00 00 5a
+< 10 03 8f 00 1a 08 00
+> 10 06 00 1a 00 00 5a
+< 10 06 8f 00 1a 08 00
+```
+
 ## Root (0x0000)
 
 Ping, short request:
