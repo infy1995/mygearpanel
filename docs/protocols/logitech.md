@@ -13,8 +13,9 @@ the receivers themselves. OmniGear uses it for the PRO X Superlight 2
 Knowledge level: report format, error replies, root, feature set and the
 read functions below are confirmed with our own capture
 ([capture](captures/logitech-pro-x-superlight-2.md)).
-The set functions are taken from two other projects and are **not yet
-confirmed** by our own capture; they are marked as such.
+The set functions are taken from two other projects; setDpi (with the
+lift-off distance), setOnboardMode and setRate (on the receiver) are
+confirmed by our own capture (see each function below).
 
 ## Device IDs
 
@@ -248,17 +249,18 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   means "use the default". Source for the field order: [S2] (Solaar reads
   X from `[1..2]`, falls back to `[3..4]`, Y from `[5..6]` / `[7..8]`, LOD
   from `[9]`) and [S4] (libratbag names the same fields "current" and
-  "default"). **Field order not confirmed by our capture**: every DPI
-  field was 800 there, so current and default cannot be told apart;
-  [capture](captures/logitech-pro-x-superlight-2.md) only confirms the reply length, the 800 values and
-  lift-off byte 2.
-- **setDpi** (function 6, **not yet confirmed**, long report): request
+  "default"). Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions": after
+  setting X 1600 and Y 800, `[1..2]` read 1600, `[5..6]` 800, and
+  `[3..4]`, `[7..8]` stayed 800; lift-off `[9]` followed every set.
+- **setDpi** (function 6, long report): request
   `[0]` sensor, `[1..2]` X DPI, `[3..4]` Y DPI, `[5]` lift-off distance
   [S2][S4]. Example from another project's log of this mouse, accepted
   (the reply echoes the parameters): `11 01 09 64 00 03 20 03 20 02 ...`
   sets 800 DPI on both axes with lift-off distance 2 [S11]. The same log
   then shows an event (function 0, software ID 0) carrying the new values
-  `00 03 20 03 20 02` [S11].
+  `00 03 20 03 20 02` [S11]. Confirmed:
+  [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (1600/1600, 1600/800 and
+  800/800 DPI; the reply echoes the parameters and the event follows).
 - **Lift-off distance** values: the request
   `11 01 09 6b 00 0c 80 0c 80 00 ...` (3200 DPI, lift-off **0**) is
   **rejected** by this mouse with `11 01 ff 09 6b 02 ...` (invalid
@@ -271,6 +273,15 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
 
   The driver uses **1 = low, 2 = medium, 3 = high** and never sends 0,
   because the device's own rejection of 0 is the strongest evidence.
+  Confirmed for 1 and 2: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (set 1,
+  getDpi `[9]` read 1; set 2, read 2). 3 is not yet tried.
+- **Lift-off distance and surface mode**: G HUB (Polish UI) shows this
+  setting as "Odległość czujnika od powierzchni (LOD)" and says it applies
+  only when the surface mode is not Automatic. OmniGear's lift-off writes
+  are confirmed in the register only (getDpi `[9]`); whether they change
+  the physical lift-off distance while the surface mode is Automatic is
+  not verified. The feature behind the surface mode is unknown (see "Open
+  questions").
 
 ### Extended adjustable report rate (0x8061)
 
@@ -299,10 +310,20 @@ index [S2][S4]:
   describes the connection in use (this rests on one wired and one
   wireless reading), so a driver reads it again after every connect and
   never offers a rate from the other connection.
-- **getRate** (function 2): reply `[0]` = current index [S2][S4].
-  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (3 = 1000 Hz with parameter 0 and with 1, on the receiver and over the cable).
-- **setRate** (function 3, **not yet confirmed**): request `[0]` = index
-  [S2][S4].
+- **getRate** (function 2): request `[0]` = connection type, 0 = cable,
+  1 = wireless [S4]; reply `[0]` = the rate index of that connection type
+  [S2][S4]. The mouse keeps one rate per connection type, so only the
+  connection in use tells the rate it runs at; OmniGear sends 0 on the
+  cable and 1 through the receiver. Confirmed on the receiver:
+  [capture](captures/logitech-pro-x-superlight-2.md), "Report rate getter after a set" (after setRate 4,
+  parameter 1 answered 4 and parameter 0 still 3). Earlier both answered
+  3 because both rates were 1000 Hz. Over the cable parameter 0 is
+  assumed by symmetry, not yet seen after a change.
+- **setRate** (function 3): request `[0]` = index [S2][S4]; it sets the
+  rate of the connection in use. The reply has zero parameters, and the
+  rate event (function 0) carries the new index (`01 04` after index 4).
+  Confirmed on the receiver: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" and
+  "Report rate getter after a set".
 - See "Open questions" for the connection-type parameter.
 
 ### Onboard profiles (0x8100), mode only
@@ -310,9 +331,11 @@ index [S2][S4]:
 - **getOnboardMode** (function 2): reply `[0]` = mode, 1 = onboard (the
   mouse uses its stored profiles), 2 = host (the mouse takes settings from
   software) [S2][S3]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (2, with G HUB running).
-- **setOnboardMode** (function 1, **not yet confirmed**): request `[0]` =
-  mode. The only write OmniGear sends to this feature, always with 2
-  [S2][S3].
+- **setOnboardMode** (function 1): request `[0]` = mode. The only write
+  OmniGear sends to this feature, always with 2 [S2][S3]. Confirmed:
+  [capture](captures/logitech-pro-x-superlight-2.md), "Set functions": after G HUB was closed the mouse
+  was in onboard mode (1); set 2 was answered with zero parameters and
+  every later read gave 2.
 - Never used by OmniGear: functions 5..8 (profile memory read and write)
   and every other function of this feature.
 
@@ -488,10 +511,10 @@ Never send these to a device.
   Solaar calls function 1 for the list with no parameter [S2], and in its
   logs of this mouse function 0 only shows up as an event (software ID 0,
   e.g. `11 01 0b 00 01 04 ...`) [S5]. Our capture: function 1 returns the
-  list and function 2 the rate, each the same with parameter 0 and 1
-  ([capture](captures/logitech-pro-x-superlight-2.md)), on the receiver
-  and over the cable: the parameter makes no difference, the connection
-  in use does. Function 0 is not sent until two
+  list and function 2 the rate. For the list, parameter 0 and 1 gave the
+  same answer on the receiver and over the cable: the connection in use
+  decides. For getRate the parameter **does** select the connection type
+  (settled 2026-12-20, see 0x8061 getRate). Function 0 is not sent until two
   sources agree what it does. The event (function 0) carries two bytes,
   `01 03` on our receiver capture; `[1]` matches the current rate index,
   `[0]` may be the connection type but is unconfirmed.
@@ -548,8 +571,8 @@ from it.
 - [S9] Our capture,
   [captures/logitech-pro-x-superlight-2.md](captures/logitech-pro-x-superlight-2.md),
   2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11: receiver,
-  cable, connection notifications and events. Not yet captured: every set
-  function.
+  cable, connection notifications and events; 2026-12-20: setDpi,
+  setOnboardMode and setRate with G HUB closed.
 - [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
   <https://github.com/pwr-Solaar/Solaar/issues/2631>.
 - [S11] Solaar issue 2823, "Optical/mechanical button switches support"

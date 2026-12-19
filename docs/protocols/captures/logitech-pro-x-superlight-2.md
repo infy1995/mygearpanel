@@ -394,6 +394,106 @@ getFeatureId of index `0x04` and `0x0E` (receiver, slot 1):
 < 11 01 01 1a 81 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 ```
 
+## Set functions
+
+Recorded 2026-12-20. Receiver slot 1, G HUB closed (only `lghub_updater`
+ran). The requests were sent by `omnigear set` (software ID A; the
+request bytes are what OmniGear's encoder builds for these values); a
+listener that sent nothing read both `FF00` collections and recorded the
+replies and events. Every `omnigear` run connects first (feature lookup,
+onboard mode, sensor capabilities, DPI list, rate list) and these replies
+are left out except the onboard mode.
+
+Onboard mode on the first run after G HUB was closed: onboard (1), so
+the connect switched the mouse to host mode; every later run read host (2):
+
+```text
+> 11 01 0d 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0d 2a 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0d 1a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0d 1a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+`set dpi 1600` (lift-off medium kept), reply, event, then `get dpi`:
+
+```text
+> 11 01 09 6a 00 06 40 06 40 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 6a 00 06 40 06 40 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 06 40 06 40 02 00 00 00 00 00 00 00 00 00 00
+> 11 01 09 5a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 5a 00 06 40 03 20 06 40 03 20 02 00 00 00 00 00 00
+```
+
+`set dpi-xy 1600 800`, then `get dpi-xy`:
+
+```text
+> 11 01 09 6a 00 06 40 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 6a 00 06 40 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 06 40 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 5a 00 06 40 03 20 03 20 03 20 02 00 00 00 00 00 00
+```
+
+`set lift-off low`, then `get lift-off`:
+
+```text
+> 11 01 09 6a 00 06 40 03 20 01 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 6a 00 06 40 03 20 01 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 06 40 03 20 01 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 5a 00 06 40 03 20 03 20 03 20 01 00 00 00 00 00 00
+```
+
+`set polling-rate 2000` (index 4): event with index 4, then the reply;
+`get polling-rate` (function 2, no parameter) still answered index 3:
+
+```text
+> 11 01 0c 3a 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 00 01 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 3a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0c 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2a 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Restore: `set dpi 800`, `set lift-off medium`, `set polling-rate 1000`:
+
+```text
+< 11 01 09 6a 00 03 20 03 20 01 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 6a 00 03 20 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 00 01 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 3a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 5a 00 03 20 03 20 03 20 03 20 02 00 00 00 00 00 00
+< 11 01 0c 2a 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Another program read the DPI meanwhile (software ID E), and the
+receiver answered a register request of another program
+(`10 ff 8f 83 b5 09 00`); both are not ours.
+## Report rate getter after a set
+
+Recorded 2026-12-20, receiver slot 1, G HUB closed. getRate (0x8061
+function 2) with parameter 0 and parameter 1 (raw requests from a
+throwaway probe), around `omnigear set polling-rate 2000` and
+`omnigear set polling-rate 1000`.
+
+Before:
+
+```text
+> 11 01 0c 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2a 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0c 2b 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2b 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+After `set polling-rate 2000`:
+
+```text
+> 11 01 0c 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2a 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0c 2b 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2b 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+After `set polling-rate 1000`: both answered `03` again (same bytes as
+"Before"), and `omnigear get polling-rate` printed `1000 Hz`.
 ## Feature set, all entries
 
 Recorded 2026-12-19, receiver, slot 1, G HUB running. getFeatureId
