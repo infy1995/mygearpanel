@@ -5,13 +5,26 @@
 
 #![forbid(unsafe_code)]
 
+mod discovery;
+mod driver;
+mod models;
 mod protocol;
 
+pub use discovery::{find_mice, find_mice_except, find_mice_noting};
+pub use driver::LogitechMouse;
+pub use models::{
+    HIDPP_LONG_USAGE, HIDPP_USAGE_PAGE, MODELS, Model, UNTESTED_MOUSE, VENDOR_ID,
+    is_hidpp_long_collection, model_for,
+};
 pub use protocol::{
-    ADJUSTABLE_DPI_EXT, FEATURE_ROOT, FEATURE_SET, ONBOARD_PROFILES, OnboardMode, REPORT_RATE_EXT,
-    Request, Response, UNIFIED_BATTERY, decode_battery, decode_dpi, decode_dpi_ranges,
-    decode_get_feature, decode_lift_off, decode_onboard_mode, decode_rate, decode_rate_list,
-    decode_response, decode_sensor_count, dpi_list_page_data, encode_get_dpi, encode_get_dpi_list,
-    encode_get_feature, encode_request, encode_set_dpi, encode_set_lift_off,
-    encode_set_onboard_mode, encode_set_rate, is_reply_to,
+    ADJUSTABLE_DPI_EXT, DEVICE_NAME, FEATURE_ROOT, FEATURE_SET, Notification, ONBOARD_PROFILES,
+    OnboardMode, PingReply, REPORT_RATE_EXT, Request, Response, SensorCapabilities,
+    UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery, decode_dpi, decode_dpi_ranges,
+    decode_get_feature, decode_lift_off, decode_name, decode_name_length, decode_notification,
+    decode_onboard_mode, decode_pairing_information, decode_ping, decode_rate, decode_rate_list,
+    decode_response, decode_sensor_capabilities, decode_sensor_count, dpi_list_page_data,
+    encode_get_dpi, encode_get_dpi_list, encode_get_feature, encode_get_rate,
+    encode_get_sensor_capabilities, encode_pairing_information, encode_ping, encode_request,
+    encode_set_dpi, encode_set_lift_off, encode_set_onboard_mode, encode_set_rate,
+    is_register_reply_to, is_reply_to, name_part,
 };

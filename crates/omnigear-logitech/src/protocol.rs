@@ -3,7 +3,9 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/logitech.md`.
 
-use omnigear_core::{Battery, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result};
+use omnigear_core::{
+    Battery, Connection, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result,
+};
 
 /// Feature ID of the root feature, always at feature index 0.
 pub const FEATURE_ROOT: u16 = 0x0000;
@@ -15,8 +17,13 @@ pub const ADJUSTABLE_DPI_EXT: u16 = 0x2202;
 pub const REPORT_RATE_EXT: u16 = 0x8061;
 /// Feature ID of unified battery.
 pub const UNIFIED_BATTERY: u16 = 0x1004;
+/// Feature ID of the device name and type.
+pub const DEVICE_NAME: u16 = 0x0005;
 /// Feature ID of onboard profiles (OmniGear only reads and sets the mode).
 pub const ONBOARD_PROFILES: u16 = 0x8100;
+/// Feature ID of the wireless device status (its event asks to be
+/// configured again).
+pub const WIRELESS_DEVICE_STATUS: u16 = 0x1D4B;
 
 /// A HID++ 2.0 request, before it is framed into a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +189,30 @@ pub fn is_reply_to(request: &[u8], report: &[u8]) -> bool {
     is_reply || is_error
 }
 
+/// Tells whether a report answers a HID++ 1.0 register request of the
+/// receiver.
+///
+/// Like [`is_reply_to`], but a reply must also carry the request's
+/// sub-register: another program reading the same register for another
+/// slot gets a reply that differs only there. A 1.0 error does not carry
+/// it, so an error may still belong to another program's request.
+///
+/// `request` is a whole short register request, as
+/// [`encode_pairing_information`] builds it.
+#[must_use]
+// reply: report [1..5] equals request [1..5] (device, sub-ID, register,
+// sub-register)
+// 1.0 error: report [1] = request [1], [2] = 0x8F, [3..5] = request [2..4]
+pub fn is_register_reply_to(request: &[u8], report: &[u8]) -> bool {
+    if request.len() < 5 || report.len() < 5 {
+        return false;
+    }
+    let is_reply = report[1..5] == request[1..5];
+    let is_error =
+        report[1] == request[1] && report[2] == ERROR_1_0 && report[3..5] == request[2..4];
+    is_reply || is_error
+}
+
 /// Builds the root getFeature parameters for a feature ID.
 #[must_use]
 // [0..2] feature id (big endian)
@@ -208,6 +239,48 @@ pub enum OnboardMode {
     Host,
 }
 
+/// What a sensor lets software change besides its DPI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorCapabilities {
+    /// Whether the Y DPI can be set apart from the X DPI.
+    pub dpi_xy: bool,
+    /// Whether the lift-off distance can be set.
+    pub lift_off: bool,
+}
+
+/// A report a device or its receiver sends on its own, not as a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notification {
+    /// The receiver says whether its link to the device is established.
+    Link {
+        /// Whether the link is up.
+        up: bool,
+    },
+    /// An event of one feature of the device (software ID 0).
+    Event {
+        /// Feature index the event belongs to.
+        feature_index: u8,
+        /// Event number, 0..=15.
+        function: u8,
+        /// Parameters, zero-padded to 16 bytes.
+        params: [u8; 16],
+    },
+}
+
+/// What answered a ping (root getProtocolVersion) at one device index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PingReply {
+    /// A device that speaks HID++ 2.0, with its protocol version.
+    Hidpp20 {
+        /// Protocol major version (4 on the Superlight 2).
+        major: u8,
+        /// Protocol minor version.
+        minor: u8,
+    },
+    /// Something that speaks only HID++ 1.0: at index `0xFF`, a receiver.
+    Hidpp10,
+}
+
 /// Wire value of [`OnboardMode::Onboard`].
 const ONBOARD_MODE_ONBOARD: u8 = 1;
 /// Wire value of [`OnboardMode::Host`].
@@ -224,6 +297,28 @@ const LIFT_OFF_MEDIUM: u8 = 2;
 const LIFT_OFF_HIGH: u8 = 3;
 /// Highest charging status of the unified battery that is defined.
 const BATTERY_STATUS_ERROR: u8 = 4;
+/// getSensorCapabilities flag: Y DPI can be set apart from X.
+const SENSOR_FLAG_DPI_XY: u8 = 0x01;
+/// getSensorCapabilities flag: the lift-off distance can be set.
+const SENSOR_FLAG_LIFT_OFF: u8 = 0x02;
+/// Sub-ID of the receiver's device connection notification.
+const LINK_NOTIFICATION: u8 = 0x41;
+/// Flag of the connection notification: the link is not established.
+const LINK_NOT_ESTABLISHED: u8 = 0x40;
+/// Device index of the receiver itself.
+const RECEIVER_INDEX: u8 = 0xFF;
+/// HID++ 1.0 sub-ID: read a long register.
+const READ_LONG_REGISTER: u8 = 0x83;
+/// Receiver register with the pairing information of every slot.
+const PAIRING_REGISTER: u8 = 0xB5;
+/// First pairing information sub-register (slot 1); slot n is 0x20 + n - 1.
+const PAIRING_INFORMATION: u8 = 0x20;
+/// getRate parameter: the rate used on a cable.
+const RATE_CONNECTION_WIRED: u8 = 0;
+/// getRate parameter: the rate used through the receiver.
+const RATE_CONNECTION_WIRELESS: u8 = 1;
+/// Low nibble of byte 3: the software ID, 0 in events.
+const SOFTWARE_ID_MASK: u8 = 0x0F;
 
 /// Builds the parameters of the 0x2202 getDpiList request.
 ///
@@ -460,10 +555,22 @@ pub fn decode_rate(params: &[u8]) -> Result<PollingRate> {
         .ok_or_else(|| protocol_error(format!("unknown rate index {index}")))
 }
 
+/// Builds the parameters of the 0x8061 getRate request.
+///
+/// The mouse keeps one rate per connection type and answers for the one
+/// asked; only the connection in use gives the rate it runs at.
+#[must_use]
+// [0] connection type: 0 = cable, 1 = wireless
+pub fn encode_get_rate(connection: Connection) -> [u8; 1] {
+    match connection {
+        Connection::Wired => [RATE_CONNECTION_WIRED],
+        Connection::Wireless => [RATE_CONNECTION_WIRELESS],
+    }
+}
+
 /// Builds the parameters of the 0x8061 setRate request.
 #[must_use]
 // [0] rate index (0 = 125 Hz ... 6 = 8000 Hz)
-// Not yet confirmed by our capture (logitech.md).
 pub fn encode_set_rate(rate: PollingRate) -> [u8; 1] {
     [rate_index(rate)]
 }
@@ -509,6 +616,173 @@ pub fn encode_set_onboard_mode(mode: OnboardMode) -> [u8; 1] {
         OnboardMode::Onboard => [ONBOARD_MODE_ONBOARD],
         OnboardMode::Host => [ONBOARD_MODE_HOST],
     }
+}
+
+/// Builds the parameters of the 0x2202 getSensorCapabilities request.
+#[must_use]
+// [0] sensor
+pub fn encode_get_sensor_capabilities(sensor: u8) -> [u8; 1] {
+    [sensor]
+}
+
+/// Reads what the sensor can change out of a getSensorCapabilities reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+// [0] sensor  [1] not understood  [2] flags: bit 0 = Y apart from X,
+// bit 1 = lift-off distance; bits 2 and 3 not understood (logitech.md)
+pub fn decode_sensor_capabilities(params: &[u8]) -> Result<SensorCapabilities> {
+    let flags = require(params, 3, "getSensorCapabilities reply")?[2];
+    Ok(SensorCapabilities {
+        dpi_xy: flags & SENSOR_FLAG_DPI_XY != 0,
+        lift_off: flags & SENSOR_FLAG_LIFT_OFF != 0,
+    })
+}
+
+/// Reads a report the device or its receiver sent on its own.
+///
+/// Returns `None` for everything else: replies (ours or another
+/// program's), error replies, reports for another device index and
+/// reports that are not HID++.
+#[must_use]
+// Receiver link notification (HID++ 1.0, short): [0] 0x10  [1] slot  [2] 0x41
+// [3] wireless protocol  [4] flags: bit 6 = link not established
+// [5..7] wireless PID (little endian)
+// Feature event: [0] 0x10 or 0x11  [1] device index  [2] feature index
+// [3] event number (high nibble)  software id 0 (low nibble)  [4..] params
+pub fn decode_notification(report: &[u8], device_index: u8) -> Option<Notification> {
+    let response = decode_response(report).ok()?;
+    if response.device_index != device_index {
+        return None;
+    }
+    if report[0] == REPORT_SHORT && response.feature_index == LINK_NOTIFICATION {
+        return Some(Notification::Link {
+            up: response.params[0] & LINK_NOT_ESTABLISHED == 0,
+        });
+    }
+    if report[3] & SOFTWARE_ID_MASK == 0 {
+        return Some(Notification::Event {
+            feature_index: response.feature_index,
+            function: response.function,
+            params: response.params,
+        });
+    }
+    None
+}
+
+/// Builds the parameters of the root ping (getProtocolVersion, function 1).
+///
+/// The device echoes `echo` in its reply.
+#[must_use]
+// [0] 0x00  [1] 0x00  [2] echo byte
+pub fn encode_ping(echo: u8) -> [u8; 3] {
+    [0x00, 0x00, echo]
+}
+
+/// Reads the answer to a ping.
+///
+/// A HID++ 1.0 error other than "unknown device" means the index is
+/// served by something that speaks only HID++ 1.0 (logitech.md, Root,
+/// getProtocolVersion).
+///
+/// # Errors
+///
+/// Returns [`Error::Disconnected`] for "unknown device" (an empty slot or a
+/// sleeping mouse) and [`Error::Protocol`] for a HID++ 2.0 error or a
+/// report that is not HID++.
+// Reply: [4] protocol major  [5] protocol minor  [6] echo
+// 1.0 error: [2] 0x8F  [5] error code
+pub fn decode_ping(report: &[u8]) -> Result<PingReply> {
+    match decode_response(report) {
+        Ok(response) => Ok(PingReply::Hidpp20 {
+            major: response.params[0],
+            minor: response.params[1],
+        }),
+        Err(Error::Protocol { .. }) if report.get(2) == Some(&ERROR_1_0) => Ok(PingReply::Hidpp10),
+        Err(error) => Err(error),
+    }
+}
+
+/// Builds the receiver's HID++ 1.0 request for the pairing information of
+/// one slot (register 0xB5, long register read).
+///
+/// It is a whole short report, written to the receiver's short collection.
+#[must_use]
+// [0] 0x10  [1] 0xFF (the receiver)  [2] 0x83 long register read
+// [3] register 0xB5  [4] 0x20 + slot - 1  [5..7] 0
+pub fn encode_pairing_information(slot: u8) -> [u8; 7] {
+    [
+        REPORT_SHORT,
+        RECEIVER_INDEX,
+        READ_LONG_REGISTER,
+        PAIRING_REGISTER,
+        PAIRING_INFORMATION.wrapping_add(slot.wrapping_sub(1)),
+        0,
+        0,
+    ]
+}
+
+/// Reads the wireless PID of the device paired in `slot` out of the
+/// receiver's pairing information reply.
+///
+/// Only the sub-register echo and the PID are read; the other bytes (the
+/// reply also identifies the unit) are never kept.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] for an error reply (an empty slot answers
+/// with HID++ 1.0 error 0x09) or a reply for another slot or register.
+// Reply: [0] 0x11  [1] 0xFF  [2] 0x83  [3] 0xB5  [4] 0x20 + slot - 1
+// [7..9] wireless PID (big endian)  [11] low nibble: device kind
+pub fn decode_pairing_information(report: &[u8], slot: u8) -> Result<u16> {
+    let response = decode_response(report)?;
+    let expected = encode_pairing_information(slot);
+    if report.get(..5)
+        != Some(
+            &[
+                REPORT_LONG,
+                expected[1],
+                expected[2],
+                expected[3],
+                expected[4],
+            ][..],
+        )
+    {
+        return Err(protocol_error(format!(
+            "not the pairing information of slot {slot}"
+        )));
+    }
+    Ok(u16::from_be_bytes([response.params[3], response.params[4]]))
+}
+
+/// Reads the length of the device name out of a 0x0005 getCount reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is empty.
+// [0] name length in bytes
+pub fn decode_name_length(params: &[u8]) -> Result<usize> {
+    Ok(usize::from(require(params, 1, "getCount reply")?[0]))
+}
+
+/// Returns the bytes of the name in one 0x0005 getDeviceName reply.
+///
+/// `remaining` is how many bytes of the name are still missing; a reply
+/// carries up to 16 and is zero-padded after the end.
+#[must_use]
+// [0..] the next name bytes, from the requested offset
+pub fn name_part(params: &[u8], remaining: usize) -> &[u8] {
+    &params[..remaining.min(params.len())]
+}
+
+/// Turns the collected name bytes into text, replacing invalid UTF-8.
+#[must_use]
+pub fn decode_name(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches('\0')
+        .trim()
+        .to_owned()
 }
 
 /// Returns the first `len` bytes of `params`, or a protocol error.
@@ -1305,5 +1579,230 @@ mod tests {
         // Built here: logitech.md, setOnboardMode takes 1 (onboard) or 2 (host).
         assert_eq!(encode_set_onboard_mode(OnboardMode::Host), [2]);
         assert_eq!(encode_set_onboard_mode(OnboardMode::Onboard), [1]);
+    }
+
+    #[test]
+    fn decode_sensor_capabilities_of_recorded_reply_sets_xy_and_lift_off() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 1 (capabilities), sensor 0
+        let report = [
+            0x11, 0x01, 0x09, 0x1a, 0x00, 0x05, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let capabilities = decode_sensor_capabilities(&params_of(&report)).unwrap();
+
+        assert_eq!(
+            capabilities,
+            SensorCapabilities {
+                dpi_xy: true,
+                lift_off: true
+            }
+        );
+    }
+
+    #[test]
+    fn decode_sensor_capabilities_without_flags_or_short_reply() {
+        // Built here: flags 0x00; two bytes only.
+        assert_eq!(
+            decode_sensor_capabilities(&[0x00, 0x05, 0x00]).unwrap(),
+            SensorCapabilities {
+                dpi_xy: false,
+                lift_off: false
+            }
+        );
+        assert!(matches!(
+            decode_sensor_capabilities(&[0x00, 0x05]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn decode_notification_of_recorded_link_flags_is_down_or_up() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off / switched on / after G HUB's receiver traffic
+        let off = [0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40];
+        let on = [0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40];
+        let bit_7_clear = [0x10, 0x01, 0x41, 0x11, 0x22, 0xa9, 0x40];
+
+        let states = [off, on, bit_7_clear].map(|report| decode_notification(&report, 0x01));
+
+        assert_eq!(
+            states,
+            [
+                Some(Notification::Link { up: false }),
+                Some(Notification::Link { up: true }),
+                Some(Notification::Link { up: true }),
+            ]
+        );
+    }
+
+    #[test]
+    fn decode_notification_of_recorded_battery_event_is_feature_event() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Cable, Battery event over the cable (software ID 0), unsolicited
+        let report = long(&[0x11, 0xff, 0x06, 0x00, 0x5c, 0x08, 0x01, 0x01]);
+
+        let notification = decode_notification(&report, 0xFF).unwrap();
+
+        let Notification::Event {
+            feature_index,
+            function,
+            params,
+        } = notification
+        else {
+            panic!("not an event: {notification:?}");
+        };
+        assert_eq!((feature_index, function), (0x06, 0));
+        assert_eq!(params[..4], [0x5c, 0x08, 0x01, 0x01]);
+    }
+
+    #[test]
+    fn decode_notification_of_reply_error_or_other_device_is_none() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Unified battery (0x1004, index 0x06) getStatus (function 1)
+        let reply = long(&[0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08]);
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, ping to slot 1 while the mouse was asleep
+        let asleep = [0x10, 0x01, 0x8f, 0x00, 0x1a, 0x08, 0x00];
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+        let link = [0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40];
+
+        assert_eq!(decode_notification(&reply, 0x01), None);
+        assert_eq!(decode_notification(&asleep, 0x01), None);
+        assert_eq!(decode_notification(&link, 0x02), None);
+        assert_eq!(decode_notification(&[0x10, 0x01], 0x01), None);
+    }
+
+    #[test]
+    fn encode_ping_matches_recorded_ping() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) Ping, long request
+        let params = encode_ping(0x5b);
+
+        assert_eq!(params, [0x00, 0x00, 0x5b]);
+    }
+
+    #[test]
+    fn decode_ping_of_recorded_reply_is_hidpp_2_0_with_version() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) Ping, short request
+        let report = long(&[0x11, 0x01, 0x00, 0x1a, 0x04, 0x02, 0x5a]);
+
+        let reply = decode_ping(&report);
+
+        assert_eq!(reply.ok(), Some(PingReply::Hidpp20 { major: 4, minor: 2 }));
+    }
+
+    #[test]
+    fn decode_ping_of_recorded_receiver_error_is_hidpp_1_0() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, Receiver ping
+        let report = [0x10, 0xff, 0x8f, 0x00, 0x10, 0x01, 0x00];
+
+        let reply = decode_ping(&report);
+
+        assert_eq!(reply.ok(), Some(PingReply::Hidpp10));
+    }
+
+    #[test]
+    fn decode_ping_of_recorded_sleeping_slot_is_disconnected() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, Ping to slot 1 while the mouse was asleep
+        let report = [0x10, 0x01, 0x8f, 0x00, 0x1a, 0x08, 0x00];
+
+        let reply = decode_ping(&report);
+
+        assert!(matches!(reply, Err(Error::Disconnected)));
+    }
+
+    #[test]
+    fn decode_ping_of_hidpp_2_0_error_is_protocol_error() {
+        // Built here: a 2.0 error for the root ping (invalid function).
+        let report = long(&[0x11, 0xff, 0xff, 0x00, 0x1a, 0x07]);
+
+        let reply = decode_ping(&report);
+
+        assert!(matches!(reply, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn encode_get_rate_names_the_connection_type() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Report rate getter after a set
+        assert_eq!(encode_get_rate(Connection::Wired), [0x00]);
+        assert_eq!(encode_get_rate(Connection::Wireless), [0x01]);
+    }
+
+    #[test]
+    fn encode_pairing_information_matches_recorded_slot_1_request() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 1
+        let report = encode_pairing_information(1);
+
+        assert_eq!(report, [0x10, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn decode_pairing_information_of_recorded_reply_is_wireless_pid() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 1
+        // The masked (`xx`) bytes are zero here.
+        let report = long(&[
+            0x11, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00, 0x40, 0xa9, 0x00, 0x00, 0x02,
+        ]);
+
+        let pid = decode_pairing_information(&report, 1);
+
+        assert_eq!(pid.ok(), Some(0x40A9));
+    }
+
+    #[test]
+    fn decode_pairing_information_of_recorded_empty_slot_is_protocol_error() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 2
+        let report = [0x10, 0xff, 0x8f, 0x83, 0xb5, 0x09, 0x00];
+
+        let pid = decode_pairing_information(&report, 2);
+
+        assert!(matches!(pid, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn decode_pairing_information_of_other_slot_is_protocol_error() {
+        // Built here: the slot 1 reply read as the answer for slot 2.
+        let report = long(&[0x11, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00, 0x40, 0xa9]);
+
+        let pid = decode_pairing_information(&report, 2);
+
+        assert!(matches!(pid, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn decode_name_length_of_recorded_reply_is_7() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, getCount
+        let length = decode_name_length(&[0x07]);
+
+        assert_eq!(length.ok(), Some(7));
+    }
+
+    #[test]
+    fn name_part_of_recorded_reply_is_trimmed_to_the_length() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, getDeviceName offset 0
+        let mut params = [0; 16];
+        params[..7].copy_from_slice(b"PRO X 2");
+
+        let part = name_part(&params, 7);
+
+        assert_eq!(part, b"PRO X 2");
+        assert_eq!(decode_name(part), "PRO X 2");
+    }
+
+    #[test]
+    fn is_register_reply_to_other_sub_register_is_false() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 1
+        let reply = long(&[0x11, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00, 0x40, 0xa9]);
+
+        assert!(is_register_reply_to(&encode_pairing_information(1), &reply));
+        assert!(!is_register_reply_to(
+            &encode_pairing_information(2),
+            &reply
+        ));
+    }
+
+    #[test]
+    fn is_register_reply_to_recorded_error_is_true_for_every_slot() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 2
+        let error = [0x10, 0xff, 0x8f, 0x83, 0xb5, 0x09, 0x00];
+
+        assert!(is_register_reply_to(&encode_pairing_information(2), &error));
+        assert!(is_register_reply_to(&encode_pairing_information(5), &error));
     }
 }

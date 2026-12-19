@@ -1,0 +1,1218 @@
+//! Tests of the HID++ mouse driver, with a scripted transport.
+//!
+//! Replies are copied from the capture of the owner's mouse where it has
+//! them (`// capture:` comments). The capture's requests are short; the
+//! driver always sends the long form of the same request, so the expected
+//! requests are built here from the recorded bytes. Replies the capture does
+//! not hold say "Built here".
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::Duration;
+
+use omnigear_core::{
+    Battery, Connection, Device, DeviceEvent, Dpi, Error, LiftOff, PollingRate, Result, Setting,
+    SettingKind, Transport,
+};
+use omnigear_logitech::{
+    LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
+};
+
+const RECEIVER_SLOT: u8 = 0x01;
+const CABLE: u8 = 0xFF;
+const POLL_TIMEOUT: Duration = Duration::from_millis(10);
+
+// Replies to the connect sequence on the receiver, slot 1. Over the cable the
+// capture has the same bytes with device index 0xFF, except the rate list.
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) getFeature `0x2202`, short request
+const FEATURE_DPI: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x09];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) getFeature `0x8061`
+const FEATURE_RATE: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x0c];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) getFeature `0x1004`
+const FEATURE_BATTERY: [u8; 7] = [0x11, 0x01, 0x00, 0x0a, 0x06, 0x00, 0x05];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Root (0x0000) getFeature `0x8100`
+const FEATURE_ONBOARD: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x0d];
+// Built here: getFeature 0x1D4B answered with index 0x04, the index read
+// with getFeatureId (logitech.md, "Features of the PRO X Superlight 2").
+const FEATURE_WIRELESS_STATUS: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x04];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles (0x8100, index 0x0D) Function 2 (onboard mode)
+const ONBOARD_MODE_HOST: [u8; 5] = [0x11, 0x01, 0x0d, 0x2a, 0x02];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 1 (capabilities), sensor 0
+const SENSOR_CAPABILITIES: [u8; 7] = [0x11, 0x01, 0x09, 0x1a, 0x00, 0x05, 0x0f];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 2 (DPI list), sensor 0, axis X, pages 0 to 3
+// Pages 1 to 3 were answered with software ID B there; ours is A.
+const DPI_LIST_PAGES: [[u8; 20]; 4] = [
+    [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x01, 0x00, 0xc8, 0xe0, 0x02,
+        0x01, 0xf4, 0xe0, 0x05, 0x03,
+    ],
+    [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x01, 0xe8, 0xe0, 0x0a, 0x07, 0xd0, 0xe0, 0x14, 0x13,
+        0x88, 0xe0, 0x32, 0x27, 0x10,
+    ],
+    [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x02, 0xe0, 0x64, 0x4e, 0x20, 0xe0, 0x7d, 0x7d, 0x00,
+        0xe0, 0xc8, 0xab, 0xe0, 0x00,
+    ],
+    [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ],
+];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, getFeature `0x0005`
+const FEATURE_NAME: [u8; 7] = [0x11, 0x01, 0x00, 0x0a, 0x03, 0x00, 0x05];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, getCount
+const NAME_LENGTH: [u8; 5] = [0x11, 0x01, 0x03, 0x0a, 0x07];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, getDeviceName offset 0
+const NAME_PART: [u8; 11] = [
+    0x11, 0x01, 0x03, 0x1a, 0x50, 0x52, 0x4f, 0x20, 0x58, 0x20, 0x32,
+];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable report rate (0x8061, index 0x0C) Function 1 (rate list), parameter 0
+const RATE_LIST_RECEIVER: [u8; 6] = [0x11, 0x01, 0x0c, 0x1a, 0x00, 0x7f];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Cable, 0x8061 function 1 (rate list), parameter 0 and parameter 1
+const RATE_LIST_CABLE: [u8; 6] = [0x11, 0xff, 0x0c, 0x1a, 0x00, 0x0f];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 5 (get DPI), sensor 0
+const GET_DPI_800: [u8; 14] = [
+    0x11, 0x01, 0x09, 0x5a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x02,
+];
+
+/// What the scripted transport was sent and what it still has to answer.
+#[derive(Default)]
+struct Script {
+    written: Vec<Vec<u8>>,
+    replies: VecDeque<Vec<u8>>,
+}
+
+/// A transport that answers reads from a queue and times out when it is empty.
+///
+/// The test keeps a clone, so it can queue more replies and look at what was
+/// written after the driver took the transport.
+#[derive(Clone, Default)]
+struct ScriptedTransport(Rc<RefCell<Script>>);
+
+impl ScriptedTransport {
+    fn push(&self, report: &[u8]) {
+        self.0.borrow_mut().replies.push_back(long(report));
+    }
+
+    fn push_short(&self, report: &[u8]) {
+        self.0.borrow_mut().replies.push_back(report.to_vec());
+    }
+
+    fn written(&self) -> Vec<Vec<u8>> {
+        self.0.borrow().written.clone()
+    }
+
+    fn written_count(&self) -> usize {
+        self.0.borrow().written.len()
+    }
+}
+
+impl Transport for ScriptedTransport {
+    fn write(&mut self, report: &[u8]) -> Result<()> {
+        self.0.borrow_mut().written.push(report.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+        let report = self
+            .0
+            .borrow_mut()
+            .replies
+            .pop_front()
+            .ok_or(Error::Timeout)?;
+        buf[..report.len()].copy_from_slice(&report);
+        Ok(report.len())
+    }
+}
+
+/// A transport that plays its script, then answers every read, after a short
+/// wait, with a report that is not the reply, like a busy receiver shared
+/// with G HUB.
+///
+/// It gives up after `MAX_READS` such reads, so a driver without a deadline
+/// fails with a transport error instead of hanging the test.
+struct ChattyTransport {
+    script: ScriptedTransport,
+    reads: usize,
+}
+
+impl ChattyTransport {
+    const MAX_READS: usize = 500;
+    const WAIT: Duration = Duration::from_millis(10);
+}
+
+impl Transport for ChattyTransport {
+    fn write(&mut self, _report: &[u8]) -> Result<()> {
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+        match self.script.read(buf, timeout) {
+            Err(Error::Timeout) => {}
+            scripted => return scripted,
+        }
+        self.reads += 1;
+        if self.reads > Self::MAX_READS {
+            return Err(Error::Transport {
+                message: "chatty transport: read limit reached".to_owned(),
+            });
+        }
+        std::thread::sleep(Self::WAIT.min(timeout));
+        // Built here: the 0x8F error report quoted in logitech.md ("Every
+        // program sees every reply"), meant for software ID 0xD.
+        let report = [0x10, 0x01, 0x8f, 0x00, 0x1d, 0x08, 0x00];
+        buf[..report.len()].copy_from_slice(&report);
+        Ok(report.len())
+    }
+}
+
+// Pads a report to the 20 bytes of a long report.
+fn long(bytes: &[u8]) -> Vec<u8> {
+    let mut report = bytes.to_vec();
+    report.resize(20.max(bytes.len()), 0);
+    report
+}
+
+// Puts a recorded receiver report on another device index.
+fn on(device: u8, report: &[u8]) -> Vec<u8> {
+    let mut report = report.to_vec();
+    report[1] = device;
+    report
+}
+
+// Queues the replies of a whole connect, up to and including the rate list.
+fn push_connect(
+    transport: &ScriptedTransport,
+    device: u8,
+    onboard_mode: u8,
+    dpi_pages: &[&[u8]],
+    rate_list: &[u8],
+) {
+    for reply in [
+        &FEATURE_DPI[..],
+        &FEATURE_RATE,
+        &FEATURE_BATTERY,
+        &FEATURE_ONBOARD,
+        &FEATURE_WIRELESS_STATUS,
+    ] {
+        transport.push(&on(device, reply));
+    }
+    let mut mode = on(device, &ONBOARD_MODE_HOST);
+    mode[4] = onboard_mode;
+    transport.push(&mode);
+    if onboard_mode == 0x01 {
+        // Built here: setOnboardMode echoing its parameter (not yet confirmed).
+        transport.push(&[0x11, device, 0x0d, 0x1a, 0x02]);
+    }
+    transport.push(&on(device, &SENSOR_CAPABILITIES));
+    for page in dpi_pages {
+        transport.push(&on(device, page));
+    }
+    transport.push(rate_list);
+}
+
+// Queues the recorded 0x0005 name replies, read only for a mouse that is
+// not a MODELS row.
+fn push_name(transport: &ScriptedTransport, device: u8) {
+    for reply in [&FEATURE_NAME[..], &NAME_LENGTH, &NAME_PART] {
+        transport.push(&on(device, reply));
+    }
+}
+
+// The requests that read the name of `device`.
+fn name_requests(device: u8) -> Vec<Vec<u8>> {
+    vec![
+        long(&[0x11, device, 0x00, 0x0a, 0x00, 0x05]),
+        long(&[0x11, device, 0x03, 0x0a]),
+        long(&[0x11, device, 0x03, 0x1a, 0x00]),
+    ]
+}
+
+fn connect_receiver() -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTransport)> {
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    let mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )?;
+    Ok((mouse, transport))
+}
+
+fn connect_cable() -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTransport)> {
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    let mouse = LogitechMouse::connect(transport.clone(), CABLE, &MODELS[0], Connection::Wired)?;
+    Ok((mouse, transport))
+}
+
+// The requests of a connect in host mode, long form of the recorded ones.
+fn connect_requests(device: u8) -> Vec<Vec<u8>> {
+    let mut requests = vec![
+        long(&[0x11, device, 0x00, 0x0a, 0x22, 0x02]),
+        long(&[0x11, device, 0x00, 0x0a, 0x80, 0x61]),
+        long(&[0x11, device, 0x00, 0x0a, 0x10, 0x04]),
+        long(&[0x11, device, 0x00, 0x0a, 0x81, 0x00]),
+        long(&[0x11, device, 0x00, 0x0a, 0x1d, 0x4b]),
+        long(&[0x11, device, 0x0d, 0x2a]),
+        long(&[0x11, device, 0x09, 0x1a, 0x00]),
+    ];
+    for page in 0..4 {
+        requests.push(long(&[0x11, device, 0x09, 0x2a, 0x00, 0x00, page]));
+    }
+    requests.push(long(&[0x11, device, 0x0c, 0x1a]));
+    requests
+}
+
+#[test]
+fn connect_looks_up_features_and_switches_to_host_mode() {
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x01, &pages, &RATE_LIST_RECEIVER);
+
+    let mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )
+    .unwrap();
+
+    let mut expected = connect_requests(RECEIVER_SLOT);
+    // Built here: setOnboardMode (function 1) with 2 = host, logitech.md.
+    expected.insert(6, long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]));
+    assert_eq!(transport.written(), expected);
+    assert_eq!(mouse.connection(), Connection::Wireless);
+}
+
+#[test]
+fn connect_in_host_mode_does_not_write_onboard_mode() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+
+    let capabilities = mouse.capabilities().unwrap();
+
+    assert_eq!(transport.written(), connect_requests(RECEIVER_SLOT));
+    let dpi = capabilities.dpi.unwrap();
+    // logitech.md, getDpiList: 100, then steps of 1 up to 200 ... 200 up to
+    // 44000.
+    assert_eq!(dpi.segments().len(), 9);
+    assert_eq!(dpi.get(0), Some(Dpi::new(100).unwrap()));
+    assert_eq!(dpi.segments()[8].to, 44_000);
+    assert_eq!(capabilities.polling_rates, PollingRate::ALL.to_vec());
+    assert!(capabilities.lift_off && capabilities.dpi_xy && capabilities.battery);
+    assert_eq!(
+        mouse.supported_settings(),
+        [
+            SettingKind::Dpi,
+            SettingKind::DpiXy,
+            SettingKind::PollingRate,
+            SettingKind::LiftOff
+        ]
+    );
+}
+
+#[test]
+fn connect_over_cable_reads_cable_rate_list_and_keeps_wireless_pid() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+
+    let capabilities = mouse.capabilities().unwrap();
+
+    assert_eq!(transport.written(), connect_requests(CABLE));
+    assert_eq!(capabilities.polling_rates, PollingRate::ALL[..4].to_vec());
+    assert_eq!(mouse.info().product_id, 0x40A9);
+    assert_eq!(mouse.info().vendor_id, 0x046D);
+    assert_eq!(mouse.info().name, "PRO X SUPERLIGHT 2");
+    assert_eq!(mouse.connection(), Connection::Wired);
+}
+
+#[test]
+fn connect_while_mouse_asleep_is_disconnected() {
+    let transport = ScriptedTransport::default();
+    // Built here: the recorded "ping to slot 1 while the mouse was asleep"
+    // error, for the getFeature request (function byte 0x0a).
+    transport.push_short(&[0x10, 0x01, 0x8f, 0x00, 0x0a, 0x08, 0x00]);
+
+    let result = LogitechMouse::connect(transport, RECEIVER_SLOT, &MODELS[0], Connection::Wireless);
+
+    assert!(matches!(result, Err(Error::Disconnected)));
+}
+
+#[test]
+fn connect_without_dpi_feature_is_protocol_error_naming_it() {
+    let transport = ScriptedTransport::default();
+    // Built here: getFeature answering index 0, "not present".
+    transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x00]);
+
+    let result = LogitechMouse::connect(transport, RECEIVER_SLOT, &MODELS[0], Connection::Wireless);
+
+    let Err(Error::Protocol { message }) = result else {
+        panic!("expected a protocol error");
+    };
+    assert!(message.contains("0x2202"), "{message}");
+}
+
+#[test]
+fn connect_with_unterminated_dpi_list_stops_after_eight_pages() {
+    let transport = ScriptedTransport::default();
+    // Built here: pages full of 0x0101, a list that never ends.
+    let page = [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01,
+    ];
+    let pages = [&page[..]; 9];
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+
+    let result = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    );
+
+    assert!(matches!(result, Err(Error::Protocol { .. })));
+    let page_requests = transport
+        .written()
+        .iter()
+        .filter(|request| request[2] == 0x09 && request[3] == 0x2a)
+        .count();
+    assert_eq!(page_requests, 8);
+}
+
+#[test]
+fn apply_dpi_writes_recorded_set_request() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&GET_DPI_800);
+    // Built here: setDpi echoing its parameters, as in logitech.md [S11].
+    transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+
+    mouse.apply(Setting::Dpi(Dpi::new(800).unwrap())).unwrap();
+
+    let written = transport.written();
+    // logitech.md, setDpi example [S11] (`11 01 09 64 ...`), with our software ID A.
+    let expected_set = long(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+    assert_eq!(
+        written[written.len() - 2],
+        long(&[0x11, 0x01, 0x09, 0x5a, 0x00])
+    );
+    assert_eq!(written[written.len() - 1], expected_set);
+}
+
+#[test]
+fn apply_dpi_off_step_writes_nothing_and_is_invalid_value() {
+    let transport = ScriptedTransport::default();
+    // Built here: 100, then step 50 up to 44000, then the end marker.
+    let page = [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x32, 0xab, 0xe0, 0x00, 0x00,
+    ];
+    push_connect(
+        &transport,
+        RECEIVER_SLOT,
+        0x02,
+        &[&page],
+        &RATE_LIST_RECEIVER,
+    );
+    let mut mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )
+    .unwrap();
+    let before = transport.written_count();
+
+    let result = mouse.apply(Setting::Dpi(Dpi::new(175).unwrap()));
+
+    assert!(matches!(
+        result,
+        Err(Error::InvalidValue {
+            setting: SettingKind::Dpi,
+            ..
+        })
+    ));
+    assert_eq!(transport.written_count(), before);
+}
+
+#[test]
+fn apply_dpi_off_the_recorded_steps_writes_nothing_and_on_them_writes() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+
+    // 10000..=20000 goes in steps of 100 (logitech.md, getDpiList).
+    let rejected = mouse.apply(Setting::Dpi(Dpi::new(11_131).unwrap()));
+    let written_after_rejected = transport.written_count();
+    transport.push(&GET_DPI_800);
+    // Built here: setDpi echoing 11100 (0x2B5C) on both axes, lift-off 2.
+    transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x2b, 0x5c, 0x2b, 0x5c, 0x02]);
+    let accepted = mouse.apply(Setting::Dpi(Dpi::new(11_100).unwrap()));
+
+    assert!(matches!(
+        rejected,
+        Err(Error::InvalidValue {
+            setting: SettingKind::Dpi,
+            ref reason,
+        }) if reason.contains("11100 DPI")
+    ));
+    assert_eq!(written_after_rejected, before);
+    accepted.unwrap();
+    assert_eq!(
+        transport.written().last(),
+        Some(&long(&[
+            0x11, 0x01, 0x09, 0x6a, 0x00, 0x2b, 0x5c, 0x2b, 0x5c, 0x02
+        ]))
+    );
+}
+
+#[test]
+fn apply_dpi_above_maximum_writes_nothing_and_is_invalid_value() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+
+    let result = mouse.apply(Setting::DpiXy {
+        x: Dpi::new(800).unwrap(),
+        y: Dpi::new(44_100).unwrap(),
+    });
+
+    assert!(matches!(
+        result,
+        Err(Error::InvalidValue {
+            setting: SettingKind::DpiXy,
+            ..
+        })
+    ));
+    assert_eq!(transport.written_count(), before);
+}
+
+#[test]
+fn apply_dpi_error_reply_is_protocol_error() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&GET_DPI_800);
+    // Built here: the INVALID_ARGUMENT error of logitech.md [S8], for our
+    // setDpi request (function 6, software ID A).
+    transport.push(&[0x11, 0x01, 0xff, 0x09, 0x6a, 0x02]);
+
+    let result = mouse.apply(Setting::Dpi(Dpi::new(1600).unwrap()));
+
+    assert!(matches!(result, Err(Error::Protocol { .. })));
+}
+
+#[test]
+fn apply_rate_not_in_list_is_invalid_value() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    let before = transport.written_count();
+
+    let result = mouse.apply(Setting::PollingRate(PollingRate::Hz2000));
+
+    assert!(matches!(
+        result,
+        Err(Error::InvalidValue {
+            setting: SettingKind::PollingRate,
+            ..
+        })
+    ));
+    assert_eq!(transport.written_count(), before);
+}
+
+#[test]
+fn apply_rate_in_list_writes_set_rate() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: setRate (function 3) echoing index 4 = 2000 Hz (not yet confirmed).
+    transport.push(&[0x11, 0x01, 0x0c, 0x3a, 0x04]);
+
+    mouse
+        .apply(Setting::PollingRate(PollingRate::Hz2000))
+        .unwrap();
+
+    let written = transport.written();
+    assert_eq!(
+        written.last().unwrap(),
+        &long(&[0x11, 0x01, 0x0c, 0x3a, 0x04])
+    );
+}
+
+#[test]
+fn apply_lift_off_keeps_current_dpi() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&GET_DPI_800);
+    // Built here: setDpi echoing 800 / 800 with lift-off 3 = high.
+    transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03]);
+
+    mouse.apply(Setting::LiftOff(LiftOff::High)).unwrap();
+
+    let written = transport.written();
+    assert_eq!(
+        written.last().unwrap(),
+        &long(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03])
+    );
+}
+
+#[test]
+fn read_dpi_xy_returns_both_axes() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: the recorded getDpi layout with X 800 and Y 1600.
+    transport.push(&[
+        0x11, 0x01, 0x09, 0x5a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x06, 0x40, 0x06, 0x40, 0x02,
+    ]);
+
+    let setting = mouse.read(SettingKind::DpiXy).unwrap();
+
+    assert_eq!(
+        setting,
+        Setting::DpiXy {
+            x: Dpi::new(800).unwrap(),
+            y: Dpi::new(1600).unwrap()
+        }
+    );
+    assert_eq!(
+        transport.written().last().unwrap(),
+        &long(&[0x11, 0x01, 0x09, 0x5a, 0x00])
+    );
+}
+
+#[test]
+fn read_rate_and_lift_off_of_recorded_replies() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable report rate (0x8061, index 0x0C) Function 2 (current rate), parameter 0
+    transport.push(&[0x11, 0x01, 0x0c, 0x2a, 0x03]);
+    transport.push(&GET_DPI_800);
+
+    let rate = mouse.read(SettingKind::PollingRate).unwrap();
+    let lift_off = mouse.read(SettingKind::LiftOff).unwrap();
+
+    assert_eq!(rate, Setting::PollingRate(PollingRate::Hz1000));
+    assert_eq!(lift_off, Setting::LiftOff(LiftOff::Medium));
+}
+
+#[test]
+fn read_rate_on_receiver_asks_for_the_wireless_rate() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Report rate getter after a set, after `set polling-rate 2000`, parameter 1
+    transport.push(&[0x11, 0x01, 0x0c, 0x2a, 0x04]);
+
+    let rate = mouse.read(SettingKind::PollingRate).unwrap();
+
+    assert_eq!(rate, Setting::PollingRate(PollingRate::Hz2000));
+    assert_eq!(
+        transport.written().last().unwrap(),
+        &long(&[0x11, 0x01, 0x0c, 0x2a, 0x01])
+    );
+}
+
+#[test]
+fn read_rate_on_cable_asks_for_the_wired_rate() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Cable, 0x8061 function 2 (current rate), parameter 0 and parameter 1
+    transport.push(&[0x11, 0xff, 0x0c, 0x2a, 0x03]);
+
+    let rate = mouse.read(SettingKind::PollingRate).unwrap();
+
+    assert_eq!(rate, Setting::PollingRate(PollingRate::Hz1000));
+    assert_eq!(
+        transport.written().last().unwrap(),
+        &long(&[0x11, 0xff, 0x0c, 0x2a, 0x00])
+    );
+}
+
+#[test]
+fn battery_reads_percent_and_charging() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Cable, Unified battery getStatus (function 1)
+    transport.push(&[0x11, 0xff, 0x06, 0x1a, 0x5b, 0x08, 0x01, 0x01]);
+
+    let battery = mouse.battery().unwrap();
+
+    assert_eq!(battery, Some(Battery::new(91, true).unwrap()));
+    assert_eq!(
+        transport.written().last().unwrap(),
+        &long(&[0x11, 0xff, 0x06, 0x1a])
+    );
+}
+
+#[test]
+fn request_skips_unrelated_notification_before_answer() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on, then the mouse's events (battery event)
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x5c, 0x08, 0x00, 0x00]);
+    // Built here: the HID++ 1.0 error report (sub-ID 0x8F, unknown device) quoted in
+    // logitech.md ("Every program sees every reply"), answering another program's
+    // request (software ID 0xD), not ours.
+    transport.push_short(&[0x10, 0x01, 0x8f, 0x00, 0x1d, 0x08, 0x00]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Unified battery (0x1004, index 0x06) getStatus (function 1)
+    transport.push(&[0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08, 0x00, 0x00]);
+
+    let battery = mouse.battery().unwrap();
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(battery, Some(Battery::new(91, false).unwrap()));
+    assert_eq!(
+        event,
+        Some(DeviceEvent::Battery(Battery::new(92, false).unwrap()))
+    );
+}
+
+#[test]
+fn request_without_answer_is_transport_timeout() {
+    let (mut mouse, _transport) = connect_receiver().unwrap();
+
+    let result = mouse.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+}
+
+#[test]
+fn link_down_right_after_connect_is_disconnected() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(event, Some(DeviceEvent::Disconnected));
+}
+
+#[test]
+fn poll_event_off_then_on_is_disconnected_then_connected() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+
+    let first = mouse.poll_event(POLL_TIMEOUT).unwrap();
+    let second = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::Disconnected));
+    assert_eq!(second, Some(DeviceEvent::Connected));
+}
+
+#[test]
+fn poll_event_repeated_link_state_is_nothing() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, 0x41 reports that each followed G HUB's receiver register traffic (third)
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x22, 0xa9, 0x40]);
+    // Built here: the recorded "mouse switched off" notification, twice.
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+
+    let first = mouse.poll_event(POLL_TIMEOUT).unwrap();
+    let second = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::Disconnected));
+    assert_eq!(second, None);
+}
+
+#[test]
+fn poll_event_undecodable_battery_event_is_skipped() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: the recorded battery event layout with 101 %, which does not decode.
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x65, 0x08, 0x00, 0x00]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on, then the mouse's events (battery event)
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x5c, 0x08, 0x00, 0x00]);
+
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(
+        event,
+        Some(DeviceEvent::Battery(Battery::new(92, false).unwrap()))
+    );
+}
+
+#[test]
+fn request_keeps_only_the_newest_sixteen_notifications() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: 20 battery events (1 % to 20 %) in the recorded event layout.
+    for percent in 1..=20 {
+        transport.push(&[0x11, 0x01, 0x06, 0x00, percent, 0x08, 0x00, 0x00]);
+    }
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Unified battery (0x1004, index 0x06) getStatus (function 1)
+    transport.push(&[0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08, 0x00, 0x00]);
+
+    mouse.battery().unwrap();
+    let mut percents = Vec::new();
+    while let Some(DeviceEvent::Battery(battery)) = mouse.poll_event(POLL_TIMEOUT).unwrap() {
+        percents.push(battery.percent);
+    }
+
+    assert_eq!(percents, (5..=20).collect::<Vec<u8>>());
+}
+
+#[test]
+fn request_skipping_reports_until_deadline_is_timeout() {
+    let script = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&script, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    let transport = ChattyTransport { script, reads: 0 };
+    let mut mouse =
+        LogitechMouse::connect(transport, RECEIVER_SLOT, &MODELS[0], Connection::Wireless).unwrap();
+
+    let result = mouse.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+}
+
+#[test]
+fn poll_event_skips_other_slot() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: the recorded link-down notification for slot 2.
+    transport.push_short(&[0x10, 0x02, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    transport.push_short(&[0x10, 0x02, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(event, None);
+}
+
+#[test]
+fn poll_event_configure_me_again_is_one_connected() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on, then the mouse's events (0x1D4B at index 0x04)
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x01, 0x01]);
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x01, 0x01]);
+
+    let first = mouse.poll_event(POLL_TIMEOUT).unwrap();
+    let second = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::Connected));
+    assert_eq!(second, None);
+}
+
+#[test]
+fn poll_event_link_down_and_up_soon_after_a_connected_is_connected_again() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here from recorded reports (capture: docs/protocols/captures/logitech-pro-x-superlight-2.md,
+    // Connection notifications): a wake, then the link drops and comes back
+    // within the merge window.
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x01, 0x01]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+
+    let events = [(); 3].map(|()| mouse.poll_event(POLL_TIMEOUT).unwrap());
+
+    assert_eq!(
+        events,
+        [
+            Some(DeviceEvent::Connected),
+            Some(DeviceEvent::Disconnected),
+            Some(DeviceEvent::Connected),
+        ]
+    );
+}
+
+#[test]
+fn poll_event_repeated_link_up_while_up_is_nothing() {
+    // No reconnect was reported yet, so no merge window is open: only
+    // the unchanged link state makes this nothing.
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, after G HUB's receiver traffic
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x22, 0xa9, 0x40]);
+
+    let events = [(); 2].map(|()| mouse.poll_event(POLL_TIMEOUT).unwrap());
+
+    assert_eq!(events, [None, None]);
+}
+
+#[test]
+fn poll_event_wireless_status_without_configure_request_is_nothing() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: the recorded 0x1D4B event with [1] = 0.
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x00, 0x01]);
+
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(event, None);
+}
+
+#[test]
+fn take_control_switches_onboard_mouse_back_to_host_mode() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Sleep and wake, G HUB closed (getOnboardMode read 1 after the wake)
+    transport.push(&[0x11, 0x01, 0x0d, 0x2a, 0x01]);
+    // Built here: setOnboardMode echoing its parameter (not yet confirmed).
+    transport.push(&[0x11, 0x01, 0x0d, 0x1a, 0x02]);
+
+    mouse.take_control().unwrap();
+
+    assert_eq!(
+        transport.written()[before..],
+        [
+            long(&[0x11, 0x01, 0x0d, 0x2a]),
+            long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]),
+        ]
+    );
+}
+
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, Receiver ping
+// Recorded with software ID 0; ours is A.
+const RECEIVER_PING_ERROR: [u8; 7] = [0x10, 0xff, 0x8f, 0x00, 0x1a, 0x01, 0x00];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Cable, Ping
+const CABLE_PING: [u8; 7] = [0x11, 0xff, 0x00, 0x1a, 0x04, 0x02, 0x5a];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 1
+// The masked (`xx`) bytes are zero here.
+const PAIRING_SLOT_1: [u8; 12] = [
+    0x11, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00, 0x40, 0xa9, 0x00, 0x00, 0x02,
+];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Device name and pairing information, pairing information of slot 2
+const PAIRING_EMPTY: [u8; 7] = [0x10, 0xff, 0x8f, 0x83, 0xb5, 0x09, 0x00];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, Ping to slot 1 while the mouse was asleep
+// Answer to the getFeature that starts a connect (function 0, software ID A).
+const SLOT_ASLEEP: [u8; 7] = [0x10, 0x01, 0x8f, 0x00, 0x0a, 0x08, 0x00];
+const RECEIVER_PID: u16 = 0xC54D;
+const CABLE_PID: u16 = 0xC09B;
+
+// Opens the same script again for every transport `find_mice` asks for.
+fn opener(transport: &ScriptedTransport) -> impl FnMut() -> Result<ScriptedTransport> {
+    let transport = transport.clone();
+    move || Ok(transport.clone())
+}
+
+// Queues "nothing paired" for slots `first..=6`, twice each: an error
+// does not name the slot, so discovery asks once more.
+fn push_empty_slots(transport: &ScriptedTransport, first: u8) {
+    for _ in first..=6 {
+        transport.push_short(&PAIRING_EMPTY);
+        transport.push_short(&PAIRING_EMPTY);
+    }
+}
+
+// The pairing information reply of slot 1 with another wireless PID.
+fn pairing_with_pid(pid: u16) -> Vec<u8> {
+    let mut reply = PAIRING_SLOT_1.to_vec();
+    reply[7..9].copy_from_slice(&pid.to_be_bytes());
+    reply
+}
+
+#[test]
+fn find_mice_on_receiver_names_the_model_by_its_wireless_pid() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    transport.push(&PAIRING_SLOT_1);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice(RECEIVER_PID, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().name, "PRO X SUPERLIGHT 2");
+    assert_eq!(mice[0].info().product_id, 0x40A9);
+    assert_eq!(mice[0].connection(), Connection::Wireless);
+    let written = transport.written();
+    assert_eq!(
+        written[0],
+        long(&[0x11, 0xff, 0x00, 0x1a, 0x00, 0x00, 0x5a])
+    );
+    assert_eq!(written[1], [0x10, 0xff, 0x83, 0xb5, 0x20, 0x00, 0x00]);
+    assert_eq!(
+        written[2..2 + connect_requests(RECEIVER_SLOT).len()],
+        connect_requests(RECEIVER_SLOT)
+    );
+    assert_eq!(
+        written.last().unwrap(),
+        &[0x10, 0xff, 0x83, 0xb5, 0x25, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn find_mice_on_receiver_unknown_mouse_is_untested_with_its_own_name_and_pid() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    // Built here: the recorded reply with a wireless PID no model has.
+    transport.push(&pairing_with_pid(0x4099));
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_name(&transport, RECEIVER_SLOT);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice(RECEIVER_PID, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().name, "PRO X 2");
+    assert_eq!(mice[0].info().product_id, 0x4099);
+}
+
+#[test]
+fn find_mice_on_cable_connects_device_index_ff() {
+    let transport = ScriptedTransport::default();
+    transport.push(&CABLE_PING);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+
+    let mice = find_mice(CABLE_PID, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().product_id, 0x40A9);
+    assert_eq!(mice[0].connection(), Connection::Wired);
+    assert_eq!(transport.written()[1..], connect_requests(CABLE));
+}
+
+#[test]
+fn find_mice_on_receiver_with_sleeping_mouse_is_empty() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    transport.push(&PAIRING_SLOT_1);
+    transport.push_short(&SLOT_ASLEEP);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice(RECEIVER_PID, opener(&transport));
+
+    assert!(mice.is_empty());
+    // Ping, one pairing read of slot 1 and its connect attempt, two
+    // pairing reads of each other slot.
+    assert_eq!(transport.written_count(), 13);
+}
+
+#[test]
+fn find_mice_on_receiver_skips_reply_for_another_slot() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    // Built here: another program's pairing reply for slot 2, then ours.
+    let mut other = pairing_with_pid(0x4099);
+    other[4] = 0x21;
+    transport.push(&other);
+    transport.push(&PAIRING_SLOT_1);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice(RECEIVER_PID, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().product_id, 0x40A9);
+}
+
+#[test]
+fn find_mice_on_receiver_asks_again_after_pairing_error() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    // An error that may be another program's, then our reply.
+    transport.push_short(&PAIRING_EMPTY);
+    transport.push(&PAIRING_SLOT_1);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice(RECEIVER_PID, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().product_id, 0x40A9);
+    let written = transport.written();
+    assert_eq!(written[1], written[2]);
+}
+
+#[test]
+fn find_mice_unknown_cable_mouse_is_untested_with_its_own_name_and_pid() {
+    let transport = ScriptedTransport::default();
+    transport.push(&CABLE_PING);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    push_name(&transport, CABLE);
+
+    let mice = find_mice(0xC0FF, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().name, "PRO X 2");
+    assert_eq!(mice[0].info().product_id, 0xC0FF);
+    assert_eq!(
+        transport.written()[1..],
+        [connect_requests(CABLE), name_requests(CABLE)].concat()
+    );
+}
+
+#[test]
+fn find_mice_unknown_mouse_whose_name_fails_keeps_generic_name() {
+    let transport = ScriptedTransport::default();
+    transport.push(&CABLE_PING);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    // The name feature is found, then getCount gets no answer.
+    transport.push(&on(CABLE, &FEATURE_NAME));
+
+    let mice = find_mice(0xC0FF, opener(&transport));
+
+    assert_eq!(mice.len(), 1);
+    assert_eq!(mice[0].info().name, UNTESTED_MOUSE.name);
+}
+
+#[test]
+fn find_mice_without_answer_or_transport_is_empty() {
+    let silent = ScriptedTransport::default();
+
+    let unanswered = find_mice(CABLE_PID, opener(&silent));
+    let unopened = find_mice(CABLE_PID, || -> Result<ScriptedTransport> {
+        Err(Error::Disconnected)
+    });
+
+    assert!(unanswered.is_empty());
+    assert!(unopened.is_empty());
+}
+
+#[test]
+fn find_mice_noting_names_every_request_that_timed_out() {
+    let silent = ScriptedTransport::default();
+    let receiver = ScriptedTransport::default();
+    receiver.push_short(&RECEIVER_PING_ERROR);
+    receiver.push(&PAIRING_SLOT_1);
+    // Nothing more: the connect of slot 1 and every later pairing read time out.
+    let mut cable_notes = Vec::new();
+    let mut receiver_notes = Vec::new();
+
+    let cable = find_mice_noting(
+        CABLE_PID,
+        opener(&silent),
+        |_| false,
+        |note| {
+            cable_notes.push(note);
+        },
+    );
+    let mice = find_mice_noting(
+        RECEIVER_PID,
+        opener(&receiver),
+        |_| false,
+        |note| {
+            receiver_notes.push(note);
+        },
+    );
+
+    assert!(cable.is_empty() && mice.is_empty());
+    assert_eq!(cable_notes, ["probe of C09B: ping timed out"]);
+    let expected: Vec<String> =
+        std::iter::once("probe of C54D: connect of slot 1 timed out".to_owned())
+            .chain(
+                (2..=6).map(|slot| format!("probe of C54D: pairing read of slot {slot} timed out")),
+            )
+            .collect();
+    assert_eq!(receiver_notes, expected);
+}
+
+#[test]
+fn find_mice_noting_is_silent_without_timeouts() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    transport.push(&PAIRING_SLOT_1);
+    transport.push_short(&SLOT_ASLEEP);
+    push_empty_slots(&transport, 2);
+    let mut notes = Vec::new();
+
+    let mice = find_mice_noting(
+        RECEIVER_PID,
+        opener(&transport),
+        |_| false,
+        |note| {
+            notes.push(note);
+        },
+    );
+
+    assert!(mice.is_empty());
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn find_mice_except_skipped_cable_mouse_is_never_opened() {
+    let mut opened = 0;
+
+    let mice = find_mice_except(
+        CABLE_PID,
+        || -> Result<ScriptedTransport> {
+            opened += 1;
+            Ok(ScriptedTransport::default())
+        },
+        |product_id| product_id == 0x40A9,
+    );
+
+    assert!(mice.is_empty());
+    assert_eq!(opened, 0);
+}
+
+#[test]
+fn find_mice_except_skipped_receiver_mouse_is_not_connected() {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    transport.push(&PAIRING_SLOT_1);
+    push_empty_slots(&transport, 2);
+
+    let mice = find_mice_except(RECEIVER_PID, opener(&transport), |product_id| {
+        product_id == 0x40A9
+    });
+
+    assert!(mice.is_empty());
+    // Ping, the pairing read of slot 1, two pairing reads of each other
+    // slot; nothing is sent to the mouse.
+    assert_eq!(transport.written_count(), 12);
+}
+
+// Queues the receiver's reports of one sleep and wake with G HUB closed,
+// another program polling the receiver meanwhile.
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Sleep and wake, G HUB closed
+fn push_sleep_and_wake(transport: &ScriptedTransport) {
+    // Mouse fell asleep.
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    // Poller while the mouse was asleep, twice.
+    for _ in 0..2 {
+        transport.push_short(&[0x10, 0xff, 0x81, 0x00, 0x00, 0x01, 0x00]);
+        transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+        transport.push_short(&[0x10, 0xff, 0x80, 0x02, 0x00, 0x00, 0x00]);
+        transport.push_short(&[0x10, 0x01, 0x8f, 0x00, 0x1e, 0x08, 0x00]);
+    }
+    // Mouse moved, wake.
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x01, 0x01]);
+    transport.push(&[0x11, 0x01, 0x04, 0x00, 0x01, 0x01, 0x01]);
+    transport.push(&[0x11, 0x01, 0x09, 0x00, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+    transport.push(&[0x11, 0x01, 0x0c, 0x00, 0x01, 0x03]);
+    transport.push(&[0x11, 0x01, 0x00, 0x0f, 0x00]);
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x5c, 0x08, 0x00]);
+    // Poller's next 0x41 reports after the wake.
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x22, 0xa9, 0x40]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+}
+
+#[test]
+fn take_notes_gives_raw_bytes_of_each_notification_once() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_sleep_and_wake(&transport);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+
+    let notes = mouse.take_notes();
+
+    assert_eq!(notes.first().unwrap(), "10 01 41 11 62 a9 40");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.starts_with("11 01 04 00 01 01 01"))
+    );
+    // The other program's reports (index 0xFF, 0x8F errors) are not notes.
+    assert!(
+        notes
+            .iter()
+            .all(|note| note.starts_with("10 01 41") || note.starts_with("11 01"))
+    );
+    assert_eq!(mouse.take_notes(), Vec::<String>::new());
+}
+
+#[test]
+fn poll_event_captured_sleep_and_wake_is_disconnected_then_connected() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_sleep_and_wake(&transport);
+
+    let mut events = Vec::new();
+    while let Some(event) = mouse.poll_event(POLL_TIMEOUT).unwrap() {
+        events.push(event);
+    }
+
+    assert_eq!(
+        events,
+        [
+            DeviceEvent::Disconnected,
+            DeviceEvent::Connected,
+            DeviceEvent::Battery(Battery::new(92, false).unwrap()),
+        ]
+    );
+}

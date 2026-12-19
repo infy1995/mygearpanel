@@ -94,6 +94,27 @@ pub trait Device {
     /// Returns a transport/protocol error if talking to the device fails.
     fn battery(&mut self) -> Result<Option<Battery>>;
 
+    /// Makes the device take its settings from the computer again after a
+    /// reconnect, before saved settings are sent.
+    ///
+    /// Some devices fall back to settings stored in themselves when they
+    /// wake up (a Logitech mouse returns to onboard mode). The default does
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn take_control(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Takes the diagnostic notes gathered since the last call, oldest
+    /// first, for a log: for example the raw bytes of each notification
+    /// the device sent. The default has none.
+    fn take_notes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Waits up to `timeout` for the device to report something on its own.
     ///
     /// Returns `None` if nothing happened in that time.
