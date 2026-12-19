@@ -467,6 +467,7 @@ Restore: `set dpi 800`, `set lift-off medium`, `set polling-rate 1000`:
 Another program read the DPI meanwhile (software ID E), and the
 receiver answered a register request of another program
 (`10 ff 8f 83 b5 09 00`); both are not ours.
+
 ## Report rate getter after a set
 
 Recorded 2026-12-20, receiver slot 1, G HUB closed. getRate (0x8061
@@ -494,6 +495,52 @@ After `set polling-rate 2000`:
 
 After `set polling-rate 1000`: both answered `03` again (same bytes as
 "Before"), and `omnigear get polling-rate` printed `1000 Hz`.
+
+## Device name and pairing information
+
+Recorded 2026-12-20, receiver slot 1, G HUB closed, read only (throwaway
+probe over `HidInterfaceTransport`). Bytes of the pairing reply that
+OmniGear does not use (they identify the unit) were masked by the probe
+before printing and are shown as `xx`.
+
+getFeature `0x0005`:
+
+```text
+> 11 01 00 0a 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 00 0a 03 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+getCount:
+
+```text
+> 11 01 03 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 03 0a 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+getDeviceName offset 0 (`PRO X 2`), then offset 7, past the end:
+
+```text
+> 11 01 03 1a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 03 1a 50 52 4f 20 58 20 32 00 00 00 00 00 00 00 00 00
+> 11 01 03 1a 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 ff 03 1a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Pairing information of slot 1 (short request on usage `0x0001`, long
+reply):
+
+```text
+> 10 ff 83 b5 20 00 00
+< 11 ff 83 b5 20 xx xx 40 a9 xx xx 02 xx xx xx xx xx xx xx xx
+```
+
+Pairing information of slot 2 (nothing paired):
+
+```text
+> 10 ff 83 b5 21 00 00
+< 10 ff 8f 83 b5 09 00
+```
+
 ## Feature set, all entries
 
 Recorded 2026-12-19, receiver, slot 1, G HUB running. getFeatureId

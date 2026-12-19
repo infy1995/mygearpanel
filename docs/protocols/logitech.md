@@ -37,8 +37,10 @@ answered with short 1.0 errors on usage `0x0001`
 ([capture](captures/logitech-pro-x-superlight-2.md), "Receiver") [S9].
 
 The wireless PID is not a USB product ID: the receiver reports it in its
-connection notification (see below), and the mouse returns it in its model
-ID (`40A9C09B0000`: wireless PID followed by USB PID) [S5].
+connection notification and in its pairing information (see below), and
+the mouse returns it in its model ID (`40A9C09B0000`: wireless PID
+followed by USB PID) [S5]. OmniGear reads it from the pairing
+information.
 
 ## Report format
 
@@ -339,8 +341,46 @@ index [S2][S4]:
 - Never used by OmniGear: functions 5..8 (profile memory read and write)
   and every other function of this feature.
 
-### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
+### Device name and type (0x0005)
 
+- **getCount** (function 0): reply `[0]` = length of the name in bytes
+  [S7][S2].
+- **getDeviceName** (function 1): request `[0]` = offset into the name;
+  reply = the name bytes from that offset, as many as fit (16 in a long
+  report), zero-padded after the end. The host asks again with the next
+  offset until it has the whole length [S7][S2]. An offset at the end of
+  the name is refused with 2.0 error `0x02` (invalid argument) [S9].
+- Function 2 (device type) is not used.
+- Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Device
+  name and pairing information": index `0x03`, length 7, name `PRO X 2`
+  (the mouse's own name, shorter than the product name).
+
+### Receiver: pairing information (HID++ 1.0 register 0xB5)
+
+A long register read (sub-ID `0x83`) of register `0xB5` with
+sub-register `0x20 + slot - 1` returns what the receiver keeps about the
+device paired in that slot [S2][S7]. Request, a short report to the
+receiver itself, written to usage `0x0001`: `10 ff 83 b5 2n 00 00`. Reply,
+a long report:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| 0..4 | 4 | `11 ff 83 b5` |
+| 4 | 1 | echo of the sub-register |
+| 7..9 | 2 | wireless PID, big endian |
+| 11 | 1 | low nibble: device kind (2 = mouse) |
+
+Only these fields are used. The other bytes are not described here and
+never stored or shown; Solaar reads the device's serial number from the
+neighbouring sub-registers `0x3n` [S2], which OmniGear never asks for. An
+empty slot answers with HID++ 1.0 error `0x09` [S9]. Sources: [S2]
+(`receiver.py`, `hidpp10_constants.py`: register `0x2B5`, sub-register
+`0x20` + slot, PID at reply `[3..5]` of the register data), [S7]
+(`HIDPP_GET_LONG_REGISTER` `0x83`, `HIDPP_REG_PAIRING_INFORMATION`
+`0xB5`). Confirmed: [capture](captures/logitech-pro-x-superlight-2.md),
+"Device name and pairing information" (slot 1: `40 a9`, kind 2).
+
+### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
 Sent by the receiver on its own when a paired device connects or drops
 out [S2][S6]:
 
@@ -420,7 +460,7 @@ known yet).
 | `0x00` | `0x0000` | Root [S12] | | 2 | used |
 | `0x01` | `0x0001` | Feature set [S12] | | 2 | used |
 | `0x02` | `0x0003` | Device information [S12] | | 7 | internal |
-| `0x03` | `0x0005` | Device name and type [S12] | | 5 | internal |
+| `0x03` | `0x0005` | Device name and type [S12] | | 5 | used (name) |
 | `0x04` | `0x1D4B` | Wireless device status [S12] | | 0 | used (reconnect event) |
 | `0x05` | `0x0020` | Config change [S12] | | 0 | internal |
 | `0x06` | `0x1004` | Unified battery [S2] | | 5 | used |
@@ -483,22 +523,30 @@ Notes:
   (root getProtocolVersion) to index `0xFF` tells the two apart: a HID++
   2.0 reply means a device on a cable, which is used at `0xFF`; a HID++
   1.0 error other than "unknown device" means a receiver [S12][S9]. On a
-  receiver OmniGear tries slots 1 to 6. This is our choice, not a
-  documented limit: the Superlight 2 receiver has two slots [S10], and a
-  slot beyond that answered "unknown device" like an empty one [S9]. A
-  slot that answers "unknown device" (empty, or the mouse sleeps) is left
-  out. Every device with 0x2202 and 0x8061 becomes a mouse.
-- **Naming a mouse.** On a cable its USB product ID names the model. Behind a
-  receiver the wireless PID would, but it only comes in the 0x41
-  notification, which the receiver sends on a link change and not on
-  request, and the 0x0003 model ID function is not described here. So a
-  mouse behind a receiver is taken for the model that ships with that
-  receiver when exactly one known model does (the Superlight 2 for
-  `0xC54D`); otherwise it is shown as an untested "Logitech HID++ mouse"
-  with the interface's product ID. The name from 0x0005 is not used for
-  the same reason (its functions are not described here).
-- **Cable before receiver.** When the same mouse is found on both, it is
-  listed once, on the cable. In practice the receiver already answers
+  receiver OmniGear reads the pairing information of slots 1 to 6. This
+  is our choice, not a documented limit: the Superlight 2 receiver has two
+  slots [S10]. A slot without a pairing (error `0x09`) is skipped; a
+  paired slot whose mouse answers "unknown device" (asleep, off, on the
+  cable) is left out. Every device with 0x2202 and 0x8061 becomes a mouse.
+- **Naming a mouse.** The model comes from the mouse, never from the
+  receiver: the model row is found by the mouse's own product ID (its USB
+  PID on a cable, the wireless PID from the pairing information behind a
+  receiver). A known model is shown with its row's name, the product name
+  (the Superlight 2 calls itself "PRO X 2" through 0x0005). A mouse
+  without a row is shown as untested, with its own product ID and the
+  name it gives itself through 0x0005; if that name cannot be read, it
+  keeps the generic name and still works.
+- **Pairing reads next to other programs.** G HUB may read the same
+  register at the same time. A pairing reply counts only with our
+  sub-register; an error does not name it, so after an error the slot is
+  asked once more before it counts as empty.
+- **Discovery cost.** Every Logitech interface with an `FF00` usage
+  `0x0002` collection that does not answer the ping costs one request
+  timeout (1 s) during discovery.
+- **Cable before receiver.** When the same known model is found on both,
+  it is listed once, on the cable (devices are compared by vendor and
+  product ID). An unknown model has different product IDs on the two
+  connections, so it may be listed twice. In practice the receiver already answers
   "unknown device" for a mouse on the cable (see "Cable").
 
 ## Open questions
@@ -551,7 +599,8 @@ from it.
 - [S2] Solaar, <https://github.com/pwr-Solaar/Solaar>, files
   `lib/logitech_receiver/hidpp20.py`, `hidpp20_constants.py`,
   `settings_templates.py`, `base.py`, `notifications.py`, master read
-  2026-12-19.
+  2026-12-19; `receiver.py`, `hidpp10_constants.py` (pairing register)
+  read 2026-12-20.
 - [S3] libratbag, <https://github.com/libratbag/libratbag>, `src/hidpp20.c`,
   `src/hidpp20.h`, master read 2026-12-19.
 - [S4] libratbag pull request 1676, "Support for Logitech G Pro X
@@ -565,7 +614,8 @@ from it.
   receiver `0xC54D`, connection notification layout.
 - [S7] Linux kernel, `drivers/hid/hid-logitech-hidpp.c`,
   <https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c>:
-  report IDs, error codes, root functions, unified battery.
+  report IDs, error codes, root functions, unified battery; device name
+  (0x0005) and the pairing register, read 2026-12-20.
 - [S8] Solaar issue 3372, "LOW LOD write fails (INVALID_ARGUMENT)",
   <https://github.com/pwr-Solaar/Solaar/issues/3372>.
 - [S9] Our capture,
