@@ -40,12 +40,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE,
     WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::Error;
 use crate::canvas::{D2dCanvas, StrokeStyles};
 use crate::icon::WindowIcons;
 use crate::text::TextSystem;
+
+/// Class name of the app's window; a second instance finds the first one's
+/// window by it.
+pub(crate) const WINDOW_CLASS: PCWSTR = w!("OmniGearWindow");
 
 /// Posted by [`Proxy::send`] to make the UI thread read new messages.
 const WM_APP_WAKE: u32 = WM_APP + 1;
@@ -81,7 +85,8 @@ pub struct WindowConfig {
 
 /// Opens a window showing `view(&model)` and runs until it is closed.
 ///
-/// Clicks become messages for `update`. `update` gets a [`Proxy`] it can
+/// Clicks become messages for `update`. `start` runs once when the window
+/// is shown, and `update` on every message; both get a [`Proxy`] they can
 /// clone into worker threads to send messages back later; they are handled
 /// on the UI thread like clicks.
 ///
@@ -91,6 +96,7 @@ pub struct WindowConfig {
 pub fn run_app<Model, Msg>(
     config: &WindowConfig,
     model: Model,
+    start: impl FnOnce(&Proxy<Msg>),
     mut update: impl FnMut(&mut Model, Msg, &Proxy<Msg>) + 'static,
     view: impl Fn(&Model) -> Element<Msg> + 'static,
 ) -> Result<(), Error>
@@ -114,9 +120,10 @@ where
         let _ = unsafe { PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0)) };
     });
 
+    let update_proxy = proxy.clone();
     let program = Program::new(
         model,
-        move |model: &mut Model, msg| update(model, msg, &proxy),
+        move |model: &mut Model, msg| update(model, msg, &update_proxy),
         view,
         config.theme.clone(),
     );
@@ -133,6 +140,7 @@ where
     // SAFETY: `hwnd` is our window; the return value is the previous
     // visibility, not an error.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    start(&proxy);
 
     let result = message_loop();
     // SAFETY: plain query of a handle.
@@ -460,7 +468,7 @@ fn create_window<Model: 'static, Msg: Clone + Send + 'static>(
     let instance = unsafe { GetModuleHandleW(None)? };
     // SAFETY: loads a shared system cursor.
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW)? };
-    let class_name = w!("OmniGearWindow");
+    let class_name = WINDOW_CLASS;
     let class = WNDCLASSEXW {
         cbSize: size_of_u32::<WNDCLASSEXW>(),
         style: CS_HREDRAW | CS_VREDRAW,

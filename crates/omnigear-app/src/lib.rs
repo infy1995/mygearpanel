@@ -3,6 +3,7 @@
 //! Everything here is plain safe Rust and unit tested on any OS:
 //!
 //! - [`app`]: model, messages, `update` and the main page,
+//! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`options`]: command line options,
 //! - [`settings_store`]: the settings remembered for each device,
@@ -21,6 +22,7 @@ use omnigear_ui::Proxy;
 use crate::app::Msg;
 
 pub mod app;
+pub mod devices;
 pub mod gallery;
 pub mod options;
 pub mod settings_store;

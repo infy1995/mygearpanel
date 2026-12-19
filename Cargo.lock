@@ -532,6 +532,7 @@ dependencies = [
  "omnigear-core",
  "omnigear-devices",
  "omnigear-i18n",
+ "omnigear-logitech",
  "omnigear-ui",
  "omnigear-win",
  "velopack",

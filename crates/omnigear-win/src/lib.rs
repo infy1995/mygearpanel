@@ -15,7 +15,9 @@
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `omnigear_core::Transport` over one collection (`HidTransport`) or
 //!   over all collections of one interface (`HidInterfaceTransport`),
-//! - tells whether a program runs (`is_process_running`).
+//! - tells whether a program runs (`is_process_running`, `any_process_running`),
+//! - keeps one copy of the app running (`SingleInstance`) and brings the
+//!   running copy's window to the front (`show_running_window`).
 //!
 //! Every `unsafe` block does one thing and says why it is sound in a
 //! `// SAFETY:` comment (clippy checks both).
@@ -39,6 +41,8 @@ mod hid;
 #[cfg(windows)]
 mod icon;
 #[cfg(windows)]
+mod instance;
+#[cfg(windows)]
 mod locale;
 #[cfg(windows)]
 mod process;
@@ -54,9 +58,11 @@ pub use error::Error;
 #[cfg(windows)]
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
+pub use instance::{SingleInstance, show_running_window};
+#[cfg(windows)]
 pub use locale::user_language;
 #[cfg(windows)]
-pub use process::is_process_running;
+pub use process::{any_process_running, is_process_running};
 #[cfg(windows)]
 pub use screenshot::render_to_png;
 #[cfg(windows)]

@@ -19,7 +19,33 @@ mod hid;
 /// systems other than Windows the list is empty.
 #[must_use]
 pub fn connected_devices() -> Vec<Box<dyn Device + Send>> {
-    prefer_cable(found_devices())
+    connected_devices_except(&|_, _| false)
+}
+
+/// Returns every supported device that is connected and answers, like
+/// [`connected_devices`], except those `skip` names by vendor and product
+/// ID (the ID of [`DeviceInfo`](omnigear_core::DeviceInfo)).
+///
+/// A skipped device gets no second handle and no second connect: it is
+/// left out before anything is sent to it. A program that already talks
+/// to a device skips it when it looks for others.
+#[must_use]
+pub fn connected_devices_except(skip: &dyn Fn(u16, u16) -> bool) -> Vec<Box<dyn Device + Send>> {
+    connected_devices_noting(skip, &mut |_| {})
+}
+
+/// Returns every supported device that is connected and answers, except
+/// those `skip` names, like [`connected_devices_except`], and calls `note`
+/// with one line for every probe request that cost a timeout.
+///
+/// A timeout makes the search slow, so a program can log where it came
+/// from.
+#[must_use]
+pub fn connected_devices_noting(
+    skip: &dyn Fn(u16, u16) -> bool,
+    note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
+    prefer_cable(found_devices(skip, note))
 }
 
 /// Keeps one device per vendor and product ID, the one on a cable when
@@ -39,15 +65,22 @@ fn prefer_cable(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device + Se
         .collect()
 }
 
-/// Asks every driver for its devices.
+/// Asks every driver for its devices, except those `skip` names; `note`
+/// gets a line for every probe that timed out.
 #[cfg(windows)]
-fn found_devices() -> Vec<Box<dyn Device + Send>> {
-    hid::logitech_devices()
+fn found_devices(
+    skip: &dyn Fn(u16, u16) -> bool,
+    note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
+    hid::logitech_devices(skip, note)
 }
 
 /// Finds nothing: only Windows is supported for now.
 #[cfg(not(windows))]
-fn found_devices() -> Vec<Box<dyn Device + Send>> {
+fn found_devices(
+    _skip: &dyn Fn(u16, u16) -> bool,
+    _note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
     Vec::new()
 }
 

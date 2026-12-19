@@ -5,12 +5,14 @@
 //! thread). [`view`] describes the screen; it only composes widgets of
 //! `omnigear_ui::widget`. Neither touches the OS, so both are unit tested.
 
-use omnigear_core::{DeviceInfo, DeviceKind};
+use omnigear_core::{DeviceInfo, DeviceKind, Setting};
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{Button, Card, Icon, IconTone, Label, Pill, SegmentedControl};
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
+use crate::devices::{DeviceFailure, DeviceView, SaveFailure};
 use crate::gallery::{self, Gallery, GalleryMsg};
+use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult};
 
 /// The name of the app, the same in every language.
@@ -73,6 +75,15 @@ pub struct Model {
     pub language: Language,
     /// Connected devices, in the order found.
     pub devices: Vec<DeviceSummary>,
+    /// The devices as the device worker last reported them.
+    pub device_views: Vec<DeviceView>,
+    /// The last problem of the device worker, until the next one.
+    pub device_problem: Option<DeviceProblem>,
+    /// Whether the device worker is still looking for the devices at start;
+    /// the page shows that instead of "no devices".
+    pub searching: bool,
+    /// Whether G HUB runs and may overwrite the settings.
+    pub g_hub_running: bool,
     /// Index of the selected device in `devices`.
     pub selected_device: usize,
     /// The update check.
@@ -100,6 +111,17 @@ impl Model {
     }
 }
 
+/// A problem of the device worker, for the page to word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceProblem {
+    /// A device did not take or give a setting.
+    Failed(DeviceFailure),
+    /// The settings file was not saved.
+    NotSaved(SaveFailure),
+    /// The device worker could not start.
+    WorkerNotStarted(std::io::ErrorKind),
+}
+
 /// Something that happened in the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
@@ -113,6 +135,20 @@ pub enum Msg {
     SetLanguage(Language),
     /// Something happened on the gallery page.
     Gallery(GalleryMsg),
+    /// The user changed a setting of a device.
+    ApplySetting(DeviceKey, Setting),
+    /// The device worker started looking for the devices.
+    SearchingDevices,
+    /// The device worker reports the devices it knows.
+    DevicesChanged(Vec<DeviceView>),
+    /// A device did not take or give a setting.
+    ApplyFailed(DeviceFailure),
+    /// The settings file was not saved; the values stay in memory.
+    SaveFailed(SaveFailure),
+    /// The device worker thread could not start.
+    DeviceWorkerFailed(std::io::ErrorKind),
+    /// G HUB started (`true`) or stopped (`false`).
+    GHubRunning(bool),
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -123,6 +159,9 @@ pub enum Effect {
     /// Check for updates on a worker thread and send
     /// [`Msg::UpdateChecked`] when done.
     CheckForUpdates,
+    /// Send [`Command::Apply`](crate::devices::Command::Apply) to the
+    /// device worker.
+    ApplySetting(DeviceKey, Setting),
 }
 
 /// Changes `model` for `msg`.
@@ -151,6 +190,40 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::Gallery(msg) => {
             gallery::update(&mut model.gallery, msg);
+            Effect::None
+        }
+        Msg::ApplySetting(device, setting) => Effect::ApplySetting(device, setting),
+        Msg::SearchingDevices => {
+            model.searching = true;
+            Effect::None
+        }
+        Msg::DevicesChanged(views) => {
+            model.searching = false;
+            model.devices = views
+                .iter()
+                .map(|view| DeviceSummary::from_info(&view.info))
+                .collect();
+            if model.selected_device >= model.devices.len() {
+                model.selected_device = 0;
+            }
+            model.device_views = views;
+            Effect::None
+        }
+        Msg::ApplyFailed(failure) => {
+            model.device_problem = Some(DeviceProblem::Failed(failure));
+            Effect::None
+        }
+        Msg::SaveFailed(failure) => {
+            model.device_problem = Some(DeviceProblem::NotSaved(failure));
+            Effect::None
+        }
+        Msg::DeviceWorkerFailed(kind) => {
+            model.searching = false;
+            model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
+            Effect::None
+        }
+        Msg::GHubRunning(running) => {
+            model.g_hub_running = running;
             Effect::None
         }
     }
@@ -292,6 +365,7 @@ mod tests {
     use omnigear_ui::{RecordingCanvas, Theme};
 
     use super::*;
+    use crate::devices::{FailedAction, FailureReason};
     use crate::updates::UpdateStatus;
 
     fn device(name: &str, kind: DeviceKind) -> DeviceSummary {
@@ -468,6 +542,106 @@ mod tests {
 
         assert!(!messages.contains(&Msg::CheckForUpdates), "{messages:?}");
         assert!(texts(&model).contains(&"Checking for updates...".to_owned()));
+    }
+
+    #[test]
+    fn update_devices_changed_lists_the_workers_devices() {
+        let view = DeviceView {
+            key: DeviceKey::new(0x046d, 0xc547),
+            info: DeviceInfo {
+                vendor_id: 0x046d,
+                product_id: 0xc547,
+                name: "Test Mouse".to_owned(),
+                kind: DeviceKind::Mouse,
+            },
+            connection: None,
+            capabilities: omnigear_core::Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: false,
+            },
+            supported: Vec::new(),
+            settings: Vec::new(),
+            battery: None,
+        };
+        let mut model = Model::new(
+            Page::Main,
+            Language::English,
+            vec![
+                device("A", DeviceKind::Mouse),
+                device("B", DeviceKind::Mouse),
+            ],
+        );
+        model.selected_device = 1;
+
+        update(&mut model, Msg::DevicesChanged(vec![view.clone()]));
+
+        assert_eq!(model.devices, [device("Test Mouse", DeviceKind::Mouse)]);
+        assert_eq!(model.device_views, [view]);
+        assert_eq!(model.selected_device, 0);
+    }
+
+    #[test]
+    fn update_apply_setting_asks_for_the_worker() {
+        let key = DeviceKey::new(0x046d, 0x40a9);
+        let setting = Setting::LiftOff(omnigear_core::LiftOff::Low);
+
+        let effect = update(&mut Model::default(), Msg::ApplySetting(key, setting));
+
+        assert_eq!(effect, Effect::ApplySetting(key, setting));
+    }
+
+    #[test]
+    fn update_worker_reports_are_kept_in_model() {
+        let mut model = Model::default();
+
+        let failure = DeviceFailure {
+            device: DeviceKey::new(0x046d, 0x40a9),
+            action: FailedAction::Apply,
+            setting: Some(omnigear_core::SettingKind::Dpi),
+            reason: FailureReason::TimedOut,
+        };
+
+        update(&mut model, Msg::GHubRunning(true));
+        update(&mut model, Msg::ApplyFailed(failure));
+
+        assert!(model.g_hub_running);
+        assert_eq!(model.device_problem, Some(DeviceProblem::Failed(failure)));
+    }
+
+    #[test]
+    fn update_searching_lasts_until_the_first_device_list() {
+        let mut model = Model::default();
+
+        update(&mut model, Msg::SearchingDevices);
+        let searching = model.searching;
+        update(&mut model, Msg::DevicesChanged(Vec::new()));
+
+        assert!(searching);
+        assert!(!model.searching);
+    }
+
+    #[test]
+    fn update_worker_start_failure_ends_searching_and_is_kept() {
+        let mut model = Model {
+            searching: true,
+            ..Model::default()
+        };
+
+        update(
+            &mut model,
+            Msg::DeviceWorkerFailed(std::io::ErrorKind::OutOfMemory),
+        );
+
+        assert!(!model.searching);
+        assert_eq!(
+            model.device_problem,
+            Some(DeviceProblem::WorkerNotStarted(
+                std::io::ErrorKind::OutOfMemory
+            ))
+        );
     }
 
     #[test]

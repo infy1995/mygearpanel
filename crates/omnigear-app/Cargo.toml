@@ -24,6 +24,11 @@ velopack.workspace = true
 omnigear-win = { path = "../omnigear-win" }
 
 # Embeds the app icon (omnigear-app.rc) into the Windows executable.
+# The sleep and wake test drives the real Logitech driver with recorded
+# reports.
+[dev-dependencies]
+omnigear-logitech = { path = "../omnigear-logitech" }
+
 [build-dependencies]
 embed-resource.workspace = true
 

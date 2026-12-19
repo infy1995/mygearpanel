@@ -15,6 +15,15 @@ use crate::window::size_of_u32;
 /// Returns `false` if Windows cannot list the processes.
 #[must_use]
 pub fn is_process_running(exe_name: &str) -> bool {
+    any_process_running(&[exe_name])
+}
+
+/// Tells whether a process with any of the executable names `exe_names`
+/// runs now, ignoring case, from one list of the processes.
+///
+/// Returns `false` if Windows cannot list the processes.
+#[must_use]
+pub fn any_process_running(exe_names: &[&str]) -> bool {
     // SAFETY: plain call; process id 0 means "all processes".
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return false;
@@ -30,7 +39,10 @@ pub fn is_process_running(exe_name: &str) -> bool {
     // SAFETY: `snapshot` is open and `entry` a live local with its size set.
     let mut found = unsafe { Process32FirstW(snapshot, &raw mut entry) };
     while found.is_ok() {
-        if exe_name_matches(&entry.szExeFile, exe_name) {
+        if exe_names
+            .iter()
+            .any(|name| exe_name_matches(&entry.szExeFile, name))
+        {
             return true;
         }
         // SAFETY: as above.
@@ -71,6 +83,24 @@ mod tests {
         let running = is_process_running(&name.to_uppercase());
 
         assert!(running, "{name} not found");
+    }
+
+    #[test]
+    fn any_process_running_finds_one_of_several_names() {
+        let exe = std::env::current_exe().ok();
+        let name = exe.as_deref().and_then(std::path::Path::file_name);
+        let name = name.and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+
+        let running = any_process_running(&["no-such-program-omnigear.exe", name]);
+
+        assert!(running, "{name} not found");
+    }
+
+    #[test]
+    fn any_process_running_without_match_is_false() {
+        let running = any_process_running(&["no-such-program-omnigear.exe", "nor-this-one.exe"]);
+
+        assert!(!running);
     }
 
     #[test]

@@ -119,6 +119,23 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   the caller starts it on a worker thread, which reports back with a message
   through a `Proxy` (a channel plus a posted window message that wakes the
   UI thread).
+- The devices belong to one long-lived thread, the device worker
+  (`omnigear-app/src/devices.rs`), started when the window is shown. It
+  takes `devices::Command`s (`Effect::ApplySetting` becomes
+  `Command::Apply`) and reports `Msg::SearchingDevices`,
+  `Msg::DevicesChanged` (only when the list changed), `Msg::ApplyFailed`,
+  `Msg::SaveFailed` and `Msg::GHubRunning`; failures are data
+  (`DeviceFailure`, `SaveFailure`) that the page words in its language. It
+  sends the saved settings again on every connect (start,
+  `DeviceEvent::Connected`, a rescan that finds the device, G HUB closed)
+  and lists the HID devices again every `RESCAN_INTERVAL` (3 s) while a
+  device is missing, skipping connected devices before anything is sent to
+  them. On a reconnect it first calls `Device::take_control` (Logitech:
+  back to host mode, the mouse wakes in onboard mode), then sends the
+  values. Requests for the same setting are merged, so only the latest
+  value is sent. Setting `OMNIGEAR_LOG=<file>` makes the worker append a
+  diagnostic log (raw notification bytes, device events, rescans, every
+  value sent or read).
 
 ## Updates
 

@@ -560,6 +560,13 @@ Notes:
   never writes profile memory. Cost: the values are not stored in the mouse,
   so OmniGear sends them again on every connect. On exit OmniGear leaves
   the mouse in host mode (owner's decision).
+- **First run on a mouse in onboard mode.** With no saved settings OmniGear
+  reads the mouse's current values and saves them, but the driver switches
+  to host mode while it connects, so it reads them after the switch.
+  Whether getDpi and getRate give the active onboard profile's values or
+  the host-mode values is not known, so the first saved values may differ
+  from what the mouse used in onboard mode. Reading them before the switch
+  would not settle that either, so the driver does not try.
 
 - **Finding the mice (discovery).** Every Logitech HID interface with an
   `FF00` usage `0x0002` collection is probed, known model or not. A ping
