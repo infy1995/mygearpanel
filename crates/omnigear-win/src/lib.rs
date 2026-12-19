@@ -11,7 +11,10 @@
 //! - turns mouse and keyboard messages into `omnigear_ui::InputEvent`s,
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
 //!   the look can be checked without opening a window,
-//! - tells the language Windows is shown in (`user_language`).
+//! - tells the language Windows is shown in (`user_language`),
+//! - lists HID interfaces (`hid_devices`) and implements
+//!   `omnigear_core::Transport` over one of them (`HidTransport`),
+//! - tells whether a program runs (`is_process_running`).
 //!
 //! Every `unsafe` block does one thing and says why it is sound in a
 //! `// SAFETY:` comment (clippy checks both).
@@ -31,9 +34,13 @@ mod canvas;
 #[cfg(windows)]
 mod error;
 #[cfg(windows)]
+mod hid;
+#[cfg(windows)]
 mod icon;
 #[cfg(windows)]
 mod locale;
+#[cfg(windows)]
+mod process;
 #[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
@@ -44,7 +51,11 @@ mod window;
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]
+pub use hid::{HidDeviceInfo, HidTransport, hid_devices};
+#[cfg(windows)]
 pub use locale::user_language;
+#[cfg(windows)]
+pub use process::is_process_running;
 #[cfg(windows)]
 pub use screenshot::render_to_png;
 #[cfg(windows)]

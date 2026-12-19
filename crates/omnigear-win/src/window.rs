@@ -670,7 +670,7 @@ fn low_word_lparam(lparam: LPARAM) -> u32 {
 }
 
 /// Returns the size of `T` for Windows' `cbSize` fields.
-fn size_of_u32<T>() -> u32 {
+pub(crate) fn size_of_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 
