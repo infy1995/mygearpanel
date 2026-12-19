@@ -557,6 +557,10 @@ name = "omnigear-i18n"
 version = "0.1.0"
 
 [[package]]
+name = "omnigear-logitech"
+version = "0.1.0"
+
+[[package]]
 name = "omnigear-ui"
 version = "0.1.0"
 
