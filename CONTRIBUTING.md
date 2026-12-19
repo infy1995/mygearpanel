@@ -479,6 +479,16 @@ Check the crate's current documentation for the exact version in
   are accepted too. The commit-msg hook and CI check this (see
   "Guardrails").
 - One logical change per commit.
+- **Fixes to a branch that is not merged yet go into the commit they fix**,
+  not into a commit of their own: `git commit --fixup <commit>`, then
+  `git rebase --autosquash main` before the pull request is merged. `fix`
+  is only for bugs that reached `main` or a release; a "fix" of code no
+  user ever ran would show up in the changelog as a change that never
+  happened.
+- Pull requests are merged with **Rebase and merge** (the only option the
+  repository allows): every commit lands on `main` as it is, so a pull
+  request with three features gives three changelog entries. Make the
+  commits tidy before merging.
 - Run `scripts/check.ps1` (or `scripts/check.sh` on Linux) before every
   commit. All four steps must pass. The pre-commit hook does it for you.
 
