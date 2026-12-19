@@ -3,7 +3,7 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/logitech.md`.
 
-use omnigear_core::{Error, Result};
+use omnigear_core::{Battery, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result};
 
 /// Feature ID of the root feature, always at feature index 0.
 pub const FEATURE_ROOT: u16 = 0x0000;
@@ -197,6 +197,353 @@ pub fn encode_get_feature(feature_id: u16) -> [u8; 2] {
 // [0] feature index (0 = not present)  [1] type flags  [2] version
 pub fn decode_get_feature(params: &[u8]) -> Option<u8> {
     params.first().copied().filter(|&index| index != 0)
+}
+
+/// Which mode the mouse takes its settings from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnboardMode {
+    /// The mouse uses the profiles stored in its own memory.
+    Onboard,
+    /// The mouse takes DPI and report rate from software.
+    Host,
+}
+
+/// Wire value of [`OnboardMode::Onboard`].
+const ONBOARD_MODE_ONBOARD: u8 = 1;
+/// Wire value of [`OnboardMode::Host`].
+const ONBOARD_MODE_HOST: u8 = 2;
+/// Top three bits of a DPI list value that marks a step.
+const DPI_STEP_MARKER: u16 = 0xE000;
+/// Low 13 bits of a step value: the step size.
+const DPI_STEP_MASK: u16 = 0x1FFF;
+/// Wire value of [`LiftOff::Low`]. 0 is rejected by the mouse and never sent.
+const LIFT_OFF_LOW: u8 = 1;
+/// Wire value of [`LiftOff::Medium`].
+const LIFT_OFF_MEDIUM: u8 = 2;
+/// Wire value of [`LiftOff::High`].
+const LIFT_OFF_HIGH: u8 = 3;
+/// Highest charging status of the unified battery that is defined.
+const BATTERY_STATUS_ERROR: u8 = 4;
+
+/// Builds the parameters of the 0x2202 getDpiList request.
+///
+/// `axis` is 0 for X and 1 for Y; `page` counts from 0. Read pages until
+/// the list ends (see [`decode_dpi_ranges`]).
+#[must_use]
+// [0] sensor  [1] axis (0 = X, 1 = Y)  [2] page
+pub fn encode_get_dpi_list(sensor: u8, axis: u8, page: u8) -> [u8; 3] {
+    [sensor, axis, page]
+}
+
+/// Returns the list bytes of one getDpiList reply page.
+///
+/// The pages are one byte stream, so the driver appends the result of every
+/// page before it calls [`decode_dpi_ranges`].
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is shorter than its header.
+// [0..3] sensor, axis, page (echo)  [3..16] list bytes (big endian values)
+pub fn dpi_list_page_data(params: &[u8]) -> Result<&[u8]> {
+    params
+        .get(3..)
+        .ok_or_else(|| protocol_error(format!("DPI list page has {} bytes", params.len())))
+}
+
+/// Reads the DPI values out of the joined bytes of a getDpiList reply.
+///
+/// The list holds plain values and steps (see logitech.md); each becomes a
+/// [`DpiSegment`] from the value before it, so the range holds exactly the
+/// values the mouse takes. A plain value is a segment whose step is the gap
+/// to the value before it.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the list is empty, has an odd length, is
+/// not terminated by `0x0000` (read another page), is not rising, has a
+/// step that does not fit its range, or has a value outside the range of
+/// [`Dpi`].
+// 2 bytes per value, big endian: plain value = DPI; `0xE000 | step` = step,
+// the next value is the last DPI of the range; `0x0000` ends the list
+pub fn decode_dpi_ranges(list: &[u8]) -> Result<DpiRange> {
+    let mut values = list.chunks(2).map(|pair| match pair {
+        [high, low] => Ok(u16::from_be_bytes([*high, *low])),
+        _ => Err(protocol_error(
+            "DPI list has an odd number of bytes".to_owned(),
+        )),
+    });
+
+    let first = match values.next().transpose()? {
+        Some(0) | None => return Err(protocol_error("DPI list is empty".to_owned())),
+        Some(value) if value & DPI_STEP_MARKER == DPI_STEP_MARKER => {
+            return Err(protocol_error("DPI list starts with a step".to_owned()));
+        }
+        Some(value) => u32::from(value),
+    };
+    let mut highest = first;
+    let mut segments = Vec::new();
+    loop {
+        let Some(value) = values.next().transpose()? else {
+            return Err(protocol_error("DPI list is not terminated".to_owned()));
+        };
+        if value == 0 {
+            break;
+        }
+        let (end, gap) = if value & DPI_STEP_MARKER == DPI_STEP_MARKER {
+            let size = u32::from(value & DPI_STEP_MASK);
+            let Some(end) = values.next().transpose()?.filter(|&end| end != 0) else {
+                return Err(protocol_error("DPI step has no last value".to_owned()));
+            };
+            let end = u32::from(end);
+            if size == 0 || end <= highest || (end - highest) % size != 0 {
+                return Err(protocol_error(format!(
+                    "DPI step {size} does not fit {highest}..{end}"
+                )));
+            }
+            (end, size)
+        } else {
+            let end = u32::from(value);
+            if end <= highest {
+                return Err(protocol_error(format!(
+                    "DPI list falls from {highest} to {end}"
+                )));
+            }
+            (end, end - highest)
+        };
+        segments.push(DpiSegment {
+            from: highest,
+            to: end,
+            step: gap,
+        });
+        highest = end;
+    }
+    if segments.is_empty() {
+        // A list with one value: a segment of that value alone.
+        segments.push(DpiSegment {
+            from: first,
+            to: first,
+            step: 1,
+        });
+    }
+    DpiRange::new(segments).map_err(|error| protocol_error(format!("DPI list: {error}")))
+}
+
+/// Reads the number of sensors out of a getSensorCount reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is empty.
+// Single source for this function, see logitech.md "Extended adjustable DPI".
+// [0] sensor count
+pub fn decode_sensor_count(params: &[u8]) -> Result<u8> {
+    Ok(require(params, 1, "getSensorCount reply")?[0])
+}
+
+/// Builds the parameters of the 0x2202 getDpi request.
+#[must_use]
+// [0] sensor
+pub fn encode_get_dpi(sensor: u8) -> [u8; 1] {
+    [sensor]
+}
+
+/// Reads the current X and Y DPI out of a getDpi reply.
+///
+/// A current value of 0 means "use the default", so the default is returned
+/// then.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short or a value is
+/// outside what [`Dpi`] accepts.
+// [0] sensor  [1..3] current X (big endian)  [3..5] default X (big endian)
+// [5..7] current Y (big endian)  [7..9] default Y (big endian)  [9] lift-off
+// Field order from other projects, confirmed by our capture (logitech.md).
+pub fn decode_dpi(params: &[u8]) -> Result<(Dpi, Dpi)> {
+    let params = require(params, 9, "getDpi reply")?;
+    let pick = |current: &[u8], default: &[u8]| {
+        let current = u16::from_be_bytes([current[0], current[1]]);
+        let value = if current == 0 {
+            u16::from_be_bytes([default[0], default[1]])
+        } else {
+            current
+        };
+        Dpi::new(u32::from(value)).map_err(|error| protocol_error(error.to_string()))
+    };
+    Ok((
+        pick(&params[1..3], &params[3..5])?,
+        pick(&params[5..7], &params[7..9])?,
+    ))
+}
+
+/// Builds the parameters of the 0x2202 setDpi request.
+///
+/// The request carries the lift-off distance too, and the mouse refuses 0
+/// there, so the caller passes the current value.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if a DPI does not fit 16 bits.
+// [0] sensor  [1..3] X DPI (big endian)  [3..5] Y DPI (big endian)
+// [5] lift-off distance (1 = low, 2 = medium, 3 = high)
+// Confirmed by our capture for lift-off 1 and 2 (logitech.md).
+pub fn encode_set_dpi(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[u8; 6]> {
+    let x = dpi_to_wire(x)?.to_be_bytes();
+    let y = dpi_to_wire(y)?.to_be_bytes();
+    Ok([sensor, x[0], x[1], y[0], y[1], lift_off_to_wire(lift_off)])
+}
+
+/// Reads the lift-off distance out of a getDpi reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short or the value is 0
+/// or above 3 (the mouse itself refuses 0, see logitech.md).
+// [9] lift-off distance (1 = low, 2 = medium, 3 = high); layout of getDpi
+pub fn decode_lift_off(params: &[u8]) -> Result<LiftOff> {
+    match require(params, 10, "getDpi reply")?[9] {
+        LIFT_OFF_LOW => Ok(LiftOff::Low),
+        LIFT_OFF_MEDIUM => Ok(LiftOff::Medium),
+        LIFT_OFF_HIGH => Ok(LiftOff::High),
+        other => Err(protocol_error(format!("unknown lift-off distance {other}"))),
+    }
+}
+
+/// Builds the parameters of the setDpi request that changes the lift-off.
+///
+/// Lift-off has no request of its own: it is the last field of setDpi, so
+/// the current X and Y DPI are sent along unchanged.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if a DPI does not fit 16 bits.
+// Same layout as `encode_set_dpi`; [5] is the lift-off distance. Never 0.
+pub fn encode_set_lift_off(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[u8; 6]> {
+    encode_set_dpi(sensor, x, y, lift_off)
+}
+
+/// Reads the rates the mouse takes out of a getRateList reply.
+///
+/// Single source for function 1 as the list, see logitech.md "Extended
+/// adjustable report rate".
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short or a bit above the
+/// 8000 Hz one is set.
+// [0..2] bit field (big endian): bit 0 = 125 Hz, 1 = 250, 2 = 500,
+// 3 = 1000, 4 = 2000, 5 = 4000, 6 = 8000
+pub fn decode_rate_list(params: &[u8]) -> Result<Vec<PollingRate>> {
+    let params = require(params, 2, "getRateList reply")?;
+    let bits = u16::from_be_bytes([params[0], params[1]]);
+    if bits >> PollingRate::ALL.len() != 0 {
+        return Err(protocol_error(format!(
+            "rate list 0x{bits:04x} has unknown bits"
+        )));
+    }
+    Ok(PollingRate::ALL
+        .into_iter()
+        .filter(|&rate| bits & (1 << rate_index(rate)) != 0)
+        .collect())
+}
+
+/// Reads the current rate out of a getRate reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is empty or the index is above 6.
+// [0] rate index (0 = 125 Hz ... 6 = 8000 Hz)
+pub fn decode_rate(params: &[u8]) -> Result<PollingRate> {
+    let index = require(params, 1, "getRate reply")?[0];
+    PollingRate::ALL
+        .into_iter()
+        .find(|&rate| rate_index(rate) == index)
+        .ok_or_else(|| protocol_error(format!("unknown rate index {index}")))
+}
+
+/// Builds the parameters of the 0x8061 setRate request.
+#[must_use]
+// [0] rate index (0 = 125 Hz ... 6 = 8000 Hz)
+// Not yet confirmed by our capture (logitech.md).
+pub fn encode_set_rate(rate: PollingRate) -> [u8; 1] {
+    [rate_index(rate)]
+}
+
+/// Reads the battery state out of a unified battery getStatus reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short, the charge is
+/// above 100 % or the charging status is not one the doc lists.
+// [0] charge in percent  [1] level bits  [2] charging status (0 discharging,
+// 1 charging, 2 charging slowly, 3 full, 4 error)  [3] external power
+pub fn decode_battery(params: &[u8]) -> Result<Battery> {
+    let params = require(params, 3, "getStatus reply")?;
+    let charging = match params[2] {
+        1 | 2 => true,
+        0..=BATTERY_STATUS_ERROR => false,
+        other => return Err(protocol_error(format!("unknown charging status {other}"))),
+    };
+    Battery::new(params[0], charging)
+}
+
+/// Reads the onboard mode out of a getOnboardMode reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is empty or the mode is neither
+/// 1 nor 2.
+// [0] mode (1 = onboard, 2 = host)
+pub fn decode_onboard_mode(params: &[u8]) -> Result<OnboardMode> {
+    match require(params, 1, "getOnboardMode reply")?[0] {
+        ONBOARD_MODE_ONBOARD => Ok(OnboardMode::Onboard),
+        ONBOARD_MODE_HOST => Ok(OnboardMode::Host),
+        other => Err(protocol_error(format!("unknown onboard mode {other}"))),
+    }
+}
+
+/// Builds the parameters of the 0x8100 setOnboardMode request.
+#[must_use]
+// [0] mode (1 = onboard, 2 = host); confirmed by our capture (logitech.md).
+pub fn encode_set_onboard_mode(mode: OnboardMode) -> [u8; 1] {
+    match mode {
+        OnboardMode::Onboard => [ONBOARD_MODE_ONBOARD],
+        OnboardMode::Host => [ONBOARD_MODE_HOST],
+    }
+}
+
+/// Returns the first `len` bytes of `params`, or a protocol error.
+fn require<'a>(params: &'a [u8], len: usize, what: &str) -> Result<&'a [u8]> {
+    params.get(..len).ok_or_else(|| {
+        protocol_error(format!(
+            "{what} has {} bytes, expected at least {len}",
+            params.len()
+        ))
+    })
+}
+
+fn dpi_to_wire(dpi: Dpi) -> Result<u16> {
+    u16::try_from(dpi.get()).map_err(|_| protocol_error(format!("{dpi} does not fit 16 bits")))
+}
+
+fn lift_off_to_wire(lift_off: LiftOff) -> u8 {
+    match lift_off {
+        LiftOff::Low => LIFT_OFF_LOW,
+        LiftOff::Medium => LIFT_OFF_MEDIUM,
+        LiftOff::High => LIFT_OFF_HIGH,
+    }
+}
+
+/// Returns the bit and wire index of a rate: 0 = 125 Hz ... 6 = 8000 Hz.
+fn rate_index(rate: PollingRate) -> u8 {
+    match rate {
+        PollingRate::Hz125 => 0,
+        PollingRate::Hz250 => 1,
+        PollingRate::Hz500 => 2,
+        PollingRate::Hz1000 => 3,
+        PollingRate::Hz2000 => 4,
+        PollingRate::Hz4000 => 5,
+        PollingRate::Hz8000 => 6,
+    }
 }
 
 fn protocol_error(message: String) -> Error {
@@ -545,5 +892,418 @@ mod tests {
     fn is_reply_to_too_short_input_is_false() {
         assert!(!is_reply_to(&PING, &[0x10, 0x01]));
         assert!(!is_reply_to(&[0x10, 0x01], &PING));
+    }
+
+    // Parameters of a recorded reply, as the driver gets them from decode_response.
+    fn params_of(report: &[u8]) -> [u8; 16] {
+        decode_response(report).unwrap().params
+    }
+
+    // The four recorded getDpiList replies for the X axis, in page order.
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 2 (DPI list), sensor 0, axis X, pages 0 to 3
+    const DPI_LIST_PAGES: [[u8; 20]; 4] = [
+        [
+            0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x01, 0x00, 0xc8, 0xe0,
+            0x02, 0x01, 0xf4, 0xe0, 0x05, 0x03,
+        ],
+        [
+            0x11, 0x01, 0x09, 0x2b, 0x00, 0x00, 0x01, 0xe8, 0xe0, 0x0a, 0x07, 0xd0, 0xe0, 0x14,
+            0x13, 0x88, 0xe0, 0x32, 0x27, 0x10,
+        ],
+        [
+            0x11, 0x01, 0x09, 0x2b, 0x00, 0x00, 0x02, 0xe0, 0x64, 0x4e, 0x20, 0xe0, 0x7d, 0x7d,
+            0x00, 0xe0, 0xc8, 0xab, 0xe0, 0x00,
+        ],
+        [
+            0x11, 0x01, 0x09, 0x2b, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ],
+    ];
+
+    fn dpi(value: u32) -> Dpi {
+        Dpi::new(value).unwrap()
+    }
+
+    // The recorded getDpi reply: 800 DPI on both axes, lift-off 2.
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 5 (get DPI), sensor 0
+    const GET_DPI_REPLY: [u8; 20] = [
+        0x11, 0x01, 0x09, 0x5a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+
+    fn segment(from: u32, to: u32, step: u32) -> DpiSegment {
+        DpiSegment { from, to, step }
+    }
+
+    #[test]
+    fn dpi_ranges_of_recorded_list_keep_every_step() {
+        let mut list = Vec::new();
+        for page in &DPI_LIST_PAGES {
+            list.extend_from_slice(dpi_list_page_data(&params_of(page)).unwrap());
+        }
+
+        let range = decode_dpi_ranges(&list).unwrap();
+
+        // logitech.md, getDpiList, the decoded table.
+        assert_eq!(
+            range.segments(),
+            [
+                segment(100, 200, 1),
+                segment(200, 500, 2),
+                segment(500, 1000, 5),
+                segment(1000, 2000, 10),
+                segment(2000, 5000, 20),
+                segment(5000, 10_000, 50),
+                segment(10_000, 20_000, 100),
+                segment(20_000, 32_000, 125),
+                segment(32_000, 44_000, 200),
+            ]
+        );
+    }
+
+    #[test]
+    fn dpi_ranges_of_recorded_list_take_only_values_on_a_step() {
+        let mut list = Vec::new();
+        for page in &DPI_LIST_PAGES {
+            list.extend_from_slice(dpi_list_page_data(&params_of(page)).unwrap());
+        }
+
+        let range = decode_dpi_ranges(&list).unwrap();
+
+        for value in [
+            100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 32_000, 44_000,
+        ] {
+            assert!(range.contains(dpi(value)), "{value}");
+        }
+        for value in [201, 11_131, 11_150, 20_050, 44_100] {
+            assert!(!range.contains(dpi(value)), "{value}");
+        }
+        assert_eq!(range.count(), 957);
+    }
+
+    #[test]
+    fn dpi_ranges_of_plain_values_use_the_gap_as_step() {
+        // Built here: 400, 800, 1600 and the end marker.
+        let list = [0x01, 0x90, 0x03, 0x20, 0x06, 0x40, 0x00, 0x00];
+
+        let range = decode_dpi_ranges(&list).unwrap();
+
+        assert_eq!(
+            range.segments(),
+            [segment(400, 800, 400), segment(800, 1600, 800)]
+        );
+        assert!(!range.contains(dpi(1200)));
+    }
+
+    #[test]
+    fn dpi_ranges_of_single_value_is_that_value() {
+        // Built here: 800 and the end marker.
+        let list = [0x03, 0x20, 0x00, 0x00];
+
+        let range = decode_dpi_ranges(&list).unwrap();
+
+        assert_eq!(range.segments(), [segment(800, 800, 1)]);
+    }
+
+    #[test]
+    fn dpi_ranges_without_end_marker_is_protocol_error() {
+        // Built here: the first two pages of the recorded list, no end yet.
+        let mut list = Vec::new();
+        for page in &DPI_LIST_PAGES[..2] {
+            list.extend_from_slice(dpi_list_page_data(&params_of(page)).unwrap());
+        }
+
+        let result = decode_dpi_ranges(&list);
+
+        assert!(matches!(result, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn dpi_ranges_with_bad_lists_are_protocol_errors() {
+        // Built here: empty, odd length, starts with a step, step without
+        // last value, falling values, step that does not divide its range,
+        // a value below the lowest DPI (16).
+        let bad: [&[u8]; 7] = [
+            &[],
+            &[0x03, 0x20, 0x00],
+            &[0xe0, 0x01, 0x00, 0xc8, 0x00, 0x00],
+            &[0x00, 0x64, 0xe0, 0x01, 0x00, 0x00],
+            &[0x03, 0x20, 0x01, 0x90, 0x00, 0x00],
+            &[0x00, 0x64, 0xe0, 0x07, 0x00, 0xc8, 0x00, 0x00],
+            &[0x00, 0x10, 0x00, 0x00],
+        ];
+
+        for list in bad {
+            assert!(
+                matches!(decode_dpi_ranges(list), Err(Error::Protocol { .. })),
+                "{list:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dpi_list_page_data_of_short_reply_is_protocol_error() {
+        // Built here: a reply cut inside its header.
+        assert!(matches!(
+            dpi_list_page_data(&[0x00, 0x00]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn encode_get_dpi_list_puts_sensor_axis_page_in_order() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 2 (DPI list), sensor 0, axis Y, page 3: `00 01 03`
+        assert_eq!(encode_get_dpi_list(0, 1, 3), [0x00, 0x01, 0x03]);
+    }
+
+    #[test]
+    fn encode_get_dpi_is_the_sensor() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 5 (get DPI), sensor 0
+        assert_eq!(encode_get_dpi(0), [0x00]);
+    }
+
+    #[test]
+    fn decode_dpi_of_recorded_reply_is_800_both_axes() {
+        let params = params_of(&GET_DPI_REPLY);
+
+        let (x, y) = decode_dpi(&params).unwrap();
+
+        assert_eq!((x, y), (dpi(800), dpi(800)));
+    }
+
+    #[test]
+    fn decode_dpi_current_zero_falls_back_to_default() {
+        // Built here: current X 0, default X 800, current Y 1600, default Y 400.
+        let params = [0x00, 0x00, 0x00, 0x03, 0x20, 0x06, 0x40, 0x01, 0x90, 0x02];
+
+        let (x, y) = decode_dpi(&params).unwrap();
+
+        assert_eq!((x, y), (dpi(800), dpi(1600)));
+    }
+
+    #[test]
+    fn decode_dpi_too_short_or_out_of_range_is_protocol_error() {
+        // Built here: 8 bytes; 51200 DPI (above Dpi::MAX) as current X.
+        let short = [0x00, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x03];
+        let too_high = [0x00, 0xc8, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03, 0x20, 0x02];
+
+        assert!(matches!(decode_dpi(&short), Err(Error::Protocol { .. })));
+        assert!(matches!(decode_dpi(&too_high), Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn decode_lift_off_of_recorded_reply_is_medium() {
+        let params = params_of(&GET_DPI_REPLY);
+
+        assert_eq!(decode_lift_off(&params).unwrap(), LiftOff::Medium);
+    }
+
+    #[test]
+    fn decode_lift_off_unknown_code_or_short_reply_is_protocol_error() {
+        // Built here: 0 (the mouse refuses it), 4, and a reply of 9 bytes.
+        let mut params = [0; 16];
+        params[9] = 0;
+        assert!(matches!(
+            decode_lift_off(&params),
+            Err(Error::Protocol { .. })
+        ));
+        params[9] = 4;
+        assert!(matches!(
+            decode_lift_off(&params),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_lift_off(&params[..9]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn encode_set_dpi_follows_documented_layout() {
+        // logitech.md, setDpi example [S11]: `00 03 20 03 20 02` is 800 DPI
+        // on both axes with lift-off 2 (medium).
+        let params = encode_set_dpi(0, dpi(800), dpi(800), LiftOff::Medium).unwrap();
+
+        assert_eq!(params, [0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+    }
+
+    #[test]
+    fn encode_set_dpi_keeps_x_and_y_apart() {
+        // Built here: 3200 on X, 1600 on Y, lift-off low.
+        let params = encode_set_dpi(0, dpi(3200), dpi(1600), LiftOff::Low).unwrap();
+
+        assert_eq!(params, [0x00, 0x0c, 0x80, 0x06, 0x40, 0x01]);
+    }
+
+    #[test]
+    fn encode_set_lift_off_never_sends_zero() {
+        // Built here: documented mapping 1 = low, 2 = medium, 3 = high.
+        let codes = [LiftOff::Low, LiftOff::Medium, LiftOff::High]
+            .map(|lift_off| encode_set_lift_off(0, dpi(800), dpi(800), lift_off).unwrap()[5]);
+
+        assert_eq!(codes, [1, 2, 3]);
+    }
+
+    #[test]
+    fn lift_off_survives_encode_then_decode() {
+        // Built here: a setDpi request read back as a getDpi reply (same
+        // fields up to the sensor byte, then defaults zero).
+        for lift_off in [LiftOff::Low, LiftOff::Medium, LiftOff::High] {
+            let request = encode_set_dpi(0, dpi(800), dpi(800), lift_off).unwrap();
+
+            assert_eq!(
+                decode_lift_off(&[0, 0, 0, 0, 0, 0, 0, 0, 0, request[5]]).unwrap(),
+                lift_off
+            );
+        }
+    }
+
+    #[test]
+    fn decode_sensor_count_of_recorded_reply_is_one() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 0 (sensor count)
+        let report = [
+            0x11, 0x01, 0x09, 0x0a, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        assert_eq!(decode_sensor_count(&params_of(&report)).unwrap(), 1);
+        assert!(decode_sensor_count(&[]).is_err());
+    }
+
+    #[test]
+    fn decode_rate_list_of_recorded_reply_is_125_to_8000() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable report rate (0x8061, index 0x0C) Function 1 (rate list), parameter 0
+        let report = [
+            0x11, 0x01, 0x0c, 0x1a, 0x00, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let rates = decode_rate_list(&params_of(&report)).unwrap();
+
+        assert_eq!(rates, PollingRate::ALL.to_vec());
+    }
+
+    #[test]
+    fn decode_rate_list_of_older_firmware_stops_at_2000() {
+        // logitech.md: `0x001F` before the 8 kHz firmware [S5][S10].
+        let rates = decode_rate_list(&[0x00, 0x1f]).unwrap();
+
+        assert_eq!(rates, PollingRate::ALL[..5].to_vec());
+    }
+
+    #[test]
+    fn decode_rate_list_with_unknown_bit_or_short_reply_is_protocol_error() {
+        // Built here: bit 7 (above 8000 Hz) set; one byte only.
+        assert!(matches!(
+            decode_rate_list(&[0x00, 0xff]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_rate_list(&[0x7f]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn decode_rate_of_recorded_reply_is_1000_hz() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable report rate (0x8061, index 0x0C) Function 2 (current rate), parameter 0
+        let report = [
+            0x11, 0x01, 0x0c, 0x2a, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let rate = decode_rate(&params_of(&report)).unwrap();
+
+        assert_eq!(rate, PollingRate::Hz1000);
+    }
+
+    #[test]
+    fn decode_rate_index_above_six_or_empty_is_protocol_error() {
+        // Built here: index 7 would be above 8000 Hz.
+        assert!(matches!(decode_rate(&[7]), Err(Error::Protocol { .. })));
+        assert!(matches!(decode_rate(&[]), Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn encode_set_rate_is_the_documented_index_and_decode_rate_reads_it_back() {
+        // Built here: documented table, index 0 = 125 Hz ... 6 = 8000 Hz.
+        for (index, rate) in PollingRate::ALL.into_iter().enumerate() {
+            let params = encode_set_rate(rate);
+
+            assert_eq!(usize::from(params[0]), index);
+            assert_eq!(decode_rate(&params).unwrap(), rate);
+        }
+    }
+
+    #[test]
+    fn decode_battery_of_recorded_reply_is_91_percent_not_charging() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Unified battery (0x1004, index 0x06) getStatus (function 1)
+        let report = [
+            0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let battery = decode_battery(&params_of(&report)).unwrap();
+
+        assert_eq!(battery, Battery::new(91, false).unwrap());
+    }
+
+    #[test]
+    fn decode_battery_charging_statuses_are_charging_only_for_1_and_2() {
+        // Built here: statuses from the doc (0 discharging, 1 charging,
+        // 2 charging slowly, 3 full, 4 error), 50 % each.
+        let charging =
+            [0, 1, 2, 3, 4].map(|status| decode_battery(&[50, 0x04, status, 0]).unwrap().charging);
+
+        assert_eq!(charging, [false, true, true, false, false]);
+    }
+
+    #[test]
+    fn decode_battery_above_100_unknown_status_or_short_is_protocol_error() {
+        // Built here: 101 %, status 5, two bytes.
+        assert!(matches!(
+            decode_battery(&[101, 0x08, 0x00]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_battery(&[50, 0x08, 0x05]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_battery(&[50, 0x08]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn decode_onboard_mode_of_recorded_reply_is_host() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles (0x8100, index 0x0D) Function 2 (onboard mode)
+        let report = [
+            0x11, 0x01, 0x0d, 0x2a, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        let mode = decode_onboard_mode(&params_of(&report)).unwrap();
+
+        assert_eq!(mode, OnboardMode::Host);
+    }
+
+    #[test]
+    fn decode_onboard_mode_onboard_and_unknown() {
+        // Built here: 1 = onboard (documented); 0, 3 and empty are not modes.
+        assert_eq!(decode_onboard_mode(&[1]).unwrap(), OnboardMode::Onboard);
+        for params in [&[0][..], &[3], &[]] {
+            assert!(matches!(
+                decode_onboard_mode(params),
+                Err(Error::Protocol { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn encode_set_onboard_mode_host_is_two() {
+        // Built here: logitech.md, setOnboardMode takes 1 (onboard) or 2 (host).
+        assert_eq!(encode_set_onboard_mode(OnboardMode::Host), [2]);
+        assert_eq!(encode_set_onboard_mode(OnboardMode::Onboard), [1]);
     }
 }
