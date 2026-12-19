@@ -1,5 +1,7 @@
 # Releasing
 
+> For: maintainers who publish a release. Contains: how a release is made and how updates reach users.
+
 A release is made by pushing a version tag. Everything else happens in
 `.github/workflows/release.yml`; the update flow is described in
 [ARCHITECTURE.md](ARCHITECTURE.md#updates).

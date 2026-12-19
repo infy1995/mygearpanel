@@ -1,5 +1,6 @@
 # Notes for AI coding sessions
 
+- The map of all docs ("I want to ... read ..."): [docs/README.md](docs/README.md).
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) (the coding standard, including
   "Code style (one voice)"; imitate `crates/omnigear-core/src/setting.rs`)
   and, for new devices, [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).

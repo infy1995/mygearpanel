@@ -1,5 +1,7 @@
 # Logitech HID++ 2.0
 
+> For: anyone working on the Logitech driver. Contains: IDs, report format, every command, decisions, open questions and sources.
+
 "HID++ 2.0" names the protocol generation (feature based), not an exact
 version: devices of this generation report protocol version 2.0 or higher
 through the root ping, and the Superlight 2 reports 4.2 [S12][S9].

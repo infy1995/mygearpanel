@@ -1,5 +1,7 @@
 # Protocol notes
 
+> For: anyone researching or recording a device protocol. Contains: the rules, the file layout and the templates.
+
 Everything we know about a device protocol lives here, in the same layout
 for every vendor:
 

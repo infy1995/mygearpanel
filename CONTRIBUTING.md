@@ -1,5 +1,7 @@
 # Contributing to OmniGear
 
+> For: everyone who writes code or docs for OmniGear. Contains: the coding standard, the guardrails and the rules for commits.
+
 This file is the coding standard. Code that does not follow it does not get
 merged. The goal: every file reads as if one person wrote it. When in doubt,
 imitate the reference file `crates/omnigear-core/src/setting.rs`.
@@ -37,6 +39,8 @@ crates/
                         (omnigear-logitech: HID++ 2.0)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 docs/
+  README.md             the map: which doc to read for which task
+  DEVICES.md            the supported devices (table generated from the code)
   ARCHITECTURE.md       layers and roadmap
   CLI.md                the `omnigear` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
@@ -511,7 +515,7 @@ Check the crate's current documentation for the exact version in
   request with three features gives three changelog entries. Make the
   commits tidy before merging.
 - Run `scripts/check.ps1` (or `scripts/check.sh` on Linux) before every
-  commit. All four steps must pass. The pre-commit hook does it for you.
+  commit. Every step must pass. The pre-commit hook does it for you.
 
 ## Guardrails
 
@@ -522,7 +526,7 @@ problem instead.
 
 | Check | Where it runs | Run it locally |
 |-------|---------------|----------------|
-| fmt, clippy, test, doc | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
+| fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size budget of `omnigear-app.exe` | CI `windows` | `cargo build --release --locked -p omnigear-app`, then `.\scripts\size-check.ps1` |
 | Screenshots (main page and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |

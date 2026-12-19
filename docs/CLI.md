@@ -1,5 +1,7 @@
 # The `omnigear` command
 
+> For: users and developers of the `omnigear` command. Contains: every command, exit codes and errors.
+
 `omnigear` is OmniGear's command line tool. It reads and changes the
 settings of the connected devices, for scripts and for checking a driver
 without the app, and it has two developer commands for protocol work.

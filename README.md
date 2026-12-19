@@ -2,6 +2,8 @@
 
 # OmniGear
 
+> For: users and newcomers to the project. Contains: what OmniGear is, what works today, how to install, build and contribute.
+
 One lightweight app for the settings of your mouse, keyboard and headset,
 whatever the brand.
 
@@ -38,7 +40,9 @@ works from the command line. What exists:
 - `omnigear-cli`: the `omnigear` command (`list`, `get`, `set`, `hid`),
   described in [docs/CLI.md](docs/CLI.md).
 
-Design and roadmap: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Which devices work: [docs/DEVICES.md](docs/DEVICES.md). Design and
+roadmap: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). All the
+documentation, by task: [docs/README.md](docs/README.md).
 
 ## Install and update
 

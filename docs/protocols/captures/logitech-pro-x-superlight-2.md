@@ -1,5 +1,7 @@
 # Logitech PRO X Superlight 2: recorded traffic
 
+> For: driver authors who need real bytes. Contains: requests and replies recorded from a PRO X Superlight 2.
+
 Raw request and reply bytes recorded from the owner's PRO X Superlight 2.
 Meaning and sources: [logitech.md](../logitech.md). Tests copy bytes from
 here as arrays, with a `// capture:` comment naming the entry.

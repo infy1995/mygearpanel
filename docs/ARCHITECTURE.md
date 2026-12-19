@@ -1,5 +1,7 @@
 # Architecture
 
+> For: contributors and agents who need the big picture. Contains: the layers, how they depend on each other, updates and the roadmap.
+
 OmniGear is split into layers. Each layer only depends on the layers below it.
 
 ```text

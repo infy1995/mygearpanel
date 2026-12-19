@@ -1,5 +1,7 @@
 # Adding a device
 
+> For: anyone adding support for a new device. Contains: the step-by-step recipe from identifying the device to merged code.
+
 The recipe from "I have a new device" to merged code. Follow the steps in
 order; each one produces something the next one needs. The coding rules are
 in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
@@ -34,18 +36,89 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
 
 ## 4. Capture real traffic
 
-- Install Wireshark with USBPcap (Windows) or use `usbmon` (Linux).
-- Start the capture, then change **one** setting in the vendor app at a time
-  (e.g. DPI 800 → 1600) and write down what you changed and when.
-- Close every other app that talks to the device (G Hub, iCUE, Audio Hub,
-  SteelSeries GG, ...) while testing our own code: they overwrite settings
-  and fight over the device.
-- Write the relevant reports into
-  `docs/protocols/captures/<vendor>-<model>.md` (template in
-  [protocols/README.md](protocols/README.md)) with the capture date, the
-  tool, the connection, the firmware versions and the software that ran
-  alongside. Tests copy the bytes they use as arrays into the test code,
-  with a comment pointing to the capture entry.
+Two rules come before everything else: **ask the device only questions
+whose effect you know** (read requests), and **never send anything that
+writes firmware or device memory** (see "Firmware" in
+[CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+### Read requests only
+
+- Before you send a request, confirm that it is a getter (it reads, it does
+  not change anything). Confirm it from **two sources**: for example the
+  vendor's own feature list and another project's notes, or the protocol
+  notes in `docs/protocols/`. If only one source says so, treat the request
+  as unknown and do not send it.
+- A function you cannot name is not a getter because its number is "close
+  to" one. Look up every feature and every function you send.
+
+### The tools
+
+- Start with `omnigear hid list`: it shows every HID collection (IDs,
+  usage page, usage). Write down the collections of every connection
+  before you send anything, and send only to those.
+- `omnigear hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>` writes one
+  report and prints what comes back within 500 ms ([CLI.md](CLI.md)). Give
+  the usage when a usage page has several collections (a Logitech receiver
+  has `ff00:0001` for short and `ff00:0002` for long reports), because only
+  the chosen collection is read.
+- A throwaway script is fine when `hid send` is not enough: for example to
+  read two collections at once, to keep listening while a person plugs a
+  cable in, or to walk a whole feature list. Keep it in a scratch folder
+  outside the repository and never commit it. Only the bytes and a
+  description of the method go into the capture file.
+- Wireshark with USBPcap (Windows) or `usbmon` (Linux) shows what the vendor
+  app sends. Use them to learn, then reproduce the requests yourself.
+
+### What to record
+
+- **Every connection type** the device has: receiver or Bluetooth, and the
+  cable. The IDs, the device index and some answers differ between them.
+- **The full feature or command list** the device reports, with every entry
+  (also the ones you do not understand), and the answers to every getter
+  you will use.
+- **Connect and disconnect**: switch the device off and on, plug the cable
+  in and out, and note what the host sees each time (notifications, errors,
+  the handles that close). The driver must resend the settings after a
+  reconnect, so this is part of the protocol.
+- **A sleeping device**: what a request gets while the device is asleep,
+  switched off or on the cable. That is the error your driver will see.
+
+### Other software on the same channel
+
+The vendor app (G HUB, iCUE, SteelSeries GG, ...) sends its own requests on
+the same collections, and the replies to them arrive where you read. It can
+also change the device: for example the Superlight 2 was found in onboard
+mode after G HUB was closed. So write down which software ran during each capture
+(the capture file has a line for it), and leave out the foreign requests
+and replies or label them as the vendor app's.
+
+### Privacy
+
+Serial numbers and unit IDs identify one device. Never record them and never
+commit them: print the reply with those bytes masked as `xx` (mask them
+before they are written anywhere), and say so in the capture file.
+
+### Set checks
+
+Changing a setting on the real device is the last step, not the first.
+
+- Only with the owner's OK, and only when the vendor app is closed (check
+  that no process of it is left running, apart from an updater).
+- Read the current values first and write them down. Change one value at a
+  time, read it back, and **always restore the values you read first**.
+- Never set anything you cannot restore (for example anything that writes
+  device memory).
+
+### Write it down
+
+Put the relevant reports into `docs/protocols/captures/<vendor>-<model>.md`
+(template in [protocols/README.md](protocols/README.md)): the date, the
+tool, the connection, the firmware versions and the software that ran
+alongside. Tests copy the bytes they use as arrays into the test code, with
+a comment pointing to the capture entry. The Logitech example is
+[the PRO X Superlight 2 capture](protocols/captures/logitech-pro-x-superlight-2.md);
+what it taught is in the "Decisions" part of
+[protocols/logitech.md](protocols/logitech.md#decisions).
 
 ## 5. Write the protocol notes
 
@@ -53,6 +126,12 @@ Create or extend `docs/protocols/<vendor>.md` from the template in
 [protocols/README.md](protocols/README.md): device IDs, report format,
 every command with request and response bytes, open questions, sources.
 A driver may only use facts that are written down here.
+
+For a new vendor the two-source rule of step 4 holds for every fact:
+command numbers, byte layouts and value mappings need two independent
+sources (another project, the vendor's notes, your own capture). A fact
+with one source is marked **single source** in the notes, and a setter
+with one source is not sent until your own capture confirms it.
 
 ## 6. Implement the protocol, test first
 
@@ -69,7 +148,18 @@ structure" in CONTRIBUTING.md):
 ## 7. Add the model row
 
 Add the device to `models.rs`: vendor ID, product ID, name, kind, supported
-settings and limits. No per-model code elsewhere.
+settings and limits. No per-model code elsewhere. Then regenerate the
+table in [DEVICES.md](DEVICES.md) (the way is written there); a test fails
+while it is out of date.
+
+A second vendor needs more than its rows:
+
+- its own DEVICES.md drift test, like
+  `crates/omnigear-logitech/tests/devices_doc.rs`, with its own markers in
+  DEVICES.md;
+- the process names of its vendor app, next to `G_HUB_PROCESSES` in
+  `crates/omnigear-app/src/devices.rs`, so the app can warn while that app
+  runs. Today only G HUB is known.
 
 ## 8. Implement or extend the driver
 
@@ -77,12 +167,27 @@ In `driver.rs`: the `Device` impl, generic over `T: Transport`. It validates
 model limits, calls `encode_*`, writes, reads, calls `decode_*`. No byte
 layouts here.
 
-## 9. Test the driver with `MockTransport`
+When one setter carries several settings, the driver reads the ones it
+does not change first and sends them back unchanged. Example: Logitech's
+setDpi also carries the lift-off distance, so setting the DPI reads the
+current lift-off distance first.
 
-In `crates/omnigear-<vendor>/tests/driver.rs`: queue the captured answers
-with `push_response`, call `Device::apply`, compare `written()` with the
-captured requests. Cover the success path, a device error answer and an
-unsupported setting (nothing may be written).
+## 9. Test the driver with a scripted transport
+
+In `crates/omnigear-<vendor>/tests/driver.rs`: queue the captured answers,
+call the driver, compare what it wrote with the captured requests. Cover the
+success path, a device error answer and an unsupported setting (nothing may
+be written).
+
+If the driver waits for answers, the transport must be able to **time out**:
+a sleeping device never answers, and so does a request the device ignores.
+`MockTransport` from `omnigear-core` cannot model that, so write a small
+scripted transport in the test file that returns `Error::Timeout` when its
+queue is empty (and, when other software shares the channel, one that
+keeps answering with reports meant for someone else). The Logitech driver tests are the example:
+`ScriptedTransport` and `ChattyTransport` in
+`crates/omnigear-logitech/tests/driver.rs`. Use `MockTransport` only when
+every request has exactly one answer.
 
 ## 10. Wire it into the frontends
 
@@ -109,8 +214,9 @@ them. Check the result with `omnigear list` and `omnigear get`
 - [ ] No code copied from other projects (facts only, with sources)
 - [ ] `encode_*`/`decode_*` functions are pure and unit tested with captured bytes
 - [ ] Model added as a row in `models.rs`, not as special-case code
-- [ ] Driver tests with `MockTransport` for success, device error and unsupported setting
+- [ ] Driver tests with a scripted transport for success, device error, timeout and unsupported setting
 - [ ] Code follows "Code style (one voice)" in CONTRIBUTING.md
 - [ ] Tested on the real device; nothing firmware-related is sent
 - [ ] `discovery.rs` written and registered in `omnigear-devices`
-- [ ] `scripts/check.ps1` passes all four steps
+- [ ] [DEVICES.md](DEVICES.md) regenerated
+- [ ] `scripts/check.ps1` passes every step
