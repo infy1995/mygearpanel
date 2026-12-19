@@ -11,6 +11,9 @@ use std::process::ExitCode;
 
 use omnigear_core::{Device, connected_devices};
 
+#[cfg(windows)]
+mod hid_cmd;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HELP: &str = "\
@@ -21,6 +24,9 @@ USAGE:
 
 COMMANDS:
     list            List supported devices that are connected
+    hid list        List HID interfaces (developer tool, Windows only)
+    hid send <VID:PID> <USAGE_PAGE> <HEX BYTES>
+                    Write one report, print the reports read for 500 ms
 
 OPTIONS:
     -h, --help      Print this help
@@ -31,6 +37,9 @@ OPTIONS:
 enum CliError {
     /// The arguments did not make sense. Exit code 2, like most CLI tools.
     Usage(String),
+    /// The arguments were fine, but talking to the hardware failed. Exit code 1.
+    #[cfg(windows)]
+    Failed(String),
 }
 
 impl CliError {
@@ -38,6 +47,8 @@ impl CliError {
     fn exit_code(&self) -> ExitCode {
         match self {
             Self::Usage(_) => ExitCode::from(2),
+            #[cfg(windows)]
+            Self::Failed(_) => ExitCode::FAILURE,
         }
     }
 }
@@ -46,6 +57,8 @@ impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(message) => write!(f, "{message}\n\nRun `omnigear --help` for usage."),
+            #[cfg(windows)]
+            Self::Failed(message) => f.write_str(message),
         }
     }
 }
@@ -62,6 +75,17 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// The `hid` commands exist only on Windows.
+#[cfg(not(windows))]
+fn hid(_args: &[String]) -> Result<String, CliError> {
+    Err(CliError::Usage(
+        "the hid commands work only on Windows".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+use hid_cmd::hid;
 
 /// Executes the command given by `args` (without the program name).
 ///
@@ -80,6 +104,10 @@ where
         "-h" | "--help" => HELP.to_owned(),
         "-V" | "--version" => format!("omnigear {VERSION}"),
         "list" => list(&connected_devices()),
+        "hid" => {
+            let rest: Vec<String> = args.map(|arg| arg.as_ref().to_owned()).collect();
+            return hid(&rest);
+        }
         other => return Err(CliError::Usage(format!("unknown command: {other}"))),
     };
 
@@ -222,5 +250,23 @@ mod tests {
         let output = list(&devices);
 
         assert_eq!(output, "046d:c547  Mouse  Test Mouse");
+    }
+
+    #[test]
+    fn run_hid_without_subcommand_is_usage_error() {
+        assert!(matches!(run(["hid"]), Err(CliError::Usage(_))));
+        assert!(matches!(run(["hid", "frob"]), Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn run_hid_send_with_bad_arguments_is_usage_error() {
+        assert!(matches!(
+            run(["hid", "send", "046d", "ff00", "10"]),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            run(["hid", "send", "046d:c54d", "ff00"]),
+            Err(CliError::Usage(_))
+        ));
     }
 }
