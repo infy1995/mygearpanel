@@ -5,6 +5,7 @@
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`options`]: command line options,
+//! - [`settings_store`]: the settings remembered for each device,
 //! - [`updates`]: the update check against GitHub Releases.
 //!
 //! `main.rs` starts Velopack, parses the options and hands the model,
@@ -22,6 +23,7 @@ use crate::app::Msg;
 pub mod app;
 pub mod gallery;
 pub mod options;
+pub mod settings_store;
 pub mod updates;
 
 /// Resource id of the app icon in `omnigear-app.exe`.
