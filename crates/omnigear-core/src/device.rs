@@ -1,6 +1,8 @@
 //! Device description and the [`Device`] trait every driver implements.
 
-use crate::{Result, Setting, SettingKind};
+use std::time::Duration;
+
+use crate::{Battery, Capabilities, Result, Setting, SettingKind};
 
 /// What sort of peripheral a device is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,6 +28,26 @@ pub struct DeviceInfo {
     pub kind: DeviceKind,
 }
 
+/// How a device is connected to the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Connection {
+    /// Through a radio receiver.
+    Wireless,
+    /// Through a cable.
+    Wired,
+}
+
+/// Something a device reports on its own, without being asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceEvent {
+    /// The device came online (woke up or came into range).
+    Connected,
+    /// The device went offline (asleep or out of range).
+    Disconnected,
+    /// The battery state changed.
+    Battery(Battery),
+}
+
 /// A driver for one connected device.
 ///
 /// A driver translates high level [`Setting`]s into the vendor's byte
@@ -45,4 +67,39 @@ pub trait Device {
     /// if the device cannot change this setting, or a transport/protocol error
     /// if talking to the device fails.
     fn apply(&mut self, setting: Setting) -> Result<()>;
+
+    /// Returns how the device is connected.
+    fn connection(&self) -> Connection;
+
+    /// Asks the device what it can do.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn capabilities(&mut self) -> Result<Capabilities>;
+
+    /// Reads the current value of one setting from the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnsupportedSetting`](crate::Error::UnsupportedSetting)
+    /// if the device does not have this setting, or a transport/protocol error
+    /// if talking to the device fails.
+    fn read(&mut self, kind: SettingKind) -> Result<Setting>;
+
+    /// Reads the battery, or `None` if the device has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn battery(&mut self) -> Result<Option<Battery>>;
+
+    /// Waits up to `timeout` for the device to report something on its own.
+    ///
+    /// Returns `None` if nothing happened in that time.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>>;
 }

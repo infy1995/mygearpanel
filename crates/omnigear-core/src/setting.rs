@@ -4,6 +4,7 @@
 //! A [`Dpi`] that exists is always in range, so drivers never re-check it.
 
 use std::fmt;
+use std::str::FromStr;
 
 use crate::{Error, Result};
 
@@ -128,13 +129,60 @@ impl fmt::Display for PollingRate {
     }
 }
 
+/// How far a mouse can be lifted off the surface before it stops tracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LiftOff {
+    /// Stops tracking soonest.
+    Low,
+    /// The middle distance.
+    Medium,
+    /// Keeps tracking the longest.
+    High,
+}
+
+impl fmt::Display for LiftOff {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        };
+        f.write_str(name)
+    }
+}
+
+impl FromStr for LiftOff {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            other => Err(Error::InvalidValue {
+                setting: SettingKind::LiftOff,
+                reason: format!("{other:?} is not low, medium or high"),
+            }),
+        }
+    }
+}
+
 /// One change to apply to a device, together with its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setting {
-    /// Mouse sensitivity.
+    /// Mouse sensitivity, the same on both axes.
     Dpi(Dpi),
-    /// Report rate.
+    /// Mouse sensitivity, set separately for each axis.
+    DpiXy {
+        /// Horizontal sensitivity.
+        x: Dpi,
+        /// Vertical sensitivity.
+        y: Dpi,
+    },
+    /// Report rate of the connection in use.
     PollingRate(PollingRate),
+    /// Lift-off distance.
+    LiftOff(LiftOff),
 }
 
 impl Setting {
@@ -143,7 +191,9 @@ impl Setting {
     pub const fn kind(&self) -> SettingKind {
         match self {
             Self::Dpi(_) => SettingKind::Dpi,
+            Self::DpiXy { .. } => SettingKind::DpiXy,
             Self::PollingRate(_) => SettingKind::PollingRate,
+            Self::LiftOff(_) => SettingKind::LiftOff,
         }
     }
 }
@@ -154,15 +204,21 @@ impl Setting {
 pub enum SettingKind {
     /// See [`Setting::Dpi`].
     Dpi,
+    /// See [`Setting::DpiXy`].
+    DpiXy,
     /// See [`Setting::PollingRate`].
     PollingRate,
+    /// See [`Setting::LiftOff`].
+    LiftOff,
 }
 
 impl fmt::Display for SettingKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
             Self::Dpi => "DPI",
+            Self::DpiXy => "DPI (X/Y)",
             Self::PollingRate => "polling rate",
+            Self::LiftOff => "lift-off distance",
         };
         f.write_str(name)
     }
@@ -231,6 +287,39 @@ mod tests {
     #[test]
     fn polling_rate_display_includes_unit() {
         assert_eq!(PollingRate::Hz2000.to_string(), "2000 Hz");
+    }
+
+    #[test]
+    fn lift_off_parses_low_medium_high() {
+        for (text, expected) in [
+            ("low", LiftOff::Low),
+            ("medium", LiftOff::Medium),
+            ("high", LiftOff::High),
+        ] {
+            let parsed: LiftOff = text.parse().unwrap();
+
+            assert_eq!(parsed, expected);
+            assert_eq!(parsed.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn lift_off_parse_unknown_is_error() {
+        let result = "tall".parse::<LiftOff>();
+
+        assert!(matches!(
+            result,
+            Err(Error::InvalidValue {
+                setting: SettingKind::LiftOff,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn setting_kind_display_names_dpi_xy_and_lift_off() {
+        assert_eq!(SettingKind::DpiXy.to_string(), "DPI (X/Y)");
+        assert_eq!(SettingKind::LiftOff.to_string(), "lift-off distance");
     }
 
     #[test]

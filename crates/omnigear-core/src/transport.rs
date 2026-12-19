@@ -1,8 +1,8 @@
 //! The [`Transport`] trait: the only way drivers talk to hardware.
 //!
 //! Drivers never open devices themselves. They get a `Transport` and only
-//! write and read raw reports. In production that is a HID handle (a future
-//! `omnigear-hid` crate); in tests it is `MockTransport` (enabled by the
+//! write and read raw reports. In production that is a HID handle (it lives in
+//! `omnigear-win`, not in this crate); in tests it is `MockTransport` (enabled by the
 //! `testing` feature), which lets us check the exact bytes a driver sends
 //! without any device plugged in.
 
@@ -22,8 +22,9 @@ pub trait Transport {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Transport`](crate::Error::Transport) if the report
-    /// could not be sent.
+    /// Returns [`Error::Disconnected`](crate::Error::Disconnected) if the
+    /// device is gone and [`Error::Transport`](crate::Error::Transport) if the
+    /// report could not be sent for another reason.
     fn write(&mut self, report: &[u8]) -> Result<()>;
 
     /// Waits up to `timeout` for one report and copies it into `buf`.
@@ -32,7 +33,9 @@ pub trait Transport {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Transport`](crate::Error::Transport) on timeout or if
-    /// reading fails.
+    /// Returns [`Error::Timeout`](crate::Error::Timeout) if no report arrived
+    /// in time, [`Error::Disconnected`](crate::Error::Disconnected) if the
+    /// device is gone, and [`Error::Transport`](crate::Error::Transport) if
+    /// reading fails for another reason.
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize>;
 }

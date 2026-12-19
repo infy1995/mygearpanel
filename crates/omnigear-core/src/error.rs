@@ -12,6 +12,14 @@ pub enum Error {
         message: String,
     },
 
+    /// The device did not answer in time.
+    #[error("timed out")]
+    Timeout,
+
+    /// The device is gone (unplugged, asleep or out of range).
+    #[error("device not connected")]
+    Disconnected,
+
     /// The device answered, but not in the way the protocol says it should.
     #[error("protocol error: {message}")]
     Protocol {
@@ -48,6 +56,16 @@ mod tests {
         };
 
         assert_eq!(err.to_string(), "invalid value for DPI: too low");
+    }
+
+    #[test]
+    fn timeout_message_says_timed_out() {
+        assert_eq!(Error::Timeout.to_string(), "timed out");
+    }
+
+    #[test]
+    fn disconnected_message_says_not_connected() {
+        assert_eq!(Error::Disconnected.to_string(), "device not connected");
     }
 
     #[test]

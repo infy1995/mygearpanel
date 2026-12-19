@@ -113,7 +113,12 @@ fn list(devices: &[Box<dyn Device>]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use omnigear_core::{DeviceInfo, DeviceKind, Setting, SettingKind};
+    use std::time::Duration;
+
+    use omnigear_core::{
+        Battery, Capabilities, Connection, DeviceEvent, DeviceInfo, DeviceKind, Setting,
+        SettingKind,
+    };
 
     use super::*;
 
@@ -131,6 +136,32 @@ mod tests {
 
         fn apply(&mut self, setting: Setting) -> omnigear_core::Result<()> {
             Err(omnigear_core::Error::UnsupportedSetting(setting.kind()))
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wired
+        }
+
+        fn capabilities(&mut self) -> omnigear_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: false,
+            })
+        }
+
+        fn read(&mut self, kind: SettingKind) -> omnigear_core::Result<Setting> {
+            Err(omnigear_core::Error::UnsupportedSetting(kind))
+        }
+
+        fn battery(&mut self) -> omnigear_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(&mut self, _timeout: Duration) -> omnigear_core::Result<Option<DeviceEvent>> {
+            Ok(None)
         }
     }
 
