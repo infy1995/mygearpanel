@@ -21,7 +21,8 @@ Start with the row that matches what you want to do.
 | make a release | [RELEASING.md](RELEASING.md) |
 | see what changed between releases | [CHANGELOG.md](../CHANGELOG.md) |
 
-Rules for AI coding sessions are in [CLAUDE.md](../CLAUDE.md); they point
+Rules for AI coding agents are in [AGENTS.md](../AGENTS.md) (`CLAUDE.md`
+only imports it); they point
 back here.
 
 ## Keeping the docs true
