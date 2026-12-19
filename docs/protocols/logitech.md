@@ -1,0 +1,416 @@
+# Logitech HID++ 2.0
+
+"HID++ 2.0" names the protocol generation (feature based), not an exact
+version: devices of this generation report protocol version 2.0 or higher
+through the root ping, and the Superlight 2 reports 4.2 [S12][S9].
+
+Logitech's own protocol on top of HID, used by its mice, keyboards and
+receivers to read and change settings. Version 2.0 ("feature based") is what
+current gaming mice speak; version 1.0 ("register based") is still spoken by
+the receivers themselves. OmniGear uses it for the PRO X Superlight 2
+(receiver and cable).
+
+Knowledge level: report format, error replies, root, feature set and the
+read functions below are confirmed with our own capture
+([capture](captures/logitech-pro-x-superlight-2.md)).
+The set functions are taken from two other projects and are **not yet
+confirmed** by our own capture; they are marked as such.
+
+## Device IDs
+
+| Device | Connection | Vendor ID | Product ID | Interface / usage page |
+| ------ | ---------- | --------- | ---------- | ---------------------- |
+| LIGHTSPEED receiver (Superlight 2) | USB | `0x046D` | `0xC54D` | interface 2: `0xFF00` usage `0x0001` (short reports), `0xFF00` usage `0x0002` (long reports) [S6][S9] |
+| PRO X Superlight 2 | USB cable | `0x046D` | `0xC09B` | `0xFF00` (not yet captured) [S4] |
+| PRO X Superlight 2 | behind the receiver | wireless PID `0x40A9` | | device index 1 on the receiver [S5][S9] |
+
+On Windows the two `FF00` collections are two separate HID device paths.
+Our capture [S9]: a short request may be written to usage `0x0001`, but
+**every HID++ 2.0 reply from the mouse arrives as a long report on usage
+`0x0002`**, also for short requests. The receiver's own HID++ 1.0 errors
+(for example "unknown device") arrive as short reports on usage `0x0001`.
+A driver therefore opens both collections, or sends long requests on
+usage `0x0002` and reads both.
+
+The wireless PID is not a USB product ID: the receiver reports it in its
+connection notification (see below), and the mouse returns it in its model
+ID (`40A9C09B0000`: wireless PID followed by USB PID) [S5].
+
+## Report format
+
+Two report IDs carry HID++ [S12][S1][S7]:
+
+| Report | Report ID | Total length | Parameter bytes |
+| ------ | --------- | ------------ | --------------- |
+| short  | `0x10`    | 7 bytes      | 3               |
+| long   | `0x11`    | 20 bytes     | 16              |
+
+HID++ 2.0 request and reply, both report types [S12][S1][S2][S3]:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| 0 | 1 | report ID, `0x10` or `0x11` |
+| 1 | 1 | device index (see below) |
+| 2 | 1 | feature index: the device's runtime number for a feature, looked up through the root feature |
+| 3 | 1 | high nibble: function number (0..15); low nibble: software ID |
+| 4 | 3 or 16 | parameters, unused bytes are zero |
+
+Logitech's own page [S12] names the same fields in the same order, but its
+table does not show how byte 3 is split between function and software ID
+(its bit labels for byte 3 do not match a single byte). The split into two
+nibbles comes from [S1][S2][S3][S7] and our capture: requests with
+`0x1A` / `0x1B` were answered as function 1 with software ID A / B [S9].
+
+- **Device index**: `0xFF` is the receiver itself, or a device on a cable
+  or Bluetooth. `0x01` and up address a device paired with a receiver, by
+  its slot [S1][S3]. Logitech's page reserves `0xFF` for receivers and
+  devices on a cable [S12]. The Superlight 2 receiver has two slots [S10]; the
+  owner's mouse is in slot 1 [S9].
+- **Software ID**: picked by the host, 1..15. The reply echoes bytes 1..3 of
+  the request, so the host matches a reply by bytes 1..3, whatever its
+  report ID.
+  A report with software ID 0 is an event sent by the device on its own, not
+  a reply [S1]. Logitech's page gives the same purpose for the software
+  ID: several programs share one device and each one recognises its own
+  replies [S12].
+- **Multi-byte numbers are big-endian** (DPI, feature IDs, bit fields)
+  [S2][S3].
+- **Every program sees every reply.** On Windows several programs may hold
+  the receiver open (G HUB, OmniGear); each one reads every report the
+  receiver sends, including replies to the others' requests. A report is
+  the answer to our request only when it matches one of these rules
+  (indexes are byte offsets in the report):
+  - **reply**: `[1..3]` equal our request's `[1..3]`;
+  - **HID++ 2.0 error**: `[1]` = our device index, `[2]` = `0xFF`, and
+    `[3..4]` equal our request's `[2..3]` (feature index, function /
+    software ID);
+  - **HID++ 1.0 error**: `[1]` = our device index, `[2]` = `0x8F`, and
+    `[3..4]` equal our request's `[2..3]`.
+
+  Everything else (other programs' replies, events) is skipped, never
+  treated as an answer. The error layouts are under "Errors" below.
+  Observed: `10 01 8f 00 1d 08 00`, a reply to someone else's
+  request with software ID `0xD`, arrived while we waited for ours, and G
+  HUB's replies (software IDs 9, C, D, E) were mixed with ours during the
+  whole capture [S9].
+- **Feature indexes differ between firmware versions** of the same model
+  (`0x8061` is at `0x0B` in [S5] and at `0x0C` on the owner's mouse [S9]):
+  a driver looks every index up with getFeature after each connect.
+
+### Errors
+
+HID++ 2.0 error reply (feature index `0xFF`) [S1][S2][S7]:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| 0 | 1 | report ID (the device may answer a short request with a long error) |
+| 1 | 1 | device index |
+| 2 | 1 | `0xFF` |
+| 3 | 1 | feature index of the failed request |
+| 4 | 1 | function / software ID byte of the failed request |
+| 5 | 1 | error code |
+
+| Code | Meaning |
+| ---- | ------- |
+| `0x01` | unknown |
+| `0x02` | invalid argument |
+| `0x03` | out of range |
+| `0x04` | hardware error |
+| `0x05` | Logitech internal / not allowed |
+| `0x06` | invalid feature index |
+| `0x07` | invalid function |
+| `0x08` | busy |
+| `0x09` | unsupported |
+
+Example from another project's log, a Superlight 2 refusing LOD value 0:
+`11 01 ff 09 6b 02 ...` (feature index 9, function 6 with software ID B,
+invalid argument) [S8].
+
+HID++ 1.0 error reply (sub-ID `0x8F`), sent by the receiver [S1][S7]:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| 2 | 1 | `0x8F` |
+| 3 | 1 | byte 2 of the failed request (sub-ID, or feature index) |
+| 4 | 1 | byte 3 of the failed request (address, or function / software ID) |
+| 5 | 1 | error code |
+
+Codes we have met: `0x01` invalid sub-ID, when a 2.0 request
+(`10 ff 00 10 00 00 00`) went to the receiver itself, which only speaks
+1.0 (see [capture](captures/logitech-pro-x-superlight-2.md)); `0x08`
+unknown device (the slot is empty, or
+the paired mouse is asleep or switched off) [S7][S9]. The full list is in
+[S1] and [S7]; a driver treats every 1.0 error as "device not reachable" or
+"not supported", never as success.
+
+## Commands
+
+The function number below is the high nibble of byte 3. In the request
+examples the software ID is `x` (any of 1..15), the feature index `ii`
+(looked up first) and the device index `dd`.
+
+### Root (0x0000), always at feature index 0
+
+- **getFeature** (function 0)
+  - Request: `10 dd 00 0x HH LL 00`, `HHLL` = feature ID.
+  - Reply params: `[0]` feature index (0 = the device does not have the
+    feature), `[1]` type flags (bit 7 obsolete, bit 6 hidden, bit 5
+    internal), `[2]` feature version (starts at 0).
+  - Source: [S12][S2][S3][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md). Logitech's page
+    [S12] defines only bits 7 (obsolete) and 6 (hidden); bit 5 "internal"
+    comes from Solaar [S2].
+- **getProtocolVersion / ping** (function 1)
+  - Request: `10 dd 00 1x 00 00 PP`, `PP` = any byte, echoed back.
+  - Reply params: `[0]` protocol major, `[1]` minor, `[2]` echo of `PP`.
+    Major 4 = HID++ 2.0, major 2 = HID++ 2.0 on older devices [S12]. The
+    owner's mouse answers 4.2 [S9].
+  - A HID++ 1.0 device or an empty slot answers with a 1.0 error instead
+    (byte 2 = `0x8F`; Logitech's page lists `0x8F` in the major-version
+    table as "HID++ 1.0") [S12][S7].
+  - Source: [S12][S2][S3][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md).
+- Root event 0 ("no operation", no data) may be sent by the device to stay
+  awake; the host ignores it [S12].
+
+### Feature set (0x0001)
+
+- **getCount** (function 0): reply `[0]` = number of features, the root
+  not counted (32 on the owner's mouse). Source: [S2][S3]. Confirmed:
+  [capture](captures/logitech-pro-x-superlight-2.md).
+- **getFeatureId** (function 1): request param `[0]` = feature index;
+  reply `[0..1]` feature ID, `[2]` type flags, `[3]` version.
+  Source: [S2][S3]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md).
+
+### Unified battery (0x1004)
+
+- **getStatus** (function 1)
+  - Request: `10 dd ii 1x 00 00 00`.
+  - Reply params: `[0]` charge in percent (0 when the device only reports
+    levels), `[1]` level bits (bit 0 critical, 1 low, 2 good, 3 full),
+    `[2]` charging status (0 discharging, 1 charging, 2 charging slowly,
+    3 full, 4 error), `[3]` external power present.
+  - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
+    full, discharging).
+- Function 0 returns the battery capabilities. The device also sends an
+  event (function 0, software ID 0) with the status layout above when it
+  changes [S7]. Not used yet.
+
+### Extended adjustable DPI (0x2202)
+
+Every function except getSensorCount (function 0) takes the sensor index
+(0 for this mouse) as its first parameter, and its reply starts with that
+sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
+`[0]` is the count.
+
+- **getSensorCount** (function 0): reply `[0]` = number of sensors.
+  **Single source** [S4] (Solaar does not call it); both sources name
+  function 6 as the only setter of this feature. Confirmed:
+  [capture](captures/logitech-pro-x-superlight-2.md) (1).
+- **getSensorCapabilities** (function 1): request `[0]` sensor; reply
+  `[2]` flags: bit 0 = Y can be set apart from X, bit 1 = lift-off
+  distance can be set [S2][S4]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`00 05 0f`;
+  byte `[1]` and flag bits 2 and 3 are not understood, see "Open
+  questions").
+- **getDpiList** (function 2): request `[0]` sensor, `[1]` axis (0 = X,
+  1 = Y), `[2]` page (0, 1, ...). Reply `[0..2]` echo, then from `[3]` 13
+  bytes of a list of big-endian 16-bit values. The pages are one byte
+  stream: a value can be split between two pages, so the pages are joined
+  before decoding.
+  - a plain value is one DPI the sensor takes;
+  - a value whose top three bits are `111` is a step: the low 13 bits are
+    the step size, and the next value is the last DPI of the range; the
+    range starts one step above the value before the step marker;
+  - `0x0000` ends the list (read pages until it appears).
+  Source: [S2][S4]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md)
+  (4 pages per axis, X and Y lists equal). In that capture `03 | e8`
+  is split between pages 0 and 1 and the end marker `00 | 00` between
+  pages 2 and 3. Decoded:
+
+  | Values | Meaning |
+  | ------ | ------- |
+  | `0064` | 100 |
+  | `e001 00c8` | step 1 up to 200 |
+  | `e002 01f4` | step 2 up to 500 |
+  | `e005 03e8` | step 5 up to 1000 |
+  | `e00a 07d0` | step 10 up to 2000 |
+  | `e014 1388` | step 20 up to 5000 |
+  | `e032 2710` | step 50 up to 10000 |
+  | `e064 4e20` | step 100 up to 20000 |
+  | `e07d 7d00` | step 125 up to 32000 |
+  | `e0c8 abe0` | step 200 up to 44000 |
+  | `0000` | end |
+- **getDpi** (function 5): request `[0]` sensor. Reply `[0]` sensor,
+  `[1..2]` current X DPI, `[3..4]` default X DPI, `[5..6]` current Y DPI,
+  `[7..8]` default Y DPI, `[9]` lift-off distance. A current value of 0
+  means "use the default". Source for the field order: [S2] (Solaar reads
+  X from `[1..2]`, falls back to `[3..4]`, Y from `[5..6]` / `[7..8]`, LOD
+  from `[9]`) and [S4] (libratbag names the same fields "current" and
+  "default"). **Field order not confirmed by our capture**: every DPI
+  field was 800 there, so current and default cannot be told apart;
+  [capture](captures/logitech-pro-x-superlight-2.md) only confirms the reply length, the 800 values and
+  lift-off byte 2.
+- **setDpi** (function 6, **not yet confirmed**, long report): request
+  `[0]` sensor, `[1..2]` X DPI, `[3..4]` Y DPI, `[5]` lift-off distance
+  [S2][S4]. Example from another project's log of this mouse, accepted
+  (the reply echoes the parameters): `11 01 09 64 00 03 20 03 20 02 ...`
+  sets 800 DPI on both axes with lift-off distance 2 [S11]. The same log
+  then shows an event (function 0, software ID 0) carrying the new values
+  `00 03 20 03 20 02` [S11].
+- **Lift-off distance** values: the request
+  `11 01 09 6b 00 0c 80 0c 80 00 ...` (3200 DPI, lift-off **0**) is
+  **rejected** by this mouse with `11 01 ff 09 6b 02 ...` (invalid
+  argument) [S8]. Sources disagree on the mapping:
+  - 1 = low, 2 = medium, 3 = high: libratbag's profile format for this
+    mouse [S4] and the tests in Solaar issue 3372, where raw 1, 2 and 3
+    were accepted and read back and raw 0 was always rejected [S8];
+  - 0 = low, 1 = medium, 2 = high: the mapping Solaar's code sends today
+    [S2], which is the bug that issue 3372 reports.
+
+  The driver uses **1 = low, 2 = medium, 3 = high** and never sends 0,
+  because the device's own rejection of 0 is the strongest evidence.
+
+### Extended adjustable report rate (0x8061)
+
+Rates are given as an index; the list is a bit field with one bit per
+index [S2][S4]:
+
+| Index / bit | Interval | Rate |
+| ----------- | -------- | ---- |
+| 0 | 8 ms | 125 Hz |
+| 1 | 4 ms | 250 Hz |
+| 2 | 2 ms | 500 Hz |
+| 3 | 1 ms | 1000 Hz |
+| 4 | 500 µs | 2000 Hz |
+| 5 | 250 µs | 4000 Hz |
+| 6 | 125 µs | 8000 Hz |
+
+- **getRateList** (function 1): reply `[0..1]` = big-endian bit field of
+  the rates the device takes. **Single source** for function 1 as the
+  list: Solaar's code [S2] (libratbag [S4] calls function 0 the list; see
+  "Open questions"); both sources name function 3 as the only setter.
+  Logs of this mouse show `0x001F` (up to
+  2000 Hz) before the 8 kHz firmware and `0x007F` after it [S5][S10].
+  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`0x007F` with parameter 0 and with 1).
+- **getRate** (function 2): reply `[0]` = current index [S2][S4].
+  Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (3 = 1000 Hz with parameter 0 and with 1).
+- **setRate** (function 3, **not yet confirmed**): request `[0]` = index
+  [S2][S4].
+- See "Open questions" for the connection-type parameter.
+
+### Onboard profiles (0x8100), mode only
+
+- **getOnboardMode** (function 2): reply `[0]` = mode, 1 = onboard (the
+  mouse uses its stored profiles), 2 = host (the mouse takes settings from
+  software) [S2][S3]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (2, with G HUB running).
+- **setOnboardMode** (function 1, **not yet confirmed**): request `[0]` =
+  mode. The only write OmniGear sends to this feature, always with 2
+  [S2][S3].
+- Never used by OmniGear: functions 5..8 (profile memory read and write)
+  and every other function of this feature.
+
+### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
+
+Sent by the receiver on its own when a paired device connects or drops
+out [S2][S6]:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| 0 | 1 | `0x10` |
+| 1 | 1 | slot (device index) |
+| 2 | 1 | `0x41` |
+| 3 | 1 | wireless protocol (`0x11` = LIGHTSPEED on this receiver) |
+| 4 | 1 | low nibble: device kind (2 = mouse); bit 6: link **not** established; bit 5: encrypted |
+| 5 | 1 | wireless PID, low byte |
+| 6 | 1 | wireless PID, high byte |
+
+Example: `10 01 41 11 32 a9 40`: slot 1, LIGHTSPEED, mouse, link up,
+wireless PID `0x40A9` [S5]. Not yet confirmed by our own capture.
+
+## Decisions
+
+- **Host mode instead of profile writes.** In onboard mode the Superlight 2
+  takes DPI and report rate from profiles stored in its flash, and the DPI
+  and rate functions above may have no effect; Solaar tells its users to
+  turn onboard profiles off before changing them [S2][S5]. There are two
+  ways out. Writing the profiles means writing the
+  mouse's flash through the 0x8100 memory functions, in a profile format
+  that is not public and that changed with a firmware update (profile type
+  6, then 7) [S4]. Switching to host mode (0x8100 function 1, value 2) is a
+  single flag, which is how Solaar handles this mouse [S5]. OmniGear only
+  switches to host mode and then uses the 0x2202 and 0x8061 functions; it
+  never writes profile memory. Cost: the values are not stored in the mouse,
+  so OmniGear sends them again on every connect. On exit OmniGear leaves
+  the mouse in host mode (owner's decision).
+
+## Open questions
+
+Never send these to a device.
+
+- **Connection-type parameter of 0x8061.** libratbag's work for this mouse
+  calls function 0 "get rate list" and passes a connection type (0 cable,
+  1 LIGHTSPEED) as the first parameter to the list and get functions [S4];
+  Solaar calls function 1 for the list with no parameter [S2], and in its
+  logs of this mouse function 0 only shows up as an event (software ID 0,
+  e.g. `11 01 0b 00 01 04 ...`) [S5]. Our capture: function 1 returns the
+  list and function 2 the rate, each the same with parameter 0 and 1
+  ([capture](captures/logitech-pro-x-superlight-2.md)), so on this firmware the parameter makes no difference
+  while the mouse is on the receiver. Function 0 is not sent until two
+  sources agree what it does; the meaning of the event is unknown.
+- **0x2202 getSensorCapabilities**: byte `[1]` (`0x05`) and flag bits 2
+  and 3 (`0x0F`) are not understood.
+- **Response to a short request** comes as a long report: is this always
+  so for this receiver, or only for some functions? Every reply in our
+  capture was long.
+- **LIGHTFORCE** (optical / mechanical switch mode, [S11]): which feature
+  and functions; out of scope.
+- **BHOP** (added with profile type 7, [S4]): out of scope.
+- **Surface tuning / surface mode** in G HUB: which feature (`0x8090`
+  "Mode status" is a suspect), whether it is stored only in profiles;
+  unknown. It matters for the lift-off distance (see "Lift-off distance
+  and surface mode").
+- **HERO sensor calibration**: unknown; never sent.
+- **Cable connection**: not captured yet (device index `0xFF`, which
+  collections, which report rates the list gives there).
+
+## Sources
+
+Knowledge, not code: we cite where a fact comes from; we never copy code
+from it.
+
+- [S1] OpenLogi docs, HID++ reference, <https://openlogi.org/hidpp>, read
+  2026-12-19. Report layout, errors, device index.
+- [S2] Solaar, <https://github.com/pwr-Solaar/Solaar>, files
+  `lib/logitech_receiver/hidpp20.py`, `hidpp20_constants.py`,
+  `settings_templates.py`, `base.py`, `notifications.py`, master read
+  2026-12-19.
+- [S3] libratbag, <https://github.com/libratbag/libratbag>, `src/hidpp20.c`,
+  `src/hidpp20.h`, master read 2026-12-19.
+- [S4] libratbag pull request 1676, "Support for Logitech G Pro X
+  Superlight 2", <https://github.com/libratbag/libratbag/pull/1676>
+  (open, read 2026-12-19): 0x2202, 0x8061, device IDs.
+- [S5] Solaar issue 2207, "Logitech G Pro X Superlight 2 support",
+  <https://github.com/pwr-Solaar/Solaar/issues/2207>: feature list and
+  traffic logs of this mouse, onboard profiles.
+- [S6] Linux kernel, `drivers/hid/hid-logitech-dj.c`,
+  <https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-dj.c>:
+  receiver `0xC54D`, connection notification layout.
+- [S7] Linux kernel, `drivers/hid/hid-logitech-hidpp.c`,
+  <https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c>:
+  report IDs, error codes, root functions, unified battery.
+- [S8] Solaar issue 3372, "LOW LOD write fails (INVALID_ARGUMENT)",
+  <https://github.com/pwr-Solaar/Solaar/issues/3372>.
+- [S9] Our capture,
+  [captures/logitech-pro-x-superlight-2.md](captures/logitech-pro-x-superlight-2.md),
+  2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11. Not yet
+  captured: the receiver's connection notification (needs a reconnect),
+  the cable connection, and every set function.
+- [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
+  <https://github.com/pwr-Solaar/Solaar/issues/2631>.
+- [S11] Solaar issue 2823, "Optical/mechanical button switches support"
+  (also a traffic log of this mouse with an accepted setDpi),
+  <https://github.com/pwr-Solaar/Solaar/issues/2823>.
+- [S12] Logitech, cpg-docs (Logitech's own public HID++ 2.0 notes),
+  <https://github.com/Logitech/cpg-docs>, files `hidpp20/README.rst`
+  (report format, feature list) and `hidpp20/features/0x0000-IRoot.rst`
+  (root feature), read 2026-12-19. Official, but it covers only the root
+  feature: none of 0x0001, 0x1004, 0x2202, 0x8061 or 0x8100 is described
+  there. The repository has no license file, so we take facts only.
