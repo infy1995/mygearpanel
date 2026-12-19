@@ -23,6 +23,9 @@ $steps = [ordered]@{
     clippy = { cargo clippy --workspace --all-targets --locked -q -- -D warnings }
     test   = { cargo test --workspace --locked -q }
     doc    = { cargo doc --workspace --no-deps --locked -q }
+    # Markdown links and docs/DEVICES.md (already part of `test`; named here so
+    # a broken link is easy to spot).
+    docs   = { cargo test --locked -q -p omnigear-core --test markdown_links -p omnigear-logitech --test devices_doc }
 }
 
 foreach ($name in $steps.Keys) {

@@ -58,6 +58,8 @@ run_step "fmt" cargo fmt --all --check
 run_step "clippy" cargo clippy --workspace --all-targets -q -- -D warnings
 run_step "test" cargo test --workspace -q
 run_step "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -q
+# Markdown links and docs/DEVICES.md (same as the `docs` step of check.ps1).
+run_step "docs" cargo test -q -p omnigear-core --test markdown_links -p omnigear-logitech --test devices_doc
 
 if [[ $failed -ne 0 ]]; then
     echo "CHECKS FAILED (formatting? run scripts/check.ps1 --fix)"
