@@ -263,6 +263,8 @@ pub struct Metrics {
     pub underline_width: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
+    /// Diameter of the thumb of sliders.
+    pub slider_thumb: f32,
     /// Thickness of ring gauges.
     pub ring_width: f32,
     /// Size of icons next to text.
@@ -362,6 +364,7 @@ impl Theme {
                 control_padding: 14.0,
                 underline_width: 3.0,
                 progress_height: 6.0,
+                slider_thumb: 18.0,
                 ring_width: 6.0,
                 icon_size: 16.0,
                 icon_size_large: 20.0,

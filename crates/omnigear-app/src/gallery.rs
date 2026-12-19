@@ -8,7 +8,7 @@
 use omnigear_core::PollingRate;
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{
-    Button, Card, Label, Pill, ProgressBar, RingGauge, SegmentedControl, StatTile, Tabs,
+    Button, Card, Label, Pill, ProgressBar, RingGauge, SegmentedControl, Slider, StatTile, Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
@@ -16,6 +16,10 @@ use crate::app::{Msg, page};
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
+
+/// Range and step of the sample sensitivity slider.
+const SLIDER_RANGE: std::ops::RangeInclusive<u32> = 100..=44_000;
+const SLIDER_STEP: u32 = 50;
 
 /// Number of sample tabs; every language has the same number.
 const TAB_COUNT: usize = Language::English.strings().gallery_tabs.len();
@@ -39,6 +43,8 @@ pub struct Gallery {
     pub dpi: usize,
     /// Selected index in [`PollingRate::ALL`].
     pub polling_rate: usize,
+    /// Value of the sample sensitivity slider.
+    pub sensitivity: u32,
 }
 
 impl Default for Gallery {
@@ -48,6 +54,7 @@ impl Default for Gallery {
             tab: 0,
             dpi: 2,
             polling_rate: 3,
+            sensitivity: 1600,
         }
     }
 }
@@ -63,11 +70,17 @@ pub enum GalleryMsg {
     SelectDpi(usize),
     /// A polling rate was picked.
     SelectPollingRate(usize),
+    /// The sensitivity slider was released at a value.
+    SetSensitivity(u32),
 }
 
 /// Changes `gallery` for `msg`; indexes out of range are ignored.
 pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
     let (index, count, field) = match msg {
+        GalleryMsg::SetSensitivity(value) => {
+            gallery.sensitivity = value;
+            return;
+        }
         GalleryMsg::SelectDevice(index) => (index, DEVICES.len(), &mut gallery.device),
         GalleryMsg::SelectTab(index) => (index, TAB_COUNT, &mut gallery.tab),
         GalleryMsg::SelectDpi(index) => (index, DPI_STEPS.len(), &mut gallery.dpi),
@@ -105,6 +118,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .into(),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("Card, SegmentedControl", settings(gallery, strings)),
+            section("Slider", sensitivity(gallery, strings)),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
     )
@@ -200,6 +214,20 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     ])
 }
 
+fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let slider = Slider::new(gallery.sensitivity, SLIDER_RANGE, SLIDER_STEP, |value| {
+        gallery_msg(GalleryMsg::SetSensitivity(value))
+    });
+    Card::new()
+        .title(strings.sensitivity)
+        .child(Label::new(format!(
+            "{} {}",
+            gallery.sensitivity, strings.unit_dpi
+        )))
+        .child(slider)
+        .into()
+}
+
 fn status_and_buttons(strings: &Strings) -> Element<Msg> {
     let battery = Element::row(vec![
         RingGauge::new(0.85).icon(Glyph::BATTERY).into(),
@@ -269,6 +297,15 @@ mod tests {
         update(&mut gallery, GalleryMsg::SelectDpi(0));
 
         assert_eq!(gallery.dpi, 0);
+    }
+
+    #[test]
+    fn gallery_update_sets_sensitivity() {
+        let mut gallery = Gallery::default();
+
+        update(&mut gallery, GalleryMsg::SetSensitivity(800));
+
+        assert_eq!(gallery.sensitivity, 800);
     }
 
     #[test]

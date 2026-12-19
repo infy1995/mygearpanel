@@ -26,8 +26,9 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN,
+    VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -51,6 +52,12 @@ const WM_APP_WAKE: u32 = WM_APP + 1;
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// "The window lost the mouse capture" (winuser.h).
+const WM_CAPTURECHANGED: u32 = 0x0215;
+/// "Cancel any modal mouse state" (winuser.h), e.g. a dialog opened.
+const WM_CANCELMODE: u32 = 0x001F;
+/// "The window lost the keyboard focus" (winuser.h).
+const WM_KILLFOCUS: u32 = 0x0008;
 /// DPI at which one DIP is one pixel.
 const BASE_DPI: f32 = 96.0;
 /// One notch of a mouse wheel.
@@ -221,12 +228,18 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
+                let point = self.point(lparam);
+                // Before releasing the capture, whose loss cancels a press.
+                self.input(hwnd, InputEvent::PointerReleased(point));
                 // Fails only without capture, which changes nothing.
                 // SAFETY: plain call without pointers.
                 let _ = unsafe { ReleaseCapture() };
-                let point = self.point(lparam);
-                self.input(hwnd, InputEvent::PointerReleased(point));
                 Some(LRESULT(0))
+            }
+            _ if is_pointer_cancel(msg) => {
+                self.input(hwnd, InputEvent::PointerCancelled);
+                // The default handling still runs (it releases the capture).
+                None
             }
             WM_MOUSEWHEEL => {
                 let notches = f32::from(high_word(wparam.0)) / WHEEL_DELTA;
@@ -641,6 +654,11 @@ fn client_pixels(hwnd: HWND) -> (u32, u32) {
     )
 }
 
+/// Returns whether window message `msg` takes a mouse press away.
+fn is_pointer_cancel(msg: u32) -> bool {
+    matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS)
+}
+
 /// Maps a key to the UI's [`Key`]; `None` for keys the UI ignores.
 fn key_from(wparam: WPARAM) -> Option<Key> {
     let code = u16::try_from(wparam.0).ok()?;
@@ -652,6 +670,14 @@ fn key_from(wparam: WPARAM) -> Option<Key> {
         }
         _ if code == VK_RETURN.0 || code == VK_SPACE.0 => Some(Key::Activate),
         _ if code == VK_ESCAPE.0 => Some(Key::Escape),
+        _ if code == VK_LEFT.0 => Some(Key::Left),
+        _ if code == VK_RIGHT.0 => Some(Key::Right),
+        _ if code == VK_DOWN.0 => Some(Key::Down),
+        _ if code == VK_UP.0 => Some(Key::Up),
+        _ if code == VK_NEXT.0 => Some(Key::PageDown),
+        _ if code == VK_PRIOR.0 => Some(Key::PageUp),
+        _ if code == VK_HOME.0 => Some(Key::Home),
+        _ if code == VK_END.0 => Some(Key::End),
         _ => None,
     }
 }
@@ -706,6 +732,14 @@ mod tests {
     }
 
     #[test]
+    fn capture_loss_cancel_and_focus_loss_cancel_a_press() {
+        assert!(is_pointer_cancel(WM_CAPTURECHANGED));
+        assert!(is_pointer_cancel(WM_CANCELMODE));
+        assert!(is_pointer_cancel(WM_KILLFOCUS));
+        assert!(!is_pointer_cancel(WM_MOUSELEAVE));
+    }
+
+    #[test]
     fn key_from_maps_enter_and_space_to_activate() {
         assert_eq!(
             key_from(WPARAM(usize::from(VK_RETURN.0))),
@@ -715,6 +749,12 @@ mod tests {
             key_from(WPARAM(usize::from(VK_SPACE.0))),
             Some(Key::Activate)
         );
+        assert_eq!(key_from(WPARAM(usize::from(VK_LEFT.0))), Some(Key::Left));
+        assert_eq!(
+            key_from(WPARAM(usize::from(VK_NEXT.0))),
+            Some(Key::PageDown)
+        );
+        assert_eq!(key_from(WPARAM(usize::from(VK_END.0))), Some(Key::End));
         assert_eq!(key_from(WPARAM(0x41)), None);
     }
 }

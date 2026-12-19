@@ -58,9 +58,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
   - `omnigear-ui`: platform independent, safe Rust, tested on any OS. Design
     tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`), the
     element tree with layout and hit testing (`element`), the Elm-style loop
-    with hover, press, keyboard focus and scrolling (`program`), and the
+    with hover, press, drag, keyboard focus and scrolling (`program`), and the
     reusable widgets (`widget`: `Label`, `Icon`, `Card`, `Button`,
-    `SegmentedControl`, `Tabs`, `ProgressBar`, `RingGauge`, `StatTile`,
+    `SegmentedControl`, `Slider`, `Tabs`, `ProgressBar`, `RingGauge`, `StatTile`,
     `Pill`). A line chart (battery history, DPI curves) will be the next
     widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `omnigear-win`: the Windows backend and the only crate with `unsafe`.

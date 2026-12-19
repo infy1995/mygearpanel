@@ -34,6 +34,8 @@
 //! Widgets (`crate::widget`) are small builders that produce elements; the
 //! app only composes widgets.
 
+use std::rc::Rc;
+
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::{Space, Theme};
@@ -77,21 +79,29 @@ pub enum Align {
 pub struct WidgetId(u32);
 
 /// What the user is doing with an element right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct State {
     /// The mouse is over the element.
     pub hovered: bool,
     /// The mouse button went down on the element and is still down.
     pub pressed: bool,
+    /// While the element is being dragged: where the mouse is along its
+    /// track, from 0.0 (start) to 1.0 (end). The message for it is only
+    /// sent on release; until then this is the value to show.
+    pub drag: Option<f32>,
 }
 
-/// Which elements are hovered and pressed, passed to [`Element::paint`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Which elements are hovered, pressed and dragged, passed to
+/// [`Element::paint`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Interaction {
     /// The clickable element under the mouse.
     pub hovered: Option<WidgetId>,
     /// The clickable element being pressed.
     pub pressed: Option<WidgetId>,
+    /// The adjustable element being dragged, with the mouse position
+    /// along its track (see [`State::drag`]).
+    pub drag: Option<(WidgetId, f32)>,
 }
 
 impl Interaction {
@@ -101,8 +111,28 @@ impl Interaction {
         State {
             hovered: self.hovered == Some(id),
             pressed: self.pressed == Some(id),
+            drag: self
+                .drag
+                .filter(|(dragged, _)| *dragged == id)
+                .map(|(_, fraction)| fraction),
         }
     }
+}
+
+/// One change a user asks of an adjustable element (a slider).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Adjust {
+    /// Go to a position along the track, 0.0 (start) to 1.0 (end). Values
+    /// outside that range are allowed; the receiver limits them.
+    To(f32),
+    /// Move by this many steps (arrow keys).
+    Step(i32),
+    /// Move by this many pages (Page Up and Page Down).
+    Page(i32),
+    /// Go to the start (Home).
+    First,
+    /// Go to the end (End).
+    Last,
 }
 
 /// Something that measures and paints itself: a leaf of the tree, or the
@@ -118,6 +148,13 @@ pub trait Draw {
 
     /// Paints into `rect`, looking the way `state` asks for.
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State);
+
+    /// Returns the part of `rect` along which the mouse picks a value, for
+    /// adjustable elements (see [`Element::on_adjust`]).
+    fn track(&self, rect: Rect, theme: &Theme) -> Rect {
+        let _ = theme;
+        rect
+    }
 }
 
 /// A node of the UI tree; see the module docs.
@@ -126,6 +163,7 @@ pub struct Element<Msg> {
     width: Length,
     height: Length,
     on_click: Option<Msg>,
+    on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     id: WidgetId,
     rect: Rect,
 }
@@ -175,6 +213,20 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_click(mut self, msg: Msg) -> Self {
         self.on_click = Some(msg);
+        self
+    }
+
+    /// Returns the element turning pointer drags and keys into messages
+    /// with `on_adjust` (a slider).
+    ///
+    /// Pressing the mouse starts a drag along the element's
+    /// [`Draw::track`]; releasing it sends [`Adjust::To`] once. The arrow,
+    /// Page, Home and End keys send their [`Adjust`] while the element has
+    /// the keyboard focus. `on_adjust` returns `None` when the request
+    /// changes nothing, so nothing is sent.
+    #[must_use]
+    pub fn on_adjust(mut self, on_adjust: impl Fn(Adjust) -> Option<Msg> + 'static) -> Self {
+        self.on_adjust = Some(Rc::new(on_adjust));
         self
     }
 
@@ -283,7 +335,7 @@ impl<Msg> Element<Msg> {
             .iter()
             .rev()
             .find_map(|child| child.hit_test(point))
-            .or_else(|| self.on_click.as_ref().map(|_| self.id))
+            .or_else(|| (self.on_click.is_some() || self.on_adjust.is_some()).then_some(self.id))
     }
 
     /// Returns the element numbered `id`.
@@ -301,8 +353,32 @@ impl<Msg> Element<Msg> {
         self.find(id).and_then(|element| element.on_click.as_ref())
     }
 
-    /// Returns the numbers of all clickable elements, in tree order (the
-    /// order of keyboard focus).
+    /// Returns the message for `adjust` on element `id`, if it is
+    /// adjustable and the request changes something.
+    #[must_use]
+    pub fn adjustment(&self, id: WidgetId, adjust: Adjust) -> Option<Msg> {
+        let on_adjust = self.find(id)?.on_adjust.as_ref()?;
+        on_adjust(adjust)
+    }
+
+    /// Returns where `x` lies along the track of adjustable element `id`,
+    /// from 0.0 (start) to 1.0 (end); `None` if it is not adjustable.
+    #[must_use]
+    pub fn track_fraction(&self, id: WidgetId, x: f32, theme: &Theme) -> Option<f32> {
+        let element = self.find(id)?;
+        element.on_adjust.as_ref()?;
+        let Content::Leaf(draw) = &element.content else {
+            return None;
+        };
+        let track = draw.track(element.rect, theme);
+        if track.width <= 0.0 {
+            return Some(0.0);
+        }
+        Some(((x - track.x) / track.width).clamp(0.0, 1.0))
+    }
+
+    /// Returns the numbers of all clickable and adjustable elements, in
+    /// tree order (the order of keyboard focus).
     #[must_use]
     pub fn clickable_ids(&self) -> Vec<WidgetId> {
         let mut ids = Vec::new();
@@ -316,6 +392,7 @@ impl<Msg> Element<Msg> {
             width: Length::Hug,
             height: Length::Hug,
             on_click: None,
+            on_adjust: None,
             id: WidgetId::default(),
             rect: Rect::default(),
         }
@@ -348,7 +425,7 @@ impl<Msg> Element<Msg> {
     }
 
     fn collect_clickable(&self, ids: &mut Vec<WidgetId>) {
-        if self.on_click.is_some() {
+        if self.on_click.is_some() || self.on_adjust.is_some() {
             ids.push(self.id);
         }
         for child in self.children() {
@@ -363,6 +440,7 @@ impl<Msg> std::fmt::Debug for Element<Msg> {
             .field("id", &self.id)
             .field("rect", &self.rect)
             .field("clickable", &self.on_click.is_some())
+            .field("adjustable", &self.on_adjust.is_some())
             .field("children", &self.children())
             .finish_non_exhaustive()
     }
@@ -681,7 +759,7 @@ mod tests {
         let root = laid_out(row, Size::new(20.0, 10.0));
         let interaction = Interaction {
             hovered: root.hit_test(Point::new(1.0, 1.0)),
-            pressed: None,
+            ..Interaction::default()
         };
         let mut canvas = RecordingCanvas::new();
 

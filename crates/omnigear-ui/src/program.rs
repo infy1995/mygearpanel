@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Element, Interaction, WidgetId};
+use crate::element::{Adjust, Element, Interaction, WidgetId};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 
@@ -38,6 +38,9 @@ pub enum InputEvent {
     PointerPressed(Point),
     /// The main mouse button went up at a point.
     PointerReleased(Point),
+    /// The press was taken away (the window lost the mouse capture or the
+    /// focus): forget it and send nothing, as no release will follow.
+    PointerCancelled,
     /// The mouse wheel turned by `notches` (positive scrolls up).
     Wheel {
         /// Wheel notches; fractions come from smooth-scrolling devices.
@@ -58,6 +61,37 @@ pub enum Key {
     Activate,
     /// Escape: remove the keyboard focus.
     Escape,
+    /// Left arrow: one step back on the focused slider.
+    Left,
+    /// Right arrow: one step forward on the focused slider.
+    Right,
+    /// Down arrow: one step back on the focused slider.
+    Down,
+    /// Up arrow: one step forward on the focused slider.
+    Up,
+    /// Page Down: a page back on the focused slider.
+    PageDown,
+    /// Page Up: a page forward on the focused slider.
+    PageUp,
+    /// Home: the start of the focused slider.
+    Home,
+    /// End: the end of the focused slider.
+    End,
+}
+
+impl Key {
+    /// Returns what the key asks of an adjustable element, if anything.
+    fn adjust(self) -> Option<Adjust> {
+        match self {
+            Self::Left | Self::Down => Some(Adjust::Step(-1)),
+            Self::Right | Self::Up => Some(Adjust::Step(1)),
+            Self::PageDown => Some(Adjust::Page(-1)),
+            Self::PageUp => Some(Adjust::Page(1)),
+            Self::Home => Some(Adjust::First),
+            Self::End => Some(Adjust::Last),
+            Self::Tab | Self::BackTab | Self::Activate | Self::Escape => None,
+        }
+    }
 }
 
 /// The mouse cursor the window should show.
@@ -135,6 +169,9 @@ pub struct Program<Model, Msg> {
     pointer: Option<Point>,
     interaction: Interaction,
     focused: Option<WidgetId>,
+    /// Where the pressed element was (in the content, ignoring scrolling)
+    /// when the mouse went down.
+    pressed_at: Option<Rect>,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -160,6 +197,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             pointer: None,
             interaction: Interaction::default(),
             focused: None,
+            pressed_at: None,
         }
     }
 
@@ -206,7 +244,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         match event {
             InputEvent::PointerMoved(point) => {
                 self.pointer = Some(point);
-                self.update_hover()
+                let dragged = self.drag_to(point.x);
+                self.update_hover() || dragged
             }
             InputEvent::PointerLeft => {
                 self.pointer = None;
@@ -216,13 +255,34 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.pointer = Some(point);
                 self.focused = None;
                 self.interaction.pressed = self.root.hit_test(point);
+                self.interaction.drag = self.interaction.pressed.and_then(|id| {
+                    let fraction = self.root.track_fraction(id, point.x, &self.theme)?;
+                    Some((id, fraction))
+                });
+                // Pressing an adjustable element focuses it, so the keys
+                // work on it after the click.
+                self.focused = self.interaction.drag.map(|(id, _)| id);
+                self.pressed_at = self
+                    .interaction
+                    .pressed
+                    .and_then(|id| self.content_rect(id));
                 self.update_hover();
                 true
             }
+            InputEvent::PointerCancelled => {
+                let was_active = self.interaction.pressed.is_some();
+                self.forget_press();
+                was_active
+            }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
+                self.drag_to(point.x);
                 let pressed = self.interaction.pressed.take();
-                if let Some(id) = pressed
+                self.pressed_at = None;
+                if let Some((id, fraction)) = self.interaction.drag.take() {
+                    // The one message of a drag: its final position.
+                    self.adjust(id, Adjust::To(fraction), text);
+                } else if let Some(id) = pressed
                     && self.root.hit_test(point) == Some(id)
                 {
                     self.click(id, text);
@@ -267,7 +327,50 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
+    /// Returns where element `id` is in the content, ignoring scrolling.
+    fn content_rect(&self, id: WidgetId) -> Option<Rect> {
+        let rect = self.root.find(id)?.rect();
+        Some(Rect::new(
+            rect.x,
+            rect.y + self.scroll,
+            rect.width,
+            rect.height,
+        ))
+    }
+
+    /// Drops the mouse press and any drag, sending nothing.
+    fn forget_press(&mut self) {
+        self.interaction.pressed = None;
+        self.interaction.drag = None;
+        self.pressed_at = None;
+    }
+
+    fn adjust(&mut self, id: WidgetId, adjust: Adjust, text: &mut dyn TextMeasure) {
+        if let Some(msg) = self.root.adjustment(id, adjust) {
+            self.dispatch(msg, text);
+        }
+    }
+
+    /// Moves the dragged element's position to `x`; returns whether there
+    /// is a drag to repaint.
+    fn drag_to(&mut self, x: f32) -> bool {
+        let Some((id, _)) = self.interaction.drag else {
+            return false;
+        };
+        if let Some(fraction) = self.root.track_fraction(id, x, &self.theme) {
+            self.interaction.drag = Some((id, fraction));
+        }
+        true
+    }
+
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
+        if let Some(adjust) = key.adjust() {
+            let Some(id) = self.focused else {
+                return false;
+            };
+            self.adjust(id, adjust, text);
+            return true;
+        }
         match key {
             Key::Tab | Key::BackTab => {
                 let ids = self.root.clickable_ids();
@@ -282,6 +385,16 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.focused.is_some()
             }
             Key::Escape => self.focused.take().is_some(),
+            // Unreachable: `Key::adjust` took these above. Listed so a new
+            // key must be handled here or there.
+            Key::Left
+            | Key::Right
+            | Key::Down
+            | Key::Up
+            | Key::PageDown
+            | Key::PageUp
+            | Key::Home
+            | Key::End => false,
         }
     }
 
@@ -324,7 +437,18 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
         let clickable = self.root.clickable_ids();
         self.focused = self.focused.filter(|id| clickable.contains(id));
-        self.interaction.pressed = self.interaction.pressed.filter(|id| clickable.contains(id));
+        // Numbers are given again after a rebuild, so a press only stays
+        // while its number still names an element in the same place.
+        let moved = self.interaction.pressed.is_some_and(|id| {
+            !clickable.contains(&id)
+                || self
+                    .content_rect(id)
+                    .zip(self.pressed_at)
+                    .is_none_or(|(now, before)| !same_place(now, before))
+        });
+        if moved {
+            self.forget_press();
+        }
         self.update_hover();
     }
 
@@ -360,6 +484,13 @@ pub fn paint_root<Msg>(
 ) {
     canvas.fill_rect(viewport, 0.0, Fill::Solid(theme.colors.background));
     root.paint(canvas, theme, interaction);
+}
+
+/// Returns whether two rectangles are the same up to rounding.
+fn same_place(a: Rect, b: Rect) -> bool {
+    [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+        .iter()
+        .all(|difference| difference.abs() < 0.5)
 }
 
 /// Returns the element to focus after `current` when moving forwards or

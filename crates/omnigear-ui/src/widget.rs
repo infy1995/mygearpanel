@@ -18,6 +18,7 @@ mod pill;
 mod progress_bar;
 mod ring_gauge;
 mod segmented_control;
+mod slider;
 mod stat_tile;
 mod surface;
 mod tabs;
@@ -30,6 +31,7 @@ pub use pill::Pill;
 pub use progress_bar::ProgressBar;
 pub use ring_gauge::RingGauge;
 pub use segmented_control::SegmentedControl;
+pub use slider::Slider;
 pub use stat_tile::StatTile;
 pub use surface::{Surface, SurfaceTone};
 pub use tabs::Tabs;
@@ -38,7 +40,7 @@ pub use tabs::Tabs;
 #[cfg(test)]
 mod test_support {
     use crate::canvas::RecordingCanvas;
-    use crate::element::{Element, Interaction};
+    use crate::element::{Adjust, Element, Interaction};
     use crate::geometry::{Point, Rect, Size};
     use crate::theme::Theme;
 
@@ -59,7 +61,7 @@ mod test_support {
         );
         let interaction = Interaction {
             hovered: hovered.and_then(|point| element.hit_test(point)),
-            pressed: None,
+            ..Interaction::default()
         };
         element.paint(&mut canvas, &theme, &interaction);
         (element, canvas)
@@ -70,6 +72,19 @@ mod test_support {
         element
             .hit_test(point)
             .and_then(|id| element.message(id).cloned())
+    }
+
+    /// Returns the message of the adjustable element at `point` when the
+    /// mouse is released there.
+    pub(super) fn adjust_at<Msg>(element: &Element<Msg>, point: Point) -> Option<Msg> {
+        let id = element.hit_test(point)?;
+        let fraction = element.track_fraction(id, point.x, &Theme::dark())?;
+        element.adjustment(id, Adjust::To(fraction))
+    }
+
+    /// Returns the message of the first adjustable element for `adjust`.
+    pub(super) fn adjust_by<Msg>(element: &Element<Msg>, adjust: Adjust) -> Option<Msg> {
+        element.adjustment(*element.clickable_ids().first()?, adjust)
     }
 
     /// Returns the natural size of `element`.
