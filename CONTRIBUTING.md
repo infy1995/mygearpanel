@@ -45,6 +45,8 @@ docs/
   release.yml           tag v* -> Velopack installer on GitHub Releases
   workflow-lint.yml     zizmor + actionlint when .github/ changes
 .github/dependabot.yml  weekly dependency update pull requests
+.github/pull_request_template.md  what a pull request description asks for
+.github/ISSUE_TEMPLATE/ bug report, feature request, new device support
 .githooks/              git hooks: commit-msg, pre-commit
 scripts/check.{sh,ps1}  the checks CI and you run
 scripts/check-commit-msg.sh  the commit message rule (hook + CI)

@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not paste serial numbers or unit IDs.
+  - type: input
+    id: version
+    attributes:
+      label: OmniGear version
+      description: Shown in the app (Settings, About).
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: "Logitech PRO X SUPERLIGHT 2"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - Wireless receiver
+        - Cable
+        - Both / switching between them
+    validations:
+      required: true
+  - type: checkboxes
+    id: vendor-app
+    attributes:
+      label: Vendor software
+      options:
+        - label: The vendor's own app (e.g. G HUB, iCUE) was running at the time
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Diagnostic log (optional)
+      description: |
+        Start OmniGear with the environment variable OMNIGEAR_LOG set to a file path, reproduce the problem,
+        then paste the file here. It holds device events and the results of applied settings, no serial numbers.
+      render: text
