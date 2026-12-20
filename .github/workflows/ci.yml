@@ -1,4 +1,5 @@
-# Checks every push and pull request.
+# Checks every pull request and every push to main. Pushes to other
+# branches are left out: their pull request already runs the same checks.
 #
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
 # Windows backend (omnigear-win) compiles to an empty crate. `windows` lints
@@ -13,6 +14,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

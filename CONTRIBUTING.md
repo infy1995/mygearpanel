@@ -51,7 +51,7 @@ docs/
     <vendor>.md         the protocol: facts, byte layouts, sources
     captures/<vendor>-<model>.md  recorded request/reply bytes
 .github/workflows/
-  ci.yml                checks on every push (Linux) + Windows build
+  ci.yml                checks on pull requests and main (Linux) + Windows build
                         + guardrails (see "Guardrails")
   release.yml           tag v* -> Velopack installer on GitHub Releases
   workflow-lint.yml     zizmor + actionlint when .github/ changes

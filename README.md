@@ -74,8 +74,8 @@ can be checked without opening a window.
 Everything except the window also builds and is tested on Linux
 (`scripts/check.sh`).
 
-GitHub Actions run the same checks on every push and also build the Windows
-executables. The other automatic checks (commit messages, size budget,
+GitHub Actions run the same checks on every pull request and every push to
+`main`, and also build the Windows executables. The other automatic checks (commit messages, size budget,
 licenses, ...) are listed in [CONTRIBUTING.md](CONTRIBUTING.md#guardrails).
 
 ## Safety

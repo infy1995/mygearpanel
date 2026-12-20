@@ -8,6 +8,7 @@ name: Workflow lint
 
 on:
   push:
+    branches: [main]
     paths:
       - ".github/**"
   pull_request:
