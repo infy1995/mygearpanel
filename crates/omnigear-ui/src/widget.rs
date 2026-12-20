@@ -11,6 +11,7 @@
 //! and a gradient fill.
 
 mod banner;
+mod battery_badge;
 mod button;
 mod card;
 mod icon;
@@ -28,6 +29,7 @@ mod switch;
 mod tabs;
 
 pub use banner::{Banner, BannerTone};
+pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};
 pub use card::Card;
 pub use icon::{Icon, IconTone};

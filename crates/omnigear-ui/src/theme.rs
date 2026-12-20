@@ -78,6 +78,9 @@ impl Glyph {
     pub const INFO: Self = Self('\u{E946}');
     /// A check mark.
     pub const CHECK: Self = Self('\u{E73E}');
+    /// A lightning bolt, for charging: "Lightning" (U+E945) of Segoe Fluent
+    /// Icons and Segoe MDL2 Assets.
+    pub const CHARGING: Self = Self('\u{E945}');
     /// A USB plug, for wired connections.
     pub const USB: Self = Self('\u{E88E}');
     /// A device pair, for "no devices".

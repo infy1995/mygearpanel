@@ -13,8 +13,8 @@ use omnigear_core::{
 };
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{
-    Banner, Button, Card, Label, NavItem, ProgressBar, RingGauge, SegmentedControl, Sidebar,
-    StatTile, Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Label, NavItem, ProgressBar, RingGauge, SegmentedControl,
+    Sidebar, StatTile, Switch, Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
@@ -146,6 +146,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                 .into(),
             ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
+            section("BatteryBadge", battery_badges()),
             section("Card, SegmentedControl", settings(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
@@ -260,6 +261,16 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .footer(ProgressBar::new(0.85))
             .into(),
     ])
+}
+
+/// Normal, low and charging sample badges, as shown on the taskbar.
+fn battery_badges() -> Element<Msg> {
+    Element::row(vec![
+        BatteryBadge::new(Glyph::MOUSE, 88, false).into(),
+        BatteryBadge::new(Glyph::KEYBOARD, 15, false).into(),
+        BatteryBadge::new(Glyph::HEADSET, 100, true).into(),
+    ])
+    .spacing(Space::M)
 }
 
 fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
@@ -503,6 +514,9 @@ mod tests {
             "1600",
             "1000",
             "85%",
+            "88%",
+            "15%",
+            "100%",
             "Apply",
         ] {
             assert!(texts.contains(&expected), "{expected} missing in {texts:?}");
