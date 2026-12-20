@@ -111,6 +111,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a group of related controls | `Card` with a section title |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a glyph next to text | `Icon` |
+| one device's battery level on the taskbar | `BatteryBadge` |
 
 If nothing fits, make a new widget with a gallery entry (see CONTRIBUTING),
 not a one-off drawing in the app. A device that is not connected still shows
@@ -143,3 +144,16 @@ its page, with the controls disabled and a note why.
   ("1600 DPI", "1000 Hz").
 - Section titles are nouns ("Sensitivity"), buttons are verbs ("Check for
   updates"), states are plain words ("Not connected", "Charging").
+
+## Battery badge
+
+`BatteryBadge` is the taskbar widget: 72 × 32 dip (wide enough for "100%"),
+8 dip corners (like other parts of Windows 11). The badge itself is
+the battery: a see-through fill grows from the left edge with the level, under
+the device glyph on the left and the right-aligned percent. Nothing bright
+marks the end of the fill, because it would cross the text. It shows only the
+battery, no name; the name and level are in the widget's native tooltip on
+hover.
+States: normal, accent fill; low (percent at or below 20 and not charging,
+`LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
+bolt.

@@ -18,6 +18,11 @@ rate, lighting, EQ and other device settings, across brands.
   services.
 - **Private**: no accounts, no telemetry, nothing sent anywhere except the
   optional update check against GitHub Releases.
+- **Battery on the taskbar**: on Windows each device with a battery gets a small
+  widget (glyph and percent) next to the notification area. When it does not
+  fit, or is off, a tray icon takes over; on Windows 11 you may need to pin
+  that icon from the taskbar overflow ("^") to see it. Closing the window keeps
+  OmniGear running in the background (switchable in Settings).
 - **Open source**: GPL-3.0-or-later.
 
 Windows first; the core is OS-independent. In English and Polish; adding a

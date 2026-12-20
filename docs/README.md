@@ -16,6 +16,7 @@ Start with the row that matches what you want to do.
 | learn how Logitech HID++ 2.0 works | [protocols/logitech.md](protocols/logitech.md) |
 | use the `omnigear` command | [CLI.md](CLI.md) |
 | look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
+| test the taskbar widget and the tray by hand | [MANUAL_TESTS.md](MANUAL_TESTS.md) |
 | change the UI | [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements), then [ARCHITECTURE.md](ARCHITECTURE.md) |
 | add a translation or a text | [CONTRIBUTING.md](../CONTRIBUTING.md#translations) |
 | write code that fits the project | [CONTRIBUTING.md](../CONTRIBUTING.md) |

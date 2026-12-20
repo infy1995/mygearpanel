@@ -94,6 +94,26 @@ know nothing about devices, and the drivers know nothing about windows. Only
     settings page (language, updates, about), `--screenshot <path>` renders the
     page to a PNG file instead of opening a window (with `--sample-devices`,
     the main page with a sample mouse instead of the connected devices).
+  - The shell (Windows): after every update `omnigear-app` describes it as a
+    `ShellState` (`omnigear-ui/src/shell.rs`: the widgets, the tray menu and
+    lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `omnigear-win`
+    turns it into windows. `taskbar.rs` makes one child window of
+    `Shell_TrayWnd` per widget, so it slides and hides with the taskbar. It
+    must be a layered window (`layered.rs`), or Windows 11 does not show it;
+    that needs the `supportedOS` entry in `omnigear-app.manifest`. The widgets
+    are placed left of the notification area and of other programs' items there
+    (the widgets keep off the left 65 % of the taskbar width, reserved for the
+    task buttons), with a native hover tooltip (`tooltip.rs`), measured again
+    every 1 s while there are widgets and the taskbar is in sight, and
+    re-created on `TaskbarCreated`. A click opens the device's page, or hides
+    the window when it is in front with that page open. `tray.rs` owns the
+    fallback icon (hidden while every widget fits), its Open/Exit menu and the
+    notifications (a click on one acts as a click on the icon); `paint.rs`
+    paints the main window; `window.rs` (`Shell`) hides the window instead of
+    closing it, and removes the tray icon before the window is destroyed on
+    exit. `omnigear-app` keeps `preferences.rs` (`%APPDATA%\OmniGear\app.txt`:
+    `close_to_tray`, `taskbar.<vid:pid>`, written by a small thread of its own)
+    and `low_battery.rs` (one notification per drop, also with the widget off).
   - `omnigear-cli`: the `omnigear` command, for scripting and debugging.
 
 ## UI flow (Elm architecture)
