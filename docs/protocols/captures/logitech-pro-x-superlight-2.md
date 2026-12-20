@@ -615,3 +615,85 @@ Recorded 2026-12-19, receiver, slot 1, G HUB running. getFeatureId
 > 10 01 01 1a 20 00 00
 < 11 01 01 1a 18 b1 70 00 00 00 00 00 00 00 00 00 00 00 00 00
 ```
+
+## Sleep and wake, G HUB closed
+
+Recorded 2026-12-20, receiver, slot 1. `lghub.exe`, `lghub_agent.exe`
+and OmniGear were not running; `lghub_updater` and
+`logi_lamparray_service` were. A listener read the receiver's two `FF00`
+collections for about 10 minutes and sent nothing; the mouse was not
+touched until it slept, then the owner moved it once. Times are seconds
+from the start of the listener. Unit-ID bytes are shown as `<uid>`; the
+pairing-register replies (`83 b5`, they carry the unit ID) are left out.
+Replies with software IDs 9, C, D, E belong to another program (see
+"Poller"); its requests are not visible to us.
+
+Notification flags (register `0x00`), read before the listener started:
+
+```text
+> 10 ff 81 00 00 00 00
+< 10 ff 81 00 00 01 00
+```
+
+Poller while the mouse was awake (t = 19, every 60 s):
+
+```text
+< 10 ff 81 00 00 01 00
+< 10 01 41 11 22 a9 40
+< 10 ff 80 02 00 00 00
+< 11 01 00 19 04 02 5a 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 00 0d 03 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 03 0e 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 03 1c 50 52 4f 20 58 20 32 00 00 00 00 00 00 00 00 00
+< 11 01 03 29 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 00 0d 06 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 06 1e 5c 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 00 0c 02 00 07 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 02 09 02 <uid> 00 0c 40 a9 c0 9b 00 00 00 01 00
+< 11 01 09 5d 00 03 20 03 20 03 20 03 20 02 00 00 00 00 00 00
+```
+
+Mouse fell asleep (t = 308.169), nothing else around it:
+
+```text
+< 10 01 41 11 62 a9 40
+```
+
+Poller while the mouse was asleep (t = 319, then every 7 to 13 s):
+
+```text
+< 10 ff 81 00 00 01 00
+< 10 01 41 11 62 a9 40
+< 10 ff 80 02 00 00 00
+< 10 01 8f 00 1e 08 00
+```
+
+Mouse moved by the owner, wake (t = 545.213 to 546.195):
+
+```text
+< 10 01 41 11 a2 a9 40
+< 11 01 04 00 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 04 00 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 03 20 03 20 02 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 00 01 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 00 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 06 00 5c 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Poller's next 0x41 after the wake (t = 552.130 and 559.130):
+
+```text
+< 10 01 41 11 22 a9 40
+< 10 01 41 11 a2 a9 40
+```
+
+Our reads about 45 s after the wake (onboard mode, rate, DPI):
+
+```text
+> 10 01 0d 2a 00 00 00
+> 10 01 0c 2b 00 00 00
+< 11 01 0d 2a 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0c 2b 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 09 5a 00 00 00
+< 11 01 09 5a 00 03 20 03 20 03 20 03 20 02 00 00 00 00 00 00
+```

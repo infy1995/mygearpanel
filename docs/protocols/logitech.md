@@ -442,6 +442,47 @@ The 0x1D4B "configure me again" event is the signal to send the saved
 settings again (see "Decisions"). Index `0x04` = 0x1D4B was read with
 getFeatureId [S9].
 
+### Receiver notification flags (HID++ 1.0 register 0x00)
+
+Sub-ID `0x81` reads a short receiver register and `0x80` writes one
+[S2][S7]. Register `0x00` holds the notification flags (3 bytes,
+big-endian); bit `0x000100` turns on wireless on/off-line notifications
+(the 0x41 report), bit `0x000800` tells the receiver software is present
+[S2][S6]. The Linux driver writes `0x000900` there [S6]. Read on the
+owner's receiver with G HUB closed: `10 ff 81 00 00 01 00`, i.e.
+`0x000100` [S9]. OmniGear only reads this register.
+
+### Sleep and wake
+
+Observed once over the receiver with G HUB closed, all in the
+[capture](captures/logitech-pro-x-superlight-2.md) [S9]:
+
+- **Sleep**: after about 5 minutes untouched, the receiver sent 0x41 with
+  flags `0x62` (link down) on its own. The mouse sent nothing before it.
+  Requests to the slot then get HID++ 1.0 error `0x08`.
+- **Wake** (the mouse moved): within about 1 s the receiver sent 0x41
+  with flags `0xA2` (link up) and the mouse sent the same events as after
+  power-on: 0x1D4B `01 01 01` twice, the 0x2202 and 0x8061 events, a
+  battery event, and one report `11 01 00 0f 00 ...` (root, function 0,
+  software ID F) that we do not understand. How long after the physical
+  move this was is unknown.
+- **The mouse woke in onboard mode**: 0x8100 getOnboardMode read 1 about
+  45 s after the wake. The mode before the sleep was not read in this run.
+  Together with the 0x1D4B "configure me again" event this means a driver
+  must treat every link-up as a reconnect: set host mode and send the
+  saved settings again.
+- **Another battery-monitoring program polls the mouse** even with G HUB
+  closed (identified on the capture machine; only these facts about its
+  traffic are recorded). It uses software IDs 9, C, D and E. About every
+  60 s while the mouse is awake and every 7 to 13 s
+  while it sleeps, it reads receiver registers `0xB5` and `0x00` and
+  writes receiver register `0x02`; while the mouse is awake it also reads
+  ping, device name, battery and DPI. OmniGear uses software ID `0x0A`
+  and G HUB uses 8, so replies to the three programs never collide.
+  After each `0x02` write the receiver sends a 0x41 again (`0x22` or
+  `0xA2` while awake, `0x62` while asleep); OmniGear's driver sees the
+  same link state as before and treats it as a repeat, not a reconnect.
+
 ## Features of the PRO X Superlight 2
 
 Every entry of the feature set, read with getFeatureId over the receiver
@@ -586,6 +627,13 @@ Never send these to a device.
 - **0x41 notifications after another program's receiver requests**: the
   receiver sent `0x62`, `0xA2` and `0x22` right after G HUB's receiver
   register requests, without a real change; why is unknown.
+- **Onboard mode after sleep**: seen once (mode 1 after a wake, mode
+  before the sleep not read). Does the mouse always fall back to onboard
+  mode on wake, or only after power-on-like wakes?
+- **Root report `11 01 00 0f 00 ...` on wake**: function 0 with software
+  ID F, not ours; meaning unknown.
+- **The other program's polling** (see "Sleep and wake"): whether its register
+  `0x02` writes and pings affect when the mouse sleeps.
 - **Event of 0x8110 at index `0x0E`** (`11 01 0e 00 00 01` / `00 00`) seen
   while G HUB ran; meaning unknown, ignored.
 
