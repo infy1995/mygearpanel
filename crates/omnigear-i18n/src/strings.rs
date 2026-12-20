@@ -209,4 +209,18 @@ pub struct Strings {
     pub disabled: &'static str,
     /// Link to every setting of a device: "Show all settings".
     pub show_all_settings: &'static str,
+    /// Switch on a device page that shows its battery on the taskbar: "Show
+    /// battery on the taskbar".
+    pub show_on_taskbar: &'static str,
+    /// Title of the card about running in the background: "Background".
+    pub background: &'static str,
+    /// Switch that keeps the app running after its window is closed: "Keep
+    /// running when the window is closed".
+    pub close_to_tray: &'static str,
+    /// Tray menu item that shows the window: "Open".
+    pub tray_open: &'static str,
+    /// Tray menu item that ends the app: "Exit".
+    pub tray_exit: &'static str,
+    /// Title of the low-battery notification: "Low battery".
+    pub low_battery_title: &'static str,
 }

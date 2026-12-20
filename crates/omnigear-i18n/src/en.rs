@@ -85,6 +85,12 @@ pub(crate) const EN: Strings = Strings {
     reset: "Reset",
     disabled: "Disabled",
     show_all_settings: "Show all settings",
+    show_on_taskbar: "Show battery on the taskbar",
+    background: "Background",
+    close_to_tray: "Keep running when the window is closed",
+    tray_open: "Open",
+    tray_exit: "Exit",
+    low_battery_title: "Low battery",
 };
 
 fn battery_level(percent: u8, charging: bool) -> String {

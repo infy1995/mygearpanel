@@ -4,7 +4,10 @@
 //! renders a screenshot). The app itself (model, update, view) lives in the
 //! library part of this crate and is tested without a window. When the
 //! window is shown, the device worker starts; it finds the devices and keeps
-//! their saved settings applied. On exit nothing is restored: the settings
+//! their saved settings applied. Device batteries show on the taskbar and
+//! in the tray; with "Keep running when the window is closed" on, closing
+//! the window only hides it, and Exit in the tray menu ends the app. On
+//! exit nothing is restored: the settings
 //! stay in the mouse. The worker is waited for at most one second,
 //! so a settings change still waiting to be saved is written, and closing
 //! stays quick.
@@ -29,10 +32,10 @@ use std::process::ExitCode;
 use omnigear_app::options::Options;
 use velopack::VelopackApp;
 
-/// Longest time the app waits for the device worker after the window
-/// closed (it writes a waiting settings change when it stops).
+/// Longest time the app waits for its threads after the window closed (they
+/// write a waiting change of the settings or preferences when they stop).
 #[cfg(windows)]
-const WORKER_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Name of the mutex that keeps one copy of the app per Windows session.
 #[cfg(windows)]
@@ -71,9 +74,9 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
 
     use omnigear_app::app::{self, APP_NAME, DeviceSummary, Effect, Model};
     use omnigear_app::devices::{self, Command};
+    use omnigear_app::preferences::{self, Preferences};
     use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
-    use omnigear_ui::shell::ShellState;
     use omnigear_ui::{Size, Theme};
     use omnigear_win::WindowConfig;
 
@@ -85,7 +88,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             .and_then(Language::from_tag)
             .unwrap_or_default()
     });
-    let mut model = Model::new(options.page, language, Vec::new());
+    let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
     let config = WindowConfig {
         title: APP_NAME.to_owned(),
         size: Size::new(1100.0, 760.0),
@@ -124,6 +127,20 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             None
         }
     };
+    // Read only here: a screenshot must not depend on this machine.
+    let preferences_path = Preferences::default_path();
+    if let Some(path) = &preferences_path {
+        model.preferences = Preferences::load(path);
+    }
+    // Without a place for the file, or without the thread, the choices last
+    // until exit.
+    let (preferences_sender, saver) = preferences_path
+        .and_then(|path| {
+            preferences::spawn_saver(path)
+                .inspect_err(|err| eprintln!("error: cannot save preferences: {err}"))
+                .ok()
+        })
+        .unzip();
     // The worker reports its first list soon; until then the page says
     // it is searching instead of "no devices".
     model.searching = true;
@@ -139,7 +156,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
                 let _ = proxy.send(app::Msg::DeviceWorkerFailed(err.kind()));
             }
         },
-        move |model, msg, proxy, _shell| match app::update(model, msg) {
+        move |model, msg, proxy, shell| match app::update(model, msg) {
             Effect::None => {}
             Effect::CheckForUpdates => omnigear_app::start_update_check(proxy),
             Effect::ApplySetting(device, setting) => {
@@ -147,30 +164,39 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
                 // reported then.
                 let _ = commands.send(Command::Apply(device, setting));
             }
+            Effect::ShowWindow => shell.show_window(),
+            Effect::ToggleWindow => shell.toggle_window(),
+            Effect::Exit => shell.quit(),
+            Effect::Notify { title, body } => shell.notify(&title, &body),
+            Effect::SavePreferences => {
+                if let Some(sender) = &preferences_sender {
+                    // The thread runs as long as this sender exists.
+                    let _ = sender.send(model.preferences.clone());
+                }
+            }
         },
         app::view,
-        // Nothing on the taskbar or in the tray yet (issue #1).
-        |_| ShellState {
-            widgets: Vec::new(),
-            tray_title: APP_NAME.to_owned(),
-            tray_lines: Vec::new(),
-            on_tray_click: app::Msg::ShowPage(app::Page::Main),
-            menu: Vec::new(),
-        },
-        |_| false,
+        app::shell_state,
+        |model| model.preferences.close_to_tray,
     );
-    // The window and its command sender are gone, so the worker stops at
-    // its next turn.
-    if let Some(worker) = worker {
-        let waited = std::time::Instant::now();
-        while !worker.is_finished() && waited.elapsed() < WORKER_EXIT_WAIT {
+    // The window and its senders are gone, so the threads stop at their next
+    // turn.
+    wait_for_threads(worker.into_iter().chain(saver));
+    result
+}
+
+/// Waits until `threads` end, at most [`THREADS_EXIT_WAIT`] for all of them.
+#[cfg(windows)]
+fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) {
+    let started = std::time::Instant::now();
+    for thread in threads {
+        while !thread.is_finished() && started.elapsed() < THREADS_EXIT_WAIT {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        if worker.is_finished() {
-            let _ = worker.join();
+        if thread.is_finished() {
+            let _ = thread.join();
         }
     }
-    result
 }
 
 /// Explains that the window needs Windows.

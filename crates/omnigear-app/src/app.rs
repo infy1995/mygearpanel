@@ -7,14 +7,18 @@
 
 use omnigear_core::{DeviceInfo, DeviceKind, Dpi, Setting, SettingKind};
 use omnigear_i18n::{Language, Strings};
+use omnigear_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
 use omnigear_ui::widget::{
-    Banner, Button, Card, Icon, IconTone, Label, NavItem, SegmentedControl, Sidebar, Tabs,
+    Banner, BatteryBadge, Button, Card, Icon, IconTone, Label, NavItem, SegmentedControl, Sidebar,
+    Switch, Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::gallery::{self, Gallery, GalleryMsg};
+use crate::low_battery::LowBatteryWatch;
 use crate::mouse_page;
+use crate::preferences::Preferences;
 use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult};
 
@@ -114,16 +118,27 @@ pub struct Model {
     pub update_check: UpdateCheck,
     /// Sample state of the gallery page.
     pub gallery: Gallery,
+    /// The options of the app (taskbar widgets, closing to the tray).
+    pub preferences: Preferences,
+    /// Which devices were already reported as low on battery.
+    pub low_battery: LowBatteryWatch,
 }
 
 impl Model {
-    /// Creates the model for `page` in `language` with `devices`.
+    /// Creates the model for `page` in `language` with `devices` and
+    /// `preferences`.
     #[must_use]
-    pub fn new(page: Page, language: Language, devices: Vec<DeviceSummary>) -> Self {
+    pub fn new(
+        page: Page,
+        language: Language,
+        devices: Vec<DeviceSummary>,
+        preferences: Preferences,
+    ) -> Self {
         Self {
             page,
             language,
             devices,
+            preferences,
             ..Self::default()
         }
     }
@@ -195,10 +210,20 @@ pub enum Msg {
     DeviceWorkerFailed(std::io::ErrorKind),
     /// G HUB started (`true`) or stopped (`false`).
     GHubRunning(bool),
+    /// The user clicked the taskbar widget of this device: show its page.
+    OpenDevice(DeviceKey),
+    /// The user asked for the window (tray icon or its menu).
+    ShowWindow,
+    /// The user chose Exit in the tray menu.
+    Exit,
+    /// The user switched the taskbar widget of a device on (`true`) or off.
+    SetShowOnTaskbar(DeviceKey, bool),
+    /// The user chose whether closing the window keeps the app running.
+    SetCloseToTray(bool),
 }
 
 /// Work that [`update`] asks the caller to start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     /// Nothing to do.
     None,
@@ -208,6 +233,22 @@ pub enum Effect {
     /// Send [`Command::Apply`](crate::devices::Command::Apply) to the
     /// device worker.
     ApplySetting(DeviceKey, Setting),
+    /// Show the window (also when it is hidden) and bring it to the front.
+    ShowWindow,
+    /// Hide the window if the user works in it, otherwise show it like
+    /// [`Effect::ShowWindow`].
+    ToggleWindow,
+    /// Close the window for good and end the app.
+    Exit,
+    /// Show a notification with `title` and `body`.
+    Notify {
+        /// First line, e.g. "Low battery".
+        title: String,
+        /// The text below it, e.g. "PRO X SUPERLIGHT 2 15%".
+        body: String,
+    },
+    /// Write [`Model::preferences`] to their file.
+    SavePreferences,
 }
 
 /// Changes `model` for `msg`.
@@ -263,10 +304,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             model.searching = true;
             Effect::None
         }
-        Msg::DevicesChanged(views) => {
-            devices_changed(model, views);
-            Effect::None
-        }
+        Msg::DevicesChanged(views) => devices_changed(model, views),
         Msg::ApplyFailed(failure) => {
             let dpi_failed = matches!(
                 failure.setting,
@@ -293,7 +331,94 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             model.g_hub_running = running;
             Effect::None
         }
+        Msg::OpenDevice(device) => open_device(model, device),
+        Msg::ShowWindow => Effect::ShowWindow,
+        Msg::Exit => Effect::Exit,
+        Msg::SetShowOnTaskbar(device, on) => {
+            model.preferences.set_show_on_taskbar(device, on);
+            Effect::SavePreferences
+        }
+        Msg::SetCloseToTray(on) => {
+            model.preferences.close_to_tray = on;
+            Effect::SavePreferences
+        }
     }
+}
+
+/// Describes what the app shows outside its window: one taskbar widget per
+/// device with a battery whose widget is switched on, in sidebar order, and
+/// the tray icon with a line per device with a battery.
+#[must_use]
+pub fn shell_state(model: &Model) -> ShellState<Msg> {
+    let strings = model.strings();
+    let mut widgets = Vec::new();
+    let mut tray_lines = Vec::new();
+    for view in &model.device_views {
+        let Some(battery) = view.battery else {
+            continue;
+        };
+        // From the device, not its place in the list: a click that was on
+        // its way when another device went away still opens the right one.
+        let id: WidgetId = view.key.as_u32();
+        let text = battery_line(view, battery.percent);
+        let shown = model.preferences.show_on_taskbar(view.key);
+        if shown {
+            widgets.push(TaskbarWidget {
+                id,
+                badge: BatteryBadge::new(
+                    device_glyph(view.info.kind),
+                    battery.percent,
+                    battery.charging,
+                ),
+                tooltip: text.clone(),
+                on_click: Msg::OpenDevice(view.key),
+            });
+        }
+        tray_lines.push(TrayLine {
+            widget: shown.then_some(id),
+            text,
+        });
+    }
+    ShellState {
+        widgets,
+        tray_title: APP_NAME.to_owned(),
+        tray_lines,
+        on_tray_click: Msg::ShowWindow,
+        menu: vec![
+            MenuItem {
+                label: strings.tray_open.to_owned(),
+                msg: Msg::ShowWindow,
+            },
+            MenuItem {
+                label: strings.tray_exit.to_owned(),
+                msg: Msg::Exit,
+            },
+        ],
+    }
+}
+
+/// Opens the page of `device`, or toggles the window when that page is
+/// already open. For a device that went away meanwhile it only shows the
+/// window.
+fn open_device(model: &mut Model, device: DeviceKey) -> Effect {
+    let Some(index) = model
+        .device_views
+        .iter()
+        .position(|view| view.key == device)
+    else {
+        return Effect::ShowWindow;
+    };
+    if model.page == Page::Main && model.selected_device == index {
+        return Effect::ToggleWindow;
+    }
+    update(model, Msg::SelectDevice(index));
+    Effect::ShowWindow
+}
+
+/// Returns the name of `view` with its battery `percent`, e.g. "PRO X
+/// SUPERLIGHT 2 85%".
+fn battery_line(view: &DeviceView, percent: u8) -> String {
+    format!("{} {percent}%", view.info.name)
 }
 
 /// Describes the page of `model`.
@@ -338,7 +463,10 @@ fn frame(header: Vec<Element<Msg>>, sections: Vec<Element<Msg>>) -> Element<Msg>
 /// Replaces the device list with `views`; the selection follows the device
 /// that was selected (and keeps its tab) to its new place, or goes to the
 /// first device and its first tab when that device is gone.
-fn devices_changed(model: &mut Model, views: Vec<DeviceView>) {
+///
+/// Returns a notification when devices just ran low on battery: one for
+/// all of them, naming each with its level.
+fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     let selected = model
         .device_views
         .get(model.selected_device)
@@ -361,9 +489,23 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) {
             view.key == key && view.connection.is_some() && mouse_page::dpi_xy(view) != Some((x, y))
         })
     });
+    let low: Vec<String> = model
+        .low_battery
+        .check(&views)
+        .into_iter()
+        .filter_map(|key| views.iter().find(|view| view.key == key))
+        .filter_map(|view| Some(battery_line(view, view.battery?.percent)))
+        .collect();
     model.device_views = views;
     if model.selected_tab >= selected_device_tab_count(model) {
         model.selected_tab = 0;
+    }
+    if low.is_empty() {
+        return Effect::None;
+    }
+    Effect::Notify {
+        title: model.strings().low_battery_title.to_owned(),
+        body: low.join(", "),
     }
 }
 
@@ -576,6 +718,14 @@ fn main_page(model: &Model) -> Element<Msg> {
         }
         sections.push(Element::column(header).spacing(Space::Xs));
         if let Some(view) = model.device_views.get(model.selected_device) {
+            if view.capabilities.battery {
+                let on = model.preferences.show_on_taskbar(view.key);
+                sections.push(
+                    Switch::new(strings.show_on_taskbar, on)
+                        .on_toggle(Msg::SetShowOnTaskbar(view.key, !on))
+                        .into(),
+                );
+            }
             let tabs = device_tabs(view);
             let tab_items: Vec<(String, Msg)> = tabs
                 .iter()
@@ -604,12 +754,18 @@ fn main_page(model: &Model) -> Element<Msg> {
     shell(model, sections)
 }
 
-/// Returns the settings page: language, update check and app information.
+/// Returns the settings page: language, running in the background, update
+/// check and app information.
 fn settings_page(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let language = Card::new()
         .title(strings.language)
         .child(language_picker(model.language));
+    let close_to_tray = model.preferences.close_to_tray;
+    let background = Card::new().title(strings.background).child(
+        Switch::new(strings.close_to_tray, close_to_tray)
+            .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
+    );
     let about = Card::new()
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
@@ -619,6 +775,7 @@ fn settings_page(model: &Model) -> Element<Msg> {
             .role(TextRole::PageTitle)
             .into(),
         language.into(),
+        background.into(),
         updates_card(model),
         about.into(),
     ];
@@ -814,7 +971,12 @@ mod tests {
 
     /// Returns the default model showing the settings page.
     fn settings_model() -> Model {
-        Model::new(Page::Settings, Language::English, Vec::new())
+        Model::new(
+            Page::Settings,
+            Language::English,
+            Vec::new(),
+            Preferences::default(),
+        )
     }
 
     #[test]
@@ -962,6 +1124,7 @@ mod tests {
             Page::Main,
             Language::English,
             vec![device("A", DeviceKind::Mouse)],
+            Preferences::default(),
         );
 
         update(&mut model, Msg::SelectDevice(3));
@@ -988,6 +1151,7 @@ mod tests {
                 device("Mouse A", DeviceKind::Mouse),
                 device("Headset B", DeviceKind::Headset),
             ],
+            Preferences::default(),
         );
 
         let texts = texts(&model);
@@ -1049,6 +1213,7 @@ mod tests {
                 device("A", DeviceKind::Mouse),
                 device("B", DeviceKind::Mouse),
             ],
+            Preferences::default(),
         );
         model.selected_device = 1;
 
@@ -1580,9 +1745,10 @@ mod tests {
         );
 
         // The window is a row of the sidebar and the content; the content is
-        // the header, then the row with the DPI card and the side cards.
+        // the header, the taskbar switch, then the row with the DPI card and
+        // the side cards.
         let content = &root.children()[1];
-        let row = &content.children()[1];
+        let row = &content.children()[2];
         let heights: Vec<f32> = row
             .children()
             .iter()
@@ -1754,6 +1920,7 @@ mod tests {
                 device("A", DeviceKind::Mouse),
                 device("B", DeviceKind::Mouse),
             ],
+            Preferences::default(),
         );
         model.selected_tab = 1;
 
@@ -1773,6 +1940,7 @@ mod tests {
                 device("A", DeviceKind::Mouse),
                 device("B", DeviceKind::Mouse),
             ],
+            Preferences::default(),
         );
         model.selected_device = 1;
         model.selected_tab = 1;
@@ -2007,7 +2175,7 @@ mod tests {
             let mut device = superlight(1600);
             device.capabilities.polling_rates = omnigear_core::PollingRate::ALL.to_vec();
             let key = device.key;
-            let mut model = Model::new(Page::Main, language, Vec::new());
+            let mut model = Model::new(Page::Main, language, Vec::new(), Preferences::default());
             update(&mut model, Msg::DevicesChanged(vec![device]));
             update(&mut model, Msg::SetSeparateXy(key, true));
 
@@ -2053,5 +2221,256 @@ mod tests {
             device_glyph(DeviceKind::Mouse),
             device_glyph(DeviceKind::Headset)
         );
+    }
+
+    /// Returns a connected mouse named `name` with product ID `product` and
+    /// `battery` percent, not charging (`None`: no battery).
+    fn battery_mouse(name: &str, product: u16, battery: Option<u8>) -> DeviceView {
+        let mut view = mouse_with_product(product);
+        view.info.name = name.to_owned();
+        view.battery = battery.map(|percent| omnigear_core::Battery::new(percent, false).unwrap());
+        view.capabilities.battery = battery.is_some();
+        view
+    }
+
+    #[test]
+    fn shell_state_has_widget_only_for_devices_with_battery_and_switch_on() {
+        let hidden = battery_mouse("Hidden", 2, Some(60));
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![
+                battery_mouse("Shown", 1, Some(85)),
+                hidden.clone(),
+                battery_mouse("Wired", 3, None),
+            ]),
+        );
+        update(&mut model, Msg::SetShowOnTaskbar(hidden.key, false));
+
+        let state = shell_state(&model);
+
+        assert_eq!(state.widgets.len(), 1, "{state:?}");
+        let widget = &state.widgets[0];
+        assert_eq!(widget.id, 0x046d_0001);
+        assert_eq!(
+            widget.badge,
+            BatteryBadge::new(device_glyph(DeviceKind::Mouse), 85, false)
+        );
+        assert_eq!(widget.tooltip, "Shown 85%");
+        assert_eq!(widget.on_click, Msg::OpenDevice(DeviceKey::new(0x046d, 1)));
+    }
+
+    #[test]
+    fn shell_state_keeps_sidebar_order() {
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![
+                battery_mouse("B", 7, Some(40)),
+                battery_mouse("A", 3, Some(90)),
+                battery_mouse("C", 5, Some(10)),
+            ]),
+        );
+
+        let state = shell_state(&model);
+
+        let ids: Vec<WidgetId> = state.widgets.iter().map(|widget| widget.id).collect();
+        let tooltips: Vec<&str> = state
+            .widgets
+            .iter()
+            .map(|widget| widget.tooltip.as_str())
+            .collect();
+        assert_eq!(ids, vec![0x046d_0007, 0x046d_0003, 0x046d_0005]);
+        assert_eq!(tooltips, vec!["B 40%", "A 90%", "C 10%"]);
+    }
+
+    #[test]
+    fn shell_state_tray_lines_cover_every_battery_device() {
+        let hidden = battery_mouse("Hidden", 2, Some(60));
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![
+                battery_mouse("Shown", 1, Some(85)),
+                battery_mouse("Wired", 3, None),
+                hidden.clone(),
+            ]),
+        );
+        update(&mut model, Msg::SetShowOnTaskbar(hidden.key, false));
+        let strings = model.strings();
+
+        let state = shell_state(&model);
+
+        assert_eq!(
+            state.tray_lines,
+            vec![
+                TrayLine {
+                    widget: Some(0x046d_0001),
+                    text: "Shown 85%".to_owned(),
+                },
+                TrayLine {
+                    widget: None,
+                    text: "Hidden 60%".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(state.tray_title, APP_NAME);
+        assert_eq!(state.on_tray_click, Msg::ShowWindow);
+        assert_eq!(
+            state.menu,
+            vec![
+                MenuItem {
+                    label: strings.tray_open.to_owned(),
+                    msg: Msg::ShowWindow,
+                },
+                MenuItem {
+                    label: strings.tray_exit.to_owned(),
+                    msg: Msg::Exit,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn set_show_on_taskbar_updates_preferences_and_saves() {
+        let device = battery_mouse("Mouse", 1, Some(85));
+        let mut model = model_with(device.clone());
+
+        let off = update(&mut model, Msg::SetShowOnTaskbar(device.key, false));
+        assert_eq!(off, Effect::SavePreferences);
+        assert!(!model.preferences.show_on_taskbar(device.key));
+        assert_eq!(shell_state(&model).widgets, Vec::new());
+
+        let on = update(&mut model, Msg::SetShowOnTaskbar(device.key, true));
+        assert_eq!(on, Effect::SavePreferences);
+        assert!(model.preferences.show_on_taskbar(device.key));
+    }
+
+    #[test]
+    fn set_close_to_tray_updates_preferences_and_saves() {
+        let mut model = Model::default();
+
+        let effect = update(&mut model, Msg::SetCloseToTray(false));
+
+        assert_eq!(effect, Effect::SavePreferences);
+        assert!(!model.preferences.close_to_tray);
+    }
+
+    #[test]
+    fn open_device_selects_it_and_shows_window() {
+        let second = battery_mouse("Second", 2, Some(50));
+        let mut model = Model::new(
+            Page::Settings,
+            Language::English,
+            Vec::new(),
+            Preferences::default(),
+        );
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![battery_mouse("First", 1, Some(80)), second.clone()]),
+        );
+
+        let effect = update(&mut model, Msg::OpenDevice(second.key));
+
+        assert_eq!(effect, Effect::ShowWindow);
+        assert_eq!(model.page, Page::Main);
+        assert_eq!(model.selected_device, 1);
+    }
+
+    #[test]
+    fn open_device_already_on_its_page_toggles_window() {
+        let mut model = Model::default();
+        let mouse = battery_mouse("First", 1, Some(80));
+        update(&mut model, Msg::DevicesChanged(vec![mouse.clone()]));
+        model.page = Page::Main;
+
+        assert_eq!(
+            update(&mut model, Msg::OpenDevice(mouse.key)),
+            Effect::ToggleWindow
+        );
+
+        model.page = Page::Settings;
+        assert_eq!(
+            update(&mut model, Msg::OpenDevice(mouse.key)),
+            Effect::ShowWindow
+        );
+    }
+
+    #[test]
+    fn open_unknown_device_only_shows_window() {
+        let mut model = settings_model();
+
+        let effect = update(&mut model, Msg::OpenDevice(DeviceKey::new(0x046d, 9)));
+
+        assert_eq!(effect, Effect::ShowWindow);
+        assert_eq!(model.page, Page::Settings);
+    }
+
+    #[test]
+    fn show_window_and_exit_ask_the_caller() {
+        let mut model = Model::default();
+
+        assert_eq!(update(&mut model, Msg::ShowWindow), Effect::ShowWindow);
+        assert_eq!(update(&mut model, Msg::Exit), Effect::Exit);
+    }
+
+    #[test]
+    fn devices_changed_to_low_battery_notifies_once() {
+        let mut model = Model::default();
+        let strings = model.strings();
+        let high = vec![
+            battery_mouse("A", 1, Some(50)),
+            battery_mouse("B", 2, Some(60)),
+        ];
+        let low = vec![
+            battery_mouse("A", 1, Some(15)),
+            battery_mouse("B", 2, Some(20)),
+        ];
+
+        let first = update(&mut model, Msg::DevicesChanged(high));
+        let dropped = update(&mut model, Msg::DevicesChanged(low.clone()));
+        let again = update(&mut model, Msg::DevicesChanged(low));
+
+        assert_eq!(first, Effect::None);
+        assert_eq!(
+            dropped,
+            Effect::Notify {
+                title: strings.low_battery_title.to_owned(),
+                body: "A 15%, B 20%".to_owned(),
+            }
+        );
+        assert_eq!(again, Effect::None);
+    }
+
+    #[test]
+    fn device_page_shows_taskbar_switch_only_with_battery() {
+        let with_battery = model_with(battery_mouse("Mouse", 1, Some(85)));
+        let without = model_with(battery_mouse("Mouse", 1, None));
+        let label = with_battery.strings().show_on_taskbar.to_owned();
+
+        assert!(texts(&with_battery).contains(&label));
+        assert!(
+            messages(&with_battery)
+                .contains(&Msg::SetShowOnTaskbar(DeviceKey::new(0x046d, 1), false))
+        );
+        assert!(!texts(&without).contains(&label));
+    }
+
+    #[test]
+    fn settings_page_shows_close_to_tray_switch() {
+        let model = settings_model();
+        let strings = model.strings();
+
+        let rendered = texts(&model);
+
+        assert!(
+            rendered.contains(&strings.background.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(
+            rendered.contains(&strings.close_to_tray.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(messages(&model).contains(&Msg::SetCloseToTray(false)));
     }
 }

@@ -189,6 +189,12 @@ mod tests {
                 strings.save_no_location,
                 strings.save_failed,
                 strings.worker_failed,
+                strings.show_on_taskbar,
+                strings.background,
+                strings.close_to_tray,
+                strings.tray_open,
+                strings.tray_exit,
+                strings.low_battery_title,
             ]
         };
         let english = texts(Language::English.strings());

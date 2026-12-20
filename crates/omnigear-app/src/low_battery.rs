@@ -35,7 +35,7 @@ use crate::settings_store::DeviceKey;
 /// assert_eq!(watch.check(&devices), vec![devices[0].key]);
 /// assert!(watch.check(&devices).is_empty());
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LowBatteryWatch {
     /// Devices reported as low that have not been seen not low since.
     warned: BTreeSet<DeviceKey>,

@@ -87,6 +87,12 @@ pub(crate) const PL: Strings = Strings {
     reset: "Przywróć",
     disabled: "Nieaktywny",
     show_all_settings: "Pokaż wszystkie ustawienia",
+    show_on_taskbar: "Pokazuj baterię na pasku zadań",
+    background: "Praca w tle",
+    close_to_tray: "Działaj dalej po zamknięciu okna",
+    tray_open: "Otwórz",
+    tray_exit: "Zakończ",
+    low_battery_title: "Niski poziom baterii",
 };
 
 fn battery_level(percent: u8, charging: bool) -> String {
