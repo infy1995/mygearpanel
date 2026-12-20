@@ -28,10 +28,14 @@ follows, and where to find the rest.
   commits, PRs, code or docs. The one exception, chosen by the owner, is the
   sentence "OmniGear is built with the help of Claude AI." in README.md.
   Commits use Conventional Commits.
-- Work deferred for later (a follow-up, an idea outside the current task)
-  is not kept only in notes or chat: ask the owner whether to open a GitHub
-  issue for it, show the title and a short body, and open it only after a
-  yes. Issue text stays neutral: no names of other programs on the owner's
-  machine.
+- Every piece of work is a GitHub issue, grouped in a milestone when it
+  belongs to a planned release. Before starting new work, and when
+  deferring something (a follow-up, an idea outside the current task),
+  first search the open issues: when one already covers the topic, propose
+  extending it (its body or a comment) instead of a new issue. Otherwise
+  propose a new issue to the owner (title and a short body). Open or extend
+  only after a yes; never keep work only in notes or chat. Pull requests close
+  their issues ("Closes #N"). Issue text stays neutral: no names of other
+  programs on the owner's machine.
 - These rules live in this file only. `CLAUDE.md` imports it; do not copy
   rules into tool-specific files.
