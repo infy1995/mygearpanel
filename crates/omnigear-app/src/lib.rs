@@ -5,6 +5,7 @@
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
+//! - [`low_battery`]: the rule that reports a device once when it runs low,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
@@ -26,6 +27,7 @@ use crate::app::Msg;
 pub mod app;
 pub mod devices;
 pub mod gallery;
+pub mod low_battery;
 pub mod mouse_page;
 pub mod options;
 pub mod preferences;
