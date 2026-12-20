@@ -13,7 +13,8 @@
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
-//! - [`widget`]: the reusable widgets.
+//! - [`widget`]: the reusable widgets,
+//! - [`shell`]: taskbar widgets, tray icon and menu as plain data.
 //!
 //! # Examples
 //!
@@ -47,6 +48,7 @@ pub mod canvas;
 pub mod element;
 pub mod geometry;
 pub mod program;
+pub mod shell;
 pub mod theme;
 pub mod widget;
 
