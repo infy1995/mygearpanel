@@ -56,13 +56,15 @@ know nothing about devices, and the drivers know nothing about windows. Only
   [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md) is the recipe for a new device.
 - **UI**: the app's own lightweight native UI, no toolkit and no web engine.
   - `omnigear-ui`: platform independent, safe Rust, tested on any OS. Design
-    tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`), the
+    tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`, with
+    single-line text that ends with an ellipsis, `text_trimmed`), the
     element tree with layout and hit testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
     reusable widgets (`widget`: `Banner`, `Button`, `Card`, `Icon`, `Label`,
-    `NumberField`, `Pill`, `ProgressBar`, `RingGauge`, `SegmentedControl`,
-    `Slider`, `StatTile`, `Surface`, `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the next
-    widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
+    `NavItem`, `NumberField`, `ProgressBar`, `RingGauge`, `SegmentedControl`,
+    `Sidebar`, `Slider`, `StatTile`, `Surface`, `Switch`, `Tabs`). A line
+    chart (battery history, DPI curves) will be the next widget,
+    `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `omnigear-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
@@ -82,8 +84,13 @@ know nothing about devices, and the drivers know nothing about windows. Only
   `Device::apply`, and show results or errors. No protocol logic.
   - `omnigear-app`: the desktop app users install. Its model, messages,
     `update` and `view` live in the crate's library part and are unit
-    tested; `main.rs` hands them to `omnigear_win::run_app`. `--gallery`
-    shows every widget with sample values, `--settings` starts on the
+    tested; `main.rs` hands them to `omnigear_win::run_app`. A device
+    sidebar lists connected devices (the selected one has an accent bar on
+    its left edge; long names end with an ellipsis) with Settings pinned at
+    the bottom. A device page has the name, a muted line with the connection
+    and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
+    tabs on) and sections: a muted semibold title above a borderless card.
+    `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, updates, about), `--screenshot <path>` renders the
     page to a PNG file instead of opening a window (with `--sample-devices`,
     the main page with a sample mouse instead of the connected devices).

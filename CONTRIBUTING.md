@@ -173,7 +173,11 @@ ad hoc in the app.
   ...), radii, font sizes, stroke widths and icon glyphs live in
   `omnigear-ui/src/theme.rs`. Widgets take every look from the `Theme`;
   text looks are chosen by purpose (`TextRole::Caption`, `TextRole::Display`,
-  ...). A literal color or size in a widget or in the app is a bug. The
+  ...), e.g. `TextRole::SectionTitle` for the muted semibold title above a
+  card. The palette is graphite with a teal tint; cards are borderless
+  surfaces, controls are capsules. A text that must stay on one line (a
+  device name in the sidebar) is drawn with `Canvas::text_trimmed`. A
+  literal color or size in a widget or in the app is a bug. The
   accent (teal) is the brand color and means nothing; a color with a meaning
   uses its own token (`success`, `warning`, `danger`).
 - **A new element is a new widget file** with tests (at least one paint test
@@ -182,8 +186,10 @@ ad hoc in the app.
   catalogue of all widgets. Check the look with
   `cargo run -p omnigear-app -- --screenshot target\screenshots\gallery.png --gallery`.
 - **Rule of two applies to widgets**: when a second widget needs the same
-  drawing (e.g. the bordered background `Surface`), it moves into its own
+  drawing (e.g. the card background `Surface`), it moves into its own
   widget that both use.
+- **The design rules** (what each color, text role and widget is for) are in
+  [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Icon
 
