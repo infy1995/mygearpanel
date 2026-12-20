@@ -83,6 +83,13 @@ impl DeviceKey {
             product_id,
         }
     }
+
+    /// Returns both ids in one number: the vendor id in the high half, the
+    /// product id in the low one.
+    #[must_use]
+    pub fn as_u32(self) -> u32 {
+        (u32::from(self.vendor_id) << 16) | u32::from(self.product_id)
+    }
 }
 
 impl fmt::Display for DeviceKey {
@@ -139,8 +146,7 @@ impl SettingsStore {
     /// or `None` if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
-        Some(PathBuf::from(appdata).join("OmniGear").join("settings.txt"))
+        app_data_file("settings.txt")
     }
 
     /// Loads the settings file.
@@ -183,22 +189,7 @@ impl SettingsStore {
     ///
     /// Returns the I/O error if the folder or file cannot be written.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(folder) = path
-            .parent()
-            .filter(|folder| !folder.as_os_str().is_empty())
-        {
-            fs::create_dir_all(folder)?;
-        }
-        let number = SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp = with_suffix(path, &format!(".{}.{number}.tmp", std::process::id()));
-        let _turn = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let saved = write_synced(&temp, &self.to_text()).and_then(|()| fs::rename(&temp, path));
-        if saved.is_err() {
-            // Do not leave the temporary file behind; the error to report is
-            // the one that made the save fail.
-            let _ = fs::remove_file(&temp);
-        }
-        saved
+        write_atomically(path, &self.to_text())
     }
 
     /// Returns the saved setting of `kind` for `device`, if there is one.
@@ -239,6 +230,36 @@ impl SettingsStore {
         }
         text
     }
+}
+
+/// Returns `%APPDATA%\OmniGear\<name>`, or `None` if `APPDATA` is not set
+/// or empty.
+pub(crate) fn app_data_file(name: &str) -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
+    Some(PathBuf::from(appdata).join("OmniGear").join(name))
+}
+
+/// Writes `text` to `path` so that a crash in the middle leaves the old file
+/// intact: the text goes to a temporary file of its own in the same folder,
+/// is flushed to disk and is renamed over `path`. Saves in the same process
+/// run one at a time. The folder is created if it does not exist.
+pub(crate) fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        fs::create_dir_all(folder)?;
+    }
+    let number = SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = with_suffix(path, &format!(".{}.{number}.tmp", std::process::id()));
+    let _turn = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let saved = write_synced(&temp, text).and_then(|()| fs::rename(&temp, path));
+    if saved.is_err() {
+        // Do not leave the temporary file behind; the error to report is
+        // the one that made the save fail.
+        let _ = fs::remove_file(&temp);
+    }
+    saved
 }
 
 /// Writes `text` to a new file at `path` and flushes it to disk.

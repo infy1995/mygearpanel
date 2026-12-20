@@ -1,0 +1,340 @@
+//! The options of the app itself, as opposed to the settings of a device.
+//!
+//! They live in a small text file, `%APPDATA%\OmniGear\app.txt`, one
+//! `key = value` per line:
+//!
+//! ```text
+//! close_to_tray = true
+//! taskbar.046d:40a9 = false
+//! ```
+//!
+//! `taskbar.<vid:pid> = false` is written only for devices whose widget is
+//! hidden. Blank lines and `#` comments are skipped; any other line this
+//! version does not understand is kept and written back, so a newer
+//! version's options survive. Reading never fails: a missing or damaged
+//! file gives the defaults.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::thread::{self, JoinHandle};
+
+use crate::settings_store::{DeviceKey, app_data_file, write_atomically};
+
+const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
+const TASKBAR_PREFIX: &str = "taskbar.";
+
+/// The options of the app.
+///
+/// # Examples
+///
+/// ```
+/// use omnigear_app::preferences::Preferences;
+/// use omnigear_app::settings_store::DeviceKey;
+///
+/// let mouse = DeviceKey::new(0x046D, 0x40A9);
+/// let mut preferences = Preferences::default();
+/// assert!(preferences.close_to_tray);
+/// assert!(preferences.show_on_taskbar(mouse));
+///
+/// preferences.set_show_on_taskbar(mouse, false);
+///
+/// assert!(!preferences.show_on_taskbar(mouse));
+/// assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preferences {
+    /// Closing the window keeps the app running in the background.
+    pub close_to_tray: bool,
+    /// Devices whose taskbar widget the user switched off.
+    hidden_widgets: BTreeSet<DeviceKey>,
+    /// Lines this version does not understand, kept as they were read.
+    unknown_lines: Vec<String>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            hidden_widgets: BTreeSet::new(),
+            unknown_lines: Vec::new(),
+        }
+    }
+}
+
+impl Preferences {
+    /// Returns the path of the file, `%APPDATA%\OmniGear\app.txt`, or `None`
+    /// if `APPDATA` is not set or empty.
+    #[must_use]
+    pub fn default_path() -> Option<PathBuf> {
+        app_data_file("app.txt")
+    }
+
+    /// Loads the file. A missing or unreadable file gives the defaults; an
+    /// unreadable one is also reported on stderr.
+    #[must_use]
+    pub fn load(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(err) => {
+                eprintln!(
+                    "omnigear: {} could not be read ({err}); using default preferences",
+                    path.display()
+                );
+                Self::default()
+            }
+        }
+    }
+
+    /// Writes the file atomically, the same way the device settings are
+    /// written. The folder is created if it does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the folder or file cannot be written.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        write_atomically(path, &self.to_text())
+    }
+
+    /// Reads the file text. Never fails: lines that cannot be understood are
+    /// kept in order and written back by [`to_text`](Self::to_text). A later
+    /// `close_to_tray` or `taskbar.` line overrides an earlier one.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut preferences = Self::default();
+        for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if !preferences.apply(trimmed) {
+                preferences.unknown_lines.push(line.to_owned());
+            }
+        }
+        preferences
+    }
+
+    /// Applies one `key = value` line; `false` if it is not understood.
+    fn apply(&mut self, line: &str) -> bool {
+        let Some((key, value)) = line.split_once('=') else {
+            return false;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let Some(on) = parse_bool(value) else {
+            return false;
+        };
+        if key == CLOSE_TO_TRAY_KEY {
+            self.close_to_tray = on;
+            return true;
+        }
+        let Some(device) = key
+            .strip_prefix(TASKBAR_PREFIX)
+            .and_then(|text| text.parse::<DeviceKey>().ok())
+        else {
+            return false;
+        };
+        self.set_show_on_taskbar(device, on);
+        true
+    }
+
+    /// Renders the file text: `close_to_tray`, the hidden devices sorted,
+    /// then the lines that were not understood.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let mut text = format!("{CLOSE_TO_TRAY_KEY} = {}\n", self.close_to_tray);
+        for device in &self.hidden_widgets {
+            // Writing to a `String` cannot fail.
+            let _ = writeln!(text, "{TASKBAR_PREFIX}{device} = false");
+        }
+        for line in &self.unknown_lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text
+    }
+
+    /// Whether `device` gets a widget on the taskbar (on unless switched
+    /// off).
+    #[must_use]
+    pub fn show_on_taskbar(&self, device: DeviceKey) -> bool {
+        !self.hidden_widgets.contains(&device)
+    }
+
+    /// Switches the taskbar widget of `device` on or off.
+    pub fn set_show_on_taskbar(&mut self, device: DeviceKey, on: bool) {
+        if on {
+            self.hidden_widgets.remove(&device);
+        } else {
+            self.hidden_widgets.insert(device);
+        }
+    }
+}
+
+/// Starts the thread that writes preferences to `path`, so the UI never
+/// waits for the disk.
+///
+/// It writes what is sent to it, skipping what a newer one already replaced.
+/// It ends, after the last write, once the sender is dropped. A failed write
+/// is reported on stderr.
+///
+/// # Errors
+///
+/// Returns the I/O error if the thread cannot be started.
+pub fn spawn_saver(path: PathBuf) -> io::Result<(Sender<Preferences>, JoinHandle<()>)> {
+    let (sender, receiver) = mpsc::channel::<Preferences>();
+    let handle = thread::Builder::new()
+        .name("preferences".to_owned())
+        .spawn(move || {
+            while let Ok(first) = receiver.recv() {
+                let newest = receiver.try_iter().last().unwrap_or(first);
+                if let Err(err) = newest.save(&path) {
+                    eprintln!("error: cannot save {}: {err}", path.display());
+                }
+            }
+        })?;
+    Ok((sender, handle))
+}
+
+fn parse_bool(text: &str) -> Option<bool> {
+    match text {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOUSE: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
+    const HEADSET: DeviceKey = DeviceKey::new(0x1038, 0x12e0);
+
+    #[test]
+    fn preferences_default_closes_to_tray_and_shows_every_device() {
+        let preferences = Preferences::default();
+
+        assert!(preferences.close_to_tray);
+        assert!(preferences.show_on_taskbar(MOUSE));
+        assert_eq!(preferences.to_text(), "close_to_tray = true\n");
+    }
+
+    #[test]
+    fn preferences_round_trip() {
+        let mut preferences = Preferences {
+            close_to_tray: false,
+            ..Preferences::default()
+        };
+        preferences.set_show_on_taskbar(MOUSE, false);
+        preferences.set_show_on_taskbar(HEADSET, false);
+        preferences.set_show_on_taskbar(HEADSET, true);
+
+        let text = preferences.to_text();
+        let parsed = Preferences::parse(&text);
+
+        assert_eq!(text, "close_to_tray = false\ntaskbar.046d:40a9 = false\n");
+        assert_eq!(parsed, preferences);
+        assert!(!parsed.show_on_taskbar(MOUSE));
+        assert!(parsed.show_on_taskbar(HEADSET));
+    }
+
+    #[test]
+    fn preferences_keep_unknown_and_bad_lines() {
+        let preferences = Preferences::parse("color = red\ntaskbar.zz = false\n");
+
+        assert_eq!(
+            preferences.close_to_tray,
+            Preferences::default().close_to_tray
+        );
+        let text = preferences.to_text();
+        assert!(text.contains("color = red\n"));
+        assert!(text.contains("taskbar.zz = false\n"));
+        assert!(text.starts_with("close_to_tray = true\n"));
+    }
+
+    #[test]
+    fn preferences_skip_comments_and_blank_lines_and_let_later_lines_win() {
+        let preferences = Preferences::parse(
+            "\u{feff}# note\n\nclose_to_tray = false\nclose_to_tray = maybe\n\
+             taskbar.046d:40a9 = false\ntaskbar.046d:40a9 = true\n",
+        );
+
+        assert!(!preferences.close_to_tray);
+        assert!(preferences.show_on_taskbar(MOUSE));
+        assert_eq!(
+            preferences.to_text(),
+            "close_to_tray = false\nclose_to_tray = maybe\n"
+        );
+    }
+
+    #[test]
+    fn preferences_load_missing_file_is_default() {
+        let path =
+            std::env::temp_dir().join(format!("omnigear-prefs-missing-{}", std::process::id()));
+
+        assert_eq!(Preferences::load(&path), Preferences::default());
+    }
+
+    #[test]
+    fn preferences_load_unreadable_file_is_default() {
+        // A folder in place of the file cannot be read as text.
+        let path =
+            std::env::temp_dir().join(format!("omnigear-prefs-folder-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+
+        assert_eq!(Preferences::load(&path), Preferences::default());
+        let _ = fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn spawn_saver_writes_the_last_preferences_before_it_ends() {
+        let folder =
+            std::env::temp_dir().join(format!("omnigear-prefs-saver-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let path = folder.join("app.txt");
+        let mut preferences = Preferences::default();
+
+        let (sender, handle) = spawn_saver(path.clone()).unwrap();
+        preferences.close_to_tray = false;
+        sender.send(preferences.clone()).unwrap();
+        preferences.set_show_on_taskbar(MOUSE, false);
+        sender.send(preferences.clone()).unwrap();
+        drop(sender);
+        handle.join().unwrap();
+
+        assert_eq!(Preferences::load(&path), preferences);
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn preferences_save_then_load_round_trips_and_leaves_no_temp_file() {
+        let folder =
+            std::env::temp_dir().join(format!("omnigear-prefs-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let path = folder.join("OmniGear").join("app.txt");
+        let mut preferences = Preferences::parse("future = 1\n");
+        preferences.close_to_tray = false;
+        preferences.set_show_on_taskbar(MOUSE, false);
+
+        preferences.save(&path).unwrap();
+
+        assert_eq!(Preferences::load(&path), preferences);
+        let leftovers = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&folder);
+    }
+}

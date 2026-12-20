@@ -7,6 +7,7 @@
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
+//! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`updates`]: the update check against GitHub Releases.
 //!
@@ -27,6 +28,7 @@ pub mod devices;
 pub mod gallery;
 pub mod mouse_page;
 pub mod options;
+pub mod preferences;
 pub mod settings_store;
 pub mod updates;
 
