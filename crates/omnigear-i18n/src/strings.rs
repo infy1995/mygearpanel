@@ -28,8 +28,108 @@ pub struct Strings {
     /// settings of your mouse, keyboard and headset, whatever the brand. Open
     /// source under GPL-3.0-or-later."
     pub about_description: &'static str,
-    /// Label next to the language picker: "Language".
+    /// Title of the card with the language picker on the Settings page:
+    /// "Language".
     pub language: &'static str,
+    /// The page with the language, the update check and the app information,
+    /// and the gear button in the header that opens it: "Settings".
+    pub settings: &'static str,
+    /// The button that leaves the settings page: "Back".
+    pub back: &'static str,
+    /// Title of the update check section of the settings page: "Updates".
+    pub updates: &'static str,
+
+    // Devices and the mouse settings on the main page.
+    /// Shown instead of the device list while the devices are looked for
+    /// at start: "Searching for devices...".
+    pub searching_devices: &'static str,
+    /// Detail of a device that is asleep, off or out of range, next to its
+    /// name: "Not connected".
+    pub not_connected: &'static str,
+    /// Note above the settings of a device that is not connected: "The
+    /// device is asleep, off or out of range. These values are applied when
+    /// it connects again."
+    pub not_connected_hint: &'static str,
+    /// Battery level next to a device name, with whether it charges: "85%"
+    /// or "85%, charging".
+    pub battery_level: fn(u8, bool) -> String,
+    /// Switch that sets the sensitivity of each axis on its own: "Separate
+    /// X and Y".
+    pub dpi_separate_xy: &'static str,
+    /// Title of the card with the lift-off distance (LOD is the usual
+    /// abbreviation, kept in every language): "Lift-off distance (LOD)".
+    pub lift_off: &'static str,
+    /// Note under the lift-off choices: "How high the mouse can be lifted
+    /// before it stops tracking."
+    pub lift_off_hint: &'static str,
+    /// Second note under the lift-off choices; OmniGear cannot change the
+    /// surface mode yet: "With the mouse's surface mode on automatic, the
+    /// mouse may pick this distance itself."
+    pub lift_off_auto_hint: &'static str,
+    /// The shortest lift-off distance: "Low".
+    pub lift_off_low: &'static str,
+    /// The middle lift-off distance: "Medium".
+    pub lift_off_medium: &'static str,
+    /// The longest lift-off distance: "High".
+    pub lift_off_high: &'static str,
+    /// Note under the polling rates when the mouse uses its receiver: "Rates
+    /// of the wireless connection".
+    pub rates_wireless: &'static str,
+    /// Note under the polling rates when the mouse uses its cable: "Rates of
+    /// the cable connection".
+    pub rates_wired: &'static str,
+    /// Warning shown while Logitech G HUB runs (G HUB is a product name):
+    /// "Logitech G HUB is running. OmniGear still works, but G HUB may
+    /// overwrite these values."
+    pub g_hub_running: &'static str,
+    /// Button that hides a message about a failure: "Dismiss".
+    pub dismiss: &'static str,
+    /// A setting, as named in failure messages: "sensitivity".
+    pub setting_dpi: &'static str,
+    /// A setting, as named in failure messages: "X/Y sensitivity".
+    pub setting_dpi_xy: &'static str,
+    /// A setting, as named in failure messages: "polling rate".
+    pub setting_polling_rate: &'static str,
+    /// A setting, as named in failure messages: "lift-off distance (LOD)".
+    pub setting_lift_off: &'static str,
+    /// Every setting at once, as named in failure messages: "settings".
+    pub setting_all: &'static str,
+    /// A device did not take a value the user chose, with the setting
+    /// (one of the names above): "Could not change the polling rate."
+    pub failure_apply: fn(&str) -> String,
+    /// A device did not take a saved value when it connected, with the
+    /// setting: "Could not restore the saved polling rate."
+    pub failure_restore: fn(&str) -> String,
+    /// A device did not give its current value, with the setting: "Could
+    /// not read the polling rate."
+    pub failure_read: fn(&str) -> String,
+    /// A device that connected did not let OmniGear set its values: "Could
+    /// not take over the settings of the device."
+    pub failure_take_control: &'static str,
+    /// Why a device failed, after one of the sentences above: "The device
+    /// is asleep, off or out of range."
+    pub reason_not_connected: &'static str,
+    /// Why a device failed: "The device did not answer in time."
+    pub reason_timed_out: &'static str,
+    /// Why a device failed: "The device cannot take this value; nothing was
+    /// sent."
+    pub reason_invalid_value: &'static str,
+    /// Why a device failed: "The device does not have this setting."
+    pub reason_unsupported: &'static str,
+    /// Why a device failed: "The device answered with an error."
+    pub reason_protocol: &'static str,
+    /// Why a device failed: "Windows could not talk to the device."
+    pub reason_transport: &'static str,
+    /// The settings file has no place (APPDATA is a Windows folder
+    /// variable): "The settings cannot be saved: Windows names no folder
+    /// for them (APPDATA). They last until OmniGear closes."
+    pub save_no_location: &'static str,
+    /// Writing the settings file failed: "Could not save the settings
+    /// file. The values last until OmniGear closes."
+    pub save_failed: &'static str,
+    /// The search for devices could not start: "Could not start looking
+    /// for devices. Restart OmniGear."
+    pub worker_failed: &'static str,
 
     // Update check.
     /// Button that starts the update check: "Check for updates".

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Adjust, Element, Interaction, WidgetId};
+use crate::element::{Adjust, Draft, Edit, Element, Interaction, WidgetId};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 
@@ -38,9 +38,13 @@ pub enum InputEvent {
     PointerPressed(Point),
     /// The main mouse button went up at a point.
     PointerReleased(Point),
-    /// The press was taken away (the window lost the mouse capture or the
-    /// focus): forget it and send nothing, as no release will follow.
+    /// The press was taken away (the window lost the mouse capture): forget
+    /// it and send nothing, as no release will follow.
     PointerCancelled,
+    /// The window lost the keyboard focus: like
+    /// [`InputEvent::PointerCancelled`], and digits typed into a number
+    /// field are dropped, not sent.
+    FocusLost,
     /// The mouse wheel turned by `notches` (positive scrolls up).
     Wheel {
         /// Wheel notches; fractions come from smooth-scrolling devices.
@@ -48,6 +52,8 @@ pub enum InputEvent {
     },
     /// A key was pressed.
     Key(Key),
+    /// A character was typed (not a control character such as Enter).
+    Text(char),
 }
 
 /// The keys the UI reacts to.
@@ -57,8 +63,10 @@ pub enum Key {
     Tab,
     /// Shift+Tab: focus the previous clickable element.
     BackTab,
-    /// Enter or Space: click the focused element.
+    /// Enter: click the focused element, or use the number typed into it.
     Activate,
+    /// Space: click the focused element; a number field ignores it.
+    Space,
     /// Escape: remove the keyboard focus.
     Escape,
     /// Left arrow: one step back on the focused slider.
@@ -77,11 +85,13 @@ pub enum Key {
     Home,
     /// End: the end of the focused slider.
     End,
+    /// Backspace: removes the last typed digit of the focused number field.
+    Backspace,
 }
 
 impl Key {
     /// Returns what the key asks of an adjustable element, if anything.
-    fn adjust(self) -> Option<Adjust> {
+    const fn adjust(self) -> Option<Adjust> {
         match self {
             Self::Left | Self::Down => Some(Adjust::Step(-1)),
             Self::Right | Self::Up => Some(Adjust::Step(1)),
@@ -89,7 +99,12 @@ impl Key {
             Self::PageUp => Some(Adjust::Page(1)),
             Self::Home => Some(Adjust::First),
             Self::End => Some(Adjust::Last),
-            Self::Tab | Self::BackTab | Self::Activate | Self::Escape => None,
+            Self::Tab
+            | Self::BackTab
+            | Self::Activate
+            | Self::Space
+            | Self::Escape
+            | Self::Backspace => None,
         }
     }
 }
@@ -172,6 +187,9 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
+    /// Where the field being typed into was (in the content) when its draft
+    /// was last changed.
+    draft_at: Option<Rect>,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -198,6 +216,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
+            draft_at: None,
         }
     }
 
@@ -253,15 +272,24 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             }
             InputEvent::PointerPressed(point) => {
                 self.pointer = Some(point);
+                // Pressing anywhere but the field being typed into is
+                // leaving it: the typed number is used first.
+                if self.root.hit_test(point) != self.focused {
+                    self.commit_draft(text);
+                }
                 self.focused = None;
                 self.interaction.pressed = self.root.hit_test(point);
                 self.interaction.drag = self.interaction.pressed.and_then(|id| {
                     let fraction = self.root.track_fraction(id, point.x, &self.theme)?;
                     Some((id, fraction))
                 });
-                // Pressing an adjustable element focuses it, so the keys
-                // work on it after the click.
-                self.focused = self.interaction.drag.map(|(id, _)| id);
+                // Pressing an adjustable or editable element focuses it, so
+                // the keys work on it after the click.
+                self.focused = self.interaction.drag.map(|(id, _)| id).or_else(|| {
+                    self.interaction
+                        .pressed
+                        .filter(|&id| self.root.is_editable(id))
+                });
                 self.pressed_at = self
                     .interaction
                     .pressed
@@ -273,6 +301,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let was_active = self.interaction.pressed.is_some();
                 self.forget_press();
                 was_active
+            }
+            InputEvent::FocusLost => {
+                let was_active = self.interaction.pressed.is_some();
+                self.forget_press();
+                self.drop_draft() || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
@@ -296,6 +329,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 (self.scroll - before).abs() > f32::EPSILON
             }
             InputEvent::Key(key) => self.handle_key(key, text),
+            InputEvent::Text(character) => self.type_character(character),
         }
     }
 
@@ -363,7 +397,117 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         true
     }
 
+    /// Returns the focused element if it takes typed digits.
+    fn focused_field(&self) -> Option<WidgetId> {
+        self.focused.filter(|&id| self.root.is_editable(id))
+    }
+
+    /// Adds a typed digit to the focused number field; returns whether it
+    /// changed.
+    fn type_character(&mut self, character: char) -> bool {
+        let Some(id) = self.focused_field() else {
+            return false;
+        };
+        let Some(mut draft) = self.draft_of(id, false) else {
+            return false;
+        };
+        let typed = draft.push(character);
+        if typed {
+            self.set_draft(id, draft);
+        }
+        typed
+    }
+
+    /// Returns the digits typed into `id` so far; when it is not being typed
+    /// into, a new draft: empty, or holding the value it shows
+    /// (`with_value`).
+    fn draft_of(&self, id: WidgetId, with_value: bool) -> Option<Draft> {
+        self.interaction
+            .draft
+            .filter(|(edited, _)| *edited == id)
+            .map(|(_, draft)| draft)
+            .or_else(|| self.root.draft(id, with_value))
+    }
+
+    /// Keeps `draft` for field `id`, together with where the field is, so a
+    /// rebuild that moves it drops the draft.
+    fn set_draft(&mut self, id: WidgetId, draft: Draft) {
+        self.interaction.draft = Some((id, draft));
+        self.draft_at = self.content_rect(id);
+    }
+
+    /// Drops the typed digits without sending them.
+    fn drop_draft(&mut self) -> bool {
+        self.draft_at = None;
+        self.interaction.draft.take().is_some()
+    }
+
+    /// Sends the number typed into a field, if any, and ends the typing. A
+    /// draft without digits is dropped: nothing is sent.
+    fn commit_draft(&mut self, text: &mut dyn TextMeasure) {
+        let draft = self.interaction.draft;
+        self.drop_draft();
+        if let Some((id, draft)) = draft
+            && let Some(value) = draft.value()
+            && let Some(msg) = self.root.edit(id, Edit::Commit(value))
+        {
+            self.dispatch(msg, text);
+        }
+    }
+
+    /// Handles a key on the focused number field `id`.
+    fn handle_field_key(&mut self, id: WidgetId, key: Key, text: &mut dyn TextMeasure) -> bool {
+        let step = match key {
+            Key::Up => 1,
+            Key::Down => -1,
+            Key::Backspace => {
+                // Backspace on the shown value removes its last digit.
+                let Some(mut draft) = self.draft_of(id, true) else {
+                    return false;
+                };
+                draft.pop();
+                self.set_draft(id, draft);
+                return true;
+            }
+            // Space is not a digit; it does not commit either.
+            Key::Space => return false,
+            Key::Activate => {
+                self.commit_draft(text);
+                return true;
+            }
+            Key::Escape => {
+                if !self.drop_draft() {
+                    self.focused = None;
+                }
+                return true;
+            }
+            Key::Tab | Key::BackTab => {
+                self.commit_draft(text);
+                return self.move_focus(key == Key::BackTab, text);
+            }
+            Key::Left | Key::Right | Key::PageDown | Key::PageUp | Key::Home | Key::End => {
+                return false;
+            }
+        };
+        // An arrow steps from the value shown, not from typed digits.
+        self.drop_draft();
+        if let Some(msg) = self.root.edit(id, Edit::Step(step)) {
+            self.dispatch(msg, text);
+        }
+        true
+    }
+
+    fn move_focus(&mut self, backwards: bool, text: &mut dyn TextMeasure) -> bool {
+        let ids = self.root.clickable_ids();
+        self.focused = next_focus(&ids, self.focused, backwards);
+        self.reveal_focus(text);
+        true
+    }
+
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
+        if let Some(id) = self.focused_field() {
+            return self.handle_field_key(id, key, text);
+        }
         if let Some(adjust) = key.adjust() {
             let Some(id) = self.focused else {
                 return false;
@@ -372,22 +516,28 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return true;
         }
         match key {
-            Key::Tab | Key::BackTab => {
-                let ids = self.root.clickable_ids();
-                self.focused = next_focus(&ids, self.focused, key == Key::BackTab);
-                self.reveal_focus(text);
-                true
-            }
-            Key::Activate => {
+            Key::Tab | Key::BackTab => self.move_focus(key == Key::BackTab, text),
+            Key::Activate | Key::Space => {
                 if let Some(id) = self.focused {
                     self.click(id, text);
                 }
                 self.focused.is_some()
             }
-            Key::Escape => self.focused.take().is_some(),
-            // Unreachable: `Key::adjust` took these above. Listed so a new
-            // key must be handled here or there.
-            Key::Left
+            Key::Escape => {
+                let unfocused = self.focused.take().is_some();
+                match self.root.escape_message().cloned() {
+                    Some(msg) => {
+                        self.dispatch(msg, text);
+                        true
+                    }
+                    None => unfocused,
+                }
+            }
+            // Backspace only edits a number field (handled above). The
+            // others are unreachable: `Key::adjust` took them above. Listed
+            // so a new key must be handled here or there.
+            Key::Backspace
+            | Key::Left
             | Key::Right
             | Key::Down
             | Key::Up
@@ -437,6 +587,20 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
         let clickable = self.root.clickable_ids();
         self.focused = self.focused.filter(|id| clickable.contains(id));
+        // Typed digits stay only while their field keeps the focus and its
+        // place: numbers are given again after a rebuild, so the same number
+        // in another place is another field.
+        let kept = self.interaction.draft.is_some_and(|(id, _)| {
+            self.focused == Some(id)
+                && self.root.is_editable(id)
+                && self
+                    .content_rect(id)
+                    .zip(self.draft_at)
+                    .is_some_and(|(now, before)| same_place(now, before))
+        });
+        if !kept {
+            self.drop_draft();
+        }
         // Numbers are given again after a rebuild, so a press only stays
         // while its number still names an element in the same place.
         let moved = self.interaction.pressed.is_some_and(|id| {
@@ -619,6 +783,85 @@ mod tests {
         program.handle(InputEvent::Key(Key::Activate), &mut text);
 
         assert_eq!(*program.model(), 10);
+    }
+
+    /// The program of [`program`] on a page that Escape leaves (adds 100).
+    fn page_left_by_escape() -> (Program<u32, Msg>, RecordingCanvas) {
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(
+            0,
+            |total: &mut u32, Msg::Add(amount)| *total += amount,
+            |total: &u32| view(total).on_escape(Msg::Add(100)),
+            Theme::dark(),
+        );
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn program_escape_sends_the_message_of_the_page() {
+        let (mut program, mut text) = page_left_by_escape();
+
+        let handled = program.handle(InputEvent::Key(Key::Escape), &mut text);
+
+        assert!(handled);
+        assert_eq!(*program.model(), 100);
+    }
+
+    #[test]
+    fn program_escape_with_focus_also_leaves_the_page() {
+        let (mut program, mut text) = page_left_by_escape();
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+        program.handle(InputEvent::Key(Key::Escape), &mut text);
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+
+        // Focus is gone, so Enter clicks nothing.
+        assert_eq!(*program.model(), 100);
+    }
+
+    #[test]
+    fn program_escape_without_page_message_only_drops_focus() {
+        let (mut program, mut text) = program();
+
+        let idle = program.handle(InputEvent::Key(Key::Escape), &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        let unfocused = program.handle(InputEvent::Key(Key::Escape), &mut text);
+
+        assert!(!idle);
+        assert!(unfocused);
+        assert_eq!(*program.model(), 0);
+    }
+
+    #[test]
+    fn program_tab_scrolls_the_focused_element_into_view() {
+        let mut text = RecordingCanvas::new();
+        // "+1" at the top, a 400 DIP block, "+10" at y 420..440.
+        let mut program = Program::new(
+            0,
+            |total: &mut u32, Msg::Add(amount)| *total += amount,
+            |_total: &u32| {
+                Element::column(vec![
+                    Element::leaf(Block).on_click(Msg::Add(1)),
+                    Element::leaf(Block).height(Length::Fixed(400.0)),
+                    Element::leaf(Block).on_click(Msg::Add(10)),
+                ])
+            },
+            Theme::dark(),
+        );
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        assert_eq!(program.scroll(), 0.0);
+
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+        // As far as the content goes: "+10" is at 80..100 of the viewport.
+        assert_eq!(program.scroll(), 340.0);
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        assert_eq!(*program.model(), 10);
+        // Back to the first element at the top.
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        assert_eq!(program.scroll(), 0.0);
     }
 
     #[test]

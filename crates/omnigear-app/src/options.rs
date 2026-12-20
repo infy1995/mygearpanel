@@ -17,6 +17,10 @@ pub struct Options {
     /// Render the page to this PNG file and exit instead of opening a
     /// window.
     pub screenshot: Option<PathBuf>,
+    /// Show a sample mouse instead of the connected devices
+    /// (`--sample-devices`, only with `--screenshot`), so the main page can
+    /// be rendered without hardware.
+    pub sample_devices: bool,
 }
 
 impl Options {
@@ -29,13 +33,16 @@ impl Options {
     /// # Errors
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
-    /// a path, or a `--lang` without a supported language.
+    /// a path, a `--lang` without a supported language, or
+    /// `--sample-devices` without `--screenshot`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut args = args.into_iter().peekable();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--gallery" => options.page = Page::Gallery,
+                "--settings" => options.page = Page::Settings,
+                "--sample-devices" => options.sample_devices = true,
                 "--screenshot" => {
                     let path = args
                         .next()
@@ -48,6 +55,9 @@ impl Options {
                 }
                 _ => return Err(format!("unknown argument: {arg}")),
             }
+        }
+        if options.sample_devices && options.screenshot.is_none() {
+            return Err("--sample-devices needs --screenshot".to_owned());
         }
         Ok(options)
     }
@@ -78,6 +88,13 @@ mod tests {
     }
 
     #[test]
+    fn options_settings_page_is_parsed() {
+        let options = parse(&["--screenshot", "out.png", "--settings"]).unwrap();
+
+        assert_eq!(options.page, Page::Settings);
+    }
+
+    #[test]
     fn options_screenshot_of_gallery_is_parsed() {
         let options = parse(&["--screenshot", "out.png", "--gallery"]).unwrap();
 
@@ -90,6 +107,15 @@ mod tests {
         let result = parse(&["--screenshot"]);
 
         assert_eq!(result, Err("--screenshot needs a file path".to_owned()));
+    }
+
+    #[test]
+    fn options_sample_devices_only_with_screenshot() {
+        let options = parse(&["--screenshot", "out.png", "--sample-devices"]).unwrap();
+        let alone = parse(&["--sample-devices"]);
+
+        assert!(options.sample_devices);
+        assert_eq!(alone, Err("--sample-devices needs --screenshot".to_owned()));
     }
 
     #[test]

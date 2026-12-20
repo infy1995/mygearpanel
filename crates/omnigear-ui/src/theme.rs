@@ -84,6 +84,12 @@ impl Glyph {
     pub const DEVICES: Self = Self('\u{E772}');
     /// An arrow pointing right, for "more".
     pub const CHEVRON_RIGHT: Self = Self('\u{E76C}');
+    /// An arrow pointing left, for going back a page.
+    pub const BACK: Self = Self('\u{E72B}');
+    /// A triangle with an exclamation mark, for warnings.
+    pub const WARNING: Self = Self('\u{E7BA}');
+    /// A circle with an exclamation mark, for failures.
+    pub const ERROR: Self = Self('\u{E783}');
 
     /// Returns the character to draw with the icon font.
     #[must_use]
@@ -179,6 +185,10 @@ pub struct Colors {
     pub warning: Color,
     /// A failure or a critical state, e.g. an empty battery.
     pub danger: Color,
+    /// A faint warning tint behind a message that needs attention.
+    pub warning_subtle: Color,
+    /// A faint danger tint behind a message about a failure.
+    pub danger_subtle: Color,
     /// Clickable text.
     pub link: Color,
     /// Clickable text under the mouse.
@@ -275,6 +285,10 @@ pub struct Metrics {
     pub ring_diameter: f32,
     /// Height of pills (device chips).
     pub pill_height: f32,
+    /// Width of the track of switches.
+    pub switch_width: f32,
+    /// Height of the track of switches.
+    pub switch_height: f32,
 }
 
 /// Font family names, in order of preference.
@@ -332,6 +346,8 @@ impl Theme {
                 success: Color::from_hex(0x6c_c2_4a),
                 warning: Color::from_hex(0xe8_b3_39),
                 danger: Color::from_hex(0xef_64_61),
+                warning_subtle: Color::rgba(0xe8, 0xb3, 0x39, 0x24),
+                danger_subtle: Color::rgba(0xef, 0x64, 0x61, 0x24),
                 link: Color::from_hex(0x5e_b1_ff),
                 link_hover: Color::from_hex(0x8c_c8_ff),
                 track: Color::from_hex(0x3c_3c_3c),
@@ -370,6 +386,8 @@ impl Theme {
                 icon_size_large: 20.0,
                 ring_diameter: 64.0,
                 pill_height: 36.0,
+                switch_width: 40.0,
+                switch_height: 20.0,
             },
             fonts: Fonts {
                 text: &["Segoe UI Variable Text", "Segoe UI"],

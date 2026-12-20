@@ -1,6 +1,9 @@
-# Renders the main page and the widget gallery in every language to PNG
-# files with `omnigear-app --screenshot`, so the look can be reviewed without
-# opening a window. CI uploads them as the "screenshots" artifact.
+# Renders the main page, the main page with a sample mouse
+# (`--sample-devices`, no hardware needed), the settings page and the
+# widget gallery in every language to PNG files with
+# `omnigear-app --screenshot`, so the look can be
+# reviewed without opening a window. CI uploads them as the "screenshots"
+# artifact.
 #
 # A runner without the Windows 11 icon font still renders (the app falls back
 # to another font); only an error exit of the app or a missing PNG fails.
@@ -20,7 +23,7 @@ if (-not (Test-Path $exe)) {
 $outDir = 'target/screenshots'
 New-Item -ItemType Directory -Force $outDir | Out-Null
 
-$pages = [ordered]@{ main = @(); gallery = @('--gallery') }
+$pages = [ordered]@{ main = @(); mouse = @('--sample-devices'); settings = @('--settings'); gallery = @('--gallery') }
 $failed = $false
 foreach ($lang in 'en', 'pl') {
     foreach ($page in $pages.Keys) {

@@ -90,6 +90,9 @@ pub struct DeviceView {
     pub info: DeviceInfo,
     /// How it is connected now, or `None` if it is not connected.
     pub connection: Option<Connection>,
+    /// The connection it was last found on, also while it is not connected
+    /// (the polling rates belong to it).
+    pub last_connection: Connection,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -781,6 +784,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 key: slot.key,
                 info: slot.info.clone(),
                 connection: slot.connected.then_some(slot.connection),
+                last_connection: slot.connection,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot

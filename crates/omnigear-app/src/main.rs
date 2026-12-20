@@ -12,9 +12,12 @@
 //! Options (for development):
 //!
 //! - `--gallery`: show every reusable widget with sample values,
+//! - `--settings`: start on the settings page,
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
+//! - `--sample-devices`: with `--screenshot`, show a sample mouse instead of
+//!   the connected devices,
 //! - `--lang <en|pl>`: use this language instead of the language of
-//!   Windows (until there is a settings page).
+//!   Windows.
 
 // Release builds are GUI programs on Windows: no console window opens next
 // to the app. Debug builds keep the console for `eprintln!` output.
@@ -91,11 +94,19 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     };
 
     if let Some(path) = &options.screenshot {
-        // A screenshot has no worker: the devices are listed once.
-        model.devices = connected_devices()
-            .iter()
-            .map(|device| DeviceSummary::from_info(device.info()))
-            .collect();
+        // A screenshot has no worker: the devices are listed once, only for
+        // the page that shows them, or replaced by a sample.
+        if options.sample_devices {
+            app::update(
+                &mut model,
+                app::Msg::DevicesChanged(omnigear_app::gallery::sample_devices()),
+            );
+        } else if options.page == app::Page::Main {
+            model.devices = connected_devices()
+                .iter()
+                .map(|device| DeviceSummary::from_info(device.info()))
+                .collect();
+        }
         omnigear_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
         return Ok(());
     }

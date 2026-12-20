@@ -5,6 +5,7 @@
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
+//! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`updates`]: the update check against GitHub Releases.
@@ -24,6 +25,7 @@ use crate::app::Msg;
 pub mod app;
 pub mod devices;
 pub mod gallery;
+pub mod mouse_page;
 pub mod options;
 pub mod settings_store;
 pub mod updates;

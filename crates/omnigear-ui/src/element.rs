@@ -87,8 +87,13 @@ pub struct State {
     pub pressed: bool,
     /// While the element is being dragged: where the mouse is along its
     /// track, from 0.0 (start) to 1.0 (end). The message for it is only
-    /// sent on release; until then this is the value to show.
+    /// sent on release; until then this is the value to show. Inside a
+    /// stack that shares its drag ([`Element::share_drag`]), every element
+    /// gets the drag of the adjustable element in it.
     pub drag: Option<f32>,
+    /// While digits are typed into the element (see [`Element::on_edit`]):
+    /// the digits typed so far, shown instead of the value.
+    pub draft: Option<Draft>,
 }
 
 /// Which elements are hovered, pressed and dragged, passed to
@@ -102,6 +107,11 @@ pub struct Interaction {
     /// The adjustable element being dragged, with the mouse position
     /// along its track (see [`State::drag`]).
     pub drag: Option<(WidgetId, f32)>,
+    /// The drag of the adjustable element in the stack being painted, when
+    /// the stack shares it (see [`Element::share_drag`]).
+    pub shared_drag: Option<f32>,
+    /// The editable element being typed into, with its digits so far.
+    pub draft: Option<(WidgetId, Draft)>,
 }
 
 impl Interaction {
@@ -114,7 +124,12 @@ impl Interaction {
             drag: self
                 .drag
                 .filter(|(dragged, _)| *dragged == id)
-                .map(|(_, fraction)| fraction),
+                .map(|(_, fraction)| fraction)
+                .or(self.shared_drag),
+            draft: self
+                .draft
+                .filter(|(edited, _)| *edited == id)
+                .map(|(_, draft)| draft),
         }
     }
 }
@@ -133,6 +148,107 @@ pub enum Adjust {
     First,
     /// Go to the end (End).
     Last,
+}
+
+/// One request to an editable element (a number field), see
+/// [`Element::on_edit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    /// Use this typed number (Enter, or the focus moved away). A draft
+    /// without digits is dropped instead, so nothing is sent.
+    Commit(u32),
+    /// Move by this many steps from the value shown (arrow up and down).
+    Step(i32),
+}
+
+/// The digits typed into an editable element so far, at most its limit
+/// (never more than [`Draft::MAX_DIGITS`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Draft {
+    digits: [u8; Self::MAX_DIGITS],
+    len: usize,
+    limit: usize,
+}
+
+impl Draft {
+    /// The most digits a draft can hold. Nine digits always fit a `u32`.
+    pub const MAX_DIGITS: usize = 9;
+
+    /// Creates an empty draft taking at most `limit` digits (1 to
+    /// [`Draft::MAX_DIGITS`]).
+    #[must_use]
+    pub const fn new(limit: usize) -> Self {
+        let limit = if limit == 0 {
+            1
+        } else if limit > Self::MAX_DIGITS {
+            Self::MAX_DIGITS
+        } else {
+            limit
+        };
+        Self {
+            digits: [0; Self::MAX_DIGITS],
+            len: 0,
+            limit,
+        }
+    }
+
+    /// Creates a draft holding the digits of `value`, as many as `limit`
+    /// allows, so Backspace on a shown number removes its last digit.
+    #[must_use]
+    pub fn of(value: u32, limit: usize) -> Self {
+        let mut draft = Self::new(limit);
+        for character in value.to_string().chars() {
+            draft.push(character);
+        }
+        draft
+    }
+
+    /// Adds `character` if it is a digit and there is room; returns whether
+    /// it was added.
+    pub fn push(&mut self, character: char) -> bool {
+        if self.len >= self.limit {
+            return false;
+        }
+        let Some(slot) = self.digits.get_mut(self.len) else {
+            return false;
+        };
+        let Ok(byte) = u8::try_from(character) else {
+            return false;
+        };
+        if !byte.is_ascii_digit() {
+            return false;
+        }
+        *slot = byte;
+        self.len += 1;
+        true
+    }
+
+    /// Removes the last digit; returns whether there was one.
+    pub fn pop(&mut self) -> bool {
+        let had_digit = self.len > 0;
+        self.len = self.len.saturating_sub(1);
+        had_digit
+    }
+
+    /// Returns the digits typed so far.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        let digits = self.digits.get(..self.len).unwrap_or_default();
+        std::str::from_utf8(digits).unwrap_or_default()
+    }
+
+    /// Returns the typed number; `None` when there are no digits.
+    #[must_use]
+    pub fn value(&self) -> Option<u32> {
+        self.as_str().parse().ok()
+    }
+}
+
+/// What an editable element shows and takes, see [`Element::on_edit`].
+struct Editable<Msg> {
+    value: u32,
+    digits: usize,
+    on_edit: Rc<dyn Fn(Edit) -> Option<Msg>>,
 }
 
 /// Something that measures and paints itself: a leaf of the tree, or the
@@ -164,6 +280,8 @@ pub struct Element<Msg> {
     height: Length,
     on_click: Option<Msg>,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
+    edit: Option<Editable<Msg>>,
+    on_escape: Option<Msg>,
     id: WidgetId,
     rect: Rect,
 }
@@ -208,6 +326,15 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the page sending `msg` when Escape is pressed outside a
+    /// number field (e.g. back to the main page). Set it on the root of the
+    /// page; elsewhere it is ignored.
+    #[must_use]
+    pub fn on_escape(mut self, msg: Msg) -> Self {
+        self.on_escape = Some(msg);
+        self
+    }
+
     /// Returns the element sending `msg` when clicked (or activated with
     /// the keyboard).
     #[must_use]
@@ -227,6 +354,42 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_adjust(mut self, on_adjust: impl Fn(Adjust) -> Option<Msg> + 'static) -> Self {
         self.on_adjust = Some(Rc::new(on_adjust));
+        self
+    }
+
+    /// Returns the element taking typed digits (a number field).
+    ///
+    /// Clicking the element or moving to it with Tab focuses it. While it
+    /// has the focus, digits and Backspace edit a [`Draft`] that the program
+    /// keeps ([`State::draft`]); Enter, or moving the focus away, sends
+    /// [`Edit::Commit`] with the typed number; Escape, or no digits left,
+    /// drops the draft. Arrow up and down send [`Edit::Step`]. The element
+    /// shows `value` and takes at most `digits` digits; Backspace on the
+    /// shown value removes its last digit. `on_edit` returns `None` when the
+    /// request changes nothing, so nothing is sent.
+    #[must_use]
+    pub fn on_edit(
+        mut self,
+        value: u32,
+        digits: usize,
+        on_edit: impl Fn(Edit) -> Option<Msg> + 'static,
+    ) -> Self {
+        self.edit = Some(Editable {
+            value,
+            digits,
+            on_edit: Rc::new(on_edit),
+        });
+        self
+    }
+
+    /// Returns the stack passing the drag of the adjustable element in it to
+    /// all its elements (see [`State::drag`]), so a number field beside a
+    /// slider can show the value under the thumb.
+    #[must_use]
+    pub fn share_drag(mut self) -> Self {
+        if let Content::Stack(stack) = &mut self.content {
+            stack.shares_drag = true;
+        }
         self
     }
 
@@ -318,6 +481,14 @@ impl<Msg> Element<Msg> {
                 if let Some(background) = &stack.background {
                     background.paint(self.rect, canvas, theme, state);
                 }
+                let shared = interaction
+                    .drag
+                    .filter(|(id, _)| stack.shares_drag && self.find(*id).is_some())
+                    .map(|(_, fraction)| Interaction {
+                        shared_drag: Some(fraction),
+                        ..*interaction
+                    });
+                let interaction = shared.as_ref().unwrap_or(interaction);
                 for child in &stack.children {
                     child.paint(canvas, theme, interaction);
                 }
@@ -335,7 +506,7 @@ impl<Msg> Element<Msg> {
             .iter()
             .rev()
             .find_map(|child| child.hit_test(point))
-            .or_else(|| (self.on_click.is_some() || self.on_adjust.is_some()).then_some(self.id))
+            .or_else(|| self.is_interactive().then_some(self.id))
     }
 
     /// Returns the element numbered `id`.
@@ -361,6 +532,39 @@ impl<Msg> Element<Msg> {
         on_adjust(adjust)
     }
 
+    /// Returns the message for `edit` on element `id`, if it is editable
+    /// and the request changes something.
+    #[must_use]
+    pub fn edit(&self, id: WidgetId, edit: Edit) -> Option<Msg> {
+        let editable = self.find(id)?.edit.as_ref()?;
+        (editable.on_edit)(edit)
+    }
+
+    /// Returns the message Escape sends on this page (see
+    /// [`Element::on_escape`]); only the root of a page has one.
+    #[must_use]
+    pub fn escape_message(&self) -> Option<&Msg> {
+        self.on_escape.as_ref()
+    }
+
+    /// Returns whether element `id` takes typed digits.
+    #[must_use]
+    pub fn is_editable(&self, id: WidgetId) -> bool {
+        self.find(id).is_some_and(|element| element.edit.is_some())
+    }
+
+    /// Returns a draft for editable element `id`: empty, or holding the
+    /// value it shows (`with_value`); `None` if it is not editable.
+    #[must_use]
+    pub fn draft(&self, id: WidgetId, with_value: bool) -> Option<Draft> {
+        let editable = self.find(id)?.edit.as_ref()?;
+        Some(if with_value {
+            Draft::of(editable.value, editable.digits)
+        } else {
+            Draft::new(editable.digits)
+        })
+    }
+
     /// Returns where `x` lies along the track of adjustable element `id`,
     /// from 0.0 (start) to 1.0 (end); `None` if it is not adjustable.
     #[must_use]
@@ -377,8 +581,8 @@ impl<Msg> Element<Msg> {
         Some(((x - track.x) / track.width).clamp(0.0, 1.0))
     }
 
-    /// Returns the numbers of all clickable and adjustable elements, in
-    /// tree order (the order of keyboard focus).
+    /// Returns the numbers of all clickable, adjustable and editable
+    /// elements, in tree order (the order of keyboard focus).
     #[must_use]
     pub fn clickable_ids(&self) -> Vec<WidgetId> {
         let mut ids = Vec::new();
@@ -393,6 +597,8 @@ impl<Msg> Element<Msg> {
             height: Length::Hug,
             on_click: None,
             on_adjust: None,
+            edit: None,
+            on_escape: None,
             id: WidgetId::default(),
             rect: Rect::default(),
         }
@@ -405,6 +611,7 @@ impl<Msg> Element<Msg> {
             spacing: Space::None,
             padding: (Space::None, Space::None),
             background: None,
+            shares_drag: false,
             children,
         }))
     }
@@ -424,8 +631,13 @@ impl<Msg> Element<Msg> {
         }
     }
 
+    /// Returns whether the element reacts to the mouse or the keyboard.
+    fn is_interactive(&self) -> bool {
+        self.on_click.is_some() || self.on_adjust.is_some() || self.edit.is_some()
+    }
+
     fn collect_clickable(&self, ids: &mut Vec<WidgetId>) {
-        if self.on_click.is_some() || self.on_adjust.is_some() {
+        if self.is_interactive() {
             ids.push(self.id);
         }
         for child in self.children() {
@@ -441,6 +653,7 @@ impl<Msg> std::fmt::Debug for Element<Msg> {
             .field("rect", &self.rect)
             .field("clickable", &self.on_click.is_some())
             .field("adjustable", &self.on_adjust.is_some())
+            .field("editable", &self.edit.is_some())
             .field("children", &self.children())
             .finish_non_exhaustive()
     }
@@ -457,6 +670,8 @@ struct Stack<Msg> {
     spacing: Space,
     padding: (Space, Space),
     background: Option<Box<dyn Draw>>,
+    /// See [`Element::share_drag`].
+    shares_drag: bool,
     children: Vec<Element<Msg>>,
 }
 
@@ -469,8 +684,8 @@ impl<Msg> Stack<Msg> {
         );
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
-        for child in &self.children {
-            let size = child.measure(inner, text, theme);
+        let (sizes, _) = self.child_sizes(inner, text, theme);
+        for size in sizes {
             let (child_main, child_cross) = self.split(size);
             main += child_main;
             cross = cross.max(child_cross);
@@ -482,31 +697,8 @@ impl<Msg> Stack<Msg> {
     fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme, next_id: &mut u32) {
         let padding = self.padding_size(theme);
         let inner = rect.inset(padding.width, padding.height);
-        let (inner_main, inner_cross) = self.split(inner.size());
-        let sizes: Vec<Size> = self
-            .children
-            .iter()
-            .map(|child| child.measure(inner.size(), text, theme))
-            .collect();
-
-        let fill_count = self
-            .children
-            .iter()
-            .filter(|child| self.main_length(child) == Length::Fill)
-            .count();
-        let used: f32 = self
-            .children
-            .iter()
-            .zip(&sizes)
-            .filter(|(child, _)| self.main_length(child) != Length::Fill)
-            .map(|(_, size)| self.split(*size).0)
-            .sum();
-        let fill_share = if fill_count == 0 {
-            0.0
-        } else {
-            let count = f32::from(u16::try_from(fill_count).unwrap_or(u16::MAX));
-            ((inner_main - used - self.total_spacing(theme)) / count).max(0.0)
-        };
+        let (_, inner_cross) = self.split(inner.size());
+        let (sizes, fill_share) = self.child_sizes(inner.size(), text, theme);
 
         let (start_main, start_cross) = self.split(Size::new(inner.x, inner.y));
         let mut position = start_main;
@@ -542,6 +734,52 @@ impl<Msg> Stack<Msg> {
             );
             position += main + spacing;
         }
+    }
+
+    /// Returns the natural size of each child within `inner`, and the main
+    /// length each `Fill` child gets.
+    ///
+    /// In a row, a `Fill` child is measured again at its share of the width
+    /// for its height: wrapped text is taller in a narrower column, and the
+    /// row must be as tall as it.
+    fn child_sizes(
+        &self,
+        inner: Size,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> (Vec<Size>, f32) {
+        let mut sizes: Vec<Size> = self
+            .children
+            .iter()
+            .map(|child| child.measure(inner, text, theme))
+            .collect();
+        let fill_count = self
+            .children
+            .iter()
+            .filter(|child| self.main_length(child) == Length::Fill)
+            .count();
+        if fill_count == 0 {
+            return (sizes, 0.0);
+        }
+        let used: f32 = self
+            .children
+            .iter()
+            .zip(&sizes)
+            .filter(|(child, _)| self.main_length(child) != Length::Fill)
+            .map(|(_, size)| self.split(*size).0)
+            .sum();
+        let count = f32::from(u16::try_from(fill_count).unwrap_or(u16::MAX));
+        let inner_main = self.split(inner).0;
+        let fill_share = ((inner_main - used - self.total_spacing(theme)) / count).max(0.0);
+        if self.axis == Axis::Horizontal && fill_share.is_finite() {
+            for (child, size) in self.children.iter().zip(&mut sizes) {
+                if child.width == Length::Fill {
+                    let narrow = child.measure(Size::new(fill_share, inner.height), text, theme);
+                    size.height = narrow.height;
+                }
+            }
+        }
+        (sizes, fill_share)
     }
 
     fn padding_size(&self, theme: &Theme) -> Size {
@@ -641,6 +879,45 @@ mod tests {
             };
             canvas.fill_rect(rect, 0.0, Fill::Solid(color));
         }
+    }
+
+    /// A leaf like wrapped text: 100 units of area, as wide as it may be
+    /// (at most 100) and as tall as the area needs.
+    struct Wrap;
+
+    impl Draw for Wrap {
+        fn measure(&self, available: Size, _text: &mut dyn TextMeasure, _theme: &Theme) -> Size {
+            let width = available.width.clamp(1.0, 100.0);
+            Size::new(width, 100.0 / width)
+        }
+
+        fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+    }
+
+    #[test]
+    fn row_is_as_tall_as_a_fill_child_wrapped_to_its_share() {
+        let row = || {
+            Element::row(vec![
+                block(80.0, 1.0),
+                Element::leaf(Wrap).width(Length::Fill),
+            ])
+            .align(Align::Start)
+        };
+
+        let measured = row().measure(
+            Size::new(100.0, 1000.0),
+            &mut RecordingCanvas::new(),
+            &Theme::dark(),
+        );
+        let root = laid_out(
+            Element::column(vec![row(), block(1.0, 1.0)]),
+            Size::new(100.0, 1000.0),
+        );
+
+        // The fill child gets 20 units of width, so it is 5 tall.
+        assert_eq!(measured.height, 5.0);
+        assert_eq!(root.children()[0].children()[1].rect().height, 5.0);
+        assert_eq!(root.children()[1].rect().y, 5.0);
     }
 
     fn block(width: f32, height: f32) -> Element<u8> {

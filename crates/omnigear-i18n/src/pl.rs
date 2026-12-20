@@ -13,6 +13,48 @@ pub(crate) const PL: Strings = Strings {
                         bez względu na producenta. Otwarte oprogramowanie na licencji \
                         GPL-3.0-or-later.",
     language: "Język",
+    settings: "Ustawienia",
+    back: "Wstecz",
+    updates: "Aktualizacje",
+
+    searching_devices: "Szukanie urządzeń...",
+    not_connected: "Brak połączenia",
+    not_connected_hint: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem. Te wartości \
+                         zostaną ustawione, gdy znów się połączy.",
+    battery_level,
+    dpi_separate_xy: "Osobno dla osi X i Y",
+    lift_off: "Odległość od powierzchni (LOD)",
+    lift_off_hint: "Jak wysoko można unieść mysz, zanim przestanie śledzić ruch.",
+    lift_off_auto_hint: "Gdy tryb powierzchni myszy jest automatyczny, mysz może sama \
+                         dobierać tę odległość.",
+    lift_off_low: "Niska",
+    lift_off_medium: "Średnia",
+    lift_off_high: "Wysoka",
+    rates_wireless: "Wartości dla połączenia bezprzewodowego",
+    rates_wired: "Wartości dla połączenia przewodowego",
+    g_hub_running: "Logitech G HUB jest uruchomiony. OmniGear nadal działa, ale G HUB może \
+                    nadpisać te wartości.",
+    dismiss: "Zamknij",
+    setting_dpi: "czułość",
+    setting_dpi_xy: "czułość X/Y",
+    setting_polling_rate: "częstotliwość raportowania",
+    setting_lift_off: "odległość od powierzchni (LOD)",
+    setting_all: "wszystkie ustawienia",
+    failure_apply,
+    failure_restore,
+    failure_read,
+    failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
+    reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",
+    reason_timed_out: "Urządzenie nie odpowiedziało na czas.",
+    reason_invalid_value: "Urządzenie nie przyjmuje tej wartości; niczego nie wysłano.",
+    reason_unsupported: "Urządzenie nie ma tego ustawienia.",
+    reason_protocol: "Urządzenie odpowiedziało błędem.",
+    reason_transport: "Windows nie może połączyć się z urządzeniem.",
+    save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
+                       (APPDATA). Obowiązują do zamknięcia OmniGear.",
+    save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \
+                  OmniGear.",
+    worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom OmniGear ponownie.",
 
     check_for_updates: "Sprawdź aktualizacje",
     checking_for_updates: "Sprawdzanie aktualizacji...",
@@ -50,6 +92,27 @@ pub(crate) const PL: Strings = Strings {
 
 fn version(version: &str) -> String {
     format!("Wersja {version}")
+}
+
+fn battery_level(percent: u8, charging: bool) -> String {
+    if charging {
+        format!("{percent}%, ładuje się")
+    } else {
+        format!("{percent}%")
+    }
+}
+
+// The setting is named in the nominative, so it is quoted after "ustawienia".
+fn failure_apply(setting: &str) -> String {
+    format!("Nie udało się zmienić ustawienia „{setting}”.")
+}
+
+fn failure_restore(setting: &str) -> String {
+    format!("Nie udało się przywrócić zapisanego ustawienia „{setting}”.")
+}
+
+fn failure_read(setting: &str) -> String {
+    format!("Nie udało się odczytać ustawienia „{setting}”.")
 }
 
 fn update_available(version: &str) -> String {

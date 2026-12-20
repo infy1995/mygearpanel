@@ -5,21 +5,26 @@
 //! place here in the same change that adds it (CONTRIBUTING.md, "UI: reuse
 //! elements"). The values are samples, not real device data.
 
-use omnigear_core::PollingRate;
+use std::rc::Rc;
+
+use omnigear_core::{
+    Battery, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff,
+    PollingRate, Setting, SettingKind,
+};
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{
-    Button, Card, Label, Pill, ProgressBar, RingGauge, SegmentedControl, Slider, StatTile, Tabs,
+    Banner, Button, Card, Label, Pill, ProgressBar, RingGauge, SegmentedControl, StatTile, Switch,
+    Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::app::{Msg, page};
+use crate::devices::DeviceView;
+use crate::mouse_page;
+use crate::settings_store::DeviceKey;
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
-
-/// Range and step of the sample sensitivity slider.
-const SLIDER_RANGE: std::ops::RangeInclusive<u32> = 100..=44_000;
-const SLIDER_STEP: u32 = 50;
 
 /// Number of sample tabs; every language has the same number.
 const TAB_COUNT: usize = Language::English.strings().gallery_tabs.len();
@@ -45,6 +50,8 @@ pub struct Gallery {
     pub polling_rate: usize,
     /// Value of the sample sensitivity slider.
     pub sensitivity: u32,
+    /// Whether the sample switch is on.
+    pub switch: bool,
 }
 
 impl Default for Gallery {
@@ -55,6 +62,7 @@ impl Default for Gallery {
             dpi: 2,
             polling_rate: 3,
             sensitivity: 1600,
+            switch: false,
         }
     }
 }
@@ -72,6 +80,10 @@ pub enum GalleryMsg {
     SelectPollingRate(usize),
     /// The sensitivity slider was released at a value.
     SetSensitivity(u32),
+    /// The sample switch was clicked.
+    ToggleSwitch,
+    /// The action of a sample banner was clicked; the banner stays.
+    DismissSample,
 }
 
 /// Changes `gallery` for `msg`; indexes out of range are ignored.
@@ -81,6 +93,11 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
             gallery.sensitivity = value;
             return;
         }
+        GalleryMsg::ToggleSwitch => {
+            gallery.switch = !gallery.switch;
+            return;
+        }
+        GalleryMsg::DismissSample => return,
         GalleryMsg::SelectDevice(index) => (index, DEVICES.len(), &mut gallery.device),
         GalleryMsg::SelectTab(index) => (index, TAB_COUNT, &mut gallery.tab),
         GalleryMsg::SelectDpi(index) => (index, DPI_STEPS.len(), &mut gallery.dpi),
@@ -118,10 +135,53 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .into(),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("Card, SegmentedControl", settings(gallery, strings)),
-            section("Slider", sensitivity(gallery, strings)),
+            section("Banner", banners(strings)),
+            section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
     )
+}
+
+/// Returns a sample mouse as the device worker reports it, for screenshots
+/// of the main page without a device (`--sample-devices`).
+#[must_use]
+pub fn sample_devices() -> Vec<DeviceView> {
+    let dpi = Dpi::new(1600).ok();
+    let settings = [
+        dpi.map(Setting::Dpi),
+        dpi.map(|dpi| Setting::DpiXy { x: dpi, y: dpi }),
+        Some(Setting::PollingRate(PollingRate::Hz2000)),
+        Some(Setting::LiftOff(LiftOff::Low)),
+    ];
+    vec![DeviceView {
+        key: DeviceKey::new(0x046d, 0x40a9),
+        info: DeviceInfo {
+            vendor_id: 0x046d,
+            product_id: 0x40a9,
+            name: DEVICES[0].1.to_owned(),
+            kind: DeviceKind::Mouse,
+        },
+        connection: Some(Connection::Wireless),
+        last_connection: Connection::Wireless,
+        capabilities: Capabilities {
+            dpi: sample_dpi(),
+            // The receiver of the Superlight 2 reports every rate, 125 to
+            // 8000 Hz (0x007F, docs/protocols/logitech.md, "Extended
+            // adjustable report rate"); the cable only up to 1000 Hz.
+            polling_rates: PollingRate::ALL.to_vec(),
+            lift_off: true,
+            dpi_xy: true,
+            battery: true,
+        },
+        supported: vec![
+            SettingKind::Dpi,
+            SettingKind::DpiXy,
+            SettingKind::PollingRate,
+            SettingKind::LiftOff,
+        ],
+        settings: settings.into_iter().flatten().collect(),
+        battery: Battery::new(85, false).ok(),
+    }]
 }
 
 /// Returns `element` under a small caption naming the widgets it shows.
@@ -214,18 +274,73 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     ])
 }
 
-fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
-    let slider = Slider::new(gallery.sensitivity, SLIDER_RANGE, SLIDER_STEP, |value| {
-        gallery_msg(GalleryMsg::SetSensitivity(value))
-    });
-    Card::new()
-        .title(strings.sensitivity)
-        .child(Label::new(format!(
+fn banners(strings: &Strings) -> Element<Msg> {
+    Element::column(vec![
+        Banner::warning(strings.g_hub_running).into(),
+        Banner::danger(format!(
             "{} {}",
-            gallery.sensitivity, strings.unit_dpi
-        )))
-        .child(slider)
-        .into()
+            (strings.failure_apply)(strings.setting_polling_rate),
+            strings.reason_timed_out
+        ))
+        .action(strings.dismiss, gallery_msg(GalleryMsg::DismissSample))
+        .into(),
+    ])
+    .spacing(Space::S)
+}
+
+/// The DPI values of the Superlight 2 (docs/protocols/logitech.md,
+/// getDpiList): finer steps at low DPI.
+fn sample_dpi() -> Option<DpiRange> {
+    let segments = [
+        (100, 200, 1),
+        (200, 500, 2),
+        (500, 1000, 5),
+        (1000, 2000, 10),
+        (2000, 5000, 20),
+        (5000, 10_000, 50),
+        (10_000, 20_000, 100),
+        (20_000, 32_000, 125),
+        (32_000, 44_000, 200),
+    ]
+    .map(|(from, to, step)| DpiSegment { from, to, step });
+    DpiRange::new(segments.to_vec()).ok()
+}
+
+/// Returns an enabled slider and switch, and their disabled looks.
+fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let Some(range) = sample_dpi().map(Rc::new) else {
+        return Element::column(Vec::new());
+    };
+    let value = range.nearest(gallery.sensitivity);
+    let slider = |enabled| {
+        mouse_page::dpi_slider(&range, value, enabled, strings, |dpi| {
+            gallery_msg(GalleryMsg::SetSensitivity(dpi.get()))
+        })
+    };
+    let switch = Switch::new(strings.dpi_separate_xy, gallery.switch);
+    equal_row(vec![
+        Card::new()
+            .title(strings.sensitivity)
+            .child(slider(true))
+            .child(
+                switch
+                    .clone()
+                    .on_toggle(gallery_msg(GalleryMsg::ToggleSwitch)),
+            )
+            .into(),
+        Card::new()
+            .title(strings.disabled)
+            .child(slider(false))
+            .child(switch)
+            .child(
+                SegmentedControl::new(
+                    DPI_STEPS.map(|dpi| (dpi.to_string(), gallery_msg(GalleryMsg::SelectDpi(0)))),
+                    gallery.dpi,
+                )
+                .enabled(false),
+            )
+            .into(),
+    ])
 }
 
 fn status_and_buttons(strings: &Strings) -> Element<Msg> {
@@ -306,6 +421,24 @@ mod tests {
         update(&mut gallery, GalleryMsg::SetSensitivity(800));
 
         assert_eq!(gallery.sensitivity, 800);
+    }
+
+    #[test]
+    fn gallery_update_toggles_switch() {
+        let mut gallery = Gallery::default();
+
+        update(&mut gallery, GalleryMsg::ToggleSwitch);
+
+        assert!(gallery.switch);
+    }
+
+    #[test]
+    fn sample_devices_is_one_connected_mouse_with_settings() {
+        let devices = sample_devices();
+
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].connection.is_some());
+        assert_eq!(devices[0].settings.len(), devices[0].supported.len());
     }
 
     #[test]

@@ -12,6 +12,10 @@ pub enum SurfaceTone {
     Card,
     /// A control (e.g. the track of a segmented control) on a card.
     Control,
+    /// A message that needs attention, tinted with the warning color.
+    Warning,
+    /// A message about a failure, tinted with the danger color.
+    Danger,
 }
 
 /// A rounded rectangle with a thin border, used as the background of a
@@ -36,6 +40,8 @@ impl Draw for Surface {
             (SurfaceTone::Card, false) => (colors.surface, theme.radii.medium),
             (SurfaceTone::Card, true) => (colors.surface_hover, theme.radii.medium),
             (SurfaceTone::Control, _) => (colors.control_pressed, theme.radii.medium),
+            (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
+            (SurfaceTone::Danger, _) => (colors.danger_subtle, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
         let border = theme.metrics.border_width;

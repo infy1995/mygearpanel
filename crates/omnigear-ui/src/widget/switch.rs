@@ -1,0 +1,209 @@
+//! An on/off switch with a label, e.g. "Separate X and Y".
+
+use crate::canvas::{Canvas, Fill, Stroke, TextMeasure, TextStyle};
+use crate::element::{Draw, Element, State};
+use crate::geometry::{Rect, Size};
+use crate::theme::{Color, TextRole, Theme};
+
+/// A small track with a knob, on the right when on, followed by a label.
+///
+/// Clicking it sends its message; the app then shows the new state. A
+/// switch without a message ([`Switch::on_toggle`]) is shown disabled.
+#[derive(Debug, Clone)]
+pub struct Switch<Msg> {
+    face: SwitchFace,
+    on_toggle: Option<Msg>,
+}
+
+impl<Msg> Switch<Msg> {
+    /// Creates a disabled switch with `label`, on or off.
+    pub fn new(label: impl Into<String>, on: bool) -> Self {
+        Self {
+            face: SwitchFace {
+                label: label.into(),
+                on,
+                enabled: false,
+            },
+            on_toggle: None,
+        }
+    }
+
+    /// Returns the switch sending `msg` when clicked, which enables it.
+    #[must_use]
+    pub fn on_toggle(mut self, msg: Msg) -> Self {
+        self.on_toggle = Some(msg);
+        self.face.enabled = true;
+        self
+    }
+}
+
+impl<Msg: 'static> From<Switch<Msg>> for Element<Msg> {
+    fn from(switch: Switch<Msg>) -> Self {
+        let element = Self::leaf(switch.face);
+        match switch.on_toggle {
+            Some(msg) => element.on_click(msg),
+            None => element,
+        }
+    }
+}
+
+/// What a [`Switch`] paints.
+#[derive(Debug, Clone)]
+struct SwitchFace {
+    label: String,
+    on: bool,
+    enabled: bool,
+}
+
+impl SwitchFace {
+    fn text_style(&self, theme: &Theme) -> TextStyle {
+        let color = if self.enabled {
+            theme.colors.text
+        } else {
+            theme.colors.text_muted
+        };
+        TextStyle {
+            color,
+            ..theme.text_style(TextRole::Control)
+        }
+    }
+
+    /// Returns the colors of the track and the knob.
+    fn colors(&self, theme: &Theme, state: State) -> (Color, Color) {
+        let colors = &theme.colors;
+        let active = state.hovered || state.pressed;
+        match (self.enabled, self.on) {
+            (false, _) => (colors.track, colors.text_muted),
+            (true, true) if active => (colors.accent_hover, colors.text_on_accent),
+            (true, true) => (colors.accent, colors.text_on_accent),
+            (true, false) if active => (colors.control_hover, colors.text),
+            (true, false) => (colors.control, colors.text),
+        }
+    }
+}
+
+impl Draw for SwitchFace {
+    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let label = text.measure_text(&self.label, &self.text_style(theme), f32::INFINITY);
+        let metrics = &theme.metrics;
+        Size::new(
+            metrics.switch_width + theme.spacing.s + label.width,
+            metrics.control_height,
+        )
+    }
+
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
+        let metrics = &theme.metrics;
+        let (track_color, knob_color) = self.colors(theme, state);
+        let track = Rect::new(
+            rect.x,
+            rect.y + (rect.height - metrics.switch_height) / 2.0,
+            metrics.switch_width,
+            metrics.switch_height,
+        );
+        let radius = track.height / 2.0;
+        canvas.fill_rect(track, radius, Fill::Solid(track_color));
+        if !self.on {
+            let border = metrics.border_width;
+            canvas.stroke_rect(
+                track.inset(border / 2.0, border / 2.0),
+                radius,
+                Stroke::solid(theme.colors.border, border),
+            );
+        }
+        let inset = theme.spacing.xs;
+        let diameter = track.height - 2.0 * inset;
+        let knob_x = if self.on {
+            track.right() - inset - diameter
+        } else {
+            track.x + inset
+        };
+        let knob = Rect::new(knob_x, track.y + inset, diameter, diameter);
+        canvas.fill_rect(knob, diameter / 2.0, Fill::Solid(knob_color));
+        let (_, label) = rect.split_left(metrics.switch_width + theme.spacing.s);
+        canvas.text(&self.label, label, &self.text_style(theme));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Point;
+    use crate::widget::test_support::{measure, message_at, render};
+
+    fn knob(canvas: &crate::RecordingCanvas) -> Rect {
+        canvas
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|call| match call {
+                crate::canvas::DrawCall::FillRect { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .expect("a knob is painted")
+    }
+
+    #[test]
+    fn switch_on_paints_accent_track_with_knob_right() {
+        let theme = Theme::dark();
+
+        let (_, on) = render(
+            Switch::new("XY", true).on_toggle(1),
+            Size::new(200.0, 32.0),
+            None,
+        );
+        let (_, off) = render(
+            Switch::new("XY", false).on_toggle(1),
+            Size::new(200.0, 32.0),
+            None,
+        );
+
+        assert_eq!(
+            on.fill_colors(),
+            vec![theme.colors.accent, theme.colors.text_on_accent]
+        );
+        assert_eq!(
+            off.fill_colors(),
+            vec![theme.colors.control, theme.colors.text]
+        );
+        assert!(knob(&on).x > knob(&off).x);
+        assert_eq!(on.texts(), vec!["XY"]);
+    }
+
+    #[test]
+    fn switch_click_sends_message() {
+        let (element, _) = render(
+            Switch::new("XY", false).on_toggle(4),
+            Size::new(200.0, 32.0),
+            None,
+        );
+
+        assert_eq!(message_at(&element, Point::new(10.0, 16.0)), Some(4));
+    }
+
+    #[test]
+    fn switch_without_message_is_disabled() {
+        let theme = Theme::dark();
+
+        let (element, canvas) = render::<u8>(Switch::new("XY", true), Size::new(200.0, 32.0), None);
+
+        assert_eq!(message_at(&element, Point::new(10.0, 16.0)), None);
+        assert_eq!(
+            canvas.fill_colors(),
+            vec![theme.colors.track, theme.colors.text_muted]
+        );
+    }
+
+    #[test]
+    fn switch_measure_includes_track_and_label() {
+        let theme = Theme::dark();
+        let plain: Element<u8> = Switch::new("", false).into();
+        let labelled: Element<u8> = Switch::new("Separate", false).into();
+
+        assert_eq!(
+            measure(&plain).width,
+            theme.metrics.switch_width + theme.spacing.s
+        );
+        assert!(measure(&labelled).width > measure(&plain).width);
+    }
+}

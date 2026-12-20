@@ -12,6 +12,47 @@ pub(crate) const EN: Strings = Strings {
     about_description: "One lightweight app for the settings of your mouse, keyboard and \
                         headset, whatever the brand. Open source under GPL-3.0-or-later.",
     language: "Language",
+    settings: "Settings",
+    back: "Back",
+    updates: "Updates",
+
+    searching_devices: "Searching for devices...",
+    not_connected: "Not connected",
+    not_connected_hint: "The device is asleep, off or out of range. These values are applied \
+                         when it connects again.",
+    battery_level,
+    dpi_separate_xy: "Separate X and Y",
+    lift_off: "Lift-off distance (LOD)",
+    lift_off_hint: "How high the mouse can be lifted before it stops tracking.",
+    lift_off_auto_hint: "With the mouse's surface mode on automatic, the mouse may pick this \
+                         distance itself.",
+    lift_off_low: "Low",
+    lift_off_medium: "Medium",
+    lift_off_high: "High",
+    rates_wireless: "Rates of the wireless connection",
+    rates_wired: "Rates of the cable connection",
+    g_hub_running: "Logitech G HUB is running. OmniGear still works, but G HUB may overwrite \
+                    these values.",
+    dismiss: "Dismiss",
+    setting_dpi: "sensitivity",
+    setting_dpi_xy: "X/Y sensitivity",
+    setting_polling_rate: "polling rate",
+    setting_lift_off: "lift-off distance (LOD)",
+    setting_all: "settings",
+    failure_apply,
+    failure_restore,
+    failure_read,
+    failure_take_control: "Could not take over the settings of the device.",
+    reason_not_connected: "The device is asleep, off or out of range.",
+    reason_timed_out: "The device did not answer in time.",
+    reason_invalid_value: "The device cannot take this value; nothing was sent.",
+    reason_unsupported: "The device does not have this setting.",
+    reason_protocol: "The device answered with an error.",
+    reason_transport: "Windows could not talk to the device.",
+    save_no_location: "The settings cannot be saved: Windows names no folder for them \
+                       (APPDATA). They last until OmniGear closes.",
+    save_failed: "Could not save the settings file. The values last until OmniGear closes.",
+    worker_failed: "Could not start looking for devices. Restart OmniGear.",
 
     check_for_updates: "Check for updates",
     checking_for_updates: "Checking for updates...",
@@ -49,6 +90,26 @@ pub(crate) const EN: Strings = Strings {
 
 fn version(version: &str) -> String {
     format!("Version {version}")
+}
+
+fn battery_level(percent: u8, charging: bool) -> String {
+    if charging {
+        format!("{percent}%, charging")
+    } else {
+        format!("{percent}%")
+    }
+}
+
+fn failure_apply(setting: &str) -> String {
+    format!("Could not change the {setting}.")
+}
+
+fn failure_restore(setting: &str) -> String {
+    format!("Could not restore the saved {setting}.")
+}
+
+fn failure_read(setting: &str) -> String {
+    format!("Could not read the {setting}.")
 }
 
 fn update_available(version: &str) -> String {

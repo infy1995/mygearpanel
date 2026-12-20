@@ -15,6 +15,10 @@ pub enum IconTone {
     Muted,
     /// The accent color.
     Accent,
+    /// The warning color.
+    Warning,
+    /// The danger color, for failures.
+    Danger,
 }
 
 impl IconTone {
@@ -25,6 +29,8 @@ impl IconTone {
             Self::Normal => theme.colors.text,
             Self::Muted => theme.colors.text_muted,
             Self::Accent => theme.colors.accent,
+            Self::Warning => theme.colors.warning,
+            Self::Danger => theme.colors.danger,
         }
     }
 }

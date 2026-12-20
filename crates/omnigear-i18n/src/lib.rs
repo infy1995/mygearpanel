@@ -160,6 +160,52 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_mouse_texts() {
+        let texts = |strings: &Strings| {
+            [
+                strings.searching_devices,
+                strings.not_connected,
+                strings.not_connected_hint,
+                strings.dpi_separate_xy,
+                strings.lift_off,
+                strings.lift_off_hint,
+                strings.lift_off_auto_hint,
+                strings.lift_off_low,
+                strings.lift_off_medium,
+                strings.lift_off_high,
+                strings.rates_wireless,
+                strings.rates_wired,
+                strings.g_hub_running,
+                strings.dismiss,
+                strings.failure_take_control,
+                strings.reason_not_connected,
+                strings.reason_timed_out,
+                strings.reason_invalid_value,
+                strings.reason_unsupported,
+                strings.reason_protocol,
+                strings.reason_transport,
+                strings.save_no_location,
+                strings.save_failed,
+                strings.worker_failed,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+        let english = Language::English.strings();
+        let polish = Language::Polish.strings();
+        assert_ne!((english.failure_apply)("x"), (polish.failure_apply)("x"));
+        assert_ne!(
+            (english.battery_level)(85, true),
+            (polish.battery_level)(85, true)
+        );
+    }
+
+    #[test]
     fn plural_english_has_one_and_other() {
         for (count, expected) in [
             (0, PluralCategory::Other),

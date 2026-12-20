@@ -10,10 +10,12 @@
 //! `chart.rs` here, drawing with [`Canvas::polyline`](crate::Canvas::polyline)
 //! and a gradient fill.
 
+mod banner;
 mod button;
 mod card;
 mod icon;
 mod label;
+mod number_field;
 mod pill;
 mod progress_bar;
 mod ring_gauge;
@@ -21,12 +23,15 @@ mod segmented_control;
 mod slider;
 mod stat_tile;
 mod surface;
+mod switch;
 mod tabs;
 
+pub use banner::{Banner, BannerTone};
 pub use button::{Button, ButtonVariant};
 pub use card::Card;
 pub use icon::{Icon, IconTone};
 pub use label::Label;
+pub use number_field::NumberField;
 pub use pill::Pill;
 pub use progress_bar::ProgressBar;
 pub use ring_gauge::RingGauge;
@@ -34,6 +39,7 @@ pub use segmented_control::SegmentedControl;
 pub use slider::Slider;
 pub use stat_tile::StatTile;
 pub use surface::{Surface, SurfaceTone};
+pub use switch::Switch;
 pub use tabs::Tabs;
 
 /// Helpers shared by the widget tests.

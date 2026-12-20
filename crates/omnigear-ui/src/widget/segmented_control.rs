@@ -9,38 +9,56 @@ use crate::widget::{Surface, SurfaceTone};
 /// Options side by side in one track; exactly one is selected.
 ///
 /// Segments share the width equally. Clicking a segment sends its message;
-/// the app then shows the new selection.
+/// the app then shows the new selection. A disabled control
+/// ([`SegmentedControl::enabled`]) shows its selection muted and sends
+/// nothing.
 #[derive(Debug, Clone)]
 pub struct SegmentedControl<Msg> {
     options: Vec<(String, Msg)>,
     selected: usize,
+    enabled: bool,
 }
 
 impl<Msg> SegmentedControl<Msg> {
     /// Creates a control with `options` (label and message each), with
-    /// option `selected` (an index into `options`) selected.
+    /// option `selected` (an index into `options`) selected. An index past
+    /// the end selects none, e.g. for a value between the options.
     pub fn new(options: impl IntoIterator<Item = (String, Msg)>, selected: usize) -> Self {
         Self {
             options: options.into_iter().collect(),
             selected,
+            enabled: true,
         }
+    }
+
+    /// Returns the control enabled (the default) or disabled.
+    #[must_use]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 }
 
 impl<Msg: 'static> From<SegmentedControl<Msg>> for Element<Msg> {
     fn from(control: SegmentedControl<Msg>) -> Self {
         let selected = control.selected;
+        let enabled = control.enabled;
         let segments = control
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
-                Self::leaf(Segment {
+                let segment = Self::leaf(Segment {
                     label,
                     selected: index == selected,
+                    enabled,
                 })
-                .width(Length::Fill)
-                .on_click(msg)
+                .width(Length::Fill);
+                if enabled {
+                    segment.on_click(msg)
+                } else {
+                    segment
+                }
             })
             .collect();
         Self::row(segments)
@@ -55,14 +73,16 @@ impl<Msg: 'static> From<SegmentedControl<Msg>> for Element<Msg> {
 struct Segment {
     label: String,
     selected: bool,
+    enabled: bool,
 }
 
 impl Segment {
     fn text_style(&self, theme: &Theme) -> TextStyle {
-        let (role, color) = if self.selected {
-            (TextRole::ControlSelected, theme.colors.text_on_accent)
-        } else {
-            (TextRole::Control, theme.colors.text)
+        let (role, color) = match (self.selected, self.enabled) {
+            (true, true) => (TextRole::ControlSelected, theme.colors.text_on_accent),
+            (true, false) => (TextRole::ControlSelected, theme.colors.text_muted),
+            (false, true) => (TextRole::Control, theme.colors.text),
+            (false, false) => (TextRole::Control, theme.colors.text_muted),
         };
         TextStyle {
             color,
@@ -83,10 +103,12 @@ impl Draw for Segment {
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
-        let background = match (self.selected, state.hovered || state.pressed) {
-            (true, _) => Some(colors.accent),
-            (false, true) => Some(colors.control_hover),
-            (false, false) => None,
+        // A disabled control is never hovered: it has no message.
+        let background = match (self.selected, self.enabled, state.hovered || state.pressed) {
+            (true, true, _) => Some(colors.accent),
+            (true, false, _) => Some(colors.control),
+            (false, _, true) => Some(colors.control_hover),
+            (false, _, false) => None,
         };
         if let Some(color) = background {
             canvas.fill_rect(rect, theme.radii.small, Fill::Solid(color));
@@ -139,5 +161,32 @@ mod tests {
 
         assert_eq!(message_at(&element, last), Some(3200));
         assert_eq!(message_at(&element, Point::new(1.0, 1.0)), None);
+    }
+
+    #[test]
+    fn segmented_control_disabled_mutes_selection_and_sends_nothing() {
+        let theme = Theme::dark();
+
+        let (element, canvas) = render(dpi_control().enabled(false), Size::new(400.0, 32.0), None);
+        let last = element.children()[3].rect().center();
+
+        assert_eq!(message_at(&element, last), None);
+        assert_eq!(
+            canvas.fill_colors(),
+            vec![theme.colors.control_pressed, theme.colors.control]
+        );
+    }
+
+    #[test]
+    fn segmented_control_selection_past_the_end_selects_none() {
+        let theme = Theme::dark();
+
+        let (_, canvas) = render(
+            SegmentedControl::new([("a".to_owned(), 1)], 1),
+            Size::new(100.0, 32.0),
+            None,
+        );
+
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.control_pressed]);
     }
 }

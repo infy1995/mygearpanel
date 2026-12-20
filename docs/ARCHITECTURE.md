@@ -59,9 +59,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`), the
     element tree with layout and hit testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
-    reusable widgets (`widget`: `Label`, `Icon`, `Card`, `Button`,
-    `SegmentedControl`, `Slider`, `Tabs`, `ProgressBar`, `RingGauge`, `StatTile`,
-    `Pill`). A line chart (battery history, DPI curves) will be the next
+    reusable widgets (`widget`: `Banner`, `Button`, `Card`, `Icon`, `Label`,
+    `NumberField`, `Pill`, `ProgressBar`, `RingGauge`, `SegmentedControl`,
+    `Slider`, `StatTile`, `Surface`, `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the next
     widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `omnigear-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
@@ -76,14 +76,17 @@ know nothing about devices, and the drivers know nothing about windows. Only
     time and there are no dependencies. Plural forms come from
     `Language::plural`. The app picks the language from `--lang`, then
     the Windows display language, then English, and keeps it in its
-    `Model`, so switching it in the "About" card redraws every text at once.
+    `Model`, so switching it in the "Language" card of the Settings page
+    redraws every text at once.
 - **frontends**: they find devices, ask the user what to change, call
   `Device::apply`, and show results or errors. No protocol logic.
   - `omnigear-app`: the desktop app users install. Its model, messages,
     `update` and `view` live in the crate's library part and are unit
     tested; `main.rs` hands them to `omnigear_win::run_app`. `--gallery`
-    shows every widget with sample values, `--screenshot <path>` renders the
-    page to a PNG file instead of opening a window.
+    shows every widget with sample values, `--settings` starts on the
+    settings page (language, updates, about), `--screenshot <path>` renders the
+    page to a PNG file instead of opening a window (with `--sample-devices`,
+    the main page with a sample mouse instead of the connected devices).
   - `omnigear-cli`: the `omnigear` command, for scripting and debugging.
 
 ## UI flow (Elm architecture)

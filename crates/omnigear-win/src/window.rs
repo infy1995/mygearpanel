@@ -26,8 +26,8 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN,
-    VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
     VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -36,9 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IDC_HAND, IsWindow, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
     RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -244,8 +244,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 let _ = unsafe { ReleaseCapture() };
                 Some(LRESULT(0))
             }
-            _ if is_pointer_cancel(msg) => {
-                self.input(hwnd, InputEvent::PointerCancelled);
+            _ if cancel_event(msg).is_some() => {
+                if let Some(event) = cancel_event(msg) {
+                    self.input(hwnd, event);
+                }
                 // The default handling still runs (it releases the capture).
                 None
             }
@@ -257,6 +259,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             WM_KEYDOWN => {
                 let key = key_from(wparam)?;
                 self.input(hwnd, InputEvent::Key(key));
+                Some(LRESULT(0))
+            }
+            WM_CHAR => {
+                let character = typed_character(wparam)?;
+                self.input(hwnd, InputEvent::Text(character));
                 Some(LRESULT(0))
             }
             WM_SETCURSOR if low_word_lparam(lparam) == HTCLIENT => {
@@ -662,9 +669,14 @@ fn client_pixels(hwnd: HWND) -> (u32, u32) {
     )
 }
 
-/// Returns whether window message `msg` takes a mouse press away.
-fn is_pointer_cancel(msg: u32) -> bool {
-    matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS)
+/// Returns the event for window message `msg` if it takes a mouse press
+/// away; losing the keyboard focus also drops digits typed into a field.
+fn cancel_event(msg: u32) -> Option<InputEvent> {
+    match msg {
+        WM_KILLFOCUS => Some(InputEvent::FocusLost),
+        WM_CAPTURECHANGED | WM_CANCELMODE => Some(InputEvent::PointerCancelled),
+        _ => None,
+    }
 }
 
 /// Maps a key to the UI's [`Key`]; `None` for keys the UI ignores.
@@ -676,7 +688,8 @@ fn key_from(wparam: WPARAM) -> Option<Key> {
             let shift_down = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
             Some(if shift_down { Key::BackTab } else { Key::Tab })
         }
-        _ if code == VK_RETURN.0 || code == VK_SPACE.0 => Some(Key::Activate),
+        _ if code == VK_RETURN.0 => Some(Key::Activate),
+        _ if code == VK_SPACE.0 => Some(Key::Space),
         _ if code == VK_ESCAPE.0 => Some(Key::Escape),
         _ if code == VK_LEFT.0 => Some(Key::Left),
         _ if code == VK_RIGHT.0 => Some(Key::Right),
@@ -686,8 +699,18 @@ fn key_from(wparam: WPARAM) -> Option<Key> {
         _ if code == VK_PRIOR.0 => Some(Key::PageUp),
         _ if code == VK_HOME.0 => Some(Key::Home),
         _ if code == VK_END.0 => Some(Key::End),
+        _ if code == VK_BACK.0 => Some(Key::Backspace),
         _ => None,
     }
+}
+
+/// Returns the character of a `WM_CHAR` message; `None` for control
+/// characters (Enter, Tab, Escape and Backspace come as keys) and for
+/// halves of a character outside the Basic Multilingual Plane, which no
+/// field takes.
+fn typed_character(wparam: WPARAM) -> Option<char> {
+    let code = u32::try_from(wparam.0).ok()?;
+    char::from_u32(code).filter(|character| !character.is_control())
 }
 
 /// Returns bits 16..32 of `value` as a signed number (e.g. wheel delta).
@@ -741,28 +764,46 @@ mod tests {
 
     #[test]
     fn capture_loss_cancel_and_focus_loss_cancel_a_press() {
-        assert!(is_pointer_cancel(WM_CAPTURECHANGED));
-        assert!(is_pointer_cancel(WM_CANCELMODE));
-        assert!(is_pointer_cancel(WM_KILLFOCUS));
-        assert!(!is_pointer_cancel(WM_MOUSELEAVE));
+        assert_eq!(
+            cancel_event(WM_CAPTURECHANGED),
+            Some(InputEvent::PointerCancelled)
+        );
+        assert_eq!(
+            cancel_event(WM_CANCELMODE),
+            Some(InputEvent::PointerCancelled)
+        );
+        assert_eq!(cancel_event(WM_KILLFOCUS), Some(InputEvent::FocusLost));
+        assert_eq!(cancel_event(WM_MOUSELEAVE), None);
     }
 
     #[test]
-    fn key_from_maps_enter_and_space_to_activate() {
+    fn key_from_maps_enter_to_activate_and_space_to_space() {
         assert_eq!(
             key_from(WPARAM(usize::from(VK_RETURN.0))),
             Some(Key::Activate)
         );
-        assert_eq!(
-            key_from(WPARAM(usize::from(VK_SPACE.0))),
-            Some(Key::Activate)
-        );
+        assert_eq!(key_from(WPARAM(usize::from(VK_SPACE.0))), Some(Key::Space));
         assert_eq!(key_from(WPARAM(usize::from(VK_LEFT.0))), Some(Key::Left));
         assert_eq!(
             key_from(WPARAM(usize::from(VK_NEXT.0))),
             Some(Key::PageDown)
         );
         assert_eq!(key_from(WPARAM(usize::from(VK_END.0))), Some(Key::End));
+        assert_eq!(
+            key_from(WPARAM(usize::from(VK_BACK.0))),
+            Some(Key::Backspace)
+        );
         assert_eq!(key_from(WPARAM(0x41)), None);
+    }
+
+    #[test]
+    fn typed_character_skips_control_characters() {
+        assert_eq!(typed_character(WPARAM(usize::from(b'7'))), Some('7'));
+        assert_eq!(typed_character(WPARAM(0x0105)), Some('ą'));
+        for control in [0x08, 0x09, 0x0d, 0x1b] {
+            assert_eq!(typed_character(WPARAM(control)), None, "{control:#x}");
+        }
+        // The first half of a surrogate pair is not a character.
+        assert_eq!(typed_character(WPARAM(0xd83d)), None);
     }
 }

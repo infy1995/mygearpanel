@@ -63,6 +63,7 @@ OmniGear is developed on Windows: install
 .\scripts\check.ps1 --fix    # apply rustfmt to the code
 cargo run -p omnigear-app    # start the app
 cargo run -p omnigear-app -- --gallery    # every UI widget with sample values
+cargo run -p omnigear-app -- --settings   # start on the settings page
 cargo run -p omnigear-app -- --screenshot target\screenshots\gallery.png --gallery
 cargo run -p omnigear-app -- --lang pl    # Polish (default: the Windows language)
 ```
