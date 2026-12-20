@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
-use omnigear_ui::shell::ShellState;
+use omnigear_ui::shell::{ShellState, WidgetId, tray_needed, tray_tooltip};
 use omnigear_ui::theme::Color;
 use omnigear_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -40,6 +40,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use crate::Error;
 use crate::icon::WindowIcons;
 use crate::paint::PaintTarget;
+use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
 
 /// Class name of the app's window; a second instance finds the first one's
 /// window by it.
@@ -49,7 +50,11 @@ pub(crate) const WINDOW_CLASS: PCWSTR = w!("OmniGearWindow");
 const WM_APP_WAKE: u32 = WM_APP + 1;
 /// Posted by [`Shell::show_window`] to show the window once no message is
 /// being handled, so the size messages of a restore reach the layout.
-const WM_APP_SHOW: u32 = WM_APP + 2;
+/// (`WM_APP + 2` is the tray icon's message.)
+const WM_APP_SHOW: u32 = WM_APP + 3;
+/// Posted by [`Shell::hide_window`], so a show and a hide asked for in one
+/// update keep their order.
+const WM_APP_HIDE: u32 = WM_APP + 4;
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -88,6 +93,9 @@ pub struct WindowConfig {
 pub struct Shell {
     /// The app window.
     hwnd: HWND,
+    /// The tray icon, which shows notifications; `None` if it could not
+    /// be made.
+    tray: Option<Rc<RefCell<Tray>>>,
     /// Window calls belong to the thread that made the window.
     _not_send: PhantomData<*const ()>,
 }
@@ -101,11 +109,12 @@ impl Shell {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_APP_SHOW, WPARAM(0), LPARAM(0)) };
     }
 
-    /// Hides the window; the app keeps running.
+    /// Hides the window, as soon as the current message is handled; the
+    /// app keeps running.
     pub fn hide_window(&self) {
-        // SAFETY: `hwnd` is the app window of this thread; the result is the
-        // earlier visibility, not an error.
-        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        // A failure means the window is gone; there is nothing to hide.
+        // SAFETY: posting a message never dereferences anything.
+        let _ = unsafe { PostMessageW(Some(self.hwnd), WM_APP_HIDE, WPARAM(0), LPARAM(0)) };
     }
 
     /// Closes the window for good, which ends [`run_app`].
@@ -115,11 +124,13 @@ impl Shell {
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 
-    /// Shows a notification with `title` and `body`.
-    ///
-    /// Does nothing yet: notifications come with the tray icon (issue #1).
+    /// Shows a notification with `title` and `body` from the tray icon.
     pub fn notify(&self, title: &str, body: &str) {
-        let _ = (title, body);
+        if let Some(tray) = &self.tray
+            && let Ok(mut tray) = tray.try_borrow_mut()
+        {
+            tray.notify(title, body);
+        }
     }
 }
 
@@ -166,9 +177,11 @@ where
         let _ = unsafe { PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0)) };
     });
 
+    let tray = Tray::new(hwnd, config.icon).map(|tray| Rc::new(RefCell::new(tray)));
     let update_proxy = proxy.clone();
     let update_shell = Shell {
         hwnd,
+        tray: tray.clone(),
         _not_send: PhantomData,
     };
     let updated = Rc::new(Cell::new(false));
@@ -189,7 +202,11 @@ where
         close_to_background: Box::new(close_to_background),
         updated,
     };
-    let state = WindowState::new(program, receiver, hooks, config)?;
+    let shell_host = ShellHost {
+        current: None,
+        tray,
+    };
+    let state = WindowState::new(program, receiver, hooks, shell_host, config)?;
     let state = Box::new(RefCell::new(state));
     let address = isize::try_from(std::ptr::from_ref(&*state).expose_provenance()).unwrap_or(0);
     // SAFETY: `state` is boxed, so its address is stable, and it outlives
@@ -232,15 +249,42 @@ struct ShellHooks<Model, Msg> {
 /// Keeps the desktop shell (tray icon, taskbar widgets) in step with the
 /// last [`ShellState`].
 struct ShellHost<Msg> {
-    /// What the shell shows now; the tray and the taskbar widgets read it
-    /// (issue #1).
+    /// What the shell shows now.
     current: Option<ShellState<Msg>>,
+    /// The tray icon; `None` if it could not be made.
+    tray: Option<Rc<RefCell<Tray>>>,
 }
 
-impl<Msg> ShellHost<Msg> {
+impl<Msg: Clone> ShellHost<Msg> {
     /// Shows `state`.
     fn show(&mut self, state: ShellState<Msg>) {
+        if let Some(tray) = &self.tray
+            && let Ok(mut tray) = tray.try_borrow_mut()
+        {
+            let requested: Vec<WidgetId> = state.widgets.iter().map(|widget| widget.id).collect();
+            // No taskbar widget is placed yet (issue #1).
+            let placed: &[WidgetId] = &[];
+            let tooltip = tray_tooltip(&state.tray_title, &state.tray_lines, placed);
+            let menu: Vec<&str> = state.menu.iter().map(|item| item.label.as_str()).collect();
+            tray.update(tray_needed(&requested, placed), &tooltip, &menu);
+        }
         self.current = Some(state);
+    }
+
+    /// Handles a window message meant for the shell; returns the message
+    /// for `update` that the user's choice sends.
+    fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Msg> {
+        let action = self
+            .tray
+            .as_ref()?
+            .try_borrow_mut()
+            .ok()?
+            .handle(msg, wparam, lparam)?;
+        let state = self.current.as_ref()?;
+        match action {
+            TrayAction::Click => Some(state.on_tray_click.clone()),
+            TrayAction::Menu(index) => state.menu.get(index).map(|item| item.msg.clone()),
+        }
     }
 }
 
@@ -264,13 +308,14 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         program: Program<Model, Msg>,
         receiver: Receiver<Msg>,
         hooks: ShellHooks<Model, Msg>,
+        shell_host: ShellHost<Msg>,
         config: &WindowConfig,
     ) -> Result<Self, Error> {
         Ok(Self {
             program,
             receiver,
             hooks,
-            shell_host: ShellHost { current: None },
+            shell_host,
             painter: PaintTarget::new(&config.theme)?,
             min_size: config.min_size,
             icon: config.icon,
@@ -295,9 +340,32 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
     }
 
+    /// Hands `msg` to `update`, then updates the shell.
+    fn dispatch(&mut self, msg: Msg) {
+        self.program.dispatch(msg, self.painter.text());
+        self.update_shell_if_updated();
+    }
+
+    /// Handles the messages sent through the [`Proxy`] and paints again.
+    fn read_proxy(&mut self, hwnd: HWND) {
+        while let Ok(msg) = self.receiver.try_recv() {
+            self.dispatch(msg);
+        }
+        invalidate(hwnd);
+    }
+
     /// Handles one window message; `None` passes it to `DefWindowProcW`.
     fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        if let Some(chosen) = self.shell_host.handle(msg, wparam, lparam) {
+            self.dispatch(chosen);
+        }
         match msg {
+            WM_APP_TRAY => {
+                // The tray menu's modal loop passed the wakes and paints that
+                // came meanwhile to the default handling; catch up on them.
+                self.read_proxy(hwnd);
+                Some(LRESULT(0))
+            }
             WM_CLOSE if (self.hooks.close_to_background)(self.program.model()) => {
                 // SAFETY: `hwnd` is our window; the result is the earlier
                 // visibility, not an error.
@@ -309,6 +377,12 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 // Restoring a minimized window sends WM_SIZE while the state
                 // is borrowed; lay out again here instead.
                 self.resize(hwnd);
+                Some(LRESULT(0))
+            }
+            WM_APP_HIDE => {
+                // SAFETY: `hwnd` is our window; the result is the earlier
+                // visibility, not an error.
+                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
                 Some(LRESULT(0))
             }
             WM_PAINT => {
@@ -386,11 +460,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 Some(LRESULT(1))
             }
             WM_APP_WAKE => {
-                while let Ok(msg) = self.receiver.try_recv() {
-                    self.program.dispatch(msg, self.painter.text());
-                    self.update_shell_if_updated();
-                }
-                invalidate(hwnd);
+                self.read_proxy(hwnd);
                 Some(LRESULT(0))
             }
             _ => None,

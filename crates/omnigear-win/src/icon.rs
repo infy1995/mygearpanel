@@ -56,7 +56,7 @@ impl Drop for WindowIcons {
 }
 
 /// Loads the icon resource `resource_id` at the size `metric` has at `dpi`.
-fn load_icon(resource_id: u16, metric: SYSTEM_METRICS_INDEX, dpi: u32) -> Option<HICON> {
+pub(crate) fn load_icon(resource_id: u16, metric: SYSTEM_METRICS_INDEX, dpi: u32) -> Option<HICON> {
     // SAFETY: plain query without pointers.
     let side = unsafe { GetSystemMetricsForDpi(metric, dpi) };
     // SAFETY: asks for the handle of our own executable.
@@ -80,7 +80,8 @@ fn load_icon(resource_id: u16, metric: SYSTEM_METRICS_INDEX, dpi: u32) -> Option
     Some(HICON(handle.0))
 }
 
-fn destroy_icon(icon: HICON) {
+/// Frees an icon loaded by [`load_icon`] once nothing uses it.
+pub(crate) fn destroy_icon(icon: HICON) {
     // Fails only for an invalid handle, and ours are valid.
     // SAFETY: `icon` was loaded by `load_icon` and is no longer in use.
     let _ = unsafe { DestroyIcon(icon) };
