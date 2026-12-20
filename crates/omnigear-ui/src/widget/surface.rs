@@ -1,8 +1,8 @@
 //! The filled background of cards, controls, banners and the sidebar.
 
-use crate::canvas::{Canvas, Fill, TextMeasure};
+use crate::canvas::{Canvas, Fill};
 use crate::element::{Draw, State};
-use crate::geometry::{Rect, Size};
+use crate::geometry::Rect;
 use crate::theme::Theme;
 
 /// Which surface color a [`Surface`] uses.
@@ -36,16 +36,6 @@ impl Surface {
 }
 
 impl Draw for Surface {
-    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        match self.tone {
-            SurfaceTone::Sidebar => Size::new(theme.metrics.sidebar_width, 0.0),
-            SurfaceTone::Card
-            | SurfaceTone::Control
-            | SurfaceTone::Warning
-            | SurfaceTone::Danger => Size::ZERO,
-        }
-    }
-
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
         let (color, radius) = match (self.tone, state.hovered) {
@@ -69,8 +59,7 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::Element;
     use crate::geometry::{Point, Size};
-    use crate::widget::Label;
-    use crate::widget::test_support::{measure, message_at, render};
+    use crate::widget::test_support::{message_at, render};
 
     #[test]
     fn surface_paints_fill_without_border() {
@@ -89,28 +78,6 @@ mod tests {
         assert!(matches!(
             canvas.calls()[0],
             DrawCall::FillRect { radius, .. } if (radius - theme.radii.large).abs() < 0.01
-        ));
-    }
-
-    #[test]
-    fn surface_sidebar_measures_to_sidebar_width_and_fills_square() {
-        let theme = Theme::dark();
-        let sidebar: Element<u8> = Element::column(vec![
-            Label::new("A very long device name that exceeds the sidebar width").into(),
-        ])
-        .background(Surface::new(SurfaceTone::Sidebar));
-
-        assert_eq!(measure(&sidebar).width, theme.metrics.sidebar_width);
-
-        let (_, canvas) = render(sidebar, Size::new(theme.metrics.sidebar_width, 200.0), None);
-
-        assert!(matches!(
-            canvas.calls().first(),
-            Some(DrawCall::FillRect {
-                radius: 0.0,
-                fill: Fill::Solid(color),
-                ..
-            }) if *color == theme.colors.sidebar
         ));
     }
 

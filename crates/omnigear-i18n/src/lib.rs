@@ -175,6 +175,8 @@ mod tests {
                 strings.lift_off_high,
                 strings.rates_wireless,
                 strings.rates_wired,
+                strings.connection_wireless,
+                strings.connection_cable,
                 strings.g_hub_running,
                 strings.dismiss,
                 strings.failure_take_control,

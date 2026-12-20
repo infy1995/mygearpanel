@@ -172,6 +172,10 @@ pub trait Canvas: TextMeasure {
     /// vertically.
     fn text(&mut self, text: &str, rect: Rect, style: &TextStyle);
 
+    /// Draws `text` on one line inside `rect`, centred vertically; text
+    /// wider than `rect` is cut and ends with an ellipsis.
+    fn text_trimmed(&mut self, text: &str, rect: Rect, style: &TextStyle);
+
     /// Draws an icon of `size` DIPs, centred in `rect`.
     fn icon(&mut self, glyph: Glyph, rect: Rect, size: f32, color: Color);
 }
@@ -234,6 +238,8 @@ pub enum DrawCall {
         rect: Rect,
         /// How it looks.
         style: TextStyle,
+        /// Whether it is a single line that ends with an ellipsis when too wide.
+        trimmed: bool,
     },
     /// [`Canvas::icon`].
     Icon {
@@ -358,6 +364,16 @@ impl Canvas for RecordingCanvas {
             text: text.to_owned(),
             rect,
             style: *style,
+            trimmed: false,
+        });
+    }
+
+    fn text_trimmed(&mut self, text: &str, rect: Rect, style: &TextStyle) {
+        self.calls.push(DrawCall::Text {
+            text: text.to_owned(),
+            rect,
+            style: *style,
+            trimmed: true,
         });
     }
 

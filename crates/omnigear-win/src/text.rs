@@ -10,8 +10,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_REGULAR,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TEXT_METRICS, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-    IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{BOOL, HSTRING, w};
 
@@ -36,6 +37,7 @@ pub(crate) struct TextSystem {
     text_family: HSTRING,
     icon_family: HSTRING,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
+    signs: HashMap<FormatKey, IDWriteInlineObject>,
 }
 
 impl TextSystem {
@@ -55,6 +57,7 @@ impl TextSystem {
             text_family,
             icon_family,
             formats: HashMap::new(),
+            signs: HashMap::new(),
         })
     }
 
@@ -83,14 +86,53 @@ impl TextSystem {
         Ok(layout)
     }
 
+    /// Makes `layout` (made with `family` and `style`) a single line that
+    /// ends with an ellipsis where the text does not fit its width.
+    ///
+    /// If DirectWrite refuses any step, the layout stays as it is: the text
+    /// is then drawn wrapped instead of cut off.
+    pub(crate) fn trim_to_one_line(
+        &mut self,
+        layout: &IDWriteTextLayout,
+        family: Family,
+        style: &TextStyle,
+    ) {
+        let Ok(sign) = self.ellipsis_sign(family, style) else {
+            return;
+        };
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            ..DWRITE_TRIMMING::default()
+        };
+        // SAFETY: `trimming` outlives the call; the layout and sign are live.
+        if unsafe { layout.SetTrimming(&raw const trimming, &sign) }.is_err() {
+            return;
+        }
+        // SAFETY: the layout is a live COM object. A failure leaves the text
+        // wrapping, which is the fallback described above.
+        let _ = unsafe { layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP) };
+    }
+
+    /// Returns the ellipsis for `family` and `style`, creating it once.
+    fn ellipsis_sign(
+        &mut self,
+        family: Family,
+        style: &TextStyle,
+    ) -> Result<IDWriteInlineObject, Error> {
+        let key = FormatKey::new(family, style);
+        if let Some(sign) = self.signs.get(&key) {
+            return Ok(sign.clone());
+        }
+        let format = self.format(family, style)?;
+        // SAFETY: the format is a live COM object.
+        let sign = unsafe { self.factory.CreateEllipsisTrimmingSign(&format)? };
+        self.signs.insert(key, sign.clone());
+        Ok(sign)
+    }
+
     /// Returns the format for `family` and `style`, creating it once.
     fn format(&mut self, family: Family, style: &TextStyle) -> Result<IDWriteTextFormat, Error> {
-        let key = FormatKey {
-            family,
-            size_bits: style.size.to_bits(),
-            weight: style.weight,
-            align: style.align,
-        };
+        let key = FormatKey::new(family, style);
         if let Some(format) = self.formats.get(&key) {
             return Ok(format.clone());
         }
@@ -144,6 +186,17 @@ struct FormatKey {
     size_bits: u32,
     weight: FontWeight,
     align: TextAlign,
+}
+
+impl FormatKey {
+    fn new(family: Family, style: &TextStyle) -> Self {
+        Self {
+            family,
+            size_bits: style.size.to_bits(),
+            weight: style.weight,
+            align: style.align,
+        }
+    }
 }
 
 /// Returns the first family of `names` that is installed, or the last one

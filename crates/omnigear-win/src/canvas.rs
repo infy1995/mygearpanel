@@ -12,8 +12,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_FLAT,
     D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-    D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Brush, ID2D1Factory,
     ID2D1GeometrySink, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
     ID2D1SolidColorBrush, ID2D1StrokeStyle,
@@ -193,23 +193,45 @@ impl<'a> D2dCanvas<'a> {
 
     /// Draws `text` in `rect` with `family`.
     fn draw_text(&mut self, text: &str, rect: Rect, family: Family, style: &TextStyle) {
+        self.draw_text_with(text, rect, family, style, false);
+    }
+
+    /// Draws `text` like [`Self::draw_text`]; with `trimmed` it stays on one
+    /// line and ends with an ellipsis when it does not fit.
+    fn draw_text_with(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        family: Family,
+        style: &TextStyle,
+        trimmed: bool,
+    ) {
         // Half a DIP of slack on each side, so text measured to exactly
-        // this width never wraps because of rounding.
-        let slack = 0.5;
+        // this width never wraps because of rounding. Trimmed text never
+        // wraps, so it has none and is trimmed (and clipped) at the rect.
+        let slack = if trimmed { 0.0 } else { 0.5 };
         let Ok(layout) =
             self.text
                 .layout(text, family, style, rect.width + 2.0 * slack, rect.height)
         else {
             return;
         };
+        if trimmed {
+            self.text.trim_to_one_line(&layout, family, style);
+        }
         let brush = self.solid(style.color);
+        let options = if trimmed {
+            D2D1_DRAW_TEXT_OPTIONS_CLIP
+        } else {
+            D2D1_DRAW_TEXT_OPTIONS_NONE
+        };
         // SAFETY: layout and brush are live COM objects.
         unsafe {
             self.target.DrawTextLayout(
                 Vector2::new(rect.x - slack, rect.y),
                 &layout,
                 brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                options,
             );
         }
     }
@@ -328,6 +350,10 @@ impl Canvas for D2dCanvas<'_> {
 
     fn text(&mut self, text: &str, rect: Rect, style: &TextStyle) {
         self.draw_text(text, rect, Family::Text, style);
+    }
+
+    fn text_trimmed(&mut self, text: &str, rect: Rect, style: &TextStyle) {
+        self.draw_text_with(text, rect, Family::Text, style, true);
     }
 
     fn icon(&mut self, glyph: Glyph, rect: Rect, size: f32, color: Color) {

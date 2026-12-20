@@ -51,9 +51,9 @@ pub(crate) fn settings(
         cards.push(dpi.width(Length::Fill));
     }
     if !side.is_empty() {
-        cards.push(Element::column(side).spacing(Space::L).width(Length::Fill));
+        cards.push(Element::column(side).spacing(Space::Xl).width(Length::Fill));
     }
-    let row = Element::row(cards).spacing(Space::L).align(Align::Start);
+    let row = Element::row(cards).spacing(Space::Xl).align(Align::Start);
     if enabled {
         return row;
     }
@@ -89,9 +89,27 @@ pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
         (Some(_), Some(battery)) => {
             Some((strings.battery_level)(battery.percent, battery.charging))
         }
-        (Some(Connection::Wired), None) => Some(strings.wired.to_owned()),
+        (Some(Connection::Wired), None) => Some(strings.connection_cable.to_owned()),
         (Some(Connection::Wireless), None) => None,
     }
+}
+
+/// Returns the line under the name of a device: how it is connected and its
+/// battery ("Wireless receiver · 85%"), or the state when it is not
+/// connected.
+pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> Option<String> {
+    let connection = match view.connection {
+        None => return status(view, strings),
+        Some(Connection::Wired) => strings.connection_cable,
+        Some(Connection::Wireless) => strings.connection_wireless,
+    };
+    Some(match view.battery {
+        Some(battery) => format!(
+            "{connection} · {}",
+            (strings.battery_level)(battery.percent, battery.charging)
+        ),
+        None => connection.to_owned(),
+    })
 }
 
 /// Returns the text of a problem of the device worker.

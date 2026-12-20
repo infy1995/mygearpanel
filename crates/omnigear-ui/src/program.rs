@@ -364,12 +364,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Returns where element `id` is in the content, ignoring scrolling.
     fn content_rect(&self, id: WidgetId) -> Option<Rect> {
         let rect = self.root.find(id)?.rect();
-        Some(Rect::new(
-            rect.x,
-            rect.y + self.scroll,
-            rect.width,
-            rect.height,
-        ))
+        let scrolled = self.root.scroll_view().is_none() || self.root.scrolls_with(id);
+        let offset = if scrolled { self.scroll } else { 0.0 };
+        Some(Rect::new(rect.x, rect.y + offset, rect.width, rect.height))
     }
 
     /// Drops the mouse press and any drag, sending nothing.
@@ -558,18 +555,29 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return;
         };
         let margin = self.theme.spacing.l;
-        if rect.y < margin {
-            self.scroll_to(self.scroll + rect.y - margin, text);
-        } else if rect.bottom() > self.viewport.height - margin {
-            self.scroll_to(
-                self.scroll + rect.bottom() - self.viewport.height + margin,
-                text,
-            );
+        // The part of the window the focused element scrolls in.
+        let view = match (self.root.scroll_view(), self.focused) {
+            (Some(view), Some(id)) if self.root.scrolls_with(id) => view,
+            (Some(_), _) => return,
+            (None, _) => Rect::from_origin_size(Point::default(), self.viewport),
+        };
+        if rect.y < view.y + margin {
+            self.scroll_to(self.scroll + rect.y - view.y - margin, text);
+        } else if rect.bottom() > view.bottom() - margin {
+            self.scroll_to(self.scroll + rect.bottom() - view.bottom() + margin, text);
         }
     }
 
+    /// Returns how far the content can be scrolled: the scrolling region if
+    /// the tree has one (as of the last layout), otherwise the whole window.
+    fn scroll_limit(&self) -> f32 {
+        self.root
+            .scroll_limit()
+            .unwrap_or_else(|| (self.content_height - self.viewport.height).max(0.0))
+    }
+
     fn scroll_to(&mut self, scroll: f32, text: &mut dyn TextMeasure) {
-        let max = (self.content_height - self.viewport.height).max(0.0);
+        let max = self.scroll_limit();
         self.scroll = scroll.clamp(0.0, max);
         self.relayout(text);
     }
@@ -577,13 +585,17 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Lays the tree out for the viewport and scroll position, keeping the
     /// focus and hover on the same elements.
     fn relayout(&mut self, text: &mut dyn TextMeasure) {
-        let available = Size::new(self.viewport.width, f32::INFINITY);
-        self.content_height = self.root.measure(available, text, &self.theme).height;
-        let max = (self.content_height - self.viewport.height).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, max);
-        let height = self.content_height.max(self.viewport.height);
-        let rect = Rect::new(0.0, -self.scroll, self.viewport.width, height);
-        self.root.layout(rect, text, &self.theme);
+        if self.root.scroll_limit().is_some() {
+            self.layout_with_region(text);
+        } else {
+            let available = Size::new(self.viewport.width, f32::INFINITY);
+            self.content_height = self.root.measure(available, text, &self.theme).height;
+            let max = (self.content_height - self.viewport.height).max(0.0);
+            self.scroll = self.scroll.clamp(0.0, max);
+            let height = self.content_height.max(self.viewport.height);
+            let rect = Rect::new(0.0, -self.scroll, self.viewport.width, height);
+            self.root.layout(rect, text, &self.theme);
+        }
 
         let clickable = self.root.clickable_ids();
         self.focused = self.focused.filter(|id| clickable.contains(id));
@@ -614,6 +626,20 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             self.forget_press();
         }
         self.update_hover();
+    }
+
+    /// Lays the tree out when it has a scrolling region: the window stays
+    /// put and only the region moves.
+    fn layout_with_region(&mut self, text: &mut dyn TextMeasure) {
+        let rect = Rect::from_origin_size(Point::default(), self.viewport);
+        self.root.set_scroll(self.scroll);
+        self.root.layout(rect, text, &self.theme);
+        let limit = self.root.scroll_limit().unwrap_or(0.0);
+        if self.scroll > limit {
+            self.scroll = limit;
+            self.root.set_scroll(self.scroll);
+            self.root.layout(rect, text, &self.theme);
+        }
     }
 
     /// Recomputes the hovered element; returns whether it changed.
@@ -906,6 +932,125 @@ mod tests {
 
         assert!(!repaint);
         assert_eq!(program.scroll(), 0.0);
+    }
+
+    /// A window of a fixed 50 DIP wide rail with a "rail" button at its
+    /// bottom, and a scrolling region with "+1" at the top, a 400 DIP block
+    /// and "+10" at the bottom.
+    fn region_program() -> (Program<u32, Msg>, RecordingCanvas) {
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(
+            0,
+            |total: &mut u32, Msg::Add(amount)| *total += amount,
+            |_total: &u32| {
+                Element::row(vec![
+                    Element::column(vec![
+                        Element::spacer(),
+                        Element::leaf(Block).on_click(Msg::Add(100)),
+                    ])
+                    .width(Length::Fixed(50.0)),
+                    Element::column(vec![
+                        Element::leaf(Block).on_click(Msg::Add(1)),
+                        Element::leaf(Block).height(Length::Fixed(400.0)),
+                        Element::leaf(Block).on_click(Msg::Add(10)),
+                    ])
+                    .width(Length::Fill)
+                    .scrollable(),
+                ])
+                .align(crate::element::Align::Stretch)
+            },
+            Theme::dark(),
+        );
+        program.resize(Size::new(200.0, 100.0), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn program_wheel_scrolls_only_the_region_and_the_rest_stays_put() {
+        let (mut program, mut text) = region_program();
+        let rail = program.root().children()[0].rect();
+
+        program.handle(InputEvent::Wheel { notches: -100.0 }, &mut text);
+
+        // 440 DIPs of content in a 100 DIP window.
+        assert_eq!(program.scroll(), 340.0);
+        assert_eq!(program.root().children()[0].rect(), rail);
+        assert_eq!(program.root().children()[0].rect().height, 100.0);
+        assert_eq!(program.root().children()[1].rect().y, -340.0);
+    }
+
+    #[test]
+    fn program_region_without_overflow_does_not_scroll() {
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(
+            0,
+            |_: &mut u32, _: Msg| {},
+            |_: &u32| Element::column(vec![Element::leaf(Block)]).scrollable(),
+            Theme::dark(),
+        );
+        program.resize(Size::new(100.0, 100.0), &mut text);
+
+        let repaint = program.handle(InputEvent::Wheel { notches: -5.0 }, &mut text);
+
+        assert!(!repaint);
+        assert_eq!(program.scroll(), 0.0);
+    }
+
+    #[test]
+    fn program_scrollable_root_scrolls_when_its_content_overflows() {
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(
+            0,
+            |_: &mut u32, _: Msg| {},
+            |_: &u32| Element::column((0..10).map(|_| Element::leaf(Block)).collect()).scrollable(),
+            Theme::dark(),
+        );
+        program.resize(Size::new(100.0, 100.0), &mut text);
+
+        let repaint = program.handle(InputEvent::Wheel { notches: -100.0 }, &mut text);
+
+        assert!(repaint);
+        // Ten blocks of 20 are 200 tall in a 100 tall window.
+        assert_eq!(program.scroll(), 100.0);
+    }
+
+    #[test]
+    fn program_focus_outside_the_region_does_not_scroll_it() {
+        let (mut program, mut text) = region_program();
+        // The tab order is the tree order: the rail button comes first.
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+        assert_eq!(program.scroll(), 0.0);
+
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        assert_eq!(*program.model(), 100);
+    }
+
+    #[test]
+    fn program_tab_into_the_region_scrolls_it_to_the_focused_element() {
+        let (mut program, mut text) = region_program();
+        for _ in 0..3 {
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+        }
+
+        // "+10" is the last element: its bottom edge reaches the window.
+        assert_eq!(program.scroll(), 340.0);
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        assert_eq!(*program.model(), 10);
+    }
+
+    #[test]
+    fn program_click_on_scrolled_region_hits_the_element_under_the_mouse() {
+        let (mut program, mut text) = region_program();
+        program.handle(InputEvent::Wheel { notches: -100.0 }, &mut text);
+
+        // "+10" now sits at the bottom of the window, right of the rail.
+        let point = Point::new(60.0, 90.0);
+        program.handle(InputEvent::PointerMoved(point), &mut text);
+        program.handle(InputEvent::PointerPressed(point), &mut text);
+        program.handle(InputEvent::PointerReleased(point), &mut text);
+
+        assert_eq!(*program.model(), 10);
     }
 
     #[test]

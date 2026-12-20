@@ -88,7 +88,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     let config = WindowConfig {
         title: APP_NAME.to_owned(),
         size: Size::new(1100.0, 760.0),
-        min_size: Size::new(640.0, 480.0),
+        min_size: Size::new(880.0, 520.0),
         theme: Theme::dark(),
         icon: Some(omnigear_app::ICON_RESOURCE_ID),
     };

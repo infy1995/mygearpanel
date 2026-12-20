@@ -256,9 +256,7 @@ struct Editable<Msg> {
 pub trait Draw {
     /// Returns the natural size within `available` (which may be infinite).
     ///
-    /// For a stack's background, a non-zero width or height bounds inner
-    /// layout and fixes the stack's measured size on that axis; the default
-    /// returns zero.
+    /// Backgrounds are not measured; the default returns zero.
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let _ = (available, text, theme);
         Size::ZERO
@@ -284,8 +282,24 @@ pub struct Element<Msg> {
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
     on_escape: Option<Msg>,
+    /// Width taken from the theme; replaces `width` (see
+    /// [`Element::width_from_theme`]).
+    width_from_theme: Option<fn(&Theme) -> f32>,
+    /// See [`Element::scrollable`].
+    scroll: Option<Scroll>,
     id: WidgetId,
     rect: Rect,
+}
+
+/// The state of a scrolling region (see [`Element::scrollable`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Scroll {
+    /// How far the content is scrolled up, in DIPs.
+    offset: f32,
+    /// Height of the content as of the last layout.
+    content: f32,
+    /// The visible part as of the last layout.
+    view: Rect,
 }
 
 impl<Msg> Element<Msg> {
@@ -314,10 +328,33 @@ impl<Msg> Element<Msg> {
         Self::leaf(Empty).width(Length::Fill).height(Length::Fill)
     }
 
+    /// Returns the element with a fixed width taken from the theme, e.g.
+    /// `|theme| theme.metrics.sidebar_width`. A later [`Element::width`]
+    /// replaces it.
+    #[must_use]
+    pub fn width_from_theme(mut self, width: fn(&Theme) -> f32) -> Self {
+        self.width = Length::Hug;
+        self.width_from_theme = Some(width);
+        self
+    }
+
+    /// Returns the element as a scrolling region: when its content is taller
+    /// than the space its parent gives it, [`Program`](crate::Program)
+    /// scrolls it (mouse wheel, keyboard focus) while the rest of the window
+    /// stays put. The region should span the height of the window, because
+    /// scrolled content is not clipped. A tree has at most one region; the
+    /// first one found is used.
+    #[must_use]
+    pub fn scrollable(mut self) -> Self {
+        self.scroll = Some(Scroll::default());
+        self
+    }
+
     /// Returns the element with width `width`.
     #[must_use]
     pub fn width(mut self, width: Length) -> Self {
         self.width = width;
+        self.width_from_theme = None;
         self
     }
 
@@ -451,10 +488,61 @@ impl<Msg> Element<Msg> {
         }
     }
 
+    /// Returns the scrolling region of the tree, if it has one.
+    fn region(&self) -> Option<&Self> {
+        if self.scroll.is_some() {
+            return Some(self);
+        }
+        self.children().iter().find_map(Self::region)
+    }
+
+    fn region_mut(&mut self) -> Option<&mut Self> {
+        if self.scroll.is_some() {
+            return Some(self);
+        }
+        match &mut self.content {
+            Content::Leaf(_) => None,
+            Content::Stack(stack) => stack.children.iter_mut().find_map(Self::region_mut),
+        }
+    }
+
+    /// Returns the visible part of the scrolling region (see
+    /// [`Element::scrollable`]) as of the last layout, if the tree has one.
+    #[must_use]
+    pub fn scroll_view(&self) -> Option<Rect> {
+        self.region()
+            .and_then(|region| region.scroll)
+            .map(|scroll| scroll.view)
+    }
+
+    /// Returns how far the scrolling region can be scrolled, in DIPs, as of
+    /// the last layout, if the tree has one.
+    #[must_use]
+    pub fn scroll_limit(&self) -> Option<f32> {
+        let scroll = self.region()?.scroll?;
+        Some((scroll.content - scroll.view.height).max(0.0))
+    }
+
+    /// Sets how far the scrolling region is scrolled up; it takes effect at
+    /// the next [`Element::layout`]. Does nothing without a region.
+    pub fn set_scroll(&mut self, offset: f32) {
+        if let Some(scroll) = self.region_mut().and_then(|region| region.scroll.as_mut()) {
+            scroll.offset = offset;
+        }
+    }
+
+    /// Returns whether element `id` is inside the scrolling region.
+    #[must_use]
+    pub fn scrolls_with(&self, id: WidgetId) -> bool {
+        self.region()
+            .is_some_and(|region| region.find(id).is_some())
+    }
+
     /// Returns the natural size of the element within `available`.
     pub fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let width = self.width_in(theme);
         let limit = Size::new(
-            fixed_or(self.width, available.width),
+            fixed_or(width, available.width),
             fixed_or(self.height, available.height),
         );
         let content = match &self.content {
@@ -462,9 +550,15 @@ impl<Msg> Element<Msg> {
             Content::Stack(stack) => stack.measure(limit, text, theme),
         };
         Size::new(
-            fixed_or(self.width, content.width),
+            fixed_or(width, content.width),
             fixed_or(self.height, content.height),
         )
+    }
+
+    /// Returns the width length: the theme's width if one was set.
+    fn width_in(&self, theme: &Theme) -> Length {
+        self.width_from_theme
+            .map_or(self.width, |width| Length::Fixed(width(theme)))
     }
 
     /// Places the element and all its children inside `rect` and numbers
@@ -601,6 +695,8 @@ impl<Msg> Element<Msg> {
             on_adjust: None,
             edit: None,
             on_escape: None,
+            width_from_theme: None,
+            scroll: None,
             id: WidgetId::default(),
             rect: Rect::default(),
         }
@@ -627,6 +723,26 @@ impl<Msg> Element<Msg> {
     ) {
         self.id = WidgetId(*next_id);
         *next_id += 1;
+        let mut rect = rect;
+        if let Some(scroll) = self.scroll {
+            // A scrolling region is as tall as its content, moved up by the
+            // scroll offset; the part it was given stays visible. This works
+            // the same for the root and for a nested stack.
+            let content = self
+                .measure(Size::new(rect.width, f32::INFINITY), text, theme)
+                .height;
+            self.scroll = Some(Scroll {
+                content,
+                view: rect,
+                ..scroll
+            });
+            rect = Rect::new(
+                rect.x,
+                rect.y - scroll.offset,
+                rect.width,
+                content.max(rect.height),
+            );
+        }
         self.rect = rect;
         if let Content::Stack(stack) = &mut self.content {
             stack.layout(rect, text, theme, next_id);
@@ -679,14 +795,6 @@ struct Stack<Msg> {
 
 impl<Msg> Stack<Msg> {
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let fixed = self
-            .background
-            .as_ref()
-            .map_or(Size::ZERO, |bg| bg.measure(available, text, theme));
-        let available = Size::new(
-            nonzero_or(fixed.width, available.width),
-            nonzero_or(fixed.height, available.height),
-        );
         let padding = self.padding_size(theme);
         let inner = Size::new(
             (available.width - 2.0 * padding.width).max(0.0),
@@ -701,11 +809,7 @@ impl<Msg> Stack<Msg> {
             cross = cross.max(child_cross);
         }
         let (pad_main, pad_cross) = self.split(padding);
-        let measured = self.join(main + 2.0 * pad_main, cross + 2.0 * pad_cross);
-        Size::new(
-            nonzero_or(fixed.width, measured.width),
-            nonzero_or(fixed.height, measured.height),
-        )
+        self.join(main + 2.0 * pad_main, cross + 2.0 * pad_cross)
     }
 
     fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme, next_id: &mut u32) {
@@ -740,12 +844,8 @@ impl<Msg> Stack<Msg> {
             };
             let (x, y) = join_xy(axis, position, start_cross + offset);
             let child_size = join(axis, main, cross);
-            child.layout_with_ids(
-                Rect::from_origin_size(Point::new(x, y), child_size),
-                text,
-                theme,
-                next_id,
-            );
+            let child_rect = Rect::from_origin_size(Point::new(x, y), child_size);
+            child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
     }
@@ -834,11 +934,6 @@ fn fixed_or(length: Length, otherwise: f32) -> f32 {
         Length::Fixed(value) => value,
         Length::Hug | Length::Fill => otherwise,
     }
-}
-
-/// Returns `fixed` when positive, or `otherwise` when zero.
-fn nonzero_or(fixed: f32, otherwise: f32) -> f32 {
-    if fixed > 0.0 { fixed } else { otherwise }
 }
 
 fn main_length<Msg>(axis: Axis, child: &Element<Msg>) -> Length {

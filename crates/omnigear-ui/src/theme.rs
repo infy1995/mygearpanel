@@ -279,6 +279,8 @@ pub struct Metrics {
     pub sidebar_width: f32,
     /// Height of navigation items in the sidebar.
     pub nav_item_height: f32,
+    /// Width of the accent bar on the left edge of the selected item.
+    pub nav_bar_width: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
     /// Diameter of the thumb of sliders.
@@ -291,8 +293,6 @@ pub struct Metrics {
     pub icon_size_large: f32,
     /// Outer diameter of ring gauges.
     pub ring_diameter: f32,
-    /// Height of pills (device chips).
-    pub pill_height: f32,
     /// Width of the track of switches.
     pub switch_width: f32,
     /// Height of the track of switches.
@@ -390,13 +390,13 @@ impl Theme {
                 control_padding: 14.0,
                 sidebar_width: 232.0,
                 nav_item_height: 40.0,
+                nav_bar_width: 3.0,
                 progress_height: 6.0,
                 slider_thumb: 18.0,
                 ring_width: 6.0,
                 icon_size: 16.0,
                 icon_size_large: 20.0,
                 ring_diameter: 64.0,
-                pill_height: 36.0,
                 switch_width: 40.0,
                 switch_height: 20.0,
             },

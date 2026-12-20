@@ -4,7 +4,6 @@ use crate::{Language, PluralCategory, Strings};
 
 /// Every text in Polish.
 pub(crate) const PL: Strings = Strings {
-    version,
     devices: "Urządzenia",
     no_devices: "Nie znaleziono obsługiwanych urządzeń.",
     no_devices_hint: "Podłącz obsługiwaną mysz, klawiaturę lub słuchawki – pojawią się tutaj.",
@@ -14,7 +13,6 @@ pub(crate) const PL: Strings = Strings {
                         GPL-3.0-or-later.",
     language: "Język",
     settings: "Ustawienia",
-    back: "Wstecz",
     updates: "Aktualizacje",
 
     searching_devices: "Szukanie urządzeń...",
@@ -68,7 +66,8 @@ pub(crate) const PL: Strings = Strings {
     gallery_title: "Galeria komponentów",
     gallery_subtitle: "Wszystkie wspólne elementy omnigear-ui z przykładowymi wartościami",
     gallery_tabs: ["Przegląd", "Wydajność", "Podświetlenie", "Przyciski"],
-    wired: "Przewodowo",
+    connection_wireless: "Odbiornik bezprzewodowy",
+    connection_cable: "Kabel",
     sensitivity: "Czułość",
     unit_dpi: "DPI",
     dpi_stage,
@@ -89,10 +88,6 @@ pub(crate) const PL: Strings = Strings {
     disabled: "Nieaktywny",
     show_all_settings: "Pokaż wszystkie ustawienia",
 };
-
-fn version(version: &str) -> String {
-    format!("Wersja {version}")
-}
 
 fn battery_level(percent: u8, charging: bool) -> String {
     if charging {

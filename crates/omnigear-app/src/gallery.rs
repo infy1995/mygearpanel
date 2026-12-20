@@ -13,8 +13,8 @@ use omnigear_core::{
 };
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{
-    Banner, Button, Card, Label, Pill, ProgressBar, RingGauge, SegmentedControl, StatTile, Switch,
-    Tabs,
+    Banner, Button, Card, Label, NavItem, ProgressBar, RingGauge, SegmentedControl, Sidebar,
+    StatTile, Switch, Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
@@ -31,10 +31,16 @@ const TAB_COUNT: usize = Language::English.strings().gallery_tabs.len();
 
 /// Sample devices: icon, name and battery level in percent (`None` for a
 /// wired device).
-const DEVICES: [(Glyph, &str, Option<u8>); 3] = [
+const DEVICES: [(Glyph, &str, Option<u8>); 4] = [
     (Glyph::MOUSE, "PRO X SUPERLIGHT 2", Some(85)),
     (Glyph::KEYBOARD, "K100 RGB", None),
     (Glyph::HEADSET, "Virtuoso", Some(62)),
+    // A name too long for the sidebar: it ends with an ellipsis.
+    (
+        Glyph::HEADSET,
+        "Turtle Beach Stealth Pro Wireless Gaming Headset",
+        Some(40),
+    ),
 ];
 
 /// What the user changed on the gallery page.
@@ -118,21 +124,27 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         strings.gallery_title,
         strings.gallery_subtitle,
         vec![
-            section("Pill", devices(gallery, strings)),
-            Tabs::new(
-                strings
-                    .gallery_tabs
-                    .iter()
-                    .enumerate()
-                    .map(|(index, name)| {
-                        (
-                            (*name).to_owned(),
-                            gallery_msg(GalleryMsg::SelectTab(index)),
-                        )
-                    }),
-                gallery.tab,
-            )
-            .into(),
+            section(
+                "Sidebar, NavItem",
+                Element::row(vec![devices(gallery, strings)]),
+            ),
+            section(
+                "Tabs",
+                Tabs::new(
+                    strings
+                        .gallery_tabs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| {
+                            (
+                                (*name).to_owned(),
+                                gallery_msg(GalleryMsg::SelectTab(index)),
+                            )
+                        }),
+                    gallery.tab,
+                )
+                .into(),
+            ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("Card, SegmentedControl", settings(gallery, strings)),
             section("Banner", banners(strings)),
@@ -205,19 +217,26 @@ fn equal_row(children: Vec<Element<Msg>>) -> Element<Msg> {
 }
 
 fn devices(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
-    let pills = DEVICES
+    let mut items: Vec<Element<Msg>> = DEVICES
         .iter()
         .enumerate()
         .map(|(index, (glyph, name, battery))| {
-            let detail = battery.map_or_else(|| strings.wired.to_owned(), percent);
-            Pill::new(*glyph, *name)
+            let detail = battery.map_or_else(|| strings.connection_cable.to_owned(), percent);
+            NavItem::new(*glyph, *name)
                 .detail(detail)
                 .selected(index == gallery.device)
                 .on_click(gallery_msg(GalleryMsg::SelectDevice(index)))
                 .into()
         })
         .collect();
-    Element::row(pills).spacing(Space::S)
+    items.push(
+        NavItem::new(Glyph::SETTINGS, strings.settings)
+            .on_click(gallery_msg(GalleryMsg::DismissSample))
+            .into(),
+    );
+    Sidebar::new()
+        .child(Element::column(items).spacing(Space::Xs))
+        .into()
 }
 
 fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
@@ -404,6 +423,24 @@ mod tests {
     use omnigear_ui::{RecordingCanvas, Rect, Theme};
 
     use super::*;
+
+    #[test]
+    fn gallery_sidebar_sample_measures_and_lays_out_at_the_rail_width() {
+        let theme = Theme::dark();
+        let strings = Language::English.strings();
+        let mut sample = devices(&Gallery::default(), strings);
+        let mut canvas = RecordingCanvas::new();
+
+        let measured = sample.measure(omnigear_ui::Size::new(1000.0, 1000.0), &mut canvas, &theme);
+        sample.layout(
+            Rect::new(0.0, 0.0, measured.width, measured.height),
+            &mut canvas,
+            &theme,
+        );
+
+        assert_eq!(measured.width, theme.metrics.sidebar_width);
+        assert_eq!(sample.rect().width, theme.metrics.sidebar_width);
+    }
 
     #[test]
     fn gallery_update_selects_dpi() {

@@ -7,8 +7,10 @@
 
 use omnigear_core::{DeviceInfo, DeviceKind, Dpi, Setting, SettingKind};
 use omnigear_i18n::{Language, Strings};
-use omnigear_ui::widget::{Banner, Button, Card, Icon, IconTone, Label, Pill, SegmentedControl};
-use omnigear_ui::{Element, Glyph, Length, Space, TextRole};
+use omnigear_ui::widget::{
+    Banner, Button, Card, Icon, IconTone, Label, NavItem, SegmentedControl, Sidebar, Tabs,
+};
+use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -28,10 +30,18 @@ pub enum Page {
     /// The devices and their settings.
     #[default]
     Main,
-    /// Language, update check and app information (the gear button).
+    /// Language, update check and app information (Settings in the sidebar).
     Settings,
     /// Every reusable widget with sample values (`--gallery`).
     Gallery,
+}
+
+/// A tab shown for the selected device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeviceTab {
+    /// Core device settings.
+    #[default]
+    Settings,
 }
 
 /// How a connected device is shown.
@@ -98,6 +108,8 @@ pub struct Model {
     pub pending_dpi: Vec<(DeviceKey, Dpi, Dpi)>,
     /// Index of the selected device in `devices`.
     pub selected_device: usize,
+    /// Index of the selected tab for the selected device.
+    pub selected_tab: usize,
     /// The update check.
     pub update_check: UpdateCheck,
     /// Sample state of the gallery page.
@@ -152,10 +164,12 @@ pub enum Msg {
     CheckForUpdates,
     /// The update check finished with this result.
     UpdateChecked(UpdateResult),
-    /// The user opened a page (the gear button, Back or Escape).
+    /// The user opened a page (e.g. Settings in the sidebar).
     ShowPage(Page),
     /// The user picked the device at this index.
     SelectDevice(usize),
+    /// The user picked the tab at this index for the selected device.
+    SelectTab(usize),
     /// The user picked a language.
     SetLanguage(Language),
     /// Something happened on the gallery page.
@@ -220,7 +234,17 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::SelectDevice(index) => {
             if index < model.devices.len() {
-                model.selected_device = index;
+                model.page = Page::Main;
+                if model.selected_device != index {
+                    model.selected_device = index;
+                    model.selected_tab = 0;
+                }
+            }
+            Effect::None
+        }
+        Msg::SelectTab(index) => {
+            if index < selected_device_tab_count(model) {
+                model.selected_tab = index;
             }
             Effect::None
         }
@@ -240,24 +264,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::DevicesChanged(views) => {
-            model.searching = false;
-            model.devices = views
-                .iter()
-                .map(|view| DeviceSummary::from_info(&view.info))
-                .collect();
-            if model.selected_device >= model.devices.len() {
-                model.selected_device = 0;
-            }
-            // A request is done once the device reports its value; a device
-            // that went away or is not connected shows what it has.
-            model.pending_dpi.retain(|&(key, x, y)| {
-                views.iter().any(|view| {
-                    view.key == key
-                        && view.connection.is_some()
-                        && mouse_page::dpi_xy(view) != Some((x, y))
-                })
-            });
-            model.device_views = views;
+            devices_changed(model, views);
             Effect::None
         }
         Msg::ApplyFailed(failure) => {
@@ -328,9 +335,41 @@ fn frame(header: Vec<Element<Msg>>, sections: Vec<Element<Msg>>) -> Element<Msg>
         .spacing(Space::L)
 }
 
+/// Replaces the device list with `views`; the selection follows the device
+/// that was selected (and keeps its tab) to its new place, or goes to the
+/// first device and its first tab when that device is gone.
+fn devices_changed(model: &mut Model, views: Vec<DeviceView>) {
+    let selected = model
+        .device_views
+        .get(model.selected_device)
+        .map(|view| view.key);
+    model.searching = false;
+    model.devices = views
+        .iter()
+        .map(|view| DeviceSummary::from_info(&view.info))
+        .collect();
+    if let Some(index) = selected.and_then(|key| views.iter().position(|view| view.key == key)) {
+        model.selected_device = index;
+    } else {
+        model.selected_device = 0;
+        model.selected_tab = 0;
+    }
+    // A request is done once the device reports its value; a device
+    // that went away or is not connected shows what it has.
+    model.pending_dpi.retain(|&(key, x, y)| {
+        views.iter().any(|view| {
+            view.key == key && view.connection.is_some() && mouse_page::dpi_xy(view) != Some((x, y))
+        })
+    });
+    model.device_views = views;
+    if model.selected_tab >= selected_device_tab_count(model) {
+        model.selected_tab = 0;
+    }
+}
+
 /// Returns whether `failure` only says that a device the worker talked to
 /// on its own (reading, restoring, taking control) is asleep or did not
-/// answer. The pill already says "Not connected" and the values are sent
+/// answer. The sidebar already says "Not connected" and the values are sent
 /// again on the next connect, so no banner is shown; a value the user chose
 /// is always reported.
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
@@ -421,6 +460,92 @@ fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effe
     }
 }
 
+fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
+    match view.info.kind {
+        DeviceKind::Mouse => vec![DeviceTab::Settings],
+        DeviceKind::Keyboard | DeviceKind::Headset => Vec::new(),
+    }
+}
+
+fn selected_device_tab_count(model: &Model) -> usize {
+    model
+        .device_views
+        .get(model.selected_device)
+        .map_or(0, |view| device_tabs(view).len())
+}
+
+fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
+    if tabs.len() < 2 {
+        return None;
+    }
+    Some(Tabs::new(tabs.iter().cloned(), selected).into())
+}
+
+fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<String> {
+    let strings = model.strings();
+    // Without a report of the worker (a screenshot), the IDs.
+    model.device_views.get(index).map_or_else(
+        || Some(device.ids.clone()),
+        |view| mouse_page::status(view, strings),
+    )
+}
+
+fn sidebar(model: &Model) -> Element<Msg> {
+    let strings = model.strings();
+    let mut device_rows: Vec<Element<Msg>> =
+        vec![Label::new(strings.devices).role(TextRole::Caption).into()];
+    if model.devices.is_empty() {
+        let message = if model.searching {
+            strings.searching_devices
+        } else {
+            strings.no_devices
+        };
+        // Clickable, so Settings can always lead back to the main page.
+        let glyph = if model.searching {
+            Glyph::REFRESH
+        } else {
+            Glyph::DEVICES
+        };
+        device_rows.push(
+            NavItem::new(glyph, message)
+                .selected(model.page == Page::Main)
+                .on_click(Msg::ShowPage(Page::Main))
+                .into(),
+        );
+    } else {
+        for (index, device) in model.devices.iter().enumerate() {
+            let item = NavItem::new(device_glyph(device.kind), device.name.as_str());
+            let item = match device_detail(model, index, device) {
+                Some(detail) => item.detail(detail),
+                None => item,
+            };
+            device_rows.push(
+                item.selected(model.page == Page::Main && index == model.selected_device)
+                    .on_click(Msg::SelectDevice(index))
+                    .into(),
+            );
+        }
+    }
+    let settings = NavItem::new(Glyph::SETTINGS, strings.settings)
+        .selected(model.page == Page::Settings)
+        .on_click(Msg::ShowPage(Page::Settings));
+    Sidebar::new()
+        .child(Label::new(APP_NAME).role(TextRole::CardTitle))
+        .child(Element::column(device_rows).spacing(Space::Xs))
+        .child(Element::spacer())
+        .child(settings)
+        .into()
+}
+
+fn shell(model: &Model, sections: Vec<Element<Msg>>) -> Element<Msg> {
+    let content = Element::column(sections)
+        .padding(Space::Xxl, Space::Xl)
+        .spacing(Space::Xl)
+        .width(Length::Fill)
+        .scrollable();
+    Element::row(vec![sidebar(model), content]).align(Align::Stretch)
+}
+
 fn main_page(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let mut sections = Vec::new();
@@ -434,44 +559,54 @@ fn main_page(model: &Model) -> Element<Msg> {
                 .into(),
         );
     }
-    sections.push(Label::new(strings.devices).role(TextRole::Caption).into());
-    sections.push(devices(model));
-    let selected = model
-        .device_views
-        .get(model.selected_device)
-        .filter(|view| view.info.kind == DeviceKind::Mouse);
-    if let Some(view) = selected {
-        let separate = model.separate_xy.contains(&view.key);
-        let dpi = shown_dpi_xy(model, view);
-        sections.push(mouse_page::settings(view, dpi, separate, strings));
+    if model.devices.is_empty() {
+        sections.push(empty_devices_card(model));
+    } else if let Some(device) = model.devices.get(model.selected_device) {
+        let mut header = vec![
+            Label::new(device.name.as_str())
+                .role(TextRole::PageTitle)
+                .into(),
+        ];
+        let line = model.device_views.get(model.selected_device).map_or_else(
+            || Some(device.ids.clone()),
+            |view| mouse_page::header_line(view, strings),
+        );
+        if let Some(detail) = line {
+            header.push(Label::new(detail).role(TextRole::Caption).into());
+        }
+        sections.push(Element::column(header).spacing(Space::Xs));
+        if let Some(view) = model.device_views.get(model.selected_device) {
+            let tabs = device_tabs(view);
+            let tab_items: Vec<(String, Msg)> = tabs
+                .iter()
+                .enumerate()
+                .map(|(index, tab)| {
+                    let label = match tab {
+                        DeviceTab::Settings => strings.settings,
+                    };
+                    (label.to_owned(), Msg::SelectTab(index))
+                })
+                .collect();
+            if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
+                sections.push(bar);
+            }
+            if let Some(active) = tabs.get(model.selected_tab) {
+                match active {
+                    DeviceTab::Settings => {
+                        let separate = model.separate_xy.contains(&view.key);
+                        let dpi = shown_dpi_xy(model, view);
+                        sections.push(mouse_page::settings(view, dpi, separate, strings));
+                    }
+                }
+            }
+        }
     }
-    let header = vec![
-        Label::new(APP_NAME).role(TextRole::PageTitle).into(),
-        Element::spacer(),
-        Label::new((strings.version)(VERSION))
-            .role(TextRole::Caption)
-            .into(),
-        Button::secondary(strings.settings)
-            .icon(Glyph::SETTINGS)
-            .on_click(Msg::ShowPage(Page::Settings))
-            .into(),
-    ];
-    frame(header, sections)
+    shell(model, sections)
 }
 
 /// Returns the settings page: language, update check and app information.
-/// Back and Escape return to the main page.
 fn settings_page(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let header = vec![
-        Button::link(strings.back)
-            .icon(Glyph::BACK)
-            .on_click(Msg::ShowPage(Page::Main))
-            .into(),
-        Label::new(strings.settings)
-            .role(TextRole::PageTitle)
-            .into(),
-    ];
     let language = Card::new()
         .title(strings.language)
         .child(language_picker(model.language));
@@ -479,60 +614,44 @@ fn settings_page(model: &Model) -> Element<Msg> {
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
         .child(Label::new(strings.about_description).role(TextRole::Muted));
-    let sections = vec![language.into(), updates_card(model), about.into()];
-    frame(header, sections).on_escape(Msg::ShowPage(Page::Main))
+    let sections = vec![
+        Label::new(strings.settings)
+            .role(TextRole::PageTitle)
+            .into(),
+        language.into(),
+        updates_card(model),
+        about.into(),
+    ];
+    shell(model, sections).on_escape(Msg::ShowPage(Page::Main))
 }
 
-fn devices(model: &Model) -> Element<Msg> {
+fn empty_devices_card(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    if model.devices.is_empty() {
-        let (glyph, lines) = if model.searching {
-            (
-                Glyph::REFRESH,
-                vec![Label::new(strings.searching_devices).into()],
-            )
-        } else {
-            (
-                Glyph::DEVICES,
-                vec![
-                    Label::new(strings.no_devices).into(),
-                    Label::new(strings.no_devices_hint)
-                        .role(TextRole::Muted)
-                        .into(),
-                ],
-            )
-        };
-        let text = Element::column(lines)
-            .spacing(Space::Xs)
-            .width(Length::Fill);
-        let content = Element::row(vec![
-            Icon::new(glyph).large().tone(IconTone::Muted).into(),
-            text,
-        ])
-        .spacing(Space::L);
-        return Card::new().child(content).into();
-    }
-    let pills = model
-        .devices
-        .iter()
-        .enumerate()
-        .map(|(index, device)| {
-            // Without a report of the worker (a screenshot), the IDs.
-            let detail = model.device_views.get(index).map_or_else(
-                || Some(device.ids.clone()),
-                |view| mouse_page::status(view, strings),
-            );
-            let pill = Pill::new(device_glyph(device.kind), device.name.as_str());
-            let pill = match detail {
-                Some(detail) => pill.detail(detail),
-                None => pill,
-            };
-            pill.selected(index == model.selected_device)
-                .on_click(Msg::SelectDevice(index))
-                .into()
-        })
-        .collect();
-    Element::row(pills).spacing(Space::S)
+    let (glyph, lines) = if model.searching {
+        (
+            Glyph::REFRESH,
+            vec![Label::new(strings.searching_devices).into()],
+        )
+    } else {
+        (
+            Glyph::DEVICES,
+            vec![
+                Label::new(strings.no_devices).into(),
+                Label::new(strings.no_devices_hint)
+                    .role(TextRole::Muted)
+                    .into(),
+            ],
+        )
+    };
+    let text = Element::column(lines)
+        .spacing(Space::Xs)
+        .width(Length::Fill);
+    let content = Element::row(vec![
+        Icon::new(glyph).large().tone(IconTone::Muted).into(),
+        text,
+    ])
+    .spacing(Space::L);
+    Card::new().child(content).into()
 }
 
 /// Returns the card with the update check and its result.
@@ -605,6 +724,36 @@ mod tests {
             &omnigear_ui::element::Interaction::default(),
         );
         canvas.texts().into_iter().map(str::to_owned).collect()
+    }
+
+    /// Returns the texts the content panel paints (not the sidebar), in
+    /// order.
+    fn content_texts(model: &Model) -> Vec<String> {
+        use omnigear_ui::canvas::DrawCall;
+
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        let mut root = view(model);
+        root.layout(
+            omnigear_ui::Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &mut canvas,
+            &theme,
+        );
+        root.paint(
+            &mut canvas,
+            &theme,
+            &omnigear_ui::element::Interaction::default(),
+        );
+        canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::Text { text, rect, .. } if rect.x >= theme.metrics.sidebar_width => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -684,7 +833,6 @@ mod tests {
             (&main, strings.no_devices),
             (&main, strings.settings),
             (&settings, strings.settings),
-            (&settings, strings.back),
             (&settings, strings.check_again),
             (&settings, strings.update_up_to_date),
         ] {
@@ -705,20 +853,21 @@ mod tests {
     }
 
     #[test]
-    fn view_gear_opens_settings_and_back_returns() {
-        let mut model = Model::default();
+    fn view_sidebar_switches_between_settings_and_selected_device() {
+        let mut model = model_with(mouse(Some(omnigear_core::Connection::Wireless)));
 
         assert!(messages(&model).contains(&Msg::ShowPage(Page::Settings)));
         update(&mut model, Msg::ShowPage(Page::Settings));
         assert_eq!(model.page, Page::Settings);
 
-        assert!(messages(&model).contains(&Msg::ShowPage(Page::Main)));
-        update(&mut model, Msg::ShowPage(Page::Main));
+        assert!(messages(&model).contains(&Msg::SelectDevice(0)));
+        update(&mut model, Msg::SelectDevice(0));
         assert_eq!(model.page, Page::Main);
+        assert_eq!(model.selected_device, 0);
     }
 
     #[test]
-    fn program_tab_to_the_gear_and_enter_opens_settings() {
+    fn program_tab_to_settings_in_sidebar_and_enter_opens_settings() {
         use omnigear_ui::{InputEvent, Key, Program, Size};
 
         let mut text = RecordingCanvas::new();
@@ -731,15 +880,15 @@ mod tests {
             Theme::dark(),
         );
         program.resize(Size::new(1000.0, 800.0), &mut text);
-        // How many Tab presses reach the gear, in the order Tab walks.
+        // How many Tab presses reach Settings in the sidebar, in Tab order.
         let root = program.root();
-        let gear = root
+        let settings = root
             .clickable_ids()
             .iter()
             .position(|&id| root.message(id) == Some(&Msg::ShowPage(Page::Settings)))
             .unwrap();
 
-        for _ in 0..=gear {
+        for _ in 0..=settings {
             program.handle(InputEvent::Key(Key::Tab), &mut text);
         }
         program.handle(InputEvent::Key(Key::Activate), &mut text);
@@ -748,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn view_escape_on_settings_goes_back_and_on_main_does_nothing() {
+    fn view_settings_escape_goes_back_to_the_main_page() {
         let settings = view(&settings_model());
         let main = view(&Model::default());
 
@@ -831,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn view_with_devices_shows_one_pill_each() {
+    fn view_with_devices_shows_one_sidebar_item_each() {
         let model = Model::new(
             Page::Main,
             Language::English,
@@ -1372,12 +1521,77 @@ mod tests {
     }
 
     #[test]
-    fn view_pill_shows_battery_level() {
+    fn view_sidebar_shows_battery_level() {
         let model = model_with(mouse(Some(omnigear_core::Connection::Wireless)));
 
         let texts = texts(&model);
 
         assert!(texts.contains(&"85%".to_owned()), "{texts:?}");
+    }
+
+    #[test]
+    fn view_header_shows_connection_and_battery_in_english_and_polish() {
+        for (language, wireless, cable) in [
+            (Language::English, "Wireless receiver · 85%", "Cable · 85%"),
+            (
+                Language::Polish,
+                "Odbiornik bezprzewodowy · 85%",
+                "Kabel · 85%",
+            ),
+        ] {
+            for (connection, expected) in [
+                (omnigear_core::Connection::Wireless, wireless),
+                (omnigear_core::Connection::Wired, cable),
+            ] {
+                let mut model = model_with(mouse(Some(connection)));
+                model.language = language;
+
+                let texts = content_texts(&model);
+
+                assert!(
+                    texts.contains(&expected.to_owned()),
+                    "{expected}: {texts:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn view_header_of_a_disconnected_device_keeps_the_state_text() {
+        let model = model_with(mouse(None));
+
+        let texts = content_texts(&model);
+
+        let strings = model.strings();
+        // The name, then the line under it.
+        assert_eq!(texts[0], "Test Mouse", "{texts:?}");
+        assert_eq!(texts[1], strings.not_connected, "{texts:?}");
+    }
+
+    #[test]
+    fn view_mouse_cards_keep_their_own_heights() {
+        let theme = Theme::dark();
+        let model = model_with(mouse(Some(omnigear_core::Connection::Wireless)));
+        let mut root = view(&model);
+        root.layout(
+            omnigear_ui::Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &mut RecordingCanvas::new(),
+            &theme,
+        );
+
+        // The window is a row of the sidebar and the content; the content is
+        // the header, then the row with the DPI card and the side cards.
+        let content = &root.children()[1];
+        let row = &content.children()[1];
+        let heights: Vec<f32> = row
+            .children()
+            .iter()
+            .map(|column| column.rect().height)
+            .collect();
+
+        assert_eq!(heights.len(), 2, "{heights:?}");
+        assert!(heights[0] < heights[1], "{heights:?}");
+        assert!(heights[1] < 800.0 - 2.0 * theme.spacing.xxl, "{heights:?}");
     }
 
     /// Returns the value the DPI number field shows.
@@ -1529,6 +1743,308 @@ mod tests {
             texts.contains(&model.strings().lift_off_auto_hint.to_owned()),
             "{texts:?}"
         );
+    }
+
+    #[test]
+    fn update_select_device_resets_selected_tab() {
+        let mut model = Model::new(
+            Page::Settings,
+            Language::English,
+            vec![
+                device("A", DeviceKind::Mouse),
+                device("B", DeviceKind::Mouse),
+            ],
+        );
+        model.selected_tab = 1;
+
+        update(&mut model, Msg::SelectDevice(1));
+
+        assert_eq!(model.page, Page::Main);
+        assert_eq!(model.selected_device, 1);
+        assert_eq!(model.selected_tab, 0);
+    }
+
+    #[test]
+    fn update_devices_changed_clamps_selected_device_and_tab() {
+        let mut model = Model::new(
+            Page::Main,
+            Language::English,
+            vec![
+                device("A", DeviceKind::Mouse),
+                device("B", DeviceKind::Mouse),
+            ],
+        );
+        model.selected_device = 1;
+        model.selected_tab = 1;
+
+        update(&mut model, Msg::DevicesChanged(Vec::new()));
+
+        assert_eq!(model.selected_device, 0);
+        assert_eq!(model.selected_tab, 0);
+    }
+
+    /// Returns a connected mouse with product ID `product`, so a list can
+    /// hold several different devices.
+    fn mouse_with_product(product: u16) -> DeviceView {
+        let mut view = mouse(Some(omnigear_core::Connection::Wireless));
+        view.key = DeviceKey::new(0x046d, product);
+        view.info.product_id = product;
+        view
+    }
+
+    #[test]
+    fn update_devices_changed_selection_follows_the_device_when_one_before_it_goes() {
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![
+                mouse_with_product(1),
+                mouse_with_product(2),
+                mouse_with_product(3),
+            ]),
+        );
+        update(&mut model, Msg::SelectDevice(2));
+
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![mouse_with_product(2), mouse_with_product(3)]),
+        );
+
+        assert_eq!(model.selected_device, 1);
+        assert_eq!(model.device_views[1].info.product_id, 3);
+    }
+
+    #[test]
+    fn update_devices_changed_selected_device_gone_selects_the_first_and_its_tab() {
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![mouse_with_product(1), mouse_with_product(2)]),
+        );
+        update(&mut model, Msg::SelectDevice(0));
+        model.selected_tab = 1;
+
+        // The selected one is gone and the other moves to its index.
+        update(&mut model, Msg::DevicesChanged(vec![mouse_with_product(2)]));
+
+        assert_eq!(model.selected_device, 0);
+        assert_eq!(model.selected_tab, 0);
+        assert_eq!(model.device_views[0].info.product_id, 2);
+    }
+
+    /// Returns the vertical places of the accent bars painted for selected
+    /// sidebar items.
+    fn selection_bars(model: &Model) -> Vec<f32> {
+        use omnigear_ui::canvas::{DrawCall, Fill};
+
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        let mut root = view(model);
+        root.layout(
+            omnigear_ui::Rect::new(0.0, 0.0, 1000.0, 800.0),
+            &mut canvas,
+            &theme,
+        );
+        root.paint(
+            &mut canvas,
+            &theme,
+            &omnigear_ui::element::Interaction::default(),
+        );
+        canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. }
+                    if *fill == Fill::Solid(theme.colors.accent)
+                        && (rect.width - theme.metrics.nav_bar_width).abs() < 0.01 =>
+                {
+                    Some(rect.y)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn view_without_devices_the_sidebar_line_leads_back_to_the_main_page() {
+        for searching in [false, true] {
+            let mut model = settings_model();
+            model.searching = searching;
+
+            let messages = messages(&model);
+
+            assert!(
+                messages.contains(&Msg::ShowPage(Page::Main)),
+                "searching {searching}: {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn view_without_devices_the_empty_line_is_selected_on_the_main_page_only() {
+        let main = Model::default();
+        let settings = settings_model();
+
+        let on_main = selection_bars(&main);
+        let on_settings = selection_bars(&settings);
+
+        // The empty-state item is at the top of the sidebar, Settings at the
+        // bottom.
+        assert_eq!(on_main.len(), 1, "{on_main:?}");
+        assert!(on_main[0] < 400.0, "{on_main:?}");
+        assert_eq!(on_settings.len(), 1, "{on_settings:?}");
+        assert!(on_settings[0] > 400.0, "{on_settings:?}");
+    }
+
+    #[test]
+    fn update_select_tab_out_of_range_is_ignored() {
+        let mut model = model_with(mouse(Some(omnigear_core::Connection::Wireless)));
+
+        update(&mut model, Msg::SelectTab(1));
+
+        assert_eq!(model.selected_tab, 0);
+    }
+
+    #[test]
+    fn tabs_bar_shown_only_with_two_or_more_tabs() {
+        assert!(tabs_bar(&[], 0).is_none());
+        assert!(tabs_bar(&[("Settings".to_owned(), Msg::SelectTab(0))], 0).is_none());
+
+        let mut bar = tabs_bar(
+            &[
+                ("Settings".to_owned(), Msg::SelectTab(0)),
+                ("Lighting".to_owned(), Msg::SelectTab(1)),
+            ],
+            0,
+        )
+        .expect("tab bar for two tabs");
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        bar.layout(
+            omnigear_ui::Rect::new(0.0, 0.0, 600.0, 100.0),
+            &mut canvas,
+            &theme,
+        );
+        bar.paint(
+            &mut canvas,
+            &theme,
+            &omnigear_ui::element::Interaction::default(),
+        );
+        let rendered = canvas.texts();
+        assert!(rendered.contains(&"Settings"), "{rendered:?}");
+        assert!(rendered.contains(&"Lighting"), "{rendered:?}");
+    }
+
+    #[test]
+    fn view_mouse_with_one_tab_hides_tab_bar() {
+        let model = model_with(mouse(Some(omnigear_core::Connection::Wireless)));
+
+        assert!(
+            !messages(&model)
+                .iter()
+                .any(|msg| matches!(msg, Msg::SelectTab(_)))
+        );
+    }
+
+    #[test]
+    fn view_keyboard_shows_title_and_status_without_settings_or_empty_state() {
+        let keyboard = DeviceView {
+            key: DeviceKey::new(0x046d, 0xc339),
+            info: DeviceInfo {
+                vendor_id: 0x046d,
+                product_id: 0xc339,
+                name: "Test Keyboard".to_owned(),
+                kind: DeviceKind::Keyboard,
+            },
+            connection: Some(omnigear_core::Connection::Wired),
+            last_connection: omnigear_core::Connection::Wired,
+            capabilities: omnigear_core::Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: false,
+            },
+            supported: Vec::new(),
+            settings: Vec::new(),
+            battery: None,
+        };
+        let model = model_with(keyboard);
+        let strings = model.strings();
+
+        let rendered = texts(&model);
+
+        assert!(
+            rendered.contains(&"Test Keyboard".to_owned()),
+            "{rendered:?}"
+        );
+        assert!(
+            rendered.contains(&strings.connection_cable.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(
+            !rendered.contains(&strings.no_devices.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(
+            !rendered.contains(&strings.sensitivity.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(
+            !messages(&model)
+                .iter()
+                .any(|msg| matches!(msg, Msg::SelectTab(_)))
+        );
+    }
+
+    #[test]
+    fn view_mouse_with_separate_xy_fits_at_minimum_size() {
+        const MIN_WIDTH: f32 = 880.0;
+        const MIN_HEIGHT: f32 = 520.0;
+
+        let theme = Theme::dark();
+        for language in [Language::English, Language::Polish] {
+            let mut device = superlight(1600);
+            device.capabilities.polling_rates = omnigear_core::PollingRate::ALL.to_vec();
+            let key = device.key;
+            let mut model = Model::new(Page::Main, language, Vec::new());
+            update(&mut model, Msg::DevicesChanged(vec![device]));
+            update(&mut model, Msg::SetSeparateXy(key, true));
+
+            let mut canvas = RecordingCanvas::new();
+            let mut root = view(&model);
+            root.layout(
+                omnigear_ui::Rect::new(0.0, 0.0, MIN_WIDTH, MIN_HEIGHT),
+                &mut canvas,
+                &theme,
+            );
+
+            let sidebar_rect = root.children()[0].rect();
+            let content = &root.children()[1];
+            let content_rect = content.rect();
+            assert_eq!(sidebar_rect.width, theme.metrics.sidebar_width);
+            assert_eq!(content_rect.width, MIN_WIDTH - theme.metrics.sidebar_width);
+            for id in root.clickable_ids() {
+                let rect = root.find(id).expect("clickable element").rect();
+                assert!(rect.width > 0.0, "clickable {id:?} has width {rect:?}");
+                assert!(
+                    rect.right() <= MIN_WIDTH,
+                    "{language:?} clickable {id:?} overflows {MIN_WIDTH}: {rect:?}"
+                );
+                assert!(
+                    rect.bottom() <= MIN_HEIGHT,
+                    "{language:?} clickable {id:?} overflows {MIN_HEIGHT}: {rect:?}"
+                );
+            }
+            for id in content.clickable_ids() {
+                let rect = content.find(id).expect("content clickable element").rect();
+                assert!(
+                    rect.x >= content_rect.x,
+                    "{language:?} clickable {id:?} overlaps sidebar ({}): {rect:?}",
+                    content_rect.x
+                );
+            }
+        }
     }
 
     #[test]

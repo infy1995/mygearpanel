@@ -11,9 +11,6 @@
 #[derive(Debug)]
 pub struct Strings {
     // Main page.
-    /// Caption at the top right of the main page, with the app version:
-    /// "Version 0.1.0".
-    pub version: fn(&str) -> String,
     /// Caption above the list of connected devices: "Devices".
     pub devices: &'static str,
     /// First line of the card shown when no device is connected: "No
@@ -32,10 +29,8 @@ pub struct Strings {
     /// "Language".
     pub language: &'static str,
     /// The page with the language, the update check and the app information,
-    /// and the gear button in the header that opens it: "Settings".
+    /// and the item in the sidebar that opens it: "Settings".
     pub settings: &'static str,
-    /// The button that leaves the settings page: "Back".
-    pub back: &'static str,
     /// Title of the update check section of the settings page: "Updates".
     pub updates: &'static str,
 
@@ -43,15 +38,15 @@ pub struct Strings {
     /// Shown instead of the device list while the devices are looked for
     /// at start: "Searching for devices...".
     pub searching_devices: &'static str,
-    /// Detail of a device that is asleep, off or out of range, next to its
-    /// name: "Not connected".
+    /// Detail of a device that is asleep, off or out of range, in the sidebar
+    /// and under its title: "Not connected".
     pub not_connected: &'static str,
     /// Note above the settings of a device that is not connected: "The
     /// device is asleep, off or out of range. These values are applied when
     /// it connects again."
     pub not_connected_hint: &'static str,
-    /// Battery level next to a device name, with whether it charges: "85%"
-    /// or "85%, charging".
+    /// Battery level of a device, in the sidebar and under its title, with
+    /// whether it charges: "85%" or "85%, charging".
     pub battery_level: fn(u8, bool) -> String,
     /// Switch that sets the sensitivity of each axis on its own: "Separate
     /// X and Y".
@@ -165,8 +160,12 @@ pub struct Strings {
     /// Tabs of a sample device page: "Overview", "Performance", "Lighting",
     /// "Buttons".
     pub gallery_tabs: [&'static str; 4],
-    /// Detail of a device connected with a cable: "Wired".
-    pub wired: &'static str,
+    /// Connection of a device through the wireless receiver, under its name:
+    /// "Wireless receiver".
+    pub connection_wireless: &'static str,
+    /// Connection of a device with a cable, in the sidebar and under its
+    /// name: "Cable".
+    pub connection_cable: &'static str,
     /// Mouse sensitivity, as a tile caption and a card title: "Sensitivity".
     pub sensitivity: &'static str,
     /// Unit of mouse sensitivity: "DPI".

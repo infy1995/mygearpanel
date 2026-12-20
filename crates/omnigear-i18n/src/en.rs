@@ -4,7 +4,6 @@ use crate::{Language, PluralCategory, Strings};
 
 /// Every text in English.
 pub(crate) const EN: Strings = Strings {
-    version,
     devices: "Devices",
     no_devices: "No supported devices found.",
     no_devices_hint: "Plug in a supported mouse, keyboard or headset; it shows up here.",
@@ -13,7 +12,6 @@ pub(crate) const EN: Strings = Strings {
                         headset, whatever the brand. Open source under GPL-3.0-or-later.",
     language: "Language",
     settings: "Settings",
-    back: "Back",
     updates: "Updates",
 
     searching_devices: "Searching for devices...",
@@ -66,7 +64,8 @@ pub(crate) const EN: Strings = Strings {
     gallery_title: "Component gallery",
     gallery_subtitle: "Every reusable element of omnigear-ui, with sample values",
     gallery_tabs: ["Overview", "Performance", "Lighting", "Buttons"],
-    wired: "Wired",
+    connection_wireless: "Wireless receiver",
+    connection_cable: "Cable",
     sensitivity: "Sensitivity",
     unit_dpi: "DPI",
     dpi_stage,
@@ -87,10 +86,6 @@ pub(crate) const EN: Strings = Strings {
     disabled: "Disabled",
     show_all_settings: "Show all settings",
 };
-
-fn version(version: &str) -> String {
-    format!("Version {version}")
-}
 
 fn battery_level(percent: u8, charging: bool) -> String {
     if charging {
