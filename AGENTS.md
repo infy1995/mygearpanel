@@ -28,13 +28,23 @@ follows, and where to find the rest.
   commits, PRs, code or docs. The one exception, chosen by the owner, is the
   sentence "OmniGear is built with the help of Claude AI." in README.md.
   Commits use Conventional Commits.
+- Fixes to commits of a branch that is not merged yet are
+  `git commit --fixup <sha>`, squashed with `git rebase --autosquash main`
+  before the merge; never a separate `fix(...)` commit (CONTRIBUTING.md,
+  "Commits").
 - Every piece of work is a GitHub issue, grouped in a milestone when it
-  belongs to a planned release. Before starting new work, and when
-  deferring something (a follow-up, an idea outside the current task),
-  first search the open issues: when one already covers the topic, propose
-  extending it (its body or a comment) instead of a new issue. Otherwise
-  propose a new issue to the owner (title and a short body). Open or extend
-  only after a yes; never keep work only in notes or chat. Pull requests close
+  belongs to a planned release. Small changes found while working need
+  no issue: a docs or agent-rules fix, a typo, a comment, a small refactor
+  that changes no behaviour. They go into the current pull request as
+  their own `docs:`/`chore:`/`refactor:` commit and get one line in its
+  description. A change that users would notice, that needs the owner's
+  decision, or that is deferred always gets an issue. Before starting new
+  work, and when deferring something (a follow-up, an idea outside the
+  current task), first search the open issues: when one already covers the
+  topic, propose extending it (its body or a comment) instead of a new
+  issue. Otherwise propose a new issue to the owner (title and a short
+  body). Open or extend only after a yes; never keep work only in notes or
+  chat. Pull requests close
   their issues ("Closes #N"). Issue format and triage (only `ready`
   issues are picked up): CONTRIBUTING.md, "Issues and milestones". Issue
   text stays neutral: no names of other programs on the owner's machine.

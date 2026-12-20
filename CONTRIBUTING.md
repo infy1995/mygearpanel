@@ -489,6 +489,13 @@ Every piece of work is a GitHub issue; work planned for a release is in
 that release's milestone. Before opening a new issue, search the open ones:
 extend an issue that already covers the topic instead of opening another.
 
+Small changes found while working on something else need no issue: a fix
+to the docs or the agent rules, a typo, a comment, a small refactor that
+changes no behaviour. Put each into the current pull request as its own
+commit (`docs:`, `chore:`, `refactor:`) and name it in one line of the pull
+request's description. A change users would notice, one that needs the
+owner's decision, and anything deferred for later always get an issue.
+
 People reporting a problem use the forms (bug report, feature request, new
 device support) and describe it in their own words. When we take an issue
 up, it gets our format: a title `Area: what` (areas `App`, `UI`, `Logitech`,
