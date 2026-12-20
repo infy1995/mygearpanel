@@ -35,7 +35,8 @@ follows, and where to find the rest.
   extending it (its body or a comment) instead of a new issue. Otherwise
   propose a new issue to the owner (title and a short body). Open or extend
   only after a yes; never keep work only in notes or chat. Pull requests close
-  their issues ("Closes #N"). Issue text stays neutral: no names of other
+  their issues ("Closes #N"). Issue format: CONTRIBUTING.md, "Issues and
+  milestones". Issue text stays neutral: no names of other
   programs on the owner's machine.
 - These rules live in this file only. `CLAUDE.md` imports it; do not copy
   rules into tool-specific files.

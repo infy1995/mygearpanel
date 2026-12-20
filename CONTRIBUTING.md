@@ -1,6 +1,6 @@
 # Contributing to OmniGear
 
-> For: everyone who writes code or docs for OmniGear. Contains: the coding standard, the guardrails and the rules for commits.
+> For: everyone who writes code or docs for OmniGear. Contains: the coding standard, the guardrails, the issue format and the rules for commits.
 
 This file is the coding standard. Code that does not follow it does not get
 merged. The goal: every file reads as if one person wrote it. When in doubt,
@@ -476,6 +476,37 @@ Its license must be allowed by `deny.toml` (`cargo deny check`, see
 "Guardrails").
 Check the crate's current documentation for the exact version in
 `Cargo.toml` before using its API; do not rely on memory.
+
+## Issues and milestones
+
+Every piece of work is a GitHub issue; work planned for a release is in
+that release's milestone. Before opening a new issue, search the open ones:
+extend an issue that already covers the topic instead of opening another.
+
+People reporting a problem use the forms (bug report, feature request, new
+device support) and describe it in their own words. When we take an issue
+up, it gets our format: a title `Area: what` (areas `App`, `UI`, `Logitech`,
+`Devices`, `CLI`, `Docs`, `Release`) and these sections:
+
+```markdown
+## Problem
+Why: what is missing or broken today.
+
+## Proposal
+How it should work, from the user's side.
+
+## Tasks
+- [ ] concrete steps to tick off
+
+## Notes
+Dependencies (#N), limits, links. Optional.
+```
+
+In our own issues the body is written this way from the start. In an issue
+someone else reported, their text stays as it is; Tasks and Notes are added
+below it. Labels: one type (`enhancement`, `bug`, `documentation`), plus
+`good first issue` where it fits. A pull request closes its issue with
+`Closes #N`.
 
 ## Commits
 
