@@ -1,4 +1,5 @@
-//! Embeds the Windows resources (the app icon) into `omnigear-app.exe`.
+//! Embeds the Windows resources (the app icon, the manifest and the version
+//! information) into `omnigear-app.exe`.
 //!
 //! Explorer, the taskbar and Alt+Tab show this icon, and the window loads
 //! it from here (`ICON_RESOURCE_ID`). On other systems nothing happens.
@@ -9,13 +10,23 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     println!("cargo::rerun-if-changed=omnigear-app.rc");
+    println!("cargo::rerun-if-changed=omnigear-app.manifest");
     println!("cargo::rerun-if-changed=../../assets/icon/omnigear.ico");
+    let version = [
+        format!(
+            "VERSION_NUMBERS={},{},{},0",
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH")
+        ),
+        format!("VERSION_TEXT=\"{}\"", env!("CARGO_PKG_VERSION")),
+    ];
     // Required, not optional: a Windows build without the icon is a bug
     // (e.g. no resource compiler), so it must fail instead of going unseen.
-    match embed_resource::compile("omnigear-app.rc", embed_resource::NONE).manifest_required() {
+    match embed_resource::compile("omnigear-app.rc", &version).manifest_required() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("error: cannot embed the app icon: {err}");
+            eprintln!("error: cannot embed the Windows resources: {err}");
             ExitCode::FAILURE
         }
     }

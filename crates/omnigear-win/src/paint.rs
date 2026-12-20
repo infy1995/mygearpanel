@@ -5,19 +5,23 @@
 
 use omnigear_ui::canvas::Fill;
 use omnigear_ui::{Canvas, Point, Rect, Size, Theme};
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
 use windows::Win32::Graphics::Direct2D::{
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory, ID2D1Factory,
     ID2D1HwndRenderTarget,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use crate::Error;
 use crate::canvas::{D2dCanvas, StrokeStyles};
 use crate::text::TextSystem;
-use crate::window::{BASE_DPI, client_pixels, invalidate};
+
+/// DPI at which one DIP is one pixel.
+pub(crate) const BASE_DPI: f32 = 96.0;
 
 /// Everything needed to paint one window with Direct2D.
 pub(crate) struct PaintTarget {
@@ -91,11 +95,8 @@ impl PaintTarget {
     ) -> windows::core::Result<()> {
         let (width, height) = client_pixels(hwnd);
         let target = self.target_for(hwnd, width, height, dpi)?;
-        let scale = f32::from(u16::try_from(dpi).unwrap_or(96)) / BASE_DPI;
-        let size = Size::new(
-            f32::from(u16::try_from(width).unwrap_or(u16::MAX)) / scale,
-            f32::from(u16::try_from(height).unwrap_or(u16::MAX)) / scale,
-        );
+        let scale = dpi_scale(dpi);
+        let size = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
         let area = Rect::from_origin_size(Point::default(), size);
         // SAFETY: starts drawing on our target; EndDraw below pairs with it.
         unsafe { target.BeginDraw() };
@@ -149,5 +150,69 @@ impl PaintTarget {
         self.target = Some(target.clone());
         self.target_size = (width, height, dpi);
         Ok(target)
+    }
+}
+
+/// Asks Windows to paint the whole window soon.
+pub(crate) fn invalidate(hwnd: HWND) {
+    // SAFETY: `hwnd` is our window; no rectangle means everything.
+    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+}
+
+/// Returns the client area size in pixels.
+pub(crate) fn client_pixels(hwnd: HWND) -> (u32, u32) {
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is a valid place for the result.
+    if unsafe { GetClientRect(hwnd, &raw mut rect) }.is_err() {
+        return (0, 0);
+    }
+    (
+        u32::try_from(rect.right - rect.left).unwrap_or(0),
+        u32::try_from(rect.bottom - rect.top).unwrap_or(0),
+    )
+}
+
+/// Returns the DPI of `hwnd`; 96 if the window has gone.
+pub(crate) fn window_dpi(hwnd: HWND) -> u32 {
+    // SAFETY: plain query of a window handle.
+    match unsafe { GetDpiForWindow(hwnd) } {
+        0 => 96,
+        dpi => dpi,
+    }
+}
+
+/// Returns how many pixels one DIP is at `dpi`.
+pub(crate) fn dpi_scale(dpi: u32) -> f32 {
+    f32::from(u16::try_from(dpi).unwrap_or(96)) / BASE_DPI
+}
+
+/// Converts pixels to DIPs.
+pub(crate) fn pixels_to_dips(pixels: u32, scale: f32) -> f32 {
+    f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)) / scale
+}
+
+/// Converts DIPs to whole pixels, rounding up.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped to the i32 range of window sizes before the cast"
+)]
+pub(crate) fn dips_to_pixels(dips: f32, scale: f32) -> i32 {
+    (dips * scale).ceil().clamp(0.0, 32_767.0) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dips_to_pixels_rounds_up_at_scale() {
+        assert_eq!(dips_to_pixels(100.0, 1.5), 150);
+        assert_eq!(dips_to_pixels(10.1, 1.0), 11);
+    }
+
+    #[test]
+    fn dpi_scale_is_one_at_base_dpi() {
+        assert!((dpi_scale(96) - 1.0).abs() < f32::EPSILON);
+        assert!((dpi_scale(144) - 1.5).abs() < f32::EPSILON);
     }
 }

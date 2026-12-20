@@ -34,7 +34,8 @@ thiserror = "2"
 # Globalization for the user's language; HID, the Configuration Manager
 # (listing HID devices), file I/O, events and Security (CreateFileW and
 # CreateEventW need it) for talking to devices; ToolHelp for seeing which
-# programs run; Shell for the tray icon and its notifications. Each
+# programs run; Shell for the tray icon and its notifications; Controls
+# for the hover tooltips of the taskbar widgets. Each
 # API area is a feature; only the ones we call are enabled, which keeps
 # build time and binary size down. The standard library has no GUI, so
 # there is no way around it; it is Microsoft's official crate.
@@ -58,6 +59,7 @@ windows = { version = "0.101.0", features = [
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

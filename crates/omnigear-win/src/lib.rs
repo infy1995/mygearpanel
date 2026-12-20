@@ -9,7 +9,8 @@
 //!   Windows 11, the icon from the executable's resources) and runs the message loop (`run_app`),
 //! - lets the app show, hide or close its window and keep running in the
 //!   background (`Shell`), with a tray icon that has a menu and shows
-//!   notifications,
+//!   notifications, and battery widgets on the taskbar with hover
+//!   tooltips,
 //! - implements `omnigear_ui::Canvas` with Direct2D and DirectWrite,
 //! - turns mouse and keyboard messages into `omnigear_ui::InputEvent`s,
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
@@ -46,6 +47,8 @@ mod icon;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
+mod layered;
+#[cfg(windows)]
 mod locale;
 #[cfg(windows)]
 mod paint;
@@ -54,7 +57,11 @@ mod process;
 #[cfg(windows)]
 mod screenshot;
 #[cfg(windows)]
+mod taskbar;
+#[cfg(windows)]
 mod text;
+#[cfg(windows)]
+mod tooltip;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]

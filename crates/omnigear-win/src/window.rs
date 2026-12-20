@@ -14,10 +14,9 @@ use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -27,19 +26,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HTCLIENT,
-    IDC_ARROW, IDC_HAND, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, HTCLIENT,
+    IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MINMAXINFO,
+    MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::Error;
 use crate::icon::WindowIcons;
-use crate::paint::PaintTarget;
+use crate::paint::{
+    PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, window_dpi,
+};
+use crate::taskbar::{TaskbarWidgets, WM_APP_WIDGET, WidgetAction};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
 
 /// Class name of the app's window; a second instance finds the first one's
@@ -50,11 +53,18 @@ pub(crate) const WINDOW_CLASS: PCWSTR = w!("OmniGearWindow");
 const WM_APP_WAKE: u32 = WM_APP + 1;
 /// Posted by [`Shell::show_window`] to show the window once no message is
 /// being handled, so the size messages of a restore reach the layout.
-/// (`WM_APP + 2` is the tray icon's message.)
+/// (`WM_APP + 2` is the tray icon's message, `WM_APP + 5` the taskbar
+/// widgets'.)
 const WM_APP_SHOW: u32 = WM_APP + 3;
 /// Posted by [`Shell::hide_window`], so a show and a hide asked for in one
 /// update keep their order.
 const WM_APP_HIDE: u32 = WM_APP + 4;
+/// The app window's timer that hides the tray icon after a notification.
+pub(crate) const NOTIFY_TIMER: usize = 1;
+/// The app window's timer that places the taskbar widgets again.
+const REMEASURE_TIMER: usize = 2;
+/// How often the taskbar widgets are placed again, in milliseconds.
+const REMEASURE_MS: u32 = 1_000;
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -64,8 +74,6 @@ const WM_CAPTURECHANGED: u32 = 0x0215;
 const WM_CANCELMODE: u32 = 0x001F;
 /// "The window lost the keyboard focus" (winuser.h).
 const WM_KILLFOCUS: u32 = 0x0008;
-/// DPI at which one DIP is one pixel.
-pub(crate) const BASE_DPI: f32 = 96.0;
 /// One notch of a mouse wheel.
 const WHEEL_DELTA: f32 = 120.0;
 
@@ -96,6 +104,8 @@ pub struct Shell {
     /// The tray icon, which shows notifications; `None` if it could not
     /// be made.
     tray: Option<Rc<RefCell<Tray>>>,
+    /// Set once the window is closed for good.
+    closed: Rc<Cell<bool>>,
     /// Window calls belong to the thread that made the window.
     _not_send: PhantomData<*const ()>,
 }
@@ -117,8 +127,35 @@ impl Shell {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_APP_HIDE, WPARAM(0), LPARAM(0)) };
     }
 
+    /// Hides the window if the user works in it, otherwise shows it like
+    /// [`Shell::show_window`], as soon as the current message is handled.
+    pub fn toggle_window(&self) {
+        // SAFETY: plain query.
+        let in_front = unsafe { GetForegroundWindow() } == self.hwnd;
+        // The widget and tray menus bring the window to the foreground even
+        // while it is hidden or minimized.
+        // SAFETY: plain query of a window handle.
+        let visible = unsafe { IsWindowVisible(self.hwnd) }.as_bool();
+        // SAFETY: plain query of a window handle.
+        let minimized = unsafe { IsIconic(self.hwnd) }.as_bool();
+        if in_front && visible && !minimized {
+            self.hide_window();
+        } else {
+            self.show_window();
+        }
+    }
+
     /// Closes the window for good, which ends [`run_app`].
     pub fn quit(&self) {
+        // Before the window goes: WM_DESTROY comes while `update` runs, so
+        // it cannot reach the shell host.
+        self.closed.set(true);
+        // The tray icon goes while its owner window still exists.
+        if let Some(tray) = &self.tray
+            && let Ok(mut tray) = tray.try_borrow_mut()
+        {
+            tray.remove();
+        }
         // Fails only if the window is already gone, which also ends the app.
         // SAFETY: `hwnd` is the app window of this thread.
         let _ = unsafe { DestroyWindow(self.hwnd) };
@@ -179,9 +216,11 @@ where
 
     let tray = Tray::new(hwnd, config.icon).map(|tray| Rc::new(RefCell::new(tray)));
     let update_proxy = proxy.clone();
+    let closed = Rc::new(Cell::new(false));
     let update_shell = Shell {
         hwnd,
         tray: tray.clone(),
+        closed: Rc::clone(&closed),
         _not_send: PhantomData,
     };
     let updated = Rc::new(Cell::new(false));
@@ -201,14 +240,28 @@ where
         shell: Box::new(shell),
         close_to_background: Box::new(close_to_background),
         updated,
+        closed,
     };
     let shell_host = ShellHost {
+        hwnd,
         current: None,
         tray,
+        widgets: TaskbarWidgets::new(hwnd, &config.theme),
+        fitted: Vec::new(),
+        remeasuring: false,
     };
-    let state = WindowState::new(program, receiver, hooks, shell_host, config)?;
+    let state = match WindowState::new(program, receiver, hooks, shell_host, config) {
+        Ok(state) => state,
+        Err(err) => {
+            // SAFETY: the window belongs to this thread and holds no state.
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(err);
+        }
+    };
     let state = Box::new(RefCell::new(state));
-    let address = isize::try_from(std::ptr::from_ref(&*state).expose_provenance()).unwrap_or(0);
+    let address = std::ptr::from_ref(&*state)
+        .expose_provenance()
+        .cast_signed();
     // SAFETY: `state` is boxed, so its address is stable, and it outlives
     // the window: the window is destroyed (and the pointer cleared at
     // WM_NCDESTROY) before `state` is dropped at the end of this function.
@@ -244,36 +297,96 @@ struct ShellHooks<Model, Msg> {
     close_to_background: Box<dyn Fn(&Model) -> bool>,
     /// Set by the program's update, so the shell is asked again.
     updated: Rc<Cell<bool>>,
+    /// Set once the window is closed for good; the shell is then left as
+    /// it is.
+    closed: Rc<Cell<bool>>,
 }
 
 /// Keeps the desktop shell (tray icon, taskbar widgets) in step with the
 /// last [`ShellState`].
 struct ShellHost<Msg> {
+    /// The app window, which gets the timer messages.
+    hwnd: HWND,
     /// What the shell shows now.
     current: Option<ShellState<Msg>>,
     /// The tray icon; `None` if it could not be made.
     tray: Option<Rc<RefCell<Tray>>>,
+    /// The battery widgets on the taskbar.
+    widgets: TaskbarWidgets,
+    /// Ids of the fitting widgets the tray was last updated for.
+    fitted: Vec<WidgetId>,
+    /// Whether the timer that places the widgets again runs.
+    remeasuring: bool,
 }
 
 impl<Msg: Clone> ShellHost<Msg> {
-    /// Shows `state`.
-    fn show(&mut self, state: ShellState<Msg>) {
+    /// Shows `state`, drawing the widgets with `theme`.
+    fn show(&mut self, state: ShellState<Msg>, theme: &Theme) {
+        self.set_remeasuring(!state.widgets.is_empty());
+        self.fitted = self.widgets.update(&state.widgets, theme);
+        self.current = Some(state);
+        self.update_tray();
+    }
+
+    /// Starts or stops the timer that places the widgets again: the taskbar
+    /// moves, resizes and hides without telling other apps. Without widgets
+    /// nothing has to wake the app every second.
+    fn set_remeasuring(&mut self, on: bool) {
+        if on == self.remeasuring {
+            return;
+        }
+        self.remeasuring = on;
+        if on {
+            // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+            unsafe { SetTimer(Some(self.hwnd), REMEASURE_TIMER, REMEASURE_MS, None) };
+        } else {
+            // Fails only if the timer is already gone.
+            // SAFETY: `hwnd` is our window.
+            let _ = unsafe { KillTimer(Some(self.hwnd), REMEASURE_TIMER) };
+        }
+    }
+
+    /// Shows or hides the tray icon for the widgets that fit on the
+    /// taskbar, and lists the others in its tooltip. While the taskbar is
+    /// hidden the last fit counts (see [`TaskbarWidgets::fitted`]).
+    fn update_tray(&self) {
+        let (Some(tray), Some(state)) = (&self.tray, &self.current) else {
+            return;
+        };
+        let Ok(mut tray) = tray.try_borrow_mut() else {
+            return;
+        };
+        let requested: Vec<WidgetId> = state.widgets.iter().map(|widget| widget.id).collect();
+        let tooltip = tray_tooltip(&state.tray_title, &state.tray_lines, &self.fitted);
+        let menu: Vec<&str> = state.menu.iter().map(|item| item.label.as_str()).collect();
+        tray.update(tray_needed(&requested, &self.fitted), &tooltip, &menu);
+    }
+
+    /// Removes the tray icon for good, while the window still exists.
+    fn remove_tray(&self) {
         if let Some(tray) = &self.tray
             && let Ok(mut tray) = tray.try_borrow_mut()
         {
-            let requested: Vec<WidgetId> = state.widgets.iter().map(|widget| widget.id).collect();
-            // No taskbar widget is placed yet (issue #1).
-            let placed: &[WidgetId] = &[];
-            let tooltip = tray_tooltip(&state.tray_title, &state.tray_lines, placed);
-            let menu: Vec<&str> = state.menu.iter().map(|item| item.label.as_str()).collect();
-            tray.update(tray_needed(&requested, placed), &tooltip, &menu);
+            tray.remove();
         }
-        self.current = Some(state);
     }
 
     /// Handles a window message meant for the shell; returns the message
     /// for `update` that the user's choice sends.
     fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Msg> {
+        let chosen = self
+            .handle_tray(msg, wparam, lparam)
+            .or_else(|| self.handle_widgets(msg, wparam, lparam));
+        // Any of the messages above may have moved the widgets.
+        if self.widgets.fitted() != self.fitted {
+            self.fitted = self.widgets.fitted().to_vec();
+            self.update_tray();
+        }
+        chosen
+    }
+
+    /// Lets the tray icon handle `msg`.
+    fn handle_tray(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Msg> {
         let action = self
             .tray
             .as_ref()?
@@ -284,6 +397,46 @@ impl<Msg: Clone> ShellHost<Msg> {
         match action {
             TrayAction::Click => Some(state.on_tray_click.clone()),
             TrayAction::Menu(index) => state.menu.get(index).map(|item| item.msg.clone()),
+        }
+    }
+
+    /// Lets the taskbar widgets handle `msg`: their clicks, a new taskbar
+    /// and the moments the taskbar may have moved.
+    fn handle_widgets(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Msg> {
+        match msg {
+            WM_TIMER if wparam.0 == REMEASURE_TIMER => {
+                self.widgets.tick();
+                // The taskbar's DPI may change without the app window's.
+                if let Some(tray) = &self.tray
+                    && let Ok(mut tray) = tray.try_borrow_mut()
+                {
+                    tray.follow_taskbar_dpi();
+                }
+                None
+            }
+            WM_DPICHANGED | WM_DISPLAYCHANGE => {
+                self.widgets.tick();
+                None
+            }
+            _ if self.widgets.is_taskbar_created(msg) => {
+                self.widgets.recreate();
+                None
+            }
+            WM_APP_WIDGET => {
+                let state = self.current.as_ref()?;
+                let menu: Vec<String> = state.menu.iter().map(|item| item.label.clone()).collect();
+                match self.widgets.handle(msg, wparam, lparam, &menu)? {
+                    WidgetAction::Click(id) => state
+                        .widgets
+                        .iter()
+                        .find(|widget| widget.id == id)
+                        .map(|widget| widget.on_click.clone()),
+                    WidgetAction::Menu(_, index) => {
+                        state.menu.get(index).map(|item| item.msg.clone())
+                    }
+                }
+            }
+            _ => None,
         }
     }
 }
@@ -326,11 +479,14 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     /// Hands what the shell should show for the current model to the shell
-    /// host.
+    /// host, unless the window is closed for good.
     fn update_shell(&mut self) {
         self.hooks.updated.set(false);
+        if self.hooks.closed.get() {
+            return;
+        }
         let state = (self.hooks.shell)(self.program.model());
-        self.shell_host.show(state);
+        self.shell_host.show(state, self.program.theme());
     }
 
     /// Updates the shell if a message changed the model since the last time.
@@ -346,12 +502,17 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.update_shell_if_updated();
     }
 
-    /// Handles the messages sent through the [`Proxy`] and paints again.
+    /// Handles the messages sent through the [`Proxy`] and paints again,
+    /// unless one of them (or an earlier one) closed the window for good.
     fn read_proxy(&mut self, hwnd: HWND) {
-        while let Ok(msg) = self.receiver.try_recv() {
+        while !self.hooks.closed.get()
+            && let Ok(msg) = self.receiver.try_recv()
+        {
             self.dispatch(msg);
         }
-        invalidate(hwnd);
+        if !self.hooks.closed.get() {
+            invalidate(hwnd);
+        }
     }
 
     /// Handles one window message; `None` passes it to `DefWindowProcW`.
@@ -360,8 +521,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.dispatch(chosen);
         }
         match msg {
-            WM_APP_TRAY => {
-                // The tray menu's modal loop passed the wakes and paints that
+            WM_APP_TRAY | WM_APP_WIDGET => {
+                // The context menu's modal loop passed the wakes and paints that
                 // came meanwhile to the default handling; catch up on them.
                 self.read_proxy(hwnd);
                 Some(LRESULT(0))
@@ -383,6 +544,13 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 // SAFETY: `hwnd` is our window; the result is the earlier
                 // visibility, not an error.
                 let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                Some(LRESULT(0))
+            }
+            WM_DESTROY => {
+                // Closed without `Shell::quit`, e.g. with close to the
+                // background turned off.
+                self.hooks.closed.set(true);
+                self.shell_host.remove_tray();
                 Some(LRESULT(0))
             }
             WM_PAINT => {
@@ -468,7 +636,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn scale(&self) -> f32 {
-        f32::from(u16::try_from(self.dpi).unwrap_or(96)) / BASE_DPI
+        dpi_scale(self.dpi)
     }
 
     /// Converts the client coordinates in `lparam` from pixels to DIPs.
@@ -518,8 +686,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
 
     /// Takes the client size and DPI of `hwnd` and lays the UI out again.
     fn resize(&mut self, hwnd: HWND) {
-        // SAFETY: plain query of our window.
-        self.dpi = unsafe { GetDpiForWindow(hwnd) }.max(1);
+        self.dpi = window_dpi(hwnd);
         // The render target follows the new size at the next paint.
         let (width, height) = client_pixels(hwnd);
         let scale = self.scale();
@@ -650,8 +817,7 @@ fn create_window<Model: 'static, Msg: Clone + Send + 'static>(
         )?
     };
 
-    // SAFETY: plain query of our window.
-    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(1);
+    let dpi = window_dpi(hwnd);
     let (width, height) = window_size_for_client(config.size, dpi)?;
     // SAFETY: `hwnd` is our window.
     unsafe {
@@ -720,7 +886,7 @@ fn set_dwm_attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) {
 /// Returns the outer window size whose client area is `client` DIPs at
 /// `dpi`.
 fn window_size_for_client(client: Size, dpi: u32) -> Result<(i32, i32), Error> {
-    let scale = f32::from(u16::try_from(dpi).unwrap_or(96)) / BASE_DPI;
+    let scale = dpi_scale(dpi);
     let mut rect = RECT {
         left: 0,
         top: 0,
@@ -772,9 +938,9 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
     // window through `Shell::quit`.
     match msg {
         WM_DESTROY => {
+            // The state, when it is free, still closes the shell below.
             // SAFETY: plain call without pointers.
             unsafe { PostQuitMessage(0) };
-            return LRESULT(0);
         }
         WM_NCDESTROY => {
             // The window is gone: no later message may reach the state.
@@ -785,9 +951,8 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
     }
     // SAFETY: reads a value stored on our own window.
     let stored = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
-    if let Ok(address) = usize::try_from(stored)
-        && address != 0
-    {
+    let address = stored.cast_unsigned();
+    if address != 0 {
         let state = std::ptr::with_exposed_provenance::<RefCell<WindowState<Model, Msg>>>(address);
         // SAFETY: `run_app` stored this pointer to a live, boxed state and
         // clears it before the state is dropped (see `run_app`).
@@ -803,25 +968,6 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
     }
     // SAFETY: forwards the unchanged arguments Windows gave us.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-}
-
-/// Asks Windows to paint the whole window soon.
-pub(crate) fn invalidate(hwnd: HWND) {
-    // SAFETY: `hwnd` is our window; no rectangle means everything.
-    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
-}
-
-/// Returns the client area size in pixels.
-pub(crate) fn client_pixels(hwnd: HWND) -> (u32, u32) {
-    let mut rect = RECT::default();
-    // SAFETY: `rect` is a valid place for the result.
-    if unsafe { GetClientRect(hwnd, &raw mut rect) }.is_err() {
-        return (0, 0);
-    }
-    (
-        u32::try_from(rect.right - rect.left).unwrap_or(0),
-        u32::try_from(rect.bottom - rect.top).unwrap_or(0),
-    )
 }
 
 /// Returns the event for window message `msg` if it takes a mouse press
@@ -886,20 +1032,6 @@ pub(crate) fn size_of_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 
-/// Converts pixels to DIPs.
-fn pixels_to_dips(pixels: u32, scale: f32) -> f32 {
-    f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)) / scale
-}
-
-/// Converts DIPs to whole pixels, rounding up.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "clamped to the i32 range of window sizes before the cast"
-)]
-fn dips_to_pixels(dips: f32, scale: f32) -> i32 {
-    (dips * scale).ceil().clamp(0.0, 32_767.0) as i32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,12 +1041,6 @@ mod tests {
         let wparam = 0xff88_0000_usize;
 
         assert_eq!(high_word(wparam), -120);
-    }
-
-    #[test]
-    fn dips_to_pixels_rounds_up_at_scale() {
-        assert_eq!(dips_to_pixels(100.0, 1.5), 150);
-        assert_eq!(dips_to_pixels(10.1, 1.0), 11);
     }
 
     #[test]
