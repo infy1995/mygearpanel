@@ -256,7 +256,9 @@ struct Editable<Msg> {
 pub trait Draw {
     /// Returns the natural size within `available` (which may be infinite).
     ///
-    /// Backgrounds are not measured; the default returns zero.
+    /// For a stack's background, a non-zero width or height bounds inner
+    /// layout and fixes the stack's measured size on that axis; the default
+    /// returns zero.
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let _ = (available, text, theme);
         Size::ZERO
@@ -677,6 +679,14 @@ struct Stack<Msg> {
 
 impl<Msg> Stack<Msg> {
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let fixed = self
+            .background
+            .as_ref()
+            .map_or(Size::ZERO, |bg| bg.measure(available, text, theme));
+        let available = Size::new(
+            nonzero_or(fixed.width, available.width),
+            nonzero_or(fixed.height, available.height),
+        );
         let padding = self.padding_size(theme);
         let inner = Size::new(
             (available.width - 2.0 * padding.width).max(0.0),
@@ -691,7 +701,11 @@ impl<Msg> Stack<Msg> {
             cross = cross.max(child_cross);
         }
         let (pad_main, pad_cross) = self.split(padding);
-        self.join(main + 2.0 * pad_main, cross + 2.0 * pad_cross)
+        let measured = self.join(main + 2.0 * pad_main, cross + 2.0 * pad_cross);
+        Size::new(
+            nonzero_or(fixed.width, measured.width),
+            nonzero_or(fixed.height, measured.height),
+        )
     }
 
     fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme, next_id: &mut u32) {
@@ -820,6 +834,11 @@ fn fixed_or(length: Length, otherwise: f32) -> f32 {
         Length::Fixed(value) => value,
         Length::Hug | Length::Fill => otherwise,
     }
+}
+
+/// Returns `fixed` when positive, or `otherwise` when zero.
+fn nonzero_or(fixed: f32, otherwise: f32) -> f32 {
+    if fixed > 0.0 { fixed } else { otherwise }
 }
 
 fn main_length<Msg>(axis: Axis, child: &Element<Msg>) -> Length {

@@ -95,8 +95,8 @@ impl Draw for Segment {
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let label = text.measure_text(&self.label, &self.text_style(theme), f32::INFINITY);
         let metrics = &theme.metrics;
-        // Two borders and the track padding fit around the segment within
-        // the height of other controls.
+        // The track padding fits around the segment within the height of
+        // other controls.
         let height = metrics.control_height - 2.0 * theme.spacing.xs;
         Size::new(label.width + 2.0 * metrics.control_padding, height)
     }
@@ -111,7 +111,8 @@ impl Draw for Segment {
             (false, _, false) => None,
         };
         if let Some(color) = background {
-            canvas.fill_rect(rect, theme.radii.small, Fill::Solid(color));
+            let radius = theme.radii.full.min(rect.height / 2.0);
+            canvas.fill_rect(rect, radius, Fill::Solid(color));
         }
         canvas.text(&self.label, rect, &self.text_style(theme));
     }
@@ -120,11 +121,33 @@ impl Draw for Segment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::DrawCall;
     use crate::geometry::Point;
     use crate::widget::test_support::{message_at, render};
 
     fn dpi_control() -> SegmentedControl<u32> {
         SegmentedControl::new([400, 800, 1600, 3200].map(|dpi| (dpi.to_string(), dpi)), 2)
+    }
+
+    #[test]
+    fn segmented_control_paints_borderless_capsules() {
+        let (_, canvas) = render(dpi_control(), Size::new(400.0, 32.0), None);
+
+        assert!(
+            !canvas
+                .calls()
+                .iter()
+                .any(|call| matches!(call, DrawCall::StrokeRect { .. }))
+        );
+        for call in canvas.calls() {
+            if let DrawCall::FillRect { rect, radius, .. } = call {
+                assert!(
+                    (radius - rect.height / 2.0).abs() < 0.01,
+                    "radius {radius} for height {}",
+                    rect.height
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,12 +1,12 @@
-//! Tabs with an underline under the selected one.
+//! Tabs drawn as capsules, with the selected one filled in the accent color.
 
-use crate::canvas::{Canvas, Stroke, TextAlign, TextMeasure, TextStyle};
+use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
-use crate::geometry::{Point, Rect, Size};
+use crate::geometry::{Rect, Size};
 use crate::theme::{Space, TextRole, Theme};
 
-/// A row of page names; the selected one is bold and underlined in the
-/// accent color, above a thin line across the whole row.
+/// A row of page names; the selected one is a capsule filled in the accent
+/// color.
 #[derive(Debug, Clone)]
 pub struct Tabs<Msg> {
     tabs: Vec<(String, Msg)>,
@@ -39,7 +39,7 @@ impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
                 .on_click(msg)
             })
             .collect();
-        Self::row(children).spacing(Space::Xl).background(Baseline)
+        Self::row(children).spacing(Space::S)
     }
 }
 
@@ -53,7 +53,7 @@ struct Tab {
 impl Tab {
     fn text_style(&self, theme: &Theme, state: State) -> TextStyle {
         let (role, color) = match (self.selected, state.hovered) {
-            (true, _) => (TextRole::ControlSelected, theme.colors.text),
+            (true, _) => (TextRole::ControlSelected, theme.colors.text_on_accent),
             (false, true) => (TextRole::Control, theme.colors.text),
             (false, false) => (TextRole::Control, theme.colors.text_muted),
         };
@@ -74,39 +74,24 @@ impl Draw for Tab {
         .text_style(theme, State::default());
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
         Size::new(
-            label.width,
-            theme.metrics.control_height + theme.metrics.underline_width,
+            label.width + 2.0 * theme.metrics.control_padding,
+            theme.metrics.control_height,
         )
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
-        let underline = theme.metrics.underline_width;
-        let (label_rect, _) = rect.split_top(rect.height - underline);
-        canvas.text(&self.label, label_rect, &self.text_style(theme, state));
-        if self.selected {
-            let y = rect.bottom() - underline / 2.0;
-            canvas.line(
-                Point::new(rect.x + underline, y),
-                Point::new(rect.right() - underline, y),
-                Stroke::solid(theme.colors.accent, underline).rounded(),
-            );
+        let colors = &theme.colors;
+        let background = match (self.selected, state.pressed, state.hovered) {
+            (true, _, _) => Some(colors.accent),
+            (false, true, _) => Some(colors.surface),
+            (false, false, true) => Some(colors.surface_hover),
+            (false, false, false) => None,
+        };
+        if let Some(color) = background {
+            let radius = theme.radii.full.min(rect.height / 2.0);
+            canvas.fill_rect(rect, radius, Fill::Solid(color));
         }
-    }
-}
-
-/// The thin line under all tabs.
-#[derive(Debug, Clone, Copy)]
-struct Baseline;
-
-impl Draw for Baseline {
-    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
-        let width = theme.metrics.border_width;
-        let y = rect.bottom() - width / 2.0;
-        canvas.line(
-            Point::new(rect.x, y),
-            Point::new(rect.right(), y),
-            Stroke::solid(theme.colors.border, width),
-        );
+        canvas.text(&self.label, rect, &self.text_style(theme, state));
     }
 }
 
@@ -124,25 +109,49 @@ mod tests {
     }
 
     #[test]
-    fn tabs_underline_only_selected_tab_in_accent() {
+    fn tabs_fill_only_selected_tab_as_accent_capsule() {
         let theme = Theme::dark();
 
         let (element, canvas) = render(tabs(), Size::new(400.0, 40.0), None);
 
-        let accent_lines: Vec<&DrawCall> = canvas
+        assert!(
+            !canvas
+                .calls()
+                .iter()
+                .any(|call| matches!(call, DrawCall::Line { .. }))
+        );
+        let fills: Vec<&DrawCall> = canvas
             .calls()
             .iter()
-            .filter(|call| {
-                matches!(call, DrawCall::Line { stroke, .. } if stroke.color == theme.colors.accent)
-            })
+            .filter(|call| matches!(call, DrawCall::FillRect { .. }))
             .collect();
-        assert_eq!(accent_lines.len(), 1);
-        let DrawCall::Line { from, .. } = accent_lines[0] else {
+        assert_eq!(fills.len(), 1);
+        let DrawCall::FillRect { rect, radius, fill } = fills[0] else {
             unreachable!()
         };
-        let selected = element.children()[1].rect();
-        assert!(from.x >= selected.x && from.x < selected.right());
+        assert_eq!(*fill, Fill::Solid(theme.colors.accent));
+        assert_eq!(*rect, element.children()[1].rect());
+        assert!((radius - rect.height / 2.0).abs() < 0.01);
         assert_eq!(canvas.texts(), vec!["Overview", "Lighting", "Buttons"]);
+        let lighting_color = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::Text { text, style, .. } if text == "Lighting" => Some(style.color),
+            _ => None,
+        });
+        assert_eq!(lighting_color, Some(theme.colors.text_on_accent));
+    }
+
+    #[test]
+    fn tabs_hover_tints_unselected_tab() {
+        let theme = Theme::dark();
+        let (initial, _) = render(tabs(), Size::new(400.0, 40.0), None);
+        let first_tab_center = initial.children()[0].rect().center();
+
+        let (_, canvas) = render(tabs(), Size::new(400.0, 40.0), Some(first_tab_center));
+
+        assert_eq!(
+            canvas.fill_colors(),
+            vec![theme.colors.surface_hover, theme.colors.accent]
+        );
     }
 
     #[test]

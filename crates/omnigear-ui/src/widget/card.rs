@@ -1,11 +1,11 @@
 //! A card: the rounded panel that groups related content.
 
-use crate::element::Element;
+use crate::element::{Element, Length};
 use crate::theme::{Space, TextRole};
 use crate::widget::{Label, Surface, SurfaceTone};
 
-/// A rounded, bordered panel with an optional title, stacking its children
-/// vertically.
+/// A rounded, borderless panel with an optional title above it, stacking
+/// its children vertically.
 #[derive(Debug)]
 pub struct Card<Msg> {
     title: Option<String>,
@@ -22,7 +22,7 @@ impl<Msg> Card<Msg> {
         }
     }
 
-    /// Returns the card with `title` above its children.
+    /// Returns the card with `title` above the panel.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
@@ -45,33 +45,45 @@ impl<Msg> Default for Card<Msg> {
 
 impl<Msg> From<Card<Msg>> for Element<Msg> {
     fn from(card: Card<Msg>) -> Self {
-        let title = card
-            .title
-            .map(|title| Label::new(title).role(TextRole::CardTitle).into());
-        let children = title.into_iter().chain(card.children).collect();
-        Self::column(children)
+        let body = Self::column(card.children)
             .padding(Space::L, Space::L)
             .spacing(Space::M)
-            .background(Surface::new(SurfaceTone::Card))
+            .background(Surface::new(SurfaceTone::Card));
+        match card.title {
+            Some(title) => Self::column(vec![
+                Label::new(title).role(TextRole::SectionTitle).into(),
+                body.height(Length::Fill),
+            ])
+            .spacing(Space::S),
+            None => body,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::DrawCall;
     use crate::geometry::{Point, Rect, Size};
     use crate::theme::Theme;
     use crate::widget::test_support::{message_at, render};
 
     #[test]
-    fn card_paints_surface_then_title_then_children() {
+    fn card_paints_title_above_borderless_surface() {
         let theme = Theme::dark();
         let card = Card::<u8>::new().title("About").child(Label::new("Text"));
 
-        let (_, canvas) = render(card, Size::new(200.0, 100.0), None);
+        let (element, canvas) = render(card, Size::new(200.0, 100.0), None);
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.surface]);
         assert_eq!(canvas.texts(), vec!["About", "Text"]);
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.surface]);
+        assert!(
+            !canvas
+                .calls()
+                .iter()
+                .any(|call| matches!(call, DrawCall::StrokeRect { .. }))
+        );
+        assert!(element.children()[0].rect().bottom() <= element.children()[1].rect().y);
     }
 
     #[test]

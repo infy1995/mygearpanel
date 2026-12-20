@@ -132,6 +132,8 @@ pub enum TextRole {
     Caption,
     /// The title of a card.
     CardTitle,
+    /// The title of a section, above its card: small, semibold and muted.
+    SectionTitle,
     /// The title of a page or of the app.
     PageTitle,
     /// A large bold number, e.g. "1600".
@@ -147,6 +149,8 @@ pub enum TextRole {
 /// All colors of the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Colors {
+    /// Sidebar navigation background.
+    pub sidebar: Color,
     /// Window background.
     pub background: Color,
     /// Cards and other raised surfaces.
@@ -235,11 +239,13 @@ impl Spacing {
 /// Corner radii.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Radii {
-    /// Small elements: segments, tabs.
+    /// Small elements.
     pub small: f32,
-    /// Cards and buttons.
+    /// Buttons, banners and focus rings.
     pub medium: f32,
-    /// Fully round ends (pills, progress bars); larger than any element.
+    /// Cards.
+    pub large: f32,
+    /// Fully round ends (pills, capsules, progress bars); larger than any element.
     pub full: f32,
 }
 
@@ -267,10 +273,12 @@ pub struct Metrics {
     pub focus_width: f32,
     /// Height of buttons, segments and tabs.
     pub control_height: f32,
-    /// Horizontal padding inside buttons and segments.
+    /// Horizontal padding inside buttons, segments and tabs.
     pub control_padding: f32,
-    /// Thickness of the line under the selected tab.
-    pub underline_width: f32,
+    /// Width of the sidebar navigation rail.
+    pub sidebar_width: f32,
+    /// Height of navigation items in the sidebar.
+    pub nav_item_height: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
     /// Diameter of the thumb of sliders.
@@ -325,15 +333,16 @@ impl Theme {
     pub const fn dark() -> Self {
         Self {
             colors: Colors {
-                background: Color::from_hex(0x1f_1f_1f),
-                surface: Color::from_hex(0x2a_2a_2a),
-                surface_hover: Color::from_hex(0x31_31_31),
-                control: Color::from_hex(0x36_36_36),
-                control_hover: Color::from_hex(0x40_40_40),
-                control_pressed: Color::from_hex(0x30_30_30),
+                sidebar: Color::from_hex(0x0e_14_15),
+                background: Color::from_hex(0x14_1b_1c),
+                surface: Color::from_hex(0x1d_26_27),
+                surface_hover: Color::from_hex(0x25_30_31),
+                control: Color::from_hex(0x29_36_37),
+                control_hover: Color::from_hex(0x2e_3c_3d),
+                control_pressed: Color::from_hex(0x22_2e_2f),
                 border: Color::rgba(255, 255, 255, 0x17),
                 text: Color::from_hex(0xf2_f2_f2),
-                text_muted: Color::from_hex(0xa0_a0_a0),
+                text_muted: Color::from_hex(0x9c_a7_a7),
                 // Dark teal text: about 7.6:1 on the accent, well above the
                 // 4.5:1 that WCAG asks for (white text would reach only 2:1).
                 text_on_accent: Color::from_hex(0x06_24_24),
@@ -350,7 +359,7 @@ impl Theme {
                 danger_subtle: Color::rgba(0xef, 0x64, 0x61, 0x24),
                 link: Color::from_hex(0x5e_b1_ff),
                 link_hover: Color::from_hex(0x8c_c8_ff),
-                track: Color::from_hex(0x3c_3c_3c),
+                track: Color::from_hex(0x2f_3d_3e),
                 focus: Color::from_hex(0xff_ff_ff),
             },
             spacing: Spacing {
@@ -364,6 +373,7 @@ impl Theme {
             radii: Radii {
                 small: 4.0,
                 medium: 8.0,
+                large: 12.0,
                 full: 1000.0,
             },
             font_sizes: FontSizes {
@@ -378,7 +388,8 @@ impl Theme {
                 focus_width: 2.0,
                 control_height: 32.0,
                 control_padding: 14.0,
-                underline_width: 3.0,
+                sidebar_width: 232.0,
+                nav_item_height: 40.0,
                 progress_height: 6.0,
                 slider_thumb: 18.0,
                 ring_width: 6.0,
@@ -409,6 +420,7 @@ impl Theme {
             TextRole::Muted => (sizes.body, FontWeight::Regular, colors.text_muted),
             TextRole::Caption => (sizes.caption, FontWeight::Regular, colors.text_muted),
             TextRole::CardTitle => (sizes.card_title, FontWeight::Semibold, colors.text),
+            TextRole::SectionTitle => (sizes.body, FontWeight::Semibold, colors.text_muted),
             TextRole::PageTitle => (sizes.page_title, FontWeight::Semibold, colors.text),
             TextRole::Display => (sizes.display, FontWeight::Bold, colors.text),
             TextRole::ControlSelected => (sizes.body, FontWeight::Semibold, colors.text),
@@ -473,6 +485,49 @@ mod tests {
     }
 
     #[test]
+    fn theme_section_title_is_muted_semibold_body_size() {
+        let theme = Theme::dark();
+
+        let style = theme.text_style(TextRole::SectionTitle);
+
+        assert_eq!(style.size, 14.0);
+        assert_eq!(style.weight, FontWeight::Semibold);
+        assert_eq!(style.color, theme.colors.text_muted);
+    }
+
+    #[test]
+    fn theme_surfaces_step_from_sidebar_to_controls() {
+        let colors = Theme::dark().colors;
+        let level = |color: Color| u32::from(color.r) + u32::from(color.g) + u32::from(color.b);
+
+        assert!(level(colors.sidebar) < level(colors.background));
+        assert!(level(colors.background) < level(colors.surface));
+        assert!(level(colors.surface) < level(colors.control));
+        assert!(colors.background.g > colors.background.r + 6, "teal tint");
+    }
+
+    #[test]
+    fn theme_muted_text_has_enough_contrast() {
+        let colors = Theme::dark().colors;
+
+        for background in [
+            colors.sidebar,
+            colors.background,
+            colors.surface,
+            colors.surface_hover,
+            colors.control,
+            colors.control_hover,
+            colors.control_pressed,
+            // The detail line of a selected sidebar item.
+            blend(colors.accent_subtle, colors.sidebar),
+        ] {
+            let ratio = contrast_ratio(colors.text_muted, background);
+
+            assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
+        }
+    }
+
+    #[test]
     fn theme_text_on_accent_has_enough_contrast() {
         let colors = Theme::dark().colors;
 
@@ -496,6 +551,30 @@ mod tests {
 
         assert_eq!(fonts.text.last(), Some(&"Segoe UI"));
         assert_eq!(fonts.icon.last(), Some(&"Segoe MDL2 Assets"));
+    }
+
+    #[test]
+    fn blend_of_transparent_keeps_under_and_of_opaque_gives_top() {
+        let under = Color::from_hex(0x10_20_30);
+        let top = Color::from_hex(0xa0_b0_c0);
+
+        assert_eq!(blend(top.with_alpha(0), under), under);
+        assert_eq!(blend(top, under), top);
+    }
+
+    /// Returns `top` painted over the opaque color `under`.
+    fn blend(top: Color, under: Color) -> Color {
+        let alpha = u16::from(top.a);
+        let mix = |top: u8, under: u8| {
+            let sum = u16::from(top) * alpha + u16::from(under) * (255 - alpha);
+            u8::try_from((sum + 127) / 255).unwrap_or(u8::MAX)
+        };
+        Color::rgba(
+            mix(top.r, under.r),
+            mix(top.g, under.g),
+            mix(top.b, under.b),
+            255,
+        )
     }
 
     /// Returns the WCAG 2 contrast ratio of two opaque colors (1 to 21).
