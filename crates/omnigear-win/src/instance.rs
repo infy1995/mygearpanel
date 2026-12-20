@@ -8,13 +8,11 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
-};
+use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::Error;
-use crate::window::WINDOW_CLASS;
+use crate::window::{WINDOW_CLASS, bring_to_front};
 
 /// Proof that this process holds a name no other process holds.
 ///
@@ -49,8 +47,9 @@ impl SingleInstance {
     }
 }
 
-/// Brings the window of an OmniGear that already runs to the front,
-/// restored if it was minimized. Returns whether such a window was found.
+/// Brings the window of an OmniGear that already runs to the front, shown
+/// if it was hidden (closed to the background) and restored if it was
+/// minimized. Returns whether such a window was found.
 ///
 /// Windows may refuse to switch the foreground window; it then flashes the
 /// window's taskbar button instead.
@@ -60,14 +59,7 @@ pub fn show_running_window() -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
         return false;
     };
-    // SAFETY: plain query of a window handle.
-    if unsafe { IsIconic(hwnd) }.as_bool() {
-        // SAFETY: plain call; the result is the earlier visibility, not an
-        // error.
-        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
-    }
-    // SAFETY: plain call; a refusal is reported by the return value only.
-    let _ = unsafe { SetForegroundWindow(hwnd) };
+    bring_to_front(hwnd);
     true
 }
 

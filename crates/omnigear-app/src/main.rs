@@ -73,6 +73,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     use omnigear_app::devices::{self, Command};
     use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
+    use omnigear_ui::shell::ShellState;
     use omnigear_ui::{Size, Theme};
     use omnigear_win::WindowConfig;
 
@@ -138,7 +139,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
                 let _ = proxy.send(app::Msg::DeviceWorkerFailed(err.kind()));
             }
         },
-        move |model, msg, proxy| match app::update(model, msg) {
+        move |model, msg, proxy, _shell| match app::update(model, msg) {
             Effect::None => {}
             Effect::CheckForUpdates => omnigear_app::start_update_check(proxy),
             Effect::ApplySetting(device, setting) => {
@@ -148,6 +149,15 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             }
         },
         app::view,
+        // Nothing on the taskbar or in the tray yet (issue #1).
+        |_| ShellState {
+            widgets: Vec::new(),
+            tray_title: APP_NAME.to_owned(),
+            tray_lines: Vec::new(),
+            on_tray_click: app::Msg::ShowPage(app::Page::Main),
+            menu: Vec::new(),
+        },
+        |_| false,
     );
     // The window and its command sender are gone, so the worker stops at
     // its next turn.

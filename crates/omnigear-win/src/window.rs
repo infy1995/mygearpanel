@@ -1,25 +1,20 @@
 //! The app window: creation, message loop, painting and input.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
+use omnigear_ui::shell::ShellState;
 use omnigear_ui::theme::Color;
 use omnigear_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
-use windows::Win32::Foundation::{
-    COLORREF, D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, RECT, WPARAM,
-};
-use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory, ID2D1Factory,
-    ID2D1HwndRenderTarget,
-};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
@@ -33,19 +28,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HTCLIENT,
-    IDC_ARROW, IDC_HAND, IsWindow, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, IDC_HAND, IsIconic, IsWindow, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::Error;
-use crate::canvas::{D2dCanvas, StrokeStyles};
 use crate::icon::WindowIcons;
-use crate::text::TextSystem;
+use crate::paint::PaintTarget;
 
 /// Class name of the app's window; a second instance finds the first one's
 /// window by it.
@@ -53,6 +47,9 @@ pub(crate) const WINDOW_CLASS: PCWSTR = w!("OmniGearWindow");
 
 /// Posted by [`Proxy::send`] to make the UI thread read new messages.
 const WM_APP_WAKE: u32 = WM_APP + 1;
+/// Posted by [`Shell::show_window`] to show the window once no message is
+/// being handled, so the size messages of a restore reach the layout.
+const WM_APP_SHOW: u32 = WM_APP + 2;
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -63,7 +60,7 @@ const WM_CANCELMODE: u32 = 0x001F;
 /// "The window lost the keyboard focus" (winuser.h).
 const WM_KILLFOCUS: u32 = 0x0008;
 /// DPI at which one DIP is one pixel.
-const BASE_DPI: f32 = 96.0;
+pub(crate) const BASE_DPI: f32 = 96.0;
 /// One notch of a mouse wheel.
 const WHEEL_DELTA: f32 = 120.0;
 
@@ -83,12 +80,59 @@ pub struct WindowConfig {
     pub icon: Option<u16>,
 }
 
+/// What `update` may do to the app's place in the desktop shell: show,
+/// hide or close the window and notify the user.
+///
+/// It lives on the UI thread and cannot be sent to another one.
+#[derive(Debug)]
+pub struct Shell {
+    /// The app window.
+    hwnd: HWND,
+    /// Window calls belong to the thread that made the window.
+    _not_send: PhantomData<*const ()>,
+}
+
+impl Shell {
+    /// Shows the window, restored if it was minimized, and brings it to the
+    /// front, as soon as the current message is handled.
+    pub fn show_window(&self) {
+        // A failure means the window is gone; there is nothing to show.
+        // SAFETY: posting a message never dereferences anything.
+        let _ = unsafe { PostMessageW(Some(self.hwnd), WM_APP_SHOW, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Hides the window; the app keeps running.
+    pub fn hide_window(&self) {
+        // SAFETY: `hwnd` is the app window of this thread; the result is the
+        // earlier visibility, not an error.
+        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+    }
+
+    /// Closes the window for good, which ends [`run_app`].
+    pub fn quit(&self) {
+        // Fails only if the window is already gone, which also ends the app.
+        // SAFETY: `hwnd` is the app window of this thread.
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+
+    /// Shows a notification with `title` and `body`.
+    ///
+    /// Does nothing yet: notifications come with the tray icon (issue #1).
+    pub fn notify(&self, title: &str, body: &str) {
+        let _ = (title, body);
+    }
+}
+
 /// Opens a window showing `view(&model)` and runs until it is closed.
 ///
 /// Clicks become messages for `update`. `start` runs once when the window
 /// is shown, and `update` on every message; both get a [`Proxy`] they can
 /// clone into worker threads to send messages back later; they are handled
-/// on the UI thread like clicks.
+/// on the UI thread like clicks. `update` also gets the [`Shell`].
+///
+/// After `start` and after every message, `shell(&model)` tells what the
+/// desktop shell should show. Closing the window only hides it while
+/// `close_to_background(&model)` is true; otherwise it ends the app.
 ///
 /// # Errors
 ///
@@ -97,8 +141,10 @@ pub fn run_app<Model, Msg>(
     config: &WindowConfig,
     model: Model,
     start: impl FnOnce(&Proxy<Msg>),
-    mut update: impl FnMut(&mut Model, Msg, &Proxy<Msg>) + 'static,
+    mut update: impl FnMut(&mut Model, Msg, &Proxy<Msg>, &Shell) + 'static,
     view: impl Fn(&Model) -> Element<Msg> + 'static,
+    shell: impl Fn(&Model) -> ShellState<Msg> + 'static,
+    close_to_background: impl Fn(&Model) -> bool + 'static,
 ) -> Result<(), Error>
 where
     Model: 'static,
@@ -121,13 +167,29 @@ where
     });
 
     let update_proxy = proxy.clone();
+    let update_shell = Shell {
+        hwnd,
+        _not_send: PhantomData,
+    };
+    let updated = Rc::new(Cell::new(false));
     let program = Program::new(
         model,
-        move |model: &mut Model, msg| update(model, msg, &update_proxy),
+        {
+            let updated = Rc::clone(&updated);
+            move |model: &mut Model, msg| {
+                update(model, msg, &update_proxy, &update_shell);
+                updated.set(true);
+            }
+        },
         view,
         config.theme.clone(),
     );
-    let state = WindowState::new(program, receiver, config)?;
+    let hooks = ShellHooks {
+        shell: Box::new(shell),
+        close_to_background: Box::new(close_to_background),
+        updated,
+    };
+    let state = WindowState::new(program, receiver, hooks, config)?;
     let state = Box::new(RefCell::new(state));
     let address = isize::try_from(std::ptr::from_ref(&*state).expose_provenance()).unwrap_or(0);
     // SAFETY: `state` is boxed, so its address is stable, and it outlives
@@ -141,6 +203,7 @@ where
     // visibility, not an error.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
     start(&proxy);
+    state.borrow_mut().update_shell();
 
     let result = message_loop();
     // SAFETY: plain query of a handle.
@@ -153,14 +216,41 @@ where
     result
 }
 
+/// Tells what the desktop shell should show for a model.
+type ShellView<Model, Msg> = Box<dyn Fn(&Model) -> ShellState<Msg>>;
+
+/// The app's answers about the desktop shell, given to [`run_app`].
+struct ShellHooks<Model, Msg> {
+    /// What the shell should show for a model.
+    shell: ShellView<Model, Msg>,
+    /// Whether closing the window only hides it.
+    close_to_background: Box<dyn Fn(&Model) -> bool>,
+    /// Set by the program's update, so the shell is asked again.
+    updated: Rc<Cell<bool>>,
+}
+
+/// Keeps the desktop shell (tray icon, taskbar widgets) in step with the
+/// last [`ShellState`].
+struct ShellHost<Msg> {
+    /// What the shell shows now; the tray and the taskbar widgets read it
+    /// (issue #1).
+    current: Option<ShellState<Msg>>,
+}
+
+impl<Msg> ShellHost<Msg> {
+    /// Shows `state`.
+    fn show(&mut self, state: ShellState<Msg>) {
+        self.current = Some(state);
+    }
+}
+
 /// Everything the window procedure needs, owned by [`run_app`].
 struct WindowState<Model, Msg> {
     program: Program<Model, Msg>,
     receiver: Receiver<Msg>,
-    factory: ID2D1Factory,
-    target: Option<ID2D1HwndRenderTarget>,
-    strokes: StrokeStyles,
-    text: TextSystem,
+    hooks: ShellHooks<Model, Msg>,
+    shell_host: ShellHost<Msg>,
+    painter: PaintTarget,
     min_size: Size,
     icon: Option<u16>,
     /// The icons the window shows; kept alive until they are replaced.
@@ -173,18 +263,15 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     fn new(
         program: Program<Model, Msg>,
         receiver: Receiver<Msg>,
+        hooks: ShellHooks<Model, Msg>,
         config: &WindowConfig,
     ) -> Result<Self, Error> {
-        // SAFETY: plain factory creation without options.
-        let factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-        let text = TextSystem::new(&config.theme.fonts)?;
         Ok(Self {
             program,
             receiver,
-            factory,
-            target: None,
-            strokes: StrokeStyles::default(),
-            text,
+            hooks,
+            shell_host: ShellHost { current: None },
+            painter: PaintTarget::new(&config.theme)?,
             min_size: config.min_size,
             icon: config.icon,
             icons: None,
@@ -193,9 +280,37 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         })
     }
 
+    /// Hands what the shell should show for the current model to the shell
+    /// host.
+    fn update_shell(&mut self) {
+        self.hooks.updated.set(false);
+        let state = (self.hooks.shell)(self.program.model());
+        self.shell_host.show(state);
+    }
+
+    /// Updates the shell if a message changed the model since the last time.
+    fn update_shell_if_updated(&mut self) {
+        if self.hooks.updated.get() {
+            self.update_shell();
+        }
+    }
+
     /// Handles one window message; `None` passes it to `DefWindowProcW`.
     fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_CLOSE if (self.hooks.close_to_background)(self.program.model()) => {
+                // SAFETY: `hwnd` is our window; the result is the earlier
+                // visibility, not an error.
+                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                Some(LRESULT(0))
+            }
+            WM_APP_SHOW => {
+                bring_to_front(hwnd);
+                // Restoring a minimized window sends WM_SIZE while the state
+                // is borrowed; lay out again here instead.
+                self.resize(hwnd);
+                Some(LRESULT(0))
+            }
             WM_PAINT => {
                 self.paint(hwnd);
                 Some(LRESULT(0))
@@ -272,21 +387,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             }
             WM_APP_WAKE => {
                 while let Ok(msg) = self.receiver.try_recv() {
-                    self.program.dispatch(msg, &mut self.text);
+                    self.program.dispatch(msg, self.painter.text());
+                    self.update_shell_if_updated();
                 }
                 invalidate(hwnd);
                 Some(LRESULT(0))
-            }
-            WM_DESTROY => {
-                // SAFETY: plain call without pointers.
-                unsafe { PostQuitMessage(0) };
-                Some(LRESULT(0))
-            }
-            WM_NCDESTROY => {
-                // The window is gone: no later message may reach the state.
-                // SAFETY: `hwnd` is still valid during WM_NCDESTROY.
-                unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
-                None
             }
             _ => None,
         }
@@ -306,9 +411,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn input(&mut self, hwnd: HWND, event: InputEvent) {
-        if self.program.handle(event, &mut self.text) {
+        if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
         }
+        // A click or a key may have sent a message.
+        self.update_shell_if_updated();
         self.set_cursor();
     }
 
@@ -343,20 +450,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     fn resize(&mut self, hwnd: HWND) {
         // SAFETY: plain query of our window.
         self.dpi = unsafe { GetDpiForWindow(hwnd) }.max(1);
+        // The render target follows the new size at the next paint.
         let (width, height) = client_pixels(hwnd);
-        if let Some(target) = &self.target {
-            let dpi = f32::from(u16::try_from(self.dpi).unwrap_or(96));
-            // SAFETY: plain setter on our render target.
-            unsafe { target.SetDpi(dpi, dpi) };
-            let size = D2D_SIZE_U { width, height };
-            // A failure here shows up again in EndDraw, which recreates the
-            // target.
-            // SAFETY: `size` outlives the call.
-            let _ = unsafe { target.Resize(&raw const size) };
-        }
         let scale = self.scale();
         let size = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
-        self.program.resize(size, &mut self.text);
+        self.program.resize(size, self.painter.text());
         invalidate(hwnd);
     }
 
@@ -411,59 +509,31 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn paint(&mut self, hwnd: HWND) {
-        let mut paint = PAINTSTRUCT::default();
-        // SAFETY: `paint` is a valid place for the result; EndPaint below
-        // pairs with this call.
-        let _ = unsafe { BeginPaint(hwnd, &raw mut paint) };
-        if let Err(err) = self.render(hwnd)
-            && err.code() == D2DERR_RECREATE_TARGET
-        {
-            // The graphics device was lost (driver update, remote desktop,
-            // ...): drop the target and draw again with a new one.
-            self.target = None;
-            invalidate(hwnd);
-        }
-        // SAFETY: pairs with BeginPaint above.
-        let _ = unsafe { EndPaint(hwnd, &raw const paint) };
+        let program = &self.program;
+        self.painter
+            .paint(hwnd, self.dpi, program.theme(), |canvas, _| {
+                program.paint(canvas);
+            });
     }
+}
 
-    fn render(&mut self, hwnd: HWND) -> windows::core::Result<()> {
-        let target = if let Some(target) = &self.target {
-            target.clone()
-        } else {
-            let target = self.create_target(hwnd)?;
-            self.target = Some(target.clone());
-            target
-        };
-        // SAFETY: starts drawing on our target; EndDraw below pairs with it.
-        unsafe { target.BeginDraw() };
-        let canvas = D2dCanvas::new(&target, &self.factory, &mut self.strokes, &mut self.text);
-        if let Ok(mut canvas) = canvas {
-            self.program.paint(&mut canvas);
-        }
-        // SAFETY: pairs with BeginDraw above; no tags wanted.
-        unsafe { target.EndDraw(None, None) }
+/// Shows `hwnd`, also when it is hidden or minimized, and brings it to the
+/// front.
+///
+/// Windows may refuse to switch the foreground window; it then flashes the
+/// window's taskbar button instead.
+pub(crate) fn bring_to_front(hwnd: HWND) {
+    // SAFETY: plain call; the result is the earlier visibility, not an
+    // error.
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    // SAFETY: plain query of a window handle.
+    if unsafe { IsIconic(hwnd) }.as_bool() {
+        // SAFETY: plain call; the result is the earlier visibility, not an
+        // error.
+        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
     }
-
-    fn create_target(&self, hwnd: HWND) -> windows::core::Result<ID2D1HwndRenderTarget> {
-        let (width, height) = client_pixels(hwnd);
-        let dpi = f32::from(u16::try_from(self.dpi).unwrap_or(96));
-        let properties = D2D1_RENDER_TARGET_PROPERTIES {
-            dpiX: dpi,
-            dpiY: dpi,
-            ..Default::default()
-        };
-        let hwnd_properties = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-            hwnd,
-            pixelSize: D2D_SIZE_U { width, height },
-            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-        };
-        // SAFETY: both property structs outlive the call.
-        unsafe {
-            self.factory
-                .CreateHwndRenderTarget(&raw const properties, &raw const hwnd_properties)
-        }
-    }
+    // SAFETY: plain call; a refusal is reported by the return value only.
+    let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
 /// Registers the window class and creates the (still hidden) window, sized
@@ -628,6 +698,21 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Handled without the state, which is borrowed when `update` closes the
+    // window through `Shell::quit`.
+    match msg {
+        WM_DESTROY => {
+            // SAFETY: plain call without pointers.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            // The window is gone: no later message may reach the state.
+            // SAFETY: `hwnd` is still valid during WM_NCDESTROY.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+        }
+        _ => {}
+    }
     // SAFETY: reads a value stored on our own window.
     let stored = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
     if let Ok(address) = usize::try_from(stored)
@@ -651,13 +736,13 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
 }
 
 /// Asks Windows to paint the whole window soon.
-fn invalidate(hwnd: HWND) {
+pub(crate) fn invalidate(hwnd: HWND) {
     // SAFETY: `hwnd` is our window; no rectangle means everything.
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
 
 /// Returns the client area size in pixels.
-fn client_pixels(hwnd: HWND) -> (u32, u32) {
+pub(crate) fn client_pixels(hwnd: HWND) -> (u32, u32) {
     let mut rect = RECT::default();
     // SAFETY: `rect` is a valid place for the result.
     if unsafe { GetClientRect(hwnd, &raw mut rect) }.is_err() {

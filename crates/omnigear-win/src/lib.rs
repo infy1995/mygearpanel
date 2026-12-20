@@ -7,6 +7,8 @@
 //!
 //! - creates the window (per-monitor DPI aware, dark title bar, Mica on
 //!   Windows 11, the icon from the executable's resources) and runs the message loop (`run_app`),
+//! - lets the app show, hide or close its window and keep running in the
+//!   background (`Shell`),
 //! - implements `omnigear_ui::Canvas` with Direct2D and DirectWrite,
 //! - turns mouse and keyboard messages into `omnigear_ui::InputEvent`s,
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
@@ -45,6 +47,8 @@ mod instance;
 #[cfg(windows)]
 mod locale;
 #[cfg(windows)]
+mod paint;
+#[cfg(windows)]
 mod process;
 #[cfg(windows)]
 mod screenshot;
@@ -66,4 +70,4 @@ pub use process::{any_process_running, is_process_running};
 #[cfg(windows)]
 pub use screenshot::render_to_png;
 #[cfg(windows)]
-pub use window::{WindowConfig, run_app};
+pub use window::{Shell, WindowConfig, run_app};
