@@ -508,6 +508,25 @@ below it. Labels: one type (`enhancement`, `bug`, `documentation`), plus
 `good first issue` where it fits. A pull request closes its issue with
 `Closes #N`.
 
+Triage, before anyone works on an issue:
+
+| Label | Means | Set by |
+|-------|-------|--------|
+| `triage` | new, not analysed yet | the forms |
+| `needs info` | waiting for the reporter's answer | us, with a comment asking for it |
+| `ready` | analysed, has our format, can be picked up | us |
+
+1. Analyse the report (reproduce it, read the log, search for an existing
+   issue) and write a comment with what was found and what happens next.
+2. Then one of:
+   - a duplicate: close it with a link to the existing issue and add what
+     is new there;
+   - something is missing: `needs info` and the question in the comment;
+   - clear: our title, Tasks and Notes, `triage` replaced by `ready`, and
+     the milestone if it belongs to a planned release.
+3. Only issues labelled `ready` are picked up. Our own issues are written
+   after this analysis, so they get `ready` when they are opened.
+
 ## Commits
 
 - [Conventional Commits](https://www.conventionalcommits.org/):

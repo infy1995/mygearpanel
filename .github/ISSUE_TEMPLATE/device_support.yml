@@ -1,6 +1,6 @@
 name: New device support
 description: Ask for a device OmniGear does not support yet.
-labels: ["enhancement"]
+labels: ["enhancement", "triage"]
 body:
   - type: markdown
     attributes:
