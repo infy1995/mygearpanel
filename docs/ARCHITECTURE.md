@@ -96,6 +96,13 @@ know nothing about devices, and the drivers know nothing about windows. Only
     page to a PNG file instead of opening a window (with `--sample-devices [state]`,
     the main page with sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`).
+    `--sample-devices` without `--screenshot` runs the app with simulated
+    mice, to test it without hardware: the real `Worker` over a
+    `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on
+    standard input change the mice (`add`, `1 15`, `1 80 charging`, `1 off`,
+    `1 on`). This mode keeps its files in `%TEMP%\OmniGear-sample`, never
+    changes the start with Windows and does not start (exit code 1) while
+    another OmniGear runs.
   - The shell (Windows): after every update `omnigear-app` describes it as a
     `ShellState` (`omnigear-ui/src/shell.rs`: the widgets, the tray menu and
     lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `omnigear-win`

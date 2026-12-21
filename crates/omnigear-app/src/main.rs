@@ -19,11 +19,21 @@
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
-//!   `several`) instead of the connected devices,
+//!   `several`) instead of the connected devices; without it, run the app
+//!   with simulated mice (below),
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
 //! - `--lang <en|pl>`: use this language instead of the language of
 //!   Windows.
+//!
+//! `cargo run -p omnigear-app -- --sample-devices` runs the app with one
+//! simulated mouse, to test it without hardware. Lines typed into the
+//! terminal change the mice: `add` (one more mouse), `1 15` (mouse 1 has
+//! 15 %), `1 80 charging`, `1 off` and `1 on`. A release build has no
+//! console, so a script redirects its standard input; without any input the
+//! mouse stays as it is. This mode opens no device, leaves the start with
+//! Windows alone, keeps its files in `%TEMP%\OmniGear-sample` and refuses
+//! to start while another OmniGear runs.
 
 // Release builds are GUI programs on Windows: no console window opens next
 // to the app. Debug builds keep the console for `eprintln!` output.
@@ -72,14 +82,15 @@ fn main() -> ExitCode {
 ///
 /// # Errors
 ///
-/// Returns an error if the window or the screenshot cannot be created.
+/// Returns an error if the window or the screenshot cannot be created, or if
+/// simulated mice are asked for while another OmniGear runs or that cannot be
+/// checked.
 #[cfg(windows)]
-fn run(options: &Options) -> Result<(), omnigear_win::Error> {
-    use omnigear_app::app::{self, APP_NAME, DeviceSummary, Effect, Model};
-    use omnigear_app::devices::{self, Command};
+fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
+    use omnigear_app::app::{self, APP_NAME, Effect, Model};
+    use omnigear_app::devices::Command;
     use omnigear_app::preferences::{self, Preferences};
     use omnigear_app::wake;
-    use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
     use omnigear_ui::Theme;
     use omnigear_win::WindowConfig;
@@ -103,26 +114,17 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     };
 
     if let Some(path) = &options.screenshot {
-        // A screenshot has no worker: the devices are listed once, only for
-        // the page that shows them, or replaced by a sample.
-        if let Some(state) = options.sample_devices {
-            app::update(
-                &mut model,
-                app::Msg::DevicesChanged(omnigear_app::sample::devices_in(state)),
-            );
-        } else if options.page == app::Page::Main {
-            model.devices = connected_devices()
-                .iter()
-                .map(|device| DeviceSummary::from_info(device.info()))
-                .collect();
-        }
-        omnigear_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
-        return Ok(());
+        return Ok(render_screenshot(options, model, &config, path)?);
     }
+    let simulated = options.sample_devices.is_some();
     // One window at a time: a second copy would talk to the same mouse and
     // write the same settings file. It shows the first copy instead.
     let _instance = match omnigear_win::SingleInstance::acquire(INSTANCE_NAME) {
         Ok(Some(instance)) => Some(instance),
+        // The running copy has other devices, so it is no replacement.
+        Ok(None) if simulated => {
+            return Err("OmniGear is already running; close it first".into());
+        }
         Ok(None) => {
             // Windows starting a second copy at sign-in must stay quiet.
             if !options.hidden {
@@ -130,17 +132,24 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             }
             return Ok(());
         }
+        // Without this check the copy with simulated mice could run next to
+        // the real one.
+        Err(err) if simulated => {
+            return Err(format!("cannot check for another running OmniGear: {err}").into());
+        }
         Err(err) => {
             eprintln!("warning: cannot check for another running OmniGear: {err}");
             None
         }
     };
     // Read only here: a screenshot must not depend on this machine.
-    let preferences_path = Preferences::default_path();
+    let preferences_path = preferences_path(simulated);
     if let Some(path) = &preferences_path {
         model.preferences = Preferences::load(path);
     }
-    set_autostart(model.preferences.start_with_windows);
+    if !simulated {
+        set_autostart(model.preferences.start_with_windows);
+    }
     // Without a place for the file, or without the thread, the choices last
     // until exit.
     let (preferences_sender, saver) = preferences_path
@@ -158,13 +167,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     let result = omnigear_win::run_app(
         &config,
         model,
-        |proxy| match worker_input.and_then(|inbox| devices::spawn(proxy.clone(), inbox)) {
-            Ok(handle) => worker = Some(handle),
-            Err(err) => {
-                eprintln!("error: cannot start the device worker: {err}");
-                let _ = proxy.send(app::Msg::DeviceWorkerFailed(err.kind()));
-            }
-        },
+        |proxy| worker = start_worker(proxy, worker_input, simulated),
         move |model, msg, proxy, shell| match app::update(model, msg) {
             Effect::None => {}
             Effect::CheckForUpdates => omnigear_app::start_update_check(proxy),
@@ -179,7 +182,9 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             Effect::Exit => shell.quit(),
             Effect::Notify { title, body } => shell.notify(&title, &body),
             Effect::SetStartWithWindows(on) => {
-                set_autostart(on);
+                if !simulated {
+                    set_autostart(on);
+                }
                 save_preferences(preferences_sender.as_ref(), model);
             }
             Effect::SavePreferences => save_preferences(preferences_sender.as_ref(), model),
@@ -191,7 +196,106 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     // The window and its senders are gone, so the threads stop at their next
     // turn.
     wait_for_threads(worker.into_iter().chain(saver));
-    result
+    Ok(result?)
+}
+
+/// Renders the page of `model` to the PNG file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the page cannot be drawn or the file not written.
+#[cfg(windows)]
+fn render_screenshot(
+    options: &Options,
+    mut model: omnigear_app::app::Model,
+    config: &omnigear_win::WindowConfig,
+    path: &std::path::Path,
+) -> Result<(), omnigear_win::Error> {
+    use omnigear_app::app::{self, DeviceSummary};
+    use omnigear_app::sample;
+    use omnigear_devices::connected_devices;
+
+    // A screenshot has no worker: the devices are listed once, only for
+    // the page that shows them, or replaced by a sample.
+    if let Some(state) = options.sample_devices {
+        app::update(
+            &mut model,
+            app::Msg::DevicesChanged(sample::devices_in(state)),
+        );
+    } else if options.page == app::Page::Main {
+        model.devices = connected_devices()
+            .iter()
+            .map(|device| DeviceSummary::from_info(device.info()))
+            .collect();
+    }
+    omnigear_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
+    Ok(())
+}
+
+/// Returns the path of the preferences file; the app with simulated mice
+/// has its own.
+#[cfg(windows)]
+fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
+    if simulated {
+        Some(omnigear_app::sample::folder().join("app.txt"))
+    } else {
+        omnigear_app::preferences::Preferences::default_path()
+    }
+}
+
+/// Starts the device worker, over the connected devices or simulated mice.
+/// A failure is reported on stderr and to the page.
+#[cfg(windows)]
+fn start_worker(
+    proxy: &omnigear_ui::Proxy<omnigear_app::app::Msg>,
+    input: std::io::Result<CommandInbox>,
+    simulated: bool,
+) -> Option<std::thread::JoinHandle<()>> {
+    let spawn = if simulated {
+        spawn_simulated
+    } else {
+        omnigear_app::devices::spawn
+    };
+    input
+        .and_then(|inbox| spawn(proxy.clone(), inbox))
+        .inspect_err(|err| {
+            eprintln!("error: cannot start the device worker: {err}");
+            let _ = proxy.send(omnigear_app::app::Msg::DeviceWorkerFailed(err.kind()));
+        })
+        .ok()
+}
+
+/// Starts the device worker over simulated mice, and the thread that changes
+/// them by the lines of standard input.
+///
+/// That thread is not joined: it may wait for a line when the app ends.
+///
+/// # Errors
+///
+/// Returns the I/O error if the worker cannot be started. Without the other
+/// thread the mice only stay as they are, so that is just reported.
+#[cfg(windows)]
+fn spawn_simulated(
+    proxy: omnigear_ui::Proxy<omnigear_app::app::Msg>,
+    inbox: CommandInbox,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    use std::io;
+    use std::sync::Arc;
+
+    use omnigear_app::simulated::{SimulatedMice, read_commands};
+    use omnigear_app::{devices, sample};
+
+    let mice = SimulatedMice::new();
+    let wake = Arc::clone(&inbox.wake);
+    let settings = sample::folder().join("settings.txt");
+    let worker = devices::spawn_simulated(proxy, inbox, mice.clone(), settings)?;
+    let reader = std::thread::Builder::new()
+        .name("sample-commands".to_owned())
+        .spawn(move || read_commands(io::stdin().lock(), &mice, &wake, io::stderr()));
+    if let Err(err) = reader {
+        eprintln!("error: cannot read the commands for the simulated mice: {err}");
+    }
+    Ok(worker)
 }
 
 /// Shows the window (`toggle`: or hides it, see `Shell::toggle_window`) and

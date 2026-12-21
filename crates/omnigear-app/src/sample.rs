@@ -1,6 +1,9 @@
 //! Sample devices for screenshots and tests: a mouse in several named
 //! states, and a small set of different devices. The values are samples,
-//! not real device data.
+//! not real device data. The app run with simulated mice keeps its files in
+//! [`folder`].
+
+use std::path::PathBuf;
 
 use omnigear_core::{
     Battery, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff,
@@ -118,6 +121,14 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::Several => return vec![mouse, keyboard(), headset()],
     }
     vec![mouse]
+}
+
+/// Returns the folder for the files of the app run with simulated mice
+/// (`--sample-devices` without `--screenshot`), so it never touches the
+/// saved settings of the user.
+#[must_use]
+pub fn folder() -> PathBuf {
+    std::env::temp_dir().join("OmniGear-sample")
 }
 
 /// A wired keyboard without a battery and without settings.
@@ -254,6 +265,11 @@ mod tests {
         assert_eq!(devices[2].battery, Battery::new(62, false).ok());
         assert!(devices[1].settings.is_empty() && devices[2].settings.is_empty());
         assert!(devices[1].supported.is_empty() && devices[2].supported.is_empty());
+    }
+
+    #[test]
+    fn folder_is_not_the_app_data_folder() {
+        assert!(folder().ends_with("OmniGear-sample"));
     }
 
     #[test]

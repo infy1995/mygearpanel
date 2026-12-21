@@ -52,6 +52,7 @@ use omnigear_ui::Proxy;
 
 use crate::app::Msg;
 use crate::settings_store::{DeviceKey, SettingsStore};
+use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
 /// How long after a failed rescan the next one runs: the first retry, the
@@ -1242,16 +1243,44 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 ///
 /// Returns the I/O error if the thread cannot be started.
 pub fn spawn(proxy: Proxy<Msg>, inbox: CommandInbox) -> io::Result<JoinHandle<()>> {
+    let path = SettingsStore::default_path();
+    spawn_worker(proxy, inbox, path, SystemEnvironment::new)
+}
+
+/// Starts the device worker like [`spawn`], but over the simulated `mice`
+/// and with the settings file `settings`.
+///
+/// # Errors
+///
+/// Returns the I/O error if the thread cannot be started.
+pub fn spawn_simulated(
+    proxy: Proxy<Msg>,
+    inbox: CommandInbox,
+    mice: SimulatedMice,
+    settings: PathBuf,
+) -> io::Result<JoinHandle<()>> {
+    spawn_worker(proxy, inbox, Some(settings), |wake| {
+        SimulatedEnvironment::new(mice, wake)
+    })
+}
+
+/// Starts the worker thread with the settings file at `path`; `environment`
+/// runs on that thread.
+fn spawn_worker<E: Environment>(
+    proxy: Proxy<Msg>,
+    inbox: CommandInbox,
+    path: Option<PathBuf>,
+    environment: impl FnOnce(Arc<Wake>) -> E + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
     let CommandInbox { receiver, wake } = inbox;
     thread::Builder::new()
         .name("devices".to_owned())
         .spawn(move || {
-            let path = SettingsStore::default_path();
             let store = path
                 .as_deref()
                 .map_or_else(SettingsStore::default, SettingsStore::load);
             let send = move |msg| proxy.send(msg);
-            let mut worker = Worker::new(SystemEnvironment::new(wake), send, store, path);
+            let mut worker = Worker::new(environment(wake), send, store, path);
             if let Some(log) = env::var_os(LOG_ENV).filter(|value| !value.is_empty())
                 && let Err(error) = worker.log_to(Path::new(&log))
             {

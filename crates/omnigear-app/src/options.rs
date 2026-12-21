@@ -18,10 +18,12 @@ pub struct Options {
     /// Render the page to this PNG file and exit instead of opening a
     /// window.
     pub screenshot: Option<PathBuf>,
-    /// Show sample devices in this state instead of the connected devices
-    /// (`--sample-devices [state]`, only with `--screenshot`), so the main
-    /// page can be rendered without hardware. Without a state it is the
-    /// connected mouse.
+    /// Use sample devices instead of the connected ones
+    /// (`--sample-devices [state]`), so no hardware is needed. With
+    /// `--screenshot` the main page shows them in this state; without a
+    /// state it is the connected mouse. Without `--screenshot` the app runs
+    /// with simulated mice ([`crate::simulated`]) and only that state is
+    /// allowed.
     pub sample_devices: Option<SampleState>,
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
@@ -39,7 +41,8 @@ impl Options {
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
     /// a path, a `--lang` without a supported language, an unknown sample
-    /// state, or `--sample-devices` without `--screenshot`.
+    /// state, or a sample state other than `connected` without
+    /// `--screenshot`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut args = args.into_iter().peekable();
@@ -66,8 +69,14 @@ impl Options {
                 _ => return Err(format!("unknown argument: {arg}")),
             }
         }
-        if options.sample_devices.is_some() && options.screenshot.is_none() {
-            return Err("--sample-devices needs --screenshot".to_owned());
+        // The running app starts with one connected mouse; typed commands
+        // change it.
+        if let Some(state) = options.sample_devices
+            && state != SampleState::Connected
+            && options.screenshot.is_none()
+        {
+            let name = state.name();
+            return Err(format!("--sample-devices {name} needs --screenshot"));
         }
         Ok(options)
     }
@@ -131,12 +140,29 @@ mod tests {
     }
 
     #[test]
-    fn options_sample_devices_only_with_screenshot() {
-        let options = parse(&["--screenshot", "out.png", "--sample-devices"]).unwrap();
-        let alone = parse(&["--sample-devices"]);
+    fn options_sample_devices_alone_runs_the_app() {
+        let options = parse(&["--sample-devices"]).unwrap();
 
         assert_eq!(options.sample_devices, Some(SampleState::Connected));
-        assert_eq!(alone, Err("--sample-devices needs --screenshot".to_owned()));
+        assert_eq!(options.screenshot, None);
+    }
+
+    #[test]
+    fn options_sample_state_needs_screenshot() {
+        let result = parse(&["--sample-devices", "several"]);
+
+        assert_eq!(
+            result,
+            Err("--sample-devices several needs --screenshot".to_owned())
+        );
+    }
+
+    #[test]
+    fn options_sample_devices_hidden_is_allowed() {
+        let options = parse(&["--sample-devices", "--hidden"]).unwrap();
+
+        assert_eq!(options.sample_devices, Some(SampleState::Connected));
+        assert!(options.hidden);
     }
 
     #[test]
