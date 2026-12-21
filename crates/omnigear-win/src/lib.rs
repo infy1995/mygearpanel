@@ -19,7 +19,8 @@
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `omnigear_core::Transport` over one collection (`HidTransport`) or
 //!   over all collections of one interface (`HidInterfaceTransport`),
-//! - tells whether a program runs (`is_process_running`, `any_process_running`),
+//! - tells whether a program runs (`is_process_running`, `any_process_running`)
+//!   and holds one open until it exits (`ProcessWatch`),
 //! - sleeps until a HID report arrives or another thread sets a
 //!   `WakeEvent` (`wait_for_any`),
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
@@ -84,7 +85,7 @@ pub use instance::{SingleInstance, show_running_window};
 #[cfg(windows)]
 pub use locale::user_language;
 #[cfg(windows)]
-pub use process::{any_process_running, is_process_running};
+pub use process::{ProcessWatch, any_process_running, is_process_running};
 #[cfg(windows)]
 pub use screenshot::render_to_png;
 #[cfg(windows)]
