@@ -19,6 +19,8 @@
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices`: with `--screenshot`, show a sample mouse instead of
 //!   the connected devices,
+//! - `--hidden`: start without a window (the taskbar widgets or the tray
+//!   icon show); Windows starts the app this way at sign-in,
 //! - `--lang <en|pl>`: use this language instead of the language of
 //!   Windows.
 

@@ -21,6 +21,9 @@ pub struct Options {
     /// (`--sample-devices`, only with `--screenshot`), so the main page can
     /// be rendered without hardware.
     pub sample_devices: bool,
+    /// Start with the window hidden (`--hidden`), as when Windows starts the
+    /// app at sign-in.
+    pub hidden: bool,
 }
 
 impl Options {
@@ -43,6 +46,7 @@ impl Options {
                 "--gallery" => options.page = Page::Gallery,
                 "--settings" => options.page = Page::Settings,
                 "--sample-devices" => options.sample_devices = true,
+                "--hidden" => options.hidden = true,
                 "--screenshot" => {
                     let path = args
                         .next()
@@ -116,6 +120,14 @@ mod tests {
 
         assert!(options.sample_devices);
         assert_eq!(alone, Err("--sample-devices needs --screenshot".to_owned()));
+    }
+
+    #[test]
+    fn options_hidden_is_parsed() {
+        let options = parse(&["--hidden"]).unwrap();
+
+        assert!(options.hidden);
+        assert!(!parse(&[]).unwrap().hidden);
     }
 
     #[test]

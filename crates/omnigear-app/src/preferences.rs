@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! close_to_tray = true
+//! start_with_windows = true
 //! taskbar.046d:40a9 = false
 //! ```
 //!
@@ -25,6 +26,7 @@ use std::thread::{self, JoinHandle};
 use crate::settings_store::{DeviceKey, app_data_file, write_atomically};
 
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
+const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
 const TASKBAR_PREFIX: &str = "taskbar.";
 
 /// The options of the app.
@@ -38,6 +40,7 @@ const TASKBAR_PREFIX: &str = "taskbar.";
 /// let mouse = DeviceKey::new(0x046D, 0x40A9);
 /// let mut preferences = Preferences::default();
 /// assert!(preferences.close_to_tray);
+/// assert!(preferences.start_with_windows);
 /// assert!(preferences.show_on_taskbar(mouse));
 ///
 /// preferences.set_show_on_taskbar(mouse, false);
@@ -49,6 +52,8 @@ const TASKBAR_PREFIX: &str = "taskbar.";
 pub struct Preferences {
     /// Closing the window keeps the app running in the background.
     pub close_to_tray: bool,
+    /// The app starts, hidden, when the user signs in to Windows.
+    pub start_with_windows: bool,
     /// Devices whose taskbar widget the user switched off.
     hidden_widgets: BTreeSet<DeviceKey>,
     /// Lines this version does not understand, kept as they were read.
@@ -59,6 +64,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             close_to_tray: true,
+            start_with_windows: true,
             hidden_widgets: BTreeSet::new(),
             unknown_lines: Vec::new(),
         }
@@ -131,6 +137,10 @@ impl Preferences {
             self.close_to_tray = on;
             return true;
         }
+        if key == START_WITH_WINDOWS_KEY {
+            self.start_with_windows = on;
+            return true;
+        }
         let Some(device) = key
             .strip_prefix(TASKBAR_PREFIX)
             .and_then(|text| text.parse::<DeviceKey>().ok())
@@ -141,11 +151,15 @@ impl Preferences {
         true
     }
 
-    /// Renders the file text: `close_to_tray`, the hidden devices sorted,
+    /// Renders the file text: `close_to_tray`, `start_with_windows`, the
+    /// hidden devices sorted,
     /// then the lines that were not understood.
     #[must_use]
     pub fn to_text(&self) -> String {
-        let mut text = format!("{CLOSE_TO_TRAY_KEY} = {}\n", self.close_to_tray);
+        let mut text = format!(
+            "{CLOSE_TO_TRAY_KEY} = {}\n{START_WITH_WINDOWS_KEY} = {}\n",
+            self.close_to_tray, self.start_with_windows
+        );
         for device in &self.hidden_widgets {
             // Writing to a `String` cannot fail.
             let _ = writeln!(text, "{TASKBAR_PREFIX}{device} = false");
@@ -220,13 +234,26 @@ mod tests {
 
         assert!(preferences.close_to_tray);
         assert!(preferences.show_on_taskbar(MOUSE));
-        assert_eq!(preferences.to_text(), "close_to_tray = true\n");
+        assert!(preferences.start_with_windows);
+        assert_eq!(
+            preferences.to_text(),
+            "close_to_tray = true\nstart_with_windows = true\n"
+        );
+    }
+
+    #[test]
+    fn preferences_without_start_line_start_with_windows() {
+        let preferences = Preferences::parse("close_to_tray = false\ncolor = red\n");
+
+        assert!(preferences.start_with_windows);
+        assert!(preferences.to_text().contains("color = red\n"));
     }
 
     #[test]
     fn preferences_round_trip() {
         let mut preferences = Preferences {
             close_to_tray: false,
+            start_with_windows: false,
             ..Preferences::default()
         };
         preferences.set_show_on_taskbar(MOUSE, false);
@@ -236,7 +263,10 @@ mod tests {
         let text = preferences.to_text();
         let parsed = Preferences::parse(&text);
 
-        assert_eq!(text, "close_to_tray = false\ntaskbar.046d:40a9 = false\n");
+        assert_eq!(
+            text,
+            "close_to_tray = false\nstart_with_windows = false\ntaskbar.046d:40a9 = false\n"
+        );
         assert_eq!(parsed, preferences);
         assert!(!parsed.show_on_taskbar(MOUSE));
         assert!(parsed.show_on_taskbar(HEADSET));
@@ -253,7 +283,7 @@ mod tests {
         let text = preferences.to_text();
         assert!(text.contains("color = red\n"));
         assert!(text.contains("taskbar.zz = false\n"));
-        assert!(text.starts_with("close_to_tray = true\n"));
+        assert!(text.starts_with("close_to_tray = true\nstart_with_windows = true\n"));
     }
 
     #[test]
@@ -267,7 +297,7 @@ mod tests {
         assert!(preferences.show_on_taskbar(MOUSE));
         assert_eq!(
             preferences.to_text(),
-            "close_to_tray = false\nclose_to_tray = maybe\n"
+            "close_to_tray = false\nstart_with_windows = true\nclose_to_tray = maybe\n"
         );
     }
 
