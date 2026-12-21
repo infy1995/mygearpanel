@@ -4,9 +4,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_FAILED};
-use windows::Win32::Storage::FileSystem::ReadFile;
-use windows::Win32::System::IO::OVERLAPPED;
+use omnigear_core::WaitHandle;
+use windows::Win32::Foundation::{HANDLE, WAIT_FAILED};
 use windows::Win32::System::Threading::WaitForMultipleObjects;
 
 use super::{HidTransport, raw, timeout_millis, transport_error};
@@ -23,10 +22,10 @@ use crate::Error;
 /// and writes a report to the collection whose output reports have its
 /// length (a short report to the short collection), else to the main one.
 ///
-/// A read starts one overlapped read per collection and waits for the
-/// first to finish. Before it returns it cancels the others and waits
-/// until Windows is done with each; a report that arrived meanwhile is kept
-/// for the next read, never dropped.
+/// Every collection keeps its own read pending (see [`HidTransport`]). A
+/// read takes the reports that already arrived on any collection; when
+/// none has, it waits for the first collection's event and takes what
+/// arrived then. Reads that are still pending stay so for the next read.
 #[derive(Debug)]
 pub struct HidInterfaceTransport {
     // The main collection: reports of no other collection's length go here.
@@ -62,40 +61,39 @@ impl HidInterfaceTransport {
         std::iter::once(&self.written).chain(&self.others)
     }
 
-    /// Reads from every collection at once, up to `timeout`, and keeps what
-    /// arrived.
-    fn receive(&mut self, timeout: Duration) -> omnigear_core::Result<()> {
-        // Each read owns its buffer and overlapped structure on the heap, so
-        // neither moves while Windows uses it.
-        // A read still running when dropped is cancelled and waited for
-        // (`Read`'s `Drop`), so its memory is never freed while Windows
-        // uses it, even if this function returns early or panics.
-        let mut reads: Vec<Read<'_>> = self.collections().map(Read::new).collect();
-        for read in &mut reads {
-            read.start();
-        }
+    /// Returns every collection, the written one first, to read from.
+    fn collections_mut(&mut self) -> impl Iterator<Item = &mut HidTransport> {
+        std::iter::once(&mut self.written).chain(&mut self.others)
+    }
 
-        let events: Vec<HANDLE> = reads
-            .iter()
-            .filter(|read| read.in_flight)
-            .map(|read| raw(&read.collection.event))
+    /// Takes what arrived on any collection, waiting up to `timeout` for
+    /// the first report when none has (a zero timeout does not wait).
+    fn receive(&mut self, timeout: Duration) -> omnigear_core::Result<()> {
+        let mut outcomes: Vec<_> = self
+            .collections_mut()
+            .map(|collection| collection.collect(Duration::ZERO))
             .collect();
-        let mut outcomes = Vec::with_capacity(reads.len() + 1);
-        if !events.is_empty() {
+        if !timeout.is_zero()
+            && outcomes
+                .iter()
+                .all(|outcome| matches!(outcome, Err(omnigear_core::Error::Timeout)))
+        {
+            let events: Vec<HANDLE> = self
+                .collections()
+                .map(|collection| raw(&collection.read_event))
+                .collect();
             // SAFETY: every handle is an open event owned by `self`, which
             // outlives the call.
             let waited = unsafe { WaitForMultipleObjects(&events, false, timeout_millis(timeout)) };
             if waited == WAIT_FAILED {
-                outcomes.push(Err(windows::core::Error::from_thread()));
+                let error = windows::core::Error::from_thread();
+                outcomes.push(Err(transport_error(&error)));
             }
+            outcomes.extend(
+                self.collections_mut()
+                    .map(|collection| collection.collect(Duration::ZERO)),
+            );
         }
-
-        // Every read that started is cancelled and waited for here, which
-        // also collects what arrived.
-        for read in &mut reads {
-            outcomes.push(read.finish());
-        }
-        drop(reads);
         settle(outcomes, &mut self.received)
     }
 }
@@ -124,76 +122,9 @@ impl omnigear_core::Transport for HidInterfaceTransport {
         buf[..copied].copy_from_slice(&report[..copied]);
         Ok(copied)
     }
-}
 
-/// One overlapped read of one collection.
-///
-/// Dropping a read that still runs cancels it and waits until Windows is
-/// done with its buffer and overlapped structure.
-struct Read<'a> {
-    collection: &'a HidTransport,
-    overlapped: Box<OVERLAPPED>,
-    report: Vec<u8>,
-    // Whether Windows holds `overlapped` and `report`: the read started,
-    // finished at once or not.
-    in_flight: bool,
-    // Why the read could not start.
-    failure: Option<windows::core::Error>,
-}
-
-impl<'a> Read<'a> {
-    /// Prepares a read of one whole input report of `collection`.
-    fn new(collection: &'a HidTransport) -> Self {
-        Self {
-            collection,
-            overlapped: Box::new(collection.overlapped()),
-            report: vec![0; collection.input_report_length],
-            in_flight: false,
-            failure: None,
-        }
-    }
-
-    /// Starts the read on its collection.
-    fn start(&mut self) {
-        // SAFETY: `report` and `overlapped` live on the heap and stay
-        // untouched until `finish` or `drop` has waited for this read.
-        let started = unsafe {
-            ReadFile(
-                raw(&self.collection.handle),
-                Some(&mut self.report),
-                None,
-                Some(&raw mut *self.overlapped),
-            )
-        };
-        match started {
-            Ok(()) => self.in_flight = true,
-            Err(error) if error.code() == ERROR_IO_PENDING.to_hresult() => self.in_flight = true,
-            Err(error) => self.failure = Some(error),
-        }
-    }
-
-    /// Cancels the read if it still runs, waits until Windows is done with
-    /// it and returns the report it read.
-    fn finish(&mut self) -> windows::core::Result<Vec<u8>> {
-        if !self.in_flight {
-            return Err(self.failure.take().unwrap_or_else(|| {
-                windows::core::Error::from_hresult(ERROR_OPERATION_ABORTED.to_hresult())
-            }));
-        }
-        let read = self.collection.cancel_and_wait(&mut self.overlapped);
-        self.in_flight = false;
-        let length = read?.min(self.report.len());
-        Ok(self.report[..length].to_vec())
-    }
-}
-
-impl Drop for Read<'_> {
-    fn drop(&mut self) {
-        if self.in_flight {
-            // The outcome is not wanted any more; only the wait matters.
-            let _ = self.collection.cancel_and_wait(&mut self.overlapped);
-            self.in_flight = false;
-        }
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        self.collections().map(HidTransport::read_event).collect()
     }
 }
 
@@ -207,14 +138,14 @@ fn collection_for_length(output_lengths: &[usize], length: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// Keeps the reports of finished reads, oldest first, and decides the
-/// error when none arrived.
+/// Keeps the reports collected, oldest first, and decides the error when
+/// none arrived.
 ///
-/// A cancelled read (`ERROR_OPERATION_ABORTED`) only means nothing came.
-/// Without a report, the first other failure is the error, else the read
-/// timed out.
+/// [`Timeout`](omnigear_core::Error::Timeout) from a collection only means
+/// nothing came there. Without a report, the first other failure is the
+/// error, else the read timed out.
 fn settle(
-    outcomes: Vec<windows::core::Result<Vec<u8>>>,
+    outcomes: Vec<omnigear_core::Result<Vec<u8>>>,
     received: &mut VecDeque<Vec<u8>>,
 ) -> omnigear_core::Result<()> {
     let before = received.len();
@@ -224,7 +155,7 @@ fn settle(
     for outcome in outcomes {
         match outcome {
             Ok(report) => received.push_back(report),
-            Err(error) if error.code() == ERROR_OPERATION_ABORTED.to_hresult() => {}
+            Err(omnigear_core::Error::Timeout) => {}
             Err(error) => {
                 failure.get_or_insert(error);
             }
@@ -232,27 +163,86 @@ fn settle(
     }
     match failure {
         _ if received.len() > before => Ok(()),
-        Some(error) => Err(transport_error(&error)),
+        Some(error) => Err(error),
         None => Err(omnigear_core::Error::Timeout),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED;
+    use omnigear_core::Transport as _;
 
+    use super::super::tests::{Device, is_signalled, loopback};
     use super::*;
 
-    fn aborted() -> windows::core::Result<Vec<u8>> {
-        Err(windows::core::Error::from_hresult(
-            ERROR_OPERATION_ABORTED.to_hresult(),
-        ))
+    fn nothing_came() -> omnigear_core::Result<Vec<u8>> {
+        Err(omnigear_core::Error::Timeout)
     }
 
-    fn gone() -> windows::core::Result<Vec<u8>> {
-        Err(windows::core::Error::from_hresult(
-            ERROR_DEVICE_NOT_CONNECTED.to_hresult(),
-        ))
+    fn gone() -> omnigear_core::Result<Vec<u8>> {
+        Err(omnigear_core::Error::Disconnected)
+    }
+
+    /// Opens an interface over two pipes: the main collection with reports
+    /// of 4 bytes, the other with reports of 2.
+    fn two_collections() -> (HidInterfaceTransport, Device, Device) {
+        let (main_collection, main) = loopback(4, 4);
+        let (other_collection, other) = loopback(2, 2);
+        let transport = HidInterfaceTransport {
+            written: main_collection,
+            others: vec![other_collection],
+            received: VecDeque::new(),
+        };
+        (transport, main, other)
+    }
+
+    #[test]
+    fn read_returns_a_report_of_any_collection() {
+        let (mut transport, _main, other) = two_collections();
+        let mut buf = [0; 4];
+
+        let before = transport.read(&mut buf, Duration::ZERO);
+        other.send(&[7, 8]);
+        let read = transport.read(&mut buf, Duration::from_secs(1));
+        let after = transport.read(&mut buf, Duration::ZERO);
+
+        assert!(matches!(before, Err(omnigear_core::Error::Timeout)));
+        assert_eq!(read.ok(), Some(2));
+        assert_eq!(buf[..2], [7, 8]);
+        assert!(matches!(after, Err(omnigear_core::Error::Timeout)));
+    }
+
+    #[test]
+    fn read_keeps_reports_of_both_collections() {
+        let (mut transport, main, other) = two_collections();
+        let mut buf = [0; 4];
+        main.send(&[1, 2, 3, 4]);
+        other.send(&[7, 8]);
+        let handles = transport.wait_handles();
+        assert!(is_signalled(handles[0], Duration::from_secs(1)));
+        assert!(is_signalled(handles[1], Duration::from_secs(1)));
+
+        let first = transport.read(&mut buf, Duration::ZERO);
+        let first_report = buf;
+        let second = transport.read(&mut buf, Duration::ZERO);
+
+        assert_eq!(first.ok(), Some(4));
+        assert_eq!(first_report, [1, 2, 3, 4]);
+        assert_eq!(second.ok(), Some(2));
+        assert_eq!(buf[..2], [7, 8]);
+    }
+
+    #[test]
+    fn wait_handles_are_every_collections_read_event() {
+        let (transport, _main, _other) = two_collections();
+
+        assert_eq!(
+            transport.wait_handles(),
+            [
+                transport.written.read_event(),
+                transport.others[0].read_event()
+            ]
+        );
     }
 
     #[test]
@@ -260,7 +250,7 @@ mod tests {
         let mut received = VecDeque::new();
 
         let result = settle(
-            vec![Ok(vec![0x11]), aborted(), Ok(vec![0x10])],
+            vec![Ok(vec![0x11]), nothing_came(), Ok(vec![0x10])],
             &mut received,
         );
 
@@ -272,7 +262,7 @@ mod tests {
     fn settle_with_only_cancelled_reads_is_timeout() {
         let mut received = VecDeque::new();
 
-        let result = settle(vec![aborted(), aborted()], &mut received);
+        let result = settle(vec![nothing_came(), nothing_came()], &mut received);
 
         assert!(matches!(result, Err(omnigear_core::Error::Timeout)));
     }
@@ -281,7 +271,7 @@ mod tests {
     fn settle_with_failure_and_no_report_is_its_error() {
         let mut received = VecDeque::new();
 
-        let result = settle(vec![aborted(), gone()], &mut received);
+        let result = settle(vec![nothing_came(), gone()], &mut received);
 
         assert!(matches!(result, Err(omnigear_core::Error::Disconnected)));
     }

@@ -15,5 +15,10 @@ thiserror.workspace = true
 windows.workspace = true
 windows-numerics.workspace = true
 
+# Tests stand in a named pipe for a HID collection: the same overlapped
+# reads and writes, without a device plugged in.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Pipes"] }
+
 [lints]
 workspace = true
