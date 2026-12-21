@@ -1,11 +1,12 @@
 # Checks the running app on a real Windows 11 desktop: the taskbar widget, its
-# clicks, closing to the background, a second launch and Explorer restarts.
+# clicks, the tray icon, closing to the background, a second launch and Explorer
+# restarts.
 # The app runs with simulated mice (`--sample-devices`), so no hardware is
 # needed. This script is optional and CI does not run it.
 #
-# It takes over the mouse, so use a virtual machine or Windows Sandbox, or
-# leave the computer alone until it ends. The taskbar must not hide itself and
-# no program may be full screen: the checks look at the taskbar.
+# It takes over the mouse and presses keys, so use a virtual machine or Windows
+# Sandbox, or leave the computer alone until it ends. The taskbar must not hide
+# itself and no program may be full screen: the checks look at the taskbar.
 #
 # It refuses to start while OmniGear runs, and closes only the copies it
 # started. Screenshots and the messages of the app go to target/ui-check.
@@ -34,6 +35,9 @@ $ErrorActionPreference = 'Stop'
 $ChangedShare = 0.01
 # A pixel differs when one of its colour channels is further apart than this.
 $ChannelTolerance = 16
+$VK_RETURN = 0x0D
+$VK_ESCAPE = 0x1B
+$VK_UP = 0x26
 
 $cases = [ordered]@{}
 # The app of the running case, what a person should look at after it, and why
@@ -90,7 +94,7 @@ function Stop-Script([string]$Message) {
 # --- Windows and pictures ----------------------------------------------------
 
 function Initialize-Desktop {
-    Add-Type -AssemblyName System.Drawing
+    Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -109,6 +113,12 @@ public static class Desktop
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point
+    {
+        public int X, Y;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")]
@@ -124,11 +134,19 @@ public static class Desktop
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
 
@@ -166,6 +184,13 @@ public static class Desktop
         Rect rect;
         GetWindowRect(window, out rect);
         return rect;
+    }
+
+    // The top-level window that gets a click at this point of the screen.
+    public static IntPtr WindowAt(int x, int y)
+    {
+        const uint GA_ROOT = 2;
+        return GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), GA_ROOT);
     }
 
     // Share of the 32-bit pixels with a colour channel that differs by more
@@ -246,6 +271,17 @@ function Invoke-Click([int]$X, [int]$Y, [switch]$Right) {
     [Desktop]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
 }
 
+function Invoke-ClickInside($Rect, [switch]$Right) {
+    Invoke-Click (($Rect.Left + $Rect.Right) / 2) (($Rect.Top + $Rect.Bottom) / 2) -Right:$Right
+}
+
+# Presses a key, given by its virtual key code, in the window in front.
+function Send-Key([byte]$Key) {
+    $KEYEVENTF_KEYUP = 0x0002
+    [Desktop]::keybd_event($Key, 0, 0, [UIntPtr]::Zero)
+    [Desktop]::keybd_event($Key, 0, $KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+}
+
 # Copies a part of the screen. The caller disposes the bitmap.
 function New-ScreenBitmap($Rect) {
     $width = $Rect.Right - $Rect.Left
@@ -294,6 +330,168 @@ function Compare-Picture($A, $B) {
         return 1.0
     }
     [Desktop]::DifferentShare($A.Bytes, $B.Bytes, $ChannelTolerance)
+}
+
+# --- Notification area -------------------------------------------------------
+
+# The buttons of the notification area in $Window, the taskbar or its overflow,
+# left to right; none when they cannot be read. Windows translates their names,
+# so its own buttons are told apart by id, class and symbol.
+function Get-TrayButtons([IntPtr]$Window) {
+    $element = [Windows.Automation.AutomationElement]
+    # Reads everything at once: a button can go away at any time.
+    $request = New-Object Windows.Automation.CacheRequest
+    $request.TreeFilter = [Windows.Automation.Automation]::RawViewCondition
+    $request.TreeScope = [Windows.Automation.TreeScope]'Element, Children'
+    foreach ($property in 'AutomationId', 'ClassName', 'Name', 'BoundingRectangle') {
+        $request.Add($element::"${property}Property")
+    }
+    $active = $request.Activate()
+    try {
+        $found = $element::FromHandle($Window).FindAll(
+            [Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    } catch [Management.Automation.MethodInvocationException] {
+        # UI Automation itself failed; anything else is an error of this script.
+        return
+    } finally {
+        $active.Dispose()
+    }
+    # A collapsed button is listed too, but has no size.
+    $found | Where-Object {
+        $rect = $_.Cached.BoundingRectangle
+        $_.Cached.ClassName -like 'SystemTray.*' -and -not $rect.IsEmpty -and $rect.Width -gt 0 -and $rect.Height -gt 0
+    } | ForEach-Object {
+        [pscustomobject]@{
+            IsApp = $_.Cached.AutomationId -eq 'NotifyItemIcon'
+            Class = $_.Cached.ClassName
+            Name = $_.Cached.Name
+            Symbol = -join ($_.CachedChildren | ForEach-Object { $_.Cached.Name })
+            Rect = $_.Cached.BoundingRectangle
+        }
+    } | Sort-Object { $_.Rect.Left }
+}
+
+# The open window with the icons that are not on the taskbar, or $null.
+function Get-TrayOverflow {
+    [Desktop]::FindWindows([IntPtr]::Zero, 'TopLevelWindowForOverflowXamlIsland', 0) |
+        Where-Object { [Desktop]::IsWindowVisible($_) } | Select-Object -First 1
+}
+
+# Clicks $Opener and gives the overflow time to open. A click can get lost, and
+# the button goes away with the last hidden icon, so this is no error.
+function Open-TrayOverflow($Opener) {
+    $before = [Desktop]::GetForegroundWindow()
+    Invoke-ClickInside $Opener.Rect
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt 1.5) {
+        if (Get-TrayOverflow) {
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    # Close whatever opened instead.
+    if ([Desktop]::GetForegroundWindow() -ne $before) {
+        Send-Key $VK_ESCAPE
+    }
+}
+
+# Looks once for the tray icon of the app, on the taskbar and in the overflow,
+# which it opens for the next look. Rect is where the icon is; Reason tells why
+# this look cannot say. Without both the icon is surely not there.
+function Read-Tray {
+    $taskbar = Get-Taskbar
+    $buttons = @(if ($taskbar) { Get-TrayButtons $taskbar.Handle })
+    $overflow = Get-TrayOverflow
+    $hidden = @(if ($overflow) { Get-TrayButtons $overflow })
+    $icon = $buttons + $hidden | Where-Object { $_.IsApp -and $_.Name -like 'OmniGear*' } | Select-Object -First 1
+    if ($icon) {
+        return [pscustomobject]@{ Rect = $icon.Rect; Reason = $null }
+    }
+
+    # Left of the app icons there is only the button that opens the overflow,
+    # and only while there are hidden icons.
+    $first = $buttons | Where-Object { $_.Class -eq 'SystemTray.NormalButton' } | Select-Object -First 1
+    # Chevrons up and down of the Windows symbol font.
+    $chevrons = [char]0xE971, [char]0xE972
+
+    $reason = $null
+    if ($buttons.Count -eq 0) {
+        # Windows has buttons of its own there, such as the clock.
+        $reason = 'the notification area cannot be read'
+    } elseif ($overflow) {
+        if ($hidden.Count -eq 0) {
+            $reason = 'the hidden icons cannot be read'
+        }
+    } elseif ($first -and -not $first.IsApp) {
+        if ($first.Symbol -in $chevrons) {
+            $reason = 'the hidden icons do not open'
+            # When the button has just appeared, the widgets still make room for
+            # it, and a click would hit one of them.
+            if (-not (Get-Widgets | Where-Object { $_.Visible -and $_.Rect.Right -gt $first.Rect.Left })) {
+                Open-TrayOverflow $first
+            }
+        } else {
+            $reason = 'the button for hidden icons cannot be told from the other buttons'
+        }
+    }
+    [pscustomobject]@{ Rect = $null; Reason = $reason }
+}
+
+# Where the tray icon of the app is, or $null when two looks in a row agree that
+# it is not there. Leaves the overflow open. Skips the case when no look can say.
+function Find-TrayIcon {
+    $misses = 0
+    $reason = 'the notification area keeps changing'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $look = Read-Tray
+        if ($look.Rect) {
+            return $look.Rect
+        }
+        if ($look.Reason) {
+            $reason = $look.Reason
+            $misses = 0
+        } else {
+            $misses++
+        }
+        if ($misses -eq 2) {
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($watch.Elapsed.TotalSeconds -lt 8)
+    Skip-Case $reason
+}
+
+# Where the tray icon is once a click reaches it. A notification can lie over
+# the hidden icons, and a right click on it offers to turn notifications off.
+function Get-UncoveredTrayIcon {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $icon = Find-TrayIcon
+        Assert-That $icon 'the tray icon went away'
+        $top = [Desktop]::WindowAt(($icon.Left + $icon.Right) / 2, ($icon.Top + $icon.Bottom) / 2)
+        if ($top -eq (Get-TrayOverflow) -or $top -eq (Get-Taskbar).Handle) {
+            return $icon
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($watch.Elapsed.TotalSeconds -lt 20)
+    Skip-Case 'something covers the tray icon, such as a notification'
+}
+
+function Close-TrayOverflow {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($overflow = Get-TrayOverflow) {
+        if ($watch.Elapsed.TotalSeconds -gt 3) {
+            Write-Host '     the hidden icons are still open' -ForegroundColor Yellow
+            return
+        }
+        # The key goes to the window in front, and Windows may refuse to change it.
+        [void][Desktop]::SetForegroundWindow($overflow)
+        if ([Desktop]::GetForegroundWindow() -eq $overflow) {
+            Send-Key $VK_ESCAPE
+        }
+        Start-Sleep -Milliseconds 200
+    }
 }
 
 # --- The app -----------------------------------------------------------------
@@ -361,8 +559,7 @@ function Wait-AppWindow([bool]$Visible) {
 }
 
 function Invoke-WidgetClick {
-    $rect = (Wait-Widget).Rect
-    Invoke-Click (($rect.Left + $rect.Right) / 2) (($rect.Top + $rect.Bottom) / 2)
+    Invoke-ClickInside (Wait-Widget).Rect
 }
 
 # The picture of the only widget once it no longer moves or changes.
@@ -450,6 +647,62 @@ Add-Case 'battery-change' 'the widget changes with the battery level, and back' 
     # The level a simulated mouse starts with.
     Send-Command '1 85'
     Wait-WidgetPicture $before $false
+}
+
+# The tray cases come before low-battery: its notification covers the icons.
+Add-Case 'exit-no-icon' 'Exit in the tray menu ends the app and takes the icon away' {
+    # Mouse 1 is ffff:0001; without its widget the app needs the icon.
+    Start-App -Arguments '--hidden' -Preferences 'taskbar.ffff:0001 = false'
+    [void](Wait-Until 'the tray icon' { Find-TrayIcon })
+
+    Invoke-ClickInside (Get-UncoveredTrayIcon) -Right
+    [void](Wait-Until 'the menu of the tray icon' {
+        $menu = [Desktop]::FindWindows([IntPtr]::Zero, '#32768', $app.Id) | Select-Object -First 1
+        # The keys go to the window in front.
+        $menu -and [Desktop]::IsWindowVisible($menu) -and (Get-AppWindow).InFront
+    })
+    # Up from the top selects the last entry, Exit.
+    Send-Key $VK_UP
+    Send-Key $VK_RETURN
+
+    Assert-That ($app.WaitForExit(10000)) 'the app still runs 10 s after Exit'
+    Assert-That ($app.ExitCode -eq 0) "the app ended with exit code $($app.ExitCode)"
+    # Windows also drops the icon of a process that was killed, so this cannot
+    # tell who removed it.
+    [void](Wait-Until 'the tray icon to go away' { -not (Find-TrayIcon) })
+}
+
+Add-Case 'more-than-fit' 'widgets fill the taskbar without overlap, the tray icon stands for the rest' {
+    $mostMice = 30
+    Start-App -Arguments '--hidden'
+    [void](Wait-Widget)
+    [void](Wait-Until 'no tray icon while the widget is there' { -not (Find-TrayIcon) })
+
+    $mice = 1
+    $allPlaced = { @(Get-Widgets | Where-Object { $_.Visible }).Count -eq $mice }
+    do {
+        if ($mice -eq $mostMice) {
+            Skip-Case "the taskbar has room for $mostMice widgets"
+        }
+        Send-Command 'add'
+        $mice++
+        # A mouse that does not fit has a hidden widget.
+        [void](Wait-Until "the widget of mouse $mice" { @(Get-Widgets).Count -eq $mice })
+        [void](Wait-Until "a place for mouse $mice or the tray icon" { (& $allPlaced) -or (Find-TrayIcon) })
+        # The icon may show only until the widget has its place.
+        for ($reads = 0; $reads -lt 5 -and -not (& $allPlaced); $reads++) {
+            Start-Sleep -Milliseconds 200
+        }
+    } while (& $allPlaced)
+
+    $placed = @(Get-Widgets | Where-Object { $_.Visible })
+    Assert-That ($placed.Count -lt $mice) 'the last widget got its place late'
+    Assert-That ($placed.Count -gt 0) "none of the $mice widgets shows"
+    for ($i = 1; $i -lt $placed.Count; $i++) {
+        $left, $right = $placed[$i - 1].Rect, $placed[$i].Rect
+        Assert-That ($left.Right -le $right.Left) "the widgets $left and $right overlap"
+    }
+    [void](Wait-Until 'the tray icon' { Find-TrayIcon })
 }
 
 Add-Case 'low-battery' 'the widget changes at 15 %; screenshot of the notification' {
@@ -589,8 +842,8 @@ if ([Desktop]::FindWindows([IntPtr]::Zero, 'OmniGearWindow', 0).Count -gt 0) {
 }
 
 if (-not $Yes) {
-    Write-Host "This runs $($names.Count) case(s) on this desktop; all of them take about 15 seconds."
-    Write-Host 'It moves the mouse and clicks: do not touch the mouse or keyboard until it ends.'
+    Write-Host "This runs $($names.Count) case(s) on this desktop; all of them take about 20 seconds."
+    Write-Host 'It moves the mouse, clicks and presses keys: do not touch the mouse or keyboard until it ends.'
     if ($AllowDesktopChanges -and $names -contains 'explorer-restart') {
         Write-Host 'It also restarts Explorer, which closes its folder windows.'
     }
@@ -636,6 +889,7 @@ foreach ($name in $names) {
     } finally {
         # Also after Ctrl+C.
         $notEnded = Stop-App $name
+        Close-TrayOverflow
     }
 
     if ($failure -or $notEnded) {

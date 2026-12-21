@@ -86,6 +86,7 @@ scripts/check-commit-msg.sh  the commit message rule (hook + CI)
 scripts/setup-hooks.ps1 enables .githooks/ (once after cloning)
 scripts/size-check.ps1  the size budget of omnigear-app.exe
 scripts/screenshots.ps1 renders every page in every language to PNG
+scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
 cliff.toml              how git-cliff turns commits into CHANGELOG.md
@@ -476,6 +477,9 @@ that fits our architecture.
 - A new control or flow gets a test in
   `crates/omnigear-app/tests/pages/flows.rs`: it drives the real page by mouse
   and keyboard and checks what is shown and the effects asked for.
+- What needs a real desktop (taskbar, tray icon, windows) is a case in the
+  optional `scripts/ui-check.ps1`: a new case is one `Add-Case` block there.
+  Name it in the matching check of [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md).
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.

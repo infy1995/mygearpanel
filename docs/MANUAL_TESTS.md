@@ -5,14 +5,39 @@
 Run these on Windows 11 with a device that has a battery connected. Each check
 says what you should see.
 
+## Checks a script can do
+
+`scripts/ui-check.ps1` does part of the checks below by itself, with simulated
+mice, so no device is needed. It is optional and CI does not run it.
+
+It moves the mouse, clicks and presses keys: run it in a virtual machine or
+Windows Sandbox, or do not touch the computer until it ends. Close OmniGear
+first. The taskbar must not hide itself and no program may be full screen.
+
+```powershell
+.\scripts\ui-check.ps1 -List                 # names the cases, starts nothing
+.\scripts\ui-check.ps1                       # builds a release, runs every case
+.\scripts\ui-check.ps1 -Case exit-no-icon    # runs one case
+.\scripts\ui-check.ps1 -AllowDesktopChanges  # also restarts Explorer
+```
+
+Screenshots and the messages of the app go to `target/ui-check`. Two of the
+screenshots need a person to judge them; the script says what to look for.
+A case that the desktop does not allow ends as SKIP with the reason.
+
+A check that a case covers names it as "Script". What the case leaves out is
+still to be done by hand.
+
 ## Checks
 
 1. **Scaling.** Set the display scaling to 100 %, 125 % and 150 % (sign out
    and in when Windows asks). The widget stays 72 × 32 dip, centred
    vertically on the taskbar, with its right edge left of the notification
-   area and clear of other programs' items there.
+   area and clear of other programs' items there. Script: `widget-visible`, at
+   the current scaling only; it does not check the size.
 2. **Explorer restart.** In PowerShell run `Stop-Process -Name explorer`
    (Windows restarts it). The widgets and the tray icon come back.
+   Script: `explorer-restart`, the widget only.
 3. **Auto-hide taskbar.** Turn on "Automatically hide the taskbar". The
    widgets slide in and out together with the taskbar, as if they were part of
    it. The tray icon does not flicker (appear and disappear) meanwhile.
@@ -22,20 +47,23 @@ says what you should see.
 5. **More widgets than fit.** Connect more devices than the free space
    holds (or narrow the space with other programs' items). The widgets that
    fit show in sidebar order; the tray icon appears and its tooltip lists the
-   rest.
+   rest. Script: `more-than-fit`, without the order and the tooltip.
 6. **Exit while hidden.** Close the window (it keeps running), then choose
    Exit from the tray menu. The process ends and no ghost tray icon stays
-   (hover the area to check).
+   (hover the area to check). Script: `close-keeps-running` closes the window,
+   `exit-no-icon` chooses Exit after a hidden start.
 7. **Second launch while hidden.** Close the window, then start OmniGear
    again. The hidden window comes to the front; no second process stays.
+   Script: `second-launch`, after a hidden start.
 8. **Low battery.** With the tray icon hidden (not pinned), let a device drop
    to 20 % or less, or reconnect one that is low. One notification appears,
    and not again on every reconnect while the level stays low.
+   Script: `low-battery`, one drop to 15 %; judge its screenshot.
 9. **Mixed DPI.** With two monitors at different scaling, the tray icon's size
    follows the taskbar it is on.
 10. **Widget click.** Click a real widget: the OmniGear window comes to the
     front, on that device's page. Click again: the window hides. Another click
-    shows it again.
+    shows it again. Script: `widget-click`, without the page.
 11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" for
     a device. The tray icon shows and its tooltip text lists that device's
     level.
@@ -53,28 +81,30 @@ says what you should see.
 15. **Device not connected.** Switch the mouse off. Its widget stays in its
     place, turns muted without a fill and keeps its last level. Its tooltip
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
-    as before.
+    as before. Script: `device-lost`, without the tooltip; judge its screenshot.
 
 ## Results
 
 Run on 2026-12-20 and 2026-12-21. "Sandbox" is a clean Windows 11 in Windows
-Sandbox with a simulated mouse and real pointer input; "owner" is the owner's
-desktop with a real mouse. "Not yet run" marks what is left.
+Sandbox with a simulated mouse and real pointer input; "sandbox, script" is
+`scripts/ui-check.ps1` there, on 2026-12-21, at 100 % scaling: every case passed
+three times in Windows PowerShell 5.1 and once in PowerShell 7. "Owner" is the
+owner's desktop with a real mouse. "Not yet run" marks what is left.
 
 | Check | Result |
 | ----- | ------ |
-| 1 Scaling | owner: OK |
-| 2 Explorer restart | sandbox: OK, the widget comes back |
+| 1 Scaling | owner: OK; sandbox, script: place OK at 100 % only |
+| 2 Explorer restart | sandbox: OK, the widget comes back; sandbox, script: OK, the same |
 | 3 Auto-hide | owner: OK, slides smoothly with the taskbar; sandbox: OK (no slide animation there) |
 | 4 Full-screen app | owner: OK; sandbox: OK, nothing over a full-screen window |
-| 5 More widgets than fit | sandbox: OK, 4 of 7 shown and the tray icon appears; the tooltip list is only unit-tested |
-| 6 Exit while hidden | owner: OK |
-| 7 Second launch | owner: OK |
-| 8 Low battery | owner's desktop, simulated mouse: OK, the notification shows with the tray icon hidden; once per drop is unit-tested |
+| 5 More widgets than fit | sandbox: OK, 4 of 7 shown and the tray icon appears; sandbox, script: OK, no overlap, the tray icon appears; the tooltip list is only unit-tested |
+| 6 Exit while hidden | owner: OK; sandbox, script: OK, the process ends and the icon goes |
+| 7 Second launch | owner: OK; sandbox, script: OK |
+| 8 Low battery | owner's desktop, simulated mouse: OK, the notification shows with the tray icon hidden; once per drop is unit-tested; sandbox, script: OK, one notification at 15 % |
 | 9 Mixed DPI | not yet run |
-| 10 Widget click | owner: OK (opens the window); sandbox: OK (hides and shows it in turn) |
+| 10 Widget click | owner: OK (opens the window); sandbox: OK (hides and shows it in turn); sandbox, script: OK, the same |
 | 11 Tooltip, widget off | owner: OK |
 | 12 Widget tooltip | owner: OK; sandbox: OK in the current Windows style |
 | 13 Notification click | not yet run; maps to the tray icon's click (unit test) |
 | 14 Start with Windows | not yet run; see also #21 |
-| 15 Device not connected | owner: OK |
+| 15 Device not connected | owner: OK; sandbox, script: OK, muted without a fill in its place, and back |
