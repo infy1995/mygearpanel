@@ -317,7 +317,8 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
             Label::new(percent(85)).role(TextRole::Display).into(),
             Label::new(strings.discharging).role(TextRole::Muted).into(),
         ])
-        .spacing(Space::Xs),
+        .spacing(Space::Xs)
+        .width(Length::Fill),
     ])
     .spacing(Space::L);
     let headset = Element::row(vec![
@@ -328,7 +329,8 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
                 .role(TextRole::Muted)
                 .into(),
         ])
-        .spacing(Space::Xs),
+        .spacing(Space::Xs)
+        .width(Length::Fill),
     ])
     .spacing(Space::L);
     let buttons = Element::column(vec![
@@ -340,9 +342,9 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
             Button::secondary(strings.reset)
                 .on_click(Msg::Gallery(GalleryMsg::SelectTab(0)))
                 .into(),
-            Button::primary(strings.disabled).into(),
         ])
         .spacing(Space::S),
+        Button::primary(strings.disabled).into(),
         Button::link(strings.show_all_settings)
             .on_click(Msg::Gallery(GalleryMsg::SelectTab(0)))
             .into(),
@@ -464,6 +466,31 @@ mod tests {
         let texts = canvas.texts();
         for expected in strings.gallery_tabs {
             assert!(texts.contains(&expected), "{expected} missing in {texts:?}");
+        }
+    }
+
+    /// Asserts that `element` and everything in it end left of `right`.
+    fn assert_ends_before(element: &Element<Msg>, right: f32) {
+        let rect = element.rect();
+        assert!(rect.right() <= right, "{rect:?} ends after {right}");
+        for child in element.children() {
+            assert_ends_before(child, right);
+        }
+    }
+
+    #[test]
+    fn gallery_status_and_button_cards_hold_their_content_at_minimum_width() {
+        let theme = Theme::dark();
+        let width = 880.0 - 2.0 * theme.spacing.get(Space::Xxl);
+        for language in Language::ALL {
+            let mut canvas = RecordingCanvas::new();
+            let mut row = status_and_buttons(language.strings());
+
+            row.layout(Rect::new(0.0, 0.0, width, 300.0), &mut canvas, &theme);
+
+            for card in row.children() {
+                assert_ends_before(card, card.rect().right());
+            }
         }
     }
 }
