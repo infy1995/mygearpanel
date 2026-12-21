@@ -504,6 +504,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         let deadline = Instant::now() + timeout;
         let mut buf = [0; READ_BUFFER_LEN];
+        let mut read_once = false;
         loop {
             while let Some(notification) = self.notifications.pop_front() {
                 if let Some(event) = self.event_of(notification) {
@@ -511,9 +512,11 @@ impl<T: Transport> Device for LogitechMouse<T> {
                 }
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+            // A zero timeout still collects a report that already arrived.
+            if remaining.is_zero() && read_once {
                 return Ok(None);
             }
+            read_once = true;
             let len = match self.transport.read(&mut buf, remaining) {
                 Ok(len) => len,
                 Err(Error::Timeout) => return Ok(None),

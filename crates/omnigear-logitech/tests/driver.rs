@@ -686,6 +686,19 @@ fn link_down_right_after_connect_is_disconnected() {
 }
 
 #[test]
+fn poll_event_without_waiting_collects_an_arrived_report() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+
+    let event = mouse.poll_event(Duration::ZERO).unwrap();
+    let nothing = mouse.poll_event(Duration::ZERO).unwrap();
+
+    assert_eq!(event, Some(DeviceEvent::Disconnected));
+    assert_eq!(nothing, None);
+}
+
+#[test]
 fn poll_event_off_then_on_is_disconnected_then_connected() {
     let (mut mouse, transport) = connect_receiver().unwrap();
     // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
