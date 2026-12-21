@@ -714,7 +714,7 @@ fn interface_id(path: &str) -> String {
 
 /// Returns `timeout` in whole milliseconds, capped below `INFINITE` so a
 /// wait always ends.
-fn timeout_millis(timeout: Duration) -> u32 {
+pub(crate) fn timeout_millis(timeout: Duration) -> u32 {
     u32::try_from(timeout.as_millis())
         .unwrap_or(u32::MAX - 1)
         .min(u32::MAX - 1)

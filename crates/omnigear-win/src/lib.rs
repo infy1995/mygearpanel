@@ -20,6 +20,8 @@
 //!   `omnigear_core::Transport` over one collection (`HidTransport`) or
 //!   over all collections of one interface (`HidInterfaceTransport`),
 //! - tells whether a program runs (`is_process_running`, `any_process_running`),
+//! - sleeps until a HID report arrives or another thread sets a
+//!   `WakeEvent` (`wait_for_any`),
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
 //!   running copy's window to the front (`show_running_window`).
 //!
@@ -67,6 +69,8 @@ mod tooltip;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod wake;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
@@ -83,5 +87,7 @@ pub use locale::user_language;
 pub use process::{any_process_running, is_process_running};
 #[cfg(windows)]
 pub use screenshot::render_to_png;
+#[cfg(windows)]
+pub use wake::{WakeEvent, wait_for_any};
 #[cfg(windows)]
 pub use window::{Shell, WindowConfig, run_app};
