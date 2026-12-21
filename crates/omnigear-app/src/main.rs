@@ -32,6 +32,8 @@
 use std::process::ExitCode;
 
 use omnigear_app::options::Options;
+#[cfg(windows)]
+use omnigear_app::wake::{CommandInbox, CommandSender};
 use velopack::VelopackApp;
 
 /// Longest time the app waits for its threads after the window closed (they
@@ -72,11 +74,10 @@ fn main() -> ExitCode {
 /// Returns an error if the window or the screenshot cannot be created.
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), omnigear_win::Error> {
-    use std::sync::mpsc;
-
     use omnigear_app::app::{self, APP_NAME, DeviceSummary, Effect, Model};
     use omnigear_app::devices::{self, Command};
     use omnigear_app::preferences::{self, Preferences};
+    use omnigear_app::wake;
     use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
     use omnigear_ui::{Size, Theme};
@@ -151,12 +152,12 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     // The worker reports its first list soon; until then the page says
     // it is searching instead of "no devices".
     model.searching = true;
-    let (commands, receiver) = mpsc::channel();
+    let (commands, worker_input) = split_channel(wake::channel());
     let mut worker = None;
     let result = omnigear_win::run_app(
         &config,
         model,
-        |proxy| match devices::spawn(proxy.clone(), receiver) {
+        |proxy| match worker_input.and_then(|inbox| devices::spawn(proxy.clone(), inbox)) {
             Ok(handle) => worker = Some(handle),
             Err(err) => {
                 eprintln!("error: cannot start the device worker: {err}");
@@ -167,9 +168,10 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             Effect::None => {}
             Effect::CheckForUpdates => omnigear_app::start_update_check(proxy),
             Effect::ApplySetting(device, setting) => {
-                // Fails only if the worker could not start; that was
-                // reported then.
-                let _ = commands.send(Command::Apply(device, setting));
+                // Fails only if the worker could not start, which was reported.
+                if let Some(commands) = &commands {
+                    let _ = commands.send(Command::Apply(device, setting));
+                }
             }
             Effect::ShowWindow => shell.show_window(),
             Effect::ToggleWindow => shell.toggle_window(),
@@ -189,6 +191,19 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     // turn.
     wait_for_threads(worker.into_iter().chain(saver));
     result
+}
+
+/// Splits the command channel into the UI's sender and the device worker's
+/// end. Without a wake event there is neither; the error is reported when
+/// the worker should start.
+#[cfg(windows)]
+fn split_channel(
+    channel: std::io::Result<(CommandSender, CommandInbox)>,
+) -> (Option<CommandSender>, std::io::Result<CommandInbox>) {
+    match channel {
+        Ok((sender, inbox)) => (Some(sender), Ok(inbox)),
+        Err(error) => (None, Err(error)),
+    }
 }
 
 /// Waits until `threads` end, at most [`THREADS_EXIT_WAIT`] for all of them.

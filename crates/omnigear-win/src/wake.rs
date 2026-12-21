@@ -9,7 +9,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::Duration;
 
 use omnigear_core::WaitHandle;
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::PCWSTR;
 
@@ -84,12 +84,15 @@ pub fn wait_for_any(
     if waited == WAIT_TIMEOUT {
         return Ok(None);
     }
+    if waited == WAIT_FAILED {
+        return Err(windows::core::Error::from_thread().into());
+    }
     let index = waited.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
     if index < events.len() {
-        Ok(Some(index))
-    } else {
-        Err(windows::core::Error::from_thread().into())
+        return Ok(Some(index));
     }
+    // WAIT_ABANDONED_n: only mutexes are abandoned, and none is waited on.
+    Err(windows::core::Error::new(E_FAIL, format!("unexpected wait result {:#x}", waited.0)).into())
 }
 
 #[cfg(test)]

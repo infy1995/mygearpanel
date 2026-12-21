@@ -163,9 +163,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   them. On a reconnect it first calls `Device::take_control` (Logitech:
   back to host mode, the mouse wakes in onboard mode), then sends the
   values. Requests for the same setting are merged, so only the latest
-  value is sent. Setting `OMNIGEAR_LOG=<file>` makes the worker append a
-  diagnostic log (raw notification bytes, device events, rescans, every
-  value sent or read).
+  value is sent. Between turns the worker sleeps until a device's HID
+  read event (`Device::wait_handles`), a command (the UI's
+  `wake::CommandSender` sets an event after every send and when dropped)
+  or the next deadline (G HUB check, rescan while a device is missing,
+  settings file); it has no poll period. Setting `OMNIGEAR_LOG=<file>`
+  makes the worker append a diagnostic log (raw notification bytes, device
+  events, rescans, every value sent or read).
 
 ## Updates
 

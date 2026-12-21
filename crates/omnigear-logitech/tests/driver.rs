@@ -699,6 +699,37 @@ fn poll_event_without_waiting_collects_an_arrived_report() {
 }
 
 #[test]
+fn poll_event_without_waiting_reads_past_reports_that_are_no_event() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+
+    let event = mouse.poll_event(Duration::ZERO).unwrap();
+
+    assert_eq!(event, Some(DeviceEvent::Disconnected));
+}
+
+#[test]
+fn poll_event_without_waiting_reads_every_report_that_arrived() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // A long burst that is no event (the receiver repeating its link
+    // state), then a change; nothing may stay behind for a caller that
+    // sleeps until the next report.
+    for _ in 0..100 {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+        transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    }
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+
+    let event = mouse.poll_event(Duration::ZERO).unwrap();
+
+    assert_eq!(event, Some(DeviceEvent::Disconnected));
+}
+
+#[test]
 fn poll_event_off_then_on_is_disconnected_then_connected() {
     let (mut mouse, transport) = connect_receiver().unwrap();
     // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched off

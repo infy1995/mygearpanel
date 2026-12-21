@@ -15,6 +15,11 @@
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write.
 //!
+//! Between turns the worker sleeps until a device has a report, a command
+//! arrives or the next check is due: the G HUB check, a rescan while a
+//! device is missing, the settings file. It does not wake on a timer
+//! otherwise.
+//!
 //! The UI sends [`Command`]s; the worker answers with [`Msg`]s through a
 //! [`Proxy`]. Requests for the same setting are merged: only the latest
 //! value is sent, so a held arrow key costs one write in flight plus one
@@ -25,18 +30,21 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, io};
 
 use omnigear_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Setting, SettingKind,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Setting,
+    SettingKind, WaitHandle,
 };
 use omnigear_ui::Proxy;
 
 use crate::app::Msg;
 use crate::settings_store::{DeviceKey, SettingsStore};
+use crate::wake::{CommandInbox, Wake};
 
 /// How often the HID devices are listed again while a device is missing.
 ///
@@ -68,11 +76,10 @@ pub const LOG_ENV: &str = "OMNIGEAR_LOG";
 /// within this time are saved together.
 pub const SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// Longest time one turn of the worker waits for device events or commands.
-///
-/// It bounds how late a command is handled while the worker waits for
-/// events; the wait itself sleeps in the OS, so the CPU stays idle.
-const POLL_TIMEOUT: Duration = Duration::from_millis(100);
+/// Most events taken from one device in one turn; the rest is taken in the
+/// next turn, so a device that never stops reporting cannot stall the
+/// others or the commands.
+const DRAIN_LIMIT: usize = 32;
 
 /// Something the UI asks the worker to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,11 +193,38 @@ pub trait Environment {
 
     /// Returns whether G HUB runs now.
     fn is_g_hub_running(&mut self) -> bool;
+
+    /// Sleeps until one of `handles` (of the open devices) is signalled, a
+    /// command arrives or `timeout` has passed (`None`: no limit).
+    fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome;
 }
 
-/// The real system: HID discovery and the Windows process list.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemEnvironment;
+/// Why [`Environment::wait`] returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitOutcome {
+    /// The handle at this index is signalled: a device has a report.
+    Handle(usize),
+    /// A command was sent, or the last command sender is gone.
+    Command,
+    /// The timeout passed.
+    Timeout,
+}
+
+/// The real system: HID discovery, the Windows process list and the
+/// [`Wake`] the UI sets after sending a command.
+#[derive(Debug)]
+pub struct SystemEnvironment {
+    wake: Arc<Wake>,
+}
+
+impl SystemEnvironment {
+    /// Creates the system environment; its waits also end when `wake` is
+    /// set.
+    #[must_use]
+    pub const fn new(wake: Arc<Wake>) -> Self {
+        Self { wake }
+    }
+}
 
 impl Environment for SystemEnvironment {
     fn discover(
@@ -203,6 +237,10 @@ impl Environment for SystemEnvironment {
 
     fn is_g_hub_running(&mut self) -> bool {
         g_hub_running()
+    }
+
+    fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome {
+        self.wake.wait(handles, timeout)
     }
 }
 
@@ -264,6 +302,9 @@ pub struct Worker<E, S> {
     /// When the settings file is written next; `None` while nothing
     /// changed since the last write.
     save_due: Option<Instant>,
+    /// Whether a device still had events after [`DRAIN_LIMIT`] of them;
+    /// the worker then does not sleep.
+    events_waiting: bool,
     /// The time of the current turn.
     now: Instant,
     log: EventLog,
@@ -287,6 +328,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             next_rescan: now,
             next_g_hub_check: now,
             save_due: None,
+            events_waiting: false,
             now,
             log: EventLog {
                 file: None,
@@ -338,38 +380,64 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.rescan(now);
     }
 
-    /// Handles commands, device events and due checks once, and writes the
-    /// settings file once [`SAVE_DELAY`] has passed since the last change.
+    /// Handles commands, device events and due checks once, writes the
+    /// settings file once [`SAVE_DELAY`] has passed since the last change,
+    /// then sleeps until a device has a report, a command arrives or the
+    /// next check is due.
     ///
-    /// Waits up to 100 ms for device events, or for a command while no
-    /// device is open. Returns `false` when the worker should stop: the UI
-    /// is gone or no command sender is left.
+    /// Returns `false` when the worker should stop: the UI is gone or no
+    /// command sender is left.
     pub fn turn(&mut self, commands: &Receiver<Command>, now: Instant) -> bool {
         self.now = now;
         if !self.take_commands(commands) || !self.apply_pending(commands) {
             return false;
         }
-        if self.slots.iter().any(|slot| slot.device.is_some()) {
-            self.poll_events();
-        } else {
-            match commands.recv_timeout(POLL_TIMEOUT) {
-                Ok(command) => self.queue(command),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return false,
-            }
-        }
+        self.poll_events();
         if now >= self.next_g_hub_check {
             self.check_g_hub(now);
         }
         self.forget_lost(now);
-        let missing = self.slots.is_empty() || self.slots.iter().any(|slot| !slot.connected);
-        if missing && now >= self.next_rescan {
+        if self.is_missing() && now >= self.next_rescan {
             self.rescan(now);
         }
         if self.save_due.is_some_and(|due| now >= due) {
             self.save_now();
         }
-        !self.stopped
+        if self.stopped {
+            return false;
+        }
+        let handles: Vec<WaitHandle> = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.device.as_ref())
+            .flat_map(|device| device.wait_handles())
+            .collect();
+        let timeout = if self.events_waiting {
+            Some(Duration::ZERO)
+        } else {
+            self.next_deadline()
+                .map(|due| due.saturating_duration_since(now))
+        };
+        // Whatever woke the worker, the next turn takes the commands and
+        // collects the reports of every open device.
+        let _ = self.environment.wait(&handles, timeout);
+        self.take_commands(commands)
+    }
+
+    /// Tells whether a device is missing: none was found yet, or one does
+    /// not answer. Only then is it looked for again.
+    fn is_missing(&self) -> bool {
+        self.slots.is_empty() || self.slots.iter().any(|slot| !slot.connected)
+    }
+
+    /// Returns when the next check is due (the G HUB check, a rescan while
+    /// a device is missing, the settings file); it may have passed.
+    fn next_deadline(&self) -> Option<Instant> {
+        let rescan = self.is_missing().then_some(self.next_rescan);
+        [Some(self.next_g_hub_check), rescan, self.save_due]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -476,57 +544,73 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Waits for events of the open devices and handles them.
+    /// Collects and handles the events of every open device, without
+    /// waiting, until each has none left.
+    ///
+    /// Drivers and transports keep reports that no OS event announces any
+    /// more (notifications read while waiting for a reply, the report of a
+    /// second collection), so every device is asked until it has nothing.
+    /// After [`DRAIN_LIMIT`] events of one device the rest waits for the
+    /// next turn, which then comes without sleeping.
     fn poll_events(&mut self) {
-        let open = self
-            .slots
-            .iter()
-            .filter(|slot| slot.device.is_some())
-            .count();
-        let timeout = POLL_TIMEOUT / u32::try_from(open.max(1)).unwrap_or(1);
+        self.events_waiting = false;
         for index in 0..self.slots.len() {
-            let Some(device) = self.slots[index].device.as_mut() else {
-                continue;
-            };
-            let event = device.poll_event(timeout);
-            let notes = device.take_notes();
-            let name = &self.slots[index].info.name;
-            for note in notes {
-                self.log.note(|| format!("{name}: received {note}"));
+            let drained = (0..DRAIN_LIMIT).any(|_| !self.poll_device(index));
+            self.events_waiting |= !drained;
+        }
+    }
+
+    /// Collects one event of the device in slot `index`, without waiting,
+    /// and handles it. Returns whether there was one and the device is
+    /// still open.
+    ///
+    /// A device whose report cannot be collected is dropped with its
+    /// handles: its read event may stay signalled, and waiting on it again
+    /// would wake the worker at once, again and again.
+    fn poll_device(&mut self, index: usize) -> bool {
+        let Some(device) = self.slots[index].device.as_mut() else {
+            return false;
+        };
+        let event = device.poll_event(Duration::ZERO);
+        let notes = device.take_notes();
+        let name = &self.slots[index].info.name;
+        for note in notes {
+            self.log.note(|| format!("{name}: received {note}"));
+        }
+        if !matches!(event, Ok(None)) {
+            self.log.note(|| format!("{name}: event {event:?}"));
+        }
+        match event {
+            Ok(None) => return false,
+            Ok(Some(DeviceEvent::Connected)) => {
+                let slot = &mut self.slots[index];
+                slot.connected = true;
+                slot.lost_since = None;
+                if self.take_control(index) {
+                    self.sync(index);
+                }
+                self.publish();
             }
-            if !matches!(event, Ok(None)) {
-                self.log.note(|| format!("{name}: event {event:?}"));
+            Ok(Some(DeviceEvent::Disconnected)) => self.mark_disconnected(index),
+            Ok(Some(DeviceEvent::Battery(battery))) => {
+                self.slots[index].battery = Some(battery);
+                self.publish();
             }
-            match event {
-                Ok(None) => {}
-                Ok(Some(DeviceEvent::Connected)) => {
-                    let slot = &mut self.slots[index];
-                    slot.connected = true;
-                    slot.lost_since = None;
-                    if self.take_control(index) {
-                        self.sync(index);
-                    }
-                    self.publish();
-                }
-                Ok(Some(DeviceEvent::Disconnected)) => self.mark_disconnected(index),
-                Ok(Some(DeviceEvent::Battery(battery))) => {
-                    self.slots[index].battery = Some(battery);
-                    self.publish();
-                }
-                Err(error) => {
-                    // The handle is dead (cable pulled, receiver gone):
-                    // only a rescan can bring the device back.
-                    eprintln!("omnigear: {} lost: {error}", self.slots[index].info.name);
-                    self.log.note(|| "handle dropped".to_owned());
-                    // Forgetting counts from now, even if the device was
-                    // asleep long before.
-                    let slot = &mut self.slots[index];
-                    slot.device = None;
-                    slot.lost_since = Some(self.now);
-                    self.mark_disconnected(index);
-                }
+            Err(error) => {
+                // The handle is dead (cable pulled, receiver gone):
+                // only a rescan can bring the device back.
+                eprintln!("omnigear: {} lost: {error}", self.slots[index].info.name);
+                self.log.note(|| "handle dropped".to_owned());
+                // Forgetting counts from now, even if the device was
+                // asleep long before.
+                let slot = &mut self.slots[index];
+                slot.device = None;
+                slot.lost_since = Some(self.now);
+                self.mark_disconnected(index);
+                return false;
             }
         }
+        true
     }
 
     /// Forgets devices whose handle is gone and that have not come back
@@ -817,12 +901,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 /// Starts the device worker on its own thread.
 ///
 /// It loads the saved settings, then reports to `proxy` until the window is
-/// closed or `commands` has no sender left.
+/// closed or `inbox` has no sender left. Between turns it sleeps until a
+/// device has a report or a sender wakes it ([`crate::wake::channel`]).
 ///
 /// # Errors
 ///
 /// Returns the I/O error if the thread cannot be started.
-pub fn spawn(proxy: Proxy<Msg>, commands: Receiver<Command>) -> io::Result<JoinHandle<()>> {
+pub fn spawn(proxy: Proxy<Msg>, inbox: CommandInbox) -> io::Result<JoinHandle<()>> {
+    let CommandInbox { receiver, wake } = inbox;
     thread::Builder::new()
         .name("devices".to_owned())
         .spawn(move || {
@@ -831,13 +917,13 @@ pub fn spawn(proxy: Proxy<Msg>, commands: Receiver<Command>) -> io::Result<JoinH
                 .as_deref()
                 .map_or_else(SettingsStore::default, SettingsStore::load);
             let send = move |msg| proxy.send(msg);
-            let mut worker = Worker::new(SystemEnvironment, send, store, path);
+            let mut worker = Worker::new(SystemEnvironment::new(wake), send, store, path);
             if let Some(log) = env::var_os(LOG_ENV).filter(|value| !value.is_empty())
                 && let Err(error) = worker.log_to(Path::new(&log))
             {
                 eprintln!("omnigear: cannot open the log {}: {error}", log.display());
             }
-            worker.run(&commands);
+            worker.run(&receiver);
         })
 }
 
@@ -952,6 +1038,10 @@ mod tests {
         take_control_errors: VecDeque<Error>,
         /// Notes handed out by the next `take_notes` call.
         notes: Vec<String>,
+        /// What `wait_handles` returns; none unless a test sets them.
+        handles: Vec<WaitHandle>,
+        /// The timeout of every `poll_event` call.
+        poll_timeouts: Vec<Duration>,
     }
 
     type Shared = Arc<Mutex<Script>>;
@@ -1084,14 +1174,22 @@ mod tests {
             std::mem::take(&mut self.script.lock().unwrap().notes)
         }
 
-        fn poll_event(&mut self, _timeout: Duration) -> omnigear_core::Result<Option<DeviceEvent>> {
-            self.script
-                .lock()
-                .unwrap()
-                .events
-                .pop_front()
-                .unwrap_or(Ok(None))
+        fn poll_event(&mut self, timeout: Duration) -> omnigear_core::Result<Option<DeviceEvent>> {
+            let mut script = self.script.lock().unwrap();
+            script.poll_timeouts.push(timeout);
+            script.events.pop_front().unwrap_or(Ok(None))
         }
+
+        fn wait_handles(&self) -> Vec<WaitHandle> {
+            self.script.lock().unwrap().handles.clone()
+        }
+    }
+
+    /// One call of [`FakeEnvironment::wait`].
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Wait {
+        handles: Vec<WaitHandle>,
+        timeout: Option<Duration>,
     }
 
     /// Discovery results and the G HUB state, set by the test.
@@ -1109,6 +1207,12 @@ mod tests {
         watch: Option<PathBuf>,
         /// The saved DPI the file had at each `discover` call.
         seen_on_disk: Arc<Mutex<Vec<Option<Setting>>>>,
+        /// The handles and the timeout of every `wait` call.
+        waits: Arc<Mutex<Vec<Wait>>>,
+        /// Runs during the next `wait`, as if the UI sent something while
+        /// the worker sleeps; that `wait` then returns
+        /// [`WaitOutcome::Command`].
+        during_wait: Option<Box<dyn FnOnce()>>,
     }
 
     impl Environment for FakeEnvironment {
@@ -1136,6 +1240,21 @@ mod tests {
 
         fn is_g_hub_running(&mut self) -> bool {
             self.g_hub.load(Ordering::SeqCst)
+        }
+
+        // The test moves the clock with `turn_at`; the wait only records.
+        fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome {
+            self.waits.lock().unwrap().push(Wait {
+                handles: handles.to_vec(),
+                timeout,
+            });
+            match self.during_wait.take() {
+                Some(during_wait) => {
+                    during_wait();
+                    WaitOutcome::Command
+                }
+                None => WaitOutcome::Timeout,
+            }
         }
     }
 
@@ -1428,13 +1547,15 @@ mod tests {
         {
             let mut script = script.lock().unwrap();
             script.take_control_errors.push_back(Error::Disconnected);
-            script.events.extend([
-                Ok(Some(DeviceEvent::Disconnected)),
-                Ok(Some(DeviceEvent::Connected)),
-            ]);
+            script.events.push_back(Ok(Some(DeviceEvent::Disconnected)));
         }
         harness.turn_at(Duration::from_millis(10));
         harness.take_messages();
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Connected)));
 
         harness.turn_at(Duration::from_millis(20));
 
@@ -2118,5 +2239,199 @@ mod tests {
         let keep_going = harness.worker.turn(&receiver, harness.start);
 
         assert!(!keep_going);
+    }
+
+    /// The timeouts of every `wait` call so far.
+    fn wait_timeouts(harness: &Harness) -> Vec<Option<Duration>> {
+        let waits = harness.worker.environment.waits.lock().unwrap();
+        waits.iter().map(|wait| wait.timeout).collect()
+    }
+
+    #[test]
+    fn idle_worker_waits_only_for_the_g_hub_check() {
+        let dir = TempDir::new("idle");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness.turn_at(Duration::from_secs(1));
+
+        // No poll period: the mouse is connected and nothing is to save.
+        assert_eq!(
+            wait_timeouts(&harness),
+            [Some(
+                G_HUB_CHECK_INTERVAL
+                    .checked_sub(Duration::from_secs(1))
+                    .unwrap()
+            )]
+        );
+    }
+
+    #[test]
+    fn waiting_change_wakes_the_worker_to_save_it() {
+        let dir = TempDir::new("save-deadline");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.apply(Setting::Dpi(dpi(2000)));
+
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(wait_timeouts(&harness), [Some(SAVE_DELAY)]);
+    }
+
+    #[test]
+    fn rescan_deadline_only_while_a_device_is_missing() {
+        let dir = TempDir::new("rescan-deadline");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::from_millis(10));
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Disconnected)));
+
+        harness.turn_at(Duration::from_millis(20));
+
+        assert_eq!(
+            wait_timeouts(&harness),
+            [
+                Some(
+                    G_HUB_CHECK_INTERVAL
+                        .checked_sub(Duration::from_millis(10))
+                        .unwrap()
+                ),
+                Some(
+                    RESCAN_INTERVAL
+                        .checked_sub(Duration::from_millis(20))
+                        .unwrap()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn worker_waits_on_the_handles_of_its_open_devices() {
+        let dir = TempDir::new("handles");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        script.lock().unwrap().handles = vec![WaitHandle(7), WaitHandle(9)];
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness.turn_at(Duration::from_millis(10));
+
+        let waits = harness.worker.environment.waits.lock().unwrap();
+        assert_eq!(waits[0].handles, [WaitHandle(7), WaitHandle(9)]);
+        // Reports are collected, never waited for, by the device itself.
+        assert_eq!(script.lock().unwrap().poll_timeouts, [Duration::ZERO]);
+    }
+
+    #[test]
+    fn failed_read_drops_the_device_instead_of_spinning() {
+        let dir = TempDir::new("failed-read");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        {
+            let mut script = script.lock().unwrap();
+            script.handles = vec![WaitHandle(7)];
+            script.events.push_back(Err(Error::Transport {
+                message: "read failed".to_owned(),
+            }));
+        }
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness.turn_at(Duration::from_millis(10));
+
+        // The signalled event of the dead device is not waited on again.
+        let waits = harness.worker.environment.waits.lock().unwrap();
+        assert_eq!(
+            *waits,
+            [Wait {
+                handles: Vec::new(),
+                timeout: Some(
+                    RESCAN_INTERVAL
+                        .checked_sub(Duration::from_millis(10))
+                        .unwrap()
+                ),
+            }]
+        );
+        drop(waits);
+        assert_eq!(harness.last_view().unwrap().connection, None);
+    }
+
+    #[test]
+    fn dropped_sender_wakes_the_worker() {
+        let dir = TempDir::new("sender-dropped");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let (sender, receiver) = mpsc::channel::<Command>();
+        harness.worker.environment.during_wait = Some(Box::new(move || drop(sender)));
+
+        let keep_going = harness
+            .worker
+            .turn(&receiver, harness.start + Duration::from_millis(10));
+
+        assert!(!keep_going);
+        assert_eq!(wait_timeouts(&harness).len(), 1, "the worker slept first");
+    }
+
+    #[test]
+    fn worker_handles_every_waiting_event_before_it_sleeps() {
+        let dir = TempDir::new("drain");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let low = Battery::new(15, false).unwrap();
+        script.lock().unwrap().events.extend([
+            Ok(Some(DeviceEvent::Battery(low))),
+            Ok(Some(DeviceEvent::Disconnected)),
+        ]);
+
+        harness.turn_at(Duration::from_millis(10));
+
+        let view = harness.last_view().unwrap();
+        assert_eq!(view.battery, Some(low));
+        assert_eq!(view.connection, None);
+        assert_eq!(wait_timeouts(&harness).len(), 1);
+    }
+
+    #[test]
+    fn device_with_more_events_than_one_turn_takes_keeps_the_worker_awake() {
+        let dir = TempDir::new("drain-limit");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let battery = Battery::new(50, false).unwrap();
+        script
+            .lock()
+            .unwrap()
+            .events
+            .extend((0..=DRAIN_LIMIT).map(|_| Ok(Some(DeviceEvent::Battery(battery)))));
+
+        harness.turn_at(Duration::from_millis(10));
+        harness.turn_at(Duration::from_millis(20));
+
+        assert_eq!(
+            wait_timeouts(&harness),
+            [
+                Some(Duration::ZERO),
+                Some(
+                    G_HUB_CHECK_INTERVAL
+                        .checked_sub(Duration::from_millis(20))
+                        .unwrap()
+                ),
+            ]
+        );
     }
 }

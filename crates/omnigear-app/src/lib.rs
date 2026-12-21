@@ -11,7 +11,8 @@
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
 //! - [`settings_store`]: the settings remembered for each device,
-//! - [`updates`]: the update check against GitHub Releases.
+//! - [`updates`]: the update check against GitHub Releases,
+//! - [`wake`]: the command sender that wakes the sleeping device worker.
 //!
 //! `main.rs` starts Velopack, parses the options and hands the model,
 //! `update` and `view` to `omnigear_win::run_app` (or renders a screenshot
@@ -35,6 +36,7 @@ pub mod options;
 pub mod preferences;
 pub mod settings_store;
 pub mod updates;
+pub mod wake;
 
 /// Resource id of the app icon in `omnigear-app.exe`.
 ///

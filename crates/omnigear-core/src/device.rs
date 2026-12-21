@@ -116,7 +116,7 @@ pub trait Device {
     }
 
     /// Waits up to `timeout` for the device to report something on its own.
-    /// A zero timeout does not wait, but still collects a report that
+    /// A zero timeout does not wait, but still collects the reports that
     /// already arrived (the device's [`Device::wait_handles`] said so).
     ///
     /// Returns `None` if nothing happened in that time.

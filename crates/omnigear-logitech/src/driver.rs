@@ -504,7 +504,6 @@ impl<T: Transport> Device for LogitechMouse<T> {
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         let deadline = Instant::now() + timeout;
         let mut buf = [0; READ_BUFFER_LEN];
-        let mut read_once = false;
         loop {
             while let Some(notification) = self.notifications.pop_front() {
                 if let Some(event) = self.event_of(notification) {
@@ -512,11 +511,11 @@ impl<T: Transport> Device for LogitechMouse<T> {
                 }
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            // A zero timeout still collects a report that already arrived.
-            if remaining.is_zero() && read_once {
-                return Ok(None);
-            }
-            read_once = true;
+            // After the timeout (at once for a zero timeout) the reports that
+            // already arrived are still read, all of them: one left in the
+            // transport may have no OS event to announce it, and a caller
+            // sleeping on `wait_handles` would not see it. Each such read
+            // takes one report, and the first `Timeout` ends the loop.
             let len = match self.transport.read(&mut buf, remaining) {
                 Ok(len) => len,
                 Err(Error::Timeout) => return Ok(None),

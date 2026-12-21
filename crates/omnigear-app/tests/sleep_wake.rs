@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use omnigear_app::app::Msg;
-use omnigear_app::devices::{Environment, Worker};
+use omnigear_app::devices::{Environment, WaitOutcome, Worker};
 use omnigear_app::settings_store::{DeviceKey, SettingsStore};
 use omnigear_core::{
-    Connection, Device, Dpi, Error, LiftOff, PollingRate, Result, Setting, Transport,
+    Connection, Device, Dpi, Error, LiftOff, PollingRate, Result, Setting, Transport, WaitHandle,
 };
 use omnigear_logitech::{LogitechMouse, MODELS};
 
@@ -100,6 +100,11 @@ impl Environment for OneMouse {
 
     fn is_g_hub_running(&mut self) -> bool {
         false
+    }
+
+    // The reports are queued before each turn; nothing to wait for.
+    fn wait(&mut self, _handles: &[WaitHandle], _timeout: Option<Duration>) -> WaitOutcome {
+        WaitOutcome::Timeout
     }
 }
 
