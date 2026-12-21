@@ -373,6 +373,7 @@ mod tests {
     use omnigear_ui::{RecordingCanvas, Rect, Theme};
 
     use super::*;
+    use crate::app::WINDOW_MIN_SIZE;
 
     #[test]
     fn gallery_sidebar_sample_measures_and_lays_out_at_the_rail_width() {
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     fn gallery_status_and_button_cards_hold_their_content_at_minimum_width() {
         let theme = Theme::dark();
-        let width = 880.0 - 2.0 * theme.spacing.get(Space::Xxl);
+        let width = WINDOW_MIN_SIZE.width - 2.0 * theme.spacing.get(Space::Xxl);
         for language in Language::ALL {
             let mut canvas = RecordingCanvas::new();
             let mut row = status_and_buttons(language.strings());

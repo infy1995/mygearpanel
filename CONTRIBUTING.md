@@ -52,6 +52,8 @@ crates/
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/sample.rs       sample devices in named states: screenshots and tests
     src/main.rs         starts Velopack and the window (or a screenshot)
+    tests/pages/        whole pages without a window: named states, layout
+                        checks, flows by mouse and keyboard
   omnigear-devices/     `connected_devices`: the one list of connected devices,
                         the only crate that knows every driver
   omnigear-cli/         the `omnigear` binary (documented in docs/CLI.md)
@@ -470,6 +472,9 @@ that fits our architecture.
 - A new device state or page goes into `states()` in
   `crates/omnigear-app/tests/pages/states.rs`: its layout is then checked in
   every language and window size.
+- A new control or flow gets a test in
+  `crates/omnigear-app/tests/pages/flows.rs`: it drives the real page by mouse
+  and keyboard and checks what is shown and the effects asked for.
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.

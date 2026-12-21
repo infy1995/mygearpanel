@@ -2,7 +2,12 @@
 //! painted and driven through the public API.
 //!
 //! - `states`: the named states every page is checked in,
+//! - `flows`: whole user flows by mouse and keyboard and the work they ask for,
 //! - `layout`: nothing overlaps, is cut or leaves the window.
 
+#[cfg(test)]
+mod flows;
+#[cfg(test)]
 mod layout;
+#[cfg(test)]
 mod states;

@@ -4,7 +4,7 @@
 //! Text is measured with the estimate of [`RecordingCanvas`], so the checks
 //! give the same answer on every machine.
 
-use omnigear_app::app::{self, Model, Msg};
+use omnigear_app::app::{self, Model, Msg, WINDOW_MIN_SIZE, WINDOW_SIZE};
 use omnigear_core::{PollingRate, Setting};
 use omnigear_i18n::Language;
 use omnigear_ui::canvas::{DrawCall, TextAlign, TextStyle};
@@ -17,11 +17,8 @@ use omnigear_ui::{
 
 use crate::states::{mouse, states};
 
-/// The smallest window (`min_size` in `main.rs`).
-const SMALLEST: Size = Size::new(880.0, 520.0);
-
 /// The window sizes every state is checked in.
-const WINDOWS: [Size; 2] = [SMALLEST, Size::new(1100.0, 760.0)];
+const WINDOWS: [Size; 2] = [WINDOW_MIN_SIZE, WINDOW_SIZE];
 
 /// How far something may reach over an edge, for rounding.
 const TOLERANCE: f32 = 0.5;
@@ -541,7 +538,7 @@ fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
             .into_iter()
             .find(|state| state.name == "separate-xy")
             .expect("the state separate-xy");
-        let mut program = shown(&state.model, SMALLEST);
+        let mut program = shown(&state.model, WINDOW_MIN_SIZE);
         let sidebar_width = program.theme().metrics.sidebar_width;
         let padding = program.theme().spacing.get(Space::Xl);
         for rate in PollingRate::ALL {
@@ -564,8 +561,8 @@ fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
                 let left = content.find(id).map_or(0.0, |_| sidebar_width);
                 assert!(
                     rect.x >= left
-                        && rect.right() <= SMALLEST.width
-                        && rect.bottom() <= SMALLEST.height,
+                        && rect.right() <= WINDOW_MIN_SIZE.width
+                        && rect.bottom() <= WINDOW_MIN_SIZE.height,
                     "{language:?}, {rate:?}: clickable {id:?} at {rect:?}"
                 );
             }

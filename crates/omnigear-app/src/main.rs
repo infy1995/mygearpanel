@@ -81,7 +81,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     use omnigear_app::wake;
     use omnigear_devices::connected_devices;
     use omnigear_i18n::Language;
-    use omnigear_ui::{Size, Theme};
+    use omnigear_ui::Theme;
     use omnigear_win::WindowConfig;
 
     // `--lang` wins over the language of Windows; a language without
@@ -95,8 +95,8 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
     let config = WindowConfig {
         title: APP_NAME.to_owned(),
-        size: Size::new(1100.0, 760.0),
-        min_size: Size::new(880.0, 520.0),
+        size: app::WINDOW_SIZE,
+        min_size: app::WINDOW_MIN_SIZE,
         theme: Theme::dark(),
         icon: Some(omnigear_app::ICON_RESOURCE_ID),
         start_hidden: options.hidden,

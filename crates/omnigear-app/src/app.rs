@@ -12,7 +12,7 @@ use omnigear_ui::widget::{
     Banner, BatteryBadge, Button, Card, Icon, IconTone, Label, NavItem, SegmentedControl, Sidebar,
     Switch, Tabs,
 };
-use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
+use omnigear_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -27,6 +27,12 @@ pub const APP_NAME: &str = "OmniGear";
 
 /// The version shown in the app.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The size the window starts with, in DIPs.
+pub const WINDOW_SIZE: Size = Size::new(1100.0, 760.0);
+
+/// The smallest size the window can have, in DIPs.
+pub const WINDOW_MIN_SIZE: Size = Size::new(880.0, 520.0);
 
 /// Which page the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2517,8 +2523,6 @@ mod tests {
 
     #[test]
     fn settings_page_wraps_a_long_update_error_inside_the_window() {
-        const WIDTH: f32 = 880.0;
-
         let mut model = settings_model();
         let reason = "no answer from the server ".repeat(5);
         update(&mut model, Msg::UpdateChecked(Err(reason.clone())));
@@ -2528,7 +2532,7 @@ mod tests {
         let mut canvas = RecordingCanvas::new();
         let mut root = view(&model);
         root.layout(
-            omnigear_ui::Rect::new(0.0, 0.0, WIDTH, 520.0),
+            omnigear_ui::Rect::from_origin_size(omnigear_ui::Point::default(), WINDOW_MIN_SIZE),
             &mut canvas,
             &theme,
         );
@@ -2546,7 +2550,7 @@ mod tests {
                 _ => None,
             })
             .expect("the update error is shown");
-        assert!(rect.right() <= WIDTH, "{rect:?}");
+        assert!(rect.right() <= WINDOW_MIN_SIZE.width, "{rect:?}");
     }
 
     #[test]

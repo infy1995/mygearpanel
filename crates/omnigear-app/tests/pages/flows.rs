@@ -1,0 +1,616 @@
+//! User flows through whole pages: the real view, update and input handling,
+//! driven by mouse and keyboard events as the window sends them. Each test
+//! checks what the user sees and the work the app asks for (`Effect`).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use omnigear_app::app::{self, Effect, Model, Msg, Page, UpdateCheck, WINDOW_SIZE};
+use omnigear_app::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason};
+use omnigear_app::preferences::Preferences;
+use omnigear_app::sample::{SampleState, devices_in};
+use omnigear_app::updates::UpdateStatus;
+use omnigear_core::{Dpi, LiftOff, PollingRate, Setting, SettingKind};
+use omnigear_i18n::{Language, Strings};
+use omnigear_ui::canvas::DrawCall;
+use omnigear_ui::element::WidgetId;
+use omnigear_ui::{InputEvent, Key, Point, Program, RecordingCanvas, Theme};
+
+use crate::states::mouse;
+
+/// The app in a window: send it events, read what it paints and asks for.
+struct TestApp {
+    program: Program<Model, Msg>,
+    effects: Rc<RefCell<Vec<Effect>>>,
+    canvas: RecordingCanvas,
+}
+
+impl TestApp {
+    /// Starts the app in English on the main page, with `devices` reported.
+    fn new(devices: Vec<DeviceView>) -> Self {
+        let effects = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&effects);
+        let update = move |model: &mut Model, msg| sink.borrow_mut().push(app::update(model, msg));
+        let model = Model::new(
+            Page::Main,
+            Language::English,
+            Vec::new(),
+            Preferences::default(),
+        );
+        let mut canvas = RecordingCanvas::new();
+        let mut program = Program::new(model, update, app::view, Theme::dark());
+        program.resize(WINDOW_SIZE, &mut canvas);
+        program.dispatch(Msg::DevicesChanged(devices), &mut canvas);
+        effects.borrow_mut().clear();
+        Self {
+            program,
+            effects,
+            canvas,
+        }
+    }
+
+    fn model(&self) -> &Model {
+        self.program.model()
+    }
+
+    fn strings(&self) -> &'static Strings {
+        self.model().strings()
+    }
+
+    /// Returns what the window paints now.
+    fn painted(&self) -> RecordingCanvas {
+        let mut canvas = RecordingCanvas::new();
+        self.program.paint(&mut canvas);
+        canvas
+    }
+
+    /// Returns every text painted now.
+    fn texts(&self) -> Vec<String> {
+        let canvas = self.painted();
+        canvas.texts().into_iter().map(str::to_owned).collect()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts().iter().any(|shown| shown == text)
+    }
+
+    fn event(&mut self, event: InputEvent) {
+        self.program.handle(event, &mut self.canvas);
+    }
+
+    /// Returns the elements under the centre of a painted `text`, each once,
+    /// with where to point at it.
+    fn clickables(&self, text: &str) -> Vec<(WidgetId, Point)> {
+        let root = self.program.root();
+        let mut found: Vec<(WidgetId, Point)> = Vec::new();
+        for call in self.painted().calls() {
+            let DrawCall::Text {
+                text: shown, rect, ..
+            } = call
+            else {
+                continue;
+            };
+            let at = rect.center();
+            if shown == text
+                && let Some(id) = root.hit_test(at)
+                && found.iter().all(|(other, _)| *other != id)
+            {
+                found.push((id, at));
+            }
+        }
+        found
+    }
+
+    fn click_at(&mut self, at: Point) {
+        self.event(InputEvent::PointerMoved(at));
+        self.event(InputEvent::PointerPressed(at));
+        self.event(InputEvent::PointerReleased(at));
+    }
+
+    /// Clicks the clickable element that shows `text`; "Settings" is also a
+    /// page title, so texts that hit nothing are ignored, but the rest must
+    /// all be one element.
+    fn click(&mut self, text: &str) {
+        let found = self.clickables(text);
+        assert_eq!(found.len(), 1, "\"{text}\" hits {found:?}");
+        self.click_at(found[0].1);
+    }
+
+    /// Returns the sliders that can be used now, from top to bottom.
+    fn sliders(&self) -> Vec<WidgetId> {
+        let root = self.program.root();
+        let theme = self.program.theme();
+        root.clickable_ids()
+            .into_iter()
+            .filter(|&id| root.track_fraction(id, 0.0, theme).is_some())
+            .collect()
+    }
+
+    /// Returns where `fraction` of the track of slider `index` is.
+    fn slider_point(&self, index: usize, fraction: f32) -> Point {
+        let root = self.program.root();
+        let theme = self.program.theme();
+        let id = self.sliders()[index];
+        let rect = root.find(id).expect("the slider is in the tree").rect();
+        let (mut low, mut high) = (rect.x, rect.right());
+        for _ in 0..40 {
+            let middle = low.midpoint(high);
+            let at = root.track_fraction(id, middle, theme).unwrap_or_default();
+            if at < fraction {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        Point::new(high, rect.center().y)
+    }
+
+    fn press_slider(&mut self, index: usize, fraction: f32) {
+        let at = self.slider_point(index, fraction);
+        self.event(InputEvent::PointerMoved(at));
+        self.event(InputEvent::PointerPressed(at));
+    }
+
+    fn move_slider(&mut self, index: usize, fraction: f32) {
+        let at = self.slider_point(index, fraction);
+        self.event(InputEvent::PointerMoved(at));
+    }
+
+    fn release_slider(&mut self, index: usize, fraction: f32) {
+        let at = self.slider_point(index, fraction);
+        self.event(InputEvent::PointerReleased(at));
+    }
+
+    /// Clicks the number field `index`, so digits can be typed into it.
+    fn click_field(&mut self, index: usize) {
+        let root = self.program.root();
+        let id = root
+            .clickable_ids()
+            .into_iter()
+            .filter(|&id| root.is_editable(id))
+            .nth(index)
+            .expect("the number field is there");
+        let at = root
+            .find(id)
+            .expect("the field is in the tree")
+            .rect()
+            .center();
+        self.click_at(at);
+    }
+
+    /// Presses Tab until the element that sends a message `matches` has the
+    /// keyboard focus.
+    fn focus(&mut self, matches: impl Fn(&Msg) -> bool) {
+        let root = self.program.root();
+        let target = root
+            .clickable_ids()
+            .into_iter()
+            .find(|&id| root.message(id).is_some_and(&matches))
+            .expect("the element is there");
+        self.focus_element(target);
+    }
+
+    /// Presses Tab until element `target` has the keyboard focus.
+    fn focus_element(&mut self, target: WidgetId) {
+        for _ in 0..=self.program.root().clickable_ids().len() {
+            if self.has_focus(target) {
+                return;
+            }
+            self.key(Key::Tab);
+        }
+        panic!("Tab never reached the element");
+    }
+
+    /// Returns whether the focus ring is drawn around element `id`.
+    fn has_focus(&self, id: WidgetId) -> bool {
+        let gap = self.program.theme().metrics.focus_width;
+        let wanted = self
+            .program
+            .root()
+            .find(id)
+            .map(|element| element.rect().inset(-gap, -gap));
+        let ring = self.painted().calls().last().and_then(|call| match call {
+            DrawCall::StrokeRect { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        wanted.is_some() && wanted == ring
+    }
+
+    fn key(&mut self, key: Key) {
+        self.event(InputEvent::Key(key));
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for character in text.chars() {
+            self.event(InputEvent::Text(character));
+        }
+    }
+
+    /// Delivers a message of the device worker (or another thread).
+    fn worker(&mut self, msg: Msg) {
+        self.program.dispatch(msg, &mut self.canvas);
+    }
+
+    /// Takes the work asked for since the last call.
+    fn effects(&mut self) -> Vec<Effect> {
+        let taken = std::mem::take(&mut *self.effects.borrow_mut());
+        taken
+            .into_iter()
+            .filter(|effect| *effect != Effect::None)
+            .collect()
+    }
+}
+
+fn app_with_mouse() -> TestApp {
+    TestApp::new(vec![mouse()])
+}
+
+/// Returns the failure of a mouse that did not answer to a new polling rate.
+fn timed_out() -> DeviceFailure {
+    DeviceFailure {
+        device: mouse().key,
+        action: FailedAction::Apply,
+        setting: Some(SettingKind::PollingRate),
+        reason: FailureReason::TimedOut,
+    }
+}
+
+fn go_to_settings(app: &mut TestApp) {
+    let settings = app.strings().settings;
+    app.click(settings);
+    assert_eq!(app.model().page, Page::Settings);
+}
+
+#[test]
+fn picking_another_device_shows_its_page() {
+    let mut app = TestApp::new(devices_in(SampleState::Several));
+    let strings = app.strings();
+    assert!(app.shows(strings.sensitivity));
+
+    app.click("Virtuoso");
+
+    assert_eq!(app.model().selected_device, 2);
+    // The sidebar and the title of the page.
+    let titles = app
+        .texts()
+        .iter()
+        .filter(|text| *text == "Virtuoso")
+        .count();
+    assert_eq!(titles, 2);
+    assert!(!app.shows(strings.sensitivity));
+    assert!(app.shows(strings.show_on_taskbar));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn settings_and_back_by_click_and_by_escape() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+
+    go_to_settings(&mut app);
+    assert!(app.shows(strings.language));
+    assert!(!app.shows(strings.sensitivity));
+    app.click(&mouse().info.name);
+    assert_eq!(app.model().page, Page::Main);
+    assert!(app.shows(strings.sensitivity));
+
+    go_to_settings(&mut app);
+    app.key(Key::Escape);
+    assert_eq!(app.model().page, Page::Main);
+    assert!(app.shows(strings.sensitivity));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn settings_and_back_by_keyboard() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+
+    app.focus(|msg| *msg == Msg::ShowPage(Page::Settings));
+    app.key(Key::Activate);
+    assert_eq!(app.model().page, Page::Settings);
+    assert!(app.shows(strings.language));
+    app.key(Key::Escape);
+    assert_eq!(app.model().page, Page::Main);
+
+    app.focus(|msg| *msg == Msg::ShowPage(Page::Settings));
+    app.key(Key::Space);
+    assert_eq!(app.model().page, Page::Settings);
+
+    app.focus(|msg| *msg == Msg::SelectDevice(0));
+    app.key(Key::Activate);
+    assert_eq!(app.model().page, Page::Main);
+    assert!(app.shows(strings.sensitivity));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn dragging_the_dpi_slider_sends_one_setting_on_release() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+
+    app.press_slider(0, 0.3);
+    for fraction in [0.5, 0.7, 0.9] {
+        app.move_slider(0, fraction);
+    }
+    assert_eq!(app.effects(), Vec::new());
+    app.release_slider(0, 0.9);
+
+    let effects = app.effects();
+    let [Effect::ApplySetting(sent, Setting::Dpi(dpi))] = effects.as_slice() else {
+        panic!("expected one DPI setting, got {effects:?}");
+    };
+    assert_eq!(*sent, key);
+    assert!(dpi.get() > 1600, "{dpi:?}");
+    // The page follows the user before the mouse reports back.
+    assert!(app.shows(&dpi.get().to_string()));
+}
+
+#[test]
+fn arrow_key_on_the_dpi_slider_sends_the_next_value() {
+    let mut app = app_with_mouse();
+
+    app.focus_element(app.sliders()[0]);
+    assert_eq!(app.effects(), Vec::new());
+    app.key(Key::Right);
+
+    // The mouse has 1600, where the DPI goes in steps of 10.
+    let dpi = Dpi::new(1610).unwrap();
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(mouse().key, Setting::Dpi(dpi))]
+    );
+    assert!(app.shows("1610"));
+}
+
+#[test]
+fn typing_a_dpi_and_enter_sends_it() {
+    let mut app = app_with_mouse();
+
+    app.click_field(0);
+    app.type_text("800");
+    assert_eq!(app.effects(), Vec::new());
+    app.key(Key::Activate);
+
+    let dpi = Dpi::new(800).unwrap();
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(mouse().key, Setting::Dpi(dpi))]
+    );
+}
+
+#[test]
+fn separate_axes_change_one_axis_and_turn_off() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+    let strings = app.strings();
+    assert_eq!(app.sliders().len(), 1);
+
+    app.click(strings.dpi_separate_xy);
+    assert_eq!(app.sliders().len(), 2);
+    assert!(app.shows("X") && app.shows("Y"));
+    assert_eq!(app.effects(), Vec::new());
+
+    app.press_slider(0, 0.2);
+    app.release_slider(0, 0.2);
+    let effects = app.effects();
+    let [Effect::ApplySetting(sent, Setting::DpiXy { x, y })] = effects.as_slice() else {
+        panic!("expected one X and Y setting, got {effects:?}");
+    };
+    assert_eq!(*sent, key);
+    assert_eq!(y.get(), 1600);
+    assert_ne!(x.get(), 1600);
+
+    app.click(strings.dpi_separate_xy);
+    assert_eq!(app.sliders().len(), 1);
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(key, Setting::Dpi(*x))]
+    );
+}
+
+#[test]
+fn polling_rate_and_lift_off_are_sent() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+    let strings = app.strings();
+
+    app.click("1000");
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(
+            key,
+            Setting::PollingRate(PollingRate::Hz1000)
+        )]
+    );
+    app.click(strings.lift_off_high);
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(key, Setting::LiftOff(LiftOff::High))]
+    );
+}
+
+#[test]
+fn polling_rate_is_sent_by_keyboard() {
+    let mut app = app_with_mouse();
+    let setting = Setting::PollingRate(PollingRate::Hz1000);
+
+    app.focus(|msg| *msg == Msg::ApplySetting(mouse().key, setting));
+    assert_eq!(app.effects(), Vec::new());
+    app.key(Key::Space);
+
+    assert_eq!(
+        app.effects(),
+        vec![Effect::ApplySetting(mouse().key, setting)]
+    );
+}
+
+#[test]
+fn changing_the_language_changes_the_visible_texts() {
+    let mut app = app_with_mouse();
+    let english = app.strings();
+    let polish = Language::Polish.strings();
+    go_to_settings(&mut app);
+    assert!(app.shows(english.settings));
+
+    app.click(Language::Polish.name());
+
+    assert_eq!(app.model().language, Language::Polish);
+    assert!(app.shows(polish.settings));
+    assert!(!app.shows(english.settings));
+    assert!(!app.shows(english.language));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn close_to_tray_and_start_with_windows_are_saved() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    go_to_settings(&mut app);
+    assert!(app.model().preferences.close_to_tray);
+    assert!(app.model().preferences.start_with_windows);
+
+    app.click(strings.close_to_tray);
+    assert!(!app.model().preferences.close_to_tray);
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+    app.click(strings.close_to_tray);
+    assert!(app.model().preferences.close_to_tray);
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+
+    app.click(strings.start_with_windows);
+    assert!(!app.model().preferences.start_with_windows);
+    assert_eq!(app.effects(), vec![Effect::SetStartWithWindows(false)]);
+    app.click(strings.start_with_windows);
+    assert_eq!(app.effects(), vec![Effect::SetStartWithWindows(true)]);
+}
+
+#[test]
+fn close_to_tray_is_switched_by_keyboard() {
+    let mut app = app_with_mouse();
+    go_to_settings(&mut app);
+
+    app.focus(|msg| *msg == Msg::SetCloseToTray(false));
+    assert_eq!(app.effects(), Vec::new());
+    app.key(Key::Space);
+    assert!(!app.model().preferences.close_to_tray);
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+
+    // The switch keeps the focus.
+    app.key(Key::Activate);
+    assert!(app.model().preferences.close_to_tray);
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+}
+
+#[test]
+fn taskbar_switch_on_the_device_page_is_saved() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+    let strings = app.strings();
+    assert!(app.model().preferences.show_on_taskbar(key));
+
+    app.click(strings.show_on_taskbar);
+    assert!(!app.model().preferences.show_on_taskbar(key));
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+
+    app.click(strings.show_on_taskbar);
+    assert!(app.model().preferences.show_on_taskbar(key));
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+}
+
+#[test]
+fn dismissing_a_problem_removes_the_banner() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    let text = format!(
+        "{} {}",
+        (strings.failure_apply)(strings.setting_polling_rate),
+        strings.reason_timed_out
+    );
+    assert!(!app.shows(strings.dismiss));
+
+    app.worker(Msg::ApplyFailed(timed_out()));
+    assert!(app.shows(&text));
+    assert!(app.shows(strings.dismiss));
+
+    app.click(strings.dismiss);
+
+    assert!(!app.shows(&text));
+    assert!(!app.shows(strings.dismiss));
+    assert_eq!(app.model().device_problem, None);
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn dismissing_a_problem_by_keyboard() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    app.worker(Msg::ApplyFailed(timed_out()));
+    assert!(app.shows(strings.dismiss));
+
+    app.focus(|msg| *msg == Msg::DismissProblem);
+    app.key(Key::Activate);
+
+    assert!(!app.shows(strings.dismiss));
+    assert_eq!(app.model().device_problem, None);
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn device_lost_while_dragging_sends_nothing_and_disables_the_controls() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    let slider = app.slider_point(0, 0.6);
+    assert!(!app.shows(strings.not_connected_hint));
+
+    app.press_slider(0, 0.6);
+    app.move_slider(0, 0.8);
+    app.worker(Msg::DevicesChanged(devices_in(SampleState::NotConnected)));
+    app.event(InputEvent::PointerReleased(slider));
+
+    assert_eq!(app.effects(), Vec::new());
+    assert!(app.shows(strings.not_connected_hint));
+    assert_eq!(app.sliders().len(), 0);
+    app.click_at(slider);
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn selected_device_gone_shows_the_first_one() {
+    let mut app = TestApp::new(devices_in(SampleState::Several));
+    let strings = app.strings();
+    app.click("Virtuoso");
+    assert_eq!(app.model().selected_device, 2);
+
+    let mut left = devices_in(SampleState::Several);
+    left.truncate(2);
+    app.worker(Msg::DevicesChanged(left));
+
+    assert_eq!(app.model().selected_device, 0);
+    assert!(!app.shows("Virtuoso"));
+    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(&mouse().info.name));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn update_check_shows_progress_then_the_result() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    go_to_settings(&mut app);
+
+    app.click(strings.check_for_updates);
+
+    assert_eq!(app.effects(), vec![Effect::CheckForUpdates]);
+    assert_eq!(app.model().update_check, UpdateCheck::Checking);
+    assert!(app.shows(strings.checking_for_updates));
+    assert!(app.shows(strings.asking_github));
+    // The button does not react while the check runs.
+    assert_eq!(app.clickables(strings.checking_for_updates), Vec::new());
+
+    app.worker(Msg::UpdateChecked(Ok(UpdateStatus::UpToDate)));
+
+    assert!(app.shows(strings.update_up_to_date));
+    assert!(app.shows(strings.check_again));
+    assert!(!app.shows(strings.checking_for_updates));
+    assert_eq!(app.effects(), Vec::new());
+}
