@@ -23,6 +23,8 @@ rate, lighting, EQ and other device settings, across brands.
   fit, or is off, a tray icon takes over; on Windows 11 you may need to pin
   that icon from the taskbar overflow ("^") to see it. Closing the window keeps
   OmniGear running in the background (switchable in Settings).
+- **Starts with Windows**: quietly, without a window, so your mouse has its
+  saved settings after sign-in (switchable in Settings).
 - **Open source**: GPL-3.0-or-later.
 
 Windows first; the core is OS-independent. In English and Polish; adding a

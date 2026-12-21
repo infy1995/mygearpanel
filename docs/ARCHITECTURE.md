@@ -183,6 +183,12 @@ git tag v0.2.0 + push
 - `VelopackApp::build().run()` is the first call in `main`: during install,
   update and uninstall Velopack starts the app with special arguments and
   handles them before any window opens.
+- The app starts with Windows through a value in the `Run` key of the current
+  user (`omnigear-win/src/autostart.rs`): `"<exe>" --hidden`. `--hidden`
+  starts without a window. The Velopack hooks register it after an install or
+  update (when "Start with Windows" is on) and remove it before an uninstall;
+  every start of the installed app also makes the value match the preference.
+  A build outside `current\` next to `Update.exe` never registers.
 - `updates::check_for_updates` asks GitHub Releases (the repository in
   `updates::REPOSITORY_URL`) and runs on a worker thread, so the window never
   freezes. Errors are shown as text. A build started with `cargo run` is not

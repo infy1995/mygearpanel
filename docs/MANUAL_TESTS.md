@@ -45,6 +45,13 @@ says what you should see.
 13. **Notification click.** Click the low-battery notification (check 8). The
     OmniGear window comes to the front.
 
+14. **Start with Windows.** Install a release build, then sign out and in. No
+    window opens; the widgets (or the tray icon) appear and the mouse has its
+    saved settings. Task Manager, Startup apps, lists OmniGear. Turn off "Start
+    with Windows" in Settings: the entry disappears; turn it on: it returns.
+    After an update the entry still works. Uninstalling removes it. A build
+    started with `cargo run` never adds an entry.
+
 ## Results
 
 Run on 2026-12-20 and 2026-12-21. "Sandbox" is a clean Windows 11 in Windows
@@ -66,3 +73,4 @@ desktop with a real mouse. "Not yet run" marks what is left.
 | 11 Tooltip, widget off | owner: OK |
 | 12 Widget tooltip | owner: OK; sandbox: OK in the current Windows style |
 | 13 Notification click | not yet run; maps to the tray icon's click (unit test) |
+| 14 Start with Windows | not yet run; see also #21 |
