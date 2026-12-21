@@ -498,8 +498,9 @@ owner's decision, and anything deferred for later always get an issue.
 
 People reporting a problem use the forms (bug report, feature request, new
 device support) and describe it in their own words. When we take an issue
-up, it gets our format: a title `Area: what` (areas `App`, `UI`, `Logitech`,
-`Devices`, `CLI`, `Docs`, `Release`) and these sections:
+up, it gets our format: a title `Area: what` and the sections below. Areas:
+`App`, `UI`, `Devices`, `Logitech`, `CLI`, `Translations`, `Tests`, `CI`,
+`Docs`, `Release`. A new device vendor gets its own area, like `Logitech`.
 
 ```markdown
 ## Problem
