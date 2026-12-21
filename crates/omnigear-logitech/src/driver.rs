@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use omnigear_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Dpi, DpiRange, Error,
-    LiftOff, PollingRate, Result, Setting, SettingKind, Transport,
+    LiftOff, PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{MODELS, Model, VENDOR_ID};
@@ -420,6 +420,10 @@ impl<T: Transport> LogitechMouse<T> {
 impl<T: Transport> Device for LogitechMouse<T> {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        self.transport.wait_handles()
     }
 
     fn supported_settings(&self) -> &[SettingKind] {

@@ -35,4 +35,4 @@ pub use error::{Error, Result};
 pub use setting::{Dpi, LiftOff, PollingRate, Setting, SettingKind};
 #[cfg(any(test, feature = "testing"))]
 pub use transport::MockTransport;
-pub use transport::Transport;
+pub use transport::{Transport, WaitHandle};

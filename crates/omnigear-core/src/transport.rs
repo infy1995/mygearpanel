@@ -38,4 +38,20 @@ pub trait Transport {
     /// device is gone, and [`Error::Transport`](crate::Error::Transport) if
     /// reading fails for another reason.
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize>;
+
+    /// Returns the handles that become signalled when a report is ready to
+    /// be read, one per input channel of the device, so a caller can sleep
+    /// until the device speaks. The default has none: such a transport can
+    /// only be polled.
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        Vec::new()
+    }
 }
+
+/// An opaque operating system handle a caller can wait on.
+///
+/// The core crate does not know what it is; the platform crate that made
+/// the handle and the code that waits on it agree on the meaning (on
+/// Windows, an event handle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitHandle(pub usize);

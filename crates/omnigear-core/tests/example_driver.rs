@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use omnigear_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Dpi, Error,
-    MockTransport, PollingRate, Result, Setting, SettingKind, Transport,
+    MockTransport, PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
 };
 
 const TIMEOUT: Duration = Duration::from_millis(100);
@@ -97,6 +97,11 @@ impl<T: Transport> Device for ExampleMouse<T> {
 
     fn poll_event(&mut self, _timeout: Duration) -> Result<Option<DeviceEvent>> {
         Ok(None)
+    }
+
+    // Forwarded, or the device worker never wakes for this mouse's reports.
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        self.transport.wait_handles()
     }
 }
 

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use omnigear_core::{
     Battery, Connection, Device, DeviceEvent, Dpi, Error, LiftOff, PollingRate, Result, Setting,
-    SettingKind, Transport,
+    SettingKind, Transport, WaitHandle,
 };
 use omnigear_logitech::{
     LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
@@ -124,6 +124,10 @@ impl Transport for ScriptedTransport {
             .ok_or(Error::Timeout)?;
         buf[..report.len()].copy_from_slice(&report);
         Ok(report.len())
+    }
+
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        vec![WaitHandle(7), WaitHandle(9)]
     }
 }
 
@@ -288,6 +292,13 @@ fn connect_looks_up_features_and_switches_to_host_mode() {
     expected.insert(6, long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]));
     assert_eq!(transport.written(), expected);
     assert_eq!(mouse.connection(), Connection::Wireless);
+}
+
+#[test]
+fn wait_handles_are_the_transports_handles() -> Result<()> {
+    let (mouse, _transport) = connect_receiver()?;
+    assert_eq!(mouse.wait_handles(), vec![WaitHandle(7), WaitHandle(9)]);
+    Ok(())
 }
 
 #[test]

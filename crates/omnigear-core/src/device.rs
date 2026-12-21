@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::{Battery, Capabilities, Result, Setting, SettingKind};
+use crate::{Battery, Capabilities, Result, Setting, SettingKind, WaitHandle};
 
 /// What sort of peripheral a device is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,4 +123,14 @@ pub trait Device {
     ///
     /// Returns a transport/protocol error if talking to the device fails.
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>>;
+
+    /// Returns the handles that become signalled when the device has
+    /// something to read, so a caller can sleep until then. A driver
+    /// forwards its transport's handles. The default has none: a caller
+    /// that sleeps (the app's device worker) then never wakes for the
+    /// device's reports, and sees them only when it wakes for something
+    /// else.
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        Vec::new()
+    }
 }

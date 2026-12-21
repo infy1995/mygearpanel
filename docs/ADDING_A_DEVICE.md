@@ -172,6 +172,10 @@ does not change first and sends them back unchanged. Example: Logitech's
 setDpi also carries the lift-off distance, so setting the DPI reads the
 current lift-off distance first.
 
+The driver forwards its transport's `wait_handles` (`Device::wait_handles`):
+the app's device worker sleeps on them, so a driver that does not forward
+them never wakes the worker for its reports (disconnects, battery).
+
 ## 9. Test the driver with a scripted transport
 
 In `crates/omnigear-<vendor>/tests/driver.rs`: queue the captured answers,
