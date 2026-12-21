@@ -573,6 +573,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Lists the devices again, skipping those connected now, takes over
     /// the ones found and reports the list.
     fn rescan(&mut self, now: Instant) {
+        // Probe timeouts can make this slow; the worker may be stopped
+        // meanwhile, so a waiting change must already be on disk.
+        self.finish();
         self.next_rescan = now + RESCAN_INTERVAL;
         let live: Vec<DeviceKey> = self
             .slots
@@ -1102,6 +1105,10 @@ mod tests {
         connects: Arc<Mutex<Vec<u16>>>,
         /// Timeout notes every `discover` call gives.
         timeouts: Vec<String>,
+        /// The settings file to read the DPI from at each `discover` call.
+        watch: Option<PathBuf>,
+        /// The saved DPI the file had at each `discover` call.
+        seen_on_disk: Arc<Mutex<Vec<Option<Setting>>>>,
     }
 
     impl Environment for FakeEnvironment {
@@ -1111,6 +1118,10 @@ mod tests {
             note: &mut dyn FnMut(String),
         ) -> Vec<Box<dyn Device + Send>> {
             self.scans.fetch_add(1, Ordering::SeqCst);
+            if let Some(path) = &self.watch {
+                let saved = SettingsStore::load(path).get(KEY, SettingKind::Dpi, None);
+                self.seen_on_disk.lock().unwrap().push(saved);
+            }
             for timeout in &self.timeouts {
                 note(timeout.clone());
             }
@@ -1575,6 +1586,34 @@ mod tests {
             SettingsStore::load(&path).get(KEY, SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2000)))
         );
+    }
+
+    #[test]
+    fn change_is_on_disk_before_a_slow_rescan() {
+        let dir = TempDir::new("save-before-rescan");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        harness.worker.environment.watch = Some(dir.file());
+        let seen = Arc::clone(&harness.worker.environment.seen_on_disk);
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.apply(Setting::Dpi(dpi(2000)));
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Disconnected)));
+        harness.turn_at(Duration::from_millis(300));
+        assert_eq!(
+            harness.on_disk(SettingKind::Dpi, None),
+            Some(Setting::Dpi(dpi(1600)))
+        );
+
+        harness.turn_at(RESCAN_INTERVAL + Duration::from_millis(100));
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "discover ran for the rescan");
+        assert_eq!(seen[1], Some(Setting::Dpi(dpi(2000))));
     }
 
     #[test]
