@@ -27,7 +27,10 @@ follows, and where to find the rest.
 - No AI attribution anywhere: no `Co-Authored-By`, no "Generated with ..." in
   commits, PRs, code or docs. The one exception, chosen by the owner, is the
   sentence "OmniGear is built with the help of Claude AI." in README.md.
-  Commits use Conventional Commits.
+  Commits use Conventional Commits. Before writing a commit message (also
+  in a plan you hand to other agents), read CONTRIBUTING.md "Commits":
+  `feat`, `fix` and `perf` are for users and end up in the changelog;
+  everything internal is `refactor`, `test`, `docs` or `chore`.
 - Fixes to commits of a branch that is not merged yet are
   `git commit --fixup <sha>`, squashed with `git rebase --autosquash main`
   before the merge; never a separate `fix(...)` commit (CONTRIBUTING.md,
