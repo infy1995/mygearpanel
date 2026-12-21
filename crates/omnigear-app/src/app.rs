@@ -864,7 +864,8 @@ fn updates_card(model: &Model) -> Element<Msg> {
     };
     let actions = Element::row(vec![
         button.icon(Glyph::REFRESH).into(),
-        Label::new(status).role(TextRole::Muted).into(),
+        // As wide as the space left, so a long error wraps.
+        Element::from(Label::new(status).role(TextRole::Muted)).width(Length::Fill),
     ])
     .spacing(Space::M);
     Card::new().title(strings.updates).child(actions).into()
@@ -886,6 +887,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
+    use omnigear_ui::canvas::DrawCall;
     use omnigear_ui::{RecordingCanvas, Theme};
 
     use super::*;
@@ -920,8 +922,6 @@ mod tests {
     /// Returns the texts the content panel paints (not the sidebar), in
     /// order.
     fn content_texts(model: &Model) -> Vec<String> {
-        use omnigear_ui::canvas::DrawCall;
-
         let theme = Theme::dark();
         let mut canvas = RecordingCanvas::new();
         let mut root = view(model);
@@ -2563,6 +2563,40 @@ mod tests {
                 .contains(&Msg::SetShowOnTaskbar(DeviceKey::new(0x046d, 1), false))
         );
         assert!(!texts(&without).contains(&label));
+    }
+
+    #[test]
+    fn settings_page_wraps_a_long_update_error_inside_the_window() {
+        const WIDTH: f32 = 880.0;
+
+        let mut model = settings_model();
+        let reason = "no answer from the server ".repeat(5);
+        update(&mut model, Msg::UpdateChecked(Err(reason.clone())));
+        let shown = updates::status_text(&Err(reason), model.strings());
+
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        let mut root = view(&model);
+        root.layout(
+            omnigear_ui::Rect::new(0.0, 0.0, WIDTH, 520.0),
+            &mut canvas,
+            &theme,
+        );
+        root.paint(
+            &mut canvas,
+            &theme,
+            &omnigear_ui::element::Interaction::default(),
+        );
+
+        let rect = canvas
+            .calls()
+            .iter()
+            .find_map(|call| match call {
+                DrawCall::Text { text, rect, .. } if *text == shown => Some(*rect),
+                _ => None,
+            })
+            .expect("the update error is shown");
+        assert!(rect.right() <= WIDTH, "{rect:?}");
     }
 
     #[test]
