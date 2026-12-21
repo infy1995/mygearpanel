@@ -90,6 +90,7 @@ pub(crate) const PL: Strings = Strings {
     show_on_taskbar: "Pokazuj baterię na pasku zadań",
     background: "Praca w tle",
     close_to_tray: "Działaj dalej po zamknięciu okna",
+    start_with_windows: "Uruchamiaj razem z Windows",
     tray_open: "Otwórz",
     tray_exit: "Zakończ",
     low_battery_title: "Niski poziom baterii",

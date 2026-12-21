@@ -220,6 +220,8 @@ pub enum Msg {
     SetShowOnTaskbar(DeviceKey, bool),
     /// The user chose whether closing the window keeps the app running.
     SetCloseToTray(bool),
+    /// The user switched "Start with Windows" on or off.
+    SetStartWithWindows(bool),
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -249,6 +251,9 @@ pub enum Effect {
     },
     /// Write [`Model::preferences`] to their file.
     SavePreferences,
+    /// Write the preferences, then register the app to start at sign-in
+    /// (`true`) or remove that registration (`false`).
+    SetStartWithWindows(bool),
 }
 
 /// Changes `model` for `msg`.
@@ -341,6 +346,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::SetCloseToTray(on) => {
             model.preferences.close_to_tray = on;
             Effect::SavePreferences
+        }
+        Msg::SetStartWithWindows(on) => {
+            model.preferences.start_with_windows = on;
+            Effect::SetStartWithWindows(on)
         }
     }
 }
@@ -762,10 +771,17 @@ fn settings_page(model: &Model) -> Element<Msg> {
         .title(strings.language)
         .child(language_picker(model.language));
     let close_to_tray = model.preferences.close_to_tray;
-    let background = Card::new().title(strings.background).child(
-        Switch::new(strings.close_to_tray, close_to_tray)
-            .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
-    );
+    let start_with_windows = model.preferences.start_with_windows;
+    let background = Card::new()
+        .title(strings.background)
+        .child(
+            Switch::new(strings.close_to_tray, close_to_tray)
+                .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
+        )
+        .child(
+            Switch::new(strings.start_with_windows, start_with_windows)
+                .on_toggle(Msg::SetStartWithWindows(!start_with_windows)),
+        );
     let about = Card::new()
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
@@ -2357,6 +2373,16 @@ mod tests {
     }
 
     #[test]
+    fn set_start_with_windows_updates_preferences_and_asks_to_apply() {
+        let mut model = Model::default();
+
+        let effect = update(&mut model, Msg::SetStartWithWindows(false));
+
+        assert_eq!(effect, Effect::SetStartWithWindows(false));
+        assert!(!model.preferences.start_with_windows);
+    }
+
+    #[test]
     fn open_device_selects_it_and_shows_window() {
         let second = battery_mouse("Second", 2, Some(50));
         let mut model = Model::new(
@@ -2472,5 +2498,19 @@ mod tests {
             "{rendered:?}"
         );
         assert!(messages(&model).contains(&Msg::SetCloseToTray(false)));
+    }
+
+    #[test]
+    fn settings_page_shows_start_with_windows_switch() {
+        let model = settings_model();
+        let strings = model.strings();
+
+        let rendered = texts(&model);
+
+        assert!(
+            rendered.contains(&strings.start_with_windows.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(messages(&model).contains(&Msg::SetStartWithWindows(false)));
     }
 }

@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     // Velopack must run first: the installer and updater start the app with
     // special arguments, and Velopack then does its work and may exit or
     // restart the process.
-    VelopackApp::build().run();
+    velopack_app().run();
 
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(options) => options,
@@ -97,7 +97,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
         min_size: Size::new(880.0, 520.0),
         theme: Theme::dark(),
         icon: Some(omnigear_app::ICON_RESOURCE_ID),
-        start_hidden: false,
+        start_hidden: options.hidden,
     };
 
     if let Some(path) = &options.screenshot {
@@ -122,7 +122,10 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     let _instance = match omnigear_win::SingleInstance::acquire(INSTANCE_NAME) {
         Ok(Some(instance)) => Some(instance),
         Ok(None) => {
-            let _ = omnigear_win::show_running_window();
+            // Windows starting a second copy at sign-in must stay quiet.
+            if !options.hidden {
+                let _ = omnigear_win::show_running_window();
+            }
             return Ok(());
         }
         Err(err) => {
@@ -135,6 +138,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     if let Some(path) = &preferences_path {
         model.preferences = Preferences::load(path);
     }
+    set_autostart(model.preferences.start_with_windows);
     // Without a place for the file, or without the thread, the choices last
     // until exit.
     let (preferences_sender, saver) = preferences_path
@@ -171,12 +175,11 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
             Effect::ToggleWindow => shell.toggle_window(),
             Effect::Exit => shell.quit(),
             Effect::Notify { title, body } => shell.notify(&title, &body),
-            Effect::SavePreferences => {
-                if let Some(sender) = &preferences_sender {
-                    // The thread runs as long as this sender exists.
-                    let _ = sender.send(model.preferences.clone());
-                }
+            Effect::SetStartWithWindows(on) => {
+                set_autostart(on);
+                save_preferences(preferences_sender.as_ref(), model);
             }
+            Effect::SavePreferences => save_preferences(preferences_sender.as_ref(), model),
         },
         app::view,
         app::shell_state,
@@ -210,4 +213,63 @@ fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) 
 #[cfg(not(windows))]
 fn run(_options: &Options) -> Result<(), &'static str> {
     Err("the OmniGear window is only available on Windows for now")
+}
+
+/// Sends the preferences of `model` to the thread that writes them.
+#[cfg(windows)]
+fn save_preferences(
+    sender: Option<&std::sync::mpsc::Sender<omnigear_app::preferences::Preferences>>,
+    model: &omnigear_app::app::Model,
+) {
+    if let Some(sender) = sender {
+        // The thread runs as long as this sender exists.
+        let _ = sender.send(model.preferences.clone());
+    }
+}
+
+/// Registers the running app to start at sign-in (`on`), or removes the
+/// registration. Only the installed app touches the registry: a build from
+/// `cargo run` would write its own path, or remove the installed app's entry.
+/// A failure is reported on stderr; the switch stays as chosen.
+#[cfg(windows)]
+fn set_autostart(on: bool) {
+    use omnigear_app::autostart::{AUTOSTART_ARGUMENT, AUTOSTART_NAME, is_installed};
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if !is_installed(&exe) {
+        return;
+    }
+
+    let result = if on {
+        omnigear_win::register_autostart(AUTOSTART_NAME, &exe, AUTOSTART_ARGUMENT)
+    } else {
+        omnigear_win::unregister_autostart(AUTOSTART_NAME)
+    };
+    if let Err(err) = result {
+        eprintln!("warning: cannot change start with Windows: {err}");
+    }
+}
+
+/// Velopack with the hooks that keep the registration right: after an
+/// install or update the app registers itself (when the preference is on),
+/// before an uninstall it removes the registration.
+#[cfg(windows)]
+fn velopack_app() -> VelopackApp<'static> {
+    use omnigear_app::preferences::Preferences;
+
+    let wanted = || {
+        Preferences::default_path().is_none_or(|path| Preferences::load(&path).start_with_windows)
+    };
+    VelopackApp::build()
+        .on_after_install_fast_callback(move |_| set_autostart(wanted()))
+        .on_after_update_fast_callback(move |_| set_autostart(wanted()))
+        .on_before_uninstall_fast_callback(|_| set_autostart(false))
+}
+
+/// Velopack without hooks: there is nothing to register on other systems.
+#[cfg(not(windows))]
+fn velopack_app() -> VelopackApp<'static> {
+    VelopackApp::build()
 }

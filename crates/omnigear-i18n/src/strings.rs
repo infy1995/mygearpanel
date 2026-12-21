@@ -217,6 +217,9 @@ pub struct Strings {
     /// Switch that keeps the app running after its window is closed: "Keep
     /// running when the window is closed".
     pub close_to_tray: &'static str,
+    /// Switch that starts the app, hidden, when the user signs in to Windows:
+    /// "Start with Windows".
+    pub start_with_windows: &'static str,
     /// Tray menu item that shows the window: "Open".
     pub tray_open: &'static str,
     /// Tray menu item that ends the app: "Exit".

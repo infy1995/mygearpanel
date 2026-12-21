@@ -3,6 +3,7 @@
 //! Everything here is plain safe Rust and unit tested on any OS:
 //!
 //! - [`app`]: model, messages, `update` and the main page,
+//! - [`autostart`]: whether the app is installed, for starting at sign-in,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
@@ -25,6 +26,7 @@ use omnigear_ui::Proxy;
 use crate::app::Msg;
 
 pub mod app;
+pub mod autostart;
 pub mod devices;
 pub mod gallery;
 pub mod low_battery;

@@ -88,6 +88,7 @@ pub(crate) const EN: Strings = Strings {
     show_on_taskbar: "Show battery on the taskbar",
     background: "Background",
     close_to_tray: "Keep running when the window is closed",
+    start_with_windows: "Start with Windows",
     tray_open: "Open",
     tray_exit: "Exit",
     low_battery_title: "Low battery",
