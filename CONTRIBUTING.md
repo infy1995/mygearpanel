@@ -51,6 +51,7 @@ crates/
     src/gallery.rs      the `--gallery` page: every widget with sample values
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/sample.rs       sample devices in named states: screenshots and tests
+    src/simulated.rs    simulated mice for the device worker (`--sample-devices`)
     src/main.rs         starts Velopack and the window (or a screenshot)
     tests/pages/        whole pages without a window: named states, layout
                         checks, flows by mouse and keyboard

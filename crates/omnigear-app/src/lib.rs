@@ -12,6 +12,8 @@
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
 //! - [`sample`]: sample devices in named states, for screenshots and tests,
 //! - [`settings_store`]: the settings remembered for each device,
+//! - [`simulated`]: simulated mice for the device worker, driven by typed
+//!   commands,
 //! - [`updates`]: the update check against GitHub Releases,
 //! - [`wake`]: the command sender that wakes the sleeping device worker.
 //!
@@ -37,6 +39,7 @@ pub mod options;
 pub mod preferences;
 pub mod sample;
 pub mod settings_store;
+pub mod simulated;
 pub mod updates;
 pub mod wake;
 
