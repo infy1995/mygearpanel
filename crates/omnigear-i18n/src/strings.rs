@@ -25,6 +25,9 @@ pub struct Strings {
     /// settings of your mouse, keyboard and headset, whatever the brand. Open
     /// source under GPL-3.0-or-later."
     pub about_description: &'static str,
+    /// "Open log folder": the button in Settings that opens the folder of the
+    /// diagnostic log.
+    pub open_log_folder: &'static str,
     /// Title of the card with the language picker on the Settings page:
     /// "Language".
     pub language: &'static str,

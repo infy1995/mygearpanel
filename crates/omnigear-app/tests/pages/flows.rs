@@ -593,6 +593,17 @@ fn selected_device_gone_shows_the_first_one() {
 }
 
 #[test]
+fn open_log_folder_button_asks_to_open_it() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    go_to_settings(&mut app);
+
+    app.click(strings.open_log_folder);
+
+    assert_eq!(app.effects(), vec![Effect::OpenLogFolder]);
+}
+
+#[test]
 fn update_check_shows_progress_then_the_result() {
     let mut app = app_with_mouse();
     let strings = app.strings();

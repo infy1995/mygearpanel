@@ -228,6 +228,8 @@ pub enum Msg {
     SetCloseToTray(bool),
     /// The user switched "Start with Windows" on or off.
     SetStartWithWindows(bool),
+    /// The user asked for the folder of the diagnostic log.
+    OpenLogFolder,
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -260,6 +262,9 @@ pub enum Effect {
     /// Write the preferences, then register the app to start at sign-in
     /// (`true`) or remove that registration (`false`).
     SetStartWithWindows(bool),
+    /// Open the folder of the diagnostic log
+    /// ([`log_path`](crate::devices::log_path)) in File Explorer.
+    OpenLogFolder,
 }
 
 /// Changes `model` for `msg`.
@@ -284,6 +289,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             model.page = page;
             Effect::None
         }
+        Msg::OpenLogFolder => Effect::OpenLogFolder,
         Msg::SelectDevice(index) => {
             if index < model.devices.len() {
                 model.page = Page::Main;
@@ -788,7 +794,7 @@ fn main_page(model: &Model) -> Element<Msg> {
 }
 
 /// Returns the settings page: language, running in the background, update
-/// check and app information.
+/// check, app information and the log folder.
 fn settings_page(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let language = Card::new()
@@ -809,7 +815,13 @@ fn settings_page(model: &Model) -> Element<Msg> {
     let about = Card::new()
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
-        .child(Label::new(strings.about_description).role(TextRole::Muted));
+        .child(Label::new(strings.about_description).role(TextRole::Muted))
+        // In a row, so the button keeps the width of its label.
+        .child(Element::row(vec![
+            Button::secondary(strings.open_log_folder)
+                .on_click(Msg::OpenLogFolder)
+                .into(),
+        ]));
     let sections = vec![
         Label::new(strings.settings)
             .role(TextRole::PageTitle)
@@ -1139,6 +1151,7 @@ mod tests {
             strings.check_for_updates,
             strings.about,
             strings.about_description,
+            strings.open_log_folder,
         ] {
             assert!(texts.contains(&expected.to_owned()), "{expected} missing");
         }
@@ -2583,5 +2596,28 @@ mod tests {
             "{rendered:?}"
         );
         assert!(messages(&model).contains(&Msg::SetStartWithWindows(false)));
+    }
+
+    #[test]
+    fn settings_page_shows_open_log_folder() {
+        let model = settings_model();
+        let strings = model.strings();
+
+        let rendered = texts(&model);
+
+        assert!(
+            rendered.contains(&strings.open_log_folder.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(messages(&model).contains(&Msg::OpenLogFolder));
+    }
+
+    #[test]
+    fn update_open_log_folder_asks_to_open_it() {
+        let mut model = settings_model();
+
+        let effect = update(&mut model, Msg::OpenLogFolder);
+
+        assert_eq!(effect, Effect::OpenLogFolder);
     }
 }

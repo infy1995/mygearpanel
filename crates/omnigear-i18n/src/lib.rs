@@ -193,6 +193,7 @@ mod tests {
                 strings.background,
                 strings.close_to_tray,
                 strings.start_with_windows,
+                strings.open_log_folder,
                 strings.tray_open,
                 strings.tray_exit,
                 strings.low_battery_title,

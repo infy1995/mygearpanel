@@ -11,6 +11,7 @@ pub(crate) const PL: Strings = Strings {
     about_description: "Jedna lekka aplikacja do ustawień myszy, klawiatury i słuchawek, \
                         bez względu na producenta. Otwarte oprogramowanie na licencji \
                         GPL-3.0-or-later.",
+    open_log_folder: "Otwórz folder z logami",
     language: "Język",
     settings: "Ustawienia",
     updates: "Aktualizacje",

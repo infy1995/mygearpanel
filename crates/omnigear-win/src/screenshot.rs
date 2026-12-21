@@ -102,21 +102,21 @@ pub fn render_to_png<Msg>(
 }
 
 /// COM initialised on this thread for as long as the value lives.
-struct ComApartment {
+pub(crate) struct ComApartment {
     initialised: bool,
 }
 
 impl ComApartment {
     /// Initialises COM, or uses the apartment the thread is already in.
-    fn enter() -> Result<Self, Error> {
+    pub(crate) fn enter() -> Result<Self, Error> {
         // SAFETY: plain call; balanced by CoUninitialize in `drop` when it
         // succeeds.
         let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if result.is_ok() {
             Ok(Self { initialised: true })
         } else if result == RPC_E_CHANGED_MODE {
-            // The thread already uses another apartment model; WIC works in
-            // either, and that apartment is not ours to end.
+            // The thread already uses another apartment model; WIC and the
+            // shell work in either, and that apartment is not ours to end.
             Ok(Self { initialised: false })
         } else {
             Err(windows::core::Error::from(result).into())

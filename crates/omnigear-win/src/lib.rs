@@ -16,6 +16,7 @@
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
 //!   the look can be checked without opening a window,
 //! - tells the language Windows is shown in (`user_language`),
+//! - opens a folder in File Explorer (`open_folder`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `omnigear_core::Transport` over one collection (`HidTransport`) or
 //!   over all collections of one interface (`HidInterfaceTransport`),
@@ -48,6 +49,8 @@ mod autostart;
 mod canvas;
 #[cfg(windows)]
 mod error;
+#[cfg(windows)]
+mod folder;
 #[cfg(windows)]
 mod hid;
 #[cfg(windows)]
@@ -85,6 +88,8 @@ pub use arrivals::DeviceArrivals;
 pub use autostart::{register_autostart, unregister_autostart};
 #[cfg(windows)]
 pub use error::Error;
+#[cfg(windows)]
+pub use folder::open_folder;
 #[cfg(windows)]
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]

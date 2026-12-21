@@ -1,6 +1,6 @@
 # Manual tests
 
-> For: whoever changes the taskbar widgets, the tray icon or closing to the background. Contains: the checks that need a real desktop and a human, and what was already verified.
+> For: whoever changes the taskbar widgets, the tray icon, closing to the background or the log folder button. Contains: the checks that need a real desktop and a human, and what was already verified.
 
 Run these on Windows 11 with a device that has a battery connected. Each check
 says what you should see.
@@ -82,6 +82,10 @@ still to be done by hand.
     place, turns muted without a fill and keeps its last level. Its tooltip
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
     as before. Script: `device-lost`, without the tooltip; judge its screenshot.
+16. **Log folder.** In Settings click "Open log folder". File Explorer opens
+    `%LOCALAPPDATA%\OmniGear` with `omnigear.log` in it; if the folder was
+    deleted before, it is created first. With `--sample-devices` the button
+    does nothing.
 
 ## Results
 
@@ -108,3 +112,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 13 Notification click | not yet run; maps to the tray icon's click (unit test) |
 | 14 Start with Windows | not yet run; see also #21 |
 | 15 Device not connected | owner: OK; sandbox, script: OK, muted without a fill in its place, and back |
+| 16 Log folder | owner: OK, opens the folder in File Explorer |

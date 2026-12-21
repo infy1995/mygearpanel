@@ -188,6 +188,12 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 save_preferences(preferences_sender.as_ref(), model);
             }
             Effect::SavePreferences => save_preferences(preferences_sender.as_ref(), model),
+            // Simulated mice write no log, so there is nothing to show.
+            Effect::OpenLogFolder => {
+                if !simulated {
+                    open_log_folder();
+                }
+            }
         },
         app::view,
         app::shell_state,
@@ -230,6 +236,31 @@ fn render_screenshot(
     }
     omnigear_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
     Ok(())
+}
+
+/// Opens the folder of the diagnostic log in File Explorer, creating it first
+/// when the log was never written. A failure is reported on stderr.
+#[cfg(windows)]
+fn open_log_folder() {
+    let Some(folder) = omnigear_app::devices::log_path()
+        .and_then(|path| path.parent().map(std::path::Path::to_owned))
+    else {
+        eprintln!("error: cannot open the log folder: LOCALAPPDATA is not set");
+        return;
+    };
+    if let Err(err) = std::fs::create_dir_all(&folder) {
+        eprintln!(
+            "error: cannot create the log folder {}: {err}",
+            folder.display()
+        );
+        return;
+    }
+    if let Err(err) = omnigear_win::open_folder(&folder) {
+        eprintln!(
+            "error: cannot open the log folder {}: {err}",
+            folder.display()
+        );
+    }
 }
 
 /// Returns the path of the preferences file; the app with simulated mice

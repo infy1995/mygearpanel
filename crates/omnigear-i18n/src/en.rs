@@ -10,6 +10,7 @@ pub(crate) const EN: Strings = Strings {
     about: "About",
     about_description: "One lightweight app for the settings of your mouse, keyboard and \
                         headset, whatever the brand. Open source under GPL-3.0-or-later.",
+    open_log_folder: "Open log folder",
     language: "Language",
     settings: "Settings",
     updates: "Updates",
