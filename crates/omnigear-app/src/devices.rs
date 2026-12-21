@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use std::{env, io, mem};
+use std::{fs, io, mem};
 
 use omnigear_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Setting,
@@ -51,7 +51,7 @@ use omnigear_core::{
 use omnigear_ui::Proxy;
 
 use crate::app::Msg;
-use crate::settings_store::{DeviceKey, SettingsStore};
+use crate::settings_store::{DeviceKey, SettingsStore, local_app_data_file};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
@@ -90,10 +90,9 @@ pub const FORGET_AFTER: Duration = Duration::from_mins(10);
 /// any one of them running counts as G HUB running.
 pub const G_HUB_PROCESSES: [&str; 2] = ["lghub_agent.exe", "lghub.exe"];
 
-/// Environment variable naming a file the worker appends a diagnostic log
-/// to (raw notification bytes, device events, rescans, applied values);
-/// unset, nothing is logged.
-pub const LOG_ENV: &str = "OMNIGEAR_LOG";
+/// Size of the diagnostic log past which it is renamed to its old file
+/// and started anew, so both together stay near twice this.
+pub const LOG_LIMIT: u64 = 1024 * 1024;
 
 /// How long after the last change the settings file is written; changes
 /// within this time are saved together.
@@ -325,24 +324,110 @@ impl Environment for SystemEnvironment {
     }
 }
 
+/// Returns the path of the diagnostic log, `%LOCALAPPDATA%\OmniGear\omnigear.log`,
+/// or `None` if `LOCALAPPDATA` is not set or empty.
+///
+/// Past [`LOG_LIMIT`] it is renamed to `omnigear.old.log`, replacing the
+/// one before, and started anew.
+#[must_use]
+pub fn log_path() -> Option<PathBuf> {
+    local_app_data_file("omnigear.log")
+}
+
 /// The diagnostic log: one line per device event, rescan result and
 /// applied value, with the seconds since the worker started.
 ///
-/// Off unless [`Worker::log_to`] opened a file; a line that cannot be
-/// written is dropped, the worker never stops for its log.
+/// Always on in the app; off in tests and with simulated mice unless
+/// [`Worker::log_to`] opened a file. Past its limit the file is renamed to
+/// its old file (`<name>.old.log`) and started anew. If the rename fails
+/// (another program holds the file), the file is started anew all the same
+/// and its last lines are lost, so it never grows past the limit. A line
+/// that cannot be written is dropped; the worker never stops for its log.
 struct EventLog {
     file: Option<File>,
+    path: PathBuf,
+    /// Bytes in the file, counted as they are written.
+    written: u64,
+    limit: u64,
     started: Instant,
 }
 
 impl EventLog {
+    /// Returns a log that writes nothing.
+    fn off(started: Instant) -> Self {
+        Self {
+            file: None,
+            path: PathBuf::new(),
+            written: 0,
+            limit: LOG_LIMIT,
+            started,
+        }
+    }
+
+    /// Opens the file at `path` for appending, creating its folder, and
+    /// writes the start line; a file already at `limit` is rotated first.
+    fn open(path: &Path, limit: u64) -> io::Result<Self> {
+        if let Some(folder) = path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+        {
+            fs::create_dir_all(folder)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let written = file.metadata()?.len();
+        let mut log = Self {
+            file: Some(file),
+            path: path.to_owned(),
+            written,
+            limit,
+            started: Instant::now(),
+        };
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        log.write(&format!(
+            "--- OmniGear device worker started {}\n",
+            utc_text(unix)
+        ))?;
+        Ok(log)
+    }
+
     /// Appends `line` if the log is on; `line` is only built then.
     fn note(&mut self, line: impl FnOnce() -> String) {
-        let Some(file) = self.file.as_mut() else {
+        if self.file.is_none() {
             return;
-        };
+        }
         let seconds = self.started.elapsed().as_secs_f64();
-        let _ = writeln!(file, "{seconds:10.3} {}", line());
+        let _ = self.write(&format!("{seconds:10.3} {}\n", line()));
+    }
+
+    /// Writes `text`, after rotating the file if it is at its limit.
+    fn write(&mut self, text: &str) -> io::Result<()> {
+        if self.written >= self.limit {
+            self.rotate()?;
+        }
+        let Some(file) = self.file.as_mut() else {
+            return Ok(());
+        };
+        file.write_all(text.as_bytes())?;
+        self.written += text.len() as u64;
+        Ok(())
+    }
+
+    /// Renames the file to its old file, replacing the one before, and
+    /// starts it anew; the log is off if it cannot be started anew.
+    fn rotate(&mut self) -> io::Result<()> {
+        self.file = None;
+        self.written = 0;
+        // Failing, the file is still started anew below.
+        let _ = fs::rename(&self.path, self.path.with_extension("old.log"));
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&self.path)?;
+        self.file = Some(file);
+        Ok(())
     }
 }
 
@@ -528,29 +613,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             save_due: None,
             events_waiting: false,
             now,
-            log: EventLog {
-                file: None,
-                started: now,
-            },
+            log: EventLog::off(now),
             stopped: false,
         }
     }
 
-    /// Appends a diagnostic log to the file at `path` from now on.
+    /// Appends a diagnostic log to the file at `path` from now on, renamed
+    /// to `<name>.old.log` past `limit` bytes, replacing the one before.
     ///
     /// # Errors
     ///
-    /// Returns the I/O error if the file cannot be opened for appending.
-    pub fn log_to(&mut self, path: &Path) -> io::Result<()> {
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        let unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        writeln!(file, "--- OmniGear device worker started, unix time {unix}")?;
-        self.log = EventLog {
-            file: Some(file),
-            started: Instant::now(),
-        };
+    /// Returns the I/O error if the folder cannot be created or the file
+    /// cannot be opened for appending.
+    pub fn log_to(&mut self, path: &Path, limit: u64) -> io::Result<()> {
+        self.log = EventLog::open(path, limit)?;
         Ok(())
     }
 
@@ -1235,7 +1311,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
 /// Starts the device worker on its own thread.
 ///
-/// It loads the saved settings, then reports to `proxy` until the window is
+/// It loads the saved settings and keeps the diagnostic log at
+/// [`log_path`], then reports to `proxy` until the window is
 /// closed or `inbox` has no sender left. Between turns it sleeps until a
 /// device has a report or a sender wakes it ([`crate::wake::channel`]).
 ///
@@ -1244,11 +1321,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 /// Returns the I/O error if the thread cannot be started.
 pub fn spawn(proxy: Proxy<Msg>, inbox: CommandInbox) -> io::Result<JoinHandle<()>> {
     let path = SettingsStore::default_path();
-    spawn_worker(proxy, inbox, path, SystemEnvironment::new)
+    spawn_worker(proxy, inbox, path, log_path(), SystemEnvironment::new)
 }
 
 /// Starts the device worker like [`spawn`], but over the simulated `mice`
-/// and with the settings file `settings`.
+/// and with the settings file `settings`; it keeps no diagnostic log.
 ///
 /// # Errors
 ///
@@ -1259,17 +1336,19 @@ pub fn spawn_simulated(
     mice: SimulatedMice,
     settings: PathBuf,
 ) -> io::Result<JoinHandle<()>> {
-    spawn_worker(proxy, inbox, Some(settings), |wake| {
+    spawn_worker(proxy, inbox, Some(settings), None, |wake| {
         SimulatedEnvironment::new(mice, wake)
     })
 }
 
-/// Starts the worker thread with the settings file at `path`; `environment`
-/// runs on that thread.
+/// Starts the worker thread with the settings file at `path` and the
+/// diagnostic log at `log` (`None` for none); `environment` runs on that
+/// thread.
 fn spawn_worker<E: Environment>(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
     path: Option<PathBuf>,
+    log: Option<PathBuf>,
     environment: impl FnOnce(Arc<Wake>) -> E + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     let CommandInbox { receiver, wake } = inbox;
@@ -1281,13 +1360,49 @@ fn spawn_worker<E: Environment>(
                 .map_or_else(SettingsStore::default, SettingsStore::load);
             let send = move |msg| proxy.send(msg);
             let mut worker = Worker::new(environment(wake), send, store, path);
-            if let Some(log) = env::var_os(LOG_ENV).filter(|value| !value.is_empty())
-                && let Err(error) = worker.log_to(Path::new(&log))
+            if let Some(log) = log
+                && let Err(error) = worker.log_to(&log, LOG_LIMIT)
             {
                 eprintln!("omnigear: cannot open the log {}: {error}", log.display());
             }
             worker.run(&receiver);
         })
+}
+
+/// Returns the time `unix` seconds after 1970-01-01 as
+/// `2026-12-21 13:57:30 UTC`, for the log.
+///
+/// UTC, so a log from any time zone reads the same; no OS call is needed.
+fn utc_text(unix: u64) -> String {
+    const SECONDS_PER_DAY: u64 = 86_400;
+    const DAYS_PER_400_YEARS: u64 = 146_097;
+    // Days from 0000-03-01 to 1970-01-01. Counting years from March puts
+    // the leap day at the end of a year, which keeps the month sums simple.
+    const DAYS_TO_EPOCH: u64 = 719_468;
+
+    let time = unix % SECONDS_PER_DAY;
+    let days = unix / SECONDS_PER_DAY + DAYS_TO_EPOCH;
+    let era = days / DAYS_PER_400_YEARS;
+    let day_of_era = days % DAYS_PER_400_YEARS;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524
+        - day_of_era / (DAYS_PER_400_YEARS - 1))
+        / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    // Months from March: 0 is March, 11 is February.
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        time / 3600,
+        time / 60 % 60,
+        time % 60
+    )
 }
 
 /// Returns `ok` or the error, for the log.
@@ -2035,7 +2150,7 @@ mod tests {
         let dir = TempDir::new("log");
         let log = dir.0.join("worker.log");
         let mut harness = Harness::new(&dir.file(), saved_store());
-        harness.worker.log_to(&log).unwrap();
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
         let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
         harness.will_find(vec![device]);
         harness.worker.start(harness.start);
@@ -2064,6 +2179,117 @@ mod tests {
         ] {
             assert!(text.contains(expected), "{expected} missing in:\n{text}");
         }
+    }
+
+    /// Runs a worker that logs to `log` with `limit` and gets 20 notes,
+    /// `received 10 01 41 11 62 a9 00` to `... a9 13`, in one turn.
+    fn log_twenty_notes(dir: &TempDir, log: &Path, limit: u64) {
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        harness.worker.log_to(log, limit).unwrap();
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script
+            .lock()
+            .unwrap()
+            .notes
+            .extend((0..20).map(|index| format!("10 01 41 11 62 a9 {index:02x}")));
+
+        harness.turn_at(Duration::from_millis(10));
+    }
+
+    #[test]
+    fn log_rotates_past_its_limit() {
+        let dir = TempDir::new("log-rotates");
+        let log = dir.0.join("worker.log");
+
+        log_twenty_notes(&dir, &log, 200);
+
+        let old = dir.0.join("worker.old.log");
+        assert!(old.exists());
+        let length = fs::metadata(&log).unwrap().len();
+        assert!(length < 200 + 100, "the log has {length} bytes");
+        let text = fs::read_to_string(&log).unwrap() + &fs::read_to_string(&old).unwrap();
+        assert!(text.contains("received 10 01 41 11 62 a9 13"), "{text}");
+    }
+
+    #[test]
+    fn log_rotation_replaces_old_file() {
+        let dir = TempDir::new("log-replaces");
+        let log = dir.0.join("worker.log");
+        let old = dir.0.join("worker.old.log");
+        fs::write(&old, "stale").unwrap();
+
+        // 20 lines of about 60 bytes rotate several times.
+        log_twenty_notes(&dir, &log, 200);
+
+        assert!(!fs::read_to_string(&old).unwrap().contains("stale"));
+    }
+
+    #[test]
+    fn log_over_limit_at_start_rotates_first() {
+        let dir = TempDir::new("log-over");
+        let log = dir.0.join("worker.log");
+        fs::write(&log, "x".repeat(300)).unwrap();
+        let mut harness = Harness::new(&dir.file(), saved_store());
+
+        harness.worker.log_to(&log, 200).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.0.join("worker.old.log")).unwrap(),
+            "x".repeat(300)
+        );
+        let text = fs::read_to_string(&log).unwrap();
+        assert!(
+            text.starts_with("--- OmniGear device worker started"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn utc_text_writes_date_and_time() {
+        assert_eq!(utc_text(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(utc_text(1_000_000_000), "2001-09-09 01:46:40 UTC");
+        // Leap days, also in a year divisible by 400.
+        assert_eq!(utc_text(951_782_400), "2000-02-29 00:00:00 UTC");
+        assert_eq!(utc_text(1_709_164_800), "2024-02-29 00:00:00 UTC");
+        assert_eq!(utc_text(1_709_251_199), "2024-02-29 23:59:59 UTC");
+        assert_eq!(utc_text(1_735_689_599), "2024-12-31 23:59:59 UTC");
+    }
+
+    #[test]
+    fn log_creates_its_folder() {
+        let dir = TempDir::new("log-folder");
+        let log = dir.0.join("sub").join("worker.log");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+
+        assert!(log.exists());
+    }
+
+    #[test]
+    fn log_keeps_logging_when_the_old_file_cannot_be_replaced() {
+        let dir = TempDir::new("log-blocked");
+        let log = dir.0.join("worker.log");
+        // A folder in the old file's place makes every rename fail.
+        fs::create_dir(dir.0.join("worker.old.log")).unwrap();
+
+        let mut event_log = EventLog::open(&log, 100).unwrap();
+
+        // The start line and each note have more than 50 bytes: the
+        // second note rotates, the third is written after it.
+        for note in ["first", "second", "third"] {
+            event_log.note(|| format!("{note:<40}"));
+        }
+
+        let text = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(
+            lines[0].ends_with("second") && lines[1].ends_with("third"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -2199,7 +2425,7 @@ mod tests {
         let log = dir.0.join("worker.log");
         let mut harness = Harness::new(&dir.file(), saved_store());
         harness.worker.environment.timeouts = vec!["probe of C54D: ping timed out".to_owned()];
-        harness.worker.log_to(&log).unwrap();
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
 
         harness.worker.start(harness.start);
 

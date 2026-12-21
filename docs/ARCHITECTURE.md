@@ -201,9 +201,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Command::WindowShown` (the UI sends it when it shows its window, also when
   a second copy of the app brought it up); while G HUB runs, the worker holds
   its process open (`omnigear_win::ProcessWatch`) and waits on it with the
-  devices. Setting `OMNIGEAR_LOG=<file>` makes the worker append a diagnostic
-  log (raw notification bytes, device events, rescans, every value sent or
-  read).
+  devices. The worker always appends a diagnostic log to
+  `%LOCALAPPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
+  notification bytes, device events, rescans, every value sent or read; no
+  serial numbers), renamed to `omnigear.old.log` past 1 MiB (`LOG_LIMIT`);
+  simulated mice write none.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
   nothing else (`Device::is_waiting`). The worker lists it as disconnected and

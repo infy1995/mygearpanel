@@ -1,5 +1,7 @@
 //! Devices behind the HID interfaces Windows lists.
 
+use std::fmt::Display;
+
 use omnigear_core::{Device, Error};
 use omnigear_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection};
 use omnigear_win::{HidInterfaceTransport, hid_devices};
@@ -40,9 +42,8 @@ pub(crate) fn logitech_devices(
             .map(|collection| collection.path.as_str())
             .collect();
         let open = || {
-            HidInterfaceTransport::open(&long.path, &others).map_err(|error| Error::Transport {
-                message: format!("cannot open {}: {error}", long.path),
-            })
+            HidInterfaceTransport::open(&long.path, &others)
+                .map_err(|error| open_failure(long.product_id, &error))
         };
         let mice = find_mice_noting(
             long.product_id,
@@ -55,4 +56,28 @@ pub(crate) fn logitech_devices(
         }
     }
     devices
+}
+
+/// Returns the error for an interface of product `product_id` that cannot
+/// be opened. It names the vendor and product, not the path: the path holds
+/// the Windows instance ID of the unit, and the text may end up in a log.
+fn open_failure(product_id: u16, error: &dyn Display) -> Error {
+    Error::Transport {
+        message: format!("cannot open {VENDOR_ID:04x}:{product_id:04x}: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_failure_names_the_product_not_the_path() {
+        let error = open_failure(0xc547, &"access denied");
+
+        let text = error.to_string();
+        assert!(text.contains("046d:c547"), "{text}");
+        assert!(text.contains("access denied"), "{text}");
+        assert!(!text.contains('#'), "{text}");
+    }
 }
