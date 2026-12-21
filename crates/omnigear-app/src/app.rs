@@ -393,6 +393,8 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         tray_title: APP_NAME.to_owned(),
         tray_lines,
         on_tray_click: Msg::ShowWindow,
+        // Through `update`, so the device worker hears the window was shown.
+        on_shown_by_another_copy: Msg::ShowWindow,
         menu: vec![
             MenuItem {
                 label: strings.tray_open.to_owned(),
@@ -2332,6 +2334,7 @@ mod tests {
         );
         assert_eq!(state.tray_title, APP_NAME);
         assert_eq!(state.on_tray_click, Msg::ShowWindow);
+        assert_eq!(state.on_shown_by_another_copy, Msg::ShowWindow);
         assert_eq!(
             state.menu,
             vec![

@@ -6,13 +6,13 @@
 
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::Error;
-use crate::window::{WINDOW_CLASS, bring_to_front};
+use crate::window::{WINDOW_CLASS, WM_APP_SHOWN_BY_ANOTHER_COPY, bring_to_front};
 
 /// Proof that this process holds a name no other process holds.
 ///
@@ -59,7 +59,20 @@ pub fn show_running_window() -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
         return false;
     };
+    // Here, not in the running copy: Windows lets the process the user
+    // just started take the foreground.
     bring_to_front(hwnd);
+    // Tells the running copy's app, which did not see the window shown.
+    // A failure only loses that notice.
+    // SAFETY: posting a message never dereferences anything.
+    let _ = unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_APP_SHOWN_BY_ANOTHER_COPY,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
     true
 }
 

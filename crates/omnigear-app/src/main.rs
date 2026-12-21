@@ -173,8 +173,8 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
                     let _ = commands.send(Command::Apply(device, setting));
                 }
             }
-            Effect::ShowWindow => shell.show_window(),
-            Effect::ToggleWindow => shell.toggle_window(),
+            Effect::ShowWindow => show_window(shell, commands.as_ref(), false),
+            Effect::ToggleWindow => show_window(shell, commands.as_ref(), true),
             Effect::Exit => shell.quit(),
             Effect::Notify { title, body } => shell.notify(&title, &body),
             Effect::SetStartWithWindows(on) => {
@@ -191,6 +191,25 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     // turn.
     wait_for_threads(worker.into_iter().chain(saver));
     result
+}
+
+/// Shows the window (`toggle`: or hides it, see `Shell::toggle_window`) and
+/// tells the device worker, so it looks for G HUB: it does not look on a
+/// timer. A toggle that hides costs one extra look. A window shown at
+/// start needs no message: the worker looks when it starts. A window a
+/// second copy brought up comes here too, as the shell state's
+/// `on_shown_by_another_copy`.
+#[cfg(windows)]
+fn show_window(shell: &omnigear_win::Shell, commands: Option<&CommandSender>, toggle: bool) {
+    if toggle {
+        shell.toggle_window();
+    } else {
+        shell.show_window();
+    }
+    // Fails only if the worker could not start, which was reported.
+    if let Some(commands) = commands {
+        let _ = commands.send(omnigear_app::devices::Command::WindowShown);
+    }
 }
 
 /// Splits the command channel into the UI's sender and the device worker's

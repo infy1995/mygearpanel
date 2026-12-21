@@ -165,9 +165,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   values. Requests for the same setting are merged, so only the latest
   value is sent. Between turns the worker sleeps until a device's HID
   read event (`Device::wait_handles`), a command (the UI's
-  `wake::CommandSender` sets an event after every send and when dropped)
-  or the next deadline (G HUB check, rescan while a device is missing,
-  settings file); it has no poll period. Setting `OMNIGEAR_LOG=<file>`
+  `wake::CommandSender` sets an event after every send and when dropped),
+  the exit of a running G HUB or the next deadline (rescan while a device
+  is missing, settings file); it has no poll period and no timer, so with
+  every device connected and nothing to save it sleeps without a time
+  limit. G HUB is looked for (`Environment::watch_g_hub`, the process
+  names in `G_HUB_PROCESSES`) at start, on every rescan, on
+  `DeviceEvent::Connected` and on `Command::WindowShown` (the UI sends it
+  when it shows its window, also when a second copy of the app brought it
+  up); while G HUB runs, the worker holds its
+  process open (`omnigear_win::ProcessWatch`) and waits on it with the
+  devices. Setting `OMNIGEAR_LOG=<file>`
   makes the worker append a diagnostic log (raw notification bytes, device
   events, rescans, every value sent or read).
 

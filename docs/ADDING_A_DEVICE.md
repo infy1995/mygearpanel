@@ -159,7 +159,12 @@ A second vendor needs more than its rows:
   DEVICES.md;
 - the process names of its vendor app, next to `G_HUB_PROCESSES` in
   `crates/omnigear-app/src/devices.rs`, so the app can warn while that app
-  runs. Today only G HUB is known.
+  runs. Today only G HUB is known. The worker does not poll for it: it
+  looks at start, on rescans, on connects and when the window is shown,
+  and holds a found process open until it exits
+  (`omnigear_win::ProcessWatch` takes any list of names). A matching
+  process that cannot be opened with `SYNCHRONIZE` (another user, a
+  higher integrity level) counts as not running.
 
 ## 8. Implement or extend the driver
 

@@ -59,6 +59,10 @@ const WM_APP_SHOW: u32 = WM_APP + 3;
 /// Posted by [`Shell::hide_window`], so a show and a hide asked for in one
 /// update keep their order.
 const WM_APP_HIDE: u32 = WM_APP + 4;
+/// Posted by [`crate::show_running_window`] of a second copy of the app,
+/// after it brought the window to the front; becomes the shell state's
+/// `on_shown_by_another_copy`.
+pub(crate) const WM_APP_SHOWN_BY_ANOTHER_COPY: u32 = WM_APP + 6;
 /// The app window's timer that hides the tray icon after a notification.
 pub(crate) const NOTIFY_TIMER: usize = 1;
 /// The app window's timer that places the taskbar widgets again.
@@ -383,6 +387,12 @@ impl<Msg: Clone> ShellHost<Msg> {
     /// Handles a window message meant for the shell; returns the message
     /// for `update` that the user's choice sends.
     fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Msg> {
+        if msg == WM_APP_SHOWN_BY_ANOTHER_COPY {
+            return self
+                .current
+                .as_ref()
+                .map(|state| state.on_shown_by_another_copy.clone());
+        }
         let chosen = self
             .handle_tray(msg, wparam, lparam)
             .or_else(|| self.handle_widgets(msg, wparam, lparam));

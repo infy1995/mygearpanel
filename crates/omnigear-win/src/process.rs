@@ -1,6 +1,7 @@
 //! Checking whether a program is running, and waiting until it exits.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::time::Duration;
 
 use omnigear_core::WaitHandle;
 use windows::Win32::Foundation::HANDLE;
@@ -40,21 +41,28 @@ pub struct ProcessWatch {
 impl ProcessWatch {
     /// Finds a process with any of the executable names `exe_names`,
     /// ignoring case, and opens it for waiting. A process that cannot be
-    /// opened (it exited meanwhile, or belongs to another user) is
-    /// skipped.
+    /// opened (it is gone, or belongs to another user or a higher
+    /// integrity level) or that has already exited is skipped, so such a
+    /// process counts as not running.
     ///
     /// Returns `None` if no such process runs or Windows cannot list the
     /// processes.
     #[must_use]
     pub fn find(exe_names: &[&str]) -> Option<Self> {
-        find_process(exe_names, |process_id| {
-            // SAFETY: plain call; the handle may only wait for the process.
-            let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }.ok()?;
-            // SAFETY: `process` is a new, valid handle that nothing else
-            // owns.
-            let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
-            Some(Self { process })
-        })
+        find_process(exe_names, Self::open)
+    }
+
+    /// Opens the process with the ID `process_id` for waiting; `None` if it
+    /// cannot be opened or has already exited (another handle may keep an
+    /// exited process open).
+    fn open(process_id: u32) -> Option<Self> {
+        // SAFETY: plain call; the handle may only wait for the process.
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }.ok()?;
+        // SAFETY: `process` is a new, valid handle that nothing else owns.
+        let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
+        let watch = Self { process };
+        let exited = crate::wait_for_any(&[watch.wait_handle()], Some(Duration::ZERO));
+        matches!(exited, Ok(None)).then_some(watch)
     }
 
     /// Returns the handle to pass to [`crate::wait_for_any`]: it is
@@ -108,8 +116,6 @@ fn exe_name_matches(entry: &[u16], wanted: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]
@@ -152,14 +158,14 @@ mod tests {
 
     #[test]
     fn process_watch_wakes_a_wait_when_the_process_exits() {
-        // About a second; it runs once `spawn` returns.
+        // About a second; it runs once `spawn` returns. Opened by its own
+        // ID, so another ping on the machine cannot stand in for it.
         let mut child = std::process::Command::new("ping.exe")
             .args(["-n", "2", "127.0.0.1"])
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let watch =
-            ProcessWatch::find(&["no-such-program-omnigear.exe", "PING.EXE"]).expect("ping runs");
+        let watch = ProcessWatch::open(child.id()).expect("ping runs");
         let running = crate::wait_for_any(&[watch.wait_handle()], Some(Duration::ZERO));
         assert_eq!(running.unwrap(), None);
 
@@ -167,6 +173,31 @@ mod tests {
 
         assert_eq!(exited.unwrap(), Some(0));
         let _ = child.wait();
+    }
+
+    #[test]
+    fn process_watch_skips_an_exited_process_still_held_open() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/C", "exit"])
+            .spawn()
+            .unwrap();
+        let _ = child.wait();
+
+        // `child` still holds its handle, so the process can be opened.
+        let watch = ProcessWatch::open(child.id());
+
+        assert!(watch.is_none());
+    }
+
+    #[test]
+    fn process_watch_finds_the_current_exe_by_name() {
+        let exe = std::env::current_exe().ok();
+        let name = exe.as_deref().and_then(std::path::Path::file_name);
+        let name = name.and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+
+        let watch = ProcessWatch::find(&["no-such-program-omnigear.exe", name]);
+
+        assert!(watch.is_some(), "{name} not found");
     }
 
     #[test]

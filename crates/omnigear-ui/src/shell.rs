@@ -55,6 +55,8 @@ pub struct ShellState<Msg> {
     pub tray_lines: Vec<TrayLine>,
     /// Sent when the tray icon is clicked.
     pub on_tray_click: Msg,
+    /// Sent when a second copy of the app brought the window to the front.
+    pub on_shown_by_another_copy: Msg,
     /// Menu shared by the tray icon and the widgets.
     pub menu: Vec<MenuItem<Msg>>,
 }

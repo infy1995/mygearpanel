@@ -16,9 +16,12 @@
 //! when the worker stops, so a dragged slider costs one write.
 //!
 //! Between turns the worker sleeps until a device has a report, a command
-//! arrives or the next check is due: the G HUB check, a rescan while a
-//! device is missing, the settings file. It does not wake on a timer
-//! otherwise.
+//! arrives, G HUB exits or the next check is due: a rescan while a device
+//! is missing, the settings file. With all devices connected and nothing
+//! to save it sleeps without a time limit. G HUB is looked for at start,
+//! on every rescan, when a device connects and when the window is shown
+//! ([`Command::WindowShown`]); while it runs, the worker holds the process
+//! open and its exit wakes the worker.
 //!
 //! The UI sends [`Command`]s; the worker answers with [`Msg`]s through a
 //! [`Proxy`]. Requests for the same setting are merged: only the latest
@@ -34,7 +37,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use std::{env, io};
+use std::{env, io, mem};
 
 use omnigear_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Setting,
@@ -61,10 +64,8 @@ pub const RESCAN_INTERVAL: Duration = Duration::from_secs(3);
 /// forgotten.
 pub const FORGET_AFTER: Duration = Duration::from_mins(10);
 
-/// How often the worker checks whether G HUB runs.
-pub const G_HUB_CHECK_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Executable names of Logitech G HUB, which may change the same settings.
+/// Executable names of Logitech G HUB, which may change the same settings;
+/// any one of them running counts as G HUB running.
 pub const G_HUB_PROCESSES: [&str; 2] = ["lghub_agent.exe", "lghub.exe"];
 
 /// Environment variable naming a file the worker appends a diagnostic log
@@ -86,6 +87,9 @@ const DRAIN_LIMIT: usize = 32;
 pub enum Command {
     /// Send this setting to the device and save it.
     Apply(DeviceKey, Setting),
+    /// The window was shown: look for G HUB, so the page tells whether it
+    /// runs.
+    WindowShown,
 }
 
 /// How the UI shows one device the worker knows.
@@ -191,11 +195,14 @@ pub trait Environment {
         note: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>>;
 
-    /// Returns whether G HUB runs now.
-    fn is_g_hub_running(&mut self) -> bool;
+    /// Looks for G HUB. While it runs, returns a handle that is signalled
+    /// once it has exited; the handle stays valid until the next call,
+    /// which drops it.
+    fn watch_g_hub(&mut self) -> Option<WaitHandle>;
 
-    /// Sleeps until one of `handles` (of the open devices) is signalled, a
-    /// command arrives or `timeout` has passed (`None`: no limit).
+    /// Sleeps until one of `handles` (of the open devices and G HUB) is
+    /// signalled, a command arrives or `timeout` has passed (`None`: no
+    /// limit).
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome;
 }
 
@@ -215,6 +222,9 @@ pub enum WaitOutcome {
 #[derive(Debug)]
 pub struct SystemEnvironment {
     wake: Arc<Wake>,
+    /// The running G HUB process, held open while it runs.
+    #[cfg(windows)]
+    g_hub: Option<omnigear_win::ProcessWatch>,
 }
 
 impl SystemEnvironment {
@@ -222,7 +232,11 @@ impl SystemEnvironment {
     /// set.
     #[must_use]
     pub const fn new(wake: Arc<Wake>) -> Self {
-        Self { wake }
+        Self {
+            wake,
+            #[cfg(windows)]
+            g_hub: None,
+        }
     }
 }
 
@@ -235,8 +249,20 @@ impl Environment for SystemEnvironment {
         omnigear_devices::connected_devices_noting(skip, note)
     }
 
-    fn is_g_hub_running(&mut self) -> bool {
-        g_hub_running()
+    #[cfg(windows)]
+    fn watch_g_hub(&mut self) -> Option<WaitHandle> {
+        // The old watch closes first: an exited G HUB is not held open.
+        self.g_hub = None;
+        self.g_hub = omnigear_win::ProcessWatch::find(&G_HUB_PROCESSES);
+        self.g_hub
+            .as_ref()
+            .map(omnigear_win::ProcessWatch::wait_handle)
+    }
+
+    /// G HUB exists only on Windows.
+    #[cfg(not(windows))]
+    fn watch_g_hub(&mut self) -> Option<WaitHandle> {
+        None
     }
 
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome {
@@ -296,14 +322,20 @@ pub struct Worker<E, S> {
     pending: Vec<(DeviceKey, Setting)>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
-    g_hub_running: bool,
+    /// Signalled once the running G HUB has exited; `None` while it does
+    /// not run (or was not found yet).
+    g_hub_watch: Option<WaitHandle>,
+    /// Whether G HUB is looked for in this turn: it exited, a device
+    /// connected or the window was shown.
+    g_hub_check_due: bool,
     next_rescan: Instant,
-    next_g_hub_check: Instant,
     /// When the settings file is written next; `None` while nothing
     /// changed since the last write.
     save_due: Option<Instant>,
-    /// Whether a device still had events after [`DRAIN_LIMIT`] of them;
-    /// the worker then does not sleep.
+    /// Whether a device may have events no OS event announces: it still
+    /// had some after [`DRAIN_LIMIT`] of them, or a device was attached
+    /// after the drain (its requests may have read notifications). The
+    /// worker then does not sleep.
     events_waiting: bool,
     /// The time of the current turn.
     now: Instant,
@@ -324,9 +356,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             slots: Vec::new(),
             pending: Vec::new(),
             published: None,
-            g_hub_running: false,
+            g_hub_watch: None,
+            g_hub_check_due: false,
             next_rescan: now,
-            next_g_hub_check: now,
             save_due: None,
             events_waiting: false,
             now,
@@ -382,8 +414,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Handles commands, device events and due checks once, writes the
     /// settings file once [`SAVE_DELAY`] has passed since the last change,
-    /// then sleeps until a device has a report, a command arrives or the
-    /// next check is due.
+    /// then sleeps until a device has a report, a command arrives, G HUB
+    /// exits or the next check is due.
     ///
     /// Returns `false` when the worker should stop: the UI is gone or no
     /// command sender is left.
@@ -393,12 +425,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return false;
         }
         self.poll_events();
-        if now >= self.next_g_hub_check {
+        // One process snapshot per turn is enough.
+        let g_hub_checked = mem::take(&mut self.g_hub_check_due);
+        if g_hub_checked {
             self.check_g_hub(now);
         }
         self.forget_lost(now);
         if self.is_missing() && now >= self.next_rescan {
-            self.rescan(now);
+            if !g_hub_checked {
+                self.check_g_hub(now);
+            }
+            // A G HUB that stopped has just rescanned.
+            if now >= self.next_rescan {
+                self.rescan(now);
+            }
         }
         if self.save_due.is_some_and(|due| now >= due) {
             self.save_now();
@@ -406,21 +446,30 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.stopped {
             return false;
         }
-        let handles: Vec<WaitHandle> = self
+        let mut handles: Vec<WaitHandle> = self
             .slots
             .iter()
             .filter_map(|slot| slot.device.as_ref())
             .flat_map(|device| device.wait_handles())
             .collect();
+        // Last, so the device handles keep their indexes.
+        let g_hub_index = self.g_hub_watch.map(|watch| {
+            handles.push(watch);
+            handles.len() - 1
+        });
         let timeout = if self.events_waiting {
             Some(Duration::ZERO)
         } else {
             self.next_deadline()
                 .map(|due| due.saturating_duration_since(now))
         };
-        // Whatever woke the worker, the next turn takes the commands and
-        // collects the reports of every open device.
-        let _ = self.environment.wait(&handles, timeout);
+        // Whatever else woke the worker, the next turn takes the commands
+        // and collects the reports of every open device. An exited G HUB
+        // stays signalled, so it is looked for again before the next wait.
+        let outcome = self.environment.wait(&handles, timeout);
+        if g_hub_index.is_some_and(|index| outcome == WaitOutcome::Handle(index)) {
+            self.g_hub_check_due = true;
+        }
         self.take_commands(commands)
     }
 
@@ -430,14 +479,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.slots.is_empty() || self.slots.iter().any(|slot| !slot.connected)
     }
 
-    /// Returns when the next check is due (the G HUB check, a rescan while
-    /// a device is missing, the settings file); it may have passed.
+    /// Returns when the next check is due (a rescan while a device is
+    /// missing, the settings file); it may have passed. `None`: nothing is
+    /// due, the worker sleeps until something wakes it.
     fn next_deadline(&self) -> Option<Instant> {
         let rescan = self.is_missing().then_some(self.next_rescan);
-        [Some(self.next_g_hub_check), rescan, self.save_due]
-            .into_iter()
-            .flatten()
-            .min()
+        [rescan, self.save_due].into_iter().flatten().min()
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -455,7 +502,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Queues `command`; a newer value replaces a waiting one of the same
     /// device and kind.
     fn queue(&mut self, command: Command) {
-        let Command::Apply(key, setting) = command;
+        let (key, setting) = match command {
+            Command::Apply(key, setting) => (key, setting),
+            Command::WindowShown => {
+                self.g_hub_check_due = true;
+                return;
+            }
+        };
         let waiting = self
             .pending
             .iter_mut()
@@ -586,6 +639,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let slot = &mut self.slots[index];
                 slot.connected = true;
                 slot.lost_since = None;
+                // G HUB may have been started while the mouse slept.
+                self.g_hub_check_due = true;
                 if self.take_control(index) {
                     self.sync(index);
                 }
@@ -628,15 +683,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Checks whether G HUB runs; when it stops, the devices are opened
-    /// again, which switches them back to host mode and re-applies.
+    /// Looks for G HUB and watches it while it runs; when it stops, the
+    /// devices are opened again, which switches them back to host mode and
+    /// re-applies.
     fn check_g_hub(&mut self, now: Instant) {
-        self.next_g_hub_check = now + G_HUB_CHECK_INTERVAL;
-        let running = self.environment.is_g_hub_running();
-        if running == self.g_hub_running {
+        let was_running = self.g_hub_watch.is_some();
+        self.g_hub_watch = self.environment.watch_g_hub();
+        let running = self.g_hub_watch.is_some();
+        if running == was_running {
             return;
         }
-        self.g_hub_running = running;
         self.log.note(|| format!("G HUB running: {running}"));
         self.report(Msg::GHubRunning(running));
         if !running {
@@ -720,6 +776,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.slots.len() - 1
         };
         self.sync(index);
+        // Notifications read while waiting for the replies stay in the
+        // driver; the next turn collects them before the worker sleeps.
+        self.events_waiting = true;
     }
 
     /// Makes a device that reconnected take its settings from the computer
@@ -984,18 +1043,6 @@ const fn is_link_error(error: &Error) -> bool {
     )
 }
 
-/// Tells whether any G HUB process runs.
-#[cfg(windows)]
-fn g_hub_running() -> bool {
-    omnigear_win::any_process_running(&G_HUB_PROCESSES)
-}
-
-/// G HUB exists only on Windows.
-#[cfg(not(windows))]
-const fn g_hub_running() -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1192,12 +1239,21 @@ mod tests {
         timeout: Option<Duration>,
     }
 
+    /// The handle the fake G HUB watch returns.
+    const G_HUB_HANDLE: WaitHandle = WaitHandle(100);
+
     /// Discovery results and the G HUB state, set by the test.
     #[derive(Default)]
     struct FakeEnvironment {
         /// One list per `discover` call; empty after them.
         found: Found,
+        /// Whether G HUB runs; `watch_g_hub` then returns [`G_HUB_HANDLE`].
         g_hub: Arc<AtomicBool>,
+        /// How often G HUB was looked for.
+        g_hub_checks: Arc<AtomicUsize>,
+        /// Handles that are signalled: a `wait` on one of them returns its
+        /// index.
+        signalled: Arc<Mutex<Vec<WaitHandle>>>,
         scans: Arc<AtomicUsize>,
         /// Product IDs of the devices handed out ("connected"), in order.
         connects: Arc<Mutex<Vec<u16>>>,
@@ -1238,8 +1294,9 @@ mod tests {
                 .collect()
         }
 
-        fn is_g_hub_running(&mut self) -> bool {
-            self.g_hub.load(Ordering::SeqCst)
+        fn watch_g_hub(&mut self) -> Option<WaitHandle> {
+            self.g_hub_checks.fetch_add(1, Ordering::SeqCst);
+            self.g_hub.load(Ordering::SeqCst).then_some(G_HUB_HANDLE)
         }
 
         // The test moves the clock with `turn_at`; the wait only records.
@@ -1248,13 +1305,15 @@ mod tests {
                 handles: handles.to_vec(),
                 timeout,
             });
-            match self.during_wait.take() {
-                Some(during_wait) => {
-                    during_wait();
-                    WaitOutcome::Command
-                }
-                None => WaitOutcome::Timeout,
+            if let Some(during_wait) = self.during_wait.take() {
+                during_wait();
+                return WaitOutcome::Command;
             }
+            let signalled = self.signalled.lock().unwrap();
+            handles
+                .iter()
+                .position(|handle| signalled.contains(handle))
+                .map_or(WaitOutcome::Timeout, WaitOutcome::Handle)
         }
     }
 
@@ -1289,6 +1348,8 @@ mod tests {
         worker: TestWorker,
         found: Found,
         g_hub: Arc<AtomicBool>,
+        g_hub_checks: Arc<AtomicUsize>,
+        signalled: Arc<Mutex<Vec<WaitHandle>>>,
         scans: Arc<AtomicUsize>,
         connects: Arc<Mutex<Vec<u16>>>,
         messages: Arc<Mutex<Vec<Msg>>>,
@@ -1306,6 +1367,8 @@ mod tests {
             let environment = FakeEnvironment::default();
             let found = Arc::clone(&environment.found);
             let g_hub = Arc::clone(&environment.g_hub);
+            let g_hub_checks = Arc::clone(&environment.g_hub_checks);
+            let signalled = Arc::clone(&environment.signalled);
             let scans = Arc::clone(&environment.scans);
             let connects = Arc::clone(&environment.connects);
             let messages = Arc::new(Mutex::new(Vec::new()));
@@ -1323,6 +1386,8 @@ mod tests {
                 worker: Worker::new(environment, send, store, Some(path.to_owned())),
                 found,
                 g_hub,
+                g_hub_checks,
+                signalled,
                 scans,
                 connects,
                 messages,
@@ -1343,6 +1408,16 @@ mod tests {
         fn turn_at(&mut self, offset: Duration) {
             let now = self.start + offset;
             assert!(self.worker.turn(&self.receiver, now));
+        }
+
+        /// Makes the running G HUB exit: its watch handle is signalled.
+        fn g_hub_exits(&self) {
+            self.g_hub.store(false, Ordering::SeqCst);
+            *self.signalled.lock().unwrap() = vec![G_HUB_HANDLE];
+        }
+
+        fn g_hub_checks(&self) -> usize {
+            self.g_hub_checks.load(Ordering::SeqCst)
         }
 
         fn apply(&self, setting: Setting) {
@@ -1907,26 +1982,82 @@ mod tests {
     }
 
     #[test]
-    fn g_hub_stop_reconnects_and_reapplies() {
+    fn g_hub_exit_wakes_the_worker_and_reapplies() {
         let dir = TempDir::new("g-hub");
         let mut harness = Harness::new(&dir.file(), saved_store());
         harness.g_hub.store(true, Ordering::SeqCst);
-        let (first, _first_script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        let (first, first_script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        first_script.lock().unwrap().handles = vec![WaitHandle(7)];
         harness.will_find(vec![first]);
         harness.worker.start(harness.start);
         assert!(harness.take_messages().contains(&Msg::GHubRunning(true)));
         let (second, second_script) =
             ScriptedDevice::boxed(Connection::Wireless, &factory_values());
         harness.will_find(vec![second]);
-        harness.g_hub.store(false, Ordering::SeqCst);
+        harness.g_hub_exits();
 
-        harness.turn_at(G_HUB_CHECK_INTERVAL);
+        // The exit ends the wait; the next turn handles it.
+        harness.turn_at(Duration::from_millis(10));
+        harness.turn_at(Duration::from_millis(20));
 
+        assert_eq!(
+            harness.worker.environment.waits.lock().unwrap()[0],
+            Wait {
+                handles: vec![WaitHandle(7), G_HUB_HANDLE],
+                timeout: None,
+            }
+        );
         assert!(harness.take_messages().contains(&Msg::GHubRunning(false)));
         assert_eq!(
             sorted(applied(&second_script)),
             sorted(saved_settings(Connection::Wireless))
         );
+        // The exited G HUB is not waited on again; the devices opened
+        // again are drained before the worker sleeps.
+        let waits = harness.worker.environment.waits.lock().unwrap();
+        assert_eq!(
+            waits[1],
+            Wait {
+                handles: Vec::new(),
+                timeout: Some(Duration::ZERO),
+            }
+        );
+    }
+
+    #[test]
+    fn g_hub_is_checked_on_start_rescan_connect_and_window_shown() {
+        let dir = TempDir::new("g-hub-checks");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        assert_eq!(harness.g_hub_checks(), 1, "at start");
+        harness.turn_at(Duration::from_millis(10));
+        assert_eq!(harness.g_hub_checks(), 1, "not on an idle turn");
+
+        harness.g_hub.store(true, Ordering::SeqCst);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_millis(20));
+        assert_eq!(harness.g_hub_checks(), 2, "when the window is shown");
+        assert!(harness.take_messages().contains(&Msg::GHubRunning(true)));
+
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Disconnected)));
+        harness.turn_at(Duration::from_millis(30));
+        assert_eq!(harness.g_hub_checks(), 2, "not on a disconnect");
+        harness.turn_at(RESCAN_INTERVAL);
+        assert_eq!(harness.g_hub_checks(), 3, "on a rescan");
+
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Connected)));
+        harness.turn_at(RESCAN_INTERVAL + Duration::from_millis(10));
+        assert_eq!(harness.g_hub_checks(), 4, "when a device connects");
     }
 
     #[test]
@@ -2033,7 +2164,7 @@ mod tests {
         harness.turn_at(Duration::from_millis(10));
         // G HUB stops after a long sleep; the rescans find nothing.
         let stopped = FORGET_AFTER * 2;
-        harness.g_hub.store(false, Ordering::SeqCst);
+        harness.g_hub_exits();
 
         harness.turn_at(stopped);
         harness.turn_at(stopped + Duration::from_secs(1));
@@ -2248,7 +2379,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_worker_waits_only_for_the_g_hub_check() {
+    fn idle_worker_has_no_deadline_when_g_hub_is_not_running() {
         let dir = TempDir::new("idle");
         let mut harness = Harness::new(&dir.file(), saved_store());
         let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
@@ -2257,15 +2388,8 @@ mod tests {
 
         harness.turn_at(Duration::from_secs(1));
 
-        // No poll period: the mouse is connected and nothing is to save.
-        assert_eq!(
-            wait_timeouts(&harness),
-            [Some(
-                G_HUB_CHECK_INTERVAL
-                    .checked_sub(Duration::from_secs(1))
-                    .unwrap()
-            )]
-        );
+        // No timer at all: the mouse is connected and nothing is to save.
+        assert_eq!(wait_timeouts(&harness), [None]);
     }
 
     #[test]
@@ -2301,11 +2425,7 @@ mod tests {
         assert_eq!(
             wait_timeouts(&harness),
             [
-                Some(
-                    G_HUB_CHECK_INTERVAL
-                        .checked_sub(Duration::from_millis(10))
-                        .unwrap()
-                ),
+                None,
                 Some(
                     RESCAN_INTERVAL
                         .checked_sub(Duration::from_millis(20))
@@ -2381,7 +2501,8 @@ mod tests {
             .turn(&receiver, harness.start + Duration::from_millis(10));
 
         assert!(!keep_going);
-        assert_eq!(wait_timeouts(&harness).len(), 1, "the worker slept first");
+        // It slept first, without a time limit.
+        assert_eq!(wait_timeouts(&harness), [None]);
     }
 
     #[test]
@@ -2422,16 +2543,42 @@ mod tests {
         harness.turn_at(Duration::from_millis(10));
         harness.turn_at(Duration::from_millis(20));
 
-        assert_eq!(
-            wait_timeouts(&harness),
-            [
-                Some(Duration::ZERO),
-                Some(
-                    G_HUB_CHECK_INTERVAL
-                        .checked_sub(Duration::from_millis(20))
-                        .unwrap()
-                ),
-            ]
-        );
+        assert_eq!(wait_timeouts(&harness), [Some(Duration::ZERO), None]);
+    }
+
+    #[test]
+    fn events_read_during_a_rescan_are_collected_before_the_worker_sleeps() {
+        let dir = TempDir::new("drain-after-rescan");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        harness.worker.start(harness.start);
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        // Read while the saved settings were sent, kept by the driver.
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Disconnected)));
+        harness.will_find(vec![device]);
+
+        harness.turn_at(RESCAN_INTERVAL);
+        assert_eq!(wait_timeouts(&harness), [Some(Duration::ZERO)]);
+        harness.turn_at(RESCAN_INTERVAL + Duration::from_millis(10));
+
+        assert_eq!(harness.last_view().unwrap().connection, None);
+    }
+
+    #[test]
+    fn g_hub_is_checked_once_when_a_rescan_and_a_check_fall_together() {
+        let dir = TempDir::new("g-hub-once");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        harness.worker.start(harness.start);
+        assert_eq!(harness.g_hub_checks(), 1, "at start");
+        harness.commands.send(Command::WindowShown).unwrap();
+
+        // No device yet, so the rescan is due too.
+        harness.turn_at(RESCAN_INTERVAL);
+
+        assert_eq!(harness.g_hub_checks(), 2);
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 2);
     }
 }

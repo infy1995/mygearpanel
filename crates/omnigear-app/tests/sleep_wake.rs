@@ -98,8 +98,8 @@ impl Environment for OneMouse {
         self.0.take().into_iter().collect()
     }
 
-    fn is_g_hub_running(&mut self) -> bool {
-        false
+    fn watch_g_hub(&mut self) -> Option<WaitHandle> {
+        None
     }
 
     // The reports are queued before each turn; nothing to wait for.

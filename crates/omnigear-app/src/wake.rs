@@ -77,7 +77,8 @@ impl Wake {
     /// Sleeps until one of `handles` is signalled, the wake is set or
     /// `timeout` has passed (`None`: no limit).
     ///
-    /// A wait Windows refuses (more than 63 device handles) sleeps a short
+    /// A wait Windows refuses (more than 64 handles with the wake: 63
+    /// device handles, 62 while G HUB is watched) sleeps a short
     /// while and reports a timeout, so the worker still turns; the first
     /// refusal is written to stderr.
     #[cfg(windows)]
