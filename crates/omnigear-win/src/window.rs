@@ -91,6 +91,9 @@ pub struct WindowConfig {
     /// Resource id of the window icon in the executable (an `ICON` in its
     /// `.rc` file); `None` keeps the default icon of Windows.
     pub icon: Option<u16>,
+    /// Start with the window hidden, so only the taskbar widgets or the
+    /// tray icon show; the app still runs.
+    pub start_hidden: bool,
 }
 
 /// What `update` may do to the app's place in the desktop shell: show,
@@ -269,9 +272,15 @@ where
 
     state.borrow_mut().resize(hwnd);
     state.borrow_mut().update_icons(hwnd);
-    // SAFETY: `hwnd` is our window; the return value is the previous
-    // visibility, not an error.
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    // The window is created without `WS_VISIBLE`, so a hidden start has
+    // nothing to do. Calling `ShowWindow(SW_HIDE)` would be wrong: the first
+    // `ShowWindow` call of a process takes its command from the way the
+    // process was started, not from the argument.
+    if !config.start_hidden {
+        // SAFETY: `hwnd` is our window; the return value is the previous
+        // visibility, not an error.
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    }
     start(&proxy);
     state.borrow_mut().update_shell();
 

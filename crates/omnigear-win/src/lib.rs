@@ -37,6 +37,8 @@
 )]
 
 #[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
 mod canvas;
 #[cfg(windows)]
 mod error;
@@ -67,6 +69,8 @@ mod tray;
 #[cfg(windows)]
 mod window;
 
+#[cfg(windows)]
+pub use autostart::{register_autostart, unregister_autostart};
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]

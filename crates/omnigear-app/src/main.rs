@@ -95,6 +95,7 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
         min_size: Size::new(880.0, 520.0),
         theme: Theme::dark(),
         icon: Some(omnigear_app::ICON_RESOURCE_ID),
+        start_hidden: false,
     };
 
     if let Some(path) = &options.screenshot {
