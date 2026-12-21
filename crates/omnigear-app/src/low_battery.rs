@@ -24,7 +24,7 @@ use crate::settings_store::DeviceKey;
 /// # Examples
 ///
 /// ```
-/// use omnigear_app::gallery::sample_devices;
+/// use omnigear_app::sample::sample_devices;
 /// use omnigear_app::low_battery::LowBatteryWatch;
 /// use omnigear_core::Battery;
 ///
@@ -69,7 +69,7 @@ mod tests {
     use omnigear_core::Battery;
 
     use super::*;
-    use crate::gallery::sample_devices;
+    use crate::sample::sample_devices;
 
     /// One sample device with this battery.
     fn device(percent: u8, charging: bool) -> Vec<DeviceView> {

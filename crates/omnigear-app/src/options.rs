@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use omnigear_i18n::Language;
 
 use crate::app::Page;
+use crate::sample::SampleState;
 
 /// What the app was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -17,10 +18,11 @@ pub struct Options {
     /// Render the page to this PNG file and exit instead of opening a
     /// window.
     pub screenshot: Option<PathBuf>,
-    /// Show a sample mouse instead of the connected devices
-    /// (`--sample-devices`, only with `--screenshot`), so the main page can
-    /// be rendered without hardware.
-    pub sample_devices: bool,
+    /// Show sample devices in this state instead of the connected devices
+    /// (`--sample-devices [state]`, only with `--screenshot`), so the main
+    /// page can be rendered without hardware. Without a state it is the
+    /// connected mouse.
+    pub sample_devices: Option<SampleState>,
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
     pub hidden: bool,
@@ -36,8 +38,8 @@ impl Options {
     /// # Errors
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
-    /// a path, a `--lang` without a supported language, or
-    /// `--sample-devices` without `--screenshot`.
+    /// a path, a `--lang` without a supported language, an unknown sample
+    /// state, or `--sample-devices` without `--screenshot`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut args = args.into_iter().peekable();
@@ -45,7 +47,11 @@ impl Options {
             match arg.as_str() {
                 "--gallery" => options.page = Page::Gallery,
                 "--settings" => options.page = Page::Settings,
-                "--sample-devices" => options.sample_devices = true,
+                "--sample-devices" => {
+                    options.sample_devices = Some(parse_sample_state(
+                        args.next_if(|value| !value.starts_with("--")),
+                    )?);
+                }
                 "--hidden" => options.hidden = true,
                 "--screenshot" => {
                     let path = args
@@ -60,11 +66,22 @@ impl Options {
                 _ => return Err(format!("unknown argument: {arg}")),
             }
         }
-        if options.sample_devices && options.screenshot.is_none() {
+        if options.sample_devices.is_some() && options.screenshot.is_none() {
             return Err("--sample-devices needs --screenshot".to_owned());
         }
         Ok(options)
     }
+}
+
+/// Parses the optional value after `--sample-devices`, e.g. `low-battery`.
+fn parse_sample_state(value: Option<String>) -> Result<SampleState, String> {
+    let Some(value) = value else {
+        return Ok(SampleState::default());
+    };
+    SampleState::from_name(&value).ok_or_else(|| {
+        let names = SampleState::ALL.map(SampleState::name).join(", ");
+        format!("unknown sample state: {value} (known: {names})")
+    })
 }
 
 /// Parses the value after `--lang`, e.g. `pl`.
@@ -118,8 +135,32 @@ mod tests {
         let options = parse(&["--screenshot", "out.png", "--sample-devices"]).unwrap();
         let alone = parse(&["--sample-devices"]);
 
-        assert!(options.sample_devices);
+        assert_eq!(options.sample_devices, Some(SampleState::Connected));
         assert_eq!(alone, Err("--sample-devices needs --screenshot".to_owned()));
+    }
+
+    #[test]
+    fn options_sample_devices_with_a_state_is_parsed() {
+        let options = parse(&["--screenshot", "o.png", "--sample-devices", "low-battery"]).unwrap();
+
+        assert_eq!(options.sample_devices, Some(SampleState::LowBattery));
+    }
+
+    #[test]
+    fn options_sample_devices_before_another_option_is_the_connected_one() {
+        let options = parse(&["--sample-devices", "--screenshot", "o.png"]).unwrap();
+
+        assert_eq!(options.sample_devices, Some(SampleState::Connected));
+    }
+
+    #[test]
+    fn options_unknown_sample_state_is_rejected() {
+        let result = parse(&["--screenshot", "o.png", "--sample-devices", "nope"]);
+
+        assert_eq!(
+            result,
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several)".to_owned())
+        );
     }
 
     #[test]

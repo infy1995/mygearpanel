@@ -50,6 +50,7 @@ crates/
     src/app.rs          model, messages, update and the main page
     src/gallery.rs      the `--gallery` page: every widget with sample values
     src/mouse_page.rs   the settings of the selected mouse on the main page
+    src/sample.rs       sample devices in named states: screenshots and tests
     src/main.rs         starts Velopack and the window (or a screenshot)
   omnigear-devices/     `connected_devices`: the one list of connected devices,
                         the only crate that knows every driver
@@ -612,7 +613,7 @@ problem instead.
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size budget of `omnigear-app.exe` | CI `windows` | `cargo build --release --locked -p omnigear-app`, then `.\scripts\size-check.ps1` |
-| Screenshots (main page, sample mouse and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
+| Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |
 | Licenses, RustSec advisories, duplicate crates, sources | CI `cargo-deny` (Linux); advisories also weekly (`security-audit.yml`) | `cargo install --locked cargo-deny`, then `cargo deny check` |
 | Workflow security and mistakes (zizmor, actionlint) | CI `Workflow lint`, when `.github/` changes | in WSL: `uvx zizmor .github`, `uvx --from actionlint-py actionlint` |

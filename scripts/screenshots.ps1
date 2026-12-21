@@ -1,6 +1,7 @@
-# Renders the main page, the main page with a sample mouse
-# (`--sample-devices`, no hardware needed), the settings page and the
-# widget gallery in every language to PNG files with
+# Renders the main page, the main page with sample devices (`--sample-devices`,
+# no hardware needed: the mouse connected, with a low battery, charging, not
+# connected, and `several` devices), the settings page and the widget gallery
+# in every language to PNG files with
 # `omnigear-app --screenshot`, so the look can be
 # reviewed without opening a window. CI uploads them as the "screenshots"
 # artifact.
@@ -23,7 +24,16 @@ if (-not (Test-Path $exe)) {
 $outDir = 'target/screenshots'
 New-Item -ItemType Directory -Force $outDir | Out-Null
 
-$pages = [ordered]@{ main = @(); mouse = @('--sample-devices'); settings = @('--settings'); gallery = @('--gallery') }
+$pages = [ordered]@{
+    main = @()
+    mouse = @('--sample-devices')
+    'mouse-low-battery' = @('--sample-devices', 'low-battery')
+    'mouse-charging' = @('--sample-devices', 'charging')
+    'mouse-not-connected' = @('--sample-devices', 'not-connected')
+    several = @('--sample-devices', 'several')
+    settings = @('--settings')
+    gallery = @('--gallery')
+}
 $failed = $false
 foreach ($lang in 'en', 'pl') {
     foreach ($page in $pages.Keys) {

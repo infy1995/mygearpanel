@@ -17,8 +17,9 @@
 //! - `--gallery`: show every reusable widget with sample values,
 //! - `--settings`: start on the settings page,
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
-//! - `--sample-devices`: with `--screenshot`, show a sample mouse instead of
-//!   the connected devices,
+//! - `--sample-devices [state]`: with `--screenshot`, show sample devices
+//!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
+//!   `several`) instead of the connected devices,
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
 //! - `--lang <en|pl>`: use this language instead of the language of
@@ -104,10 +105,10 @@ fn run(options: &Options) -> Result<(), omnigear_win::Error> {
     if let Some(path) = &options.screenshot {
         // A screenshot has no worker: the devices are listed once, only for
         // the page that shows them, or replaced by a sample.
-        if options.sample_devices {
+        if let Some(state) = options.sample_devices {
             app::update(
                 &mut model,
-                app::Msg::DevicesChanged(omnigear_app::gallery::sample_devices()),
+                app::Msg::DevicesChanged(omnigear_app::sample::devices_in(state)),
             );
         } else if options.page == app::Page::Main {
             model.devices = connected_devices()

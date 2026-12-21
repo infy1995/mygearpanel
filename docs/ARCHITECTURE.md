@@ -93,8 +93,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     tabs on) and sections: a muted semibold title above a borderless card.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, updates, about), `--screenshot <path>` renders the
-    page to a PNG file instead of opening a window (with `--sample-devices`,
-    the main page with a sample mouse instead of the connected devices).
+    page to a PNG file instead of opening a window (with `--sample-devices [state]`,
+    the main page with sample devices instead of the connected ones; states:
+    `connected`, `low-battery`, `charging`, `not-connected`, `several`).
   - The shell (Windows): after every update `omnigear-app` describes it as a
     `ShellState` (`omnigear-ui/src/shell.rs`: the widgets, the tray menu and
     lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `omnigear-win`

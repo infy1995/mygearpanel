@@ -7,10 +7,7 @@
 
 use std::rc::Rc;
 
-use omnigear_core::{
-    Battery, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff,
-    PollingRate, Setting, SettingKind,
-};
+use omnigear_core::PollingRate;
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::widget::{
     Banner, BatteryBadge, Button, Card, Label, NavItem, ProgressBar, RingGauge, SegmentedControl,
@@ -19,9 +16,8 @@ use omnigear_ui::widget::{
 use omnigear_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::app::{Msg, page};
-use crate::devices::DeviceView;
 use crate::mouse_page;
-use crate::settings_store::DeviceKey;
+use crate::sample::{MOUSE_NAME, sample_dpi};
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
@@ -32,7 +28,7 @@ const TAB_COUNT: usize = Language::English.strings().gallery_tabs.len();
 /// Sample devices: icon, name and battery level in percent (`None` for a
 /// wired device).
 const DEVICES: [(Glyph, &str, Option<u8>); 4] = [
-    (Glyph::MOUSE, "PRO X SUPERLIGHT 2", Some(85)),
+    (Glyph::MOUSE, MOUSE_NAME, Some(85)),
     (Glyph::KEYBOARD, "K100 RGB", None),
     (Glyph::HEADSET, "Virtuoso", Some(62)),
     // A name too long for the sidebar: it ends with an ellipsis.
@@ -155,48 +151,6 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     )
 }
 
-/// Returns a sample mouse as the device worker reports it, for screenshots
-/// of the main page without a device (`--sample-devices`).
-#[must_use]
-pub fn sample_devices() -> Vec<DeviceView> {
-    let dpi = Dpi::new(1600).ok();
-    let settings = [
-        dpi.map(Setting::Dpi),
-        dpi.map(|dpi| Setting::DpiXy { x: dpi, y: dpi }),
-        Some(Setting::PollingRate(PollingRate::Hz2000)),
-        Some(Setting::LiftOff(LiftOff::Low)),
-    ];
-    vec![DeviceView {
-        key: DeviceKey::new(0x046d, 0x40a9),
-        info: DeviceInfo {
-            vendor_id: 0x046d,
-            product_id: 0x40a9,
-            name: DEVICES[0].1.to_owned(),
-            kind: DeviceKind::Mouse,
-        },
-        connection: Some(Connection::Wireless),
-        last_connection: Connection::Wireless,
-        capabilities: Capabilities {
-            dpi: sample_dpi(),
-            // The receiver of the Superlight 2 reports every rate, 125 to
-            // 8000 Hz (0x007F, docs/protocols/logitech.md, "Extended
-            // adjustable report rate"); the cable only up to 1000 Hz.
-            polling_rates: PollingRate::ALL.to_vec(),
-            lift_off: true,
-            dpi_xy: true,
-            battery: true,
-        },
-        supported: vec![
-            SettingKind::Dpi,
-            SettingKind::DpiXy,
-            SettingKind::PollingRate,
-            SettingKind::LiftOff,
-        ],
-        settings: settings.into_iter().flatten().collect(),
-        battery: Battery::new(85, false).ok(),
-    }]
-}
-
 /// Returns `element` under a small caption naming the widgets it shows.
 fn section(caption: &str, element: Element<Msg>) -> Element<Msg> {
     Element::column(vec![
@@ -317,24 +271,6 @@ fn banners(strings: &Strings) -> Element<Msg> {
         .into(),
     ])
     .spacing(Space::S)
-}
-
-/// The DPI values of the Superlight 2 (docs/protocols/logitech.md,
-/// getDpiList): finer steps at low DPI.
-fn sample_dpi() -> Option<DpiRange> {
-    let segments = [
-        (100, 200, 1),
-        (200, 500, 2),
-        (500, 1000, 5),
-        (1000, 2000, 10),
-        (2000, 5000, 20),
-        (5000, 10_000, 50),
-        (10_000, 20_000, 100),
-        (20_000, 32_000, 125),
-        (32_000, 44_000, 200),
-    ]
-    .map(|(from, to, step)| DpiSegment { from, to, step });
-    DpiRange::new(segments.to_vec()).ok()
 }
 
 /// Returns an enabled slider and switch, and their disabled looks.
@@ -479,15 +415,6 @@ mod tests {
         update(&mut gallery, GalleryMsg::ToggleSwitch);
 
         assert!(gallery.switch);
-    }
-
-    #[test]
-    fn sample_devices_is_one_connected_mouse_with_settings() {
-        let devices = sample_devices();
-
-        assert_eq!(devices.len(), 1);
-        assert!(devices[0].connection.is_some());
-        assert_eq!(devices[0].settings.len(), devices[0].supported.len());
     }
 
     #[test]

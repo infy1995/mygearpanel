@@ -10,6 +10,7 @@
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
+//! - [`sample`]: sample devices in named states, for screenshots and tests,
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`updates`]: the update check against GitHub Releases,
 //! - [`wake`]: the command sender that wakes the sleeping device worker.
@@ -34,6 +35,7 @@ pub mod low_battery;
 pub mod mouse_page;
 pub mod options;
 pub mod preferences;
+pub mod sample;
 pub mod settings_store;
 pub mod updates;
 pub mod wake;
