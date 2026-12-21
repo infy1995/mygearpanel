@@ -2200,56 +2200,6 @@ mod tests {
     }
 
     #[test]
-    fn view_mouse_with_separate_xy_fits_at_minimum_size() {
-        const MIN_WIDTH: f32 = 880.0;
-        const MIN_HEIGHT: f32 = 520.0;
-
-        let theme = Theme::dark();
-        for language in [Language::English, Language::Polish] {
-            let mut device = superlight(1600);
-            device.capabilities.polling_rates = omnigear_core::PollingRate::ALL.to_vec();
-            let key = device.key;
-            let mut model = Model::new(Page::Main, language, Vec::new(), Preferences::default());
-            update(&mut model, Msg::DevicesChanged(vec![device]));
-            update(&mut model, Msg::SetSeparateXy(key, true));
-
-            let mut canvas = RecordingCanvas::new();
-            let mut root = view(&model);
-            root.layout(
-                omnigear_ui::Rect::new(0.0, 0.0, MIN_WIDTH, MIN_HEIGHT),
-                &mut canvas,
-                &theme,
-            );
-
-            let sidebar_rect = root.children()[0].rect();
-            let content = &root.children()[1];
-            let content_rect = content.rect();
-            assert_eq!(sidebar_rect.width, theme.metrics.sidebar_width);
-            assert_eq!(content_rect.width, MIN_WIDTH - theme.metrics.sidebar_width);
-            for id in root.clickable_ids() {
-                let rect = root.find(id).expect("clickable element").rect();
-                assert!(rect.width > 0.0, "clickable {id:?} has width {rect:?}");
-                assert!(
-                    rect.right() <= MIN_WIDTH,
-                    "{language:?} clickable {id:?} overflows {MIN_WIDTH}: {rect:?}"
-                );
-                assert!(
-                    rect.bottom() <= MIN_HEIGHT,
-                    "{language:?} clickable {id:?} overflows {MIN_HEIGHT}: {rect:?}"
-                );
-            }
-            for id in content.clickable_ids() {
-                let rect = content.find(id).expect("content clickable element").rect();
-                assert!(
-                    rect.x >= content_rect.x,
-                    "{language:?} clickable {id:?} overlaps sidebar ({}): {rect:?}",
-                    content_rect.x
-                );
-            }
-        }
-    }
-
-    #[test]
     fn device_glyph_differs_per_kind() {
         assert_ne!(
             device_glyph(DeviceKind::Mouse),

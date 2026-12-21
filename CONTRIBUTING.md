@@ -467,6 +467,9 @@ that fits our architecture.
   the same file.
 - Integration tests (public API only, or running the binary) live in
   `crates/<crate>/tests/`.
+- A new device state or page goes into `states()` in
+  `crates/omnigear-app/tests/pages/states.rs`: its layout is then checked in
+  every language and window size.
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.
