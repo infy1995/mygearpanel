@@ -57,6 +57,5 @@ body:
     attributes:
       label: Diagnostic log (optional)
       description: |
-        Start OmniGear with the environment variable OMNIGEAR_LOG set to a file path, reproduce the problem,
-        then paste the file here. It holds device events and the results of applied settings, no serial numbers.
-      render: text
+        In OmniGear open Settings → Open log folder, and attach `omnigear.log` (and `omnigear.old.log` if it is there).
+        The log holds no serial numbers.
