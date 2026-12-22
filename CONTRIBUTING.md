@@ -517,6 +517,14 @@ Its license must be allowed by `deny.toml` (`cargo deny check`, see
 Check the crate's current documentation for the exact version in
 `Cargo.toml` before using its API; do not rely on memory.
 
+## Language
+
+Everything in the repository and on GitHub is in English: code, comments,
+docs, commit messages, branch names, issues, pull requests (title and
+description), reviews and comments. The only exception is the text of the app
+in other languages (see "Translations"). An issue somebody reported in
+another language stays as it is; we answer in English.
+
 ## Issues and milestones
 
 Every piece of work is a GitHub issue; work planned for a release is in

@@ -110,6 +110,7 @@ checks. Do not repeat them; check that CI ran and passed.
   logical change per commit, the right types, `feat`, `fix` and `perf`
   written for users, fixups folded. Does `Closes #N` name an issue whose
   tasks are all done? Are the ticked boxes of the description true?
+  Is all of it in English ([Language](../CONTRIBUTING.md#language))?
 - **Docs** ([Documentation](../CONTRIBUTING.md#documentation),
   [Keeping the docs true](README.md#keeping-the-docs-true)). Are CLI.md,
   DEVICES.md, MANUAL_TESTS.md and the others updated with the change?

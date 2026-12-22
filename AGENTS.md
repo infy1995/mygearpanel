@@ -30,6 +30,8 @@ follows, and where to find the rest.
 - OmniGear stays light. Before changing work in the background or adding a
   dependency, read CONTRIBUTING.md "Stay light": no polling, and measure.
 - Never write firmware-related code.
+- Everything on GitHub and in the repository is in English, also when you
+  talk to the owner in another language (CONTRIBUTING.md, "Language").
 - No AI attribution anywhere: no `Co-Authored-By`, no "Generated with ..." in
   commits, PRs, code or docs. The one exception, chosen by the owner, is the
   sentence "OmniGear is built with the help of Claude AI." in README.md.
