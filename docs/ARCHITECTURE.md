@@ -233,6 +233,10 @@ git tag v0.2.0 + push
   -> vpk pack: Setup.exe, full package, delta from the previous release
   -> vpk upload: GitHub Release v0.2.0
   -> installed app: "Check for updates" (updates.rs) asks GitHub Releases
+  -> "Update and restart": downloads the package, starts Update.exe, exits
+  -> Update.exe: waits for the exit, replaces the files, starts the app with
+     --updated-to 0.2.0
+  -> Settings: "OmniGear was updated to 0.2.0."
 ```
 
 - `VelopackApp::build().run()` is the first call in `main`: during install,
@@ -248,8 +252,26 @@ git tag v0.2.0 + push
   `updates::REPOSITORY_URL`) and runs on a worker thread, so the window never
   freezes. Errors are shown as text. A build started with `cargo run` is not
   installed, so its check reports exactly that.
-- Downloading and applying an update (and restarting) comes next; Velopack
-  provides both.
+- `updates::install_update` runs on a worker thread too, started by
+  `Effect::InstallUpdate`. It asks GitHub again (a release withdrawn meanwhile
+  is not installed), downloads the package and reports the percent with
+  `Msg::UpdateProgress`. Velopack verifies the checksum of what it downloads;
+  a package that is already on the disk after a failed install is used again
+  without a new download. A connection that goes silent has no timeout: the
+  download then ends when the app exits. When the download or
+  the start of the updater fails, the page says why and offers "Try again";
+  the running version is not touched.
+- The updater waits up to 60 s for the app to end. `Msg::UpdateReady` ends it
+  the normal way (`Effect::Exit`), so waiting changes of the settings and
+  preferences are written before the files are replaced.
+- The updater starts the app with `--updated-to <version>`
+  (`updates::UPDATED_TO_ARGUMENT`): it opens Settings and compares that version
+  with its own, to say whether the update worked. The version before passes the
+  argument to the version after it, so every later version must keep
+  understanding it.
+- Velopack would install a downloaded package at the next start by itself.
+  That is off (`set_auto_apply_on_startup(false)`): nothing is installed
+  without a click, and a failed install must not repeat at every sign-in.
 
 Cutting a release: [RELEASING.md](RELEASING.md).
 

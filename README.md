@@ -17,7 +17,8 @@ rate, lighting, EQ and other device settings, across brands.
 - **Small and fast**: a native Rust app, no web engine, no background
   services.
 - **Private**: no accounts, no telemetry, nothing sent anywhere except the
-  optional update check against GitHub Releases.
+  optional update check against GitHub Releases, and an update is downloaded
+  from there only when you click.
 - **Battery on the taskbar**: on Windows each device with a battery gets a small
   widget (glyph and percent) next to the notification area. When it does not
   fit, or is off, a tray icon takes over; on Windows 11 you may need to pin
@@ -40,7 +41,7 @@ works from the command line. What exists:
 - `omnigear-ui` and `omnigear-win`: a small native UI of our own (Win32,
   Direct2D, DirectWrite) with reusable widgets,
 - `omnigear-i18n`: every text of the app in English and Polish,
-- `omnigear-app`: the desktop app with an update check,
+- `omnigear-app`: the desktop app, which also installs its own updates,
 - `omnigear-logitech`: the driver for Logitech HID++ 2.0 mice (PRO X
   Superlight 2),
 - `omnigear-devices`: finds the connected devices for every frontend,
@@ -55,8 +56,11 @@ documentation, by task: [docs/README.md](docs/README.md).
 
 Once releases exist, OmniGear is installed with a small `Setup.exe` from
 [GitHub Releases](../../releases) (built with [Velopack](https://velopack.io)).
-The app updates itself from the same place ("Check for updates"); no
-reinstalling. How releases are made: [docs/RELEASING.md](docs/RELEASING.md).
+The app updates itself from the same place: in Settings click "Check for
+updates", then "Update and restart". It downloads the new version, installs it
+and starts again with your settings kept; no reinstalling. Nothing is
+downloaded without that click. How releases are made:
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## Building and checking
 

@@ -1,6 +1,6 @@
 # Manual tests
 
-> For: whoever changes the taskbar widgets, the tray icon, closing to the background or the log folder button. Contains: the checks that need a real desktop and a human, and what was already verified.
+> For: whoever changes the taskbar widgets, the tray icon, closing to the background, the log folder button or installing updates. Contains: the checks that need a real desktop and a human, and what was already verified.
 
 Run these on Windows 11 with a device that has a battery connected. Each check
 says what you should see.
@@ -86,6 +86,22 @@ still to be done by hand.
     `%LOCALAPPDATA%\OmniGear` with `omnigear.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
     does nothing.
+17. **Install an update.** Install a version older than the newest release and
+    change a device setting and a preference. In Settings click "Check for
+    updates", then "Update and restart". The percent and the bar grow and the
+    window still reacts. OmniGear closes and starts again on the Settings page
+    with "OmniGear was updated to ..."; the setting and the preference are
+    kept.
+18. **Failed download.** As in check 17, but disconnect the network before you
+    click "Update and restart". The page says "Could not update: ..." with a
+    "Try again" button, and the app keeps working. Exit and start OmniGear: it
+    is still the old version and installs nothing by itself. Connect the
+    network, check again and update: it works.
+19. **Failed install.** As in check 17, but first keep a file in the `current`
+    folder of the installed app open in another program. The updater reports
+    an error, then the old version starts on the Settings page with "Could
+    not install OmniGear ...". Exit and start OmniGear: it installs nothing
+    by itself. Close the other program and update again: it works.
 
 ## Results
 
@@ -113,3 +129,6 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 14 Start with Windows | not yet run; see also #21 |
 | 15 Device not connected | owner: OK; sandbox, script: OK, muted without a fill in its place, and back |
 | 16 Log folder | owner: OK, opens the folder in File Explorer |
+| 17 Install an update | sandbox, 2026-12-22, packages in a local folder: OK, 0.1.0 to 0.2.0, the preferences file is unchanged; from GitHub Releases: not yet run, see also #21 |
+| 18 Failed download | sandbox, 2026-12-22, a missing package instead of no network: OK, the reason and "Try again" show; without a network: not yet run |
+| 19 Failed install | sandbox, 2026-12-22: OK, 0.1.0 starts again with the message, no retry at the next start, the next try installs 0.2.0 |
