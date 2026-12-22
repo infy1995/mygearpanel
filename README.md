@@ -2,17 +2,19 @@
 
 # OmniGear
 
-> For: users and newcomers to the project. Contains: what OmniGear is, what works today, how to install, build and contribute.
+> For: users and newcomers to the project. Contains: what OmniGear is, what works today, how to install, update, build and contribute.
 
 One lightweight app for the settings of your mouse, keyboard and headset,
 whatever the brand.
 
+![The page of a Logitech PRO X SUPERLIGHT 2 mouse in OmniGear: sensitivity, lift-off distance and polling rate](assets/screenshots/mouse.png)
+
 Today every vendor ships its own heavy suite: SteelSeries GG, Logitech G HUB,
 Corsair iCUE, Turtle Beach Swarm II and more. They are large, run in
 the background, often ask for an account, and you need several of them as
-soon as your gear comes from different brands. OmniGear replaces them
-with a single small app that changes what those suites change: DPI, polling
-rate, lighting, EQ and other device settings, across brands.
+soon as your gear comes from different brands. The goal of OmniGear is to
+replace them with a single small app for what those suites change: DPI,
+polling rate, lighting, EQ and other device settings, across brands.
 
 - **Small and fast**: a native Rust app, no web engine, no background
   services.
@@ -31,36 +33,52 @@ rate, lighting, EQ and other device settings, across brands.
 Windows first; the core is OS-independent. In English and Polish; adding a
 language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
-## Status
+## What works today
 
-**Early development.** The first device, the Logitech PRO X Superlight 2,
-works from the command line. What exists:
+OmniGear is young: so far it supports two devices.
 
-- `omnigear-core`: shared types (`Setting`, `Dpi`, `PollingRate`), the
-  `Device` and `Transport` traits and a `MockTransport` for tests,
-- `omnigear-ui` and `omnigear-win`: a small native UI of our own (Win32,
-  Direct2D, DirectWrite) with reusable widgets,
-- `omnigear-i18n`: every text of the app in English and Polish,
-- `omnigear-app`: the desktop app, which also installs its own updates,
-- `omnigear-logitech`: the driver for Logitech HID++ 2.0 mice (PRO X
-  Superlight 2),
-- `omnigear-devices`: finds the connected devices for every frontend,
-- `omnigear-cli`: the `omnigear` command (`list`, `get`, `set`, `hid`),
-  described in [docs/CLI.md](docs/CLI.md).
+**Logitech PRO X SUPERLIGHT 2** (mouse), through its receiver or on the cable:
 
-Which devices work: [docs/DEVICES.md](docs/DEVICES.md). Design and
-roadmap: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). All the
-documentation, by task: [docs/README.md](docs/README.md).
+- Sensitivity (DPI, also separate for X and Y), polling rate and lift-off
+  distance.
+- Your settings are saved and sent again every time the mouse connects. The
+  mouse does not store them, so keep OmniGear running.
+- The battery level on the taskbar or in the tray, and a notification when
+  it is low.
+
+**SteelSeries Apex Pro** (keyboard), on the cable:
+
+- Live stats on its OLED display, up to four at once: clock, battery of a
+  connected device, CPU load, RAM usage and NVIDIA GPU temperature. They are
+  off until you turn them on.
+- Its other settings, such as lighting, are not supported yet, and neither are
+  other Apex keyboards (for example the TKL or Gen 3 models).
+
+Similar Logitech mice may work too, but nobody has tried one yet: see
+[docs/DEVICES.md](docs/DEVICES.md). Headsets are planned; the roadmap is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap).
+
+For scripts there is also a command line tool, `omnigear`, which you build
+yourself: [docs/CLI.md](docs/CLI.md).
 
 ## Install and update
 
-Once releases exist, OmniGear is installed with a small `Setup.exe` from
-[GitHub Releases](../../releases) (built with [Velopack](https://velopack.io)).
-The app updates itself from the same place: in Settings click "Check for
-updates", then "Update and restart". It downloads the new version, installs it
-and starts again with your settings kept; no reinstalling. Nothing is
-downloaded without that click. How releases are made:
-[docs/RELEASING.md](docs/RELEASING.md).
+1. Download the file ending in `Setup.exe` from
+   [GitHub Releases](../../releases) and run it. It asks no questions: it
+   installs OmniGear for your Windows account and starts it.
+2. The installer is not code-signed yet, so Windows SmartScreen may show
+   "Windows protected your PC". Check that the file comes from the page
+   above, then choose "More info" → "Run anyway".
+3. Quit the vendor's app (Logitech G HUB, SteelSeries GG) completely, not
+   only its window: it keeps running in the background and may overwrite your
+   settings or the keyboard's display. Also stop it from starting with Windows.
+
+To update, open Settings and click "Check for updates". When there is a newer
+version, click "Update and restart": OmniGear downloads it, installs it and
+starts again with your settings kept. Nothing is downloaded without that click.
+
+To uninstall, use "Installed apps" in the Windows settings. Your OmniGear
+settings stay in `%APPDATA%\OmniGear`; delete that folder to remove them too.
 
 ## Building and checking
 
@@ -86,8 +104,10 @@ Everything except the window also builds and is tested on Linux
 (`scripts/check.sh`).
 
 GitHub Actions run the same checks on every pull request and every push to
-`main`, and also build the Windows executables. The other automatic checks (commit messages, size budget,
-licenses, ...) are listed in [CONTRIBUTING.md](CONTRIBUTING.md#guardrails).
+`main`, and also build the Windows executables. The other automatic checks
+(commit messages, size budget, licenses, ...) are listed in
+[CONTRIBUTING.md](CONTRIBUTING.md#guardrails). All the documentation, by
+task: [docs/README.md](docs/README.md).
 
 ## Safety
 
