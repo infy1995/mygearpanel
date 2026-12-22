@@ -3,8 +3,9 @@
 # Builds OmniGear on Windows, packs it with Velopack (Setup.exe, full and
 # delta update packages) with this version's CHANGELOG.md section as the
 # release notes, and uploads everything to GitHub Releases, where
-# the app's "Check for updates" button looks for it. How to cut a release:
-# docs/RELEASING.md.
+# the app's "Check for updates" button looks for it. A version with a hyphen
+# (v1.2.3-rc.1) is a test version and becomes a GitHub pre-release. How to
+# cut a release: docs/RELEASING.md.
 name: Release
 
 on:
@@ -45,7 +46,9 @@ jobs:
           persist-credentials: false
 
       # Fails when the tag does not match the version in Cargo.toml, or the
-      # app would look for updates in a different repository.
+      # app would look for updates in a different repository. Also finds out
+      # whether this is a test version: a hyphen marks it, but not after a
+      # `+` (the same rule as `is_prerelease` in updates.rs).
       - name: Check tag and repository
         id: version
         shell: pwsh
@@ -64,7 +67,9 @@ jobs:
             Write-Error "REPOSITORY_URL in crates/omnigear-app/src/updates.rs is not $url"
             exit 1
           }
+          $prerelease = ($version -match '^[^+]*-').ToString().ToLowerInvariant()
           "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
 
       # The reviewed CHANGELOG.md section of this version becomes the
       # release notes: the GitHub Release text and the notes inside the
@@ -124,13 +129,20 @@ jobs:
         run: dotnet tool install --global vpk --version "$env:VPK_VERSION"
 
       # The previous release lets vpk build a small delta update. The very
-      # first release has nothing to download, so this step may fail.
+      # first release has nothing to download. A failed download only costs the
+      # delta, so it does not stop the release. Only a test version looks at
+      # pre-releases.
       - name: Download previous release
         continue-on-error: true
+        shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: vpk download github --repoUrl "https://github.com/$env:REPOSITORY" --token "$env:GITHUB_TOKEN"
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          $options = @('--repoUrl', "https://github.com/$env:REPOSITORY", '--token', $env:GITHUB_TOKEN)
+          if ($env:PRERELEASE -eq 'true') { $options += '--pre' }
+          vpk download github @options
 
       # --icon gives Setup.exe and Update.exe the app icon (scripts/icon.ps1).
       - name: Pack
@@ -138,13 +150,25 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe omnigear-app.exe --packTitle OmniGear --icon assets/icon/omnigear.ico --releaseNotes "$env:NOTES_FILE"
 
+      # --pre marks a test version as a GitHub pre-release.
       - name: Upload to GitHub Releases
+        shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: vpk upload github --repoUrl "https://github.com/$env:REPOSITORY" --token "$env:GITHUB_TOKEN" --publish --tag "$env:TAG" --releaseName "OmniGear $env:VERSION"
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          $options = @(
+            '--repoUrl', "https://github.com/$env:REPOSITORY"
+            '--token', $env:GITHUB_TOKEN
+            '--publish'
+            '--tag', $env:TAG
+            '--releaseName', "OmniGear $env:VERSION"
+          )
+          if ($env:PRERELEASE -eq 'true') { $options += '--pre' }
+          vpk upload github @options
 
       # The Velopack docs do not say whether `vpk upload github` fills the
       # release text, so set it explicitly from the same notes. gh is
