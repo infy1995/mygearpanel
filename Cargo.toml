@@ -12,7 +12,7 @@ resolver = "3"
 
 # Inherited by members via `field.workspace = true`.
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2024"
 # Minimum supported Rust version: the stable release that was current when it
 # was last bumped. Bumped deliberately, never by accident (CONTRIBUTING.md,
