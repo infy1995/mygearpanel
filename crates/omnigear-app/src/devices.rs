@@ -56,7 +56,7 @@ use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
     OledInterval, OledMetric, OledSnapshot, render_oled_frame_shifted,
 };
-use crate::settings_store::{DeviceKey, SettingsStore, local_app_data_file};
+use crate::settings_store::{DeviceKey, SettingsStore, app_data_file};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
@@ -455,14 +455,18 @@ impl Environment for SystemEnvironment {
     }
 }
 
-/// Returns the path of the diagnostic log, `%LOCALAPPDATA%\OmniGear\omnigear.log`,
-/// or `None` if `LOCALAPPDATA` is not set or empty.
+/// Returns the path of the diagnostic log, `%APPDATA%\OmniGear\omnigear.log`,
+/// or `None` if `APPDATA` is not set or empty.
+///
+/// It lies next to the settings and not in `%LOCALAPPDATA%\OmniGear`: that is
+/// the install folder, and the installer takes any file in it for an installed
+/// OmniGear.
 ///
 /// Past [`LOG_LIMIT`] it is renamed to `omnigear.old.log`, replacing the
 /// one before, and started anew.
 #[must_use]
 pub fn log_path() -> Option<PathBuf> {
-    local_app_data_file("omnigear.log")
+    app_data_file("omnigear.log")
 }
 
 /// The diagnostic log: one line per device event, rescan result and
@@ -2019,6 +2023,7 @@ mod tests {
     use omnigear_core::{DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff, PollingRate};
 
     use super::*;
+    use crate::preferences::Preferences;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -2866,6 +2871,18 @@ mod tests {
         );
         // Still shown as not connected: the list did not change.
         assert_eq!(device_lists(&messages), 0);
+    }
+
+    #[test]
+    fn log_lies_in_the_folder_of_the_preferences() {
+        let preferences = Preferences::default_path();
+
+        let log = log_path();
+
+        assert_eq!(
+            log.as_deref().and_then(Path::parent),
+            preferences.as_deref().and_then(Path::parent)
+        );
     }
 
     #[test]

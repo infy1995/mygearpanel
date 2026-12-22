@@ -239,13 +239,6 @@ pub(crate) fn app_data_file(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from(appdata).join("OmniGear").join(name))
 }
 
-/// Returns `%LOCALAPPDATA%\OmniGear\<name>`, or `None` if `LOCALAPPDATA` is
-/// not set or empty.
-pub(crate) fn local_app_data_file(name: &str) -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(local).join("OmniGear").join(name))
-}
-
 /// Writes `text` to `path` so that a crash in the middle leaves the old file
 /// intact: the text goes to a temporary file of its own in the same folder,
 /// is flushed to disk and is renamed over `path`. Saves in the same process

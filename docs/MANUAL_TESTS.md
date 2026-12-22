@@ -85,7 +85,7 @@ still to be done by hand.
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
     as before. Script: `device-lost`, without the tooltip; judge its screenshot.
 16. **Log folder.** In Settings click "Open log folder". File Explorer opens
-    `%LOCALAPPDATA%\OmniGear` with `omnigear.log` in it; if the folder was
+    `%APPDATA%\OmniGear` with `omnigear.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
     does nothing.
 17. **Install an update.** Install a version older than the newest release and
@@ -145,7 +145,7 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 13 Notification click | not yet run; maps to the tray icon's click (unit test) |
 | 14 Start with Windows | not yet run; see also #21 |
 | 15 Device not connected | owner: OK; sandbox, script: OK, muted without a fill in its place, and back |
-| 16 Log folder | owner: OK, opens the folder in File Explorer |
+| 16 Log folder | not yet run with the folder in `%APPDATA%`; owner, with the old folder in `%LOCALAPPDATA%`: OK, opens it in File Explorer |
 | 17 Install an update | sandbox, 2026-12-22, packages in a local folder: OK, 0.1.0 to 0.2.0, the preferences file is unchanged; from GitHub Releases: not yet run, see also #21 |
 | 18 Failed download | sandbox, 2026-12-22, a missing package instead of no network: OK, the reason and "Try again" show; without a network: not yet run |
 | 19 Failed install | sandbox, 2026-12-22: OK, 0.1.0 starts again with the message, no retry at the next start, the next try installs 0.2.0 |

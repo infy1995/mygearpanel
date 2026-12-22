@@ -78,7 +78,8 @@ version, click "Update and restart": OmniGear downloads it, installs it and
 starts again with your settings kept. Nothing is downloaded without that click.
 
 To uninstall, use "Installed apps" in the Windows settings. Your OmniGear
-settings stay in `%APPDATA%\OmniGear`; delete that folder to remove them too.
+settings and the log stay in `%APPDATA%\OmniGear`; delete that folder to remove
+them too.
 
 ## Building and checking
 

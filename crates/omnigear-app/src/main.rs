@@ -246,7 +246,7 @@ fn open_log_folder() {
     let Some(folder) = omnigear_app::devices::log_path()
         .and_then(|path| path.parent().map(std::path::Path::to_owned))
     else {
-        eprintln!("error: cannot open the log folder: LOCALAPPDATA is not set");
+        eprintln!("error: cannot open the log folder: APPDATA is not set");
         return;
     };
     if let Err(err) = std::fs::create_dir_all(&folder) {

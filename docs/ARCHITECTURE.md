@@ -212,10 +212,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a vendor app runs, the worker holds its process open
   (`omnigear_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
-  `%LOCALAPPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
+  `%APPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
   notification bytes, device events, rescans, every value sent or read; no
   serial numbers), renamed to `omnigear.old.log` past 1 MiB (`LOG_LIMIT`);
-  simulated mice write none.
+  simulated mice write none. It stays out of `%LOCALAPPDATA%\OmniGear`, the
+  install folder: any file there makes the installer say that OmniGear is
+  already installed.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
   nothing else (`Device::is_waiting`). The worker lists it as disconnected and
