@@ -5,7 +5,8 @@
 1 24 "omnigear-app.manifest"
 
 // What Windows calls the app, e.g. above its notifications and in Task
-// Manager; without it that is the file name. build.rs passes the version of
+// Manager; without it that is the file name. The company is the publisher the
+// installer names, too. build.rs passes the version of
 // Cargo.toml as VERSION_NUMBERS (0,1,0,0) and VERSION_TEXT ("0.1.0").
 1 VERSIONINFO
 FILEVERSION VERSION_NUMBERS
@@ -17,9 +18,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"   // English (US), Unicode
     BEGIN
+      VALUE "CompanyName", "OmniGear"
       VALUE "FileDescription", "OmniGear"
       VALUE "FileVersion", VERSION_TEXT
       VALUE "InternalName", "omnigear-app"
+      VALUE "LegalCopyright", "Copyright (C) 2026 OmniGear contributors, GPL-3.0-or-later"
       VALUE "OriginalFilename", "omnigear-app.exe"
       VALUE "ProductName", "OmniGear"
       VALUE "ProductVersion", VERSION_TEXT
