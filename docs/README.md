@@ -20,6 +20,7 @@ Start with the row that matches what you want to do.
 | change the UI | [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements), then [ARCHITECTURE.md](ARCHITECTURE.md) |
 | add a translation or a text | [CONTRIBUTING.md](../CONTRIBUTING.md#translations) |
 | write code that fits the project | [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| review a pull request or my own branch | [REVIEWING.md](REVIEWING.md) |
 | make a release | [RELEASING.md](RELEASING.md) |
 | see what changed between releases | [CHANGELOG.md](../CHANGELOG.md) |
 

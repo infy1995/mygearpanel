@@ -67,6 +67,7 @@ docs/
   ARCHITECTURE.md       layers and roadmap
   CLI.md                the `omnigear` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
+  REVIEWING.md          how to review a pull request or your own branch
   RELEASING.md          how to publish a release
   protocols/            protocol research (layout: protocols/README.md)
     README.md           rules and templates
