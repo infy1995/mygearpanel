@@ -453,10 +453,12 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
             text,
         });
     }
+    let tray_more = (1..=tray_lines.len()).map(strings.tray_more).collect();
     ShellState {
         widgets,
         tray_title: APP_NAME.to_owned(),
         tray_lines,
+        tray_more,
         on_tray_click: Msg::ShowWindow,
         // Through `update`, so the device worker hears the window was shown.
         on_shown_by_another_copy: Msg::ShowWindow,
@@ -2685,6 +2687,7 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(state.tray_more, vec!["+1 more", "+2 more"]);
         assert_eq!(state.tray_title, APP_NAME);
         assert_eq!(state.on_tray_click, Msg::ShowWindow);
         assert_eq!(state.on_shown_by_another_copy, Msg::ShowWindow);

@@ -53,6 +53,9 @@ pub struct ShellState<Msg> {
     pub tray_title: String,
     /// One line per device with a battery.
     pub tray_lines: Vec<TrayLine>,
+    /// Last line of the tray tooltip when some lines have no room: entry
+    /// `n - 1` says that `n` are left out, e.g. "+2 more".
+    pub tray_more: Vec<String>,
     /// Sent when the tray icon is clicked.
     pub on_tray_click: Msg,
     /// Sent when a second copy of the app brought the window to the front.
@@ -97,24 +100,48 @@ pub fn tray_needed(requested: &[WidgetId], placed: &[WidgetId]) -> bool {
 }
 
 /// Builds the tray tooltip: the title, then one line for each device whose
-/// widget is missing or not placed, separated by `\n`. It is cut at a
-/// character boundary to at most 127 UTF-16 units.
+/// widget is missing or not placed, separated by `\n`.
+///
+/// The lines are chosen to keep the text within 127 UTF-16 units; the title is
+/// expected to be short and is never cut. A line that does not fit is left out
+/// as a whole: the battery level is at its end, so a cut line would lose it.
+/// Shorter lines after it are still shown, and the last line then says how
+/// many are left out, taken from `more` (see [`ShellState::tray_more`]).
 #[must_use]
-pub fn tray_tooltip(title: &str, lines: &[TrayLine], placed: &[WidgetId]) -> String {
+pub fn tray_tooltip(
+    title: &str,
+    lines: &[TrayLine],
+    more: &[String],
+    placed: &[WidgetId],
+) -> String {
+    // Every line starts with a `\n`.
+    let units = |line: &str| 1 + line.encode_utf16().count();
+    let waiting: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.widget.is_none_or(|id| !placed.contains(&id)))
+        .map(|line| line.text.as_str())
+        .collect();
+    let mut room = TOOLTIP_MAX_UTF16.saturating_sub(title.encode_utf16().count());
+    if waiting.iter().map(|line| units(line)).sum::<usize>() > room {
+        // How many are left out is not known yet: keep room for any count.
+        let longest = more.iter().map(|line| units(line)).max().unwrap_or(0);
+        room = room.saturating_sub(longest);
+    }
+
     let mut text = title.to_owned();
-    for line in lines {
-        if line.widget.is_none_or(|id| !placed.contains(&id)) {
+    let mut left_out = 0_usize;
+    for line in waiting {
+        if units(line) <= room {
+            room -= units(line);
             text.push('\n');
-            text.push_str(&line.text);
+            text.push_str(line);
+        } else {
+            left_out += 1;
         }
     }
-    let mut units = 0;
-    for (index, ch) in text.char_indices() {
-        units += ch.len_utf16();
-        if units > TOOLTIP_MAX_UTF16 {
-            text.truncate(index);
-            break;
-        }
+    if let Some(line) = left_out.checked_sub(1).and_then(|index| more.get(index)) {
+        text.push('\n');
+        text.push_str(line);
     }
     text
 }
@@ -154,32 +181,89 @@ mod tests {
                 text: "Headset 40%".into(),
             },
         ];
-        assert_eq!(
-            tray_tooltip("OmniGear", &lines, &[1]),
-            "OmniGear\nHeadset 40%"
-        );
-        assert_eq!(
-            tray_tooltip("OmniGear", &lines, &[]),
-            "OmniGear\nMouse 88%\nHeadset 40%"
-        );
+
+        let one_placed = tray_tooltip("OmniGear", &lines, &more(), &[1]);
+        let none_placed = tray_tooltip("OmniGear", &lines, &more(), &[]);
+
+        assert_eq!(one_placed, "OmniGear\nHeadset 40%");
+        assert_eq!(none_placed, "OmniGear\nMouse 88%\nHeadset 40%");
     }
 
     #[test]
-    fn tray_tooltip_is_cut_to_127_utf16_units() {
-        let long = |text: &str| TrayLine {
-            widget: None,
-            text: text.repeat(40),
-        };
-        let tip = tray_tooltip("OmniGear", &[long("abc"), long("def")], &[]);
-        assert_eq!(tip.encode_utf16().count(), 127);
+    fn tray_tooltip_keeps_lines_that_fill_the_limit_exactly() {
+        // "Title" + "\n" + 60 + "\n" + 60 = 127 units.
+        let lines = [tray_line("a", 60), tray_line("b", 60)];
 
-        // A surrogate pair must not be split: 126 units + a 2-unit char.
-        let emoji = TrayLine {
+        let tip = tray_tooltip("Title", &lines, &more(), &[]);
+
+        assert_eq!(tip, format!("Title\n{}\n{}", lines[0].text, lines[1].text));
+        assert_eq!(tip.encode_utf16().count(), TOOLTIP_MAX_UTF16);
+    }
+
+    #[test]
+    fn tray_tooltip_counts_a_last_line_that_does_not_fit() {
+        let lines = [tray_line("a", 60), tray_line("b", 61)];
+
+        let tip = tray_tooltip("Title", &lines, &more(), &[]);
+
+        assert_eq!(tip, format!("Title\n{}\n+1 more", lines[0].text));
+    }
+
+    #[test]
+    fn tray_tooltip_keeps_room_for_the_count() {
+        // "b" fits next to "a" (122 units), but not with "+1 more" after it.
+        let lines = [tray_line("a", 60), tray_line("b", 55), tray_line("c", 55)];
+
+        let tip = tray_tooltip("Title", &lines, &more(), &[]);
+
+        assert_eq!(tip, format!("Title\n{}\n+2 more", lines[0].text));
+    }
+
+    #[test]
+    fn tray_tooltip_leaves_out_a_line_that_is_too_long_alone() {
+        let lines = [tray_line("a", 200), tray_line("b", 10)];
+
+        let alone = tray_tooltip("Title", &lines[..1], &more(), &[]);
+        let with_short = tray_tooltip("Title", &lines, &more(), &[]);
+
+        assert_eq!(alone, "Title\n+1 more");
+        assert_eq!(with_short, "Title\nbbbbbbbbbb\n+1 more");
+    }
+
+    #[test]
+    fn tray_tooltip_does_not_count_devices_with_a_placed_widget() {
+        let mut placed = tray_line("a", 200);
+        placed.widget = Some(1);
+        let lines = [placed, tray_line("b", 200)];
+
+        let tip = tray_tooltip("Title", &lines, &more(), &[1]);
+
+        assert_eq!(tip, "Title\n+1 more");
+    }
+
+    #[test]
+    fn tray_tooltip_counts_utf16_units() {
+        // Each battery emoji is one `char` but two UTF-16 units.
+        let fits = [tray_line("\u{1F50B}", 60)];
+        let too_long = [tray_line("\u{1F50B}", 61)];
+
+        let whole = tray_tooltip("Title", &fits, &more(), &[]);
+        let left_out = tray_tooltip("Title", &too_long, &more(), &[]);
+
+        assert_eq!(whole, format!("Title\n{}", fits[0].text));
+        assert_eq!(left_out, "Title\n+1 more");
+    }
+
+    /// A line of a device without a widget: `ch` repeated `count` times.
+    fn tray_line(ch: &str, count: usize) -> TrayLine {
+        TrayLine {
             widget: None,
-            text: "\u{1F50B}".repeat(100),
-        };
-        let tip = tray_tooltip("OmniGear", &[emoji], &[]);
-        assert!(tip.encode_utf16().count() <= 127);
-        assert!(tip.ends_with('\u{1F50B}'));
+            text: ch.repeat(count),
+        }
+    }
+
+    /// The lines that say how many of up to three devices are left out.
+    fn more() -> Vec<String> {
+        (1..=3).map(|count| format!("+{count} more")).collect()
     }
 }

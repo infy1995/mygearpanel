@@ -399,7 +399,12 @@ impl<Msg: Clone> ShellHost<Msg> {
             return;
         };
         let requested: Vec<WidgetId> = state.widgets.iter().map(|widget| widget.id).collect();
-        let tooltip = tray_tooltip(&state.tray_title, &state.tray_lines, &self.fitted);
+        let tooltip = tray_tooltip(
+            &state.tray_title,
+            &state.tray_lines,
+            &state.tray_more,
+            &self.fitted,
+        );
         let menu: Vec<&str> = state.menu.iter().map(|item| item.label.as_str()).collect();
         tray.update(tray_needed(&requested, &self.fitted), &tooltip, &menu);
     }

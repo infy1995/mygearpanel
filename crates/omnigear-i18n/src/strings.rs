@@ -257,6 +257,9 @@ pub struct Strings {
     pub tray_open: &'static str,
     /// Tray menu item that ends the app: "Exit".
     pub tray_exit: &'static str,
+    /// Last line of the tray icon's tooltip when it has no room for every
+    /// device, with how many are left out: "+2 more".
+    pub tray_more: fn(usize) -> String,
     /// Title of the low-battery notification: "Low battery".
     pub low_battery_title: &'static str,
 }

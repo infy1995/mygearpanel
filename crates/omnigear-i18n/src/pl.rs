@@ -104,8 +104,13 @@ pub(crate) const PL: Strings = Strings {
     start_with_windows: "Uruchamiaj razem z Windows",
     tray_open: "Otwórz",
     tray_exit: "Zakończ",
+    tray_more,
     low_battery_title: "Niski poziom baterii",
 };
+
+fn tray_more(count: usize) -> String {
+    format!("+{count} więcej")
+}
 
 fn battery_not_connected(name: &str, percent: u8) -> String {
     format!("{name}: brak połączenia, ostatnio {percent}%")

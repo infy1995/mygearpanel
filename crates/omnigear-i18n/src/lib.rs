@@ -218,6 +218,7 @@ mod tests {
             (english.battery_not_connected)("x", 85),
             (polish.battery_not_connected)("x", 85)
         );
+        assert_ne!((english.tray_more)(2), (polish.tray_more)(2));
     }
 
     #[test]

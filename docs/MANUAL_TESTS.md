@@ -47,7 +47,9 @@ still to be done by hand.
 5. **More widgets than fit.** Connect more devices than the free space
    holds (or narrow the space with other programs' items). The widgets that
    fit show in sidebar order; the tray icon appears and its tooltip lists the
-   rest. Script: `more-than-fit`, without the order and the tooltip.
+   rest. When the rest has no room in the tooltip, its last line counts the
+   devices left out ("+2 more"). Script: `more-than-fit`, without the order
+   and the tooltip.
 6. **Exit while hidden.** Close the window (it keeps running), then choose
    Exit from the tray menu. The process ends and no ghost tray icon stays
    (hover the area to check). Script: `close-keeps-running` closes the window,

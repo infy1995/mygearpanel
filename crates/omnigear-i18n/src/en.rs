@@ -102,8 +102,13 @@ pub(crate) const EN: Strings = Strings {
     start_with_windows: "Start with Windows",
     tray_open: "Open",
     tray_exit: "Exit",
+    tray_more,
     low_battery_title: "Low battery",
 };
+
+fn tray_more(count: usize) -> String {
+    format!("+{count} more")
+}
 
 fn battery_not_connected(name: &str, percent: u8) -> String {
     format!("{name}: not connected, last {percent}%")
