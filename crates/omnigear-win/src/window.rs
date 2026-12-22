@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -669,8 +670,9 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 Some(LRESULT(0))
             }
             // The whole client area is painted by Direct2D; erasing it
-            // first would only flicker.
-            WM_ERASEBKGND => Some(LRESULT(1)),
+            // first would only flicker. Until the first frame the default
+            // handling fills it with the background color of the class.
+            WM_ERASEBKGND if self.painter.has_target() => Some(LRESULT(1)),
             WM_SIZE => {
                 self.resize(hwnd);
                 Some(LRESULT(0))
@@ -894,12 +896,19 @@ fn create_window<Model: 'static, Msg: Clone + Send + 'static>(
     // SAFETY: loads a shared system cursor.
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW)? };
     let class_name = WINDOW_CLASS;
+    // Fills the window until its first frame is drawn, which takes a while
+    // because the graphics device starts with it; without a brush the window
+    // is white until then. The class owns the brush, so it is never deleted
+    // here.
+    // SAFETY: plain call without pointers.
+    let background = unsafe { CreateSolidBrush(to_colorref(config.theme.colors.background)) };
     let class = WNDCLASSEXW {
         cbSize: size_of_u32::<WNDCLASSEXW>(),
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(window_proc::<Model, Msg>),
         hInstance: instance.into(),
         hCursor: cursor,
+        hbrBackground: background,
         lpszClassName: class_name,
         ..Default::default()
     };
@@ -1157,7 +1166,52 @@ pub(crate) fn size_of_u32<T>() -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
+        ReleaseDC, SelectObject,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
     use super::*;
+
+    #[test]
+    fn window_before_its_first_frame_is_filled_with_the_background() {
+        let config = WindowConfig {
+            title: "test".to_owned(),
+            size: Size::new(200.0, 100.0),
+            min_size: Size::new(100.0, 50.0),
+            theme: Theme::dark(),
+            icon: None,
+            start_hidden: true,
+        };
+        let hwnd = create_window::<(), ()>(&config).unwrap();
+        // SAFETY: plain call; the screen is released below.
+        let screen = unsafe { GetDC(None) };
+        // SAFETY: `screen` is a valid device context; deleted below.
+        let memory = unsafe { CreateCompatibleDC(Some(screen)) };
+        // SAFETY: as above.
+        let bitmap = unsafe { CreateCompatibleBitmap(screen, 50, 50) };
+        // SAFETY: both belong to this test.
+        let previous = unsafe { SelectObject(memory, bitmap.into()) };
+
+        let device = WPARAM(memory.0.expose_provenance());
+        // SAFETY: `memory` stays valid while the message is handled.
+        unsafe { SendMessageW(hwnd, WM_ERASEBKGND, Some(device), None) };
+        // SAFETY: plain query of our device context.
+        let color = unsafe { GetPixel(memory, 10, 10) };
+
+        // SAFETY: puts the first bitmap back, so ours can be deleted.
+        unsafe { SelectObject(memory, previous) };
+        // SAFETY: nothing uses the bitmap any more.
+        let _ = unsafe { DeleteObject(bitmap.into()) };
+        // SAFETY: nothing uses the device context any more.
+        let _ = unsafe { DeleteDC(memory) };
+        // SAFETY: pairs with GetDC above.
+        unsafe { ReleaseDC(None, screen) };
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        assert_eq!(color, to_colorref(config.theme.colors.background));
+    }
 
     #[test]
     fn high_word_reads_negative_wheel_delta() {

@@ -58,6 +58,11 @@ impl PaintTarget {
         &mut self.text
     }
 
+    /// Whether the render target exists, so the window shows its last frame.
+    pub(crate) fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
+
     /// Answers `WM_PAINT` of `hwnd`: fills the client area with the
     /// background of `theme`, then lets `draw` paint it; the [`Rect`] is the
     /// client area in DIPs at `dpi`.
