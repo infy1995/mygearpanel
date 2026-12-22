@@ -178,6 +178,13 @@ pub trait Canvas: TextMeasure {
 
     /// Draws an icon of `size` DIPs, centred in `rect`.
     fn icon(&mut self, glyph: Glyph, rect: Rect, size: f32, color: Color);
+
+    /// Limits everything drawn until the matching [`Canvas::pop_clip`] to
+    /// `rect`, within the clips already set.
+    fn push_clip(&mut self, rect: Rect);
+
+    /// Removes the clip set by the last [`Canvas::push_clip`].
+    fn pop_clip(&mut self);
 }
 
 /// One call made on a [`RecordingCanvas`].
@@ -252,6 +259,13 @@ pub enum DrawCall {
         /// Its color.
         color: Color,
     },
+    /// [`Canvas::push_clip`].
+    PushClip {
+        /// The part that can still be drawn on.
+        rect: Rect,
+    },
+    /// [`Canvas::pop_clip`].
+    PopClip,
 }
 
 /// A [`Canvas`] that records calls instead of drawing, for tests.
@@ -384,6 +398,14 @@ impl Canvas for RecordingCanvas {
             size,
             color,
         });
+    }
+
+    fn push_clip(&mut self, rect: Rect) {
+        self.calls.push(DrawCall::PushClip { rect });
+    }
+
+    fn pop_clip(&mut self) {
+        self.calls.push(DrawCall::PopClip);
     }
 }
 

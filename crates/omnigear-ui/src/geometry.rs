@@ -148,6 +148,17 @@ impl Rect {
         )
     }
 
+    /// Returns the part shared with `other`, or `None` if there is none
+    /// (rectangles that only touch share nothing).
+    #[must_use]
+    pub fn intersection(&self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let width = self.right().min(other.right()) - x;
+        let height = self.bottom().min(other.bottom()) - y;
+        (width > 0.0 && height > 0.0).then(|| Self::new(x, y, width, height))
+    }
+
     /// Returns whether `point` lies inside the rectangle.
     ///
     /// The left and top edges are inside, the right and bottom edges are
@@ -161,6 +172,17 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rect_intersection_is_the_shared_part() {
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+
+        let shared = rect.intersection(Rect::new(4.0, 6.0, 20.0, 20.0));
+        let touching = rect.intersection(Rect::new(10.0, 0.0, 5.0, 5.0));
+
+        assert_eq!(shared, Some(Rect::new(4.0, 6.0, 6.0, 4.0)));
+        assert_eq!(touching, None);
+    }
 
     #[test]
     fn rect_inset_shrinks_every_side() {

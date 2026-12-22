@@ -74,11 +74,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 ## Layout and spacing
 
 - **Window**: the sidebar (fixed width, a step darker than the content) and
-  the content panel. Only the content panel scrolls (`Element::scrollable`); the
-  sidebar keeps the height of the window. The gallery page has no sidebar.
+  the content panel. The content panel and the device list in the sidebar
+  scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
+  one under the pointer. The gallery page has no sidebar.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
   (glyph, name, and a muted line with battery or state), Settings at the
-  bottom. The selected item has the subtle accent fill and an accent bar on
+  bottom. With more devices than fit, the list scrolls between the caption
+  and Settings, which stay in place. The selected item has the subtle accent fill and an accent bar on
   its left edge.
   Without devices a clickable line in the device list (search or devices
   icon) leads back to the main page.

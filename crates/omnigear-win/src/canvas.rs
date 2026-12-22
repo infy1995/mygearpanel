@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_FLAT,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DASH_STYLE_SOLID,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Brush, ID2D1Factory,
@@ -366,6 +366,20 @@ impl Canvas for D2dCanvas<'_> {
         let text = glyph.as_char().to_string();
         self.draw_text(&text, rect, Family::Icon, &style);
     }
+
+    fn push_clip(&mut self, rect: Rect) {
+        let rect = rect_f(rect);
+        // SAFETY: `rect` outlives the call; `pop_clip` pairs with it.
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&raw const rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+    }
+
+    fn pop_clip(&mut self) {
+        // SAFETY: pairs with the PushAxisAlignedClip in `push_clip`.
+        unsafe { self.target.PopAxisAlignedClip() };
+    }
 }
 
 /// Converts a color to Direct2D's floating point form.
@@ -386,14 +400,19 @@ fn vector(point: Point) -> Vector2 {
 fn rounded_rect(rect: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
     let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0).max(0.0);
     D2D1_ROUNDED_RECT {
-        rect: D2D_RECT_F {
-            left: rect.x,
-            top: rect.y,
-            right: rect.right(),
-            bottom: rect.bottom(),
-        },
+        rect: rect_f(rect),
         radiusX: radius,
         radiusY: radius,
+    }
+}
+
+/// Converts a rectangle to Direct2D's edges.
+fn rect_f(rect: Rect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: rect.x,
+        top: rect.y,
+        right: rect.right(),
+        bottom: rect.bottom(),
     }
 }
 

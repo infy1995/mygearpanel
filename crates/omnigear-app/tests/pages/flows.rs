@@ -5,7 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use omnigear_app::app::{self, Effect, Model, Msg, Page, UpdateState, WINDOW_SIZE};
+use omnigear_app::app::{
+    self, Effect, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
+};
 use omnigear_app::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason};
 use omnigear_app::preferences::Preferences;
 use omnigear_app::sample::{SampleState, devices_in};
@@ -16,7 +18,7 @@ use omnigear_ui::canvas::DrawCall;
 use omnigear_ui::element::WidgetId;
 use omnigear_ui::{InputEvent, Key, Point, Program, RecordingCanvas, Theme};
 
-use crate::states::mouse;
+use crate::states::{many_mice, mouse};
 
 /// The app in a window: send it events, read what it paints and asks for.
 struct TestApp {
@@ -209,10 +211,15 @@ impl TestApp {
             .root()
             .find(id)
             .map(|element| element.rect().inset(-gap, -gap));
-        let ring = self.painted().calls().last().and_then(|call| match call {
-            DrawCall::StrokeRect { rect, .. } => Some(*rect),
-            _ => None,
-        });
+        let ring = self
+            .painted()
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|call| match call {
+                DrawCall::StrokeRect { rect, .. } => Some(*rect),
+                _ => None,
+            });
         wanted.is_some() && wanted == ring
     }
 
@@ -690,4 +697,64 @@ fn withdrawn_update_shows_the_check_result() {
     assert!(app.shows(strings.update_up_to_date));
     assert!(app.shows(strings.check_again));
     assert!(!app.shows(strings.downloading_update));
+}
+
+/// Returns the app in the smallest window, with more mice than its sidebar
+/// has room for.
+fn app_with_many_mice() -> TestApp {
+    let mut app = TestApp::new(many_mice());
+    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+    app
+}
+
+#[test]
+fn many_devices_leave_settings_in_reach() {
+    let mut app = app_with_many_mice();
+
+    go_to_settings(&mut app);
+
+    assert!(app.shows(app.strings().language));
+}
+
+#[test]
+fn many_devices_wheel_over_the_sidebar_brings_the_last_one_into_reach() {
+    let mut app = app_with_many_mice();
+    let last = app.model().devices.len() - 1;
+    let name = app.model().devices[last].name.clone();
+    let content = app.program.root().children()[1].rect();
+    assert_eq!(app.clickables(&name), []);
+
+    app.event(InputEvent::PointerMoved(Point::new(100.0, 300.0)));
+    app.event(InputEvent::Wheel { notches: -100.0 });
+    app.click(&name);
+
+    assert_eq!(app.model().selected_device, last);
+    assert_eq!(app.program.root().children()[1].rect(), content);
+}
+
+#[test]
+fn many_devices_tab_back_to_the_first_one_shows_the_top_of_the_list() {
+    let mut app = app_with_many_mice();
+    let last = app.model().devices.len() - 1;
+    app.focus(|msg| *msg == Msg::SelectDevice(last));
+    assert!(app.program.scrolls()[0] > 0.0);
+
+    for _ in 0..last {
+        app.key(Key::BackTab);
+    }
+
+    assert_eq!(app.program.scrolls()[0], 0.0);
+}
+
+#[test]
+fn many_devices_tab_scrolls_the_sidebar_to_the_focused_one() {
+    let mut app = app_with_many_mice();
+    let last = app.model().devices.len() - 1;
+    let name = app.model().devices[last].name.clone();
+
+    app.focus(|msg| *msg == Msg::SelectDevice(last));
+
+    assert_eq!(app.clickables(&name).len(), 1);
+    app.key(Key::Activate);
+    assert_eq!(app.model().selected_device, last);
 }

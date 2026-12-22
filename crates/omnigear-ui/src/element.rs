@@ -26,7 +26,9 @@
 //! [`Length::Hug`] or [`Length::Fixed`] get their natural size along the
 //! main axis, and the space left over is shared equally by the children
 //! with [`Length::Fill`]. Across the main axis children are aligned by
-//! [`Align`]. Layout also numbers the elements in tree order; the number
+//! [`Align`]. A stack can be a scrolling region ([`Element::scrollable`]):
+//! its content keeps its natural height and only the part inside the region
+//! is painted and hit. Layout also numbers the elements in tree order; the number
 //! ([`WidgetId`]) identifies an element for hover, press and keyboard focus
 //! until the next rebuild, which gives the same number to the same element
 //! as long as the tree keeps its shape.
@@ -340,10 +342,10 @@ impl<Msg> Element<Msg> {
 
     /// Returns the element as a scrolling region: when its content is taller
     /// than the space its parent gives it, [`Program`](crate::Program)
-    /// scrolls it (mouse wheel, keyboard focus) while the rest of the window
-    /// stays put. The region should span the height of the window, because
-    /// scrolled content is not clipped. A tree has at most one region; the
-    /// first one found is used.
+    /// scrolls it (mouse wheel over it, keyboard focus) while the rest of the
+    /// window stays put. Content outside that space is neither painted nor
+    /// hit. A tree can have several regions, but a region inside another one
+    /// does not scroll on its own.
     #[must_use]
     pub fn scrollable(mut self) -> Self {
         self.scroll = Some(Scroll::default());
@@ -488,54 +490,36 @@ impl<Msg> Element<Msg> {
         }
     }
 
-    /// Returns the scrolling region of the tree, if it has one.
-    fn region(&self) -> Option<&Self> {
+    /// Returns the scrolling regions of the tree (see
+    /// [`Element::scrollable`]), in tree order.
+    #[must_use]
+    pub fn regions(&self) -> Vec<&Self> {
         if self.scroll.is_some() {
-            return Some(self);
+            return vec![self];
         }
-        self.children().iter().find_map(Self::region)
+        self.children().iter().flat_map(Self::regions).collect()
     }
 
-    fn region_mut(&mut self) -> Option<&mut Self> {
-        if self.scroll.is_some() {
-            return Some(self);
-        }
-        match &mut self.content {
-            Content::Leaf(_) => None,
-            Content::Stack(stack) => stack.children.iter_mut().find_map(Self::region_mut),
-        }
-    }
-
-    /// Returns the visible part of the scrolling region (see
-    /// [`Element::scrollable`]) as of the last layout, if the tree has one.
+    /// Returns the visible part of this scrolling region as of the last
+    /// layout; `None` if the element is not a region.
     #[must_use]
     pub fn scroll_view(&self) -> Option<Rect> {
-        self.region()
-            .and_then(|region| region.scroll)
-            .map(|scroll| scroll.view)
+        self.scroll.map(|scroll| scroll.view)
     }
 
-    /// Returns how far the scrolling region can be scrolled, in DIPs, as of
-    /// the last layout, if the tree has one.
+    /// Returns how far this scrolling region can be scrolled, in DIPs, as of
+    /// the last layout; `None` if the element is not a region.
     #[must_use]
     pub fn scroll_limit(&self) -> Option<f32> {
-        let scroll = self.region()?.scroll?;
-        Some((scroll.content - scroll.view.height).max(0.0))
+        self.scroll
+            .map(|scroll| (scroll.content - scroll.view.height).max(0.0))
     }
 
-    /// Sets how far the scrolling region is scrolled up; it takes effect at
-    /// the next [`Element::layout`]. Does nothing without a region.
-    pub fn set_scroll(&mut self, offset: f32) {
-        if let Some(scroll) = self.region_mut().and_then(|region| region.scroll.as_mut()) {
-            scroll.offset = offset;
-        }
-    }
-
-    /// Returns whether element `id` is inside the scrolling region.
-    #[must_use]
-    pub fn scrolls_with(&self, id: WidgetId) -> bool {
-        self.region()
-            .is_some_and(|region| region.find(id).is_some())
+    /// Sets how far each of the [`Element::regions`] is scrolled up, in the
+    /// same order; it takes effect at the next [`Element::layout`]. Regions
+    /// without an offset stay as they are.
+    pub fn set_scrolls(&mut self, offsets: &[f32]) {
+        self.take_scrolls(&mut offsets.iter().copied());
     }
 
     /// Returns the natural size of the element within `available`.
@@ -545,14 +529,20 @@ impl<Msg> Element<Msg> {
             fixed_or(width, available.width),
             fixed_or(self.height, available.height),
         );
-        let content = match &self.content {
-            Content::Leaf(draw) => draw.measure(limit, text, theme),
-            Content::Stack(stack) => stack.measure(limit, text, theme),
-        };
+        let content = self.measure_content(limit, text, theme);
         Size::new(
             fixed_or(width, content.width),
             fixed_or(self.height, content.height),
         )
+    }
+
+    /// Returns the natural size of what is in the element within `limit`,
+    /// whatever fixed size the element itself has.
+    fn measure_content(&self, limit: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        match &self.content {
+            Content::Leaf(draw) => draw.measure(limit, text, theme),
+            Content::Stack(stack) => stack.measure(limit, text, theme),
+        }
     }
 
     /// Returns the width length: the theme's width if one was set.
@@ -571,6 +561,9 @@ impl<Msg> Element<Msg> {
     /// Paints the element and its children.
     pub fn paint(&self, canvas: &mut dyn Canvas, theme: &Theme, interaction: &Interaction) {
         let state = interaction.state_of(self.id);
+        if let Some(scroll) = self.scroll {
+            canvas.push_clip(scroll.view);
+        }
         match &self.content {
             Content::Leaf(draw) => draw.paint(self.rect, canvas, theme, state),
             Content::Stack(stack) => {
@@ -590,12 +583,16 @@ impl<Msg> Element<Msg> {
                 }
             }
         }
+        if self.scroll.is_some() {
+            canvas.pop_clip();
+        }
     }
 
     /// Returns the innermost clickable element at `point`.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
-        if !self.rect.contains(point) {
+        let visible = self.scroll_view().is_none_or(|view| view.contains(point));
+        if !visible || !self.rect.contains(point) {
             return None;
         }
         self.children()
@@ -729,7 +726,7 @@ impl<Msg> Element<Msg> {
             // scroll offset; the part it was given stays visible. This works
             // the same for the root and for a nested stack.
             let content = self
-                .measure(Size::new(rect.width, f32::INFINITY), text, theme)
+                .measure_content(Size::new(rect.width, f32::INFINITY), text, theme)
                 .height;
             self.scroll = Some(Scroll {
                 content,
@@ -752,6 +749,18 @@ impl<Msg> Element<Msg> {
     /// Returns whether the element reacts to the mouse or the keyboard.
     fn is_interactive(&self) -> bool {
         self.on_click.is_some() || self.on_adjust.is_some() || self.edit.is_some()
+    }
+
+    fn take_scrolls(&mut self, offsets: &mut dyn Iterator<Item = f32>) {
+        if let Some(scroll) = &mut self.scroll {
+            if let Some(offset) = offsets.next() {
+                scroll.offset = offset;
+            }
+        } else if let Content::Stack(stack) = &mut self.content {
+            for child in &mut stack.children {
+                child.take_scrolls(offsets);
+            }
+        }
     }
 
     fn collect_clickable(&self, ids: &mut Vec<WidgetId>) {
@@ -975,7 +984,7 @@ fn join_xy(axis: Axis, main: f32, cross: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{Fill, RecordingCanvas};
+    use crate::canvas::{DrawCall, Fill, RecordingCanvas};
 
     /// A leaf of a fixed natural size that paints a filled rectangle.
     struct Block(Size);
@@ -1160,6 +1169,75 @@ mod tests {
             canvas.fill_colors(),
             vec![theme.colors.accent, theme.colors.surface]
         );
+    }
+
+    /// A 20 high block above a region of two 40 high buttons (1 and 2) in a
+    /// window 100 x 60, scrolled up by `offset`.
+    fn scrolled_below_a_block(offset: f32) -> Element<u8> {
+        let region = Element::column(vec![
+            block(10.0, 40.0).on_click(1),
+            block(10.0, 40.0).on_click(2),
+        ])
+        .height(Length::Fill)
+        .scrollable();
+        let mut root = Element::column(vec![block(10.0, 20.0), region]);
+        root.set_scrolls(&[offset]);
+        laid_out(root, Size::new(100.0, 60.0))
+    }
+
+    #[test]
+    fn hit_test_ignores_what_is_scrolled_out_of_its_region() {
+        let root = scrolled_below_a_block(30.0);
+
+        let above = root.hit_test(Point::new(5.0, 15.0));
+        let inside = root.hit_test(Point::new(5.0, 25.0));
+
+        // Button 1 reaches from -10 to 30; the region starts at 20.
+        assert_eq!(above, None);
+        assert_eq!(inside.and_then(|id| root.message(id)), Some(&1));
+    }
+
+    #[test]
+    fn paint_clips_a_region_to_its_visible_part() {
+        let root = scrolled_below_a_block(30.0);
+        let mut canvas = RecordingCanvas::new();
+
+        root.paint(&mut canvas, &Theme::dark(), &Interaction::default());
+
+        let view = Rect::new(0.0, 20.0, 100.0, 40.0);
+        assert!(matches!(
+            canvas.calls(),
+            [
+                DrawCall::FillRect { .. },
+                DrawCall::PushClip { rect },
+                DrawCall::FillRect { .. },
+                DrawCall::FillRect { .. },
+                DrawCall::PopClip,
+            ] if *rect == view
+        ));
+    }
+
+    #[test]
+    fn region_of_a_fixed_height_scrolls_to_the_end_of_its_content() {
+        let region = Element::column(vec![block(10.0, 90.0)])
+            .height(Length::Fixed(30.0))
+            .scrollable();
+
+        let root = laid_out(Element::column(vec![region]), Size::new(100.0, 50.0));
+
+        assert_eq!(root.children()[0].scroll_limit(), Some(60.0));
+    }
+
+    #[test]
+    fn set_scrolls_gives_each_region_its_own_offset() {
+        let region = || Element::column(vec![block(10.0, 90.0)]).scrollable();
+        let mut row = Element::row(vec![region(), region()]).align(Align::Stretch);
+        row.set_scrolls(&[10.0, 25.0]);
+
+        let root = laid_out(row, Size::new(100.0, 50.0));
+
+        let tops: Vec<f32> = root.regions().iter().map(|r| r.rect().y).collect();
+        assert_eq!(tops, vec![-10.0, -25.0]);
     }
 
     #[test]

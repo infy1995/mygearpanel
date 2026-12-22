@@ -207,6 +207,9 @@ fn whole_pixels(dips: f32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use omnigear_ui::Length;
+    use omnigear_ui::widget::{Surface, SurfaceTone};
+
     use super::*;
 
     #[test]
@@ -221,6 +224,40 @@ mod tests {
         );
 
         assert!(matches!(result, Err(Error::InvalidSize { .. })));
+    }
+
+    /// Renders an empty strip above a region filled with one color, scrolled
+    /// up by `scroll`, and returns the PNG file.
+    fn png_scrolled_by(scroll: f32) -> Vec<u8> {
+        let filled = Element::<()>::column(Vec::new())
+            .background(Surface::new(SurfaceTone::Sidebar))
+            .height(Length::Fixed(300.0));
+        let region = Element::column(vec![filled])
+            .height(Length::Fixed(100.0))
+            .scrollable();
+        let strip = Element::spacer().height(Length::Fixed(20.0));
+        let mut root = Element::column(vec![strip, region]);
+        root.set_scrolls(&[scroll]);
+        let name = format!("omnigear-clip-{}-{scroll}.png", std::process::id());
+        let path = std::env::temp_dir().join(name);
+
+        render_to_png(root, &Theme::dark(), Size::new(100.0, 140.0), &path).unwrap();
+
+        let png = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        png
+    }
+
+    #[test]
+    fn render_to_png_clips_a_region_to_its_visible_part() {
+        let at_the_top = png_scrolled_by(0.0);
+        let scrolled = png_scrolled_by(50.0);
+        let scrolled_away = png_scrolled_by(1000.0);
+
+        // The visible part has one color either way; without the clip the
+        // scrolled content would cover the strip above the region.
+        assert!(at_the_top == scrolled);
+        assert!(at_the_top != scrolled_away);
     }
 
     #[test]

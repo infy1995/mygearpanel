@@ -232,7 +232,8 @@ fn mouse_with_long_name() -> DeviceView {
     view
 }
 
-fn many_mice() -> Vec<DeviceView> {
+/// Returns more mice than the sidebar has room for, "Mouse 1" at the top.
+pub fn many_mice() -> Vec<DeviceView> {
     (1..=MANY)
         .map(|number| {
             let mut view = mouse();

@@ -779,8 +779,7 @@ fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<
 
 fn sidebar(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let mut device_rows: Vec<Element<Msg>> =
-        vec![Label::new(strings.devices).role(TextRole::Caption).into()];
+    let mut device_rows: Vec<Element<Msg>> = Vec::new();
     if model.devices.is_empty() {
         let message = if model.searching {
             strings.searching_devices
@@ -816,10 +815,20 @@ fn sidebar(model: &Model) -> Element<Msg> {
     let settings = NavItem::new(Glyph::SETTINGS, strings.settings)
         .selected(model.page == Page::Settings)
         .on_click(Msg::ShowPage(Page::Settings));
+    // The list takes the space left between its caption and Settings, so both
+    // stay in place however many devices there are.
+    let devices = Element::column(vec![
+        Label::new(strings.devices).role(TextRole::Caption).into(),
+        Element::column(device_rows)
+            .spacing(Space::Xs)
+            .height(Length::Fill)
+            .scrollable(),
+    ])
+    .spacing(Space::Xs)
+    .height(Length::Fill);
     Sidebar::new()
         .child(Label::new(APP_NAME).role(TextRole::CardTitle))
-        .child(Element::column(device_rows).spacing(Space::Xs))
-        .child(Element::spacer())
+        .child(devices)
         .child(settings)
         .into()
 }

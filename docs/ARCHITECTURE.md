@@ -58,8 +58,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
 - **UI**: the app's own lightweight native UI, no toolkit and no web engine.
   - `omnigear-ui`: platform independent, safe Rust, tested on any OS. Design
     tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`, with
-    single-line text that ends with an ellipsis, `text_trimmed`), the
-    element tree with layout and hit testing (`element`), the Elm-style loop
+    single-line text that ends with an ellipsis, `text_trimmed`, and
+    clipping), the element tree with layout, scrolling regions and hit
+    testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
     reusable widgets (`widget`: `Banner`, `Button`, `Card`, `Icon`, `Label`,
     `NavItem`, `NumberField`, `ProgressBar`, `RingGauge`, `SegmentedControl`,

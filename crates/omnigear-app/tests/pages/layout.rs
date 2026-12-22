@@ -25,18 +25,7 @@ const TOLERANCE: f32 = 0.5;
 
 /// Known problems: state, rule and reason. An entry whose problem is gone
 /// fails the test, so the list does not get stale.
-const KNOWN: &[(&str, Rule, &str)] = &[
-    (
-        "many-devices",
-        Rule::OutsideWindow,
-        "#39: the sidebar does not scroll",
-    ),
-    (
-        "many-devices",
-        Rule::OutsideElement,
-        "#39: the sidebar does not scroll",
-    ),
-];
+const KNOWN: &[(&str, Rule, &str)] = &[];
 
 /// How many findings a failing test prints; one mistake on a page can show in
 /// nearly every state.
@@ -74,6 +63,8 @@ struct Ink {
     rect: Rect,
     /// The rectangle it was drawn into, for a text that must fit in it.
     must_fit: Option<Rect>,
+    /// The visible part of the scrolling region it is in, if any.
+    view: Option<Rect>,
 }
 
 impl Ink {
@@ -99,6 +90,7 @@ impl Ink {
                     name: format!("\"{text}\""),
                     rect: shrunk(Rect::new(x, y, size.width, size.height)),
                     must_fit: (!trimmed).then_some(*rect),
+                    view: None,
                 })
             }
             DrawCall::Icon {
@@ -107,13 +99,32 @@ impl Ink {
                 name: format!("{glyph:?}"),
                 rect: shrunk(rect.centered_square(*size)),
                 must_fit: None,
+                view: None,
             }),
             DrawCall::FillRect { .. }
             | DrawCall::StrokeRect { .. }
             | DrawCall::Line { .. }
             | DrawCall::Polyline { .. }
-            | DrawCall::Arc { .. } => None,
+            | DrawCall::Arc { .. }
+            | DrawCall::PushClip { .. }
+            | DrawCall::PopClip => None,
         }
+    }
+
+    /// Returns whether the two cover each other. In the same scrolling region
+    /// that counts wherever they are, as the user can scroll there; otherwise
+    /// only what the regions leave visible now counts.
+    fn covers(&self, other: &Self) -> bool {
+        if self.view == other.view {
+            return overlap(self.rect, other.rect);
+        }
+        let visible = |ink: &Self| match ink.view {
+            Some(view) => ink.rect.intersection(view),
+            None => Some(ink.rect),
+        };
+        visible(self)
+            .zip(visible(other))
+            .is_some_and(|(first, second)| overlap(first, second))
     }
 
     fn describe(&self) -> String {
@@ -134,17 +145,23 @@ impl Checker<'_> {
         self.findings.push(Finding { rule, what });
     }
 
-    /// Checks `element` and everything in it; `scrolls` says whether the
-    /// user can scroll down to it, and `surface` is the background it lies on.
-    /// Returns whether something was found outside the window, so only the
-    /// innermost element is reported.
-    fn visit(&mut self, element: &Element<Msg>, scrolls: bool, surface: Option<Rect>) -> bool {
+    /// Checks `element` and everything in it; `view` is the visible part of
+    /// the scrolling region it is in, and `surface` is the background it lies
+    /// on. Returns whether something was found outside the window, so only
+    /// the innermost element is reported.
+    fn visit(&mut self, element: &Element<Msg>, view: Option<Rect>, surface: Option<Rect>) -> bool {
         let children = element.children();
-        // `scroll_view` also answers for a region further down.
-        let scrolls = scrolls
-            || (element.scroll_view().is_some()
-                && children.iter().all(|child| child.scroll_view().is_none()));
         let rect = element.rect();
+        let (view, surface) = match element.scroll_view() {
+            Some(view) => {
+                self.check_view(element, view, surface);
+                // The region clips its content at the top and the bottom, so
+                // only the sides of the background matter in it.
+                let surface = surface.map(|s| Rect::new(s.x, rect.y, s.width, rect.height));
+                (Some(view), surface)
+            }
+            None => (view, surface),
+        };
         let draws = draws_itself(element, self.theme);
         if let Some(surface) = surface
             && draws
@@ -157,21 +174,34 @@ impl Checker<'_> {
         let surface = if draws { Some(rect) } else { surface };
         let mut outside = false;
         for child in children {
-            outside |= self.visit(child, scrolls, surface);
+            outside |= self.visit(child, view, surface);
         }
-        if !outside && draws && self.leaves_window(shrunk(rect), scrolls) {
+        if !outside && draws && self.leaves_window(shrunk(rect), view.is_some()) {
             self.report(Rule::OutsideWindow, describe(element, self.theme));
             outside = true;
         }
         if children.is_empty() {
-            outside |= self.visit_leaf(element, scrolls, outside);
+            outside |= self.visit_leaf(element, view, outside);
         }
         outside
     }
 
+    /// Checks that the visible part `view` of the scrolling region `element`
+    /// has room for something and lies in the window and on its background.
+    fn check_view(&mut self, element: &Element<Msg>, view: Rect, surface: Option<Rect>) {
+        let what = || format!("region of {}", describe(element, self.theme));
+        if view.width <= 0.0 || view.height <= 0.0 {
+            self.report(Rule::ZeroSize, what());
+        } else if !contains(self.window, shrunk(view)) {
+            self.report(Rule::OutsideWindow, what());
+        } else if surface.is_some_and(|surface| !contains(surface, shrunk(view))) {
+            self.report(Rule::OutsideElement, what());
+        }
+    }
+
     /// Checks what the leaf `element` draws; `reported` says whether the leaf
     /// itself is already known to be outside the window.
-    fn visit_leaf(&mut self, element: &Element<Msg>, scrolls: bool, reported: bool) -> bool {
+    fn visit_leaf(&mut self, element: &Element<Msg>, view: Option<Rect>, reported: bool) -> bool {
         let mut outside = false;
         for ink in inks_of(element, self.theme) {
             if let Some(room) = ink.must_fit
@@ -185,11 +215,11 @@ impl Checker<'_> {
                 let what = format!("{} in the element {leaf}", ink.describe());
                 self.report(Rule::OutsideElement, what);
             }
-            if !reported && self.leaves_window(ink.rect, scrolls) {
+            if !reported && self.leaves_window(ink.rect, view.is_some()) {
                 self.report(Rule::OutsideWindow, ink.describe());
                 outside = true;
             }
-            self.inks.push(ink);
+            self.inks.push(Ink { view, ..ink });
         }
         outside
     }
@@ -204,7 +234,7 @@ impl Checker<'_> {
     fn check_overlaps(&mut self) {
         for (index, first) in self.inks.iter().enumerate() {
             for second in self.inks.iter().skip(index + 1) {
-                if overlap(first.rect, second.rect) {
+                if first.covers(second) {
                     self.findings.push(Finding {
                         rule: Rule::Overlap,
                         what: format!("{} and {}", first.describe(), second.describe()),
@@ -234,7 +264,8 @@ fn check(root: &Element<Msg>, window: Size, theme: &Theme) -> Vec<Finding> {
         findings: Vec::new(),
     };
     // A page without a scrolling region scrolls as a whole.
-    checker.visit(root, root.scroll_view().is_none(), None);
+    let view = root.regions().is_empty().then_some(checker.window);
+    checker.visit(root, view, None);
     checker.check_overlaps();
     checker.check_sizes(root);
     checker.findings
@@ -253,7 +284,8 @@ fn draws_itself(element: &Element<Msg>, theme: &Theme) -> bool {
     let calls = |element: &Element<Msg>| {
         let mut canvas = RecordingCanvas::new();
         element.paint(&mut canvas, theme, &Interaction::default());
-        canvas.calls().len()
+        let clip = |call: &&DrawCall| matches!(call, DrawCall::PushClip { .. } | DrawCall::PopClip);
+        canvas.calls().iter().filter(|call| !clip(call)).count()
     };
     calls(element) > element.children().iter().map(calls).sum()
 }
@@ -468,6 +500,38 @@ fn check_accepts_a_text_below_the_window_on_a_page_without_a_region() {
     assert_eq!(rules_broken_by(tall_column()), []);
 }
 
+/// Returns a scrolling region 100 high whose text is `y` below its top, above
+/// a fixed text.
+fn region_above_a_text(y: f32) -> Element<Msg> {
+    let text = Element::leaf(Drawn {
+        texts: vec![("scrolled", Rect::new(0.0, y, 100.0, 20.0))],
+        trimmed: false,
+    });
+    let region = Element::column(vec![text.height(Length::Fixed(300.0))])
+        .height(Length::Fixed(100.0))
+        .scrollable();
+    Element::column(vec![region, Label::new("fixed").into(), Element::spacer()])
+}
+
+#[test]
+fn check_accepts_a_scrolled_text_clipped_before_a_fixed_text() {
+    assert_eq!(rules_broken_by(region_above_a_text(100.0)), []);
+}
+
+#[test]
+fn check_finds_a_scrolling_region_below_the_window() {
+    let region = Element::column(vec![Element::spacer()])
+        .height(Length::Fixed(100.0))
+        .scrollable();
+    let above = Element::spacer().height(Length::Fixed(350.0));
+    let root = page(
+        Element::column(vec![above, region]),
+        Element::column(Vec::new()),
+    );
+
+    assert_eq!(rules_broken_by(root), [Rule::OutsideWindow]);
+}
+
 #[test]
 fn check_finds_an_element_right_of_the_window_in_a_scrolling_region() {
     let card: Element<Msg> = Card::new().child(Label::new("text")).into();
@@ -553,9 +617,9 @@ fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
             let root = program.root();
             // Only the empty padding at the end of the page may be below the
             // window.
-            let hidden = root.scroll_limit().expect("a scrolling region");
-            assert!(hidden <= padding, "{language:?}, {rate:?}: {hidden} hidden");
             let content = &root.children()[1];
+            let hidden = content.scroll_limit().expect("a scrolling region");
+            assert!(hidden <= padding, "{language:?}, {rate:?}: {hidden} hidden");
             for id in root.clickable_ids() {
                 let rect = root.find(id).expect("a clickable of this tree").rect();
                 let left = content.find(id).map_or(0.0, |_| sidebar_width);
