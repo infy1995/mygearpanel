@@ -61,6 +61,7 @@ fn with_table(text: &str, table: &str) -> Option<String> {
     let (_, after) = rest.split_once(END)?;
     Some(format!("{before}{START}\n{table}{END}{after}"))
 }
+
 #[test]
 fn devices_md_lists_exactly_the_tested_models() {
     let path = devices_md();
