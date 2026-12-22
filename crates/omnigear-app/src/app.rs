@@ -79,9 +79,9 @@ impl DeviceSummary {
     }
 }
 
-/// The state of the update check.
+/// The state of checking for and installing an update.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum UpdateCheck {
+pub enum UpdateState {
     /// Not started yet.
     #[default]
     Idle,
@@ -122,8 +122,8 @@ pub struct Model {
     pub selected_device: usize,
     /// Index of the selected tab for the selected device.
     pub selected_tab: usize,
-    /// The update check.
-    pub update_check: UpdateCheck,
+    /// Checking for and installing an update.
+    pub update: UpdateState,
     /// Sample state of the gallery page.
     pub gallery: Gallery,
     /// The options of the app (taskbar widgets, closing to the tray).
@@ -273,14 +273,14 @@ pub enum Effect {
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
     match msg {
         Msg::CheckForUpdates => {
-            if model.update_check == UpdateCheck::Checking {
+            if model.update == UpdateState::Checking {
                 return Effect::None;
             }
-            model.update_check = UpdateCheck::Checking;
+            model.update = UpdateState::Checking;
             Effect::CheckForUpdates
         }
         Msg::UpdateChecked(result) => {
-            model.update_check = UpdateCheck::Done(result);
+            model.update = UpdateState::Done(result);
             Effect::None
         }
         Msg::SetLanguage(language) => {
@@ -883,16 +883,16 @@ fn empty_devices_card(model: &Model) -> Element<Msg> {
 /// Returns the card with the update check and its result.
 fn updates_card(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let (button, status) = match &model.update_check {
-        UpdateCheck::Idle => (
+    let (button, status) = match &model.update {
+        UpdateState::Idle => (
             Button::primary(strings.check_for_updates).on_click(Msg::CheckForUpdates),
             String::new(),
         ),
-        UpdateCheck::Checking => (
+        UpdateState::Checking => (
             Button::primary(strings.checking_for_updates),
             strings.asking_github.to_owned(),
         ),
-        UpdateCheck::Done(result) => (
+        UpdateState::Done(result) => (
             Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
             updates::status_text(result, strings),
         ),
@@ -1003,7 +1003,7 @@ mod tests {
         let effect = update(&mut model, Msg::CheckForUpdates);
 
         assert_eq!(effect, Effect::CheckForUpdates);
-        assert_eq!(model.update_check, UpdateCheck::Checking);
+        assert_eq!(model.update, UpdateState::Checking);
     }
 
     #[test]
@@ -1023,10 +1023,7 @@ mod tests {
 
         update(&mut model, Msg::UpdateChecked(Ok(UpdateStatus::UpToDate)));
 
-        assert_eq!(
-            model.update_check,
-            UpdateCheck::Done(Ok(UpdateStatus::UpToDate))
-        );
+        assert_eq!(model.update, UpdateState::Done(Ok(UpdateStatus::UpToDate)));
     }
 
     #[test]

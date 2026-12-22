@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use omnigear_app::app::{self, Effect, Model, Msg, Page, UpdateCheck, WINDOW_SIZE};
+use omnigear_app::app::{self, Effect, Model, Msg, Page, UpdateState, WINDOW_SIZE};
 use omnigear_app::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason};
 use omnigear_app::preferences::Preferences;
 use omnigear_app::sample::{SampleState, devices_in};
@@ -612,7 +612,7 @@ fn update_check_shows_progress_then_the_result() {
     app.click(strings.check_for_updates);
 
     assert_eq!(app.effects(), vec![Effect::CheckForUpdates]);
-    assert_eq!(app.model().update_check, UpdateCheck::Checking);
+    assert_eq!(app.model().update, UpdateState::Checking);
     assert!(app.shows(strings.checking_for_updates));
     assert!(app.shows(strings.asking_github));
     // The button does not react while the check runs.
