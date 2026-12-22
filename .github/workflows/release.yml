@@ -58,11 +58,11 @@ jobs:
         run: |
           $metadata = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
           $version = ($metadata.packages | Where-Object name -eq 'omnigear-app').version
-          if ($TAG -ne "v$version") {
-            Write-Error "tag $TAG does not match the workspace version $version (expected v$version)"
+          if ($env:TAG -ne "v$version") {
+            Write-Error "tag $env:TAG does not match the workspace version $version (expected v$version)"
             exit 1
           }
-          $url = "https://github.com/$REPOSITORY"
+          $url = "https://github.com/$env:REPOSITORY"
           if (-not (Select-String -Path crates/omnigear-app/src/updates.rs -SimpleMatch "`"$url`"" -Quiet)) {
             Write-Error "REPOSITORY_URL in crates/omnigear-app/src/updates.rs is not $url"
             exit 1
