@@ -92,7 +92,8 @@ fn anchors(text: &str) -> Vec<String> {
 }
 
 /// Returns the targets of the inline links and of the reference definition
-/// (`[label]: target`) of one line, code spans removed.
+/// (`[label]: target`) of one line, code spans removed. The text of a
+/// footnote definition (`[^label]: text`) is not a target.
 fn link_targets(line: &str) -> Vec<String> {
     let mut plain = String::new();
     for (index, part) in line.split('`').enumerate() {
@@ -104,6 +105,7 @@ fn link_targets(line: &str) -> Vec<String> {
     let definition = plain
         .trim_start()
         .strip_prefix('[')
+        .filter(|rest| !rest.starts_with('^'))
         .and_then(|rest| rest.split_once("]:"));
     if let Some((_, target)) = definition {
         let target = target.split_whitespace().next().unwrap_or("");
@@ -187,6 +189,17 @@ fn a_link_to_a_missing_file_or_heading_is_reported() {
 
     assert_eq!(problems.len(), 3, "{problems:?}");
     assert!(problems[2].contains("REFERENCE_MISSING.md"), "{problems:?}");
+}
+
+#[test]
+fn a_footnote_definition_is_not_a_link() {
+    let root = repo_root();
+    let here = root.join("README.md");
+    let text = "[^1]: Measured on Windows 11.\n[^note]: See [a](NO_SUCH_FILE.md).\n";
+
+    let problems = broken_links(&root, &here, text);
+
+    assert_eq!(problems, ["README.md: `NO_SUCH_FILE.md`: no such file"]);
 }
 
 #[test]
