@@ -213,9 +213,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`omnigear_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
   `%APPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
-  notification bytes, device events, rescans, every value sent or read; no
-  serial numbers), renamed to `omnigear.old.log` past 1 MiB (`LOG_LIMIT`);
-  simulated mice write none. It stays out of `%LOCALAPPDATA%\OmniGear`, the
+  bytes of the notifications of features OmniGear uses, once per connection
+  the index of each other feature that sends some, device events, rescans,
+  every value sent or read; no reports of buttons or keys, though a DPI change
+  made with a button may show as a DPI event; no serial numbers), renamed to
+  `omnigear.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
+  stays out of `%LOCALAPPDATA%\OmniGear`, the
   install folder: any file there makes the installer say that OmniGear is
   already installed.
   A mouse that the receiver reports as paired but asleep at start is a waiting

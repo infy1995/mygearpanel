@@ -662,8 +662,10 @@ Never send these to a device.
   ID F, not ours; meaning unknown.
 - **The other program's polling** (see "Sleep and wake"): whether its register
   `0x02` writes and pings affect when the mouse sleeps.
-- **Event of 0x8110 at index `0x0E`** (`11 01 0e 00 00 01` / `00 00`) seen
-  while G HUB ran; meaning unknown, ignored.
+- **Event of 0x8110 at index `0x0E`** (`11 01 0e 00 00 01` / `00 00`): while
+  G HUB runs, one for every press and release of a button, with a bit mask of
+  the pressed buttons (own measurement, 2026-12-22). Ignored; the log
+  names only the index, once per connection.
 
 ## Sources
 

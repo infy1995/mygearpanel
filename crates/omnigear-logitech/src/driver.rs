@@ -101,8 +101,8 @@ pub struct LogitechMouse<T: Transport> {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     notifications: VecDeque<Notification>,
-    /// Raw bytes of the notifications seen, for [`Device::take_notes`].
-    notes: VecDeque<String>,
+    /// What [`Device::take_notes`] hands out.
+    notes: Notes,
     link_up: bool,
     /// When the last [`DeviceEvent::Connected`] was reported.
     last_connected: Option<Instant>,
@@ -152,7 +152,7 @@ impl<T: Transport> LogitechMouse<T> {
             },
             supported: Vec::new(),
             notifications: VecDeque::new(),
-            notes: VecDeque::new(),
+            notes: Notes::default(),
             // A successful connect proves the link is up.
             link_up: connected,
             last_connected: None,
@@ -412,12 +412,13 @@ impl<T: Transport> LogitechMouse<T> {
             params: params.to_vec(),
         };
         let device_index = self.device_index;
+        let features = self.features;
         let notifications = &mut self.notifications;
         let notes = &mut self.notes;
         let answer = exchange(&mut self.transport, &request, |report| {
             if let Some(notification) = decode_notification(report, device_index) {
+                notes.record(features, &notification, report);
                 queue(notifications, notification);
-                note(notes, report);
             }
         })?;
         decode_response(&answer)
@@ -569,7 +570,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
     }
 
     fn take_notes(&mut self) -> Vec<String> {
-        self.notes.drain(..).collect()
+        self.notes.lines.drain(..).collect()
     }
 
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
@@ -594,8 +595,8 @@ impl<T: Transport> Device for LogitechMouse<T> {
             };
             let report = buf.get(..len).unwrap_or_default();
             if let Some(notification) = decode_notification(report, self.device_index) {
+                self.notes.record(self.features, &notification, report);
                 queue(&mut self.notifications, notification);
-                note(&mut self.notes, report);
             }
         }
     }
@@ -609,6 +610,80 @@ struct Features {
     battery: Option<u8>,
     onboard: Option<u8>,
     wireless_status: Option<u8>,
+}
+
+impl Features {
+    /// Returns whether the indexes were looked up; until then the required
+    /// features have index 0, which is the root feature's.
+    fn are_known(self) -> bool {
+        self.dpi != FEATURE_ROOT_INDEX
+    }
+
+    /// Returns whether the driver uses the feature at `feature_index`.
+    fn uses(self, feature_index: u8) -> bool {
+        [
+            Some(self.dpi),
+            Some(self.rate),
+            self.battery,
+            self.onboard,
+            self.wireless_status,
+        ]
+        .contains(&Some(feature_index))
+    }
+}
+
+/// The notes for a log, gathered from the notifications of one connection.
+#[derive(Debug)]
+struct Notes {
+    /// The lines not taken yet; the oldest is dropped when full.
+    lines: VecDeque<String>,
+    /// Whether the unused feature at each index was named already.
+    named: [bool; 256],
+}
+
+impl Notes {
+    /// Keeps a notification of the link or of a used feature as hex. These
+    /// reports carry no serial number or other unit ID.
+    ///
+    /// Of an unused feature only the index is kept, and only the first time:
+    /// while G HUB runs, the mouse reports every press of a button, and what
+    /// the user clicks and when does not belong in a log. The index still
+    /// tells that a mouse reports something the driver does not know. Before
+    /// the feature indexes are known only the link is noted.
+    fn record(&mut self, features: Features, notification: &Notification, report: &[u8]) {
+        if let Notification::Event { feature_index, .. } = *notification {
+            if !features.are_known() {
+                return;
+            }
+            if !features.uses(feature_index) {
+                let named = &mut self.named[usize::from(feature_index)];
+                if !std::mem::replace(named, true) {
+                    self.push(format!(
+                        "events of the unused feature index 0x{feature_index:02x}, noted once"
+                    ));
+                }
+                return;
+            }
+        }
+        let hex: Vec<String> = report.iter().map(|byte| format!("{byte:02x}")).collect();
+        self.push(hex.join(" "));
+    }
+
+    fn push(&mut self, line: String) {
+        if self.lines.len() == MAX_QUEUED_NOTIFICATIONS {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(line);
+    }
+}
+
+impl Default for Notes {
+    fn default() -> Self {
+        Self {
+            lines: VecDeque::new(),
+            named: [false; 256],
+        }
+    }
 }
 
 /// Tells whether `error` means that the device lacks a required feature or
@@ -689,14 +764,4 @@ fn queue(notifications: &mut VecDeque<Notification>, notification: Notification)
         notifications.pop_front();
     }
     notifications.push_back(notification);
-}
-
-/// Keeps the raw bytes of a notification as hex for a log, dropping the
-/// oldest when full. These reports carry no serial number or other unit ID.
-fn note(notes: &mut VecDeque<String>, report: &[u8]) {
-    if notes.len() == MAX_QUEUED_NOTIFICATIONS {
-        notes.pop_front();
-    }
-    let hex: Vec<String> = report.iter().map(|byte| format!("{byte:02x}")).collect();
-    notes.push_back(hex.join(" "));
 }

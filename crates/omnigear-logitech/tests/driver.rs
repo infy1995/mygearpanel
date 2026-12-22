@@ -1663,6 +1663,118 @@ fn take_notes_gives_raw_bytes_of_each_notification_once() {
     assert_eq!(mouse.take_notes(), Vec::<String>::new());
 }
 
+// Queues a button press and release, as the mouse sends them while G HUB
+// runs, between a link notification and a battery event.
+fn push_clicks_between_used_notifications(transport: &ScriptedTransport) {
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0xa2, 0xa9, 0x40]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, event of the feature at index 0x0E
+    transport.push(&[0x11, 0x01, 0x0e, 0x00, 0x00, 0x01]);
+    transport.push(&[0x11, 0x01, 0x0e, 0x00, 0x00, 0x00]);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on, then the mouse's events (battery event)
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x5c, 0x08, 0x00, 0x00]);
+}
+
+// The notes without the zeros at the end of a report.
+fn without_padding(notes: &[String]) -> Vec<&str> {
+    notes
+        .iter()
+        .map(|note| note.trim_end_matches(" 00"))
+        .collect()
+}
+
+#[test]
+fn take_notes_after_poll_event_names_an_unused_feature_once_without_its_bytes() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_clicks_between_used_notifications(&transport);
+    push_clicks_between_used_notifications(&transport);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+
+    let notes = mouse.take_notes();
+
+    assert_eq!(
+        without_padding(&notes),
+        [
+            "10 01 41 11 a2 a9 40",
+            "events of the unused feature index 0x0e, noted once",
+            "11 01 06 00 5c 08",
+            "10 01 41 11 a2 a9 40",
+            "11 01 06 00 5c 08",
+        ]
+    );
+}
+
+#[test]
+fn take_notes_after_an_earlier_take_does_not_name_the_unused_feature_again() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_clicks_between_used_notifications(&transport);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+    mouse.take_notes();
+    push_sleep_and_wake(&transport);
+    push_clicks_between_used_notifications(&transport);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+
+    let notes = mouse.take_notes();
+
+    assert!(
+        notes.iter().all(|note| !note.contains("unused")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn take_notes_names_each_unused_feature() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: events of two features the driver does not use.
+    transport.push(&[0x11, 0x01, 0x0e, 0x00, 0x00, 0x01]);
+    transport.push(&[0x11, 0x01, 0x0e, 0x00, 0x00, 0x00]);
+    transport.push(&[0x11, 0x01, 0x0f, 0x10, 0x00, 0x02]);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+
+    let notes = mouse.take_notes();
+
+    assert_eq!(
+        notes,
+        [
+            "events of the unused feature index 0x0e, noted once",
+            "events of the unused feature index 0x0f, noted once",
+        ]
+    );
+}
+
+#[test]
+fn take_notes_after_request_names_an_unused_feature_once_without_its_bytes() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_clicks_between_used_notifications(&transport);
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Unified battery (0x1004, index 0x06) getStatus (function 1)
+    transport.push(&[0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08, 0x00, 0x00]);
+    mouse.battery().unwrap();
+
+    let notes = mouse.take_notes();
+
+    assert_eq!(
+        without_padding(&notes),
+        [
+            "10 01 41 11 a2 a9 40",
+            "events of the unused feature index 0x0e, noted once",
+            "11 01 06 00 5c 08",
+        ]
+    );
+}
+
+#[test]
+fn take_notes_before_the_features_are_known_has_only_link_notifications() {
+    let (mut mouse, transport) = waiting_mouse();
+    push_clicks_between_used_notifications(&transport);
+    // Built here: an event at index 0, where the root feature is.
+    transport.push(&[0x11, 0x01, 0x00, 0x00, 0x00, 0x01]);
+    while mouse.poll_event(POLL_TIMEOUT).unwrap().is_some() {}
+
+    let notes = mouse.take_notes();
+
+    assert_eq!(notes, ["10 01 41 11 a2 a9 40"]);
+}
+
 #[test]
 fn poll_event_captured_sleep_and_wake_is_disconnected_then_connected() {
     let (mut mouse, transport) = connect_receiver().unwrap();

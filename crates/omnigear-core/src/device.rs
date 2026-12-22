@@ -109,8 +109,10 @@ pub trait Device {
     }
 
     /// Takes the diagnostic notes gathered since the last call, oldest
-    /// first, for a log: for example the raw bytes of each notification
-    /// the device sent. The default has none.
+    /// first, for a log: for example the raw bytes of the notifications
+    /// the driver uses. They hold no reports of buttons or keys; a DPI
+    /// change made with a button may show as a DPI event. The default has
+    /// none.
     fn take_notes(&mut self) -> Vec<String> {
         Vec::new()
     }
