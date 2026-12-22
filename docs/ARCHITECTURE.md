@@ -276,6 +276,9 @@ git tag v0.2.0 + push
   `updates::REPOSITORY_URL`) and runs on a worker thread, so the window never
   freezes. Errors are shown as text. A build started with `cargo run` is not
   installed, so its check reports exactly that.
+- A test version (a hyphen in the version, such as `0.2.0-rc.1`) is also
+  offered GitHub pre-releases: the next test version, then the final one. A
+  normal version never is (`updates::is_prerelease`).
 - `updates::install_update` runs on a worker thread too, started by
   `Effect::InstallUpdate`. It asks GitHub again (a release withdrawn meanwhile
   is not installed), downloads the package and reports the percent with

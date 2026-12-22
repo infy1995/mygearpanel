@@ -14,6 +14,7 @@ use omnigear_i18n::Strings;
 use velopack::sources::GithubSource;
 use velopack::{UpdateCheck, UpdateManager};
 
+use crate::app::VERSION;
 use crate::watched_source::WatchedSource;
 
 /// Address of the GitHub repository whose Releases hold the installers and
@@ -169,10 +170,26 @@ pub fn status_text(result: &UpdateResult, strings: &Strings) -> String {
     }
 }
 
+/// Returns whether `version` is a test version, such as "0.1.0-rc.1".
+///
+/// A hyphen marks it, but only before a `+`: the build metadata after the
+/// `+` may have hyphens of its own. The release workflow uses the same rule
+/// to mark a release as a pre-release.
+#[must_use]
+pub fn is_prerelease(version: &str) -> bool {
+    version
+        .split('+')
+        .next()
+        .is_some_and(|before_build| before_build.contains('-'))
+}
+
 /// Creates the Velopack manager that reads the releases of
 /// [`REPOSITORY_URL`] and gives up on GitHub after [`ANSWER_LIMIT`].
+///
+/// Only a test version is offered pre-releases, so it updates to the next
+/// test version and then to the final one. A normal version never sees them.
 fn update_manager() -> Result<UpdateManager, velopack::Error> {
-    let source = GithubSource::new(REPOSITORY_URL, None, false);
+    let source = GithubSource::new(REPOSITORY_URL, None, is_prerelease(VERSION));
     UpdateManager::new(WatchedSource::new(source, ANSWER_LIMIT), None, None)
 }
 
@@ -235,6 +252,26 @@ mod tests {
         let percents = [-5, 45, 130].map(percent);
 
         assert_eq!(percents, [0, 45, 100]);
+    }
+
+    #[test]
+    fn version_with_hyphen_is_prerelease() {
+        assert!(is_prerelease("0.1.0-rc.1"));
+    }
+
+    #[test]
+    fn version_without_hyphen_is_not_prerelease() {
+        assert!(!is_prerelease("0.1.0"));
+    }
+
+    #[test]
+    fn version_with_hyphen_only_in_build_metadata_is_not_prerelease() {
+        assert!(!is_prerelease("1.0.0+a-b"));
+    }
+
+    #[test]
+    fn prerelease_version_with_build_metadata_is_prerelease() {
+        assert!(is_prerelease("1.0.0-rc.1+a"));
     }
 
     #[test]
