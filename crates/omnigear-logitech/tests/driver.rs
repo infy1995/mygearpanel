@@ -1241,6 +1241,7 @@ fn find_mice_noting_names_every_request_that_timed_out() {
         |note| {
             cable_notes.push(note);
         },
+        |_| {},
     );
     let mice = find_mice_noting(
         RECEIVER_PID,
@@ -1249,6 +1250,7 @@ fn find_mice_noting_names_every_request_that_timed_out() {
         |note| {
             receiver_notes.push(note);
         },
+        |_| {},
     );
 
     assert!(cable.is_empty() && mice.is_empty());
@@ -1278,6 +1280,7 @@ fn find_mice_noting_is_silent_without_timeouts() {
         |note| {
             notes.push(note);
         },
+        |_| {},
     );
 
     assert_eq!(mice.len(), 1);
@@ -1393,8 +1396,24 @@ fn find_with_notes(
     open: impl FnMut() -> Result<ScriptedTransport>,
 ) -> (Vec<LogitechMouse<ScriptedTransport>>, Vec<String>) {
     let mut notes = Vec::new();
-    let mice = find_mice_noting(product_id, open, |_| false, |note| notes.push(note));
+    let mice = find_mice_noting(product_id, open, |_| false, |note| notes.push(note), |_| {});
     (mice, notes)
+}
+
+// Runs discovery that finds no mouse and returns the notes and the lines
+// about unsupported devices.
+fn find_unsupported(product_id: u16, transport: &ScriptedTransport) -> (Vec<String>, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut unsupported = Vec::new();
+    let mice = find_mice_noting(
+        product_id,
+        opener(transport),
+        |_| false,
+        |note| notes.push(note),
+        |line| unsupported.push(line),
+    );
+    assert!(mice.is_empty());
+    (notes, unsupported)
 }
 
 #[test]
@@ -1447,7 +1466,7 @@ fn find_mice_noting_names_failed_opens() {
 }
 
 #[test]
-fn find_mice_noting_names_a_busy_mouse_but_no_missing_feature() {
+fn find_mice_noting_names_a_busy_mouse_and_a_missing_feature_apart() {
     let busy = ScriptedTransport::default();
     busy.push(&CABLE_PING);
     // Built here: HID++ 2.0 error reply (0xFF) BUSY to the first getFeature.
@@ -1457,8 +1476,9 @@ fn find_mice_noting_names_a_busy_mouse_but_no_missing_feature() {
     // Built here: getFeature 0x2202 answered with index 0, "not there".
     keyboard.push(&[0x11, 0xff, 0x00, 0x0a, 0x00]);
 
-    let (_, busy_notes) = find_with_notes(CABLE_PID, opener(&busy));
-    let (_, keyboard_notes) = find_with_notes(CABLE_PID, opener(&keyboard));
+    let (busy_notes, busy_unsupported) = find_unsupported(CABLE_PID, &busy);
+    // Built here: a product ID that is no MODELS row.
+    let (keyboard_notes, keyboard_unsupported) = find_unsupported(0xC0FF, &keyboard);
 
     assert_eq!(
         busy_notes,
@@ -1466,7 +1486,14 @@ fn find_mice_noting_names_a_busy_mouse_but_no_missing_feature() {
             "probe of C09B: connect on the cable failed: protocol error: feature 0x00 function 0 failed: BUSY (0x08)"
         ]
     );
+    assert_eq!(busy_unsupported, Vec::<String>::new());
     assert_eq!(keyboard_notes, Vec::<String>::new());
+    assert_eq!(
+        keyboard_unsupported,
+        [
+            "device C0FF is not supported: protocol error: the device has no feature 0x2202 (extended adjustable DPI)"
+        ]
+    );
 }
 
 #[test]
@@ -1487,19 +1514,24 @@ fn find_mice_noting_names_a_connect_that_failed_with_a_protocol_error() {
 }
 
 #[test]
-fn find_mice_noting_does_not_name_a_paired_device_without_hidpp_2_0() {
+fn find_mice_noting_calls_a_paired_device_without_hidpp_2_0_unsupported() {
     let transport = ScriptedTransport::default();
     transport.push_short(&RECEIVER_PING_ERROR);
-    transport.push(&PAIRING_SLOT_1);
+    transport.push(&pairing_with_pid(0x4099));
     // Built here: HID++ 1.0 error 0x01 (invalid sub-ID) to the first
     // getFeature (logitech.md, "Errors").
     transport.push_short(&[0x10, 0x01, 0x8f, 0x00, 0x0a, 0x01, 0x00]);
     push_empty_slots(&transport, 2);
 
-    let (mice, notes) = find_with_notes(RECEIVER_PID, opener(&transport));
+    let (notes, unsupported) = find_unsupported(RECEIVER_PID, &transport);
 
-    assert!(mice.is_empty());
     assert_eq!(notes, Vec::<String>::new());
+    assert_eq!(
+        unsupported,
+        [
+            "device 4099 is not supported: protocol error: feature 0x00 function 0 failed: INVALID_SUB_ID (0x01)"
+        ]
+    );
 }
 
 /// A mouse that rested: its answer to the first request comes only after

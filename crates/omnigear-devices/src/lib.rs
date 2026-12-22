@@ -47,7 +47,7 @@ pub fn connected_devices() -> Vec<Box<dyn Device + Send>> {
 /// to a device skips it when it looks for others.
 #[must_use]
 pub fn connected_devices_except(skip: &dyn Fn(u16, u16) -> bool) -> Vec<Box<dyn Device + Send>> {
-    without_waiting(connected_devices_noting(skip, &mut |_| {}))
+    without_waiting(connected_devices_noting(skip, &mut |_| {}, &mut |_| {}))
 }
 
 /// Returns every supported device that is connected, except those `skip`
@@ -58,13 +58,16 @@ pub fn connected_devices_except(skip: &dyn Fn(u16, u16) -> bool) -> Vec<Box<dyn 
 /// ([`Device::is_waiting`]): they hold the receiver open and tell when to
 /// look again, which only a program that keeps running can use. A failed
 /// step (a timeout, an error reply) may have left a device out, so such a
-/// program can also look again later.
+/// program can also look again later. `unsupported` gets one line for every
+/// device that answered but cannot work with its driver, and why; that is no
+/// failure, and looking again would not change it.
 #[must_use]
 pub fn connected_devices_noting(
     skip: &dyn Fn(u16, u16) -> bool,
     note: &mut dyn FnMut(String),
+    unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
-    prefer_cable(found_devices(skip, note))
+    prefer_cable(found_devices(skip, note, unsupported))
 }
 
 /// Leaves out devices that are asleep ([`Device::is_waiting`]).
@@ -93,13 +96,15 @@ fn prefer_cable(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device + Se
 }
 
 /// Asks every driver for its devices, except those `skip` names; `note`
-/// gets a line for every probe step that failed.
+/// gets a line for every probe step that failed and `unsupported` one for
+/// every device that cannot work with its driver.
 #[cfg(windows)]
 fn found_devices(
     skip: &dyn Fn(u16, u16) -> bool,
     note: &mut dyn FnMut(String),
+    unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
-    let mut devices = hid::logitech_devices(skip, note);
+    let mut devices = hid::logitech_devices(skip, note, unsupported);
     devices.extend(hid::steelseries_devices(skip, note));
     devices
 }
@@ -109,6 +114,7 @@ fn found_devices(
 fn found_devices(
     _skip: &dyn Fn(u16, u16) -> bool,
     _note: &mut dyn FnMut(String),
+    _unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
     Vec::new()
 }

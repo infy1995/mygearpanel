@@ -31,7 +31,7 @@ use crate::protocol::{
 /// The IDs left out belong to other programs (logitech.md, "Software ID").
 const SOFTWARE_IDS: [u8; 9] = [0x0A, 0x0B, 1, 2, 3, 4, 5, 6, 7];
 /// Start of the message for a mouse without a required feature.
-const MISSING_FEATURE: &str = "the mouse has no feature";
+const MISSING_FEATURE: &str = "the device has no feature";
 /// How long one request waits for its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// Largest report the driver reads (a long report has 20 bytes).

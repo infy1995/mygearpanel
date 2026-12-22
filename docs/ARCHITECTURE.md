@@ -215,8 +215,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `%APPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
   bytes of the notifications of features OmniGear uses, once per connection
   the index of each other feature that sends some, device events, rescans,
-  every value sent or read; no reports of buttons or keys, though a DPI change
-  made with a button may show as a DPI event; no serial numbers), renamed to
+  once per run why a device that answered is not supported, every value sent
+  or read; no reports of buttons or keys, though a DPI change made with a
+  button may show as a DPI event; no serial numbers), renamed to
   `omnigear.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
   stays out of `%LOCALAPPDATA%\OmniGear`, the
   install folder: any file there makes the installer say that OmniGear is

@@ -294,6 +294,7 @@ impl Environment for SimulatedEnvironment {
         &mut self,
         _skip: &dyn Fn(u16, u16) -> bool,
         _note: &mut dyn FnMut(String),
+        _unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {
         let mut found: Vec<Box<dyn Device + Send>> = Vec::new();
         for mouse in self.mice.lock().iter_mut().filter(|mouse| !mouse.found) {
@@ -658,12 +659,12 @@ mod tests {
         let wake = Arc::new(Wake::new().unwrap());
         let mut environment = SimulatedEnvironment::new(mice.clone(), wake);
         let handles = [WaitHandle(7), environment.arrival_handle().unwrap()];
-        let first = environment.discover(&|_, _| false, &mut |_| {});
+        let first = environment.discover(&|_, _| false, &mut |_| {}, &mut |_| {});
         mice.run(SimCommand::Add).unwrap();
         mice.run(SimCommand::Add).unwrap();
 
         let new = environment.wait(&handles, None);
-        let added = environment.discover(&|_, _| false, &mut |_| {});
+        let added = environment.discover(&|_, _| false, &mut |_| {}, &mut |_| {});
         let found = environment.wait(&handles, Some(Duration::ZERO));
 
         assert_eq!(first.len(), 1);

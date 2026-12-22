@@ -100,6 +100,7 @@ impl Environment for OneMouse {
         &mut self,
         _skip: &dyn Fn(u16, u16) -> bool,
         _note: &mut dyn FnMut(String),
+        _unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {
         self.0.take().into_iter().collect()
     }

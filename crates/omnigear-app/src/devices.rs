@@ -35,7 +35,7 @@
 //! sent. Failures are reported as data ([`DeviceFailure`], [`SaveFailure`]),
 //! which the UI words in its language.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -280,11 +280,13 @@ pub trait Environment {
     /// skipped device. A mouse asleep behind its receiver is returned too
     /// ([`Device::is_waiting`]). `note` gets one line for every probe step
     /// that failed, for the diagnostic log; any line makes the rescan count
-    /// as failed.
+    /// as failed. `unsupported` gets one line for every device that answered
+    /// but cannot work with its driver; that is no failure.
     fn discover(
         &mut self,
         skip: &dyn Fn(u16, u16) -> bool,
         note: &mut dyn FnMut(String),
+        unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>>;
 
     /// Looks for supported vendor applications in one process snapshot. For
@@ -380,8 +382,9 @@ impl Environment for SystemEnvironment {
         &mut self,
         skip: &dyn Fn(u16, u16) -> bool,
         note: &mut dyn FnMut(String),
+        unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {
-        omnigear_devices::connected_devices_noting(skip, note)
+        omnigear_devices::connected_devices_noting(skip, note, unsupported)
     }
 
     #[cfg(windows)]
@@ -774,6 +777,9 @@ pub struct Worker<E, S> {
     /// The time of the current turn.
     now: Instant,
     log: EventLog,
+    /// The lines about unsupported devices logged so far: every rescan finds
+    /// such a device again, but one line per run is enough.
+    unsupported: BTreeSet<String>,
     stopped: bool,
 }
 
@@ -803,6 +809,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             session_paused: false,
             now,
             log: EventLog::off(now),
+            unsupported: BTreeSet::new(),
             stopped: false,
         }
     }
@@ -1294,12 +1301,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .collect();
         let skip = |vendor_id, product_id| live.contains(&DeviceKey::new(vendor_id, product_id));
         let mut failures = Vec::new();
-        let found = self
-            .environment
-            .discover(&skip, &mut |note| failures.push(note));
+        let mut unsupported = Vec::new();
+        let found =
+            self.environment
+                .discover(&skip, &mut |note| failures.push(note), &mut |line| {
+                    unsupported.push(line);
+                });
         self.retries.failed |= !failures.is_empty();
         for note in failures {
             self.log.note(|| note);
+        }
+        for line in unsupported {
+            if self.unsupported.insert(line.clone()) {
+                self.log.note(|| line);
+            }
         }
         for device in found {
             self.log.note(|| {
@@ -2400,6 +2415,8 @@ mod tests {
         connects: Arc<Mutex<Vec<u16>>>,
         /// Timeout notes every `discover` call gives.
         timeouts: Vec<String>,
+        /// The lines every `discover` call gives for unsupported devices.
+        unsupported: Vec<String>,
         /// The settings file to read the DPI from at each `discover` call.
         watch: Option<PathBuf>,
         /// The saved DPI the file had at each `discover` call.
@@ -2423,6 +2440,7 @@ mod tests {
             &mut self,
             skip: &dyn Fn(u16, u16) -> bool,
             note: &mut dyn FnMut(String),
+            unsupported: &mut dyn FnMut(String),
         ) -> Vec<Box<dyn Device + Send>> {
             self.scans.fetch_add(1, Ordering::SeqCst);
             if let Some(path) = &self.watch {
@@ -2431,6 +2449,9 @@ mod tests {
             }
             for timeout in &self.timeouts {
                 note(timeout.clone());
+            }
+            for line in &self.unsupported {
+                unsupported(line.clone());
             }
             let found = self.found.lock().unwrap().pop_front().unwrap_or_default();
             // Like the real discovery: a skipped device is never connected.
@@ -3171,6 +3192,29 @@ mod tests {
 
         let text = fs::read_to_string(&log).unwrap();
         assert!(text.contains("probe of C54D: ping timed out"), "{text}");
+    }
+
+    #[test]
+    fn rescan_logs_why_a_device_is_unsupported_once_and_plans_no_retry() {
+        let dir = TempDir::new("unsupported-log");
+        let log = dir.0.join("worker.log");
+        let reason = "C09B is not supported: no DPI".to_owned();
+        let other = "C08B is not supported: no DPI".to_owned();
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        harness.worker.environment.unsupported = vec![reason.clone()];
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::from_secs(1));
+        let waits = wait_timeouts(&harness);
+        harness.worker.environment.unsupported = vec![reason.clone(), other.clone()];
+
+        harness.worker.rescan();
+
+        let text = fs::read_to_string(&log).unwrap();
+        assert_eq!(waits, [None], "a retry was planned");
+        assert!(!harness.worker.retries.failed);
+        assert_eq!(text.matches(&reason).count(), 1, "{text}");
+        assert_eq!(text.matches(&other).count(), 1, "{text}");
     }
 
     #[test]

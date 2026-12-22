@@ -65,7 +65,7 @@ pub fn find_mice_except<T: Transport>(
     open: impl FnMut() -> Result<T>,
     skip: impl Fn(u16) -> bool,
 ) -> Vec<LogitechMouse<T>> {
-    find_mice_noting(product_id, open, skip, |_| {})
+    find_mice_noting(product_id, open, skip, |_| {}, |_| {})
 }
 
 /// Finds the mice reachable through one HID interface, like
@@ -77,12 +77,17 @@ pub fn find_mice_except<T: Transport>(
 /// again later; a timeout also makes discovery slow (logitech.md,
 /// "Discovery cost"). An empty slot, a sleeping mouse and a device that is
 /// no supported mouse are no failures.
+///
+/// The device that is no supported mouse gets one line in `unsupported`
+/// instead: it answered, but it lacks a feature the driver needs or does not
+/// speak HID++ 2.0, so looking again would not change that.
 #[must_use]
 pub fn find_mice_noting<T: Transport>(
     product_id: u16,
     mut open: impl FnMut() -> Result<T>,
     skip: impl Fn(u16) -> bool,
     mut note: impl FnMut(String),
+    mut unsupported: impl FnMut(String),
 ) -> Vec<LogitechMouse<T>> {
     // A receiver's own product ID never names a mouse, so this skips only
     // a cable to a skipped mouse.
@@ -90,11 +95,14 @@ pub fn find_mice_noting<T: Transport>(
     if skip(cable_model.product_id()) {
         return Vec::new();
     }
-    let mut failed = |what: &str, error: &Error| {
+    let mut failed = |what: &str, device: u16, error: &Error| {
         let how = match error {
             Error::Timeout => "timed out".to_owned(),
             Error::Disconnected => return,
-            error if is_unsupported(error) => return,
+            error if is_unsupported(error) => {
+                unsupported(format!("device {device:04X} is not supported: {error}"));
+                return;
+            }
             error => format!("failed: {error}"),
         };
         note(format!("probe of {product_id:04X}: {what} {how}"));
@@ -102,21 +110,25 @@ pub fn find_mice_noting<T: Transport>(
     let mut probe = match open() {
         Ok(probe) => probe,
         Err(error) => {
-            failed("open", &error);
+            failed("open", product_id, &error);
             return Vec::new();
         }
     };
     match ping(&mut probe, RECEIVER_OR_CABLE) {
         Ok(PingReply::Hidpp20 { .. }) => {
             LogitechMouse::connect(probe, RECEIVER_OR_CABLE, &cable_model, Connection::Wired)
-                .inspect_err(|error| failed("connect on the cable", error))
+                .inspect_err(|error| {
+                    failed("connect on the cable", cable_model.product_id(), error);
+                })
                 .into_iter()
                 .collect()
         }
         Ok(PingReply::Hidpp10) => RECEIVER_SLOTS
             .filter_map(|slot| {
                 let wireless_pid = paired_wireless_pid(&mut probe, slot)
-                    .inspect_err(|error| failed(&format!("pairing read of slot {slot}"), error))
+                    .inspect_err(|error| {
+                        failed(&format!("pairing read of slot {slot}"), product_id, error);
+                    })
                     .ok()
                     .flatten()?;
                 let model = model_for(wireless_pid, Connection::Wireless);
@@ -132,12 +144,18 @@ pub fn find_mice_noting<T: Transport>(
                             Connection::Wireless,
                         )
                     })
-                    .inspect_err(|error| failed(&format!("connect of slot {slot}"), error))
+                    .inspect_err(|error| {
+                        failed(
+                            &format!("connect of slot {slot}"),
+                            model.product_id(),
+                            error,
+                        );
+                    })
                     .ok()
             })
             .collect(),
         Err(error) => {
-            failed("ping", &error);
+            failed("ping", product_id, &error);
             Vec::new()
         }
     }

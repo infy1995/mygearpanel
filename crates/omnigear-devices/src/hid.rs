@@ -11,7 +11,8 @@ use omnigear_win::{HidInterfaceTransport, HidTransport, hid_devices};
 
 /// Returns the Logitech HID++ mice behind every Logitech interface, except
 /// those `skip` names (vendor and product ID); `note` gets a line for
-/// every probe step that failed.
+/// every probe step that failed and `unsupported` one for every device that
+/// answered but is no supported mouse.
 ///
 /// Every interface with a HID++ long collection is asked, known model or
 /// not; [`find_mice_noting`] tells a receiver from a cable and keeps only mice
@@ -22,6 +23,7 @@ use omnigear_win::{HidInterfaceTransport, HidTransport, hid_devices};
 pub(crate) fn logitech_devices(
     skip: &dyn Fn(u16, u16) -> bool,
     note: &mut dyn FnMut(String),
+    unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
     let Ok(collections) = hid_devices() else {
         return Vec::new();
@@ -53,6 +55,7 @@ pub(crate) fn logitech_devices(
             open,
             |product_id| skip(VENDOR_ID, product_id),
             &mut *note,
+            &mut *unsupported,
         );
         for mouse in mice {
             devices.push(Box::new(mouse));
