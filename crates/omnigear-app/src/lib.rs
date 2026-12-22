@@ -15,7 +15,8 @@
 //! - [`simulated`]: simulated mice for the device worker, driven by typed
 //!   commands,
 //! - [`updates`]: checking GitHub Releases for updates and installing them,
-//! - [`wake`]: the command sender that wakes the sleeping device worker.
+//! - [`wake`]: the command sender that wakes the sleeping device worker,
+//! - [`watched_source`]: the limit on waiting for a silent update connection.
 //!
 //! `main.rs` starts Velopack, parses the options and hands the model,
 //! `update` and `view` to `omnigear_win::run_app` (or renders a screenshot
@@ -43,6 +44,7 @@ pub mod settings_store;
 pub mod simulated;
 pub mod updates;
 pub mod wake;
+pub mod watched_source;
 
 /// Resource id of the app icon in `omnigear-app.exe`.
 ///

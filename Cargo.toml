@@ -73,7 +73,9 @@ windows-numerics = "0.101.0"
 # Installer and in-app updates for omnigear-app (Setup.exe, delta updates
 # from GitHub Releases). The `vpk` CLI in .github/workflows/release.yml must
 # use the same version.
-velopack = "1.2.161"
+# `public-utils` adds no dependency: it makes `bundle::Manifest` public, which
+# an update source of our own (watched_source.rs) has to name.
+velopack = { version = "1.2.161", features = ["public-utils"] }
 # Build dependency of omnigear-app: compiles its .rc file (the app icon)
 # with the Windows SDK resource compiler and links it into the exe, so
 # Explorer, the taskbar and the installer show the icon. Cargo cannot do

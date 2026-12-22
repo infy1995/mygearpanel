@@ -257,10 +257,18 @@ git tag v0.2.0 + push
   is not installed), downloads the package and reports the percent with
   `Msg::UpdateProgress`. Velopack verifies the checksum of what it downloads;
   a package that is already on the disk after a failed install is used again
-  without a new download. A connection that goes silent has no timeout: the
-  download then ends when the app exits. When the download or
-  the start of the updater fails, the page says why and offers "Try again";
-  the running version is not touched.
+  without a new download. When the download or the start of the updater
+  fails, the page says why and offers "Try again"; the running version is not
+  touched.
+- Velopack waits for the network without a limit, so `WatchedSource`
+  (`watched_source.rs`) wraps its GitHub source: a check that takes
+  longer than `updates::ANSWER_LIMIT` (30 s, all its requests together) fails,
+  and so does a download without new data for that long; a slow download that
+  moves goes on. The network call runs on a thread of its
+  own. After giving up, that thread sleeps until the connection breaks or the
+  app exits; it writes to a file of its own, so the next try can start at once.
+  A silent delta package is followed by a try of the full package, with a
+  limit of its own.
 - The updater waits up to 60 s for the app to end. `Msg::UpdateReady` ends it
   the normal way (`Effect::Exit`), so waiting changes of the settings and
   preferences are written before the files are replaced.

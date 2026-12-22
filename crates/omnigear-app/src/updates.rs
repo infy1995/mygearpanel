@@ -8,16 +8,26 @@
 
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use omnigear_i18n::Strings;
 use velopack::sources::GithubSource;
 use velopack::{UpdateCheck, UpdateManager};
+
+use crate::watched_source::WatchedSource;
 
 /// Address of the GitHub repository whose Releases hold the installers and
 /// updates.
 ///
 /// The release workflow checks that it matches the repository it runs in.
 pub const REPOSITORY_URL: &str = "https://github.com/infy1995/omnigear";
+
+/// Longest wait for GitHub before a check or a download fails.
+///
+/// A check has to finish within it, with all its requests. For a download it
+/// is the time without new data: a slow one that still moves goes on, however
+/// long it takes.
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 
 /// The argument, followed by a version, that the updater starts OmniGear
 /// with after it tried to install that version.
@@ -84,13 +94,14 @@ pub enum InstallOutcome {
 
 /// Asks GitHub Releases whether a newer version of OmniGear exists.
 ///
-/// Blocks until GitHub answers.
+/// Blocks until GitHub answers, at most for [`ANSWER_LIMIT`].
 ///
 /// # Errors
 ///
 /// Returns a [`velopack::Error`] if the app was not installed with the
 /// Velopack installer (e.g. a build started with `cargo run`), or if the
-/// releases cannot be downloaded or read.
+/// releases cannot be downloaded or read, also when GitHub does not answer in
+/// time.
 pub fn check_for_updates() -> Result<UpdateStatus, velopack::Error> {
     let check = update_manager()?.check_for_updates()?;
     Ok(UpdateStatus::from_check(&check))
@@ -103,8 +114,9 @@ pub fn check_for_updates() -> Result<UpdateStatus, velopack::Error> {
 /// Asks GitHub again first, so a release withdrawn since the last check is
 /// not installed. Calls `on_progress` with the version and the percent
 /// downloaded; the percent may go back when Velopack falls back from a delta
-/// to the full package. Blocks until the download ends. The updater waits
-/// 60 seconds, so exit soon after [`InstallOutcome::Waiting`].
+/// to the full package. Blocks until the download ends or stays silent for
+/// [`ANSWER_LIMIT`]. The updater waits 60 seconds, so exit soon after
+/// [`InstallOutcome::Waiting`].
 ///
 /// # Errors
 ///
@@ -158,10 +170,10 @@ pub fn status_text(result: &UpdateResult, strings: &Strings) -> String {
 }
 
 /// Creates the Velopack manager that reads the releases of
-/// [`REPOSITORY_URL`].
+/// [`REPOSITORY_URL`] and gives up on GitHub after [`ANSWER_LIMIT`].
 fn update_manager() -> Result<UpdateManager, velopack::Error> {
     let source = GithubSource::new(REPOSITORY_URL, None, false);
-    UpdateManager::new(source, None, None)
+    UpdateManager::new(WatchedSource::new(source, ANSWER_LIMIT), None, None)
 }
 
 #[cfg(test)]

@@ -102,6 +102,12 @@ still to be done by hand.
     an error, then the old version starts on the Settings page with "Could
     not install OmniGear ...". Exit and start OmniGear: it installs nothing
     by itself. Close the other program and update again: it works.
+20. **Silent connection.** As in check 17, but while the percent grows cut the
+    internet behind the router (unplug its line, keep the network adapter of
+    the computer connected). After about 30 seconds (about 60 when a delta
+    package was downloading) the page says "Could not update: no data for 30
+    seconds" with a "Try again" button. Connect the internet and click it:
+    the update is installed.
 
 ## Results
 
@@ -132,3 +138,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 17 Install an update | sandbox, 2026-12-22, packages in a local folder: OK, 0.1.0 to 0.2.0, the preferences file is unchanged; from GitHub Releases: not yet run, see also #21 |
 | 18 Failed download | sandbox, 2026-12-22, a missing package instead of no network: OK, the reason and "Try again" show; without a network: not yet run |
 | 19 Failed install | sandbox, 2026-12-22: OK, 0.1.0 starts again with the message, no retry at the next start, the next try installs 0.2.0 |
+| 20 Silent connection | sandbox, 2026-12-22, a local server that goes silent, limit shortened to 5 s: OK, the check and the download give up with the message, "Try again" installs the update; with the internet cut behind a router: not yet run |
