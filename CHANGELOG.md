@@ -6,6 +6,16 @@ All notable changes to OmniGear, newest first. Generated from commits with
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-22
+
+A second test version, for trying out the update from 0.1.0-rc.1. The installer
+file is now called `OmniGear-Setup.exe`. The log moved to `%APPDATA%\OmniGear`,
+out of the install folder, where it made the installer say that OmniGear is
+already installed; the old `omnigear.log` and `omnigear.old.log` in
+`%LOCALAPPDATA%\OmniGear` are no longer used and can be deleted. The log no
+longer records mouse clicks, and it now says when a mouse lacks a feature
+OmniGear needs.
+
 ## [0.1.0-rc.1] - 2026-12-22
 
 A test version before 0.1.0, for trying out how OmniGear installs and updates.
