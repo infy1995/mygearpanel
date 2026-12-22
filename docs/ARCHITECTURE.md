@@ -258,6 +258,7 @@ git tag v0.2.0 + push
      checks tag == workspace version, tests, builds omnigear-app.exe
   -> vpk pack: Setup.exe, full package, delta from the previous release
   -> vpk upload: GitHub Release v0.2.0
+  -> gh api: renames the installer to OmniGear-Setup.exe
   -> installed app: "Check for updates" (updates.rs) asks GitHub Releases
   -> "Update and restart": downloads the package, starts Update.exe, exits
   -> Update.exe: waits for the exit, replaces the files, starts the app with

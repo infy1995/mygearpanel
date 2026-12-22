@@ -86,7 +86,11 @@ through one too. The tag comes after the merge.
 7. The workflow checks that the tag equals the version (`v` + version) and
    that CHANGELOG.md has a section for it, tests, builds, packs with
    Velopack (with that section as release notes) and publishes the GitHub
-   Release with `Setup.exe`, the update packages and the same notes.
+   Release with the update packages and the same notes. Last, it renames the
+   installer from `OmniGear-win-Setup.exe`, the name Velopack gives it, to
+   `OmniGear-Setup.exe`. If only this last step fails, rename the file by hand
+   on the release page and do not run the job again: the release already
+   exists.
 
 ## Test releases
 
@@ -98,7 +102,7 @@ release. It follows the steps above, with these differences:
   GitHub pre-release, with nothing to set by hand.
 - Only an installed test version is offered newer test versions, and then the
   final one. A normal version never sees them. To try the first one, download
-  its `Setup.exe` from GitHub Releases.
+  its `OmniGear-Setup.exe` from GitHub Releases.
 - Its changelog section is short and written by hand: two or three sentences
   on what to try. `changelog.ps1` writes the heading with all changes since
   the last normal release; replace the list with your text, or write the whole

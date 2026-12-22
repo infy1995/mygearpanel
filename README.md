@@ -63,7 +63,7 @@ yourself: [docs/CLI.md](docs/CLI.md).
 
 ## Install and update
 
-1. Download the file ending in `Setup.exe` from
+1. Download `OmniGear-Setup.exe` from
    [GitHub Releases](../../releases) and run it. It asks no questions: it
    installs OmniGear for your Windows account and starts it.
 2. The installer is not code-signed yet, so Windows SmartScreen may show

@@ -179,3 +179,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: gh release edit "$env:TAG" --repo "$env:REPOSITORY" --notes-file "$env:NOTES_FILE"
+
+      # vpk always calls the installer OmniGear-win-Setup.exe, and people read
+      # this name. Renaming it is safe: the app updates from the .nupkg
+      # packages listed in releases.win.json and never downloads the installer.
+      # The last step, so that a failure leaves a complete release behind.
+      - name: Rename the installer
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          OLD_NAME: OmniGear-win-Setup.exe
+          NEW_NAME: OmniGear-Setup.exe
+        run: |
+          $release = gh api "repos/$env:REPOSITORY/releases/tags/$env:TAG"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "cannot read the release $env:TAG (gh exit code $LASTEXITCODE)"
+            exit 1
+          }
+          $asset = ($release | ConvertFrom-Json).assets | Where-Object name -eq $env:OLD_NAME
+          if (-not $asset) {
+            Write-Error "the release $env:TAG has no file $env:OLD_NAME"
+            exit 1
+          }
+          gh api --method PATCH "repos/$env:REPOSITORY/releases/assets/$($asset.id)" --raw-field "name=$env:NEW_NAME" --silent
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "cannot rename $env:OLD_NAME to $env:NEW_NAME (gh exit code $LASTEXITCODE)"
+            exit 1
+          }
