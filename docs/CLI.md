@@ -25,7 +25,8 @@ connected by cable and through its receiver, it is listed once, on the
 cable; an unknown model may be listed twice.
 
 `get` and `set` work on the first device in `list` that supports the
-requested setting (or has a battery, for `get battery`).
+requested setting (or has a battery, for `get battery`). The live stats on a
+keyboard's OLED display are set only in the app.
 
 ### `omnigear list`
 
@@ -169,3 +170,7 @@ Errors go to stderr, starting with `error:`.
 **G HUB running**: the commands still work, but G HUB talks to the same
 mouse and may change the values back (for example when its profile is
 applied again). Close G HUB before changing settings.
+
+**The OmniGear app running**: it sends its own saved settings again every
+time the mouse connects, so a value set here lasts only until then. To
+keep a value, set it in the app.

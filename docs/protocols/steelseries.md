@@ -1,5 +1,7 @@
 # SteelSeries Apex HID protocol
 
+> For: driver authors. Contains: the facts about the OLED display of SteelSeries Apex keyboards, with sources, and open questions.
+
 The USB HID protocol used by wired SteelSeries Apex keyboards with a 128×40
 monochrome OLED display (starting with the Apex Pro, `1038:1610`). Our
 knowledge currently covers the volatile OLED framebuffer update, confirmed

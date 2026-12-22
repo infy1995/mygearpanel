@@ -32,7 +32,7 @@ descriptions are written for users (CONTRIBUTING.md, "Commits").
 
 The reviewed section of a version is used twice by the release workflow:
 as the text of the GitHub Release and as the release notes inside the
-Velopack package, which the app can show as "What's new". The workflow
+Velopack package (the app does not show them yet). The workflow
 stops when CHANGELOG.md has no section for the tagged version, or an empty
 one.
 

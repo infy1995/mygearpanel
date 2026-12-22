@@ -1,6 +1,6 @@
 # Manual tests
 
-> For: whoever changes the taskbar widgets, the tray icon, closing to the background, the log folder button or installing updates. Contains: the checks that need a real desktop and a human, and what was already verified.
+> For: whoever changes the taskbar widgets, the tray icon, closing to the background, the log folder button, installing updates or the OLED live stats. Contains: the checks that need a real desktop and a human, and what was already verified.
 
 Run these on Windows 11 with a device that has a battery connected. Each check
 says what you should see.

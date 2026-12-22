@@ -1,5 +1,7 @@
 # SteelSeries Apex Pro: recorded traffic
 
+> For: driver authors who need real bytes. Contains: requests and replies recorded from an Apex Pro.
+
 Raw request and reply bytes recorded from one real wired SteelSeries Apex Pro
 (`1038:1610`). Meaning and sources: [steelseries.md](../steelseries.md). Tests
 copy bytes from here as arrays, with a `// capture:` comment naming the entry.

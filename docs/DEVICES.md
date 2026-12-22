@@ -18,8 +18,9 @@ commit the file.
 | PRO X SUPERLIGHT 2 | mouse | wireless through a receiver (wireless PID `0x40A9`); cable (USB `046D:C09B`) | DPI (X and Y), polling rate, lift-off distance, battery |
 <!-- devices:logitech:end -->
 
-How to read and change these settings: [CLI.md](CLI.md). The protocol
-behind them: [protocols/logitech.md](protocols/logitech.md).
+Change these settings in the app, or with the `omnigear` command
+([CLI.md](CLI.md)). The protocol behind them:
+[protocols/logitech.md](protocols/logitech.md).
 
 ### SteelSeries
 
@@ -29,7 +30,8 @@ behind them: [protocols/logitech.md](protocols/logitech.md).
 | Apex Pro | keyboard | cable (USB `1038:1610`) | OLED live stats (128x40) |
 <!-- devices:steelseries:end -->
 
-The protocol behind it: [protocols/steelseries.md](protocols/steelseries.md).
+Turn the live stats on in the app; the `omnigear` command has no setting for
+them. The protocol behind them: [protocols/steelseries.md](protocols/steelseries.md).
 
 ## Untested
 
@@ -42,6 +44,9 @@ mouse gives. Nobody has tried one yet, so expect surprises.
 Older Logitech mice that have the earlier DPI and report rate features
 (`0x2201` and `0x8060`) do not work yet: the driver does not know those
 features.
+
+Other SteelSeries keyboards, also other Apex models such as the TKL or Gen 3,
+are not supported yet: OmniGear does not list them.
 
 Headsets are not supported yet. To add a device, see
 [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md).

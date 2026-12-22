@@ -203,9 +203,10 @@ examples the software ID is `x` (any of 1..15), the feature index `ii`
   - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
     full, discharging, on the receiver; `5b 08 01 01` over the cable:
     charging, external power).
-- Function 0 returns the battery capabilities. The device also sends an
-  event (function 0, software ID 0) with the status layout above when it
-  changes [S7]. Not used yet.
+- Function 0 returns the battery capabilities; OmniGear does not call it.
+- **Battery event** (function 0, software ID 0): the device sends the
+  status layout above on its own when it changes [S7][S9]. OmniGear follows
+  the battery with it, so it never asks on a timer.
 
 ### Extended adjustable DPI (0x2202)
 
@@ -387,6 +388,7 @@ empty slot answers with HID++ 1.0 error `0x09` [S9]. Sources: [S2]
 "Device name and pairing information" (slot 1: `40 a9`, kind 2).
 
 ### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
+
 Sent by the receiver on its own when a paired device connects or drops
 out [S2][S6]:
 

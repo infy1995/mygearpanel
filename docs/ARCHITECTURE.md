@@ -62,18 +62,22 @@ know nothing about devices, and the drivers know nothing about windows. Only
     clipping), the element tree with layout, scrolling regions and hit
     testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
-    reusable widgets (`widget`: `Banner`, `Button`, `Card`, `Icon`, `Label`,
-    `NavItem`, `NumberField`, `ProgressBar`, `RingGauge`, `SegmentedControl`,
-    `Sidebar`, `Slider`, `StatTile`, `Surface`, `Switch`, `Tabs`). A line
-    chart (battery history, DPI curves) will be the next widget,
-    `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
+    reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
+    `Icon`, `Label`, `NavItem`, `NumberField`, `ProgressBar`, `RingGauge`,
+    `SegmentedControl`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
+    `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the
+    next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `omnigear-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
     (recreating the render target when the graphics device is lost), turns
-    mouse and keyboard messages into `InputEvent`s, and renders a tree to a
+    mouse and keyboard messages into `InputEvent`s, renders a tree to a
     PNG file through WIC for `--screenshot`, and tells the Windows display
-    language (`user_language`). On other systems it is empty.
+    language (`user_language`). It also keeps one copy of the app running per
+    Windows session (`SingleInstance`, a named mutex): a second copy brings
+    the window of the first to the front (`show_running_window`) and exits;
+    started with `--hidden` it only exits. On other systems the crate is
+    empty.
   - `omnigear-i18n`: every user-visible text, English and Polish. One
     `Strings` struct with a field per text and one `const` per language, so
     a missing translation is a compile error; no files are loaded at run
@@ -93,9 +97,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
     tabs on) and sections: a muted semibold title above a borderless card.
     `--gallery` shows every widget with sample values, `--settings` starts on the
-    settings page (language, updates, about), `--screenshot <path>` renders the
-    page to a PNG file instead of opening a window (with `--sample-devices [state]`,
-    the main page with sample devices instead of the connected ones; states:
+    settings page (language, background, updates, about),
+    `--screenshot <path>` renders the page to a PNG file instead of opening a
+    window (with `--sample-devices [state]`, the main page with
+    sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
@@ -126,7 +131,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     paints the main window; `window.rs` (`Shell`) hides the window instead of
     closing it, and removes the tray icon before the window is destroyed on
     exit. `omnigear-app` keeps `preferences.rs` (`%APPDATA%\OmniGear\app.txt`:
-    `close_to_tray`, `taskbar.<vid:pid>`, written by a small thread of its own)
+    `close_to_tray`, `start_with_windows`, `taskbar.<vid:pid>`, written by a
+    small thread of its own)
     and `low_battery.rs` (one notification per drop, also with the widget off).
   - `omnigear-cli`: the `omnigear` command, for scripting and debugging.
 
@@ -303,11 +309,12 @@ Cutting a release: [RELEASING.md](RELEASING.md).
 
 ## Roadmap
 
-1. **Logitech** PRO X SUPERLIGHT 2: HID++ 2.0 basics (feature discovery),
-   then DPI and polling rate.
-2. **Corsair** K100 RGB and Virtuoso: Bragi protocol, starting with simple
+1. **Logitech** PRO X SUPERLIGHT 2: done (HID++ 2.0: DPI, polling rate,
+   lift-off distance, battery).
+2. **SteelSeries** Apex Pro: live stats on the OLED display done.
+3. **Corsair** K100 RGB and Virtuoso: Bragi protocol, starting with simple
    properties (polling rate, brightness), later lighting.
-3. **Turtle Beach** Stealth Pro: protocol unknown. Reverse engineer it with
+4. **Turtle Beach** Stealth Pro II: protocol unknown. Reverse engineer it with
    USB captures of the vendor app, document findings in
    `docs/protocols/turtle-beach.md` before writing a driver.
 

@@ -42,13 +42,17 @@ crates/
   omnigear-i18n/        every user-visible text, in every language
     src/strings.rs      `Strings`: one field per text
     src/en.rs, pl.rs    `const EN`, `const PL`: the texts of one language
-  omnigear-win/         Windows backend: window, Direct2D, DirectWrite, PNG
-                        screenshots, native telemetry (`telemetry.rs`), the
+  omnigear-win/         Windows backend: window, Direct2D, DirectWrite, taskbar
+                        widgets and tray, HID transports, PNG screenshots,
+                        native telemetry (`telemetry.rs`), the
                         Windows language; the only crate with `unsafe`
   omnigear-app/         the desktop app `omnigear-app` (Velopack updates)
     build.rs, omnigear-app.rc  embed the app icon into the exe
     src/app.rs          model, messages, update and the main page
+    src/settings_store.rs, preferences.rs  the saved device settings and the
+                        choices of the app
     src/gallery.rs      the `--gallery` page: every widget with sample values
+    src/devices.rs      the device worker: the thread that talks to devices
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/keyboard_page.rs  the settings of the selected keyboard (OLED live stats)
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
@@ -64,13 +68,16 @@ crates/
                         (`omnigear-logitech`: HID++ 2.0;
                         `omnigear-steelseries`: Apex OLED)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
+assets/screenshots/     the screenshot in README.md
 docs/
   README.md             the map: which doc to read for which task
   DEVICES.md            the supported devices (table generated from the code)
   ARCHITECTURE.md       layers and roadmap
+  DESIGN.md             the look and layout rules of the UI
   CLI.md                the `omnigear` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
   REVIEWING.md          how to review a pull request or your own branch
+  MANUAL_TESTS.md       the checks that need a real desktop
   RELEASING.md          how to publish a release
   protocols/            protocol research (layout: protocols/README.md)
     README.md           rules and templates
@@ -80,6 +87,7 @@ docs/
   ci.yml                checks on pull requests and main (Linux) + Windows build
                         + guardrails (see "Guardrails")
   release.yml           tag v* -> Velopack installer on GitHub Releases
+  security-audit.yml    weekly check for RustSec advisories
   workflow-lint.yml     zizmor + actionlint when .github/ changes
 .github/dependabot.yml  weekly dependency update pull requests
 .github/pull_request_template.md  what a pull request description asks for
@@ -255,7 +263,7 @@ of every text and the fallback for any other language.
   check both languages with `--lang en` and `--lang pl` screenshots.
 - **The language** comes from `--lang <tag>`, otherwise from the Windows
   display language (`omnigear_win::user_language`), otherwise English. The
-  user can switch it live in the "About" card.
+  user can switch it live in the "Language" card of the Settings page.
 
 Adding a language (e.g. German):
 
@@ -592,7 +600,7 @@ Triage, before anyone works on an issue:
   `feat(cli): set the polling rate`, `fix(cli): exit with code 2 on an unknown command`,
   `docs: ...`, `test: ...`, `refactor: ...`, `chore: ...`.
 - **`feat`, `fix` and `perf` descriptions are written for users**: they
-  become the changelog and the "What's new" notes ([cliff.toml](cliff.toml),
+  become the changelog and the release notes ([cliff.toml](cliff.toml),
   [docs/RELEASING.md](docs/RELEASING.md)). Imperative mood, the effect a
   user notices, no internal names (types, crates, functions). The scope is
   fine; it is shown in bold.

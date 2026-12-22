@@ -68,7 +68,7 @@ jobs:
 
       # The reviewed CHANGELOG.md section of this version becomes the
       # release notes: the GitHub Release text and the notes inside the
-      # Velopack package (the app can show them as "What's new"). A missing
+      # Velopack package (the app does not show them yet). A missing
       # or empty section stops the release: the changelog was not written
       # and reviewed before tagging (docs/RELEASING.md). The file goes to
       # target/, not publish/, because Velopack packs all of publish/.

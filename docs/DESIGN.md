@@ -44,7 +44,7 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | `accent` and its states | the brand color: the selected segment or tab, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
 | `accent_subtle` | a faint tint behind a selected or connected item |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
-| `success`, `warning`, `danger` (and the `_subtle` tints) | states with a meaning: charging or applied; needs attention soon; failed or critical |
+| `success`, `warning`, `danger` (and `warning_subtle`, `danger_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
 | `link` | clickable text |
 | `focus` | the keyboard focus ring only |
 
