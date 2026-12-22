@@ -1,8 +1,13 @@
-//! Checking GitHub Releases for a newer version of OmniGear.
+//! Checking GitHub Releases for a newer version of OmniGear and installing
+//! it.
 //!
 //! Releases are built and uploaded by `.github/workflows/release.yml` with
-//! Velopack (see `docs/ARCHITECTURE.md`, "Updates"). The check is blocking
-//! network I/O, so call [`check_for_updates`] off the UI thread.
+//! Velopack (see `docs/ARCHITECTURE.md`, "Updates"). The check and the
+//! download are blocking network I/O, so call [`check_for_updates`] and
+//! [`install_update`] off the UI thread.
+
+use std::sync::mpsc;
+use std::thread;
 
 use omnigear_i18n::Strings;
 use velopack::sources::GithubSource;
@@ -13,6 +18,13 @@ use velopack::{UpdateCheck, UpdateManager};
 ///
 /// The release workflow checks that it matches the repository it runs in.
 pub const REPOSITORY_URL: &str = "https://github.com/infy1995/omnigear";
+
+/// The argument, followed by a version, that the updater starts OmniGear
+/// with after it tried to install that version.
+///
+/// The version before the update passes it to the version after it, so every
+/// later version must keep understanding it.
+pub const UPDATED_TO_ARGUMENT: &str = "--updated-to";
 
 /// Outcome of an update check: the status, or why the check failed.
 ///
@@ -59,6 +71,17 @@ impl UpdateStatus {
     }
 }
 
+/// Outcome of [`install_update`] when nothing failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallOutcome {
+    /// The update is downloaded and the updater waits for this process to
+    /// exit.
+    Waiting,
+    /// There is no newer version any more, e.g. the release was withdrawn
+    /// after the check that found it.
+    NothingToInstall(UpdateStatus),
+}
+
 /// Asks GitHub Releases whether a newer version of OmniGear exists.
 ///
 /// Blocks until GitHub answers.
@@ -69,10 +92,59 @@ impl UpdateStatus {
 /// Velopack installer (e.g. a build started with `cargo run`), or if the
 /// releases cannot be downloaded or read.
 pub fn check_for_updates() -> Result<UpdateStatus, velopack::Error> {
-    let source = GithubSource::new(REPOSITORY_URL, None, false);
-    let manager = UpdateManager::new(source, None, None)?;
-    let check = manager.check_for_updates()?;
+    let check = update_manager()?.check_for_updates()?;
     Ok(UpdateStatus::from_check(&check))
+}
+
+/// Downloads the newest version of OmniGear and starts the updater, which
+/// waits until this process exits, installs the version and starts it with
+/// [`UPDATED_TO_ARGUMENT`].
+///
+/// Asks GitHub again first, so a release withdrawn since the last check is
+/// not installed. Calls `on_progress` with the version and the percent
+/// downloaded; the percent may go back when Velopack falls back from a delta
+/// to the full package. Blocks until the download ends. The updater waits
+/// 60 seconds, so exit soon after [`InstallOutcome::Waiting`].
+///
+/// # Errors
+///
+/// Returns a [`velopack::Error`] if the app was not installed with the
+/// Velopack installer, if the release cannot be downloaded or is damaged, or
+/// if the updater cannot be started.
+pub fn install_update(
+    mut on_progress: impl FnMut(&str, u8) + Send,
+) -> Result<InstallOutcome, velopack::Error> {
+    let manager = update_manager()?;
+    let check = manager.check_for_updates()?;
+    let UpdateCheck::UpdateAvailable(info) = &check else {
+        let status = UpdateStatus::from_check(&check);
+        return Ok(InstallOutcome::NothingToInstall(status));
+    };
+    let release = &info.TargetFullRelease;
+    let version = release.Version.as_str();
+    on_progress(version, 0);
+
+    let (sender, receiver) = mpsc::channel();
+    thread::scope(|scope| {
+        // Ends when the download drops the sender.
+        thread::Builder::new()
+            .name("update-progress".to_owned())
+            .spawn_scoped(scope, move || {
+                for progress in receiver {
+                    on_progress(version, percent(progress));
+                }
+            })?;
+        manager.download_updates(info, Some(sender))
+    })?;
+
+    manager.wait_exit_then_apply_updates(release, false, true, [UPDATED_TO_ARGUMENT, version])?;
+    Ok(InstallOutcome::Waiting)
+}
+
+/// Converts the progress Velopack reports into a percent, 0 to 100.
+#[must_use]
+pub fn percent(progress: i16) -> u8 {
+    u8::try_from(progress.clamp(0, 100)).unwrap_or_default()
 }
 
 /// Returns the sentence shown to the user for `result`, in the language of
@@ -83,6 +155,13 @@ pub fn status_text(result: &UpdateResult, strings: &Strings) -> String {
         Ok(status) => status.message(strings),
         Err(reason) => (strings.update_failed)(reason),
     }
+}
+
+/// Creates the Velopack manager that reads the releases of
+/// [`REPOSITORY_URL`].
+fn update_manager() -> Result<UpdateManager, velopack::Error> {
+    let source = GithubSource::new(REPOSITORY_URL, None, false);
+    UpdateManager::new(source, None, None)
 }
 
 #[cfg(test)]
@@ -137,6 +216,13 @@ mod tests {
         let text = status_text(&result, Language::Polish.strings());
 
         assert_eq!(text, Language::Polish.strings().update_up_to_date);
+    }
+
+    #[test]
+    fn percent_outside_range_is_clamped() {
+        let percents = [-5, 45, 130].map(percent);
+
+        assert_eq!(percents, [0, 45, 100]);
     }
 
     #[test]

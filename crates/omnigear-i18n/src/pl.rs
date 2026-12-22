@@ -66,6 +66,13 @@ pub(crate) const PL: Strings = Strings {
     update_up_to_date: "Masz najnowszą wersję OmniGear.",
     update_available,
     update_failed,
+    update_and_restart: "Zaktualizuj i uruchom ponownie",
+    downloading_update: "Pobieranie...",
+    update_try_again: "Spróbuj ponownie",
+    update_progress,
+    update_install_failed,
+    update_installed,
+    update_not_installed,
 
     gallery_title: "Galeria komponentów",
     gallery_subtitle: "Wszystkie wspólne elementy omnigear-ui z przykładowymi wartościami",
@@ -131,6 +138,22 @@ fn update_available(version: &str) -> String {
 
 fn update_failed(reason: &str) -> String {
     format!("Nie udało się sprawdzić aktualizacji: {reason}")
+}
+
+fn update_progress(version: &str, percent: u8) -> String {
+    format!("Pobieranie OmniGear {version}: {percent}%")
+}
+
+fn update_install_failed(reason: &str) -> String {
+    format!("Nie udało się zaktualizować: {reason}")
+}
+
+fn update_installed(version: &str) -> String {
+    format!("Zaktualizowano OmniGear do wersji {version}.")
+}
+
+fn update_not_installed(version: &str) -> String {
+    format!("Nie udało się zainstalować OmniGear {version}. Obecna wersja działa dalej.")
 }
 
 fn dpi_stage(stage: usize, count: usize) -> String {

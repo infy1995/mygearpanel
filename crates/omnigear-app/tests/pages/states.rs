@@ -1,10 +1,10 @@
 //! The named states of the pages. A new device state or page gets a line in
-//! [`states`]; every check of `layout` then covers it.
+//! [`states`] or `settings_states`; every check of `layout` then covers it.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
 
-use omnigear_app::app::{self, Model, Msg, Page};
+use omnigear_app::app::{self, Model, Msg, Page, UpdateState};
 use omnigear_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
@@ -39,20 +39,12 @@ pub fn states(language: Language) -> Vec<State> {
         model(Page::Main, language, msgs)
     };
     let battery = |percent| main(vec![mouse_with_battery(percent)], Vec::new());
-    let settings = |msgs: Vec<Msg>| {
-        let msgs = std::iter::once(Msg::ShowPage(Page::Settings)).chain(msgs);
-        main(vec![mouse()], msgs.collect())
-    };
-    let checked = |result: UpdateResult| settings(vec![Msg::UpdateChecked(result)]);
     let failure = Msg::ApplyFailed(DeviceFailure {
         device: mouse().key,
         action: FailedAction::Apply,
         setting: Some(SettingKind::DpiXy),
         reason: FailureReason::TimedOut,
     });
-    let available = UpdateStatus::Available {
-        version: "0.2.0".to_owned(),
-    };
     let g_hub = Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub]);
     let gg = Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]);
 
@@ -115,18 +107,10 @@ pub fn states(language: Language) -> Vec<State> {
         ),
         ("many-devices", main(many_mice(), Vec::new())),
         ("long-name", main(vec![mouse_with_long_name()], Vec::new())),
-        ("settings-idle", settings(Vec::new())),
-        ("settings-checking", settings(vec![Msg::CheckForUpdates])),
-        ("settings-up-to-date", checked(Ok(UpdateStatus::UpToDate))),
-        (
-            "settings-no-releases",
-            checked(Ok(UpdateStatus::NoReleases)),
-        ),
-        ("settings-available", checked(Ok(available))),
-        ("settings-error", checked(Err(long_error()))),
         ("gallery", model(Page::Gallery, language, [])),
     ]
     .into_iter()
+    .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
     .collect()
 }
@@ -163,6 +147,58 @@ fn steelseries_keyboard() -> DeviceView {
         settings: Vec::new(),
         battery: None,
     }
+}
+
+/// Returns the states of the settings page, by name.
+fn settings_states(language: Language) -> Vec<(&'static str, Model)> {
+    let settings = |msgs: Vec<Msg>| {
+        let opened = [
+            Msg::DevicesChanged(vec![mouse()]),
+            Msg::ShowPage(Page::Settings),
+        ];
+        model(Page::Main, language, opened.into_iter().chain(msgs))
+    };
+    let checked = |result: UpdateResult| settings(vec![Msg::UpdateChecked(result)]);
+    let version = "0.2.0".to_owned();
+    let available = UpdateStatus::Available {
+        version: version.clone(),
+    };
+    let installing = |msg: Msg| {
+        settings(vec![
+            Msg::UpdateChecked(Ok(available.clone())),
+            Msg::InstallUpdate,
+            msg,
+        ])
+    };
+    let restarted = |running: &str| Model {
+        update: UpdateState::after_restart(version.clone(), running),
+        ..settings(Vec::new())
+    };
+
+    vec![
+        ("settings-idle", settings(Vec::new())),
+        ("settings-checking", settings(vec![Msg::CheckForUpdates])),
+        ("settings-up-to-date", checked(Ok(UpdateStatus::UpToDate))),
+        (
+            "settings-no-releases",
+            checked(Ok(UpdateStatus::NoReleases)),
+        ),
+        ("settings-available", checked(Ok(available.clone()))),
+        ("settings-error", checked(Err(long_error()))),
+        (
+            "settings-downloading",
+            installing(Msg::UpdateProgress {
+                version: version.clone(),
+                percent: 45,
+            }),
+        ),
+        (
+            "settings-update-failed",
+            installing(Msg::UpdateInstallFailed(long_error())),
+        ),
+        ("settings-updated", restarted("0.2.0")),
+        ("settings-not-updated", restarted("0.1.0")),
+    ]
 }
 
 /// Returns a model showing `page` after `msgs`.

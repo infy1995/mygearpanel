@@ -9,8 +9,8 @@ use omnigear_core::{Battery, DeviceInfo, DeviceKind, Dpi, Setting, SettingKind};
 use omnigear_i18n::{Language, Strings};
 use omnigear_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
 use omnigear_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Icon, IconTone, Label, NavItem, SegmentedControl, Sidebar,
-    Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Icon, IconTone, Label, NavItem, ProgressBar,
+    SegmentedControl, Sidebar, Switch, Tabs,
 };
 use omnigear_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
@@ -22,7 +22,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::mouse_page;
 use crate::preferences::Preferences;
 use crate::settings_store::DeviceKey;
-use crate::updates::{self, UpdateResult};
+use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
 pub const APP_NAME: &str = "OmniGear";
@@ -42,7 +42,7 @@ pub enum Page {
     /// The devices and their settings.
     #[default]
     Main,
-    /// Language, update check and app information (Settings in the sidebar).
+    /// Language, updates and app information (Settings in the sidebar).
     Settings,
     /// Every reusable widget with sample values (`--gallery`).
     Gallery,
@@ -87,8 +87,46 @@ pub enum UpdateState {
     Idle,
     /// Waiting for GitHub.
     Checking,
-    /// Finished with this result.
+    /// The check finished with this result.
     Done(UpdateResult),
+    /// Downloading a newer version.
+    Downloading {
+        /// The version being downloaded, e.g. "0.2.0".
+        version: String,
+        /// How much is downloaded, 0 to 100.
+        percent: u8,
+    },
+    /// The newer version was not downloaded, or its installation did not
+    /// start.
+    Failed {
+        /// The version that was wanted.
+        version: String,
+        /// Technical text from Velopack or the OS (in English).
+        reason: String,
+    },
+    /// The app was restarted by the updater and runs the new version.
+    Installed {
+        /// The version now running.
+        version: String,
+    },
+    /// The app was restarted by the updater, but still runs another version.
+    NotInstalled {
+        /// The version that was wanted.
+        version: String,
+    },
+}
+
+impl UpdateState {
+    /// Returns the state after the updater, asked to install `wanted`,
+    /// started the version `running`.
+    #[must_use]
+    pub fn after_restart(wanted: String, running: &str) -> Self {
+        if wanted == running {
+            Self::Installed { version: wanted }
+        } else {
+            Self::NotInstalled { version: wanted }
+        }
+    }
 }
 
 /// Everything the app shows.
@@ -187,6 +225,20 @@ pub enum Msg {
     CheckForUpdates,
     /// The update check finished with this result.
     UpdateChecked(UpdateResult),
+    /// The user asked to install the version found and restart.
+    InstallUpdate,
+    /// The download of a newer version got further.
+    UpdateProgress {
+        /// The version being downloaded.
+        version: String,
+        /// How much is downloaded, 0 to 100.
+        percent: u8,
+    },
+    /// The newer version was not downloaded, or its installation did not
+    /// start, for this reason.
+    UpdateInstallFailed(String),
+    /// The updater waits for the app to exit, to install the newer version.
+    UpdateReady,
     /// The user opened a page (e.g. Settings in the sidebar).
     ShowPage(Page),
     /// The user picked the device at this index.
@@ -242,6 +294,10 @@ pub enum Effect {
     /// Check for updates on a worker thread and send
     /// [`Msg::UpdateChecked`] when done.
     CheckForUpdates,
+    /// Download the newer version on a worker thread and start the updater;
+    /// send [`Msg::UpdateProgress`] meanwhile and [`Msg::UpdateReady`],
+    /// [`Msg::UpdateInstallFailed`] or [`Msg::UpdateChecked`] when done.
+    InstallUpdate,
     /// Send [`Command::Apply`](crate::devices::Command::Apply) to the
     /// device worker.
     ApplySetting(DeviceKey, Setting),
@@ -272,17 +328,14 @@ pub enum Effect {
 /// Changes `model` for `msg`.
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
     match msg {
-        Msg::CheckForUpdates => {
-            if model.update == UpdateState::Checking {
-                return Effect::None;
-            }
-            model.update = UpdateState::Checking;
-            Effect::CheckForUpdates
-        }
+        Msg::CheckForUpdates => check_for_updates(model),
         Msg::UpdateChecked(result) => {
             model.update = UpdateState::Done(result);
             Effect::None
         }
+        Msg::InstallUpdate => install_update(model),
+        Msg::UpdateProgress { version, percent } => update_progress(model, version, percent),
+        Msg::UpdateInstallFailed(reason) => update_install_failed(model, reason),
         Msg::SetLanguage(language) => {
             model.language = language;
             Effect::None
@@ -352,7 +405,9 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::OpenDevice(device) => open_device(model, device),
         Msg::ShowWindow => Effect::ShowWindow,
-        Msg::Exit => Effect::Exit,
+        // For an update too: exiting the normal way writes waiting changes
+        // before the updater replaces the files.
+        Msg::Exit | Msg::UpdateReady => Effect::Exit,
         Msg::SetShowOnTaskbar(device, on) => {
             model.preferences.set_show_on_taskbar(device, on);
             Effect::SavePreferences
@@ -416,6 +471,53 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
             },
         ],
     }
+}
+
+/// Asks for an update check, unless a check or a download runs.
+fn check_for_updates(model: &mut Model) -> Effect {
+    if matches!(
+        model.update,
+        UpdateState::Checking | UpdateState::Downloading { .. }
+    ) {
+        return Effect::None;
+    }
+    model.update = UpdateState::Checking;
+    Effect::CheckForUpdates
+}
+
+/// Asks for the install of the version a check found, or of the one that
+/// failed. In any other state (e.g. while downloading) it does nothing.
+fn install_update(model: &mut Model) -> Effect {
+    let (UpdateState::Done(Ok(UpdateStatus::Available { version }))
+    | UpdateState::Failed { version, .. }) = &model.update
+    else {
+        return Effect::None;
+    };
+    model.update = UpdateState::Downloading {
+        version: version.clone(),
+        percent: 0,
+    };
+    Effect::InstallUpdate
+}
+
+/// Shows how far the running download is; a message that comes too late is
+/// ignored.
+fn update_progress(model: &mut Model, version: String, percent: u8) -> Effect {
+    if matches!(model.update, UpdateState::Downloading { .. }) {
+        model.update = UpdateState::Downloading { version, percent };
+    }
+    Effect::None
+}
+
+/// Shows why the running download or its installation failed.
+fn update_install_failed(model: &mut Model, reason: String) -> Effect {
+    if let UpdateState::Downloading { version, .. } = &model.update {
+        model.update = UpdateState::Failed {
+            version: version.clone(),
+            reason,
+        };
+    }
+    Effect::None
 }
 
 /// Opens the page of `device`, or toggles the window when that page is
@@ -880,7 +982,7 @@ fn empty_devices_card(model: &Model) -> Element<Msg> {
     Card::new().child(content).into()
 }
 
-/// Returns the card with the update check and its result.
+/// Returns the card that checks for updates and installs them.
 fn updates_card(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let (button, status) = match &model.update {
@@ -892,9 +994,29 @@ fn updates_card(model: &Model) -> Element<Msg> {
             Button::primary(strings.checking_for_updates),
             strings.asking_github.to_owned(),
         ),
+        UpdateState::Done(Ok(status @ UpdateStatus::Available { .. })) => (
+            Button::primary(strings.update_and_restart).on_click(Msg::InstallUpdate),
+            status.message(strings),
+        ),
         UpdateState::Done(result) => (
             Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
             updates::status_text(result, strings),
+        ),
+        UpdateState::Downloading { version, percent } => (
+            Button::primary(strings.downloading_update),
+            (strings.update_progress)(version, *percent),
+        ),
+        UpdateState::Failed { reason, .. } => (
+            Button::primary(strings.update_try_again).on_click(Msg::InstallUpdate),
+            (strings.update_install_failed)(reason),
+        ),
+        UpdateState::Installed { version } => (
+            Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
+            (strings.update_installed)(version),
+        ),
+        UpdateState::NotInstalled { version } => (
+            Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
+            (strings.update_not_installed)(version),
         ),
     };
     let actions = Element::row(vec![
@@ -903,7 +1025,11 @@ fn updates_card(model: &Model) -> Element<Msg> {
         Element::from(Label::new(status).role(TextRole::Muted)).width(Length::Fill),
     ])
     .spacing(Space::M);
-    Card::new().title(strings.updates).child(actions).into()
+    let mut card = Card::new().title(strings.updates).child(actions);
+    if let UpdateState::Downloading { percent, .. } = model.update {
+        card = card.child(ProgressBar::new(f32::from(percent) / 100.0));
+    }
+    card.into()
 }
 
 /// Returns the language picker: one segment per language.
@@ -926,7 +1052,6 @@ mod tests {
     use omnigear_ui::{RecordingCanvas, Theme};
 
     use super::*;
-    use crate::updates::UpdateStatus;
 
     fn device(name: &str, kind: DeviceKind) -> DeviceSummary {
         DeviceSummary {
@@ -1024,6 +1149,127 @@ mod tests {
         update(&mut model, Msg::UpdateChecked(Ok(UpdateStatus::UpToDate)));
 
         assert_eq!(model.update, UpdateState::Done(Ok(UpdateStatus::UpToDate)));
+    }
+
+    /// Returns a model that found version 0.2.0.
+    fn model_with_available_update() -> Model {
+        let mut model = Model::default();
+        let available = UpdateStatus::Available {
+            version: "0.2.0".to_owned(),
+        };
+        update(&mut model, Msg::UpdateChecked(Ok(available)));
+        model
+    }
+
+    #[test]
+    fn install_update_with_available_version_starts_download() {
+        let mut model = model_with_available_update();
+
+        let effect = update(&mut model, Msg::InstallUpdate);
+
+        assert_eq!(effect, Effect::InstallUpdate);
+        assert_eq!(
+            model.update,
+            UpdateState::Downloading {
+                version: "0.2.0".to_owned(),
+                percent: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn install_update_without_available_version_does_nothing() {
+        for state in [
+            UpdateState::Idle,
+            UpdateState::Checking,
+            UpdateState::Done(Ok(UpdateStatus::UpToDate)),
+        ] {
+            let mut model = Model {
+                update: state.clone(),
+                ..Model::default()
+            };
+
+            let effect = update(&mut model, Msg::InstallUpdate);
+
+            assert_eq!(effect, Effect::None);
+            assert_eq!(model.update, state);
+        }
+    }
+
+    #[test]
+    fn install_update_while_downloading_does_nothing() {
+        let mut model = model_with_available_update();
+        update(&mut model, Msg::InstallUpdate);
+        let downloading = model.update.clone();
+
+        let effects = [Msg::InstallUpdate, Msg::CheckForUpdates].map(|msg| update(&mut model, msg));
+
+        assert_eq!(effects, [Effect::None, Effect::None]);
+        assert_eq!(model.update, downloading);
+    }
+
+    #[test]
+    fn update_progress_after_failure_is_ignored() {
+        let mut model = model_with_available_update();
+        update(&mut model, Msg::InstallUpdate);
+        update(&mut model, Msg::UpdateInstallFailed("no disk".to_owned()));
+
+        update(
+            &mut model,
+            Msg::UpdateProgress {
+                version: "0.2.0".to_owned(),
+                percent: 45,
+            },
+        );
+
+        assert_eq!(
+            model.update,
+            UpdateState::Failed {
+                version: "0.2.0".to_owned(),
+                reason: "no disk".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn update_install_failure_without_download_is_ignored() {
+        let mut model = Model::default();
+
+        update(&mut model, Msg::UpdateInstallFailed("no disk".to_owned()));
+
+        assert_eq!(model.update, UpdateState::Idle);
+    }
+
+    #[test]
+    fn update_ready_exits_the_app() {
+        let mut model = model_with_available_update();
+        update(&mut model, Msg::InstallUpdate);
+
+        assert_eq!(update(&mut model, Msg::UpdateReady), Effect::Exit);
+    }
+
+    #[test]
+    fn update_after_restart_with_wanted_version_is_installed() {
+        let state = UpdateState::after_restart("0.2.0".to_owned(), "0.2.0");
+
+        assert_eq!(
+            state,
+            UpdateState::Installed {
+                version: "0.2.0".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn update_after_restart_with_other_version_is_not_installed() {
+        let state = UpdateState::after_restart("0.2.0".to_owned(), "0.1.0");
+
+        assert_eq!(
+            state,
+            UpdateState::NotInstalled {
+                version: "0.2.0".to_owned(),
+            }
+        );
     }
 
     #[test]

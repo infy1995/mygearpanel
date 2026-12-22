@@ -160,6 +160,28 @@ pub struct Strings {
     /// Result of the check when it failed, with the technical reason (in
     /// English): "Could not check for updates: no internet connection".
     pub update_failed: fn(&str) -> String,
+    /// Button after a check found a newer version; it downloads and installs
+    /// that version and restarts the app: "Update and restart".
+    pub update_and_restart: &'static str,
+    /// The same button, disabled while the download runs: "Downloading...".
+    pub downloading_update: &'static str,
+    /// The same button after the download or the installation failed: "Try
+    /// again".
+    pub update_try_again: &'static str,
+    /// Status while the download runs, with the version and the percent
+    /// downloaded: "Downloading OmniGear 0.2.0: 45%".
+    pub update_progress: fn(&str, u8) -> String,
+    /// Status when the download or the installation failed, with the
+    /// technical reason (in English): "Could not update: no internet
+    /// connection".
+    pub update_install_failed: fn(&str) -> String,
+    /// Status after the restart when the new version runs: "OmniGear was
+    /// updated to 0.2.0."
+    pub update_installed: fn(&str) -> String,
+    /// Status after the restart when the old version still runs, with the
+    /// version that was wanted: "Could not install OmniGear 0.2.0. This
+    /// version keeps working."
+    pub update_not_installed: fn(&str) -> String,
 
     // Gallery page (sample values for developers, still translated so the
     // longest texts of every language can be checked there).

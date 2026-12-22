@@ -23,6 +23,8 @@
 //!   with simulated mice (below),
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
+//! - `--updated-to <version>`: start on the settings page and say whether
+//!   this version was installed; the updater starts the app this way,
 //! - `--lang <en|pl>`: use this language instead of the language of
 //!   Windows.
 //!
@@ -87,23 +89,14 @@ fn main() -> ExitCode {
 /// checked.
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
-    use omnigear_app::app::{self, APP_NAME, Effect, Model};
+    use omnigear_app::app::{self, APP_NAME, Effect};
     use omnigear_app::devices::Command;
     use omnigear_app::preferences::{self, Preferences};
     use omnigear_app::wake;
-    use omnigear_i18n::Language;
     use omnigear_ui::Theme;
     use omnigear_win::WindowConfig;
 
-    // `--lang` wins over the language of Windows; a language without
-    // translation falls back to English.
-    let language = options.language.unwrap_or_else(|| {
-        omnigear_win::user_language()
-            .as_deref()
-            .and_then(Language::from_tag)
-            .unwrap_or_default()
-    });
-    let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
+    let mut model = starting_model(options);
     let config = WindowConfig {
         title: APP_NAME.to_owned(),
         size: app::WINDOW_SIZE,
@@ -171,6 +164,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         move |model, msg, proxy, shell| match app::update(model, msg) {
             Effect::None => {}
             Effect::CheckForUpdates => omnigear_app::start_update_check(proxy),
+            Effect::InstallUpdate => omnigear_app::start_update_install(proxy),
             Effect::ApplySetting(device, setting) => {
                 // Fails only if the worker could not start, which was reported.
                 if let Some(commands) = &commands {
@@ -203,6 +197,29 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     // turn.
     wait_for_threads(worker.into_iter().chain(saver));
     Ok(result?)
+}
+
+/// Returns the model the app starts with, before the preferences are read
+/// and the devices are found.
+#[cfg(windows)]
+fn starting_model(options: &Options) -> omnigear_app::app::Model {
+    use omnigear_app::app::{self, Model, UpdateState};
+    use omnigear_app::preferences::Preferences;
+    use omnigear_i18n::Language;
+
+    // `--lang` wins over the language of Windows; a language without
+    // translation falls back to English.
+    let language = options.language.unwrap_or_else(|| {
+        omnigear_win::user_language()
+            .as_deref()
+            .and_then(Language::from_tag)
+            .unwrap_or_default()
+    });
+    let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
+    if let Some(wanted) = &options.updated_to {
+        model.update = UpdateState::after_restart(wanted.clone(), app::VERSION);
+    }
+    model
 }
 
 /// Renders the page of `model` to the PNG file at `path`.
@@ -427,6 +444,10 @@ fn set_autostart(on: bool) {
 /// Velopack with the hooks that keep the registration right: after an
 /// install or update the app registers itself (when the preference is on),
 /// before an uninstall it removes the registration.
+///
+/// A downloaded update is not installed at start: nothing is installed
+/// without a click, and an install that failed must not repeat at every
+/// sign-in.
 #[cfg(windows)]
 fn velopack_app() -> VelopackApp<'static> {
     use omnigear_app::preferences::Preferences;
@@ -435,13 +456,15 @@ fn velopack_app() -> VelopackApp<'static> {
         Preferences::default_path().is_none_or(|path| Preferences::load(&path).start_with_windows)
     };
     VelopackApp::build()
+        .set_auto_apply_on_startup(false)
         .on_after_install_fast_callback(move |_| set_autostart(wanted()))
         .on_after_update_fast_callback(move |_| set_autostart(wanted()))
         .on_before_uninstall_fast_callback(|_| set_autostart(false))
 }
 
 /// Velopack without hooks: there is nothing to register on other systems.
+/// Like on Windows, a downloaded update is not installed at start.
 #[cfg(not(windows))]
 fn velopack_app() -> VelopackApp<'static> {
-    VelopackApp::build()
+    VelopackApp::build().set_auto_apply_on_startup(false)
 }

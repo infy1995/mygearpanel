@@ -625,3 +625,69 @@ fn update_check_shows_progress_then_the_result() {
     assert!(!app.shows(strings.checking_for_updates));
     assert_eq!(app.effects(), Vec::new());
 }
+
+/// Returns the app on the settings page after a check found version 0.2.0.
+fn app_with_available_update() -> TestApp {
+    let mut app = app_with_mouse();
+    go_to_settings(&mut app);
+    app.worker(Msg::UpdateChecked(Ok(UpdateStatus::Available {
+        version: "0.2.0".to_owned(),
+    })));
+    app
+}
+
+#[test]
+fn available_update_downloads_and_restarts() {
+    let mut app = app_with_available_update();
+    let strings = app.strings();
+
+    app.click(strings.update_and_restart);
+
+    assert_eq!(app.effects(), vec![Effect::InstallUpdate]);
+    assert!(app.shows(&(strings.update_progress)("0.2.0", 0)));
+    // The button does not react while the download runs.
+    assert!(app.shows(strings.downloading_update));
+    assert_eq!(app.clickables(strings.downloading_update), Vec::new());
+
+    app.worker(Msg::UpdateProgress {
+        version: "0.2.0".to_owned(),
+        percent: 45,
+    });
+
+    assert!(app.shows(&(strings.update_progress)("0.2.0", 45)));
+    assert_eq!(app.effects(), Vec::new());
+
+    app.worker(Msg::UpdateReady);
+
+    assert_eq!(app.effects(), vec![Effect::Exit]);
+}
+
+#[test]
+fn failed_download_can_be_tried_again() {
+    let mut app = app_with_available_update();
+    let strings = app.strings();
+    app.click(strings.update_and_restart);
+    app.effects();
+
+    app.worker(Msg::UpdateInstallFailed("connection lost".to_owned()));
+
+    assert!(app.shows(&(strings.update_install_failed)("connection lost")));
+
+    app.click(strings.update_try_again);
+
+    assert_eq!(app.effects(), vec![Effect::InstallUpdate]);
+    assert!(app.shows(&(strings.update_progress)("0.2.0", 0)));
+}
+
+#[test]
+fn withdrawn_update_shows_the_check_result() {
+    let mut app = app_with_available_update();
+    let strings = app.strings();
+    app.click(strings.update_and_restart);
+
+    app.worker(Msg::UpdateChecked(Ok(UpdateStatus::UpToDate)));
+
+    assert!(app.shows(strings.update_up_to_date));
+    assert!(app.shows(strings.check_again));
+    assert!(!app.shows(strings.downloading_update));
+}

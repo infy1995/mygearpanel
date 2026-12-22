@@ -6,6 +6,7 @@ use omnigear_i18n::Language;
 
 use crate::app::Page;
 use crate::sample::SampleState;
+use crate::updates::UPDATED_TO_ARGUMENT;
 
 /// What the app was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -28,6 +29,10 @@ pub struct Options {
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
     pub hidden: bool,
+    /// The version the updater tried to install before it started the app
+    /// (`--updated-to <version>`). The settings page then says whether that
+    /// worked.
+    pub updated_to: Option<String>,
 }
 
 impl Options {
@@ -40,9 +45,9 @@ impl Options {
     /// # Errors
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
-    /// a path, a `--lang` without a supported language, an unknown sample
-    /// state, or a sample state other than `connected` without
-    /// `--screenshot`.
+    /// a path, a `--lang` without a supported language, an `--updated-to`
+    /// without a version, an unknown sample state, or a sample state other
+    /// than `connected` without `--screenshot`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut args = args.into_iter().peekable();
@@ -63,6 +68,13 @@ impl Options {
                     options.screenshot = Some(PathBuf::from(path));
                 }
                 "--lang" => options.language = Some(parse_language(args.next())?),
+                UPDATED_TO_ARGUMENT => {
+                    let version = args
+                        .next()
+                        .ok_or_else(|| format!("{UPDATED_TO_ARGUMENT} needs a version"))?;
+                    options.updated_to = Some(version);
+                    options.page = Page::Settings;
+                }
                 _ if arg.starts_with("--veloapp") => {
                     args.next_if(|value| !value.starts_with("--"));
                 }
@@ -226,6 +238,21 @@ mod tests {
         let result = parse(&["--lang"]);
 
         assert_eq!(result, Err("--lang needs a language: en, pl".to_owned()));
+    }
+
+    #[test]
+    fn options_updated_to_opens_settings() {
+        let options = parse(&[UPDATED_TO_ARGUMENT, "0.2.0"]).unwrap();
+
+        assert_eq!(options.updated_to, Some("0.2.0".to_owned()));
+        assert_eq!(options.page, Page::Settings);
+    }
+
+    #[test]
+    fn options_updated_to_without_version_is_rejected() {
+        let result = parse(&["--updated-to"]);
+
+        assert_eq!(result, Err("--updated-to needs a version".to_owned()));
     }
 
     #[test]

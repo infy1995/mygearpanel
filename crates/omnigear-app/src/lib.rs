@@ -14,7 +14,7 @@
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`simulated`]: simulated mice for the device worker, driven by typed
 //!   commands,
-//! - [`updates`]: the update check against GitHub Releases,
+//! - [`updates`]: checking GitHub Releases for updates and installing them,
 //! - [`wake`]: the command sender that wakes the sleeping device worker.
 //!
 //! `main.rs` starts Velopack, parses the options and hands the model,
@@ -28,6 +28,7 @@ use std::thread;
 use omnigear_ui::Proxy;
 
 use crate::app::Msg;
+use crate::updates::InstallOutcome;
 
 pub mod app;
 pub mod autostart;
@@ -66,5 +67,37 @@ pub fn start_update_check(proxy: &Proxy<Msg>) {
         let _ = proxy.send(Msg::UpdateChecked(Err(format!(
             "cannot start a thread: {err}"
         ))));
+    }
+}
+
+/// Downloads the newest version on a worker thread and starts the updater.
+///
+/// Sends [`Msg::UpdateProgress`] through `proxy` while downloading, then one
+/// of [`Msg::UpdateReady`], [`Msg::UpdateChecked`] (nothing to install any
+/// more) and [`Msg::UpdateInstallFailed`].
+pub fn start_update_install(proxy: &Proxy<Msg>) {
+    let worker_proxy = proxy.clone();
+    let progress_proxy = proxy.clone();
+    let spawned = thread::Builder::new()
+        .name("update-install".to_owned())
+        .spawn(move || {
+            let result = updates::install_update(|version, percent| {
+                let _ = progress_proxy.send(Msg::UpdateProgress {
+                    version: version.to_owned(),
+                    percent,
+                });
+            });
+            let msg = match result {
+                Ok(InstallOutcome::Waiting) => Msg::UpdateReady,
+                Ok(InstallOutcome::NothingToInstall(status)) => Msg::UpdateChecked(Ok(status)),
+                Err(err) => Msg::UpdateInstallFailed(err.to_string()),
+            };
+            // Fails only if the window was closed meanwhile.
+            let _ = worker_proxy.send(msg);
+        });
+    if let Err(err) = spawned {
+        let _ = proxy.send(Msg::UpdateInstallFailed(format!(
+            "cannot start a thread: {err}"
+        )));
     }
 }
