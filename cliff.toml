@@ -80,8 +80,11 @@ commit_parsers = [
 # (`refactor!: ...`), because users have to act on it.
 protect_breaking_commits = true
 
-# Release tags look like v1.2.3.
-tag_pattern = "v[0-9].*"
+# Tags of normal releases look like v1.2.3. Test releases (v1.2.3-rc.1) do
+# not match, so the section of 1.2.3 also has the changes from before its
+# test releases. `ignore_tags` cannot do this: `git cliff --unreleased` still
+# starts at the last tag it matches.
+tag_pattern = '^v[0-9.]+(\+.*)?$'
 
 # Oldest first inside a section, so entries read in the order they happened.
 sort_commits = "oldest"

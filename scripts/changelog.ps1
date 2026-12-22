@@ -1,6 +1,7 @@
 # Adds the section of a new release to CHANGELOG.md, generated with git-cliff
-# from the commits since the last tag. Read and edit it afterwards
-# (docs/RELEASING.md); this script changes nothing else.
+# from the commits since the last normal release (test releases do not count,
+# see cliff.toml). Read and edit it afterwards (docs/RELEASING.md); this script
+# changes nothing else.
 #
 # Usage (from PowerShell, in the repository):
 #   .\scripts\changelog.ps1 0.2.0

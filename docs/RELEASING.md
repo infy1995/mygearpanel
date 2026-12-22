@@ -2,7 +2,7 @@
 
 > For: maintainers who publish a release. Contains: how a release is made and how updates reach users.
 
-A release is made by pushing a version tag. Everything else happens in
+A release is made by pushing a version tag. Building and publishing happen in
 `.github/workflows/release.yml`; the update flow is described in
 [ARCHITECTURE.md](ARCHITECTURE.md#updates).
 
@@ -48,12 +48,16 @@ release right below it.
 
 ## Steps
 
-1. Bump `version` in the root `Cargo.toml` (`[workspace.package]`), following
-   [Semantic Versioning](https://semver.org/).
+`main` takes changes only through pull requests, so the release commit goes
+through one too. The tag comes after the merge.
+
+1. On a new branch, bump `version` in the root `Cargo.toml`
+   (`[workspace.package]`), following [Semantic Versioning](https://semver.org/).
 2. Update the crate versions in `Cargo.lock` (CI builds with `--locked`):
    `cargo update --workspace`, in the repository. Then run
    `scripts/check.ps1`.
-3. Generate the changelog section from the commits since the last tag:
+3. Generate the changelog section from the commits since the last normal
+   release:
 
    ```powershell
    .\scripts\changelog.ps1 0.2.0
@@ -65,18 +69,43 @@ release right below it.
    short paragraph that sums up the release, reword entries a user would
    not understand, merge duplicates and drop entries that do not matter to
    them. Breaking changes say what the user has to do.
-5. Commit everything together: `chore: release 0.2.0`.
-6. Tag that commit and push both:
+5. Commit everything together: `chore: release 0.2.0`. Open a pull request
+   and merge it when CI passes.
+6. Tag the release commit on `main`, not the one on the branch: the merge
+   gives it a new hash. Check that the newest commit is the release commit,
+   then push the tag. This publishes the release:
 
    ```powershell
+   git switch main
+   git pull --ff-only
+   git log --oneline -1
    git tag v0.2.0
-   git push origin main v0.2.0
+   git push origin v0.2.0
    ```
 
 7. The workflow checks that the tag equals the version (`v` + version) and
    that CHANGELOG.md has a section for it, tests, builds, packs with
    Velopack (with that section as release notes) and publishes the GitHub
    Release with `Setup.exe`, the update packages and the same notes.
+
+## Test releases
+
+A test release lets a few people try installing and updating before the real
+release. It follows the steps above, with these differences:
+
+- The version is `X.Y.Z-rc.N`, for example `0.2.0-rc.1`, then `0.2.0-rc.2`.
+  The hyphen alone makes it a test release: the workflow publishes it as a
+  GitHub pre-release, with nothing to set by hand.
+- Only an installed test version is offered newer test versions, and then the
+  final one. A normal version never sees them. To try the first one, download
+  its `Setup.exe` from GitHub Releases.
+- Its changelog section is short and written by hand: two or three sentences
+  on what to try. `changelog.ps1` writes the heading with all changes since
+  the last normal release; replace the list with your text, or write the whole
+  section yourself.
+- The section of the final version covers everything since the last normal
+  release, also what the test releases already had: `cliff.toml` does not
+  count their tags. The sections of the test releases stay below it.
 
 ## Updating Velopack
 
