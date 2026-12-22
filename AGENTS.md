@@ -10,6 +10,10 @@ follows, and where to find the rest.
   and, for new devices, [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).
   Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   Releases and updates (Velopack): [docs/RELEASING.md](docs/RELEASING.md).
+- Reviewing a pull request or your own branch: follow
+  [docs/REVIEWING.md](docs/REVIEWING.md). The skill `omnigear-review` starts
+  it; it lies in `.agents/skills/` and `.claude/skills/` (Claude Code), and
+  both files must stay the same.
 - After every change run `scripts/check.ps1` from PowerShell (fmt, clippy,
   test, doc, natively on Windows). Formatting fixes: `scripts/check.ps1 --fix`.
 - Git hooks (`.githooks/`: commit-msg, pre-commit) are installed; never
