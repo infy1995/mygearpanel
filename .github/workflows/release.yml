@@ -107,6 +107,12 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p omnigear-app
 
+      # Fails when the app needs the Visual C++ runtime, which a clean Windows
+      # does not have.
+      - name: Check static runtime
+        shell: pwsh
+        run: ./scripts/runtime-check.ps1
+
       # Velopack packs a whole folder; only the app goes into the installer.
       - name: Collect files
         shell: pwsh

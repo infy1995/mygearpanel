@@ -89,6 +89,15 @@ jobs:
         shell: pwsh
         run: ./scripts/size-check.ps1
 
+      # Fails when an executable needs the Visual C++ runtime, which a clean
+      # Windows does not have.
+      - name: static runtime
+        shell: pwsh
+        run: |
+          ./scripts/runtime-check.ps1 target/release/omnigear-app.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/runtime-check.ps1 target/release/omnigear.exe
+
       # Main page and gallery in every language, for reviewing the look of
       # a change without building it.
       - name: screenshots
