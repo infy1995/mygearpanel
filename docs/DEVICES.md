@@ -22,6 +22,9 @@ Change these settings in the app, or with the `omnigear` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).
 
+The mouse does not store these settings: OmniGear saves them and sends them
+again every time the mouse connects, so keep it running.
+
 ### SteelSeries
 
 <!-- devices:steelseries:start -->

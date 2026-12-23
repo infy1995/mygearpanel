@@ -1,6 +1,6 @@
 # Architecture
 
-> For: contributors and agents who need the big picture. Contains: the layers, how they depend on each other, updates and the roadmap.
+> For: contributors and agents who need the big picture. Contains: the layers, how they depend on each other, and updates.
 
 OmniGear is split into layers. Each layer only depends on the layers below it.
 
@@ -46,9 +46,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
   returns it, as a waiting device); a mouse on cable and receiver is listed
   once, on the cable. On other systems the list is empty.
 - **transports**: implementations of `Transport`. `omnigear-win` holds the
-  Windows HID transports and is the only place that opens devices. `MockTransport`
-  (in core, behind the `testing` feature) records writes and replays answers
-  for tests.
+  Windows HID transports and is the only place that opens devices:
+  `HidTransport` for one HID collection, `HidInterfaceTransport` for all
+  collections of one interface. A separate `omnigear-hid` crate comes only if
+  a second platform needs it. `MockTransport` (in core, behind the `testing`
+  feature) records writes and replays answers for tests.
 - **drivers**: one crate per vendor protocol (e.g. Logitech HID++ 2.0,
   Corsair Bragi). A driver turns a `Setting` into reports and sends them
   through a `Transport` it is given. Drivers are generic over `Transport`, so
@@ -316,19 +318,3 @@ git tag v0.2.0 + push
   without a click, and a failed install must not repeat at every sign-in.
 
 Cutting a release: [RELEASING.md](RELEASING.md).
-
-## Roadmap
-
-1. **Logitech** PRO X SUPERLIGHT 2: done (HID++ 2.0: DPI, polling rate,
-   lift-off distance, battery).
-2. **SteelSeries** Apex Pro: live stats on the OLED display done.
-3. **Corsair** K100 RGB and Virtuoso: Bragi protocol, starting with simple
-   properties (polling rate, brightness), later lighting.
-4. **Turtle Beach** Stealth Pro II: protocol unknown. Reverse engineer it with
-   USB captures of the vendor app, document findings in
-   `docs/protocols/turtle-beach.md` before writing a driver.
-
-The first driver talks to the OS through `omnigear-win` (`HidTransport`
-for one HID collection, `HidInterfaceTransport` for all collections of one
-interface); a separate `omnigear-hid` crate comes only if a second
-platform needs it.

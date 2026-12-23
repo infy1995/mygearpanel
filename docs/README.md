@@ -9,7 +9,7 @@ Start with the row that matches what you want to do.
 | understand what OmniGear is, install or update it | [README.md](../README.md) |
 | see which devices work | [DEVICES.md](DEVICES.md) |
 | build, run and check the code | [README.md](../README.md#building-and-checking) |
-| understand the layers and the roadmap | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| understand the layers and how updates work | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | add a device | [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md) |
 | record traffic from a device | [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md#4-capture-real-traffic) |
 | write protocol notes or a capture file | [protocols/README.md](protocols/README.md) |

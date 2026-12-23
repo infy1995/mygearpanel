@@ -2,7 +2,7 @@
 
 # OmniGear
 
-> For: users and newcomers to the project. Contains: what OmniGear is, what works today, how to install, update, build and contribute.
+> For: users and newcomers to the project. Contains: what OmniGear is, where the supported devices are listed, how to install, update, build and contribute.
 
 One lightweight app for the settings of your mouse, keyboard and headset,
 whatever the brand.
@@ -33,30 +33,10 @@ polling rate, lighting, EQ and other device settings, across brands.
 Windows first; the core is OS-independent. In English and Polish; adding a
 language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
-## What works today
+## Supported devices
 
-OmniGear is young: so far it supports two devices.
-
-**Logitech PRO X SUPERLIGHT 2** (mouse), through its receiver or on the cable:
-
-- Sensitivity (DPI, also separate for X and Y), polling rate and lift-off
-  distance.
-- Your settings are saved and sent again every time the mouse connects. The
-  mouse does not store them, so keep OmniGear running.
-- The battery level on the taskbar or in the tray, and a notification when
-  it is low.
-
-**SteelSeries Apex Pro** (keyboard), on the cable:
-
-- Live stats on its OLED display, up to four at once: clock, battery of a
-  connected device, CPU load, RAM usage and NVIDIA GPU temperature. They are
-  off until you turn them on.
-- Its other settings, such as lighting, are not supported yet, and neither are
-  other Apex keyboards (for example the TKL or Gen 3 models).
-
-Similar Logitech mice may work too, but nobody has tried one yet: see
-[docs/DEVICES.md](docs/DEVICES.md). Headsets are planned; the roadmap is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#roadmap).
+The list of supported devices, with the settings OmniGear can change on each,
+is in [docs/DEVICES.md](docs/DEVICES.md).
 
 For scripts there is also a command line tool, `omnigear`, which you build
 yourself: [docs/CLI.md](docs/CLI.md).

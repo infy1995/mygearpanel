@@ -72,7 +72,7 @@ assets/screenshots/     the screenshot in README.md
 docs/
   README.md             the map: which doc to read for which task
   DEVICES.md            the supported devices (table generated from the code)
-  ARCHITECTURE.md       layers and roadmap
+  ARCHITECTURE.md       layers and updates
   DESIGN.md             the look and layout rules of the UI
   CLI.md                the `omnigear` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
