@@ -30,12 +30,12 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW, GWLP_USERDATA,
-    GetClassNameW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_TOP, IDC_ARROW, IsWindow, IsWindowVisible, LoadCursorW, MA_NOACTIVATE, PostMessageW,
-    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_DPICHANGED_AFTERPARENT, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
+    GetCursorPos, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IDC_ARROW,
+    IsWindow, IsWindowVisible, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassExW,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_APP, WM_DPICHANGED_AFTERPARENT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_CHILD,
+    WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
 };
 use windows::core::{PCWSTR, w};
 
@@ -57,21 +57,6 @@ const GAP: f32 = 4.0;
 /// buttons. This is a heuristic for the centred task buttons of Windows 11:
 /// Windows does not tell where they end.
 const TASK_BUTTONS_SHARE: i32 = 65;
-/// Window classes of the taskbar's own child windows on Windows 11; any
-/// other visible child is another program's item, which the widgets must
-/// not cover.
-const SYSTEM_PARTS: [&str; 10] = [
-    "TrayNotifyWnd",
-    "ReBarWindow32",
-    "MSTaskSwWClass",
-    "MSTaskListWClass",
-    "Start",
-    "TrayButton",
-    "TrayDummySearchControl",
-    "Windows.UI.Composition.DesktopWindowContentBridge",
-    "Windows.UI.Input.InputSite.WindowClass",
-    "Windows.UI.Core.CoreWindow",
-];
 /// Most windows read when looking for other programs' items.
 const MAX_WINDOWS: usize = 4_096;
 /// The left and right button flags in the `wparam` of mouse messages
@@ -776,15 +761,20 @@ fn from_relative(rect: RECT, origin: RECT) -> RECT {
 }
 
 /// Returns the screen rectangles of other programs' windows on taskbar
-/// `bar` (at `bar_rect`): its child windows that are not its own parts,
-/// and top-level windows lying on it, such as popups it owns.
+/// `bar` (at `bar_rect`): its child windows, and top-level windows lying
+/// on it, such as popups it owns.
+///
+/// A child window made by the taskbar's own process is a part of the taskbar
+/// (seen on Windows 11); other programs' items belong to their process.
 fn foreign_rects(bar: HWND, bar_rect: RECT) -> Vec<RECT> {
     // SAFETY: plain query.
     let own = unsafe { GetCurrentProcessId() };
+    let taskbar = process_of(bar);
     let children = windows_under(Some(bar))
         .into_iter()
         .filter(|&child| {
-            visible(child) && process_of(child) != own && !is_system_part(&class_name(child))
+            let process = process_of(child);
+            visible(child) && process != own && process != taskbar
         })
         .filter_map(window_rect);
     let on_top = windows_under(None)
@@ -793,12 +783,6 @@ fn foreign_rects(bar: HWND, bar_rect: RECT) -> Vec<RECT> {
         .filter_map(window_rect)
         .filter(|&rect| lies_on(rect, bar_rect));
     children.chain(on_top).collect()
-}
-
-/// Whether a taskbar child window of class `class` is one of the
-/// taskbar's own parts (seen on Windows 11), not another program's item.
-fn is_system_part(class: &str) -> bool {
-    SYSTEM_PARTS.contains(&class)
 }
 
 /// Returns the windows directly under `parent`, or the top-level windows
@@ -841,16 +825,6 @@ fn cloaked(hwnd: HWND) -> bool {
         )
     };
     read.is_ok() && reason != 0
-}
-
-/// Returns the window class name of `hwnd`; empty if it cannot be read.
-fn class_name(hwnd: HWND) -> String {
-    let mut buffer = [0_u16; 256];
-    // SAFETY: `buffer` is a valid place for the result, its length is
-    // passed with it.
-    let length = unsafe { GetClassNameW(hwnd, &mut buffer) };
-    let length = usize::try_from(length).unwrap_or(0).min(buffer.len());
-    String::from_utf16_lossy(&buffer[..length])
 }
 
 /// Returns the id of the process that made `hwnd`.
@@ -1121,15 +1095,6 @@ mod tests {
         // Empty windows: no width, no height.
         assert!(!lies_on(rect(5, 1032, 5, 1080), BAR));
         assert!(!lies_on(rect(1500, 1050, 1560, 1050), BAR));
-    }
-
-    #[test]
-    fn system_parts_are_not_foreign() {
-        assert!(is_system_part("TrayNotifyWnd"));
-        assert!(is_system_part(
-            "Windows.UI.Composition.DesktopWindowContentBridge"
-        ));
-        assert!(!is_system_part("SomeVendor.Taskbar.Item"));
     }
 
     #[test]
