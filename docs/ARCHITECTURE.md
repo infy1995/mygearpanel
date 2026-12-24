@@ -280,7 +280,9 @@ git tag v0.2.0 + push
   starts without a window. The Velopack hooks register it after an install or
   update (when "Start with Windows" is on) and remove it before an uninstall;
   every start of the installed app also makes the value match the preference.
-  A build outside `current\` next to `Update.exe` never registers.
+  A build outside `current\` next to `Update.exe` never registers. Neither does
+  the portable copy (marked by Velopack with a `.portable` file), which has no
+  uninstaller to remove the value; its settings page leaves the switch out.
 - `updates::check_for_updates` asks GitHub Releases (the repository in
   `updates::REPOSITORY_URL`) and runs on a worker thread, so the window never
   freezes. Errors are shown as text. A build started with `cargo run` is not

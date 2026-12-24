@@ -154,6 +154,8 @@ pub struct Model {
     /// Whether the device worker is still looking for the devices at start;
     /// the page shows that instead of "no devices".
     pub searching: bool,
+    /// Whether this is the portable copy, which never starts with Windows.
+    pub portable: bool,
     /// Running vendor apps that may overwrite settings or OLED output.
     pub running_vendor_apps: Vec<VendorApp>,
     /// Devices whose X and Y sensitivity the user chose to set separately.
@@ -1112,16 +1114,16 @@ fn settings_page(model: &Model) -> Element<Msg> {
         .child(language_picker(model.language));
     let close_to_tray = model.preferences.close_to_tray;
     let start_with_windows = model.preferences.start_with_windows;
-    let background = Card::new()
-        .title(strings.background)
-        .child(
-            Switch::new(strings.close_to_tray, close_to_tray)
-                .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
-        )
-        .child(
+    let mut background = Card::new().title(strings.background).child(
+        Switch::new(strings.close_to_tray, close_to_tray)
+            .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
+    );
+    if !model.portable {
+        background = background.child(
             Switch::new(strings.start_with_windows, start_with_windows)
                 .on_toggle(Msg::SetStartWithWindows(!start_with_windows)),
         );
+    }
     let about = Card::new()
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
@@ -3248,6 +3250,23 @@ mod tests {
             "{rendered:?}"
         );
         assert!(messages(&model).contains(&Msg::SetStartWithWindows(false)));
+    }
+
+    #[test]
+    fn settings_page_of_portable_copy_hides_start_with_windows() {
+        let model = Model {
+            portable: true,
+            ..settings_model()
+        };
+        let strings = model.strings();
+
+        let rendered = texts(&model);
+
+        assert!(
+            !rendered.contains(&strings.start_with_windows.to_owned()),
+            "{rendered:?}"
+        );
+        assert!(rendered.contains(&strings.close_to_tray.to_owned()));
     }
 
     #[test]

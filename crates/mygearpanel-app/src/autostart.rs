@@ -15,7 +15,9 @@ pub const AUTOSTART_NAME: &str = "MyGearPanel";
 pub const AUTOSTART_ARGUMENT: &str = "--hidden";
 
 /// Tells whether `exe` is the app installed by Velopack: its folder is named
-/// `current` and `Update.exe` sits one level above.
+/// `current` and `Update.exe` sits one level above. The portable copy has the
+/// same folders, but nothing would remove its registration when its folder
+/// is deleted, so it does not count.
 ///
 /// # Examples
 ///
@@ -37,6 +39,16 @@ pub fn is_installed(exe: &Path) -> bool {
         && folder
             .parent()
             .is_some_and(|install| install.join("Update.exe").is_file())
+        && !is_portable(exe)
+}
+
+/// Tells whether `exe` is the portable copy: Velopack marks it with a file
+/// named `.portable` one level above the folder of `exe`.
+#[must_use]
+pub fn is_portable(exe: &Path) -> bool {
+    exe.parent()
+        .and_then(Path::parent)
+        .is_some_and(|root| root.join(".portable").is_file())
 }
 
 #[cfg(test)]
@@ -88,6 +100,20 @@ mod tests {
         let installed = is_installed(&root.join("mygearpanel.exe"));
 
         assert!(!installed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_installed_false_for_portable_copy() {
+        let root = tempdir("portable");
+        fs::create_dir_all(root.join("current")).unwrap();
+        fs::write(root.join("Update.exe"), b"").unwrap();
+        fs::write(root.join(".portable"), b"").unwrap();
+
+        let exe = root.join("current").join("mygearpanel.exe");
+
+        assert!(!is_installed(&exe));
+        assert!(is_portable(&exe));
         let _ = fs::remove_dir_all(&root);
     }
 

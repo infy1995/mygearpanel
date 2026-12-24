@@ -234,6 +234,13 @@ fn settings_states(language: Language) -> Vec<(&'static str, Model)> {
 
     vec![
         ("settings-idle", settings(Vec::new())),
+        (
+            "settings-portable",
+            Model {
+                portable: true,
+                ..settings(Vec::new())
+            },
+        ),
         ("settings-checking", settings(vec![Msg::CheckForUpdates])),
         ("settings-up-to-date", checked(Ok(UpdateStatus::UpToDate))),
         (

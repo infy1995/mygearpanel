@@ -79,7 +79,8 @@ still to be done by hand.
     saved settings. Task Manager, Startup apps, lists MyGearPanel. Turn off "Start
     with Windows" in Settings: the entry disappears; turn it on: it returns.
     After an update the entry still works. Uninstalling removes it. A build
-    started with `cargo run` never adds an entry.
+    started with `cargo run` never adds an entry, and neither does the portable
+    copy, whose Settings page has no such switch.
 15. **Device not connected.** Switch the mouse off. Its widget stays in its
     place, turns muted without a fill and keeps its last level. Its tooltip
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is

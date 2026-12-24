@@ -139,6 +139,8 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = &preferences_path {
         model.preferences = Preferences::load(path);
     }
+    model.portable =
+        std::env::current_exe().is_ok_and(|exe| mygearpanel_app::autostart::is_portable(&exe));
     if !simulated {
         set_autostart(model.preferences.start_with_windows);
     }
