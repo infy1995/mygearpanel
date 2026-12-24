@@ -50,11 +50,15 @@ impl<Msg> From<Card<Msg>> for Element<Msg> {
             .spacing(Space::M)
             .background(Surface::new(SurfaceTone::Card));
         match card.title {
-            Some(title) => Self::column(vec![
-                Label::new(title).role(TextRole::SectionTitle).into(),
-                body.height(Length::Fill),
-            ])
-            .spacing(Space::S),
+            Some(title) => {
+                let key = title.clone();
+                Self::column(vec![
+                    Label::new(title).role(TextRole::SectionTitle).into(),
+                    body.height(Length::Fill),
+                ])
+                .spacing(Space::S)
+                .key(key)
+            }
             None => body,
         }
     }

@@ -8,7 +8,9 @@ use std::rc::Rc;
 use mygearpanel_app::app::{
     self, Effect, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
-use mygearpanel_app::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason};
+use mygearpanel_app::devices::{
+    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
+};
 use mygearpanel_app::oled::{OledInterval, OledMetric};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
@@ -562,6 +564,133 @@ fn dismissing_a_problem_by_keyboard() {
 
     assert!(!app.shows(strings.dismiss));
     assert_eq!(app.model().device_problem, None);
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn separate_xy_switch_pressed_twice_by_keyboard_is_off_again() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+    app.focus(|msg| *msg == Msg::SetSeparateXy(key, true));
+
+    // The second slider moves the switch down.
+    app.key(Key::Space);
+    assert!(app.model().separate_xy.contains(&key));
+
+    app.key(Key::Space);
+    assert!(!app.model().separate_xy.contains(&key));
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn focus_stays_on_its_control_when_a_banner_comes_and_goes() {
+    let mut app = app_with_mouse();
+    let medium = Msg::ApplySetting(mouse().key, Setting::LiftOff(LiftOff::Medium));
+    let has_focus = |app: &TestApp| {
+        let root = app.program.root();
+        root.clickable_ids()
+            .into_iter()
+            .any(|id| root.message(id) == Some(&medium) && app.has_focus(id))
+    };
+    app.focus(|msg| *msg == medium);
+
+    app.worker(Msg::ApplyFailed(timed_out()));
+    assert!(has_focus(&app));
+
+    app.worker(Msg::DismissProblem);
+    assert!(has_focus(&app));
+}
+
+#[test]
+fn digits_typed_while_a_banner_comes_stay_one_number() {
+    let typed = |banner: bool| {
+        let mut app = app_with_mouse();
+        app.click_field(0);
+        app.type_text("12");
+        if banner {
+            app.worker(Msg::ApplyFailed(timed_out()));
+        }
+        app.type_text("00");
+        app.key(Key::Activate);
+        app.effects()
+    };
+
+    let undisturbed = typed(false);
+
+    assert_eq!(undisturbed.len(), 1);
+    assert_eq!(typed(true), undisturbed);
+}
+
+/// Focuses the element that sends `msg`, delivers `event` and returns
+/// whether that element still has the focus.
+fn keeps_focus(app: &mut TestApp, msg: &Msg, event: Msg) -> bool {
+    app.focus(|other| other == msg);
+    app.worker(event);
+    let root = app.program.root();
+    root.clickable_ids()
+        .into_iter()
+        .any(|id| root.message(id) == Some(msg) && app.has_focus(id))
+}
+
+#[test]
+fn first_device_leaves_the_focus_on_what_belongs_to_no_device() {
+    let found = Msg::DevicesChanged(vec![mouse()]);
+
+    let mut settings = TestApp::new(Vec::new());
+    go_to_settings(&mut settings);
+    assert!(keeps_focus(
+        &mut settings,
+        &Msg::SetCloseToTray(false),
+        found.clone()
+    ));
+
+    let mut banner = TestApp::new(Vec::new());
+    banner.worker(Msg::SaveFailed(SaveFailure::NoLocation));
+    assert!(keeps_focus(&mut banner, &Msg::DismissProblem, found));
+}
+
+#[test]
+fn search_that_finds_nothing_leaves_the_focus_on_the_sidebar_row() {
+    let mut app = TestApp::new(Vec::new());
+    app.worker(Msg::SearchingDevices);
+
+    assert!(keeps_focus(
+        &mut app,
+        &Msg::ShowPage(Page::Main),
+        Msg::DevicesChanged(Vec::new())
+    ));
+}
+
+#[test]
+fn language_picked_by_keyboard_keeps_the_focus() {
+    let mut app = app_with_mouse();
+    go_to_settings(&mut app);
+    let polish = Msg::SetLanguage(Language::Polish);
+    app.focus(|msg| *msg == polish);
+
+    app.key(Key::Space);
+
+    assert_eq!(app.model().language, Language::Polish);
+    let root = app.program.root();
+    let picked = root
+        .clickable_ids()
+        .into_iter()
+        .find(|&id| root.message(id) == Some(&polish))
+        .expect("the language is there");
+    assert!(app.has_focus(picked));
+}
+
+#[test]
+fn key_press_after_another_device_took_the_page_changes_nothing() {
+    let mice = many_mice();
+    let mut app = TestApp::new(vec![mice[0].clone()]);
+    let key = mice[0].key;
+    app.focus(|msg| matches!(msg, Msg::ApplySetting(at, Setting::LiftOff(_)) if *at == key));
+
+    app.worker(Msg::DevicesChanged(vec![mice[1].clone()]));
+    app.effects();
+    app.key(Key::Space);
+
     assert_eq!(app.effects(), Vec::new());
 }
 

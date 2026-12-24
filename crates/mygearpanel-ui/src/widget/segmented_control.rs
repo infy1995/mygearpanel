@@ -48,11 +48,13 @@ impl<Msg: 'static> From<SegmentedControl<Msg>> for Element<Msg> {
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
+                let key = label.clone();
                 let segment = Self::leaf(Segment {
                     label,
                     selected: index == selected,
                     enabled,
                 })
+                .key(key)
                 .width(Length::Fill);
                 if enabled {
                     segment.on_click(msg)

@@ -129,8 +129,10 @@ its page, with the controls disabled and a note why.
 - Everything that can be clicked can be reached with the keyboard: Tab and
   Shift+Tab move between sidebar items, segments, tabs and buttons, Enter or
   Space activates. Arrow keys adjust sliders, Up and Down step a number
-  field. The focused element shows the `focus` ring. Segmented controls and
-  tabs take no arrow keys: each segment or tab is a stop of its own.
+  field. The focused element shows the `focus` ring. It keeps the focus when
+  the page changes around it; when the element itself goes away, no other
+  element gets the focus. Segmented controls and tabs take no arrow keys: each
+  segment or tab is a stop of its own.
 - Meaning is never carried by color alone (see Colors).
 
 ## Wording

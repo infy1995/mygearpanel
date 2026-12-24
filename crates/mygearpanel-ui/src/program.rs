@@ -188,9 +188,6 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
-    /// Where the field being typed into was (in the content) when its draft
-    /// was last changed.
-    draft_at: Option<Rect>,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -216,7 +213,6 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
-            draft_at: None,
         }
     }
 
@@ -341,8 +337,19 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Updates the model with `msg` and rebuilds the tree.
     pub fn dispatch(&mut self, msg: Msg, text: &mut dyn TextMeasure) {
         (self.update)(&mut self.model, msg);
+        let focus = self.focused.and_then(|id| self.root.identity(id));
         self.root = (self.view)(&self.model);
-        self.relayout(text);
+        self.place(text);
+        // The numbers are new, so the focus looks for the same control.
+        let before = self.focused;
+        self.focused = focus.and_then(|identity| self.root.find_identity(identity));
+        // Typed digits move with their field, which has the focus.
+        self.interaction.draft = self
+            .interaction
+            .draft
+            .filter(|&(id, _)| Some(id) == before)
+            .and_then(|(_, draft)| Some((self.focused?, draft)));
+        self.settle();
     }
 
     /// Paints the whole window: background, tree and focus ring.
@@ -455,16 +462,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .or_else(|| self.root.draft(id, with_value))
     }
 
-    /// Keeps `draft` for field `id`, together with where the field is, so a
-    /// rebuild that moves it drops the draft.
+    /// Keeps the digits typed into field `id`.
     fn set_draft(&mut self, id: WidgetId, draft: Draft) {
         self.interaction.draft = Some((id, draft));
-        self.draft_at = self.content_rect(id);
     }
 
     /// Drops the typed digits without sending them.
     fn drop_draft(&mut self) -> bool {
-        self.draft_at = None;
         self.interaction.draft.take().is_some()
     }
 
@@ -639,9 +643,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.relayout(text);
     }
 
-    /// Lays the tree out for the viewport and scroll position, keeping the
-    /// focus and hover on the same elements.
+    /// Lays the same tree out again, e.g. after scrolling.
     fn relayout(&mut self, text: &mut dyn TextMeasure) {
+        self.place(text);
+        self.settle();
+    }
+
+    /// Lays the tree out for the viewport and scroll position.
+    fn place(&mut self, text: &mut dyn TextMeasure) {
         let regions = self.root.regions().len();
         self.scrolls.resize(regions.max(1), 0.0);
         if regions > 0 {
@@ -656,20 +665,18 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             let rect = Rect::new(0.0, -scroll, self.viewport.width, height);
             self.root.layout(rect, text, &self.theme);
         }
+    }
 
+    /// Drops the focus, typed digits and mouse press whose element is gone
+    /// after a layout, and finds the hovered element again.
+    fn settle(&mut self) {
         let clickable = self.root.clickable_ids();
         self.focused = self.focused.filter(|id| clickable.contains(id));
-        // Typed digits stay only while their field keeps the focus and its
-        // place: numbers are given again after a rebuild, so the same number
-        // in another place is another field.
-        let kept = self.interaction.draft.is_some_and(|(id, _)| {
-            self.focused == Some(id)
-                && self.root.is_editable(id)
-                && self
-                    .content_rect(id)
-                    .zip(self.draft_at)
-                    .is_some_and(|(now, before)| same_place(now, before))
-        });
+        // Typed digits stay only while their field keeps the focus.
+        let kept = self
+            .interaction
+            .draft
+            .is_some_and(|(id, _)| self.focused == Some(id) && self.root.is_editable(id));
         if !kept {
             self.drop_draft();
         }
@@ -923,6 +930,46 @@ mod tests {
         assert!(!idle);
         assert!(unfocused);
         assert_eq!(*program.model(), 0);
+    }
+
+    /// Returns a program whose page gets a "+100" button on top of its "+10"
+    /// button after the first click, with the focus on "+10".
+    fn growing_program(
+        button: impl Fn() -> Element<Msg> + 'static,
+    ) -> (Program<u32, Msg>, RecordingCanvas) {
+        let mut text = RecordingCanvas::new();
+        let view = move |total: &u32| {
+            let new = (*total > 0).then(|| Element::leaf(Block).key("new").on_click(Msg::Add(100)));
+            Element::column(new.into_iter().chain([button()]).collect())
+        };
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(0, update, view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn program_focus_follows_the_key_of_an_element_that_moved() {
+        let (mut program, mut text) =
+            growing_program(|| Element::leaf(Block).key("ten").on_click(Msg::Add(10)));
+
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+
+        assert_eq!(*program.model(), 20);
+    }
+
+    #[test]
+    fn program_focus_on_an_element_without_a_key_ends_with_a_rebuild() {
+        let (mut program, mut text) =
+            growing_program(|| Element::leaf(Block).on_click(Msg::Add(10)));
+
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        let used = program.handle(InputEvent::Key(Key::Activate), &mut text);
+
+        assert!(!used);
+        assert_eq!(*program.model(), 10);
     }
 
     #[test]

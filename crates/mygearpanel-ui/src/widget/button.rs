@@ -71,7 +71,8 @@ impl<Msg> Button<Msg> {
 
 impl<Msg: 'static> From<Button<Msg>> for Element<Msg> {
     fn from(button: Button<Msg>) -> Self {
-        let element = Self::leaf(button.face);
+        let key = button.face.label.clone();
+        let element = Self::leaf(button.face).key(key);
         match button.on_click {
             Some(msg) => element.on_click(msg),
             None => element,

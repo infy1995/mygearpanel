@@ -39,7 +39,8 @@ impl<Msg> Switch<Msg> {
 
 impl<Msg: 'static> From<Switch<Msg>> for Element<Msg> {
     fn from(switch: Switch<Msg>) -> Self {
-        let element = Self::leaf(switch.face);
+        let key = switch.face.label.clone();
+        let element = Self::leaf(switch.face).key(key);
         match switch.on_toggle {
             Some(msg) => element.on_click(msg),
             None => element,

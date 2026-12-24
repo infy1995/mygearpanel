@@ -54,7 +54,8 @@ impl<Msg> ColorSwatch<Msg> {
 
 impl<Msg: 'static> From<ColorSwatch<Msg>> for Element<Msg> {
     fn from(swatch: ColorSwatch<Msg>) -> Self {
-        let element = Self::leaf(swatch.face);
+        let key = swatch.face.color;
+        let element = Self::leaf(swatch.face).key(key);
         match swatch.on_click {
             Some(msg) => element.on_click(msg),
             None => element,

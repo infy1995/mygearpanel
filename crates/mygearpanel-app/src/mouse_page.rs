@@ -192,6 +192,7 @@ fn dpi_card(
             })])
             .collect();
         Element::row(children)
+            .key(name)
             .spacing(Space::M)
             .align(Align::Center)
             .width(Length::Fill)

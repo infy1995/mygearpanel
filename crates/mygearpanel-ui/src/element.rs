@@ -30,12 +30,13 @@
 //! its content keeps its natural height and only the part inside the region
 //! is painted and hit. Layout also numbers the elements in tree order; the number
 //! ([`WidgetId`]) identifies an element for hover, press and keyboard focus
-//! until the next rebuild, which gives the same number to the same element
-//! as long as the tree keeps its shape.
+//! until the next rebuild. The keyboard focus outlives a rebuild by the
+//! element's key ([`Element::key`]), which every control on a page has.
 //!
 //! Widgets (`crate::widget`) are small builders that produce elements; the
 //! app only composes widgets.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use crate::canvas::{Canvas, TextMeasure};
@@ -79,6 +80,25 @@ pub enum Align {
 /// Identifies an element of the current tree, see the module docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct WidgetId(u32);
+
+/// Identifies an element across rebuilds: its key and those of the elements
+/// around it (see [`Element::key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Identity(u64);
+
+impl Identity {
+    /// Returns the identity of `key` inside `scope`.
+    fn new(scope: Option<Self>, key: u64) -> Self {
+        Self(hash_of(&(scope, key)))
+    }
+}
+
+/// Returns the same number for the same `value` for as long as the app runs.
+fn hash_of(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// What the user is doing with an element right now.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -289,6 +309,8 @@ pub struct Element<Msg> {
     width_from_theme: Option<fn(&Theme) -> f32>,
     /// See [`Element::scrollable`].
     scroll: Option<Scroll>,
+    /// See [`Element::key`].
+    key: Option<u64>,
     id: WidgetId,
     rect: Rect,
 }
@@ -373,6 +395,21 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_escape(mut self, msg: Msg) -> Self {
         self.on_escape = Some(msg);
+        self
+    }
+
+    /// Returns the element named `key`, by which the keyboard focus finds it
+    /// again after a rebuild, wherever it moved.
+    ///
+    /// Keys only have to differ inside the nearest element around them that
+    /// has a key itself: two cards can hold a slider with the same key. When
+    /// no element has the same keys any more, or the focused one had none,
+    /// nothing has the focus. Widgets use their label; give a key where that
+    /// is not enough, e.g. to the part of a page that shows one device. A
+    /// later key replaces an earlier one.
+    #[must_use]
+    pub fn key(mut self, key: impl Hash) -> Self {
+        self.key = Some(hash_of(&key));
         self
     }
 
@@ -611,6 +648,40 @@ impl<Msg> Element<Msg> {
         self.children().iter().find_map(|child| child.find(id))
     }
 
+    /// Returns the identity of element `id`; `None` without a key.
+    #[must_use]
+    pub fn identity(&self, id: WidgetId) -> Option<Identity> {
+        self.find_keyed(None, &|element, _| element == id)
+            .map(|(_, identity)| identity)
+    }
+
+    /// Returns the element with `identity`; `None` when several have it,
+    /// because any of them could be the wrong one.
+    #[must_use]
+    pub fn find_identity(&self, identity: Identity) -> Option<WidgetId> {
+        let (found, _) = self.find_keyed(None, &|_, other| other == identity)?;
+        let another = self.find_keyed(None, &|id, other| other == identity && id != found);
+        another.is_none().then_some(found)
+    }
+
+    /// Returns the first element with a key that `wanted` accepts, looking
+    /// inside `scope`, the identity of the nearest element around with a key.
+    fn find_keyed(
+        &self,
+        scope: Option<Identity>,
+        wanted: &dyn Fn(WidgetId, Identity) -> bool,
+    ) -> Option<(WidgetId, Identity)> {
+        let own = self.key.map(|key| Identity::new(scope, key));
+        if let Some(identity) = own
+            && wanted(self.id, identity)
+        {
+            return Some((self.id, identity));
+        }
+        self.children()
+            .iter()
+            .find_map(|child| child.find_keyed(own.or(scope), wanted))
+    }
+
     /// Returns the message sent when element `id` is clicked.
     #[must_use]
     pub fn message(&self, id: WidgetId) -> Option<&Msg> {
@@ -694,6 +765,7 @@ impl<Msg> Element<Msg> {
             on_escape: None,
             width_from_theme: None,
             scroll: None,
+            key: None,
             id: WidgetId::default(),
             rect: Rect::default(),
         }

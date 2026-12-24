@@ -52,7 +52,8 @@ impl<Msg> NavItem<Msg> {
 
 impl<Msg: 'static> From<NavItem<Msg>> for Element<Msg> {
     fn from(item: NavItem<Msg>) -> Self {
-        let element = Self::leaf(item.face).width(Length::Fill);
+        let key = item.face.label.clone();
+        let element = Self::leaf(item.face).key(key).width(Length::Fill);
         match item.on_click {
             Some(msg) => element.on_click(msg),
             None => element,

@@ -162,6 +162,7 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
             scale,
             enabled,
         })
+        .key("slider")
         .width(Length::Fill);
         if !enabled {
             return element;

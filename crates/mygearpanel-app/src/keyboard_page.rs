@@ -274,6 +274,7 @@ fn brightness_control(
             .into(),
         slider,
     ])
+    .key(strings.lighting_brightness)
     .spacing(Space::Xs)
 }
 
@@ -308,6 +309,7 @@ fn channel_control(
         Label::new(label).role(TextRole::Caption).into(),
         slider,
     ])
+    .key(label)
     .spacing(Space::Xs)
 }
 

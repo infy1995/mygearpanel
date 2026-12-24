@@ -4,6 +4,8 @@
 //! Text is measured with the estimate of [`RecordingCanvas`], so the checks
 //! give the same answer on every machine.
 
+use std::collections::HashSet;
+
 use mygearpanel_app::app::{self, Model, Msg, WINDOW_MIN_SIZE, WINDOW_SIZE};
 use mygearpanel_core::{PollingRate, Setting};
 use mygearpanel_i18n::Language;
@@ -400,6 +402,34 @@ fn page(side: Element<Msg>, content: Element<Msg>) -> Element<Msg> {
         content.width(Length::Fill).scrollable(),
     ])
     .align(Align::Stretch)
+}
+
+/// Two controls with one key could swap the keyboard focus, and one without
+/// a key could lose it.
+#[test]
+fn every_control_has_a_key_of_its_own() {
+    let mut problems = Vec::new();
+    for language in [Language::English, Language::Polish] {
+        for state in states(language) {
+            let name = state.name;
+            let mut text = RecordingCanvas::new();
+            let mut program = Program::new(state.model, |_, _: Msg| {}, app::view, Theme::dark());
+            program.resize(WINDOW_SIZE, &mut text);
+            let root = program.root();
+            let mut seen = HashSet::new();
+            for id in root.clickable_ids() {
+                let what = root.message(id);
+                match root.identity(id) {
+                    None => problems.push(format!("{name}: no key: {what:?}")),
+                    Some(identity) if !seen.insert(identity) => {
+                        problems.push(format!("{name}: key used twice: {what:?}"));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 #[test]

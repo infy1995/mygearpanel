@@ -99,7 +99,7 @@ impl<Msg> NumberField<Msg> {
 impl<Msg: 'static> From<NumberField<Msg>> for Element<Msg> {
     fn from(field: NumberField<Msg>) -> Self {
         let (value, digits) = (field.face.value, field.face.digits);
-        let element = Self::leaf(field.face);
+        let element = Self::leaf(field.face).key("number");
         let Some(on_commit) = field.on_commit.filter(|_| field.enabled) else {
             return element;
         };
@@ -365,10 +365,10 @@ mod tests {
         assert_eq!(shown(&program), vec!["800", "DPI"]);
     }
 
-    #[test]
-    fn number_field_draft_is_dropped_when_a_rebuild_moves_the_field() {
-        // Two fields; while the second is typed into, a banner field is
-        // added above, so its number now names the field before it.
+    /// Types a digit into the second of two fields, adds a banner field
+    /// above both, then presses Enter. Returns the name and value of every
+    /// committed field.
+    fn committed_after_a_field_came_above(keyed: bool) -> Vec<(u8, u32)> {
         let log = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = Rc::clone(&log);
         let mut program = Program::new(
@@ -377,11 +377,12 @@ mod tests {
                 Some(change) => sink.borrow_mut().push(change),
                 None => *banner = true,
             },
-            |banner: &bool| {
+            move |banner: &bool| {
                 let field = |name: u8| -> Element<Option<(u8, u32)>> {
-                    NumberField::new(800)
-                        .on_commit(move |value| Some(Some((name, value))))
-                        .into()
+                    let field = Element::from(
+                        NumberField::new(800).on_commit(move |value| Some(Some((name, value)))),
+                    );
+                    if keyed { field.key(name) } else { field }
                 };
                 let mut rows = Vec::new();
                 if *banner {
@@ -403,7 +404,17 @@ mod tests {
         program.dispatch(None, &mut text);
         program.handle(InputEvent::Key(Key::Activate), &mut text);
 
-        assert_eq!(*log.borrow(), Vec::<(u8, u32)>::new());
+        log.take()
+    }
+
+    #[test]
+    fn number_field_draft_moves_with_its_field() {
+        assert_eq!(committed_after_a_field_came_above(true), vec![(2, 5)]);
+    }
+
+    #[test]
+    fn number_field_draft_is_dropped_when_fields_cannot_be_told_apart() {
+        assert_eq!(committed_after_a_field_came_above(false), Vec::new());
     }
 
     #[test]

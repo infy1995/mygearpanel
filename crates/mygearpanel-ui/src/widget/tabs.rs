@@ -32,10 +32,12 @@ impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
+                let key = label.clone();
                 Self::leaf(Tab {
                     label,
                     selected: index == selected,
                 })
+                .key(key)
                 .on_click(msg)
             })
             .collect();

@@ -41,7 +41,7 @@ pub const WINDOW_SIZE: Size = Size::new(1100.0, 760.0);
 pub const WINDOW_MIN_SIZE: Size = Size::new(880.0, 520.0);
 
 /// Which page the window shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Page {
     /// The devices and their settings.
     #[default]
@@ -965,10 +965,13 @@ fn sidebar(model: &Model) -> Element<Msg> {
             Glyph::DEVICES
         };
         device_rows.push(
-            NavItem::new(glyph, message)
-                .selected(model.page == Page::Main)
-                .on_click(Msg::ShowPage(Page::Main))
-                .into(),
+            Element::from(
+                NavItem::new(glyph, message)
+                    .selected(model.page == Page::Main)
+                    .on_click(Msg::ShowPage(Page::Main)),
+            )
+            // The message changes when the search ends.
+            .key("no device"),
         );
     } else {
         for (index, device) in model.devices.iter().enumerate() {
@@ -977,11 +980,11 @@ fn sidebar(model: &Model) -> Element<Msg> {
                 Some(detail) => item.detail(detail),
                 None => item,
             };
-            device_rows.push(
-                item.selected(model.page == Page::Main && index == model.selected_device)
-                    .on_click(Msg::SelectDevice(index))
-                    .into(),
-            );
+            let item = item
+                .selected(model.page == Page::Main && index == model.selected_device)
+                .on_click(Msg::SelectDevice(index));
+            // Two devices can have the same name.
+            device_rows.push(Element::from(item).key(&device.ids));
         }
     }
     let settings = NavItem::new(Glyph::SETTINGS, strings.settings)
@@ -1007,6 +1010,7 @@ fn sidebar(model: &Model) -> Element<Msg> {
 
 fn shell(model: &Model, sections: Vec<Element<Msg>>) -> Element<Msg> {
     let content = Element::column(sections)
+        .key(model.page)
         .padding(Space::Xxl, Space::Xl)
         .spacing(Space::Xl)
         .width(Length::Fill)
@@ -1045,64 +1049,76 @@ fn main_page(model: &Model) -> Element<Msg> {
     if model.devices.is_empty() {
         sections.push(empty_devices_card(model));
     } else if let Some(device) = model.devices.get(model.selected_device) {
-        let mut header = vec![
-            Label::new(device.name.as_str())
-                .role(TextRole::PageTitle)
-                .into(),
-        ];
-        let line = model.device_views.get(model.selected_device).map_or_else(
-            || Some(device.ids.clone()),
-            |view| mouse_page::header_line(view, strings),
-        );
-        if let Some(detail) = line {
-            header.push(Label::new(detail).role(TextRole::Caption).into());
+        sections.push(device_sections(model, device));
+    }
+    shell(model, sections)
+}
+
+/// Returns the part of the main page about `device`, the selected one.
+fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
+    let strings = model.strings();
+    let mut header = vec![
+        Label::new(device.name.as_str())
+            .role(TextRole::PageTitle)
+            .into(),
+    ];
+    let line = model.device_views.get(model.selected_device).map_or_else(
+        || Some(device.ids.clone()),
+        |view| mouse_page::header_line(view, strings),
+    );
+    if let Some(detail) = line {
+        header.push(Label::new(detail).role(TextRole::Caption).into());
+    }
+    let mut sections = vec![Element::column(header).spacing(Space::Xs)];
+    if let Some(view) = model.device_views.get(model.selected_device) {
+        if view.capabilities.battery {
+            let on = model.preferences.show_on_taskbar(view.key);
+            sections.push(
+                Switch::new(strings.show_on_taskbar, on)
+                    .on_toggle(Msg::SetShowOnTaskbar(view.key, !on))
+                    .into(),
+            );
         }
-        sections.push(Element::column(header).spacing(Space::Xs));
-        if let Some(view) = model.device_views.get(model.selected_device) {
-            if view.capabilities.battery {
-                let on = model.preferences.show_on_taskbar(view.key);
-                sections.push(
-                    Switch::new(strings.show_on_taskbar, on)
-                        .on_toggle(Msg::SetShowOnTaskbar(view.key, !on))
-                        .into(),
-                );
-            }
-            let tabs = device_tabs(view);
-            let tab_items: Vec<(String, Msg)> = tabs
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| {
-                    let label = match tab {
-                        DeviceTab::Settings => strings.settings,
-                        DeviceTab::Lighting => strings.lighting,
-                        DeviceTab::Oled => strings.oled,
-                    };
-                    (label.to_owned(), Msg::SelectTab(index))
-                })
-                .collect();
-            if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
-                sections.push(bar);
-            }
-            if let Some(active) = tabs.get(model.selected_tab) {
-                match active {
-                    DeviceTab::Settings => {
-                        let separate = model.separate_xy.contains(&view.key);
-                        let dpi = shown_dpi_xy(model, view);
-                        sections.push(mouse_page::settings(view, dpi, separate, strings));
-                    }
-                    DeviceTab::Lighting => {
-                        let lighting = shown_lighting(model, view);
-                        sections.push(keyboard_page::lighting_tab(view, lighting, strings));
-                    }
-                    DeviceTab::Oled => {
-                        let oled = model.preferences.oled_config(view.key);
-                        sections.push(keyboard_page::oled_tab(view, &oled, strings));
-                    }
+        let tabs = device_tabs(view);
+        let tab_items: Vec<(String, Msg)> = tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let label = match tab {
+                    DeviceTab::Settings => strings.settings,
+                    DeviceTab::Lighting => strings.lighting,
+                    DeviceTab::Oled => strings.oled,
+                };
+                (label.to_owned(), Msg::SelectTab(index))
+            })
+            .collect();
+        if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
+            sections.push(bar);
+        }
+        if let Some(active) = tabs.get(model.selected_tab) {
+            match active {
+                DeviceTab::Settings => {
+                    let separate = model.separate_xy.contains(&view.key);
+                    let dpi = shown_dpi_xy(model, view);
+                    sections.push(mouse_page::settings(view, dpi, separate, strings));
+                }
+                DeviceTab::Lighting => {
+                    let lighting = shown_lighting(model, view);
+                    sections.push(keyboard_page::lighting_tab(view, lighting, strings));
+                }
+                DeviceTab::Oled => {
+                    let oled = model.preferences.oled_config(view.key);
+                    sections.push(keyboard_page::oled_tab(view, &oled, strings));
                 }
             }
         }
     }
-    shell(model, sections)
+    // The same control of another device is another control: the keyboard
+    // focus must not move there.
+    Element::column(sections)
+        .spacing(Space::Xl)
+        .width(Length::Fill)
+        .key(&device.ids)
 }
 
 /// Returns the settings page: language, running in the background, update
@@ -1138,7 +1154,8 @@ fn settings_page(model: &Model) -> Element<Msg> {
         Label::new(strings.settings)
             .role(TextRole::PageTitle)
             .into(),
-        language.into(),
+        // Not by its title, which changes with the language just picked.
+        Element::from(language).key("language"),
         background.into(),
         updates_card(model),
         about.into(),
@@ -2395,11 +2412,12 @@ mod tests {
             &theme,
         );
 
-        // The window is a row of the sidebar and the content; the content is
-        // the header, the taskbar switch, then the row with the DPI card and
-        // the side cards.
+        // The window is a row of the sidebar and the content; the content
+        // holds the part of the device: the header, the taskbar switch, then
+        // the row with the DPI card and the side cards.
         let content = &root.children()[1];
-        let row = &content.children()[2];
+        let device = &content.children()[0];
+        let row = &device.children()[2];
         let heights: Vec<f32> = row
             .children()
             .iter()
