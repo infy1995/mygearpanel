@@ -575,6 +575,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mygearpanel-turtlebeach"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+]
+
+[[package]]
 name = "mygearpanel-ui"
 version = "0.1.0-rc.2"
 
