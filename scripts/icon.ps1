@@ -1,17 +1,17 @@
 # Renders the app icon from its SVG sources and packs it into an ICO file.
 #
 # The SVGs are the source of truth:
-#   assets/icon/omnigear.svg        the icon at 32 px and above
-#   assets/icon/omnigear-small.svg  a simplified variant for 16, 20 and 24 px
+#   assets/icon/mygearpanel.svg        the icon at 32 px and above
+#   assets/icon/mygearpanel-small.svg  a simplified variant for 16, 20 and 24 px
 #
 # To change the icon: edit the SVGs, run this script, commit the SVGs
 # together with the files it writes. Never edit the ICO or the PNG by hand.
 #
 # Writes:
-#   assets/icon/omnigear.ico      every size Windows asks for (16 to 256 px),
+#   assets/icon/mygearpanel.ico      every size Windows asks for (16 to 256 px),
 #                                 embedded in omnigear-app.exe and used by the
 #                                 Velopack installer
-#   assets/icon/omnigear-256.png  the 256 px image shown in README.md
+#   assets/icon/mygearpanel-256.png  the 256 px image shown in README.md
 #
 # Needs the resvg CLI: cargo install --locked resvg
 #
@@ -33,8 +33,8 @@ $work = 'target/icon'
 New-Item -ItemType Directory -Force $work | Out-Null
 
 $images = foreach ($size in $Sizes) {
-    $source = if ($size -le $SmallMaxPx) { 'assets/icon/omnigear-small.svg' } else { 'assets/icon/omnigear.svg' }
-    $png = "$work/omnigear-$size.png"
+    $source = if ($size -le $SmallMaxPx) { 'assets/icon/mygearpanel-small.svg' } else { 'assets/icon/mygearpanel.svg' }
+    $png = "$work/mygearpanel-$size.png"
     resvg --width $size --height $size $source $png
     if ($LASTEXITCODE -ne 0) { throw "resvg failed for $size px" }
     [pscustomobject]@{ Size = $size; Bytes = [IO.File]::ReadAllBytes((Resolve-Path $png)) }
@@ -69,8 +69,8 @@ foreach ($image in $images) {
     $writer.Write($image.Bytes)
 }
 $writer.Flush()
-[IO.File]::WriteAllBytes((Join-Path $PWD 'assets/icon/omnigear.ico'), $stream.ToArray())
-Copy-Item "$work/omnigear-256.png" 'assets/icon/omnigear-256.png'
+[IO.File]::WriteAllBytes((Join-Path $PWD 'assets/icon/mygearpanel.ico'), $stream.ToArray())
+Copy-Item "$work/mygearpanel-256.png" 'assets/icon/mygearpanel-256.png'
 
-Write-Host ('OK   assets/icon/omnigear.ico ({0:N0} bytes, {1} sizes), assets/icon/omnigear-256.png' -f
+Write-Host ('OK   assets/icon/mygearpanel.ico ({0:N0} bytes, {1} sizes), assets/icon/mygearpanel-256.png' -f
     $stream.Length, $images.Count) -ForegroundColor Green

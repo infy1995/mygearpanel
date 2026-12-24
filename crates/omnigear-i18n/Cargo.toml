@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-i18n"
-description = "Texts of the OmniGear user interface in every supported language."
+description = "Texts of the MyGearPanel user interface in every supported language."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

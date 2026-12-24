@@ -19,7 +19,7 @@ pub const REPORT_RATE_EXT: u16 = 0x8061;
 pub const UNIFIED_BATTERY: u16 = 0x1004;
 /// Feature ID of the device name and type.
 pub const DEVICE_NAME: u16 = 0x0005;
-/// Feature ID of onboard profiles (OmniGear only reads and sets the mode).
+/// Feature ID of onboard profiles (MyGearPanel only reads and sets the mode).
 pub const ONBOARD_PROFILES: u16 = 0x8100;
 /// Feature ID of the wireless device status (its event asks to be
 /// configured again).

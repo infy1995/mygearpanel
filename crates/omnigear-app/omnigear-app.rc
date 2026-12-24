@@ -1,6 +1,6 @@
 // Windows resources of omnigear-app.exe, embedded by build.rs.
 // The id 1 is ICON_RESOURCE_ID in src/lib.rs; the window loads the icon by it.
-1 ICON "../../assets/icon/omnigear.ico"
+1 ICON "../../assets/icon/mygearpanel.ico"
 // The application manifest: 1 is the id Windows looks for, 24 is RT_MANIFEST.
 1 24 "omnigear-app.manifest"
 
@@ -18,13 +18,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"   // English (US), Unicode
     BEGIN
-      VALUE "CompanyName", "OmniGear"
-      VALUE "FileDescription", "OmniGear"
+      VALUE "CompanyName", "MyGearPanel"
+      VALUE "FileDescription", "MyGearPanel"
       VALUE "FileVersion", VERSION_TEXT
       VALUE "InternalName", "omnigear-app"
-      VALUE "LegalCopyright", "Copyright (C) 2026 OmniGear contributors, GPL-3.0-or-later"
+      VALUE "LegalCopyright", "Copyright (C) 2026 MyGearPanel contributors, GPL-3.0-or-later"
       VALUE "OriginalFilename", "omnigear-app.exe"
-      VALUE "ProductName", "OmniGear"
+      VALUE "ProductName", "MyGearPanel"
       VALUE "ProductVersion", VERSION_TEXT
     END
   END

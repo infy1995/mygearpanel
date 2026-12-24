@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-ui"
-description = "Platform independent widgets, layout and theme of the OmniGear app."
+description = "Platform independent widgets, layout and theme of the MyGearPanel app."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

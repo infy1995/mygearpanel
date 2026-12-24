@@ -1,6 +1,6 @@
 //! The device worker: the thread that owns the connected devices.
 //!
-//! The mouse does not store the values OmniGear sets (host mode, see
+//! The mouse does not store the values MyGearPanel sets (host mode, see
 //! `docs/protocols/logitech.md`, "Decisions"), so the worker sends the saved
 //! settings again on every connect: at start, when a device reports
 //! [`DeviceEvent::Connected`] (wake up, power on, back in range), when a
@@ -91,7 +91,7 @@ pub const ARRIVAL_WINDOW: Duration = Duration::from_secs(5);
 /// forgotten.
 pub const FORGET_AFTER: Duration = Duration::from_mins(10);
 
-/// A vendor application that may overwrite OmniGear's settings or OLED output.
+/// A vendor application that may overwrite MyGearPanel's settings or OLED output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VendorApp {
     /// Logitech G HUB (`0x046D`).
@@ -458,18 +458,18 @@ impl Environment for SystemEnvironment {
     }
 }
 
-/// Returns the path of the diagnostic log, `%APPDATA%\OmniGear\omnigear.log`,
+/// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\mygearpanel.log`,
 /// or `None` if `APPDATA` is not set or empty.
 ///
-/// It lies next to the settings and not in `%LOCALAPPDATA%\OmniGear`: that is
+/// It lies next to the settings and not in `%LOCALAPPDATA%\MyGearPanel`: that is
 /// the install folder, and the installer takes any file in it for an installed
-/// OmniGear.
+/// MyGearPanel.
 ///
-/// Past [`LOG_LIMIT`] it is renamed to `omnigear.old.log`, replacing the
+/// Past [`LOG_LIMIT`] it is renamed to `mygearpanel.old.log`, replacing the
 /// one before, and started anew.
 #[must_use]
 pub fn log_path() -> Option<PathBuf> {
-    app_data_file("omnigear.log")
+    app_data_file("mygearpanel.log")
 }
 
 /// The diagnostic log: one line per device event, rescan result and
@@ -524,7 +524,7 @@ impl EventLog {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         log.write(&format!(
-            "--- OmniGear device worker started {}\n",
+            "--- MyGearPanel device worker started {}\n",
             utc_text(unix)
         ))?;
         Ok(log)
@@ -599,7 +599,7 @@ struct Slot {
     battery: Option<Battery>,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
     oled_last_frame: Option<[u8; OLED_BITMAP_LEN]>,
-    /// Whether OmniGear is currently showing a picture on this device's OLED.
+    /// Whether MyGearPanel is currently showing a picture on this device's OLED.
     /// Cleared only when `clear_oled` runs or the device disconnects, so
     /// forcing a redraw (`oled_last_frame = None`) right before turning OLED
     /// off or pausing still clears the display.
@@ -2702,7 +2702,7 @@ mod tests {
         Dpi::new(value).unwrap()
     }
 
-    /// The values a mouse has before OmniGear touches it.
+    /// The values a mouse has before MyGearPanel touches it.
     fn factory_values() -> Vec<Setting> {
         vec![
             Setting::Dpi(dpi(800)),
@@ -2930,7 +2930,7 @@ mod tests {
 
         let text = fs::read_to_string(&log).unwrap();
         for expected in [
-            "OmniGear device worker started",
+            "MyGearPanel device worker started",
             "rescan found PRO X SUPERLIGHT 2 (Wireless)",
             "PRO X SUPERLIGHT 2: received 10 01 41 11 62 a9 40",
             "event Ok(Some(Disconnected))",
@@ -3002,7 +3002,7 @@ mod tests {
         );
         let text = fs::read_to_string(&log).unwrap();
         assert!(
-            text.starts_with("--- OmniGear device worker started"),
+            text.starts_with("--- MyGearPanel device worker started"),
             "{text}"
         );
     }

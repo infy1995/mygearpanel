@@ -2,7 +2,7 @@
 
 > For: users and developers of the `omnigear` command. Contains: every command, exit codes and errors.
 
-`omnigear` is OmniGear's command line tool. It reads and changes the
+`omnigear` is MyGearPanel's command line tool. It reads and changes the
 settings of the connected devices, for scripts and for checking a driver
 without the app, and it has two developer commands for protocol work.
 
@@ -171,6 +171,6 @@ Errors go to stderr, starting with `error:`.
 mouse and may change the values back (for example when its profile is
 applied again). Close G HUB before changing settings.
 
-**The OmniGear app running**: it sends its own saved settings again every
+**The MyGearPanel app running**: it sends its own saved settings again every
 time the mouse connects, so a value set here lasts only until then. To
 keep a value, set it in the app.

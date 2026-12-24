@@ -26,7 +26,7 @@ use crate::protocol::{
     is_reply_to, name_part,
 };
 
-/// Software IDs of OmniGear's requests, used in turn; replies echo them, so
+/// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
 /// a late reply to a request that timed out never answers the next one.
 /// The IDs left out belong to other programs (logitech.md, "Software ID").
 const SOFTWARE_IDS: [u8; 9] = [0x0A, 0x0B, 1, 2, 3, 4, 5, 6, 7];
@@ -71,7 +71,7 @@ const BATTERY_EVENT: u8 = 0;
 const NAME_GET_COUNT: u8 = 0;
 /// 0x0005 getDeviceName: up to 16 name bytes from an offset.
 const NAME_GET: u8 = 1;
-/// 0x8100 setOnboardMode, the only write OmniGear sends to this feature.
+/// 0x8100 setOnboardMode, the only write MyGearPanel sends to this feature.
 const ONBOARD_SET_MODE: u8 = 1;
 /// 0x8100 getOnboardMode.
 const ONBOARD_GET_MODE: u8 = 2;

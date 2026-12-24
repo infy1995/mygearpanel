@@ -47,7 +47,7 @@ impl SingleInstance {
     }
 }
 
-/// Brings the window of an OmniGear that already runs to the front, shown
+/// Brings the window of a MyGearPanel that already runs to the front, shown
 /// if it was hidden (closed to the background) and restored if it was
 /// minimized. Returns whether such a window was found.
 ///
@@ -82,7 +82,7 @@ mod tests {
 
     /// A name no other test or program uses.
     fn unique_name(test: &str) -> String {
-        format!("Local\\OmniGear-test-{test}-{}", std::process::id())
+        format!("Local\\MyGearPanel-test-{test}-{}", std::process::id())
     }
 
     #[test]

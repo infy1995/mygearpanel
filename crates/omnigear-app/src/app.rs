@@ -27,7 +27,7 @@ use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
-pub const APP_NAME: &str = "OmniGear";
+pub const APP_NAME: &str = "MyGearPanel";
 
 /// The version shown in the app.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

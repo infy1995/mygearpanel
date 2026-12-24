@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- MyGearPanel app icon for 16, 20 and 24 px (tray, taskbar, title bar).
+       Only the headset of mygearpanel.svg, bolder and without the glow, so
+       it stays readable. Edges sit on multiples of 16 where possible (one
+       pixel at 16 px).
+       Edit it here, then run scripts/icon.ps1 (see its header). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#243341"/>
+      <stop offset="1" stop-color="#0c1117"/>
+    </linearGradient>
+    <linearGradient id="gear" gradientUnits="userSpaceOnUse" x1="32" y1="32" x2="224" y2="224">
+      <stop offset="0" stop-color="#7ff5e6"/>
+      <stop offset=".45" stop-color="#2bc4c4"/>
+      <stop offset="1" stop-color="#1f6fd1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile with a one-pixel light edge (at 16 px). -->
+  <rect width="256" height="256" rx="48" fill="url(#tile)"/>
+  <rect x="8" y="8" width="240" height="240" rx="40" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="16"/>
+
+  <!-- Headset: the band and two ear cups. -->
+  <path d="M64 144V112a64 64 0 0 1 128 0V144" fill="none" stroke="url(#gear)" stroke-width="32"/>
+  <rect x="32" y="128" width="64" height="80" rx="16" fill="url(#gear)"/>
+  <rect x="160" y="128" width="64" height="80" rx="16" fill="url(#gear)"/>
+</svg>

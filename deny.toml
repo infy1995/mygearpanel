@@ -42,7 +42,7 @@ ignore = [
 ]
 
 [licenses]
-# OmniGear is GPL-3.0-or-later, so every dependency must have a license
+# MyGearPanel is GPL-3.0-or-later, so every dependency must have a license
 # that is compatible with it. Never add GPL-2.0-only (incompatible) or AGPL
 # (stronger obligations) without discussing it first.
 allow = [

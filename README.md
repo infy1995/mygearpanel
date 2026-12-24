@@ -1,17 +1,17 @@
-<img src="assets/icon/omnigear-256.png" alt="OmniGear icon" width="96" align="left">
+<img src="assets/icon/mygearpanel-256.png" alt="MyGearPanel icon" width="96" align="left">
 
-# OmniGear
+# MyGearPanel
 
-> For: users and newcomers to the project. Contains: what OmniGear is, where the supported devices are listed, how to install, update, build and contribute.
+> For: users and newcomers to the project. Contains: what MyGearPanel is, where the supported devices are listed, how to install, update, build and contribute.
 
 One lightweight app for the settings of your mouse, keyboard and headset,
 whatever the brand.
 
-![The page of a Logitech PRO X SUPERLIGHT 2 mouse in OmniGear: sensitivity, lift-off distance and polling rate](assets/screenshots/mouse.png)
+![The page of a Logitech PRO X SUPERLIGHT 2 mouse in MyGearPanel: sensitivity, lift-off distance and polling rate](assets/screenshots/mouse.png)
 
 Each vendor has its own app for this: SteelSeries GG, Logitech G HUB, Corsair
 iCUE, Turtle Beach Swarm II and more. With gear from different brands you need
-several of them. The goal of OmniGear is one small app for what they change:
+several of them. The goal of MyGearPanel is one small app for what they change:
 DPI, polling rate, lighting, EQ and other device settings, across brands.
 
 - **Small and fast**: a native Rust app, no web engine, no background
@@ -23,7 +23,7 @@ DPI, polling rate, lighting, EQ and other device settings, across brands.
   widget (glyph and percent) next to the notification area. When it does not
   fit, or is off, a tray icon takes over; on Windows 11 you may need to pin
   that icon from the taskbar overflow ("^") to see it. Closing the window keeps
-  OmniGear running in the background (switchable in Settings).
+  MyGearPanel running in the background (switchable in Settings).
 - **Starts with Windows**: quietly, without a window, so your mouse has its
   saved settings after sign-in (switchable in Settings).
 - **Open source**: GPL-3.0-or-later.
@@ -33,7 +33,7 @@ language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 ## Supported devices
 
-The list of supported devices, with the settings OmniGear can change on each,
+The list of supported devices, with the settings MyGearPanel can change on each,
 is in [docs/DEVICES.md](docs/DEVICES.md).
 
 For scripts there is also a command line tool, `omnigear`, which you build
@@ -41,9 +41,9 @@ yourself: [docs/CLI.md](docs/CLI.md).
 
 ## Install and update
 
-1. Download `OmniGear-Setup.exe` from
+1. Download `MyGearPanel-Setup.exe` from
    [GitHub Releases](../../releases) and run it. It asks no questions: it
-   installs OmniGear for your Windows account and starts it.
+   installs MyGearPanel for your Windows account and starts it.
 2. The installer is not code-signed yet, so Windows SmartScreen may show
    "Windows protected your PC". Check that the file comes from the page
    above, then choose "More info" → "Run anyway".
@@ -52,16 +52,16 @@ yourself: [docs/CLI.md](docs/CLI.md).
    settings or the keyboard's display. Also stop it from starting with Windows.
 
 To update, open Settings and click "Check for updates". When there is a newer
-version, click "Update and restart": OmniGear downloads it, installs it and
+version, click "Update and restart": MyGearPanel downloads it, installs it and
 starts again with your settings kept. Nothing is downloaded without that click.
 
-To uninstall, use "Installed apps" in the Windows settings. Your OmniGear
-settings and the log stay in `%APPDATA%\OmniGear`; delete that folder to remove
+To uninstall, use "Installed apps" in the Windows settings. Your MyGearPanel
+settings and the log stay in `%APPDATA%\MyGearPanel`; delete that folder to remove
 them too.
 
 ## Building and checking
 
-OmniGear is developed on Windows: install
+MyGearPanel is developed on Windows: install
 [rustup](https://rustup.rs/) and Visual Studio Build Tools with the
 "Desktop development with C++" workload, then:
 
@@ -90,12 +90,12 @@ task: [docs/README.md](docs/README.md).
 
 ## Safety
 
-- The OmniGear app **never writes firmware**. It only sends the settings and
+- The MyGearPanel app **never writes firmware**. It only sends the settings and
   display commands described in [docs/protocols](docs/protocols/README.md).
 - The command line tool can also send raw bytes that you type yourself
   (`omnigear hid`). It is meant for protocol work; nothing checks those bytes.
 - Vendor apps talk to the same devices and may overwrite or conflict with
-  OmniGear's changes. Close them while testing.
+  MyGearPanel's changes. Close them while testing.
 - Use at your own risk.
 
 ## Contributing
@@ -104,22 +104,22 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it is the coding standard of
 the project. To add support for a device, follow
 [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).
 
-OmniGear is built with the help of Claude AI.
+MyGearPanel is built with the help of Claude AI.
 
 ## Trademarks
 
-OmniGear is an independent project. It is not affiliated with, endorsed by or
+MyGearPanel is an independent project. It is not affiliated with, endorsed by or
 sponsored by Logitech, SteelSeries, Corsair, Turtle Beach or any other device
 maker.
 
-Product and company names are trademarks of their owners. OmniGear uses them
+Product and company names are trademarks of their owners. MyGearPanel uses them
 only to name the devices and apps it is about.
 
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE).
 
-The licenses of the third-party software in OmniGear are in
+The licenses of the third-party software in MyGearPanel are in
 `THIRD-PARTY-NOTICES.txt` and `RUST-LIBRARY-NOTICES.html`, next to the installed
 app. The source code of every release is on its page in
 [GitHub Releases](../../releases).

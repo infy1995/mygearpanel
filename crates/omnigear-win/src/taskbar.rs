@@ -49,7 +49,7 @@ use crate::window::size_of_u32;
 /// id, `lparam` a [`WidgetEvent`] code.
 pub(crate) const WM_APP_WIDGET: u32 = WM_APP + 5;
 /// Class name of the widget windows.
-const WIDGET_CLASS: PCWSTR = w!("OmniGearTaskbarWidget");
+const WIDGET_CLASS: PCWSTR = w!("MyGearPanelTaskbarWidget");
 /// Space between the notification area and the first widget, and between
 /// two widgets, in DIPs.
 const GAP: f32 = 4.0;
@@ -383,7 +383,7 @@ impl WidgetWindow {
                 // Explorer.
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
                 WIDGET_CLASS,
-                w!("OmniGear"),
+                w!("MyGearPanel"),
                 WS_CHILD | WS_CLIPSIBLINGS,
                 0,
                 0,

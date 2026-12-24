@@ -1,4 +1,4 @@
-//! Checking GitHub Releases for a newer version of OmniGear and installing
+//! Checking GitHub Releases for a newer version of MyGearPanel and installing
 //! it.
 //!
 //! Releases are built and uploaded by `.github/workflows/release.yml` with
@@ -21,7 +21,7 @@ use crate::watched_source::WatchedSource;
 /// updates.
 ///
 /// The release workflow checks that it matches the repository it runs in.
-pub const REPOSITORY_URL: &str = "https://github.com/infy1995/omnigear";
+pub const REPOSITORY_URL: &str = "https://github.com/infy1995/mygearpanel";
 
 /// Longest wait for GitHub before a check or a download fails.
 ///
@@ -30,7 +30,7 @@ pub const REPOSITORY_URL: &str = "https://github.com/infy1995/omnigear";
 /// long it takes.
 pub const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 
-/// The argument, followed by a version, that the updater starts OmniGear
+/// The argument, followed by a version, that the updater starts MyGearPanel
 /// with after it tried to install that version.
 ///
 /// The version before the update passes it to the version after it, so every
@@ -93,7 +93,7 @@ pub enum InstallOutcome {
     NothingToInstall(UpdateStatus),
 }
 
-/// Asks GitHub Releases whether a newer version of OmniGear exists.
+/// Asks GitHub Releases whether a newer version of MyGearPanel exists.
 ///
 /// Blocks until GitHub answers, at most for [`ANSWER_LIMIT`].
 ///
@@ -108,7 +108,7 @@ pub fn check_for_updates() -> Result<UpdateStatus, velopack::Error> {
     Ok(UpdateStatus::from_check(&check))
 }
 
-/// Downloads the newest version of OmniGear and starts the updater, which
+/// Downloads the newest version of MyGearPanel and starts the updater, which
 /// waits until this process exits, installs the version and starts it with
 /// [`UPDATED_TO_ARGUMENT`].
 ///
@@ -221,7 +221,7 @@ mod tests {
 
         let message = status.message(Language::English.strings());
 
-        assert_eq!(message, "OmniGear 0.2.0 is available.");
+        assert_eq!(message, "MyGearPanel 0.2.0 is available.");
     }
 
     #[test]

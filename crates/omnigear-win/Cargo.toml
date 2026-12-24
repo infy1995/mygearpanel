@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-win"
-description = "Windows backend of the OmniGear app: window, Direct2D drawing, DirectWrite text, HID devices."
+description = "Windows backend of the MyGearPanel app: window, Direct2D drawing, DirectWrite text, HID devices."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

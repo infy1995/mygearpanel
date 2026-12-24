@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-devices"
-description = "Finds the connected devices OmniGear supports, for every frontend."
+description = "Finds the connected devices MyGearPanel supports, for every frontend."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

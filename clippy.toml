@@ -4,4 +4,4 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 # Names that are not code, so `doc_markdown` must not ask for backticks.
 # ".." keeps clippy's default list (GitHub, ...).
-doc-valid-idents = ["OmniGear", "SteelSeries", ".."]
+doc-valid-idents = ["MyGearPanel", "SteelSeries", ".."]

@@ -1,5 +1,5 @@
 name: New device support
-description: Ask for a device OmniGear does not support yet.
+description: Ask for a device MyGearPanel does not support yet.
 labels: ["enhancement", "triage"]
 body:
   - type: markdown

@@ -1,4 +1,4 @@
-//! Texts of the OmniGear user interface in every supported language.
+//! Texts of the MyGearPanel user interface in every supported language.
 //!
 //! Every text the user sees is a field of [`Strings`]. Each language is one
 //! `const Strings` value in its own file (`en.rs`, `pl.rs`), so a text that

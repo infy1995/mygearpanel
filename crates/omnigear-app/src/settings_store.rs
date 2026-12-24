@@ -1,6 +1,6 @@
-//! The settings OmniGear remembers for each device.
+//! The settings MyGearPanel remembers for each device.
 //!
-//! They live in a small text file, `%APPDATA%\OmniGear\settings.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\settings.txt`, one
 //! setting per line:
 //!
 //! ```text
@@ -142,7 +142,7 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
-    /// Returns the path of the settings file, `%APPDATA%\OmniGear\settings.txt`,
+    /// Returns the path of the settings file, `%APPDATA%\MyGearPanel\settings.txt`,
     /// or `None` if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
@@ -232,11 +232,11 @@ impl SettingsStore {
     }
 }
 
-/// Returns `%APPDATA%\OmniGear\<name>`, or `None` if `APPDATA` is not set
+/// Returns `%APPDATA%\MyGearPanel\<name>`, or `None` if `APPDATA` is not set
 /// or empty.
 pub(crate) fn app_data_file(name: &str) -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(appdata).join("OmniGear").join(name))
+    Some(PathBuf::from(appdata).join("MyGearPanel").join(name))
 }
 
 /// Writes `text` to `path` so that a crash in the middle leaves the old file
@@ -808,7 +808,7 @@ mod tests {
     #[test]
     fn save_replaces_an_existing_file_and_creates_the_folder() {
         let dir = TempDir::new("replace");
-        let path = dir.0.join("OmniGear").join("settings.txt");
+        let path = dir.0.join("MyGearPanel").join("settings.txt");
         let mut store = SettingsStore::default();
         store.set(KEY, Setting::Dpi(dpi(800)), None);
         store.save(&path).unwrap();

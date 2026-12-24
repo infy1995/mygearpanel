@@ -400,7 +400,7 @@ getFeatureId of index `0x04` and `0x0E` (receiver, slot 1):
 
 Recorded 2026-12-20. Receiver slot 1, G HUB closed (only `lghub_updater`
 ran). The requests were sent by `omnigear set` (software ID A; the
-request bytes are what OmniGear's encoder builds for these values); a
+request bytes are what MyGearPanel's encoder builds for these values); a
 listener that sent nothing read both `FF00` collections and recorded the
 replies and events. Every `omnigear` run connects first (feature lookup,
 onboard mode, sensor capabilities, DPI list, rate list) and these replies
@@ -502,7 +502,7 @@ After `set polling-rate 1000`: both answered `03` again (same bytes as
 
 Recorded 2026-12-20, receiver slot 1, G HUB closed, read only (throwaway
 probe over `HidInterfaceTransport`). Bytes of the pairing reply that
-OmniGear does not use (they identify the unit) were masked by the probe
+MyGearPanel does not use (they identify the unit) were masked by the probe
 before printing and are shown as `xx`.
 
 getFeature `0x0005`:
@@ -621,7 +621,7 @@ Recorded 2026-12-19, receiver, slot 1, G HUB running. getFeatureId
 ## Sleep and wake, G HUB closed
 
 Recorded 2026-12-20, receiver, slot 1. `lghub.exe`, `lghub_agent.exe`
-and OmniGear were not running; `lghub_updater` and
+and MyGearPanel were not running; `lghub_updater` and
 `logi_lamparray_service` were. A listener read the receiver's two `FF00`
 collections for about 10 minutes and sent nothing; the mouse was not
 touched until it slept, then the owner moved it once. Times are seconds

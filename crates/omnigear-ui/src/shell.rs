@@ -186,11 +186,11 @@ mod tests {
             },
         ];
 
-        let one_placed = tray_tooltip("OmniGear", &lines, &more(), &[1]);
-        let none_placed = tray_tooltip("OmniGear", &lines, &more(), &[]);
+        let one_placed = tray_tooltip("MyGearPanel", &lines, &more(), &[1]);
+        let none_placed = tray_tooltip("MyGearPanel", &lines, &more(), &[]);
 
-        assert_eq!(one_placed, "OmniGear\nHeadset 40%");
-        assert_eq!(none_placed, "OmniGear\nMouse 88%\nHeadset 40%");
+        assert_eq!(one_placed, "MyGearPanel\nHeadset 40%");
+        assert_eq!(none_placed, "MyGearPanel\nMouse 88%\nHeadset 40%");
     }
 
     #[test]

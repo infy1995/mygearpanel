@@ -1,4 +1,4 @@
-//! OmniGear desktop app.
+//! MyGearPanel desktop app.
 //!
 //! `main` starts Velopack, reads the options and opens the window (or
 //! renders a screenshot). The app itself (model, update, view) lives in the
@@ -34,8 +34,8 @@
 //! 15 %), `1 80 charging`, `1 off` and `1 on`. A release build has no
 //! console, so a script redirects its standard input; without any input the
 //! mouse stays as it is. This mode opens no device, leaves the start with
-//! Windows alone, keeps its files in `%TEMP%\OmniGear-sample` and refuses
-//! to start while another OmniGear runs.
+//! Windows alone, keeps its files in `%TEMP%\MyGearPanel-sample` and refuses
+//! to start while another MyGearPanel runs.
 
 // Release builds are GUI programs on Windows: no console window opens next
 // to the app. Debug builds keep the console for `eprintln!` output.
@@ -56,7 +56,7 @@ const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1)
 
 /// Name of the mutex that keeps one copy of the app per Windows session.
 #[cfg(windows)]
-const INSTANCE_NAME: &str = "Local\\OmniGear-single-instance";
+const INSTANCE_NAME: &str = "Local\\MyGearPanel-single-instance";
 
 fn main() -> ExitCode {
     // Velopack must run first: the installer and updater start the app with
@@ -85,7 +85,7 @@ fn main() -> ExitCode {
 /// # Errors
 ///
 /// Returns an error if the window or the screenshot cannot be created, or if
-/// simulated mice are asked for while another OmniGear runs or that cannot be
+/// simulated mice are asked for while another MyGearPanel runs or that cannot be
 /// checked.
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
@@ -115,7 +115,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         Ok(Some(instance)) => Some(instance),
         // The running copy has other devices, so it is no replacement.
         Ok(None) if simulated => {
-            return Err("OmniGear is already running; close it first".into());
+            return Err("MyGearPanel is already running; close it first".into());
         }
         Ok(None) => {
             // Windows starting a second copy at sign-in must stay quiet.
@@ -127,10 +127,10 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         // Without this check the copy with simulated mice could run next to
         // the real one.
         Err(err) if simulated => {
-            return Err(format!("cannot check for another running OmniGear: {err}").into());
+            return Err(format!("cannot check for another running MyGearPanel: {err}").into());
         }
         Err(err) => {
-            eprintln!("warning: cannot check for another running OmniGear: {err}");
+            eprintln!("warning: cannot check for another running MyGearPanel: {err}");
             None
         }
     };
@@ -444,7 +444,7 @@ fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) 
 /// Always: other systems have no window backend yet.
 #[cfg(not(windows))]
 fn run(_options: &Options) -> Result<(), &'static str> {
-    Err("the OmniGear window is only available on Windows for now")
+    Err("the MyGearPanel window is only available on Windows for now")
 }
 
 /// Sends the preferences of `model` to the thread that writes them.

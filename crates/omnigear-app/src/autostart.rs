@@ -8,7 +8,7 @@
 use std::path::Path;
 
 /// Name of the registration (the value in the `Run` key).
-pub const AUTOSTART_NAME: &str = "OmniGear";
+pub const AUTOSTART_NAME: &str = "MyGearPanel";
 
 /// The argument Windows passes at sign-in, so the app starts without a
 /// window.

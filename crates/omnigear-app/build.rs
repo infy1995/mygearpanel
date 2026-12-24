@@ -11,7 +11,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     println!("cargo::rerun-if-changed=omnigear-app.rc");
     println!("cargo::rerun-if-changed=omnigear-app.manifest");
-    println!("cargo::rerun-if-changed=../../assets/icon/omnigear.ico");
+    println!("cargo::rerun-if-changed=../../assets/icon/mygearpanel.ico");
     let version = [
         format!(
             "VERSION_NUMBERS={},{},{},0",

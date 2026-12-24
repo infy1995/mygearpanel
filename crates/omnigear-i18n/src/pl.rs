@@ -32,9 +32,9 @@ pub(crate) const PL: Strings = Strings {
     lift_off_high: "Wysoka",
     rates_wireless: "Wartości dla połączenia bezprzewodowego",
     rates_wired: "Wartości dla połączenia przewodowego",
-    g_hub_running: "Logitech G HUB jest uruchomiony. OmniGear nadal działa, ale G HUB może \
+    g_hub_running: "Logitech G HUB jest uruchomiony. MyGearPanel nadal działa, ale G HUB może \
                     nadpisać te wartości.",
-    steelseries_gg_running: "SteelSeries GG jest uruchomiony. OmniGear nadal działa, ale \
+    steelseries_gg_running: "SteelSeries GG jest uruchomiony. MyGearPanel nadal działa, ale \
                              SteelSeries GG może nadpisywać ekran OLED.",
     dismiss: "Zamknij",
     setting_dpi: "czułość",
@@ -53,17 +53,17 @@ pub(crate) const PL: Strings = Strings {
     reason_protocol: "Urządzenie odpowiedziało błędem.",
     reason_transport: "Windows nie może połączyć się z urządzeniem.",
     save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
-                       (APPDATA). Obowiązują do zamknięcia OmniGear.",
+                       (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
     save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \
-                  OmniGear.",
-    worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom OmniGear ponownie.",
+                  MyGearPanel.",
+    worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom MyGearPanel ponownie.",
 
     check_for_updates: "Sprawdź aktualizacje",
     checking_for_updates: "Sprawdzanie aktualizacji...",
     check_again: "Sprawdź ponownie",
     asking_github: "Łączenie z GitHub Releases...",
     update_no_releases: "Nie opublikowano jeszcze żadnej wersji.",
-    update_up_to_date: "Masz najnowszą wersję OmniGear.",
+    update_up_to_date: "Masz najnowszą wersję MyGearPanel.",
     update_available,
     update_failed,
     update_and_restart: "Zaktualizuj i uruchom ponownie",
@@ -150,7 +150,7 @@ fn failure_read(setting: &str) -> String {
 }
 
 fn update_available(version: &str) -> String {
-    format!("Dostępna jest nowa wersja: OmniGear {version}.")
+    format!("Dostępna jest nowa wersja: MyGearPanel {version}.")
 }
 
 fn update_failed(reason: &str) -> String {
@@ -158,7 +158,7 @@ fn update_failed(reason: &str) -> String {
 }
 
 fn update_progress(version: &str, percent: u8) -> String {
-    format!("Pobieranie OmniGear {version}: {percent}%")
+    format!("Pobieranie MyGearPanel {version}: {percent}%")
 }
 
 fn update_install_failed(reason: &str) -> String {
@@ -166,11 +166,11 @@ fn update_install_failed(reason: &str) -> String {
 }
 
 fn update_installed(version: &str) -> String {
-    format!("Zaktualizowano OmniGear do wersji {version}.")
+    format!("Zaktualizowano MyGearPanel do wersji {version}.")
 }
 
 fn update_not_installed(version: &str) -> String {
-    format!("Nie udało się zainstalować OmniGear {version}. Obecna wersja działa dalej.")
+    format!("Nie udało się zainstalować MyGearPanel {version}. Obecna wersja działa dalej.")
 }
 
 fn dpi_stage(stage: usize, count: usize) -> String {

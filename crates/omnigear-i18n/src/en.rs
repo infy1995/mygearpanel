@@ -31,9 +31,9 @@ pub(crate) const EN: Strings = Strings {
     lift_off_high: "High",
     rates_wireless: "Rates of the wireless connection",
     rates_wired: "Rates of the cable connection",
-    g_hub_running: "Logitech G HUB is running. OmniGear still works, but G HUB may overwrite \
+    g_hub_running: "Logitech G HUB is running. MyGearPanel still works, but G HUB may overwrite \
                     these values.",
-    steelseries_gg_running: "SteelSeries GG is running. OmniGear still works, but SteelSeries GG \
+    steelseries_gg_running: "SteelSeries GG is running. MyGearPanel still works, but SteelSeries GG \
                              may overwrite the OLED display.",
     dismiss: "Dismiss",
     setting_dpi: "sensitivity",
@@ -52,16 +52,16 @@ pub(crate) const EN: Strings = Strings {
     reason_protocol: "The device answered with an error.",
     reason_transport: "Windows could not talk to the device.",
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
-                       (APPDATA). They last until OmniGear closes.",
-    save_failed: "Could not save the settings file. The values last until OmniGear closes.",
-    worker_failed: "Could not start looking for devices. Restart OmniGear.",
+                       (APPDATA). They last until MyGearPanel closes.",
+    save_failed: "Could not save the settings file. The values last until MyGearPanel closes.",
+    worker_failed: "Could not start looking for devices. Restart MyGearPanel.",
 
     check_for_updates: "Check for updates",
     checking_for_updates: "Checking for updates...",
     check_again: "Check again",
     asking_github: "Asking GitHub Releases...",
     update_no_releases: "No releases have been published yet.",
-    update_up_to_date: "OmniGear is up to date.",
+    update_up_to_date: "MyGearPanel is up to date.",
     update_available,
     update_failed,
     update_and_restart: "Update and restart",
@@ -146,7 +146,7 @@ fn failure_read(setting: &str) -> String {
 }
 
 fn update_available(version: &str) -> String {
-    format!("OmniGear {version} is available.")
+    format!("MyGearPanel {version} is available.")
 }
 
 fn update_failed(reason: &str) -> String {
@@ -154,7 +154,7 @@ fn update_failed(reason: &str) -> String {
 }
 
 fn update_progress(version: &str, percent: u8) -> String {
-    format!("Downloading OmniGear {version}: {percent}%")
+    format!("Downloading MyGearPanel {version}: {percent}%")
 }
 
 fn update_install_failed(reason: &str) -> String {
@@ -162,11 +162,11 @@ fn update_install_failed(reason: &str) -> String {
 }
 
 fn update_installed(version: &str) -> String {
-    format!("OmniGear was updated to {version}.")
+    format!("MyGearPanel was updated to {version}.")
 }
 
 fn update_not_installed(version: &str) -> String {
-    format!("Could not install OmniGear {version}. This version keeps working.")
+    format!("Could not install MyGearPanel {version}. This version keeps working.")
 }
 
 fn dpi_stage(stage: usize, count: usize) -> String {

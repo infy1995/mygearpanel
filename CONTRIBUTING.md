@@ -1,6 +1,6 @@
-# Contributing to OmniGear
+# Contributing to MyGearPanel
 
-> For: everyone who writes code or docs for OmniGear. Contains: the coding standard, the guardrails, the issue format and the rules for commits.
+> For: everyone who writes code or docs for MyGearPanel. Contains: the coding standard, the guardrails, the issue format and the rules for commits.
 
 This file is the coding standard. Code that does not follow it does not get
 merged. The goal: every file reads as if one person wrote it. When in doubt,
@@ -11,7 +11,7 @@ Adding support for a new device? Follow
 
 ## Stay light
 
-OmniGear exists because vendor suites are heavy. It runs all day, so it must
+MyGearPanel exists because vendor suites are heavy. It runs all day, so it must
 cost next to nothing while nobody uses it. When a feature and lightness
 conflict, lightness wins or the owner decides.
 
@@ -232,18 +232,18 @@ ad hoc in the app.
 ## Icon
 
 The app icon is drawn in two SVGs in `assets/icon/`, the only source:
-`omnigear.svg` (32 px and above) and `omnigear-small.svg` (a simpler
+`mygearpanel.svg` (32 px and above) and `mygearpanel-small.svg` (a simpler
 variant for 16 to 24 px, so the tray and the title bar stay crisp). To
 change it, edit the SVGs, run `.\scripts\icon.ps1` (needs
 `cargo install --locked resvg`) and commit the SVGs together with the
-regenerated `omnigear.ico` and `omnigear-256.png`. Never edit the ICO or
+regenerated `mygearpanel.ico` and `mygearpanel-256.png`. Never edit the ICO or
 the PNG by hand. The ICO is embedded into `omnigear-app.exe`
 (`crates/omnigear-app/build.rs`) and given to the Velopack installer
 (`release.yml`); the PNG is shown in README.md.
 
 ## Translations
 
-OmniGear speaks English and Polish from the start. English is the source
+MyGearPanel speaks English and Polish from the start. English is the source
 of every text and the fallback for any other language.
 
 - **Every text the user reads is a field of `Strings`**
@@ -443,7 +443,7 @@ template.
 
 ## Licensing and other projects
 
-OmniGear is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
+MyGearPanel is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
 
 **We write all code ourselves.** Projects like HeadsetControl, Solaar,
 OpenRGB, libratbag, rivalcfg, ckb-next and BatteryHub are valuable sources of

@@ -9,7 +9,7 @@ through the root ping, and the Superlight 2 reports 4.2 [S12][S9].
 Logitech's own protocol on top of HID, used by its mice, keyboards and
 receivers to read and change settings. Version 2.0 ("feature based") is what
 current gaming mice speak; version 1.0 ("register based") is still spoken by
-the receivers themselves. OmniGear uses it for the PRO X Superlight 2
+the receivers themselves. MyGearPanel uses it for the PRO X Superlight 2
 (receiver and cable).
 
 Knowledge level: report format, error replies, root, feature set and the
@@ -33,7 +33,7 @@ Our capture [S9]: a short request may be written to usage `0x0001`, but
 `0x0002`**, also for short requests. The receiver's own HID++ 1.0 errors
 (for example "unknown device") arrive as short reports on usage `0x0001`.
 A driver therefore opens both collections, or sends long requests on
-usage `0x0002` and reads both. OmniGear does the latter: a long ping to the
+usage `0x0002` and reads both. MyGearPanel does the latter: a long ping to the
 receiver itself (index `0xFF`) and a long request to an empty slot were
 answered with short 1.0 errors on usage `0x0001`
 ([capture](captures/logitech-pro-x-superlight-2.md), "Receiver") [S9].
@@ -41,7 +41,7 @@ answered with short 1.0 errors on usage `0x0001`
 The wireless PID is not a USB product ID: the receiver reports it in its
 connection notification and in its pairing information (see below), and
 the mouse returns it in its model ID (`40A9C09B0000`: wireless PID
-followed by USB PID) [S5]. OmniGear reads it from the pairing
+followed by USB PID) [S5]. MyGearPanel reads it from the pairing
 information.
 
 ## Report format
@@ -80,7 +80,7 @@ nibbles comes from [S1][S2][S3][S7] and our capture: requests with
   A report with software ID 0 is an event sent by the device on its own, not
   a reply [S1]. Logitech's page gives the same purpose for the software
   ID: several programs share one device and each one recognises its own
-  replies [S12]. OmniGear uses A, B and 1..7 in turn, a new one for every
+  replies [S12]. MyGearPanel uses A, B and 1..7 in turn, a new one for every
   request; 8, 9, C, D, E and F belong to other programs seen on the owner's
   mouse. A reply does not say which request it answers, so with one fixed ID
   the late reply to a request that timed out was taken for the reply to the
@@ -88,7 +88,7 @@ nibbles comes from [S1][S2][S3][S7] and our capture: requests with
 - **Multi-byte numbers are big-endian** (DPI, feature IDs, bit fields)
   [S2][S3].
 - **Every program sees every reply.** On Windows several programs may hold
-  the receiver open (G HUB, OmniGear); each one reads every report the
+  the receiver open (G HUB, MyGearPanel); each one reads every report the
   receiver sends, including replies to the others' requests. A report is
   the answer to our request only when it matches one of these rules
   (indexes are byte offsets in the report):
@@ -203,9 +203,9 @@ examples the software ID is `x` (any of 1..15), the feature index `ii`
   - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
     full, discharging, on the receiver; `5b 08 01 01` over the cable:
     charging, external power).
-- Function 0 returns the battery capabilities; OmniGear does not call it.
+- Function 0 returns the battery capabilities; MyGearPanel does not call it.
 - **Battery event** (function 0, software ID 0): the device sends the
-  status layout above on its own when it changes [S7][S9]. OmniGear follows
+  status layout above on its own when it changes [S7][S9]. MyGearPanel follows
   the battery with it, so it never asks on a timer.
 
 ### Extended adjustable DPI (0x2202)
@@ -286,7 +286,7 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   getDpi `[9]` read 1; set 2, read 2). 3 is not yet tried.
 - **Lift-off distance and surface mode**: G HUB (Polish UI) shows this
   setting as "Odległość czujnika od powierzchni (LOD)" and says it applies
-  only when the surface mode is not Automatic. OmniGear's lift-off writes
+  only when the surface mode is not Automatic. MyGearPanel's lift-off writes
   are confirmed in the register only (getDpi `[9]`); whether they change
   the physical lift-off distance while the surface mode is Automatic is
   not verified. The feature behind the surface mode is unknown (see "Open
@@ -322,7 +322,7 @@ index [S2][S4]:
 - **getRate** (function 2): request `[0]` = connection type, 0 = cable,
   1 = wireless [S4]; reply `[0]` = the rate index of that connection type
   [S2][S4]. The mouse keeps one rate per connection type, so only the
-  connection in use tells the rate it runs at; OmniGear sends 0 on the
+  connection in use tells the rate it runs at; MyGearPanel sends 0 on the
   cable and 1 through the receiver. Confirmed on the receiver:
   [capture](captures/logitech-pro-x-superlight-2.md), "Report rate getter after a set" (after setRate 4,
   parameter 1 answered 4 and parameter 0 still 3). Earlier both answered
@@ -341,11 +341,11 @@ index [S2][S4]:
   mouse uses its stored profiles), 2 = host (the mouse takes settings from
   software) [S2][S3]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (2, with G HUB running).
 - **setOnboardMode** (function 1): request `[0]` = mode. The only write
-  OmniGear sends to this feature, always with 2 [S2][S3]. Confirmed:
+  MyGearPanel sends to this feature, always with 2 [S2][S3]. Confirmed:
   [capture](captures/logitech-pro-x-superlight-2.md), "Set functions": after G HUB was closed the mouse
   was in onboard mode (1); set 2 was answered with zero parameters and
   every later read gave 2.
-- Never used by OmniGear: functions 5..8 (profile memory read and write)
+- Never used by MyGearPanel: functions 5..8 (profile memory read and write)
   and every other function of this feature.
 
 ### Device name and type (0x0005)
@@ -379,7 +379,7 @@ a long report:
 
 Only these fields are used. The other bytes are not described here and
 never stored or shown; Solaar reads the device's serial number from the
-neighbouring sub-registers `0x3n` [S2], which OmniGear never asks for. An
+neighbouring sub-registers `0x3n` [S2], which MyGearPanel never asks for. An
 empty slot answers with HID++ 1.0 error `0x09` [S9]. Sources: [S2]
 (`receiver.py`, `hidpp10_constants.py`: register `0x2B5`, sub-register
 `0x20` + slot, PID at reply `[3..5]` of the register data), [S7]
@@ -458,7 +458,7 @@ big-endian); bit `0x000100` turns on wireless on/off-line notifications
 (the 0x41 report), bit `0x000800` tells the receiver software is present
 [S2][S6]. The Linux driver writes `0x000900` there [S6]. Read on the
 owner's receiver with G HUB closed: `10 ff 81 00 00 01 00`, i.e.
-`0x000100` [S9]. OmniGear only reads this register.
+`0x000100` [S9]. MyGearPanel only reads this register.
 
 ### Sleep and wake
 
@@ -485,11 +485,11 @@ Observed once over the receiver with G HUB closed, all in the
   60 s while the mouse is awake and every 7 to 13 s
   while it sleeps, it reads receiver registers `0xB5` and `0x00` and
   writes receiver register `0x02`; while the mouse is awake it also reads
-  ping, device name, battery and DPI. G HUB uses 8 and OmniGear none
+  ping, device name, battery and DPI. G HUB uses 8 and MyGearPanel none
   of these ("Software ID" above), so replies to the three programs never
   collide.
   After each `0x02` write the receiver sends a 0x41 again (`0x22` or
-  `0xA2` while awake, `0x62` while asleep); OmniGear's driver sees the
+  `0xA2` while awake, `0x62` while asleep); MyGearPanel's driver sees the
   same link state as before and treats it as a repeat, not a reconnect.
 
 ## Features of the PRO X Superlight 2
@@ -499,13 +499,13 @@ Every entry of the feature set, read with getFeatureId over the receiver
 [S9]. Flags: H = hidden (bit 6) [S12], I = internal (bit 5) [S2]; bits 4
 and 3 are set on some entries and are not understood (`b4`, `b3`). Names
 come from Logitech's feature list [S12] where it has one, else from
-Solaar's constants [S2]; IDs neither names are "unknown". The OmniGear
+Solaar's constants [S2]; IDs neither names are "unknown". The MyGearPanel
 column: used; later (a goal, not yet understood); not planned (buttons);
 internal (firmware, pairing, diagnostics, identity, and every hidden or
 internal entry, see the notes); unknown (what it does for us is not
 known yet).
 
-| Index | ID | Name | Flags | Ver | OmniGear |
+| Index | ID | Name | Flags | Ver | MyGearPanel |
 | ----- | -- | ---- | ----- | --- | -------- |
 | `0x00` | `0x0000` | Root [S12] | | 2 | used |
 | `0x01` | `0x0001` | Feature set [S12] | | 2 | used |
@@ -545,7 +545,7 @@ Notes:
 
 - The hidden and internal entries (`0x10`..`0x20` except `0x1E`) are
   marked "internal" because of their flags, not because we know what they
-  do. OmniGear never sends anything to them.
+  do. MyGearPanel never sends anything to them.
 - LIGHTFORCE (optical / mechanical switches), surface tuning and sensor
   calibration have no feature we can name in this list. Logitech's list
   names surface tuning `0x2240` [S12]; this mouse does not have it.
@@ -562,12 +562,12 @@ Notes:
   mouse's flash through the 0x8100 memory functions, in a profile format
   that is not public and that changed with a firmware update (profile type
   6, then 7) [S4]. Switching to host mode (0x8100 function 1, value 2) is a
-  single flag, which is how Solaar handles this mouse [S5]. OmniGear only
+  single flag, which is how Solaar handles this mouse [S5]. MyGearPanel only
   switches to host mode and then uses the 0x2202 and 0x8061 functions; it
   never writes profile memory. Cost: the values are not stored in the mouse,
-  so OmniGear sends them again on every connect. On exit OmniGear leaves
+  so MyGearPanel sends them again on every connect. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
-- **First run on a mouse in onboard mode.** With no saved settings OmniGear
+- **First run on a mouse in onboard mode.** With no saved settings MyGearPanel
   reads the mouse's current values and saves them, but the driver switches
   to host mode while it connects, so it reads them after the switch.
   Whether getDpi and getRate give the active onboard profile's values or
@@ -580,7 +580,7 @@ Notes:
   (root getProtocolVersion) to index `0xFF` tells the two apart: a HID++
   2.0 reply means a device on a cable, which is used at `0xFF`; a HID++
   1.0 error other than "unknown device" means a receiver [S12][S9]. On a
-  receiver OmniGear reads the pairing information of slots 1 to 6. This
+  receiver MyGearPanel reads the pairing information of slots 1 to 6. This
   is our choice, not a documented limit: the Superlight 2 receiver has two
   slots [S10]. A slot without a pairing (error `0x09`) is skipped; a
   paired slot whose mouse is not reachable (asleep, off, on the cable)

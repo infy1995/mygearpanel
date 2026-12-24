@@ -1,4 +1,4 @@
-//! Finding the connected devices OmniGear supports.
+//! Finding the connected devices MyGearPanel supports.
 //!
 //! Every frontend asks this crate, so all of them show the same list. It is
 //! the one crate that knows every driver: it lists the HID interfaces and
@@ -20,7 +20,7 @@ pub use omnigear_steelseries::VENDOR_APP_PROCESSES as STEELSERIES_APP_PROCESSES;
 #[cfg(windows)]
 pub use omnigear_steelseries::VENDOR_ID as STEELSERIES_VENDOR_ID;
 
-/// Every USB vendor ID whose devices OmniGear discovers.
+/// Every USB vendor ID whose devices MyGearPanel discovers.
 #[cfg(windows)]
 pub const SUPPORTED_VENDOR_IDS: &[u16] = &[LOGITECH_VENDOR_ID, STEELSERIES_VENDOR_ID];
 

@@ -1,4 +1,4 @@
-//! The Logitech HID++ 2.0 mice OmniGear knows by name.
+//! The Logitech HID++ 2.0 mice MyGearPanel knows by name.
 //!
 //! Data, not code: one row per model. The IDs and their sources are in
 //! `docs/protocols/logitech.md` ("Device IDs"). A mouse that is not in the
@@ -53,7 +53,7 @@ pub struct Model {
     pub wired_pid: Option<u16>,
     /// What sort of peripheral it is.
     pub kind: DeviceKind,
-    /// Whether OmniGear was tried on this model.
+    /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
 }
 
@@ -72,7 +72,7 @@ impl Model {
 }
 
 /// Tells whether a HID collection is the HID++ long collection of a
-/// Logitech device, the one OmniGear writes requests to.
+/// Logitech device, the one MyGearPanel writes requests to.
 #[must_use]
 pub fn is_hidpp_long_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
     vendor_id == VENDOR_ID && usage_page == HIDPP_USAGE_PAGE && usage == HIDPP_LONG_USAGE

@@ -1,19 +1,19 @@
 name: Feature request
-description: An idea for OmniGear.
+description: An idea for MyGearPanel.
 labels: ["enhancement", "triage"]
 body:
   - type: textarea
     id: problem
     attributes:
       label: Problem
-      description: What do you want to do that OmniGear does not let you do today?
+      description: What do you want to do that MyGearPanel does not let you do today?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: Proposal
-      description: How you imagine it working. Keep in mind that OmniGear aims to stay small and light.
+      description: How you imagine it working. Keep in mind that MyGearPanel aims to stay small and light.
     validations:
       required: true
   - type: textarea

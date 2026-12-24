@@ -1,4 +1,4 @@
-//! The OmniGear desktop app, without its window.
+//! The MyGearPanel desktop app, without its window.
 //!
 //! Everything here is plain safe Rust and unit tested on any OS:
 //!

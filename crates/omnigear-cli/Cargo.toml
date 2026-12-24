@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-cli"
-description = "Command line frontend of OmniGear."
+description = "Command line frontend of MyGearPanel."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

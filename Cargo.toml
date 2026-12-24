@@ -1,4 +1,4 @@
-# OmniGear workspace root.
+# MyGearPanel workspace root.
 #
 # This is a *virtual* workspace: it has no [package] of its own, only member
 # crates under `crates/`. Shared settings live here so every crate stays

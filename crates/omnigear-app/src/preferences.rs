@@ -1,6 +1,6 @@
 //! The options of the app itself, as opposed to the settings of a device.
 //!
-//! They live in a small text file, `%APPDATA%\OmniGear\app.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\app.txt`, one
 //! `key = value` per line:
 //!
 //! ```text
@@ -77,7 +77,7 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    /// Returns the path of the file, `%APPDATA%\OmniGear\app.txt`, or `None`
+    /// Returns the path of the file, `%APPDATA%\MyGearPanel\app.txt`, or `None`
     /// if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
@@ -478,7 +478,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("omnigear-prefs-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let path = folder.join("OmniGear").join("app.txt");
+        let path = folder.join("MyGearPanel").join("app.txt");
         let mut preferences = Preferences::parse("future = 1\n");
         preferences.close_to_tray = false;
         preferences.set_show_on_taskbar(MOUSE, false);

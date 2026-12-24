@@ -331,7 +331,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Returns the dark theme, the default look of OmniGear.
+    /// Returns the dark theme, the default look of MyGearPanel.
     #[must_use]
     pub const fn dark() -> Self {
         Self {
@@ -349,7 +349,7 @@ impl Theme {
                 // Dark teal text: about 7.6:1 on the accent, well above the
                 // 4.5:1 that WCAG asks for (white text would reach only 2:1).
                 text_on_accent: Color::from_hex(0x06_24_24),
-                // Teal, OmniGear's own brand color. Hover is lighter and
+                // Teal, MyGearPanel's own brand color. Hover is lighter and
                 // pressed darker, both with the same hue.
                 accent: Color::from_hex(0x2b_c4_c4),
                 accent_hover: Color::from_hex(0x4f_d3_d3),

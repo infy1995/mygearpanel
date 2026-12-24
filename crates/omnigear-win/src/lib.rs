@@ -1,4 +1,4 @@
-//! Windows backend of the OmniGear app.
+//! Windows backend of the MyGearPanel app.
 //!
 //! This is the only crate with `unsafe` code: it wraps the Windows API
 //! behind a small safe API. Everything that can be written without the OS

@@ -1,6 +1,6 @@
 # Publishes a release when a version tag (v1.2.3) is pushed.
 #
-# Builds OmniGear on Windows, packs it with Velopack (Setup.exe, full and
+# Builds MyGearPanel on Windows, packs it with Velopack (Setup.exe, full and
 # delta update packages) with this version's CHANGELOG.md section as the
 # release notes, and uploads everything to GitHub Releases, where
 # the app's "Check for updates" button looks for it. A version with a hyphen
@@ -27,7 +27,7 @@ env:
   VPK_VERSION: 1.2.161
   # The Velopack package id. Never change it after the first release:
   # installed copies only accept updates with the same id.
-  PACK_ID: OmniGear
+  PACK_ID: MyGearPanel
   # This version's section of CHANGELOG.md, written by "Extract release
   # notes" and used by "Pack" and "Set release notes".
   NOTES_FILE: target/release-notes.md
@@ -150,7 +150,7 @@ jobs:
       - name: Pack
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe omnigear-app.exe --packTitle OmniGear --icon assets/icon/omnigear.ico --releaseNotes "$env:NOTES_FILE"
+        run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe omnigear-app.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
 
       # --pre marks a test version as a GitHub pre-release.
       - name: Upload to GitHub Releases
@@ -167,7 +167,7 @@ jobs:
             '--token', $env:GITHUB_TOKEN
             '--publish'
             '--tag', $env:TAG
-            '--releaseName', "OmniGear $env:VERSION"
+            '--releaseName', "MyGearPanel $env:VERSION"
           )
           if ($env:PRERELEASE -eq 'true') { $options += '--pre' }
           vpk upload github @options
@@ -182,7 +182,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: gh release edit "$env:TAG" --repo "$env:REPOSITORY" --notes-file "$env:NOTES_FILE"
 
-      # vpk always calls the installer OmniGear-win-Setup.exe, and people read
+      # vpk always calls the installer MyGearPanel-win-Setup.exe, and people read
       # this name. Renaming it is safe: the app updates from the .nupkg
       # packages listed in releases.win.json and never downloads the installer.
       # The last step, so that a failure leaves a complete release behind.
@@ -192,8 +192,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-          OLD_NAME: OmniGear-win-Setup.exe
-          NEW_NAME: OmniGear-Setup.exe
+          OLD_NAME: MyGearPanel-win-Setup.exe
+          NEW_NAME: MyGearPanel-Setup.exe
         run: |
           $release = gh api "repos/$env:REPOSITORY/releases/tags/$env:TAG"
           if ($LASTEXITCODE -ne 0) {

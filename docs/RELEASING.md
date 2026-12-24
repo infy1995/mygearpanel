@@ -9,10 +9,10 @@ A release is made by pushing a version tag. Building and publishing happen in
 ## Before the first release
 
 - `REPOSITORY_URL` in `crates/omnigear-app/src/updates.rs` must name the
-  GitHub repository (it does: `infy1995/omnigear`). If the repository is
+  GitHub repository (it does: `infy1995/mygearpanel`). If the repository is
   ever moved or renamed, change it; the release workflow fails while it
   points elsewhere.
-- The Velopack package id is `OmniGear` (`PACK_ID` in the workflow). It can
+- The Velopack package id is `MyGearPanel` (`PACK_ID` in the workflow). It can
   never change afterwards: installed copies only accept updates with the
   same id.
 - On GitHub, once the repository is pushed (repository settings, no files):
@@ -36,7 +36,7 @@ Velopack package (the app does not show them yet). The workflow
 stops when CHANGELOG.md has no section for the tagged version, or an empty
 one.
 
-Install git-cliff once (it is a Rust program, like OmniGear):
+Install git-cliff once (it is a Rust program, like MyGearPanel):
 
 ```powershell
 cargo install --locked git-cliff
@@ -87,8 +87,8 @@ through one too. The tag comes after the merge.
    that CHANGELOG.md has a section for it, tests, builds, packs with
    Velopack (with that section as release notes) and publishes the GitHub
    Release with the update packages and the same notes. Last, it renames the
-   installer from `OmniGear-win-Setup.exe`, the name Velopack gives it, to
-   `OmniGear-Setup.exe`. If only this last step fails, rename the file by hand
+   installer from `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
+   `MyGearPanel-Setup.exe`. If only this last step fails, rename the file by hand
    on the release page and do not run the job again: the release already
    exists.
 
@@ -102,7 +102,7 @@ release. It follows the steps above, with these differences:
   GitHub pre-release, with nothing to set by hand.
 - Only an installed test version is offered newer test versions, and then the
   final one. A normal version never sees them. To try the first one, download
-  its `OmniGear-Setup.exe` from GitHub Releases.
+  its `MyGearPanel-Setup.exe` from GitHub Releases.
 - Its changelog section is short and written by hand: two or three sentences
   on what to try. `changelog.ps1` writes the heading with all changes since
   the last normal release; replace the list with your text, or write the whole
@@ -113,7 +113,7 @@ release. It follows the steps above, with these differences:
 
 ## License texts
 
-The installer, the updates and the portable zip carry the license of OmniGear
+The installer, the updates and the portable zip carry the license of MyGearPanel
 and the notices of everything built into it. `scripts/licenses.ps1` collects
 them from the crates themselves, so there is no list to maintain. It fails
 when a crate ships no license file: then add its text from its repository as

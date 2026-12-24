@@ -56,7 +56,7 @@ use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
 
 /// Class name of the app's window; a second instance finds the first one's
 /// window by it.
-pub(crate) const WINDOW_CLASS: PCWSTR = w!("OmniGearWindow");
+pub(crate) const WINDOW_CLASS: PCWSTR = w!("MyGearPanelWindow");
 
 /// Posted by [`Proxy::send`] to make the UI thread read new messages.
 const WM_APP_WAKE: u32 = WM_APP + 1;
@@ -1178,7 +1178,7 @@ fn window_size_for_client(client: Size, dpi: u32) -> Result<(i32, i32), Error> {
         bottom: dips_to_pixels(client.height, scale),
     };
     // SAFETY: `rect` is a valid place for the result; the style is the
-    // one every OmniGear window is created with.
+    // one every MyGearPanel window is created with.
     unsafe {
         AdjustWindowRectExForDpi(
             &raw mut rect,

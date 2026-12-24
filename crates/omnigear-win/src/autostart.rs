@@ -127,17 +127,17 @@ mod tests {
 
     #[test]
     fn autostart_register_then_unregister_round_trips() {
-        let name = format!("OmniGearTest-{}", std::process::id());
+        let name = format!("MyGearPanelTest-{}", std::process::id());
         let _cleanup = Cleanup(name.clone());
 
-        register_autostart(&name, Path::new(r"C:\Test Dir\OmniGear.exe"), "--hidden").unwrap();
+        register_autostart(&name, Path::new(r"C:\Test Dir\MyGearPanel.exe"), "--hidden").unwrap();
         let stored = registered_command(&name);
         unregister_autostart(&name).unwrap();
         let after = registered_command(&name);
 
         assert_eq!(
             stored.as_deref(),
-            Some(r#""C:\Test Dir\OmniGear.exe" --hidden"#)
+            Some(r#""C:\Test Dir\MyGearPanel.exe" --hidden"#)
         );
         assert_eq!(after, None);
         assert!(unregister_autostart(&name).is_ok());
@@ -146,17 +146,20 @@ mod tests {
     #[test]
     fn command_line_quotes_path_and_appends_arguments() {
         let line = command_line(
-            Path::new(r"C:\Program Files\OmniGear\OmniGear.exe"),
+            Path::new(r"C:\Program Files\MyGearPanel\MyGearPanel.exe"),
             "--hidden",
         );
 
-        assert_eq!(line, r#""C:\Program Files\OmniGear\OmniGear.exe" --hidden"#);
+        assert_eq!(
+            line,
+            r#""C:\Program Files\MyGearPanel\MyGearPanel.exe" --hidden"#
+        );
     }
 
     #[test]
     fn command_line_without_arguments_is_only_the_path() {
-        let line = command_line(Path::new(r"C:\OmniGear.exe"), "");
+        let line = command_line(Path::new(r"C:\MyGearPanel.exe"), "");
 
-        assert_eq!(line, r#""C:\OmniGear.exe""#);
+        assert_eq!(line, r#""C:\MyGearPanel.exe""#);
     }
 }

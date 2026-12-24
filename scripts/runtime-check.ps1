@@ -1,5 +1,5 @@
 # Fails when a release executable needs the Visual C++ runtime
-# (VCRUNTIME140.dll). A clean Windows does not have it, so OmniGear would
+# (VCRUNTIME140.dll). A clean Windows does not have it, so MyGearPanel would
 # not start there. .cargo/config.toml links the runtime statically, but a
 # RUSTFLAGS environment variable silently replaces that setting. CI and the
 # release workflow run this after the release build.

@@ -42,7 +42,7 @@ pub const OLED_SHIFT_OFFSETS: [(isize, isize); 9] = [
 pub enum OledMetric {
     /// Local wall-clock time (`HH:MM`).
     Clock,
-    /// Battery level of a connected OmniGear device (`BAT 85%`).
+    /// Battery level of a connected MyGearPanel device (`BAT 85%`).
     DeviceBattery,
     /// Overall CPU utilization (`CPU 24%`).
     CpuLoad,
@@ -165,7 +165,7 @@ pub enum OledCadence {
 /// Per-device OLED live display settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OledConfig {
-    /// Whether OmniGear draws live stats on the keyboard's OLED display.
+    /// Whether MyGearPanel draws live stats on the keyboard's OLED display.
     pub enabled: bool,
     /// Refresh cadence for polled metrics (CPU, RAM, GPU).
     pub interval: OledInterval,
@@ -266,7 +266,7 @@ pub struct OledSnapshot {
     pub cpu_load_percent: Option<u8>,
     /// Physical memory usage in percent (`0..=100`).
     pub ram_percent: Option<u8>,
-    /// Battery percentage of a connected OmniGear device.
+    /// Battery percentage of a connected MyGearPanel device.
     pub device_battery_percent: Option<u8>,
     /// Local wall-clock `(hour, minute)`.
     pub clock: Option<(u8, u8)>,

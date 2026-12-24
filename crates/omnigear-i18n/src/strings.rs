@@ -64,7 +64,7 @@ pub struct Strings {
     /// Note under the lift-off choices: "How high the mouse can be lifted
     /// before it stops tracking."
     pub lift_off_hint: &'static str,
-    /// Second note under the lift-off choices; OmniGear cannot change the
+    /// Second note under the lift-off choices; MyGearPanel cannot change the
     /// surface mode yet: "With the mouse's surface mode on automatic, the
     /// mouse may pick this distance itself."
     pub lift_off_auto_hint: &'static str,
@@ -81,11 +81,11 @@ pub struct Strings {
     /// the cable connection".
     pub rates_wired: &'static str,
     /// Warning shown while Logitech G HUB runs (G HUB is a product name):
-    /// "Logitech G HUB is running. OmniGear still works, but G HUB may
+    /// "Logitech G HUB is running. MyGearPanel still works, but G HUB may
     /// overwrite these values."
     pub g_hub_running: &'static str,
     /// Warning shown while SteelSeries GG runs (SteelSeries GG is a product
-    /// name): "SteelSeries GG is running. OmniGear still works, but
+    /// name): "SteelSeries GG is running. MyGearPanel still works, but
     /// SteelSeries GG may overwrite the OLED display."
     pub steelseries_gg_running: &'static str,
     /// Button that hides a message about a failure: "Dismiss".
@@ -109,7 +109,7 @@ pub struct Strings {
     /// A device did not give its current value, with the setting: "Could
     /// not read the polling rate."
     pub failure_read: fn(&str) -> String,
-    /// A device that connected did not let OmniGear set its values: "Could
+    /// A device that connected did not let MyGearPanel set its values: "Could
     /// not take over the settings of the device."
     pub failure_take_control: &'static str,
     /// Why a device failed, after one of the sentences above: "The device
@@ -128,13 +128,13 @@ pub struct Strings {
     pub reason_transport: &'static str,
     /// The settings file has no place (APPDATA is a Windows folder
     /// variable): "The settings cannot be saved: Windows names no folder
-    /// for them (APPDATA). They last until OmniGear closes."
+    /// for them (APPDATA). They last until MyGearPanel closes."
     pub save_no_location: &'static str,
     /// Writing the settings file failed: "Could not save the settings
-    /// file. The values last until OmniGear closes."
+    /// file. The values last until MyGearPanel closes."
     pub save_failed: &'static str,
     /// The search for devices could not start: "Could not start looking
-    /// for devices. Restart OmniGear."
+    /// for devices. Restart MyGearPanel."
     pub worker_failed: &'static str,
 
     // Update check.
@@ -151,11 +151,11 @@ pub struct Strings {
     /// Result of the check when nothing was ever released: "No releases have
     /// been published yet."
     pub update_no_releases: &'static str,
-    /// Result of the check when the running version is the newest: "OmniGear
+    /// Result of the check when the running version is the newest: "MyGearPanel
     /// is up to date."
     pub update_up_to_date: &'static str,
     /// Result of the check when a newer version exists, with that version:
-    /// "OmniGear 0.2.0 is available."
+    /// "MyGearPanel 0.2.0 is available."
     pub update_available: fn(&str) -> String,
     /// Result of the check when it failed, with the technical reason (in
     /// English): "Could not check for updates: no internet connection".
@@ -169,17 +169,17 @@ pub struct Strings {
     /// again".
     pub update_try_again: &'static str,
     /// Status while the download runs, with the version and the percent
-    /// downloaded: "Downloading OmniGear 0.2.0: 45%".
+    /// downloaded: "Downloading MyGearPanel 0.2.0: 45%".
     pub update_progress: fn(&str, u8) -> String,
     /// Status when the download or the installation failed, with the
     /// technical reason (in English): "Could not update: no internet
     /// connection".
     pub update_install_failed: fn(&str) -> String,
-    /// Status after the restart when the new version runs: "OmniGear was
+    /// Status after the restart when the new version runs: "MyGearPanel was
     /// updated to 0.2.0."
     pub update_installed: fn(&str) -> String,
     /// Status after the restart when the old version still runs, with the
-    /// version that was wanted: "Could not install OmniGear 0.2.0. This
+    /// version that was wanted: "Could not install MyGearPanel 0.2.0. This
     /// version keeps working."
     pub update_not_installed: fn(&str) -> String,
 
@@ -273,7 +273,7 @@ pub struct Strings {
     pub oled_metrics: &'static str,
     /// OLED metric label for the local clock: "Clock".
     pub oled_metric_clock: &'static str,
-    /// OLED metric label for the battery of a connected OmniGear device:
+    /// OLED metric label for the battery of a connected MyGearPanel device:
     /// "Connected device battery".
     pub oled_metric_battery: &'static str,
     /// OLED metric label for CPU utilization: "CPU load".

@@ -1,11 +1,11 @@
 # Collects the license texts that must go with omnigear-app.exe: the license
-# of OmniGear and the notices of everything built into the executable. The
+# of MyGearPanel and the notices of everything built into the executable. The
 # release workflow puts them next to the app, so the installer, the updates
 # and the portable zip carry them. CI runs it, too, so that a new dependency
 # without a license file is noticed before a release.
 #
 # Writes to the folder:
-#   LICENSE.txt               the license of OmniGear
+#   LICENSE.txt               the license of MyGearPanel
 #   THIRD-PARTY-NOTICES.txt   every crate in the executable, with its texts
 #   RUST-LIBRARY-NOTICES.html the Rust standard library, from the toolchain
 #
@@ -65,7 +65,7 @@ if ($missing.Count -gt 0) {
 
 $line = '=' * 78
 $parts = @(
-    "OmniGear contains the third-party software listed here. The installer and the`n" +
+    "MyGearPanel contains the third-party software listed here. The installer and the`n" +
     "updater (Setup.exe, Update.exe) are part of Velopack, see `"velopack`" below.`n" +
     'The notices of the Rust standard library are in RUST-LIBRARY-NOTICES.html.'
 )

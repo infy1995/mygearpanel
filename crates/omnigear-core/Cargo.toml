@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-core"
-description = "Core types and traits shared by all OmniGear drivers and frontends."
+description = "Core types and traits shared by all MyGearPanel drivers and frontends."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

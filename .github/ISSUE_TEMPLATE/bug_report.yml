@@ -9,7 +9,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: OmniGear version
+      label: MyGearPanel version
       description: Shown in the app (Settings, About).
       placeholder: "0.1.0"
     validations:
@@ -57,5 +57,5 @@ body:
     attributes:
       label: Diagnostic log (optional)
       description: |
-        In OmniGear open Settings → Open log folder, and attach `omnigear.log` (and `omnigear.old.log` if it is there).
+        In MyGearPanel open Settings → Open log folder, and attach `mygearpanel.log` (and `mygearpanel.old.log` if it is there).
         The log holds no serial numbers.

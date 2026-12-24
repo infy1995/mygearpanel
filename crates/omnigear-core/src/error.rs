@@ -1,4 +1,4 @@
-//! The error type shared by all OmniGear crates.
+//! The error type shared by all MyGearPanel crates.
 
 use crate::SettingKind;
 

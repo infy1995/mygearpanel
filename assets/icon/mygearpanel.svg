@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- MyGearPanel app icon, used at 32 px and above. The source of truth:
+       edit it here, then run scripts/icon.ps1 (see its header). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#243341"/>
+      <stop offset="1" stop-color="#0c1117"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#2bc4c4" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#2bc4c4" stop-opacity="0"/>
+    </radialGradient>
+    <!-- One gradient across the whole picture, so its parts match. -->
+    <linearGradient id="gear" gradientUnits="userSpaceOnUse" x1="40" y1="40" x2="216" y2="216">
+      <stop offset="0" stop-color="#7ff5e6"/>
+      <stop offset=".45" stop-color="#2bc4c4"/>
+      <stop offset="1" stop-color="#1f6fd1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile: Windows 11 style rounded square with a faint light edge. -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#fff" stroke-opacity=".1"/>
+  <circle cx="128" cy="128" r="104" fill="url(#glow)"/>
+
+  <!-- Headset: the band and two ear cups. -->
+  <path d="M60 130V116a68 68 0 0 1 136 0V130" fill="none" stroke="url(#gear)" stroke-width="15"/>
+  <rect x="42" y="112" width="34" height="54" rx="14" fill="url(#gear)"/>
+  <rect x="180" y="112" width="34" height="54" rx="14" fill="url(#gear)"/>
+
+  <!-- Mouse with its wheel. -->
+  <rect x="104" y="90" width="48" height="72" rx="24" fill="#e9fffc"/>
+  <rect x="124" y="102" width="8" height="18" rx="4" fill="#127a9c"/>
+
+  <!-- Keyboard: two rows of seven keys. -->
+  <rect x="54" y="180" width="148" height="38" rx="10" fill="url(#gear)"/>
+  <path d="M70 192H186M70 205H186" fill="none" stroke="#0f1720" stroke-width="8" stroke-dasharray="11 6.5"/>
+</svg>

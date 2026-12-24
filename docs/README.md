@@ -1,12 +1,12 @@
 # Documentation map
 
-> For: people and AI agents working on OmniGear. Contains: where to read for each kind of task.
+> For: people and AI agents working on MyGearPanel. Contains: where to read for each kind of task.
 
 Start with the row that matches what you want to do.
 
 | I want to ... | Read |
 | ------------- | ---- |
-| understand what OmniGear is, install or update it | [README.md](../README.md) |
+| understand what MyGearPanel is, install or update it | [README.md](../README.md) |
 | see which devices work | [DEVICES.md](DEVICES.md) |
 | build, run and check the code | [README.md](../README.md#building-and-checking) |
 | understand the layers and how updates work | [ARCHITECTURE.md](ARCHITECTURE.md) |

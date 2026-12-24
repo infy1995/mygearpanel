@@ -1,5 +1,5 @@
 # Link the Visual C++ runtime into the executables. Otherwise they need
-# VCRUNTIME140.dll, which a clean Windows does not have, and OmniGear does
+# VCRUNTIME140.dll, which a clean Windows does not have, and MyGearPanel does
 # not start there. A RUSTFLAGS environment variable replaces this setting, so
 # scripts/runtime-check.ps1 checks the built executables.
 [target.x86_64-pc-windows-msvc]

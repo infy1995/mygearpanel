@@ -11,7 +11,7 @@ says what you should see.
 mice, so no device is needed. It is optional and CI does not run it.
 
 It moves the mouse, clicks and presses keys: run it in a virtual machine or
-Windows Sandbox, or do not touch the computer until it ends. Close OmniGear
+Windows Sandbox, or do not touch the computer until it ends. Close MyGearPanel
 first. The taskbar must not hide itself and no program may be full screen.
 
 ```powershell
@@ -54,7 +54,7 @@ still to be done by hand.
    Exit from the tray menu. The process ends and no ghost tray icon stays
    (hover the area to check). Script: `close-keeps-running` closes the window,
    `exit-no-icon` chooses Exit after a hidden start.
-7. **Second launch while hidden.** Close the window, then start OmniGear
+7. **Second launch while hidden.** Close the window, then start MyGearPanel
    again. The hidden window comes to the front; no second process stays.
    Script: `second-launch`, after a hidden start.
 8. **Low battery.** With the tray icon hidden (not pinned), let a device drop
@@ -63,7 +63,7 @@ still to be done by hand.
    Script: `low-battery`, one drop to 15 %; judge its screenshot.
 9. **Mixed DPI.** With two monitors at different scaling, the tray icon's size
    follows the taskbar it is on.
-10. **Widget click.** Click a real widget: the OmniGear window comes to the
+10. **Widget click.** Click a real widget: the MyGearPanel window comes to the
     front, on that device's page. Click again: the window hides. Another click
     shows it again. Script: `widget-click`, without the page.
 11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" for
@@ -73,10 +73,10 @@ still to be done by hand.
     device's name and level (e.g. "Mouse 87%") and follows the level when it
     changes.
 13. **Notification click.** Click the low-battery notification (check 8). The
-    OmniGear window comes to the front.
+    MyGearPanel window comes to the front.
 14. **Start with Windows.** Install a release build, then sign out and in. No
     window opens; the widgets (or the tray icon) appear and the mouse has its
-    saved settings. Task Manager, Startup apps, lists OmniGear. Turn off "Start
+    saved settings. Task Manager, Startup apps, lists MyGearPanel. Turn off "Start
     with Windows" in Settings: the entry disappears; turn it on: it returns.
     After an update the entry still works. Uninstalling removes it. A build
     started with `cargo run` never adds an entry.
@@ -85,24 +85,24 @@ still to be done by hand.
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
     as before. Script: `device-lost`, without the tooltip; judge its screenshot.
 16. **Log folder.** In Settings click "Open log folder". File Explorer opens
-    `%APPDATA%\OmniGear` with `omnigear.log` in it; if the folder was
+    `%APPDATA%\MyGearPanel` with `mygearpanel.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
     does nothing.
 17. **Install an update.** Install a version older than the newest release and
     change a device setting and a preference. In Settings click "Check for
     updates", then "Update and restart". The percent and the bar grow and the
-    window still reacts. OmniGear closes and starts again on the Settings page
-    with "OmniGear was updated to ..."; the setting and the preference are
+    window still reacts. MyGearPanel closes and starts again on the Settings page
+    with "MyGearPanel was updated to ..."; the setting and the preference are
     kept.
 18. **Failed download.** As in check 17, but disconnect the network before you
     click "Update and restart". The page says "Could not update: ..." with a
-    "Try again" button, and the app keeps working. Exit and start OmniGear: it
+    "Try again" button, and the app keeps working. Exit and start MyGearPanel: it
     is still the old version and installs nothing by itself. Connect the
     network, check again and update: it works.
 19. **Failed install.** As in check 17, but first keep a file in the `current`
     folder of the installed app open in another program. The updater reports
     an error, then the old version starts on the Settings page with "Could
-    not install OmniGear ...". Exit and start OmniGear: it installs nothing
+    not install MyGearPanel ...". Exit and start MyGearPanel: it installs nothing
     by itself. Close the other program and update again: it works.
 20. **Silent connection.** As in check 17, but while the percent grows cut the
     internet behind the router (unplug its line, keep the network adapter of
@@ -116,7 +116,7 @@ still to be done by hand.
     The OLED updates at the chosen interval. Lock the session (`Win+L`) or put
     the computer to sleep: the display clears to black and stops updating.
     Unlock or wake: the live stats redraw (even if the battery level did not
-    change). Turn the switch off or exit OmniGear: the display clears to black.
+    change). Turn the switch off or exit MyGearPanel: the display clears to black.
     *(Note: on a laptop with both integrated and discrete NVIDIA graphics,
     enabling NVIDIA GPU temperature may wake the discrete GPU.)*
 

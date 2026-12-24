@@ -1,4 +1,4 @@
-//! Core types and traits of OmniGear.
+//! Core types and traits of MyGearPanel.
 //!
 //! This crate knows nothing about specific vendors or the operating system.
 //! It defines the shared vocabulary every other crate speaks:

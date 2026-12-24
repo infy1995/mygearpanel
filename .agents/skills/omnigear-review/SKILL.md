@@ -1,9 +1,9 @@
 ---
 name: omnigear-review
-description: Review an OmniGear pull request (by number) or the current branch before a pull request, checking for bugs and against the project's own rules (layers, Stay light, devices and protocol sources, texts, commits, docs). Use when asked to review a pull request or a branch in this repository.
+description: Review a MyGearPanel pull request (by number) or the current branch before a pull request, checking for bugs and against the project's own rules (layers, Stay light, devices and protocol sources, texts, commits, docs). Use when asked to review a pull request or a branch in this repository.
 ---
 
-# OmniGear review
+# MyGearPanel review
 
 Argument: a pull request number, or nothing to review the current branch
 against `origin/main`.

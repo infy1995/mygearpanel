@@ -4,7 +4,7 @@
 
 ## Tested
 
-These models were used with OmniGear on real hardware. Each vendor table is
+These models were used with MyGearPanel on real hardware. Each vendor table is
 generated from `MODELS` in its driver crate; a test fails when the two differ.
 After changing a vendor's `MODELS`, regenerate its table with
 `OMNIGEAR_BLESS=1 cargo test -p omnigear-<vendor> --test devices_doc` and
@@ -22,7 +22,7 @@ Change these settings in the app, or with the `omnigear` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).
 
-The mouse does not store these settings: OmniGear saves them and sends them
+The mouse does not store these settings: MyGearPanel saves them and sends them
 again every time the mouse connects, so keep it running.
 
 ### SteelSeries
@@ -40,7 +40,7 @@ them. The protocol behind them: [protocols/steelseries.md](protocols/steelseries
 
 Any other Logitech mouse that speaks HID++ 2.0 and has the features
 "Extended adjustable DPI" (`0x2202`) and "Extended adjustable report rate"
-(`0x8061`) should work. OmniGear finds it, reads its limits from the mouse
+(`0x8061`) should work. MyGearPanel finds it, reads its limits from the mouse
 itself and lists it as an untested "Logitech HID++ mouse" with the name the
 mouse gives. Nobody has tried one yet, so expect surprises.
 
@@ -49,7 +49,7 @@ Older Logitech mice that have the earlier DPI and report rate features
 features.
 
 Other SteelSeries keyboards, also other Apex models such as the TKL or Gen 3,
-are not supported yet: OmniGear does not list them.
+are not supported yet: MyGearPanel does not list them.
 
 Headsets are not supported yet. To add a device, see
 [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md).

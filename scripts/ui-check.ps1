@@ -8,7 +8,7 @@
 # Sandbox, or leave the computer alone until it ends. The taskbar must not hide
 # itself and no program may be full screen: the checks look at the taskbar.
 #
-# It refuses to start while OmniGear runs, and closes only the copies it
+# It refuses to start while MyGearPanel runs, and closes only the copies it
 # started. Screenshots and the messages of the app go to target/ui-check.
 #
 # Usage (from PowerShell 5.1 or 7, in the repository):
@@ -230,7 +230,7 @@ function Get-Widgets {
     if (-not $taskbar) {
         return
     }
-    [Desktop]::FindWindows($taskbar.Handle, 'OmniGearTaskbarWidget', $app.Id) | ForEach-Object {
+    [Desktop]::FindWindows($taskbar.Handle, 'MyGearPanelTaskbarWidget', $app.Id) | ForEach-Object {
         [pscustomobject]@{
             Handle = $_
             Visible = [Desktop]::IsWindowVisible($_)
@@ -241,7 +241,7 @@ function Get-Widgets {
 
 # The window of the app (it also exists while it is hidden), or $null.
 function Get-AppWindow {
-    $window = [Desktop]::FindWindows([IntPtr]::Zero, 'OmniGearWindow', $app.Id) | Select-Object -First 1
+    $window = [Desktop]::FindWindows([IntPtr]::Zero, 'MyGearPanelWindow', $app.Id) | Select-Object -First 1
     if ($window) {
         [pscustomobject]@{
             Handle = $window
@@ -403,7 +403,7 @@ function Read-Tray {
     $buttons = @(if ($taskbar) { Get-TrayButtons $taskbar.Handle })
     $overflow = Get-TrayOverflow
     $hidden = @(if ($overflow) { Get-TrayButtons $overflow })
-    $icon = $buttons + $hidden | Where-Object { $_.IsApp -and $_.Name -like 'OmniGear*' } | Select-Object -First 1
+    $icon = $buttons + $hidden | Where-Object { $_.IsApp -and $_.Name -like 'MyGearPanel*' } | Select-Object -First 1
     if ($icon) {
         return [pscustomobject]@{ Rect = $icon.Rect; Reason = $null }
     }
@@ -499,7 +499,7 @@ function Close-TrayOverflow {
 # Starts the app with one simulated mouse, a clean sample folder and
 # $Preferences as the lines of its app.txt, and waits for its window.
 function Start-App([string[]]$Arguments = @(), [string[]]$Preferences = @()) {
-    $folder = Join-Path ([IO.Path]::GetTempPath()) 'OmniGear-sample'
+    $folder = Join-Path ([IO.Path]::GetTempPath()) 'MyGearPanel-sample'
     if (Test-Path $folder) {
         Remove-Item $folder -Recurse -Force
     }
@@ -743,7 +743,7 @@ Add-Case 'second-launch' 'a second start shows the hidden window and ends' {
     # happens after this check, the empty folder keeps the real settings safe.
     Assert-That (-not $app.HasExited) 'the first copy ended'
     $realAppData = $env:APPDATA
-    $emptyFolder = Join-Path ([IO.Path]::GetTempPath()) "OmniGear-ui-check-$PID"
+    $emptyFolder = Join-Path ([IO.Path]::GetTempPath()) "MyGearPanel-ui-check-$PID"
     New-Item -ItemType Directory -Force $emptyFolder | Out-Null
 
     $second = $null
@@ -837,8 +837,8 @@ $Exe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
 Initialize-Desktop
-if ([Desktop]::FindWindows([IntPtr]::Zero, 'OmniGearWindow', 0).Count -gt 0) {
-    Stop-Script 'OmniGear is already running. Close it first (Exit in its menu).'
+if ([Desktop]::FindWindows([IntPtr]::Zero, 'MyGearPanelWindow', 0).Count -gt 0) {
+    Stop-Script 'MyGearPanel is already running. Close it first (Exit in its menu).'
 }
 
 if (-not $Yes) {

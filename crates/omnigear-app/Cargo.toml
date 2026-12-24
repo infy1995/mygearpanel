@@ -1,6 +1,6 @@
 [package]
 name = "omnigear-app"
-description = "Desktop app of OmniGear (native Windows UI, Velopack updates)."
+description = "Desktop app of MyGearPanel (native Windows UI, Velopack updates)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

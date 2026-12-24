@@ -2,7 +2,7 @@
 
 > For: contributors and agents who need the big picture. Contains: the layers, how they depend on each other, and updates.
 
-OmniGear is split into layers. Each layer only depends on the layers below it.
+MyGearPanel is split into layers. Each layer only depends on the layers below it.
 
 ```text
 +-----------------------------------------------+
@@ -108,9 +108,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     mice, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on
     standard input change the mice (`add`, `1 15`, `1 80 charging`, `1 off`,
-    `1 on`). This mode keeps its files in `%TEMP%\OmniGear-sample`, never
+    `1 on`). This mode keeps its files in `%TEMP%\MyGearPanel-sample`, never
     changes the start with Windows and does not start (exit code 1) while
-    another OmniGear runs.
+    another MyGearPanel runs.
   - The shell (Windows): after every update `omnigear-app` describes it as a
     `ShellState` (`omnigear-ui/src/shell.rs`: the widgets, the tray menu and
     lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `omnigear-win`
@@ -132,7 +132,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     notifications (a click on one acts as a click on the icon); `paint.rs`
     paints the main window; `window.rs` (`Shell`) hides the window instead of
     closing it, and removes the tray icon before the window is destroyed on
-    exit. `omnigear-app` keeps `preferences.rs` (`%APPDATA%\OmniGear\app.txt`:
+    exit. `omnigear-app` keeps `preferences.rs` (`%APPDATA%\MyGearPanel\app.txt`:
     `close_to_tray`, `start_with_windows`, `taskbar.<vid:pid>`, written by a
     small thread of its own)
     and `low_battery.rs` (one notification per drop, also with the widget off).
@@ -214,15 +214,15 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a vendor app runs, the worker holds its process open
   (`omnigear_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
-  `%APPDATA%\OmniGear\omnigear.log` (`devices::log_path`: raw
-  bytes of the notifications of features OmniGear uses, once per connection
+  `%APPDATA%\MyGearPanel\mygearpanel.log` (`devices::log_path`: raw
+  bytes of the notifications of features MyGearPanel uses, once per connection
   the index of each other feature that sends some, device events, rescans,
   once per run why a device that answered is not supported, every value sent
   or read; no reports of buttons or keys, though a DPI change made with a
   button may show as a DPI event; no serial numbers), renamed to
-  `omnigear.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
-  stays out of `%LOCALAPPDATA%\OmniGear`, the
-  install folder: any file there makes the installer say that OmniGear is
+  `mygearpanel.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
+  stays out of `%LOCALAPPDATA%\MyGearPanel`, the
+  install folder: any file there makes the installer say that MyGearPanel is
   already installed.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
@@ -264,12 +264,12 @@ git tag v0.2.0 + push
      checks tag == workspace version, tests, builds omnigear-app.exe
   -> vpk pack: Setup.exe, full package, delta from the previous release
   -> vpk upload: GitHub Release v0.2.0
-  -> gh api: renames the installer to OmniGear-Setup.exe
+  -> gh api: renames the installer to MyGearPanel-Setup.exe
   -> installed app: "Check for updates" (updates.rs) asks GitHub Releases
   -> "Update and restart": downloads the package, starts Update.exe, exits
   -> Update.exe: waits for the exit, replaces the files, starts the app with
      --updated-to 0.2.0
-  -> Settings: "OmniGear was updated to 0.2.0."
+  -> Settings: "MyGearPanel was updated to 0.2.0."
 ```
 
 - `VelopackApp::build().run()` is the first call in `main`: during install,

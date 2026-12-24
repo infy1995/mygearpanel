@@ -19,7 +19,7 @@ follows, and where to find the rest.
 - Git hooks (`.githooks/`: commit-msg, pre-commit) are installed; never
   bypass them (`--no-verify` is forbidden). Guardrails: CONTRIBUTING.md.
 - This project is built, tested and run on Windows (MSVC toolchain), not in
-  WSL. This is an exception for OmniGear only; it overrides the global
+  WSL. This is an exception for MyGearPanel only; it overrides the global
   "test in WSL, nothing on Windows" rule just here. Linux is covered by CI
   (`scripts/check.sh` has the same steps for Linux machines).
 - Never copy code from other projects (HeadsetControl, Solaar, OpenRGB, ...):
@@ -27,14 +27,14 @@ follows, and where to find the rest.
   numbers) may be used; they go in `docs/protocols/<vendor>.md` with sources.
 - Before using an external crate's API, check its current docs for the
   version in `Cargo.toml`; do not rely on memory.
-- OmniGear stays light. Before changing work in the background or adding a
+- MyGearPanel stays light. Before changing work in the background or adding a
   dependency, read CONTRIBUTING.md "Stay light": no polling, and measure.
 - Never write firmware-related code.
 - Everything on GitHub and in the repository is in English, also when you
   talk to the owner in another language (CONTRIBUTING.md, "Language").
 - No AI attribution anywhere: no `Co-Authored-By`, no "Generated with ..." in
   commits, PRs, code or docs. The one exception, chosen by the owner, is the
-  sentence "OmniGear is built with the help of Claude AI." in README.md.
+  sentence "MyGearPanel is built with the help of Claude AI." in README.md.
   Commits use Conventional Commits. Before writing a commit message (also
   in a plan you hand to other agents), read CONTRIBUTING.md "Commits":
   `feat`, `fix` and `perf` are for users and end up in the changelog;

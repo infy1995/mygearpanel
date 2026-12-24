@@ -12,7 +12,7 @@ colors in the app) are in
 
 ## Character
 
-OmniGear is dark, flat and calm, and feels at home on Windows 11. Its own
+MyGearPanel is dark, flat and calm, and feels at home on Windows 11. Its own
 look comes from the layout and the palette, not from decoration:
 
 - a sidebar with the devices on the left, Settings pinned at its bottom;

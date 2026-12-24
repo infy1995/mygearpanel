@@ -1,4 +1,4 @@
-//! The SteelSeries keyboards OmniGear knows.
+//! The SteelSeries keyboards MyGearPanel knows.
 
 use omnigear_core::{DeviceKind, OledSpec};
 
@@ -42,7 +42,7 @@ pub struct Model {
     pub kind: DeviceKind,
     /// Dimensions of the OLED display, if present.
     pub oled: Option<OledSpec>,
-    /// Whether OmniGear was tried on this model.
+    /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
 }
 

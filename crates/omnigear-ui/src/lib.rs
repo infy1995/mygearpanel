@@ -1,4 +1,4 @@
-//! Platform independent UI of OmniGear: theme, layout, widgets and input.
+//! Platform independent UI of MyGearPanel: theme, layout, widgets and input.
 //!
 //! This crate draws nothing itself and calls no OS function. It describes
 //! the screen as a tree of [`Element`]s built from reusable widgets

@@ -285,7 +285,7 @@ mod tests {
         }
 
         fn package(&self) -> PathBuf {
-            self.0.join("OmniGear-0.2.0-full.partial")
+            self.0.join("MyGearPanel-0.2.0-full.partial")
         }
 
         fn file_count(&self) -> usize {

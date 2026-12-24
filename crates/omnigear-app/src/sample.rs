@@ -129,7 +129,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
 /// saved settings of the user.
 #[must_use]
 pub fn folder() -> PathBuf {
-    std::env::temp_dir().join("OmniGear-sample")
+    std::env::temp_dir().join("MyGearPanel-sample")
 }
 
 /// A wired keyboard without a battery and without settings.
@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn folder_is_not_the_app_data_folder() {
-        assert!(folder().ends_with("OmniGear-sample"));
+        assert!(folder().ends_with("MyGearPanel-sample"));
     }
 
     #[test]
