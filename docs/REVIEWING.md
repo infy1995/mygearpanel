@@ -114,8 +114,9 @@ checks. Do not repeat them; check that CI ran and passed.
 - **Docs** ([Documentation](../CONTRIBUTING.md#documentation),
   [Keeping the docs true](README.md#keeping-the-docs-true)). Are CLI.md,
   DEVICES.md, MANUAL_TESTS.md and the others updated with the change?
-- **Attribution** ([AGENTS.md](../AGENTS.md)). No AI attribution in commits,
-  code, docs or the description.
+- **Attribution** ([AGENTS.md](../AGENTS.md)). No AI attribution in code or
+  docs. In commits and the description it is the author's choice: do not
+  report it.
 
 ## Report
 
@@ -158,8 +159,8 @@ to.
   ```
 
 - **Tone:** English, friendly and neutral, about the code and not the person.
-  No AI attribution, no names of other programs on the owner's computer, no
-  serial numbers or local paths.
+  No AI attribution unless the person you work for asks for it, no names of
+  other programs on the owner's computer, no serial numbers or local paths.
 
 Write the review to a JSON file outside the repository. `commit_id` is the
 full hash of the reviewed commit, `line` is the line number in the new version

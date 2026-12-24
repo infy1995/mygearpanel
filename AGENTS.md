@@ -32,10 +32,12 @@ follows, and where to find the rest.
 - Never write firmware-related code.
 - Everything on GitHub and in the repository is in English, also when you
   talk to the owner in another language (CONTRIBUTING.md, "Language").
-- No AI attribution anywhere: no `Co-Authored-By`, no "Generated with ..." in
-  commits, PRs, code or docs. The one exception, chosen by the owner, is the
+- Do not add AI attribution on your own: no `Co-Authored-By`, no "Generated
+  with ..." in commits, PRs, code or docs. Contributors may choose to have it
+  in their own commits and pull requests: add it there only when the person
+  you work for asks for it. Code and docs stay without it, except for the
   sentence "MyGearPanel is built with the help of Claude AI." in README.md.
-  Commits use Conventional Commits. Before writing a commit message (also
+- Commits use Conventional Commits. Before writing a commit message (also
   in a plan you hand to other agents), read CONTRIBUTING.md "Commits":
   `feat`, `fix` and `perf` are for users and end up in the changelog;
   everything internal is `refactor`, `test`, `docs` or `chore`.
