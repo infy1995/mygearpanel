@@ -15,6 +15,7 @@ Start with the row that matches what you want to do.
 | write protocol notes or a capture file | [protocols/README.md](protocols/README.md) |
 | learn how Logitech HID++ 2.0 works | [protocols/logitech.md](protocols/logitech.md) |
 | learn how the SteelSeries Apex OLED display works | [protocols/steelseries.md](protocols/steelseries.md) |
+| learn how the settings of a Turtle Beach headset are read and changed | [protocols/turtle-beach.md](protocols/turtle-beach.md) |
 | use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
 | look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
 | test the taskbar widget, the tray, updates and the OLED display by hand or with a script | [MANUAL_TESTS.md](MANUAL_TESTS.md) |

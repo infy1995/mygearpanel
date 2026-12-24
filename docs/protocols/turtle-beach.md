@@ -1,0 +1,180 @@
+# Turtle Beach headset protocol
+
+> For: driver authors. Contains: how the settings of the Stealth Pro II are read and changed, with sources, and open questions.
+
+The protocol of the Turtle Beach Stealth Pro II headset, spoken with its USB
+transmitter. The headset stores its settings itself and confirms a change.
+Every row below was seen in the USB traffic of one real headset.
+
+## Device IDs
+
+| Device | Connection | Vendor ID | Product ID | Interface / usage page |
+| ------ | ---------- | --------- | ---------- | ---------------------- |
+| Stealth Pro II | USB transmitter | `0x10F5` | `0x2287` | interface 3, usage page `0xFF13`, usage `0x0001` |
+
+A headset can be paired with a second transmitter, also in another computer.
+We have not seen one yet.
+
+Vendor application process names observed on Windows (Swarm II):
+`Turtle Beach Swarm II.exe`, `Turtle Beach Device Service.exe`,
+`Turtle Beach Swarm II Session Monitor.exe`,
+`Turtle Beach Global System Media Control.exe`. Which of them talk to the
+headset is not known.
+
+## Report format
+
+Reports carry frames, a frame carries one CoAP message, and the message
+carries JSON.
+
+| Direction | Report | Layout |
+| --------- | ------ | ------ |
+| to the headset | output report `0x06`, 62 bytes, padded with `00` | `06 <length A> 05 5A <length B> 02 99 <CoAP message>` |
+| from the headset | input report `0x07`, 62 bytes | `07 <payload length> 00 <payload>` |
+
+- Lengths A and B are 16 bits, little endian. B counts the bytes from
+  `02 99` to the end of the message; A is B + 4.
+- The payloads of the input reports form one stream. A frame in it is
+  `05 5B <length B> 02 99 <CoAP message>`. A frame can span several reports,
+  and a report can hold the end of one frame and the start of the next, so
+  join the payloads and cut them by length B.
+- Frames with other bytes in place of `02 99` exist (see "Open questions").
+  Skip them by their length.
+- **Only one program should read at a time.** A report is handed out once, so
+  two readers would take parts of each other's answers.
+
+Source: [S1]; the output frame also [S2].
+
+### Messages
+
+Standard CoAP (RFC 7252, observe: RFC 7641), version 1 with an 8-byte token.
+`mm mm` is the message ID, `tt` the token; both count up by one per request.
+
+| Message | Bytes |
+| ------- | ----- |
+| read a record and observe it | `48 01 mm mm <token> 61 00 53 <name>`: GET, Observe 0, Uri-Path = the 3-letter name |
+| write | `48 03 mm mm <token> B7 73 65 74 5F 6B 76 70 FF <JSON>`: PUT, Uri-Path `set_kvp` |
+| reply to a read | `68 45 mm mm <token> <options> FF <JSON>`: message ID and token of the request |
+| reply to a write | `68 43 mm mm <token>`: no payload, after 0.10 to 0.24 s |
+| change notification | `58 45 mm mm <token> 61 <sequence> <options> FF <JSON>`: non-confirmable |
+| notification refused by the computer | `70 00 mm mm`: reset, sent for a token the program does not know |
+
+The path byte `53` stands for "option 11, 3 bytes"; it is not a letter of the
+name. Source: [S1]; the read request also [S2].
+
+## Commands
+
+### Read a record
+
+- Request: a GET for the name of the record, e.g. `GSI`.
+- Response: `{"OR":"GSI","KVP":{"240":"100","250":"0", ...}}`, with every key
+  of the record. Keys are lower case hexadecimal without `0x`, and all values
+  are text.
+- After a read with Observe the headset sends changes of the record as
+  `{"UP":"Mic","KVP":{"620":"0"}}`, with only the keys that changed.
+- A GET for `index` answers with the names of all 26 records.
+- Source: [S1], [S2]
+
+### Write a value
+
+- Request: a PUT with one key, e.g. `{"0x620":"30"}`. Here the key starts with
+  `0x`, unlike in the answers.
+- Response: an empty reply, and a change notification with the value the
+  headset took. It can differ from the one sent: an equalizer band set to
+  `51` came back as `50`, and `-52` as `-50`.
+- Source: [S1]
+
+### Status
+
+Read only.
+
+| Record | Key | Meaning | Values |
+| ------ | --- | ------- | ------ |
+| `GSI` | `240` | battery | 0 to 100 % |
+| `GSI` | `250` | charging cable connected | 0, 1 |
+| `Mic` | `600` | microphone muted with the button on the headset | 0, 1 |
+
+Source: [S1], the battery and charging also [S2].
+
+### Settings
+
+| Record | Key | Setting | Values |
+| ------ | --- | ------- | ------ |
+| `GSI` | `280` | auto shut-off | 0 never, 1 after 5 min, 2 after 10 min, 3 after 20 min, 4 after 30 min |
+| `GSI` | `2e0` | wake on motion | 0, 1 |
+| `3DT` | `500` | audio driver mode | 0 Turtle Beach, 1 Waves, 2 Dolby |
+| `Mic` | `610` | microphone sensitivity | 0 to 100 |
+| `Mic` | `620` | microphone monitoring (sidetone) | 0 to 100 |
+| `SAF` | `700` | noise gate | 0, 1 |
+| `SAF` | `710` | noise gate level | 0 to 100 |
+| `SAF` | `720` | Superhuman Hearing | 0, 1 |
+| `SAF` | `730` | Superhuman Hearing mode | 0 Legacy, 1 Footsteps, 2 Gunshots |
+| `SAF` | `740` | Superhuman Hearing level | 0 to 100 |
+| `SAF` | `750` | noise cancellation | 0, 1 |
+| `SAF` | `760` | balance | 0 ambient sound to 100 noise cancellation |
+| `Enc` | `a20` | function of the wheel | 1 microphone monitoring, 2 game/chat mix, 3 bass, 4 treble, 5 noise gate |
+| `Btn` | `b20` | function of the button | 0 noise cancellation, 1 next game preset, 2 noise gate |
+| `AQG` | `1210` | game equalizer preset | 0 custom, 1 Signature, 2 Bass, 3 Bass & Treble, 4 Vocal |
+| `AQG` | `1220` to `1290`, `12a0`, `12b0` | game equalizer bands: 32, 63, 125, 250, 500 Hz, 1, 2, 4, 8, 16 kHz | tenths of a dB, -90 to 90 |
+| `AQM` | `1310` | microphone equalizer preset | 0 custom, 1 Signature, 2 Full, 3 Clarity, 4 Smooth |
+| `AQM` | `1320` to `1390`, `13a0`, `13b0` | microphone equalizer bands: 100, 160, 250, 400, 630 Hz, 1, 1.6, 2.5, 4, 6.3 kHz | tenths of a dB, -90 to 90 |
+| `TX1` | `401`, `402` | brightness of charging hub LED 1 and 2 | 0 to 100 |
+
+- Moving a band makes the preset 0 (custom) and clears its name (`12c0`,
+  `13c0`); choosing a preset sets the bands. Everything that changed arrives
+  in one notification.
+- `610` follows the microphone level of Windows. The vendor application first
+  sets that level (USB audio request SET_CUR), the headset reports the new
+  `610`, and only then the application writes `0x610` with the same value.
+- `401` and `402` are only for writing. They are read as the second and third
+  value of `control` in record `TX1`:
+  `{"OR":"TX1","KVP":{"400":{"info":[...],"control":["0","51","100"]}}}`.
+- The ends of the ranges are the ends of the sliders in the vendor
+  application. The values we saw are in the capture file.
+- The other values of `control`, `info` and the keys that are not listed here
+  are not understood.
+- Source: [S1]
+
+## Privacy
+
+The records `Inf`, `BT` and `TX1` to `TX4` hold device addresses, and `GSI`
+holds the name of the headset (`220`). Never log or commit their raw text.
+
+## Open questions
+
+Observed but not understood. Never send these to a device.
+
+- Whether input reports arrive without asking. The vendor application asks
+  for them all the time (GET_REPORT, about 2,700 times a second). The driver
+  must not do that (CONTRIBUTING.md, "Stay light").
+- What a refused write and a sleeping or switched-off headset answer.
+- Whether a session needs a first message. The vendor application starts with
+  a frame that has `07 1c` in place of `02 99` and the single byte `00`, and
+  the headset answers with the same bytes.
+- Whether writing `0x610` alone changes the microphone sensitivity.
+- Whether `500` changes anything while the vendor application is not running.
+- The rounding step of the bands. The presets also hold values such as 35 and
+  -11.
+- `290` goes from 3 to 5 while the charging cable is connected.
+- The records `CEC`, `CG1` to `CG5` and `CM1` to `CM5`: the last ten hold a
+  name and ten bands each, all empty here, so probably saved presets.
+- Whether the computer can mute the microphone (`600`).
+- Whether a second transmitter speaks the same protocol.
+
+## Decisions
+
+- We use only our own USB recordings, the answers of the headset and public
+  facts. The vendor application was not decompiled, and nothing was taken
+  from its code or its files.
+- The headset keeps its settings, and it can be used with two computers. So
+  the driver reads them on connect and writes a value only when the user
+  changes it.
+
+## Sources
+
+Knowledge, not code: we cite where a fact comes from; we never copy code
+from it.
+
+- [S1] Own USB capture of a Stealth Pro II, 2026-12-25:
+  [captures/turtle-beach-stealth-pro-ii.md](captures/turtle-beach-stealth-pro-ii.md).
+- [S2] BatteryHub, <https://github.com/ferloom/Wireless-Device-Battery-Monitor>:
+  the read request, `240` and `250`. Confirmed by [S1].
