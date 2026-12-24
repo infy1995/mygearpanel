@@ -5,7 +5,7 @@
 A review looks for bugs and checks the change against the rules of this
 project. The rules are not repeated here: each checklist item links to the
 section that defines them. Agents can start this review with the
-`omnigear-review` skill.
+`mygearpanel-review` skill.
 
 ## Procedure
 
@@ -63,15 +63,15 @@ checks. Do not repeat them; check that CI ran and passed.
   without it ([Tests](../CONTRIBUTING.md#tests))?
 - **Existing users.** What changes for somebody who does not use the new
   feature or device? Follow every list, default and "first one" the change
-  adds an entry to, in the app and in the `omnigear` command: does the old
-  choice still win?
+  adds an entry to, in the app and in the `mygearpanel-cli` command: does the
+  old choice still win?
 - **The issue.** Does the change meet every condition in the issue? Does the
   code do what the description says?
 - **Layers** ([Layers](ARCHITECTURE.md#layers), "What goes where" in
   [Workspace layout](../CONTRIBUTING.md#workspace-layout)). Is each new piece in the
-  right crate? No OS calls and no vendor knowledge in `omnigear-core`; no
-  device opened outside `omnigear-win`; no `unsafe` outside it; only
-  `omnigear-devices` knows every driver. Is ARCHITECTURE.md still true?
+  right crate? No OS calls and no vendor knowledge in `mygearpanel-core`; no
+  device opened outside `mygearpanel-win`; no `unsafe` outside it; only
+  `mygearpanel-devices` knows every driver. Is ARCHITECTURE.md still true?
 - **Drivers** ([Driver crate structure](../CONTRIBUTING.md#driver-crate-structure),
   [Hardware I/O only through `Transport`](../CONTRIBUTING.md#hardware-io-only-through-transport)).
   Are the standard files there? Is `protocol.rs` pure, are models rows

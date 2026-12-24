@@ -1,0 +1,239 @@
+//! Polish texts.
+
+use crate::{Language, PluralCategory, Strings};
+
+/// Every text in Polish.
+pub(crate) const PL: Strings = Strings {
+    devices: "Urządzenia",
+    no_devices: "Nie znaleziono obsługiwanych urządzeń.",
+    no_devices_hint: "Podłącz obsługiwaną mysz, klawiaturę lub słuchawki – pojawią się tutaj.",
+    about: "O programie",
+    about_description: "Jedna lekka aplikacja do ustawień myszy, klawiatury i słuchawek, \
+                        bez względu na producenta. Otwarte oprogramowanie na licencji \
+                        GPL-3.0-or-later.",
+    open_log_folder: "Otwórz folder z logami",
+    language: "Język",
+    settings: "Ustawienia",
+    updates: "Aktualizacje",
+
+    searching_devices: "Szukanie urządzeń...",
+    not_connected: "Brak połączenia",
+    not_connected_hint: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem. Te wartości \
+                         zostaną ustawione, gdy znów się połączy.",
+    battery_level,
+    battery_not_connected,
+    dpi_separate_xy: "Osobno dla osi X i Y",
+    lift_off: "Odległość od powierzchni (LOD)",
+    lift_off_hint: "Jak wysoko można unieść mysz, zanim przestanie śledzić ruch.",
+    lift_off_auto_hint: "Gdy tryb powierzchni myszy jest automatyczny, mysz może sama \
+                         dobierać tę odległość.",
+    lift_off_low: "Niska",
+    lift_off_medium: "Średnia",
+    lift_off_high: "Wysoka",
+    rates_wireless: "Wartości dla połączenia bezprzewodowego",
+    rates_wired: "Wartości dla połączenia przewodowego",
+    g_hub_running: "Logitech G HUB jest uruchomiony. MyGearPanel nadal działa, ale G HUB może \
+                    nadpisać te wartości.",
+    steelseries_gg_running: "SteelSeries GG jest uruchomiony. MyGearPanel nadal działa, ale \
+                             SteelSeries GG może nadpisywać podświetlenie i ekran OLED.",
+    dismiss: "Zamknij",
+    setting_dpi: "czułość",
+    setting_dpi_xy: "czułość X/Y",
+    setting_polling_rate: "częstotliwość raportowania",
+    setting_lift_off: "odległość od powierzchni (LOD)",
+    setting_lighting: "podświetlenie",
+    setting_brightness: "jasność",
+    setting_all: "wszystkie ustawienia",
+    failure_apply,
+    failure_restore,
+    failure_read,
+    failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
+    reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",
+    reason_timed_out: "Urządzenie nie odpowiedziało na czas.",
+    reason_invalid_value: "Urządzenie nie przyjmuje tej wartości; niczego nie wysłano.",
+    reason_unsupported: "Urządzenie nie ma tego ustawienia.",
+    reason_protocol: "Urządzenie odpowiedziało błędem.",
+    reason_transport: "Windows nie może połączyć się z urządzeniem.",
+    save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
+                       (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
+    save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \
+                  MyGearPanel.",
+    worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom MyGearPanel ponownie.",
+
+    check_for_updates: "Sprawdź aktualizacje",
+    checking_for_updates: "Sprawdzanie aktualizacji...",
+    check_again: "Sprawdź ponownie",
+    asking_github: "Łączenie z GitHub Releases...",
+    update_no_releases: "Nie opublikowano jeszcze żadnej wersji.",
+    update_up_to_date: "Masz najnowszą wersję MyGearPanel.",
+    update_available,
+    update_failed,
+    update_and_restart: "Zaktualizuj i uruchom ponownie",
+    downloading_update: "Pobieranie...",
+    update_try_again: "Spróbuj ponownie",
+    update_progress,
+    update_install_failed,
+    update_installed,
+    update_not_installed,
+
+    gallery_title: "Galeria komponentów",
+    gallery_subtitle: "Wszystkie wspólne elementy mygearpanel-ui z przykładowymi wartościami",
+    gallery_tabs: ["Przegląd", "Wydajność", "Podświetlenie", "Przyciski"],
+    connection_wireless: "Odbiornik bezprzewodowy",
+    connection_cable: "Kabel",
+    sensitivity: "Czułość",
+    unit_dpi: "DPI",
+    dpi_stage,
+    dpi_hint: "Niższe wartości dają precyzyjniejsze celowanie, wyższe – szybsze obroty.",
+    polling_rate: "Częstotliwość raportowania",
+    unit_hz: "Hz",
+    report_interval,
+    polling_rate_hint: "Wyższa częstotliwość to szybsza reakcja, ale i większe zużycie baterii.",
+    battery: "Bateria",
+    battery_time_left,
+    discharging: "Rozładowuje się",
+    headset: "Słuchawki",
+    charging: "Ładowanie",
+    charging_full_in,
+    buttons: "Przyciski",
+    apply: "Zastosuj",
+    reset: "Przywróć",
+    disabled: "Nieaktywny",
+    show_all_settings: "Pokaż wszystkie ustawienia",
+    show_on_taskbar: "Pokazuj baterię na pasku zadań",
+    background: "Praca w tle",
+    close_to_tray: "Działaj dalej po zamknięciu okna",
+    start_with_windows: "Uruchamiaj razem z Windows",
+    tray_open: "Otwórz",
+    tray_exit: "Zakończ",
+    tray_more,
+    low_battery_title: "Niski poziom baterii",
+    oled: "OLED",
+    oled_display: "Ekran OLED",
+    oled_live_stats: "Pokazuj statystyki na ekranie OLED",
+    oled_refresh_interval: "Częstotliwość odświeżania",
+    oled_metrics: "Wyświetlane wartości (do 4)",
+    oled_metric_clock: "Zegar",
+    oled_metric_battery: "Bateria podłączonego urządzenia",
+    oled_metric_cpu_load: "Obciążenie CPU",
+    oled_metric_ram: "Użycie RAM",
+    oled_metric_gpu_temp: "Temperatura GPU NVIDIA",
+    oled_stay_light_hint: "Zegar odświeża się raz na minutę, bateria reaguje na zdarzenia, \
+                           aktualizacje zatrzymują się podczas blokady lub uśpienia, a wyłączenie \
+                           czyści ekran do czerni.",
+    lighting: "Podświetlenie",
+    lighting_onboard: "Wbudowane",
+    lighting_static: "Stały kolor",
+    lighting_presets: "Gotowe kolory",
+    lighting_brightness: "Jasność",
+    lighting_red: "Czerwony",
+    lighting_green: "Zielony",
+    lighting_blue: "Niebieski",
+    lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
+                    stały kolor.",
+};
+
+fn tray_more(count: usize) -> String {
+    format!("+{count} więcej")
+}
+
+fn battery_not_connected(name: &str, percent: u8) -> String {
+    format!("{name}: brak połączenia, ostatnio {percent}%")
+}
+
+fn battery_level(percent: u8, charging: bool) -> String {
+    if charging {
+        format!("{percent}%, ładuje się")
+    } else {
+        format!("{percent}%")
+    }
+}
+
+// The setting is named in the nominative, so it is quoted after "ustawienia".
+fn failure_apply(setting: &str) -> String {
+    format!("Nie udało się zmienić ustawienia „{setting}”.")
+}
+
+fn failure_restore(setting: &str) -> String {
+    format!("Nie udało się przywrócić zapisanego ustawienia „{setting}”.")
+}
+
+fn failure_read(setting: &str) -> String {
+    format!("Nie udało się odczytać ustawienia „{setting}”.")
+}
+
+fn update_available(version: &str) -> String {
+    format!("Dostępna jest nowa wersja: MyGearPanel {version}.")
+}
+
+fn update_failed(reason: &str) -> String {
+    format!("Nie udało się sprawdzić aktualizacji: {reason}")
+}
+
+fn update_progress(version: &str, percent: u8) -> String {
+    format!("Pobieranie MyGearPanel {version}: {percent}%")
+}
+
+fn update_install_failed(reason: &str) -> String {
+    format!("Nie udało się zaktualizować: {reason}")
+}
+
+fn update_installed(version: &str) -> String {
+    format!("Zaktualizowano MyGearPanel do wersji {version}.")
+}
+
+fn update_not_installed(version: &str) -> String {
+    format!("Nie udało się zainstalować MyGearPanel {version}. Obecna wersja działa dalej.")
+}
+
+fn dpi_stage(stage: usize, count: usize) -> String {
+    format!("Poziom {stage} z {count}")
+}
+
+fn report_interval(ms: f64) -> String {
+    // Polish writes a decimal comma: 0,5 ms.
+    let ms = ms.to_string().replace('.', ",");
+    format!("Raport co {ms} ms")
+}
+
+fn battery_time_left(hours: u32) -> String {
+    format!("Wystarczy jeszcze na ok. {}", self::hours(hours))
+}
+
+fn charging_full_in(hours: u32) -> String {
+    format!("Ładuje się, pełna za ok. {}", self::hours(hours))
+}
+
+/// Returns `count` followed by "godzinę", "godziny" or "godzin".
+///
+/// These are the accusative forms that follow "na" and "za" ("na 1
+/// godzinę", "za 2 godziny", "za 5 godzin").
+fn hours(count: u32) -> String {
+    let unit = match Language::Polish.plural(count.into()) {
+        PluralCategory::One => "godzinę",
+        PluralCategory::Few => "godziny",
+        PluralCategory::Many | PluralCategory::Other => "godzin",
+    };
+    format!("{count} {unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hours_picks_one_few_and_many_forms() {
+        assert_eq!(hours(1), "1 godzinę");
+        assert_eq!(hours(3), "3 godziny");
+        assert_eq!(hours(5), "5 godzin");
+        assert_eq!(hours(12), "12 godzin");
+        assert_eq!(hours(22), "22 godziny");
+    }
+
+    #[test]
+    fn report_interval_uses_decimal_comma() {
+        let text = report_interval(0.5);
+
+        assert_eq!(text, "Raport co 0,5 ms");
+    }
+}

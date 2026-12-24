@@ -15,7 +15,7 @@ Start with the row that matches what you want to do.
 | write protocol notes or a capture file | [protocols/README.md](protocols/README.md) |
 | learn how Logitech HID++ 2.0 works | [protocols/logitech.md](protocols/logitech.md) |
 | learn how the SteelSeries Apex OLED display works | [protocols/steelseries.md](protocols/steelseries.md) |
-| use the `omnigear` command | [CLI.md](CLI.md) |
+| use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
 | look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
 | test the taskbar widget, the tray, updates and the OLED display by hand or with a script | [MANUAL_TESTS.md](MANUAL_TESTS.md) |
 | change the UI | [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements), then [ARCHITECTURE.md](ARCHITECTURE.md) |
@@ -34,12 +34,13 @@ only imports it); they point back here.
   for and what it contains (only CHANGELOG.md, which is generated, has none).
   Keep that form when you add a file.
 - Relative links and `#anchors` are checked by a test
-  (`crates/omnigear-core/tests/markdown_links.rs`), run by `scripts/check.ps1`.
+  (`crates/mygearpanel-core/tests/markdown_links.rs`), run by
+  `scripts/check.ps1`.
 - [DEVICES.md](DEVICES.md) is generated from the code and checked by a test;
   the way to regenerate it is written there.
 - The screenshot in the main README is `assets/screenshots/mouse.png`. When
   the mouse page changes, build the app
-  (`cargo build --release --locked -p omnigear-app`), run
+  (`cargo build --release --locked -p mygearpanel-app`), run
   `scripts/screenshots.ps1` and copy `target/screenshots/mouse-en.png` over it.
 - A change to a command updates [CLI.md](CLI.md); a change to a protocol fact
   updates the notes in `protocols/` in the same commit.

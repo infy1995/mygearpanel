@@ -1,0 +1,513 @@
+//! MyGearPanel desktop app.
+//!
+//! `main` starts Velopack, reads the options and opens the window (or
+//! renders a screenshot). The app itself (model, update, view) lives in the
+//! library part of this crate and is tested without a window. When the
+//! window is shown, the device worker starts; it finds the devices and keeps
+//! their saved settings applied. Device batteries show on the taskbar and
+//! in the tray; with "Keep running when the window is closed" on, closing
+//! the window only hides it, and Exit in the tray menu ends the app. On
+//! exit nothing is restored: the settings
+//! stay in the mouse. The worker is waited for at most one second,
+//! so a settings change still waiting to be saved is written, and closing
+//! stays quick.
+//!
+//! Options (for development):
+//!
+//! - `--gallery`: show every reusable widget with sample values,
+//! - `--settings`: start on the settings page,
+//! - `--screenshot <path>`: render the page to a PNG file and exit,
+//! - `--sample-devices [state]`: with `--screenshot`, show sample devices
+//!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
+//!   `several`) instead of the connected devices; without it, run the app
+//!   with simulated mice (below),
+//! - `--hidden`: start without a window (the taskbar widgets or the tray
+//!   icon show); Windows starts the app this way at sign-in,
+//! - `--updated-to <version>`: start on the settings page and say whether
+//!   this version was installed; the updater starts the app this way,
+//! - `--lang <en|pl>`: use this language instead of the language of
+//!   Windows.
+//!
+//! `cargo run -p mygearpanel-app -- --sample-devices` runs the app with one
+//! simulated mouse, to test it without hardware. Lines typed into the
+//! terminal change the mice: `add` (one more mouse), `1 15` (mouse 1 has
+//! 15 %), `1 80 charging`, `1 off` and `1 on`. A release build has no
+//! console, so a script redirects its standard input; without any input the
+//! mouse stays as it is. This mode opens no device, leaves the start with
+//! Windows alone, keeps its files in `%TEMP%\MyGearPanel-sample` and refuses
+//! to start while another MyGearPanel runs.
+
+// Release builds are GUI programs on Windows: no console window opens next
+// to the app. Debug builds keep the console for `eprintln!` output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![forbid(unsafe_code)]
+
+use std::process::ExitCode;
+
+use mygearpanel_app::options::Options;
+#[cfg(windows)]
+use mygearpanel_app::wake::{CommandInbox, CommandSender};
+use velopack::VelopackApp;
+
+/// Longest time the app waits for its threads after the window closed (they
+/// write a waiting change of the settings or preferences when they stop).
+#[cfg(windows)]
+const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Name of the mutex that keeps one copy of the app per Windows session.
+#[cfg(windows)]
+const INSTANCE_NAME: &str = "Local\\MyGearPanel-single-instance";
+
+fn main() -> ExitCode {
+    // Velopack must run first: the installer and updater start the app with
+    // special arguments, and Velopack then does its work and may exit or
+    // restart the process.
+    velopack_app().run();
+
+    let options = match Options::parse(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Shows the page chosen by `options` in a window, or renders it to PNG.
+///
+/// # Errors
+///
+/// Returns an error if the window or the screenshot cannot be created, or if
+/// simulated mice are asked for while another MyGearPanel runs or that cannot be
+/// checked.
+#[cfg(windows)]
+fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
+    use mygearpanel_app::app::{self, APP_NAME};
+    use mygearpanel_app::preferences::{self, Preferences};
+    use mygearpanel_app::wake;
+    use mygearpanel_ui::Theme;
+    use mygearpanel_win::WindowConfig;
+
+    let mut model = starting_model(options);
+    let config = WindowConfig {
+        title: APP_NAME.to_owned(),
+        size: app::WINDOW_SIZE,
+        min_size: app::WINDOW_MIN_SIZE,
+        theme: Theme::dark(),
+        icon: Some(mygearpanel_app::ICON_RESOURCE_ID),
+        start_hidden: options.hidden,
+    };
+
+    if let Some(path) = &options.screenshot {
+        return Ok(render_screenshot(options, model, &config, path)?);
+    }
+    let simulated = options.sample_devices.is_some();
+    // One window at a time: a second copy would talk to the same mouse and
+    // write the same settings file. It shows the first copy instead.
+    let _instance = match mygearpanel_win::SingleInstance::acquire(INSTANCE_NAME) {
+        Ok(Some(instance)) => Some(instance),
+        // The running copy has other devices, so it is no replacement.
+        Ok(None) if simulated => {
+            return Err("MyGearPanel is already running; close it first".into());
+        }
+        Ok(None) => {
+            // Windows starting a second copy at sign-in must stay quiet.
+            if !options.hidden {
+                let _ = mygearpanel_win::show_running_window();
+            }
+            return Ok(());
+        }
+        // Without this check the copy with simulated mice could run next to
+        // the real one.
+        Err(err) if simulated => {
+            return Err(format!("cannot check for another running MyGearPanel: {err}").into());
+        }
+        Err(err) => {
+            eprintln!("warning: cannot check for another running MyGearPanel: {err}");
+            None
+        }
+    };
+    // Read only here: a screenshot must not depend on this machine.
+    let preferences_path = preferences_path(simulated);
+    if let Some(path) = &preferences_path {
+        model.preferences = Preferences::load(path);
+    }
+    if !simulated {
+        set_autostart(model.preferences.start_with_windows);
+    }
+    // Without a place for the file, or without the thread, the choices last
+    // until exit.
+    let (preferences_sender, saver) = preferences_path
+        .and_then(|path| {
+            preferences::spawn_saver(path)
+                .inspect_err(|err| eprintln!("error: cannot save preferences: {err}"))
+                .ok()
+        })
+        .unzip();
+    // The worker reports its first list soon; until then the page says
+    // it is searching instead of "no devices".
+    model.searching = true;
+    let (commands, worker_input) = split_channel(wake::channel());
+    let mut worker = None;
+    let initial_oled = model.preferences.oled_configs().clone();
+    let result = mygearpanel_win::run_app(
+        &config,
+        model,
+        |proxy| worker = start_worker(proxy, worker_input, simulated, initial_oled),
+        move |model, msg, proxy, shell| {
+            let effect = app::update(model, msg);
+            handle_effect(
+                effect,
+                model,
+                proxy,
+                shell,
+                commands.as_ref(),
+                preferences_sender.as_ref(),
+                simulated,
+            );
+        },
+        app::view,
+        app::shell_state,
+        |model| model.preferences.close_to_tray,
+    );
+    // The window and its senders are gone, so the threads stop at their next
+    // turn.
+    wait_for_threads(worker.into_iter().chain(saver));
+    Ok(result?)
+}
+
+/// Returns the model the app starts with, before the preferences are read
+/// and the devices are found.
+#[cfg(windows)]
+fn starting_model(options: &Options) -> mygearpanel_app::app::Model {
+    use mygearpanel_app::app::{self, Model, UpdateState};
+    use mygearpanel_app::preferences::Preferences;
+    use mygearpanel_i18n::Language;
+
+    // `--lang` wins over the language of Windows; a language without
+    // translation falls back to English.
+    let language = options.language.unwrap_or_else(|| {
+        mygearpanel_win::user_language()
+            .as_deref()
+            .and_then(Language::from_tag)
+            .unwrap_or_default()
+    });
+    let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
+    if let Some(wanted) = &options.updated_to {
+        model.update = UpdateState::after_restart(wanted.clone(), app::VERSION);
+    }
+    model
+}
+
+/// Renders the page of `model` to the PNG file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the page cannot be drawn or the file not written.
+#[cfg(windows)]
+fn render_screenshot(
+    options: &Options,
+    mut model: mygearpanel_app::app::Model,
+    config: &mygearpanel_win::WindowConfig,
+    path: &std::path::Path,
+) -> Result<(), mygearpanel_win::Error> {
+    use mygearpanel_app::app::{self, DeviceSummary};
+    use mygearpanel_app::sample;
+    use mygearpanel_devices::connected_devices;
+
+    // A screenshot has no worker: the devices are listed once, only for
+    // the page that shows them, or replaced by a sample.
+    if let Some(state) = options.sample_devices {
+        app::update(
+            &mut model,
+            app::Msg::DevicesChanged(sample::devices_in(state)),
+        );
+    } else if options.page == app::Page::Main {
+        model.devices = connected_devices()
+            .iter()
+            .map(|device| DeviceSummary::from_info(device.info()))
+            .collect();
+    }
+    mygearpanel_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
+    Ok(())
+}
+
+/// Opens the folder of the diagnostic log in File Explorer, creating it first
+/// when the log was never written. A failure is reported on stderr.
+#[cfg(windows)]
+fn open_log_folder() {
+    let Some(folder) = mygearpanel_app::devices::log_path()
+        .and_then(|path| path.parent().map(std::path::Path::to_owned))
+    else {
+        eprintln!("error: cannot open the log folder: APPDATA is not set");
+        return;
+    };
+    if let Err(err) = std::fs::create_dir_all(&folder) {
+        eprintln!(
+            "error: cannot create the log folder {}: {err}",
+            folder.display()
+        );
+        return;
+    }
+    if let Err(err) = mygearpanel_win::open_folder(&folder) {
+        eprintln!(
+            "error: cannot open the log folder {}: {err}",
+            folder.display()
+        );
+    }
+}
+
+/// Returns the path of the preferences file; the app with simulated mice
+/// has its own.
+#[cfg(windows)]
+fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
+    if simulated {
+        Some(mygearpanel_app::sample::folder().join("app.txt"))
+    } else {
+        mygearpanel_app::preferences::Preferences::default_path()
+    }
+}
+
+/// Starts the device worker, over the connected devices or simulated mice.
+/// A failure is reported on stderr and to the page.
+#[cfg(windows)]
+fn start_worker(
+    proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
+    input: std::io::Result<CommandInbox>,
+    simulated: bool,
+    initial_oled: std::collections::BTreeMap<
+        mygearpanel_app::settings_store::DeviceKey,
+        mygearpanel_app::oled::OledConfig,
+    >,
+) -> Option<std::thread::JoinHandle<()>> {
+    input
+        .and_then(|inbox| {
+            if simulated {
+                spawn_simulated(proxy.clone(), inbox)
+            } else {
+                mygearpanel_app::devices::spawn(proxy.clone(), inbox, initial_oled)
+            }
+        })
+        .inspect_err(|err| {
+            eprintln!("error: cannot start the device worker: {err}");
+            let _ = proxy.send(mygearpanel_app::app::Msg::DeviceWorkerFailed(err.kind()));
+        })
+        .ok()
+}
+
+/// Starts the device worker over simulated mice, and the thread that changes
+/// them by the lines of standard input.
+///
+/// That thread is not joined: it may wait for a line when the app ends.
+///
+/// # Errors
+///
+/// Returns the I/O error if the worker cannot be started. Without the other
+/// thread the mice only stay as they are, so that is just reported.
+#[cfg(windows)]
+fn spawn_simulated(
+    proxy: mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
+    inbox: CommandInbox,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    use std::io;
+    use std::sync::Arc;
+
+    use mygearpanel_app::simulated::{SimulatedMice, read_commands};
+    use mygearpanel_app::{devices, sample};
+
+    let mice = SimulatedMice::new();
+    let wake = Arc::clone(&inbox.wake);
+    let settings = sample::folder().join("settings.txt");
+    let worker = devices::spawn_simulated(proxy, inbox, mice.clone(), settings)?;
+    let reader = std::thread::Builder::new()
+        .name("sample-commands".to_owned())
+        .spawn(move || read_commands(io::stdin().lock(), &mice, &wake, io::stderr()));
+    if let Err(err) = reader {
+        eprintln!("error: cannot read the commands for the simulated mice: {err}");
+    }
+    Ok(worker)
+}
+
+/// Runs one [`Effect`](mygearpanel_app::app::Effect) returned by `app::update`.
+#[cfg(windows)]
+fn handle_effect(
+    effect: mygearpanel_app::app::Effect,
+    model: &mygearpanel_app::app::Model,
+    proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
+    shell: &mygearpanel_win::Shell,
+    commands: Option<&CommandSender>,
+    preferences_sender: Option<&std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>>,
+    simulated: bool,
+) {
+    use mygearpanel_app::app::Effect;
+    use mygearpanel_app::devices::Command;
+
+    match effect {
+        Effect::None => {}
+        Effect::CheckForUpdates => mygearpanel_app::start_update_check(proxy),
+        Effect::InstallUpdate => mygearpanel_app::start_update_install(proxy),
+        Effect::ApplySetting(device, setting) => {
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::Apply(device, setting));
+            }
+        }
+        Effect::UpdateOled(device, oled) => {
+            save_preferences(preferences_sender, model);
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::SetOled(device, oled));
+            }
+        }
+        Effect::SetSessionPaused(paused) => {
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::SetSessionPaused(paused));
+            }
+        }
+        Effect::ShowWindow => show_window(shell, commands, false),
+        Effect::ToggleWindow => show_window(shell, commands, true),
+        Effect::Exit => shell.quit(),
+        Effect::Notify { title, body } => shell.notify(&title, &body),
+        Effect::SetStartWithWindows(on) => {
+            if !simulated {
+                set_autostart(on);
+            }
+            save_preferences(preferences_sender, model);
+        }
+        Effect::SavePreferences => save_preferences(preferences_sender, model),
+        // Simulated mice write no log, so there is nothing to show.
+        Effect::OpenLogFolder => {
+            if !simulated {
+                open_log_folder();
+            }
+        }
+    }
+}
+
+/// Shows the window (`toggle`: or hides it, see `Shell::toggle_window`) and
+/// tells the device worker when it shows it, so it looks for G HUB and for
+/// devices that are not connected: it does not look on a timer. A window
+/// shown at start needs no message: the worker looks when it starts. A
+/// window a second copy brought up comes here too, as the shell state's
+/// `on_shown_by_another_copy`.
+#[cfg(windows)]
+fn show_window(shell: &mygearpanel_win::Shell, commands: Option<&CommandSender>, toggle: bool) {
+    if toggle {
+        if !shell.toggle_window() {
+            return;
+        }
+    } else {
+        shell.show_window();
+    }
+    // Fails only if the worker could not start, which was reported.
+    if let Some(commands) = commands {
+        let _ = commands.send(mygearpanel_app::devices::Command::WindowShown);
+    }
+}
+
+/// Splits the command channel into the UI's sender and the device worker's
+/// end. Without a wake event there is neither; the error is reported when
+/// the worker should start.
+#[cfg(windows)]
+fn split_channel(
+    channel: std::io::Result<(CommandSender, CommandInbox)>,
+) -> (Option<CommandSender>, std::io::Result<CommandInbox>) {
+    match channel {
+        Ok((sender, inbox)) => (Some(sender), Ok(inbox)),
+        Err(error) => (None, Err(error)),
+    }
+}
+
+/// Waits until `threads` end, at most [`THREADS_EXIT_WAIT`] for all of them.
+#[cfg(windows)]
+fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) {
+    let started = std::time::Instant::now();
+    for thread in threads {
+        while !thread.is_finished() && started.elapsed() < THREADS_EXIT_WAIT {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Explains that the window needs Windows.
+///
+/// # Errors
+///
+/// Always: other systems have no window backend yet.
+#[cfg(not(windows))]
+fn run(_options: &Options) -> Result<(), &'static str> {
+    Err("the MyGearPanel window is only available on Windows for now")
+}
+
+/// Sends the preferences of `model` to the thread that writes them.
+#[cfg(windows)]
+fn save_preferences(
+    sender: Option<&std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>>,
+    model: &mygearpanel_app::app::Model,
+) {
+    if let Some(sender) = sender {
+        // The thread runs as long as this sender exists.
+        let _ = sender.send(model.preferences.clone());
+    }
+}
+
+/// Registers the running app to start at sign-in (`on`), or removes the
+/// registration. Only the installed app touches the registry: a build from
+/// `cargo run` would write its own path, or remove the installed app's entry.
+/// A failure is reported on stderr; the switch stays as chosen.
+#[cfg(windows)]
+fn set_autostart(on: bool) {
+    use mygearpanel_app::autostart::{AUTOSTART_ARGUMENT, AUTOSTART_NAME, is_installed};
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if !is_installed(&exe) {
+        return;
+    }
+
+    let result = if on {
+        mygearpanel_win::register_autostart(AUTOSTART_NAME, &exe, AUTOSTART_ARGUMENT)
+    } else {
+        mygearpanel_win::unregister_autostart(AUTOSTART_NAME)
+    };
+    if let Err(err) = result {
+        eprintln!("warning: cannot change start with Windows: {err}");
+    }
+}
+
+/// Velopack with the hooks that keep the registration right: after an
+/// install or update the app registers itself (when the preference is on),
+/// before an uninstall it removes the registration.
+///
+/// A downloaded update is not installed at start: nothing is installed
+/// without a click, and an install that failed must not repeat at every
+/// sign-in.
+#[cfg(windows)]
+fn velopack_app() -> VelopackApp<'static> {
+    use mygearpanel_app::preferences::Preferences;
+
+    let wanted = || {
+        Preferences::default_path().is_none_or(|path| Preferences::load(&path).start_with_windows)
+    };
+    VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .on_after_install_fast_callback(move |_| set_autostart(wanted()))
+        .on_after_update_fast_callback(move |_| set_autostart(wanted()))
+        .on_before_uninstall_fast_callback(|_| set_autostart(false))
+}
+
+/// Velopack without hooks: there is nothing to register on other systems.
+/// Like on Windows, a downloaded update is not installed at start.
+#[cfg(not(windows))]
+fn velopack_app() -> VelopackApp<'static> {
+    VelopackApp::build().set_auto_apply_on_startup(false)
+}

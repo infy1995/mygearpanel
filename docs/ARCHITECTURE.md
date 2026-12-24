@@ -6,49 +6,49 @@ MyGearPanel is split into layers. Each layer only depends on the layers below it
 
 ```text
 +-----------------------------------------------+
-|  frontends      omnigear-app  (desktop app)   |  user input, output
-|                 omnigear-cli                  |
+|  frontends      mygearpanel-app  (desktop app)   |  user input, output
+|                 mygearpanel-cli                  |
 +-----------------------------------------------+
-|  discovery      omnigear-devices              |  which devices are
+|  discovery      mygearpanel-devices              |  which devices are
 |                                               |  connected
 +-----------------------------------------------+
-|  UI             omnigear-win  (Windows only)  |  window, Direct2D,
-|                 omnigear-ui   (any OS)        |  widgets, layout,
-|                 omnigear-i18n (any OS)        |  texts (en, pl)
+|  UI             mygearpanel-win  (Windows only)  |  window, Direct2D,
+|                 mygearpanel-ui   (any OS)        |  widgets, layout,
+|                 mygearpanel-i18n (any OS)        |  texts (en, pl)
 +-----------------------------------------------+
-|  drivers        omnigear-logitech, ...        |  vendor protocols
+|  drivers        mygearpanel-logitech, ...        |  vendor protocols
 |                 (one crate per protocol)      |  bytes <-> Settings
 +-----------------------------------------------+
-|  transports     omnigear-win (Windows HID)    |  the ONLY code that
+|  transports     mygearpanel-win (Windows HID)    |  the ONLY code that
 |                 MockTransport (tests)         |  talks to devices
 +-----------------------------------------------+
-|  core           omnigear-core                 |  types and traits,
+|  core           mygearpanel-core                 |  types and traits,
 |                 Setting, Device, Transport    |  no I/O
 +-----------------------------------------------+
 ```
 
 The UI crates sit beside the device stack rather than on top of it: they
 know nothing about devices, and the drivers know nothing about windows. Only
-`omnigear-app` uses both.
+`mygearpanel-app` uses both.
 
 ## Layers
 
-- **core** (`omnigear-core`): the vocabulary. `Setting` and validated value
+- **core** (`mygearpanel-core`): the vocabulary. `Setting` and validated value
   types (`Dpi`, `PollingRate`), the `Device` trait every driver implements,
   the `Transport` trait every connection implements, and the shared `Error`.
   No OS calls, no vendor knowledge.
-- **discovery** (`omnigear-devices`): `connected_devices`, the one list of
+- **discovery** (`mygearpanel-devices`): `connected_devices`, the one list of
   devices every frontend shows. The only crate that knows every driver: it
-  lists the HID interfaces (through `omnigear-win`), opens a transport to
+  lists the HID interfaces (through `mygearpanel-win`), opens a transport to
   each one a driver claims and asks that driver which devices answer
-  behind it (Logitech: `omnigear_logitech::find_mice`). A device that is
+  behind it (Logitech: `mygearpanel_logitech::find_mice`). A device that is
   asleep is left out (only `connected_devices_noting`, for the app's worker,
   returns it, as a waiting device); a mouse on cable and receiver is listed
   once, on the cable. On other systems the list is empty.
-- **transports**: implementations of `Transport`. `omnigear-win` holds the
+- **transports**: implementations of `Transport`. `mygearpanel-win` holds the
   Windows HID transports and is the only place that opens devices:
   `HidTransport` for one HID collection, `HidInterfaceTransport` for all
-  collections of one interface. A separate `omnigear-hid` crate comes only if
+  collections of one interface. A separate `mygearpanel-hid` crate comes only if
   a second platform needs it. `MockTransport` (in core, behind the `testing`
   feature) records writes and replays answers for tests.
 - **drivers**: one crate per vendor protocol (e.g. Logitech HID++ 2.0,
@@ -58,7 +58,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
   layout (`protocol.rs`, `models.rs`, `driver.rs`, see CONTRIBUTING.md);
   [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md) is the recipe for a new device.
 - **UI**: the app's own lightweight native UI, no toolkit and no web engine.
-  - `omnigear-ui`: platform independent, safe Rust, tested on any OS. Design
+  - `mygearpanel-ui`: platform independent, safe Rust, tested on any OS. Design
     tokens (`theme`), geometry in DIPs, the drawing API (`Canvas`, with
     single-line text that ends with an ellipsis, `text_trimmed`, and
     clipping), the element tree with layout, scrolling regions and hit
@@ -69,7 +69,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `RingGauge`, `SegmentedControl`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the
     next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
-  - `omnigear-win`: the Windows backend and the only crate with `unsafe`.
+  - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
     (recreating the render target when the graphics device is lost), turns
@@ -80,7 +80,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the window of the first to the front (`show_running_window`) and exits;
     started with `--hidden` it only exits. On other systems the crate is
     empty.
-  - `omnigear-i18n`: every user-visible text, English and Polish. One
+  - `mygearpanel-i18n`: every user-visible text, English and Polish. One
     `Strings` struct with a field per text and one `const` per language, so
     a missing translation is a compile error; no files are loaded at run
     time and there are no dependencies. Plural forms come from
@@ -90,9 +90,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     redraws every text at once.
 - **frontends**: they find devices, ask the user what to change, call
   `Device::apply`, and show results or errors. No protocol logic.
-  - `omnigear-app`: the desktop app users install. Its model, messages,
+  - `mygearpanel-app`: the desktop app users install. Its model, messages,
     `update` and `view` live in the crate's library part and are unit
-    tested; `main.rs` hands them to `omnigear_win::run_app`. A device
+    tested; `main.rs` hands them to `mygearpanel_win::run_app`. A device
     sidebar lists connected devices (the selected one has an accent bar on
     its left edge; long names end with an ellipsis) with Settings pinned at
     the bottom. A device page has the name, a muted line with the connection
@@ -111,32 +111,32 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `1 on`). This mode keeps its files in `%TEMP%\MyGearPanel-sample`, never
     changes the start with Windows and does not start (exit code 1) while
     another MyGearPanel runs.
-  - The shell (Windows): after every update `omnigear-app` describes it as a
-    `ShellState` (`omnigear-ui/src/shell.rs`: the widgets, the tray menu and
-    lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `omnigear-win`
+  - The shell (Windows): after every update `mygearpanel-app` describes it as a
+    `ShellState` (`mygearpanel-ui/src/shell.rs`: the widgets, the tray menu and
+    lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `mygearpanel-win`
     turns it into windows. `taskbar.rs` makes one child window of
     `Shell_TrayWnd` per widget, so it slides and hides with the taskbar. It
     must be a layered window (`layered.rs`), or Windows 11 does not show it;
-    that needs the `supportedOS` entry in `omnigear-app.manifest`. The widgets
-    are placed left of the notification area and of other programs' items there
-    (the widgets keep off the left 65 % of the taskbar width, reserved for the
-    task buttons), with a native hover tooltip (`tooltip.rs`), and re-created
-    on `TaskbarCreated`. While there are widgets, `taskbar_watch.rs` listens
-    for two Windows events: the taskbar's thread reports a change, or another
-    app comes to the front. The widgets are then placed again, at once and
-    once more a second later, when the taskbar has settled; they stay where
-    they are while nothing covers them. A new item of another program is
-    noticed at the next such event. A click opens the device's page, or hides
-    the window when it is in front with that page open. `tray.rs` owns the
-    fallback icon (hidden while every widget fits), its Open/Exit menu and the
-    notifications (a click on one acts as a click on the icon); `paint.rs`
-    paints the main window; `window.rs` (`Shell`) hides the window instead of
-    closing it, and removes the tray icon before the window is destroyed on
-    exit. `omnigear-app` keeps `preferences.rs` (`%APPDATA%\MyGearPanel\app.txt`:
-    `close_to_tray`, `start_with_windows`, `taskbar.<vid:pid>`, written by a
-    small thread of its own)
+    that needs the `supportedOS` entry in `mygearpanel-app.manifest`. The
+    widgets are placed left of the notification area and of other programs'
+    items there (the widgets keep off the left 65 % of the taskbar width,
+    reserved for the task buttons), with a native hover tooltip (`tooltip.rs`),
+    and re-created on `TaskbarCreated`. While there are widgets,
+    `taskbar_watch.rs` listens for two Windows events: the taskbar's thread
+    reports a change, or another app comes to the front. The widgets are then
+    placed again, at once and once more a second later, when the taskbar has
+    settled; they stay where they are while nothing covers them. A new item of
+    another program is noticed at the next such event. A click opens the
+    device's page, or hides the window when it is in front with that page open.
+    `tray.rs` owns the fallback icon (hidden while every widget fits), its
+    Open/Exit menu and the notifications (a click on one acts as a click on the
+    icon); `paint.rs` paints the main window; `window.rs` (`Shell`) hides the
+    window instead of closing it, and removes the tray icon before the window is
+    destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
+    (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
+    `taskbar.<vid:pid>`, written by a small thread of its own)
     and `low_battery.rs` (one notification per drop, also with the widget off).
-  - `omnigear-cli`: the `omnigear` command, for scripting and debugging.
+  - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
 
@@ -146,22 +146,22 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 ```text
              Win32 message (WM_LBUTTONUP, WM_KEYDOWN, ...)
                               |
-                omnigear-win  v  pixels -> DIPs
+                mygearpanel-win  v  pixels -> DIPs
                        InputEvent
                               |
-   omnigear-ui  Program::handle: hit test -> WidgetId -> Msg
+   mygearpanel-ui  Program::handle: hit test -> WidgetId -> Msg
                               |
-   omnigear-app  update(&mut Model, Msg) -> Effect
+   mygearpanel-app  update(&mut Model, Msg) -> Effect
                    |                         |
                    |          Effect::CheckForUpdates: worker thread
                    |                         |  ... network ...
                    |          Proxy::send(Msg::UpdateChecked) -> WM_APP
                    v                         |
-   omnigear-app  view(&Model) -> Element<Msg>  <---- (same loop)
+   mygearpanel-app  view(&Model) -> Element<Msg>  <---- (same loop)
                               |
-   omnigear-ui  measure + layout (Theme, TextMeasure)
+   mygearpanel-ui  measure + layout (Theme, TextMeasure)
                               |
-   omnigear-win  WM_PAINT: Element::paint -> Canvas (Direct2D)
+   mygearpanel-win  WM_PAINT: Element::paint -> Canvas (Direct2D)
 ```
 
 - Widgets only describe; they take every color and size from the `Theme`
@@ -172,7 +172,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   through a `Proxy` (a channel plus a posted window message that wakes the
   UI thread).
 - The devices belong to one long-lived thread, the device worker
-  (`omnigear-app/src/devices.rs`), started when the window is shown. It takes
+  (`mygearpanel-app/src/devices.rs`), started when the window is shown. It takes
   `devices::Command`s (`Effect::ApplySetting` becomes `Command::Apply`) and
   reports `Msg::SearchingDevices`, `Msg::DevicesChanged` (only when the list
   changed), `Msg::ApplyFailed`, `Msg::SaveFailed` and `Msg::VendorAppsRunning`;
@@ -203,7 +203,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   command (the UI's `wake::CommandSender` sets an event after every send and
   when dropped), the exit of a running vendor app, the arrival of a device of
   any supported vendor (`Environment::arrival_handle`,
-  `omnigear_win::DeviceArrivals`) or the deadline of the settings file, a
+  `mygearpanel_win::DeviceArrivals`) or the deadline of the settings file, a
   retry or a lost device (forgotten after 10 minutes, `FORGET_AFTER`); it has
   no poll period, so with nothing to save, retry or forget it sleeps without a
   time limit. Vendor apps are looked for in one process snapshot
@@ -212,7 +212,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `DeviceEvent::Connected` and on `Command::WindowShown` (the UI sends it when
   it shows its window, also when a second copy of the app brought it up);
   while a vendor app runs, the worker holds its process open
-  (`omnigear_win::ProcessWatch`) and waits on it with the devices. The worker
+  (`mygearpanel_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
   `%APPDATA%\MyGearPanel\mygearpanel.log` (`devices::log_path`: raw
   bytes of the notifications of features MyGearPanel uses, once per connection
@@ -236,7 +236,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   when the last rescan was less than 10 s ago. The waiting handle stays until
   the rescan replaces it. A link error that breaks a handle (apply, take
   control, sync) drops it.
-- **OLED live stats (`oled.rs`, `keyboard_page.rs`, `omnigear-win/src/telemetry.rs`):**
+- **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and
   `oled.<vid:pid>.metrics` in `app.txt` (`preferences.rs`). The device worker
@@ -244,10 +244,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Device::write_oled` only when the pixel buffer changes, shifting the image
   by 1–2 pixels inside the free margins every 5 minutes (`OLED_SHIFT_INTERVAL`)
   to protect against burn-in. Native OS telemetry lives in
-  `omnigear-win/src/telemetry.rs` with zero extra crates (`GetSystemTimes` for
-  CPU load, `GlobalMemoryStatusEx` for RAM usage, `GetLocalTime` for the clock,
-  and dynamically loaded `System32\nvml.dll` for NVIDIA GPU temperature; on
-  dual-GPU laptops, querying NVML may wake or keep the discrete NVIDIA GPU
+  `mygearpanel-win/src/telemetry.rs` with zero extra crates (`GetSystemTimes`
+  for CPU load, `GlobalMemoryStatusEx` for RAM usage, `GetLocalTime` for the
+  clock, and dynamically loaded `System32\nvml.dll` for NVIDIA GPU temperature;
+  on dual-GPU laptops, querying NVML may wake or keep the discrete NVIDIA GPU
   awake). Only enabled metrics are read: clock-only wakes once per minute,
   battery-only redraws on battery events plus the 5-minute burn-in shift
   without re-sampling CPU/RAM/GPU, and locking the desktop
@@ -261,7 +261,7 @@ The app installs and updates itself with [Velopack](https://velopack.io):
 ```text
 git tag v0.2.0 + push
   -> .github/workflows/release.yml (Windows runner)
-     checks tag == workspace version, tests, builds omnigear-app.exe
+     checks tag == workspace version, tests, builds mygearpanel.exe
   -> vpk pack: Setup.exe, full package, delta from the previous release
   -> vpk upload: GitHub Release v0.2.0
   -> gh api: renames the installer to MyGearPanel-Setup.exe
@@ -276,7 +276,7 @@ git tag v0.2.0 + push
   update and uninstall Velopack starts the app with special arguments and
   handles them before any window opens.
 - The app starts with Windows through a value in the `Run` key of the current
-  user (`omnigear-win/src/autostart.rs`): `"<exe>" --hidden`. `--hidden`
+  user (`mygearpanel-win/src/autostart.rs`): `"<exe>" --hidden`. `--hidden`
   starts without a window. The Velopack hooks register it after an install or
   update (when "Start with Windows" is on) and remove it before an uninstall;
   every start of the installed app also makes the value match the preference.

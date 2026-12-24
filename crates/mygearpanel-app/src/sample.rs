@@ -1,0 +1,286 @@
+//! Sample devices for screenshots and tests: a mouse in several named
+//! states, and a small set of different devices. The values are samples,
+//! not real device data. The app run with simulated mice keeps its files in
+//! [`folder`].
+
+use std::path::PathBuf;
+
+use mygearpanel_core::{
+    Battery, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff,
+    PollingRate, Setting, SettingKind,
+};
+
+use crate::devices::DeviceView;
+use crate::settings_store::DeviceKey;
+
+/// Name of the sample mouse.
+pub(crate) const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
+
+/// What the sample devices look like (`--sample-devices <state>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SampleState {
+    /// The sample mouse on its receiver with 85 %.
+    #[default]
+    Connected,
+    /// The sample mouse with 15 %, not charging.
+    LowBattery,
+    /// The sample mouse with 60 %, charging.
+    Charging,
+    /// The sample mouse that is not connected; it keeps its last 85 %.
+    NotConnected,
+    /// A mouse, a keyboard and a headset.
+    Several,
+}
+
+impl SampleState {
+    /// Every state, in the order of the documentation.
+    pub const ALL: [Self; 5] = [
+        Self::Connected,
+        Self::LowBattery,
+        Self::Charging,
+        Self::NotConnected,
+        Self::Several,
+    ];
+
+    /// Returns the name used on the command line, e.g. `low-battery`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::LowBattery => "low-battery",
+            Self::Charging => "charging",
+            Self::NotConnected => "not-connected",
+            Self::Several => "several",
+        }
+    }
+
+    /// Returns the state called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.name() == name)
+    }
+}
+
+/// Returns the sample mouse as the device worker reports it, connected and
+/// with every setting.
+#[must_use]
+pub fn sample_mouse() -> DeviceView {
+    let dpi = Dpi::new(1600).ok();
+    let settings = [
+        dpi.map(Setting::Dpi),
+        dpi.map(|dpi| Setting::DpiXy { x: dpi, y: dpi }),
+        Some(Setting::PollingRate(PollingRate::Hz2000)),
+        Some(Setting::LiftOff(LiftOff::Low)),
+    ];
+    DeviceView {
+        key: DeviceKey::new(0x046d, 0x40a9),
+        info: DeviceInfo {
+            vendor_id: 0x046d,
+            product_id: 0x40a9,
+            name: MOUSE_NAME.to_owned(),
+            kind: DeviceKind::Mouse,
+        },
+        connection: Some(Connection::Wireless),
+        last_connection: Connection::Wireless,
+        capabilities: Capabilities {
+            dpi: sample_dpi(),
+            // The receiver of the Superlight 2 reports every rate, 125 to
+            // 8000 Hz (0x007F, docs/protocols/logitech.md, "Extended
+            // adjustable report rate"); the cable only up to 1000 Hz.
+            polling_rates: PollingRate::ALL.to_vec(),
+            lift_off: true,
+            dpi_xy: true,
+            battery: true,
+            oled: None,
+            lighting: None,
+        },
+        supported: vec![
+            SettingKind::Dpi,
+            SettingKind::DpiXy,
+            SettingKind::PollingRate,
+            SettingKind::LiftOff,
+        ],
+        settings: settings.into_iter().flatten().collect(),
+        battery: Battery::new(85, false).ok(),
+    }
+}
+
+/// Returns the sample devices of `--sample-devices`: one connected mouse.
+#[must_use]
+pub fn sample_devices() -> Vec<DeviceView> {
+    vec![sample_mouse()]
+}
+
+/// Returns the sample devices in `state`.
+#[must_use]
+pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
+    let mut mouse = sample_mouse();
+    match state {
+        SampleState::Connected => {}
+        SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
+        SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
+        SampleState::NotConnected => mouse.connection = None,
+        SampleState::Several => return vec![mouse, keyboard(), headset()],
+    }
+    vec![mouse]
+}
+
+/// Returns the folder for the files of the app run with simulated mice
+/// (`--sample-devices` without `--screenshot`), so it never touches the
+/// saved settings of the user.
+#[must_use]
+pub fn folder() -> PathBuf {
+    std::env::temp_dir().join("MyGearPanel-sample")
+}
+
+/// A wired keyboard without a battery and without settings.
+fn keyboard() -> DeviceView {
+    other_device(
+        0x1b7c,
+        "K100 RGB",
+        DeviceKind::Keyboard,
+        Connection::Wired,
+        false,
+    )
+}
+
+/// A wireless headset with 62 % and without settings.
+fn headset() -> DeviceView {
+    let mut view = other_device(
+        0x0a64,
+        "Virtuoso",
+        DeviceKind::Headset,
+        Connection::Wireless,
+        true,
+    );
+    view.battery = Battery::new(62, false).ok();
+    view
+}
+
+/// A connected device of another kind: it has no settings, and no battery
+/// unless the caller sets one.
+fn other_device(
+    product_id: u16,
+    name: &str,
+    kind: DeviceKind,
+    connection: Connection,
+    battery: bool,
+) -> DeviceView {
+    DeviceView {
+        key: DeviceKey::new(0x1b1c, product_id),
+        info: DeviceInfo {
+            vendor_id: 0x1b1c,
+            product_id,
+            name: name.to_owned(),
+            kind,
+        },
+        connection: Some(connection),
+        last_connection: connection,
+        capabilities: Capabilities {
+            dpi: None,
+            polling_rates: Vec::new(),
+            lift_off: false,
+            dpi_xy: false,
+            battery,
+            oled: None,
+            lighting: None,
+        },
+        supported: Vec::new(),
+        settings: Vec::new(),
+        battery: None,
+    }
+}
+
+/// The DPI values of the Superlight 2 (docs/protocols/logitech.md,
+/// getDpiList): finer steps at low DPI.
+pub(crate) fn sample_dpi() -> Option<DpiRange> {
+    let segments = [
+        (100, 200, 1),
+        (200, 500, 2),
+        (500, 1000, 5),
+        (1000, 2000, 10),
+        (2000, 5000, 20),
+        (5000, 10_000, 50),
+        (10_000, 20_000, 100),
+        (20_000, 32_000, 125),
+        (32_000, 44_000, 200),
+    ]
+    .map(|(from, to, step)| DpiSegment { from, to, step });
+    DpiRange::new(segments.to_vec()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_core::{Battery, DeviceKind};
+
+    use super::*;
+
+    #[test]
+    fn sample_devices_is_one_connected_mouse_with_settings() {
+        let devices = sample_devices();
+
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].connection.is_some());
+        assert_eq!(devices[0].settings.len(), devices[0].supported.len());
+    }
+
+    #[test]
+    fn devices_in_low_battery_is_15_percent_not_charging() {
+        assert_eq!(
+            devices_in(SampleState::LowBattery)[0].battery,
+            Battery::new(15, false).ok()
+        );
+    }
+
+    #[test]
+    fn devices_in_charging_is_60_percent_charging() {
+        assert_eq!(
+            devices_in(SampleState::Charging)[0].battery,
+            Battery::new(60, true).ok()
+        );
+    }
+
+    #[test]
+    fn devices_in_not_connected_keeps_the_battery() {
+        let devices = devices_in(SampleState::NotConnected);
+
+        assert_eq!(devices[0].connection, None);
+        assert_eq!(devices[0].battery, Battery::new(85, false).ok());
+    }
+
+    #[test]
+    fn devices_in_connected_is_the_sample_devices() {
+        assert_eq!(devices_in(SampleState::Connected), sample_devices());
+    }
+
+    #[test]
+    fn devices_in_several_has_three_kinds_with_different_keys() {
+        let devices = devices_in(SampleState::Several);
+
+        let kinds: Vec<_> = devices.iter().map(|device| device.info.kind).collect();
+        assert_eq!(
+            kinds,
+            [DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Headset]
+        );
+        assert_ne!(devices[0].key, devices[1].key);
+        assert_ne!(devices[1].key, devices[2].key);
+        assert_ne!(devices[0].key, devices[2].key);
+        assert_eq!(devices[1].battery, None);
+        assert_eq!(devices[2].battery, Battery::new(62, false).ok());
+        assert!(devices[1].settings.is_empty() && devices[2].settings.is_empty());
+        assert!(devices[1].supported.is_empty() && devices[2].supported.is_empty());
+    }
+
+    #[test]
+    fn folder_is_not_the_app_data_folder() {
+        assert!(folder().ends_with("MyGearPanel-sample"));
+    }
+
+    #[test]
+    fn sample_state_names_round_trip() {
+        for state in SampleState::ALL {
+            assert_eq!(SampleState::from_name(state.name()), Some(state));
+        }
+        assert_eq!(SampleState::from_name("nope"), None);
+    }
+}

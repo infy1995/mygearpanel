@@ -1,0 +1,23 @@
+[package]
+name = "mygearpanel-cli"
+description = "Command line frontend of MyGearPanel."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mygearpanel-cli"
+path = "src/main.rs"
+
+[dependencies]
+mygearpanel-core = { path = "../mygearpanel-core" }
+mygearpanel-devices = { path = "../mygearpanel-devices" }
+
+# The raw HID commands need the Windows backend; elsewhere they say so.
+[target.'cfg(windows)'.dependencies]
+mygearpanel-win = { path = "../mygearpanel-win" }
+
+[lints]
+workspace = true

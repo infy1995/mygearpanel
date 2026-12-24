@@ -53,11 +53,11 @@ writes firmware or device memory** (see "Firmware" in
 
 ### The tools
 
-- Start with `omnigear hid list`: it shows every HID collection (IDs,
+- Start with `mygearpanel-cli hid list`: it shows every HID collection (IDs,
   usage page, usage). Write down the collections of every connection
   before you send anything, and send only to those.
-- `omnigear hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>` writes one
-  report and prints what comes back within 500 ms ([CLI.md](CLI.md)). Give
+- `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>` writes
+  one report and prints what comes back within 500 ms ([CLI.md](CLI.md)). Give
   the usage when a usage page has several collections (a Logitech receiver
   has `ff00:0001` for short and `ff00:0002` for long reports), because only
   the chosen collection is read.
@@ -135,7 +135,7 @@ with one source is not sent until your own capture confirms it.
 
 ## 6. Implement the protocol, test first
 
-In `crates/omnigear-<vendor>/src/protocol.rs` (layout: "Driver crate
+In `crates/mygearpanel-<vendor>/src/protocol.rs` (layout: "Driver crate
 structure" in CONTRIBUTING.md):
 
 1. Write a unit test with the captured bytes: `encode_<command>(value)` must
@@ -155,19 +155,19 @@ while it is out of date.
 A second vendor needs more than its rows:
 
 - its own DEVICES.md drift test, like
-  `crates/omnigear-logitech/tests/devices_doc.rs`, with its own markers in
+  `crates/mygearpanel-logitech/tests/devices_doc.rs`, with its own markers in
   DEVICES.md;
 - the process names of its vendor app, exported as `VENDOR_APP_PROCESSES`
   from the driver crate and registered as a `VendorApp` variant in
-  `crates/omnigear-app/src/devices.rs`, so the app can warn while that app
+  `crates/mygearpanel-app/src/devices.rs`, so the app can warn while that app
   runs. The worker does not poll for vendor apps: it checks all of them in one
-  process snapshot (`omnigear_win::ProcessWatch::find_groups`) at start, on
+  process snapshot (`mygearpanel_win::ProcessWatch::find_groups`) at start, on
   rescans, on connects and when the window is shown, and holds each found
   process open until it exits. A matching process that cannot be opened with
   `SYNCHRONIZE` (another user, a higher integrity level) counts as not
   running;
-- its vendor ID, added to `SUPPORTED_VENDOR_IDS` in `omnigear-devices`
-  (`SystemEnvironment` passes the slice to `omnigear_win::DeviceArrivals::start`,
+- its vendor ID, added to `SUPPORTED_VENDOR_IDS` in `mygearpanel-devices`
+  (`SystemEnvironment` passes the slice to `mygearpanel_win::DeviceArrivals::start`,
   which watches arrivals across all listed vendors). Without it a device
   plugged in while the app runs is not found.
 
@@ -188,19 +188,19 @@ them never wakes the worker for its reports (disconnects, battery).
 
 ## 9. Test the driver with a scripted transport
 
-In `crates/omnigear-<vendor>/tests/driver.rs`: queue the captured answers,
+In `crates/mygearpanel-<vendor>/tests/driver.rs`: queue the captured answers,
 call the driver, compare what it wrote with the captured requests. Cover the
 success path, a device error answer and an unsupported setting (nothing may
 be written).
 
 If the driver waits for answers, the transport must be able to **time out**:
 a sleeping device never answers, and so does a request the device ignores.
-`MockTransport` from `omnigear-core` cannot model that, so write a small
+`MockTransport` from `mygearpanel-core` cannot model that, so write a small
 scripted transport in the test file that returns `Error::Timeout` when its
 queue is empty (and, when other software shares the channel, one that
 keeps answering with reports meant for someone else). The Logitech driver tests are the example:
 `ScriptedTransport` and `ChattyTransport` in
-`crates/omnigear-logitech/tests/driver.rs`. Use `MockTransport` only when
+`crates/mygearpanel-logitech/tests/driver.rs`. Use `MockTransport` only when
 every request has exactly one answer.
 
 ## 10. Wire it into the frontends
@@ -208,9 +208,9 @@ every request has exactly one answer.
 Write `discovery.rs` in the driver crate: `find_<devices>(product_id, open)`
 probes one HID interface and returns the devices behind it (see
 CONTRIBUTING.md, "Driver crate structure"). Then register it in
-`omnigear-devices` (`connected_devices`, used by the app and the CLI): pick
-the vendor's HID interfaces and open a transport from `omnigear-win` for
-them. Check the result with `omnigear list` and `omnigear get`
+`mygearpanel-devices` (`connected_devices`, used by the app and the CLI): pick
+the vendor's HID interfaces and open a transport from `mygearpanel-win` for
+them. Check the result with `mygearpanel-cli list` and `mygearpanel-cli get`
 ([CLI.md](CLI.md)).
 
 ## 11. Check and commit
@@ -231,6 +231,6 @@ them. Check the result with `omnigear list` and `omnigear get`
 - [ ] Driver tests with a scripted transport for success, device error, timeout and unsupported setting
 - [ ] Code follows "Code style (one voice)" in CONTRIBUTING.md
 - [ ] Tested on the real device; nothing firmware-related is sent
-- [ ] `discovery.rs` written and registered in `omnigear-devices`
+- [ ] `discovery.rs` written and registered in `mygearpanel-devices`
 - [ ] [DEVICES.md](DEVICES.md) regenerated
 - [ ] `scripts/check.ps1` passes every step

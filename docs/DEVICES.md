@@ -7,7 +7,7 @@
 These models were used with MyGearPanel on real hardware. Each vendor table is
 generated from `MODELS` in its driver crate; a test fails when the two differ.
 After changing a vendor's `MODELS`, regenerate its table with
-`OMNIGEAR_BLESS=1 cargo test -p omnigear-<vendor> --test devices_doc` and
+`MYGEARPANEL_BLESS=1 cargo test -p mygearpanel-<vendor> --test devices_doc` and
 commit the file.
 
 ### Logitech
@@ -18,7 +18,7 @@ commit the file.
 | PRO X SUPERLIGHT 2 | mouse | wireless through a receiver (wireless PID `0x40A9`); cable (USB `046D:C09B`) | DPI (X and Y), polling rate, lift-off distance, battery |
 <!-- devices:logitech:end -->
 
-Change these settings in the app, or with the `omnigear` command
+Change these settings in the app, or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).
 
@@ -33,7 +33,7 @@ again every time the mouse connects, so keep it running.
 | Apex Pro | keyboard | cable (USB `1038:1610`) | static RGB lighting, brightness, OLED live stats (128x40) |
 <!-- devices:steelseries:end -->
 
-Change lighting and brightness in the app or with the `omnigear` command
+Change lighting and brightness in the app or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)); OLED live stats are set in the app. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 

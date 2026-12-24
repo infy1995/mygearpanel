@@ -7,17 +7,17 @@
 # (CONTRIBUTING.md, "Guardrails").
 #
 # Usage (from PowerShell, in the repository):
-#   cargo build --release --locked -p omnigear-app
-#   .\scripts\size-check.ps1                 checks target/release/omnigear-app.exe
+#   cargo build --release --locked -p mygearpanel-app
+#   .\scripts\size-check.ps1                 checks target/release/mygearpanel.exe
 #   .\scripts\size-check.ps1 <path-to-exe>   checks another file
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 $BudgetMiB = 3.5
 
-$path = if ($args.Count -gt 0) { $args[0] } else { 'target/release/omnigear-app.exe' }
+$path = if ($args.Count -gt 0) { $args[0] } else { 'target/release/mygearpanel.exe' }
 if (-not (Test-Path $path)) {
-    [Console]::Error.WriteLine("$path not found. Build it first: cargo build --release --locked -p omnigear-app")
+    [Console]::Error.WriteLine("$path not found. Build it first: cargo build --release --locked -p mygearpanel-app")
     exit 2
 }
 

@@ -1,4 +1,4 @@
-# Collects the license texts that must go with omnigear-app.exe: the license
+# Collects the license texts that must go with mygearpanel.exe: the license
 # of MyGearPanel and the notices of everything built into the executable. The
 # release workflow puts them next to the app, so the installer, the updates
 # and the portable zip carry them. CI runs it, too, so that a new dependency
@@ -30,7 +30,7 @@ foreach ($package in $metadata.packages) {
 }
 
 # Only what ends up in the executable: no build, test or macro crates.
-$shipped = cargo tree -p omnigear-app --target $target -e 'normal,no-proc-macro' --prefix none --format '{p}' --locked |
+$shipped = cargo tree -p mygearpanel-app --target $target -e 'normal,no-proc-macro' --prefix none --format '{p}' --locked |
     ForEach-Object { ($_ -split ' ')[0..1] -join ' ' } |
     Sort-Object -Unique
 

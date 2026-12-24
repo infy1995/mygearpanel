@@ -2,7 +2,7 @@
 # Run every quality check of the workspace. Must run on Linux (WSL), never Windows.
 #
 # Usage:
-#   scripts/check.sh         copy the repo to ~/.cache/wsl-builds/omnigear and run
+#   scripts/check.sh         copy the repo to ~/.cache/wsl-builds/mygearpanel and run
 #                            fmt check, clippy, tests and docs there
 #   scripts/check.sh --fix   run `cargo fmt --all` in the real repo (rewrites files)
 #
@@ -12,7 +12,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
-BUILD_DIR="${HOME}/.cache/wsl-builds/omnigear"
+BUILD_DIR="${HOME}/.cache/wsl-builds/mygearpanel"
 
 if [[ "${1:-}" == "--fix" ]]; then
     echo "==> cargo fmt --all (in ${REPO_DIR})"
@@ -36,8 +36,8 @@ else
 fi
 cd "$BUILD_DIR"
 
-# omnigear-win is empty on Linux (all its code is `#[cfg(windows)]`), so
-# these checks cover omnigear-ui, the app logic and the rest. The Windows
+# mygearpanel-win is empty on Linux (all its code is `#[cfg(windows)]`), so
+# these checks cover mygearpanel-ui, the app logic and the rest. The Windows
 # backend is checked by scripts/check.ps1 and the Windows CI job.
 failed=0
 
@@ -59,7 +59,7 @@ run_step "clippy" cargo clippy --workspace --all-targets -q -- -D warnings
 run_step "test" cargo test --workspace -q
 run_step "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps -q
 # Markdown links and docs/DEVICES.md (same as the `docs` step of check.ps1).
-run_step "docs" cargo test -q -p omnigear-core --test markdown_links -p omnigear-logitech --test devices_doc -p omnigear-steelseries --test devices_doc
+run_step "docs" cargo test -q -p mygearpanel-core --test markdown_links -p mygearpanel-logitech --test devices_doc -p mygearpanel-steelseries --test devices_doc
 
 if [[ $failed -ne 0 ]]; then
     echo "CHECKS FAILED (formatting? run scripts/check.ps1 --fix)"

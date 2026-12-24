@@ -1,0 +1,1071 @@
+//! `mygearpanel-cli` command line tool.
+//!
+//! All logic lives in [`run`], which takes the arguments and a way to find
+//! devices and returns the text to print. `main` only does I/O and picks the
+//! exit code, so `run` can be unit tested without spawning a process or
+//! touching hardware.
+
+#![forbid(unsafe_code)]
+
+use std::fmt;
+use std::process::ExitCode;
+
+use mygearpanel_core::{
+    Battery, Brightness, Connection, Device, Dpi, LiftOff, Lighting, PollingRate, RgbColor,
+    Setting, SettingKind,
+};
+use mygearpanel_devices::connected_devices;
+
+#[cfg(windows)]
+mod hid_cmd;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const HELP: &str = "\
+mygearpanel-cli - one tool for the settings of your mouse, keyboard and headset
+
+USAGE:
+    mygearpanel-cli <COMMAND>
+
+COMMANDS:
+    list            List supported devices that are connected, with their
+                    connection and battery
+    get <SETTING>   Read a setting of the first device that supports it:
+                    dpi, dpi-xy, lift-off, polling-rate, lighting, brightness
+                    or battery
+    set <SETTING> <VALUE>
+                    Change a setting of the first device that supports it:
+                    set dpi 1600, set dpi-xy 1600 800, set lift-off low,
+                    set polling-rate 2000, set lighting 00aaff [80],
+                    set lighting onboard (lift-off takes low, medium or
+                    high, in lower case)
+    hid list        List HID interfaces (developer tool, Windows only)
+    hid caps <VID:PID> <USAGE_PAGE[:USAGE]>
+                    Print the declared input, output and feature report lengths
+    hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>
+                    Write one report, print the reports read for 500 ms
+    hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>
+                    Send one HID feature report to the chosen collection
+
+OPTIONS:
+    -h, --help      Print this help
+    -V, --version   Print the version";
+
+/// The settings `get` and `set` know, as typed on the command line.
+const SETTING_NAMES: &str = "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness or battery";
+
+/// Errors the CLI reports to the user.
+#[derive(Debug, PartialEq, Eq)]
+enum CliError {
+    /// The arguments did not make sense. Exit code 2, like most CLI tools.
+    Usage(String),
+    /// The arguments were fine, but talking to the hardware failed. Exit code 1.
+    Failed(String),
+}
+
+impl CliError {
+    /// Returns the process exit code for this error.
+    fn exit_code(&self) -> ExitCode {
+        match self {
+            Self::Usage(_) => ExitCode::from(2),
+            Self::Failed(_) => ExitCode::FAILURE,
+        }
+    }
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(message) => {
+                write!(f, "{message}\n\nRun `mygearpanel-cli --help` for usage.")
+            }
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<mygearpanel_core::Error> for CliError {
+    /// A value the device rejects is wrong usage; everything else failed.
+    fn from(error: mygearpanel_core::Error) -> Self {
+        match error {
+            mygearpanel_core::Error::InvalidValue { .. } => Self::Usage(error.to_string()),
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+/// What `get` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Query {
+    /// The current value of one setting.
+    Setting(SettingKind),
+    /// The battery level.
+    Battery,
+}
+
+/// What `set` applies to a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetRequest {
+    /// One standalone setting.
+    One(Setting),
+    /// A static RGB color together with a brightness percentage.
+    LightingWithBrightness {
+        color: RgbColor,
+        brightness: Brightness,
+    },
+}
+
+/// The devices a command works on.
+type Devices = Vec<Box<dyn Device + Send>>;
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1), connected_devices) {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            err.exit_code()
+        }
+    }
+}
+
+/// The `hid` commands exist only on Windows.
+#[cfg(not(windows))]
+fn hid(_args: &[String]) -> Result<String, CliError> {
+    Err(CliError::Usage(
+        "the hid commands work only on Windows".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+use hid_cmd::hid;
+
+/// Executes the command given by `args` (without the program name).
+///
+/// `discover` finds the devices; it is called only by commands that need
+/// them. Returns what should be printed on stdout.
+fn run<I, S>(args: I, discover: impl FnOnce() -> Devices) -> Result<String, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut args = args.into_iter();
+    let Some(command) = args.next() else {
+        return Ok(HELP.to_owned());
+    };
+    let rest: Vec<String> = args.map(|arg| arg.as_ref().to_owned()).collect();
+
+    match command.as_ref() {
+        "-h" | "--help" => no_arguments(&rest).map(|()| HELP.to_owned()),
+        "-V" | "--version" => no_arguments(&rest).map(|()| format!("mygearpanel-cli {VERSION}")),
+        "list" => {
+            no_arguments(&rest)?;
+            Ok(list(&mut discover()))
+        }
+        "get" => {
+            let query = parse_get(&rest)?;
+            get(query, &mut discover())
+        }
+        "set" => {
+            let setting = parse_set(&rest)?;
+            set(setting, &mut discover())
+        }
+        "hid" => hid(&rest),
+        other => Err(CliError::Usage(format!("unknown command: {other}"))),
+    }
+}
+
+/// Fails on a leftover argument.
+fn no_arguments(rest: &[String]) -> Result<(), CliError> {
+    match rest.first() {
+        Some(extra) => Err(CliError::Usage(format!("unexpected argument: {extra}"))),
+        None => Ok(()),
+    }
+}
+
+/// Parses the words after `get`.
+fn parse_get(args: &[String]) -> Result<Query, CliError> {
+    let Some((name, rest)) = args.split_first() else {
+        return Err(CliError::Usage(format!(
+            "get needs a setting: {SETTING_NAMES}"
+        )));
+    };
+    no_arguments(rest)?;
+    match name.as_str() {
+        "dpi" => Ok(Query::Setting(SettingKind::Dpi)),
+        "dpi-xy" => Ok(Query::Setting(SettingKind::DpiXy)),
+        "lift-off" => Ok(Query::Setting(SettingKind::LiftOff)),
+        "polling-rate" => Ok(Query::Setting(SettingKind::PollingRate)),
+        "lighting" => Ok(Query::Setting(SettingKind::Lighting)),
+        "brightness" => Ok(Query::Setting(SettingKind::Brightness)),
+        "battery" => Ok(Query::Battery),
+        other => Err(unknown_setting(other)),
+    }
+}
+
+/// Parses the words after `set` into the request to apply.
+///
+/// Values are checked here as far as every device agrees (a DPI in
+/// 50..=50000, a known rate); the device checks its own limits.
+fn parse_set(args: &[String]) -> Result<SetRequest, CliError> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let request = match words.as_slice() {
+        ["dpi", value] => SetRequest::One(Setting::Dpi(Dpi::new(parse_number("dpi", value)?)?)),
+        ["dpi-xy", x, y] => SetRequest::One(Setting::DpiXy {
+            x: Dpi::new(parse_number("dpi-xy", x)?)?,
+            y: Dpi::new(parse_number("dpi-xy", y)?)?,
+        }),
+        ["lift-off", value] => SetRequest::One(Setting::LiftOff(value.parse::<LiftOff>()?)),
+        ["polling-rate", value] => SetRequest::One(Setting::PollingRate(PollingRate::from_hz(
+            parse_number("polling-rate", value)?,
+        )?)),
+        ["lighting", value] => SetRequest::One(Setting::Lighting(value.parse::<Lighting>()?)),
+        ["lighting", color, brightness] => {
+            if *color == "onboard" {
+                return Err(CliError::Usage(
+                    "onboard lighting does not take a brightness".to_owned(),
+                ));
+            }
+            SetRequest::LightingWithBrightness {
+                color: color.parse::<RgbColor>()?,
+                brightness: parse_brightness(brightness)?,
+            }
+        }
+        ["brightness", value] => SetRequest::One(Setting::Brightness(parse_brightness(value)?)),
+        ["dpi-xy", ..] => {
+            return Err(CliError::Usage(
+                "dpi-xy needs two values: X and Y, like `set dpi-xy 1600 800`".to_owned(),
+            ));
+        }
+        ["lighting", ..] => {
+            return Err(CliError::Usage(
+                "lighting takes a color (rrggbb), optional brightness (0-100), or onboard"
+                    .to_owned(),
+            ));
+        }
+        [
+            name @ ("dpi" | "lift-off" | "polling-rate" | "brightness"),
+            ..,
+        ] => {
+            return Err(CliError::Usage(format!("{name} needs exactly one value")));
+        }
+        [other, ..] => return Err(unknown_setting(other)),
+        [] => {
+            return Err(CliError::Usage(
+                "set needs a setting and a value, like `set dpi 1600`".to_owned(),
+            ));
+        }
+    };
+    Ok(request)
+}
+
+/// Parses a brightness percentage (`0..=100`).
+fn parse_brightness(value: &str) -> Result<Brightness, CliError> {
+    let raw = parse_number("brightness", value)?;
+    let percent = u8::try_from(raw).map_err(|_| mygearpanel_core::Error::InvalidValue {
+        setting: SettingKind::Brightness,
+        reason: format!("{raw} is outside {}..={}", Brightness::MIN, Brightness::MAX),
+    })?;
+    Ok(Brightness::new(percent)?)
+}
+
+/// Builds the error for a setting name `get` and `set` do not know.
+fn unknown_setting(name: &str) -> CliError {
+    CliError::Usage(format!(
+        "unknown setting: {name} (expected {SETTING_NAMES})"
+    ))
+}
+
+/// Parses a number typed for `setting`.
+fn parse_number(setting: &str, text: &str) -> Result<u32, CliError> {
+    text.parse()
+        .map_err(|_| CliError::Usage(format!("{setting} needs a whole number, got: {text}")))
+}
+
+/// Formats the output of the `list` command.
+fn list(devices: &mut Devices) -> String {
+    if devices.is_empty() {
+        return "No supported devices found.".to_owned();
+    }
+    devices
+        .iter_mut()
+        .map(|device| {
+            let battery = match device.battery() {
+                Ok(Some(battery)) => format!("battery {}", format_battery(battery)),
+                Ok(None) => "no battery".to_owned(),
+                Err(_) => "battery unknown".to_owned(),
+            };
+            let info = device.info();
+            let connection = match device.connection() {
+                Connection::Wired => "wired",
+                Connection::Wireless => "wireless",
+            };
+            format!(
+                "{:04x}:{:04x}  {:?}  {}  {connection}  {battery}",
+                info.vendor_id, info.product_id, info.kind, info.name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Reads `query` from the first device that supports it.
+fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
+    match query {
+        Query::Battery => {
+            for device in devices.iter_mut() {
+                if let Some(battery) = device.battery()? {
+                    return Ok(format_battery(battery));
+                }
+            }
+            Err(CliError::Failed("no supported device found".to_owned()))
+        }
+        Query::Setting(kind) => {
+            let device = device_for_setting(devices, kind)?;
+            match device.read(kind)? {
+                Some(setting) => Ok(format_setting(setting)),
+                None => Err(CliError::Failed(format!(
+                    "this device cannot report its {kind}"
+                ))),
+            }
+        }
+    }
+}
+
+/// Applies `request` to the first device that supports it.
+fn set(request: SetRequest, devices: &mut Devices) -> Result<String, CliError> {
+    match request {
+        SetRequest::One(Setting::Brightness(brightness)) => {
+            let device = device_for_setting(devices, SettingKind::Brightness)?;
+            let caps = device.capabilities()?;
+            if caps
+                .lighting
+                .is_some_and(|lighting| !lighting.brightness.is_independent())
+            {
+                return Err(CliError::Failed(
+                    "this device has no separate hardware brightness; set color and brightness \
+                     together with `mygearpanel-cli set lighting rrggbb <percent>`"
+                        .to_owned(),
+                ));
+            }
+            device.apply(Setting::Brightness(brightness))?;
+            Ok(format!("{} set to {brightness}", SettingKind::Brightness))
+        }
+        SetRequest::One(setting) => {
+            device_for_setting(devices, setting.kind())?.apply(setting)?;
+            Ok(format!(
+                "{} set to {}",
+                setting.kind(),
+                format_setting(setting)
+            ))
+        }
+        SetRequest::LightingWithBrightness { color, brightness } => {
+            let device = device_for_setting(devices, SettingKind::Lighting)?;
+            device.apply(Setting::Brightness(brightness))?;
+            device.apply(Setting::Lighting(Lighting::Static(color)))?;
+            Ok(format!(
+                "{} set to {color} at {brightness}",
+                SettingKind::Lighting
+            ))
+        }
+    }
+}
+
+/// Returns the first device that supports `kind`.
+fn device_for_setting(
+    devices: &mut Devices,
+    kind: SettingKind,
+) -> Result<&mut (dyn Device + Send + 'static), CliError> {
+    if devices.is_empty()
+        || devices
+            .iter()
+            .all(|device| device.supported_settings().is_empty())
+    {
+        return Err(CliError::Failed("no supported device found".to_owned()));
+    }
+    devices
+        .iter_mut()
+        .find(|device| device.supported_settings().contains(&kind))
+        .map(AsMut::as_mut)
+        .ok_or_else(|| mygearpanel_core::Error::UnsupportedSetting(kind).into())
+}
+
+/// Formats the value of a setting.
+fn format_setting(setting: Setting) -> String {
+    match setting {
+        Setting::Dpi(dpi) => dpi.to_string(),
+        Setting::DpiXy { x, y } => format!("X {x}, Y {y}"),
+        Setting::PollingRate(rate) => rate.to_string(),
+        Setting::LiftOff(lift_off) => lift_off.to_string(),
+        Setting::Lighting(lighting) => lighting.to_string(),
+        Setting::Brightness(brightness) => brightness.to_string(),
+    }
+}
+
+/// Formats a battery state: `80%`, or `80%, charging`.
+fn format_battery(battery: Battery) -> String {
+    if battery.charging {
+        format!("{}%, charging", battery.percent)
+    } else {
+        format!("{}%", battery.percent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use mygearpanel_core::{Capabilities, DeviceEvent, DeviceInfo, DeviceKind};
+
+    use super::*;
+
+    /// A device that remembers the settings it was given.
+    struct FakeMouse {
+        info: DeviceInfo,
+        dpi: Dpi,
+        battery: Option<Battery>,
+    }
+
+    impl FakeMouse {
+        fn boxed() -> Box<dyn Device + Send> {
+            Box::new(Self {
+                info: DeviceInfo {
+                    vendor_id: 0x046d,
+                    product_id: 0x40a9,
+                    name: "Test Mouse".to_owned(),
+                    kind: DeviceKind::Mouse,
+                },
+                dpi: Dpi::new(800).unwrap(),
+                battery: Some(Battery::new(80, true).unwrap()),
+            })
+        }
+    }
+
+    impl Device for FakeMouse {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[SettingKind::Dpi]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            match setting {
+                Setting::Dpi(dpi) if dpi.get() <= 32_000 => {
+                    self.dpi = dpi;
+                    Ok(())
+                }
+                Setting::Dpi(dpi) => Err(mygearpanel_core::Error::InvalidValue {
+                    setting: SettingKind::Dpi,
+                    reason: format!("{dpi} is above 32000"),
+                }),
+                other => Err(mygearpanel_core::Error::UnsupportedSetting(other.kind())),
+            }
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Err(mygearpanel_core::Error::Disconnected)
+        }
+
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            match kind {
+                SettingKind::Dpi => Ok(Some(Setting::Dpi(self.dpi))),
+                other => Err(mygearpanel_core::Error::UnsupportedSetting(other)),
+            }
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(self.battery)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+    }
+
+    /// A wired keyboard with no mouse settings and no battery.
+    struct FakeKeyboard {
+        info: DeviceInfo,
+    }
+
+    impl FakeKeyboard {
+        fn boxed() -> Box<dyn Device + Send> {
+            Box::new(Self {
+                info: DeviceInfo {
+                    vendor_id: 0x1038,
+                    product_id: 0x1610,
+                    name: "Apex Pro".to_owned(),
+                    kind: DeviceKind::Keyboard,
+                },
+            })
+        }
+    }
+
+    impl Device for FakeKeyboard {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            Err(mygearpanel_core::Error::UnsupportedSetting(setting.kind()))
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wired
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Err(mygearpanel_core::Error::Disconnected)
+        }
+
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Err(mygearpanel_core::Error::UnsupportedSetting(kind))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+    }
+
+    fn no_devices() -> Devices {
+        Vec::new()
+    }
+
+    fn one_mouse() -> Devices {
+        vec![FakeMouse::boxed()]
+    }
+
+    fn one_keyboard() -> Devices {
+        vec![FakeKeyboard::boxed()]
+    }
+
+    fn keyboard_and_mouse() -> Devices {
+        vec![FakeKeyboard::boxed(), FakeMouse::boxed()]
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn help_commands_are_documented_in_cli_md() {
+        let doc = include_str!("../../../docs/CLI.md");
+        let commands: Vec<&str> = HELP
+            .lines()
+            .skip_while(|line| *line != "COMMANDS:")
+            .take_while(|line| *line != "OPTIONS:")
+            .filter(|line| line.starts_with("    ") && !line.starts_with("     "))
+            .map(|line| {
+                let line = line.trim_start();
+                let end = [line.find(" <"), line.find("  ")]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(line.len());
+                &line[..end]
+            })
+            .collect();
+
+        assert_eq!(
+            commands,
+            [
+                "list",
+                "get",
+                "set",
+                "hid list",
+                "hid caps",
+                "hid send",
+                "hid feature"
+            ],
+            "the help's command lines changed"
+        );
+        for command in commands {
+            assert!(
+                doc.contains(&format!("### `mygearpanel-cli {command}")),
+                "docs/CLI.md has no section for `{command}`"
+            );
+        }
+    }
+
+    #[test]
+    fn run_without_arguments_prints_help() {
+        assert_eq!(run(Vec::<String>::new(), no_devices), Ok(HELP.to_owned()));
+    }
+
+    #[test]
+    fn run_with_help_flag_prints_help() {
+        assert_eq!(run(["--help"], no_devices), Ok(HELP.to_owned()));
+        assert_eq!(run(["-h"], no_devices), Ok(HELP.to_owned()));
+    }
+
+    #[test]
+    fn run_with_version_flag_prints_version() {
+        let expected = format!("mygearpanel-cli {VERSION}");
+
+        assert_eq!(run(["--version"], no_devices), Ok(expected.clone()));
+        assert_eq!(run(["-V"], no_devices), Ok(expected));
+    }
+
+    #[test]
+    fn run_list_without_devices_says_none_found() {
+        let output = run(["list"], no_devices);
+
+        assert_eq!(output, Ok("No supported devices found.".to_owned()));
+    }
+
+    #[test]
+    fn run_with_unknown_command_is_usage_error() {
+        let err = run(["frobnicate"], no_devices).unwrap_err();
+
+        assert_eq!(
+            err,
+            CliError::Usage("unknown command: frobnicate".to_owned())
+        );
+        assert_eq!(err.exit_code(), ExitCode::from(2));
+    }
+
+    #[test]
+    fn run_with_extra_argument_is_usage_error() {
+        let result = run(["list", "now"], no_devices);
+
+        assert!(matches!(result, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn list_with_device_shows_ids_kind_name_connection_and_battery() {
+        let output = list(&mut one_mouse());
+
+        assert_eq!(
+            output,
+            "046d:40a9  Mouse  Test Mouse  wireless  battery 80%, charging"
+        );
+    }
+
+    #[test]
+    fn set_dpi_parses_value() {
+        let setting = parse_set(&words("dpi 1600"));
+
+        assert_eq!(
+            setting,
+            Ok(SetRequest::One(Setting::Dpi(Dpi::new(1600).unwrap())))
+        );
+    }
+
+    #[test]
+    fn set_dpi_xy_needs_two_values() {
+        let one = parse_set(&words("dpi-xy 1600"));
+        let two = parse_set(&words("dpi-xy 1600 800"));
+
+        assert!(matches!(one, Err(CliError::Usage(_))));
+        assert_eq!(
+            two,
+            Ok(SetRequest::One(Setting::DpiXy {
+                x: Dpi::new(1600).unwrap(),
+                y: Dpi::new(800).unwrap()
+            }))
+        );
+    }
+
+    #[test]
+    fn set_lift_off_unknown_is_usage_error() {
+        let unknown = parse_set(&words("lift-off lowest"));
+        let low = parse_set(&words("lift-off low"));
+
+        assert!(matches!(unknown, Err(CliError::Usage(_))));
+        assert_eq!(low, Ok(SetRequest::One(Setting::LiftOff(LiftOff::Low))));
+    }
+
+    #[test]
+    fn set_polling_rate_parses_hertz() {
+        let rate = parse_set(&words("polling-rate 2000"));
+        let unknown = parse_set(&words("polling-rate 300"));
+
+        assert_eq!(
+            rate,
+            Ok(SetRequest::One(Setting::PollingRate(PollingRate::Hz2000)))
+        );
+        assert!(matches!(unknown, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn set_with_bad_number_missing_value_or_extra_word_is_usage_error() {
+        for text in ["dpi fast", "dpi", "dpi 1600 800", "", "volume 3", "dpi 10"] {
+            let result = parse_set(&words(text));
+
+            assert!(matches!(result, Err(CliError::Usage(_))), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn get_unknown_setting_is_usage_error() {
+        let unknown = parse_get(&words("volume"));
+        let missing = parse_get(&[]);
+        let extra = parse_get(&words("dpi now"));
+
+        assert!(matches!(unknown, Err(CliError::Usage(_))));
+        assert!(matches!(missing, Err(CliError::Usage(_))));
+        assert!(matches!(extra, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn get_parses_every_setting_name() {
+        let names = [
+            "dpi",
+            "dpi-xy",
+            "lift-off",
+            "polling-rate",
+            "lighting",
+            "brightness",
+            "battery",
+        ];
+
+        let queries: Vec<_> = names.map(|name| parse_get(&words(name)).unwrap()).into();
+
+        assert_eq!(
+            queries,
+            [
+                Query::Setting(SettingKind::Dpi),
+                Query::Setting(SettingKind::DpiXy),
+                Query::Setting(SettingKind::LiftOff),
+                Query::Setting(SettingKind::PollingRate),
+                Query::Setting(SettingKind::Lighting),
+                Query::Setting(SettingKind::Brightness),
+                Query::Battery,
+            ]
+        );
+    }
+
+    #[test]
+    fn set_lighting_and_brightness_parse_valid_and_reject_invalid_values() {
+        assert_eq!(
+            parse_set(&words("lighting onboard")),
+            Ok(SetRequest::One(Setting::Lighting(Lighting::Onboard)))
+        );
+        assert_eq!(
+            parse_set(&words("lighting 00aaff")),
+            Ok(SetRequest::One(Setting::Lighting(Lighting::Static(
+                RgbColor::new(0x00, 0xAA, 0xFF)
+            ))))
+        );
+        assert_eq!(
+            parse_set(&words("lighting #00aaff")),
+            Ok(SetRequest::One(Setting::Lighting(Lighting::Static(
+                RgbColor::new(0x00, 0xAA, 0xFF)
+            ))))
+        );
+        assert_eq!(
+            parse_set(&words("lighting 00aaff 80")),
+            Ok(SetRequest::LightingWithBrightness {
+                color: RgbColor::new(0x00, 0xAA, 0xFF),
+                brightness: Brightness::new(80).unwrap(),
+            })
+        );
+        assert_eq!(
+            parse_set(&words("brightness 80")),
+            Ok(SetRequest::One(Setting::Brightness(
+                Brightness::new(80).unwrap()
+            )))
+        );
+        for bad in [
+            "lighting",
+            "lighting rainbow",
+            "lighting onboard 80",
+            "lighting #00aaff 101",
+            "lighting #00aaff 80 extra",
+            "brightness",
+            "brightness 101",
+            "brightness 300",
+            "brightness dim",
+        ] {
+            assert!(
+                matches!(parse_set(&words(bad)), Err(CliError::Usage(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// A write-only lighting keyboard whose `read()` returns `Ok(None)`.
+    struct WriteOnlyKeyboard {
+        info: DeviceInfo,
+        independent_brightness: bool,
+        applied: std::sync::Arc<std::sync::Mutex<Vec<Setting>>>,
+    }
+
+    impl WriteOnlyKeyboard {
+        fn pair(
+            independent_brightness: bool,
+        ) -> (
+            impl FnOnce() -> Devices,
+            std::sync::Arc<std::sync::Mutex<Vec<Setting>>>,
+        ) {
+            let applied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = std::sync::Arc::clone(&applied);
+            let discover = move || -> Devices {
+                vec![Box::new(Self {
+                    info: DeviceInfo {
+                        vendor_id: 0x1038,
+                        product_id: 0x1610,
+                        name: "Apex Pro".to_owned(),
+                        kind: DeviceKind::Keyboard,
+                    },
+                    independent_brightness,
+                    applied,
+                })]
+            };
+            (discover, log)
+        }
+    }
+
+    impl Device for WriteOnlyKeyboard {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[SettingKind::Brightness, SettingKind::Lighting]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            self.applied.lock().unwrap().push(setting);
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wired
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: false,
+                oled: None,
+                lighting: Some(mygearpanel_core::LightingCapabilities {
+                    static_color: true,
+                    onboard: true,
+                    brightness: if self.independent_brightness {
+                        mygearpanel_core::BrightnessControl::Independent
+                    } else {
+                        mygearpanel_core::BrightnessControl::StaticColorOnly
+                    },
+                }),
+            })
+        }
+
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            match kind {
+                SettingKind::Lighting | SettingKind::Brightness => Ok(None),
+                other => Err(mygearpanel_core::Error::UnsupportedSetting(other)),
+            }
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn run_get_and_set_on_write_only_lighting_keyboard() {
+        let (discover, _) = WriteOnlyKeyboard::pair(false);
+        assert_eq!(
+            run(["get", "lighting"], discover),
+            Err(CliError::Failed(
+                "this device cannot report its lighting".to_owned()
+            ))
+        );
+
+        let (discover, log) = WriteOnlyKeyboard::pair(false);
+        assert_eq!(
+            run(["set", "lighting", "00aaff"], discover),
+            Ok("lighting set to #00aaff".to_owned())
+        );
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![Setting::Lighting(Lighting::Static(RgbColor::new(
+                0x00, 0xAA, 0xFF
+            )))]
+        );
+
+        let (discover, log) = WriteOnlyKeyboard::pair(false);
+        assert_eq!(
+            run(["set", "lighting", "00aaff", "80"], discover),
+            Ok("lighting set to #00aaff at 80%".to_owned())
+        );
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                Setting::Brightness(Brightness::new(80).unwrap()),
+                Setting::Lighting(Lighting::Static(RgbColor::new(0x00, 0xAA, 0xFF))),
+            ]
+        );
+
+        let (discover, log) = WriteOnlyKeyboard::pair(false);
+        let err = run(["set", "brightness", "80"], discover).unwrap_err();
+        assert!(matches!(err, CliError::Failed(ref msg) if msg.contains("set lighting rrggbb")));
+        assert!(log.lock().unwrap().is_empty());
+
+        let (discover, log) = WriteOnlyKeyboard::pair(true);
+        assert_eq!(
+            run(["set", "brightness", "80"], discover),
+            Ok("brightness set to 80%".to_owned())
+        );
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![Setting::Brightness(Brightness::new(80).unwrap())]
+        );
+    }
+
+    #[test]
+    fn run_get_dpi_reads_first_device() {
+        let output = run(["get", "dpi"], one_mouse);
+
+        assert_eq!(output, Ok("800 DPI".to_owned()));
+    }
+
+    #[test]
+    fn run_get_battery_shows_level_and_charging() {
+        let output = run(["get", "battery"], one_mouse);
+
+        assert_eq!(output, Ok("80%, charging".to_owned()));
+    }
+
+    #[test]
+    fn run_set_dpi_applies_and_confirms() {
+        let output = run(["set", "dpi", "1600"], one_mouse);
+
+        assert_eq!(output, Ok("DPI set to 1600 DPI".to_owned()));
+    }
+
+    #[test]
+    fn run_set_value_device_rejects_is_usage_error() {
+        let result = run(["set", "dpi", "40000"], one_mouse);
+
+        assert!(matches!(result, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn run_get_unsupported_setting_fails() {
+        let err = run(["get", "lift-off"], one_mouse).unwrap_err();
+
+        assert_eq!(
+            err,
+            CliError::Failed(
+                mygearpanel_core::Error::UnsupportedSetting(SettingKind::LiftOff).to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn run_get_without_devices_fails_with_exit_code_1() {
+        let err = run(["get", "dpi"], no_devices).unwrap_err();
+
+        assert_eq!(
+            err,
+            CliError::Failed("no supported device found".to_owned())
+        );
+        assert_eq!(err.exit_code(), ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn run_get_and_set_with_only_keyboard_fail() {
+        let no_device = Err(CliError::Failed("no supported device found".to_owned()));
+
+        assert_eq!(run(["get", "dpi"], one_keyboard), no_device);
+        assert_eq!(run(["set", "dpi", "1600"], one_keyboard), no_device);
+        assert_eq!(run(["get", "battery"], one_keyboard), no_device);
+    }
+
+    #[test]
+    fn run_get_and_set_pick_the_first_device_that_supports_the_setting() {
+        assert_eq!(
+            run(["get", "dpi"], keyboard_and_mouse),
+            Ok("800 DPI".to_owned())
+        );
+        assert_eq!(
+            run(["set", "dpi", "1600"], keyboard_and_mouse),
+            Ok("DPI set to 1600 DPI".to_owned())
+        );
+        assert_eq!(
+            run(["get", "battery"], keyboard_and_mouse),
+            Ok("80%, charging".to_owned())
+        );
+        assert_eq!(
+            run(["get", "lift-off"], keyboard_and_mouse),
+            Err(CliError::Failed(
+                mygearpanel_core::Error::UnsupportedSetting(SettingKind::LiftOff).to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn run_get_with_bad_arguments_does_not_look_for_devices() {
+        let result = run(["get", "volume"], || -> Devices {
+            panic!("devices were looked for")
+        });
+
+        assert!(matches!(result, Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn run_hid_without_subcommand_is_usage_error() {
+        assert!(matches!(run(["hid"], no_devices), Err(CliError::Usage(_))));
+        assert!(matches!(
+            run(["hid", "frob"], no_devices),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn run_hid_feature_and_caps_with_bad_arguments_are_usage_errors() {
+        assert!(matches!(
+            run(["hid", "feature", "1038:1610", "ffc0"], no_devices),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            run(["hid", "caps", "1038:1610"], no_devices),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn run_hid_send_with_bad_arguments_is_usage_error() {
+        assert!(matches!(
+            run(["hid", "send", "046d", "ff00", "10"], no_devices),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            run(["hid", "send", "046d:c54d", "ff00"], no_devices),
+            Err(CliError::Usage(_))
+        ));
+    }
+}

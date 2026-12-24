@@ -1,0 +1,13 @@
+[package]
+name = "mygearpanel-ui"
+description = "Platform independent widgets, layout and theme of the MyGearPanel app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

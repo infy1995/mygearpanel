@@ -36,8 +36,8 @@ language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 The list of supported devices, with the settings MyGearPanel can change on each,
 is in [docs/DEVICES.md](docs/DEVICES.md).
 
-For scripts there is also a command line tool, `omnigear`, which you build
-yourself: [docs/CLI.md](docs/CLI.md).
+For scripts there is also a command line tool, `mygearpanel-cli`, which you
+build yourself: [docs/CLI.md](docs/CLI.md).
 
 ## Install and update
 
@@ -69,11 +69,11 @@ MyGearPanel is developed on Windows: install
 .\scripts\setup-hooks.ps1    # once after cloning: enables the git hooks
 .\scripts\check.ps1          # fmt check, clippy, tests, docs
 .\scripts\check.ps1 --fix    # apply rustfmt to the code
-cargo run -p omnigear-app    # start the app
-cargo run -p omnigear-app -- --gallery    # every UI widget with sample values
-cargo run -p omnigear-app -- --settings   # start on the settings page
-cargo run -p omnigear-app -- --screenshot target\screenshots\gallery.png --gallery
-cargo run -p omnigear-app -- --lang pl    # Polish (default: the Windows language)
+cargo run -p mygearpanel-app    # start the app
+cargo run -p mygearpanel-app -- --gallery    # every UI widget with sample values
+cargo run -p mygearpanel-app -- --settings   # start on the settings page
+cargo run -p mygearpanel-app -- --screenshot target\screenshots\gallery.png --gallery
+cargo run -p mygearpanel-app -- --lang pl    # Polish (default: the Windows language)
 ```
 
 `--screenshot <path>` renders the page to a PNG file and exits, so the look
@@ -93,7 +93,8 @@ task: [docs/README.md](docs/README.md).
 - The MyGearPanel app **never writes firmware**. It only sends the settings and
   display commands described in [docs/protocols](docs/protocols/README.md).
 - The command line tool can also send raw bytes that you type yourself
-  (`omnigear hid`). It is meant for protocol work; nothing checks those bytes.
+  (`mygearpanel-cli hid`). It is meant for protocol work; nothing checks those
+  bytes.
 - Vendor apps talk to the same devices and may overwrite or conflict with
   MyGearPanel's changes. Close them while testing.
 - Use at your own risk.

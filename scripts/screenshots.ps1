@@ -2,7 +2,7 @@
 # no hardware needed: the mouse connected, with a low battery, charging, not
 # connected, and `several` devices), the settings page and the widget gallery
 # in every language to PNG files with
-# `omnigear-app --screenshot`, so the look can be
+# `mygearpanel-app --screenshot`, so the look can be
 # reviewed without opening a window. CI uploads them as the "screenshots"
 # artifact.
 #
@@ -10,15 +10,15 @@
 # to another font); only an error exit of the app or a missing PNG fails.
 #
 # Usage (from PowerShell, in the repository):
-#   cargo build --release --locked -p omnigear-app
+#   cargo build --release --locked -p mygearpanel-app
 #   .\scripts\screenshots.ps1                 PNGs go to target/screenshots
 #   .\scripts\screenshots.ps1 <path-to-exe>   use another build
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-$exe = if ($args.Count -gt 0) { $args[0] } else { 'target/release/omnigear-app.exe' }
+$exe = if ($args.Count -gt 0) { $args[0] } else { 'target/release/mygearpanel.exe' }
 if (-not (Test-Path $exe)) {
-    [Console]::Error.WriteLine("$exe not found. Build it first: cargo build --release --locked -p omnigear-app")
+    [Console]::Error.WriteLine("$exe not found. Build it first: cargo build --release --locked -p mygearpanel-app")
     exit 2
 }
 $outDir = 'target/screenshots'

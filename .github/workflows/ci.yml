@@ -2,8 +2,8 @@
 # branches are left out: their pull request already runs the same checks.
 #
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
-# Windows backend (omnigear-win) compiles to an empty crate. `windows` lints
-# and tests everything, including omnigear-win, on the platform we ship for,
+# Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints
+# and tests everything, including mygearpanel-win, on the platform we ship for,
 # builds the release executables, checks the size budget and renders
 # screenshots. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
 #
@@ -81,9 +81,9 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: build release executables
-        run: cargo build --release --locked -p omnigear-app -p omnigear-cli
+        run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli
 
-      # Fails when omnigear-app.exe is larger than the budget in
+      # Fails when mygearpanel.exe is larger than the budget in
       # scripts/size-check.ps1.
       - name: size budget
         shell: pwsh
@@ -94,9 +94,9 @@ jobs:
       - name: static runtime
         shell: pwsh
         run: |
-          ./scripts/runtime-check.ps1 target/release/omnigear-app.exe
+          ./scripts/runtime-check.ps1 target/release/mygearpanel.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/runtime-check.ps1 target/release/omnigear.exe
+          ./scripts/runtime-check.ps1 target/release/mygearpanel-cli.exe
 
       # Fails when a crate in the executable has no license text to ship.
       - name: license texts
@@ -117,10 +117,10 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: omnigear-windows
+          name: mygearpanel-windows
           path: |
-            target/release/omnigear-app.exe
-            target/release/omnigear.exe
+            target/release/mygearpanel.exe
+            target/release/mygearpanel-cli.exe
           if-no-files-found: error
 
   # The workspace must build with the oldest Rust it promises to support:
@@ -139,7 +139,7 @@ jobs:
         shell: pwsh
         run: |
           $metadata = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
-          $msrv = ($metadata.packages | Where-Object name -eq 'omnigear-app').rust_version
+          $msrv = ($metadata.packages | Where-Object name -eq 'mygearpanel-app').rust_version
           if (-not $msrv) {
             Write-Error 'rust-version is not set in Cargo.toml'
             exit 1

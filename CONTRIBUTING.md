@@ -4,7 +4,7 @@
 
 This file is the coding standard. Code that does not follow it does not get
 merged. The goal: every file reads as if one person wrote it. When in doubt,
-imitate the reference file `crates/omnigear-core/src/setting.rs`.
+imitate the reference file `crates/mygearpanel-core/src/setting.rs`.
 
 Adding support for a new device? Follow
 [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md) step by step.
@@ -32,22 +32,22 @@ conflict, lightness wins or the owner decides.
 ```text
 Cargo.toml              workspace: shared versions, dependencies and lints
 crates/
-  omnigear-core/        types and traits only; no OS calls, no vendor code
-  omnigear-ui/          platform independent UI: theme, layout, widgets, input
+  mygearpanel-core/     types and traits only; no OS calls, no vendor code
+  mygearpanel-ui/       platform independent UI: theme, layout, widgets, input
     src/theme.rs        design tokens: colors, spacing, radii, fonts, icons
     src/canvas.rs       the drawing API (`Canvas`) + `RecordingCanvas` for tests
     src/element.rs      the element tree: layout, paint, hit testing
     src/program.rs      the Elm-style loop: model, update, view, input
     src/widget/*.rs     the reusable widgets, one file each
-  omnigear-i18n/        every user-visible text, in every language
+  mygearpanel-i18n/     every user-visible text, in every language
     src/strings.rs      `Strings`: one field per text
     src/en.rs, pl.rs    `const EN`, `const PL`: the texts of one language
-  omnigear-win/         Windows backend: window, Direct2D, DirectWrite, taskbar
+  mygearpanel-win/      Windows backend: window, Direct2D, DirectWrite, taskbar
                         widgets and tray, HID transports, PNG screenshots,
                         native telemetry (`telemetry.rs`), the
                         Windows language; the only crate with `unsafe`
-  omnigear-app/         the desktop app `omnigear-app` (Velopack updates)
-    build.rs, omnigear-app.rc  embed the app icon into the exe
+  mygearpanel-app/      the desktop app `mygearpanel-app` (Velopack updates)
+    build.rs, mygearpanel-app.rc  embed the app icon into the exe
     src/app.rs          model, messages, update and the main page
     src/settings_store.rs, preferences.rs  the saved device settings and the
                         choices of the app
@@ -62,12 +62,12 @@ crates/
     src/main.rs         starts Velopack and the window (or a screenshot)
     tests/pages/        whole pages without a window: named states, layout
                         checks, flows by mouse and keyboard
-  omnigear-devices/     `connected_devices`: the one list of connected devices,
+  mygearpanel-devices/  `connected_devices`: the one list of connected devices,
                         the only crate that knows every driver
-  omnigear-cli/         the `omnigear` binary (documented in docs/CLI.md)
-  omnigear-<vendor>/    one driver crate per vendor protocol
-                        (`omnigear-logitech`: HID++ 2.0;
-                        `omnigear-steelseries`: Apex OLED and RGB lighting)
+  mygearpanel-cli/      the `mygearpanel-cli` binary (documented in docs/CLI.md)
+  mygearpanel-<vendor>/ one driver crate per vendor protocol
+                        (`mygearpanel-logitech`: HID++ 2.0;
+                        `mygearpanel-steelseries`: Apex OLED and RGB lighting)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 assets/licenses/        license texts of crates that ship none
 assets/screenshots/     the screenshot in README.md
@@ -76,7 +76,7 @@ docs/
   DEVICES.md            the supported devices (table generated from the code)
   ARCHITECTURE.md       layers and updates
   DESIGN.md             the look and layout rules of the UI
-  CLI.md                the `omnigear` command: every command, exit codes, errors
+  CLI.md                the `mygearpanel-cli` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
   REVIEWING.md          how to review a pull request or your own branch
   MANUAL_TESTS.md       the checks that need a real desktop
@@ -94,12 +94,12 @@ docs/
 .github/dependabot.yml  weekly dependency update pull requests
 .github/pull_request_template.md  what a pull request description asks for
 .github/ISSUE_TEMPLATE/ bug report, feature request, new device support
-.agents/skills/, .claude/skills/  the `omnigear-review` skill for agents (same files)
+.agents/skills/, .claude/skills/  the `mygearpanel-review` skill for agents (same files)
 .githooks/              git hooks: commit-msg, pre-commit
 scripts/check.{sh,ps1}  the checks CI and you run
 scripts/check-commit-msg.sh  the commit message rule (hook + CI)
 scripts/setup-hooks.ps1 enables .githooks/ (once after cloning)
-scripts/size-check.ps1  the size budget of omnigear-app.exe
+scripts/size-check.ps1  the size budget of mygearpanel.exe
 scripts/licenses.ps1    collects the license texts shipped with the app
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
@@ -112,23 +112,23 @@ deny.toml               cargo-deny: licenses, advisories, sources
 
 What goes where:
 
-- A type or trait used by more than one crate → `omnigear-core`.
+- A type or trait used by more than one crate → `mygearpanel-core`.
 - Anything vendor specific (report IDs, byte layouts, quirks) → that vendor's
-  driver crate, never `omnigear-core`.
-- Anything that opens or talks to devices (USB/HID) → `omnigear-win` only
+  driver crate, never `mygearpanel-core`.
+- Anything that opens or talks to devices (USB/HID) → `mygearpanel-win` only
   (its HID transports); drivers get a `Transport`.
-- Finding which devices are connected → `omnigear-devices`, which asks each
+- Finding which devices are connected → `mygearpanel-devices`, which asks each
   driver crate.
-- Frontends (`omnigear-app`, `omnigear-cli`) contain no protocol logic. They
-  take user input, call drivers and show results. Something both of them need
-  moves to `omnigear-core` (rule of two, see "Reuse").
-- Every text the user reads → a field of `omnigear_i18n::Strings` (see
+- Frontends (`mygearpanel-app`, `mygearpanel-cli`) contain no protocol logic.
+  They take user input, call drivers and show results. Something both of them
+  need moves to `mygearpanel-core` (rule of two, see "Reuse").
+- Every text the user reads → a field of `mygearpanel_i18n::Strings` (see
   "Translations").
-- Everything visual → `omnigear-ui` (see "UI: reuse elements"). Calls to the
-  Windows API (windows, drawing, text, input) → `omnigear-win` only.
-  `omnigear-app` holds the app's model, `update` and `view` functions, all
+- Everything visual → `mygearpanel-ui` (see "UI: reuse elements"). Calls to the
+  Windows API (windows, drawing, text, input) → `mygearpanel-win` only.
+  `mygearpanel-app` holds the app's model, `update` and `view` functions, all
   plain safe Rust with unit tests. Blocking work (network, devices) runs on a
-  worker thread and reports back with a message through `omnigear_ui::Proxy`.
+  worker thread and reports back with a message through `mygearpanel_ui::Proxy`.
 
 Every crate's `Cargo.toml` inherits shared fields (`version.workspace = true`,
 `license.workspace = true`, ...) and has `[lints] workspace = true`.
@@ -139,7 +139,7 @@ Every driver crate has the same files, so knowing one driver means knowing
 all of them:
 
 ```text
-crates/omnigear-<vendor>/
+crates/mygearpanel-<vendor>/
   src/
     lib.rs          crate docs and `pub use` re-exports, nothing else
     protocol.rs     pure functions that build and parse reports
@@ -147,7 +147,7 @@ crates/omnigear-<vendor>/
     models.rs       const table of supported models
     driver.rs       the `Device` impl, generic over `T: Transport`
     discovery.rs    which devices answer behind one interface, generic over
-                    `T: Transport` (called by omnigear-devices)
+                    `T: Transport` (called by mygearpanel-devices)
   tests/
     driver.rs       driver tests with `MockTransport`
 ```
@@ -179,12 +179,12 @@ crates/omnigear-<vendor>/
 - **`discovery.rs`**: one public function, `find_<devices>(product_id, open)`,
   that probes one HID interface through transports it opens with `open` and
   returns the connected devices behind it. Not finding a device is not an
-  error. `omnigear-devices` calls it for every interface of the vendor.
+  error. `mygearpanel-devices` calls it for every interface of the vendor.
 
 ## Reuse
 
 - **No copy-paste between drivers.** When a second driver needs a helper that
-  already exists in another driver, move it to `omnigear-core` (or a shared
+  already exists in another driver, move it to `mygearpanel-core` (or a shared
   crate) in the same change ("rule of two").
 - **Data tables over `match`.** Differences between models belong in
   `models.rs`, not in branches spread over the driver.
@@ -198,12 +198,12 @@ crates/omnigear-<vendor>/
 Every visual element is built once and reused everywhere. Nothing is drawn
 ad hoc in the app.
 
-- **Every visual element is a widget in `omnigear-ui`** (`src/widget/`, one
+- **Every visual element is a widget in `mygearpanel-ui`** (`src/widget/`, one
   file per widget). A widget is a small builder that turns into an
   `Element`: either a leaf that paints itself through the `Canvas` trait, or
   a stack composed of other widgets (`StatTile` is a `Card` with `Icon`s and
   `Label`s). Widgets only draw through `Canvas`; they never call the OS.
-- **The app only composes.** `omnigear-app` builds its pages from widgets,
+- **The app only composes.** `mygearpanel-app` builds its pages from widgets,
   rows, columns and spacers (`Element::row`, `Element::column`,
   `Element::spacer`). It contains no colors, no font sizes, no drawing
   code and no texts (those come from `Strings`, see "Translations"). A
@@ -211,7 +211,7 @@ ad hoc in the app.
   a function the second page needs too becomes a widget.
 - **New looks are theme tokens.** Colors, spacing (`Space::S`, `Space::L`,
   ...), radii, font sizes, stroke widths and icon glyphs live in
-  `omnigear-ui/src/theme.rs`. Widgets take every look from the `Theme`;
+  `mygearpanel-ui/src/theme.rs`. Widgets take every look from the `Theme`;
   text looks are chosen by purpose (`TextRole::Caption`, `TextRole::Display`,
   ...), e.g. `TextRole::SectionTitle` for the muted semibold title above a
   card. The palette is graphite with a teal tint; cards are borderless
@@ -222,9 +222,9 @@ ad hoc in the app.
   uses its own token (`success`, `warning`, `danger`).
 - **A new element is a new widget file** with tests (at least one paint test
   with `RecordingCanvas` and one hit test, see the existing widgets) **and an
-  entry in the `--gallery` page** (`omnigear-app/src/gallery.rs`), the living
+  entry in the `--gallery` page** (`mygearpanel-app/src/gallery.rs`), the living
   catalogue of all widgets. Check the look with
-  `cargo run -p omnigear-app -- --screenshot target\screenshots\gallery.png --gallery`.
+  `cargo run -p mygearpanel-app -- --screenshot target\screenshots\gallery.png --gallery`.
 - **Rule of two applies to widgets**: when a second widget needs the same
   drawing (e.g. the card background `Surface`), it moves into its own
   widget that both use.
@@ -239,8 +239,8 @@ variant for 16 to 24 px, so the tray and the title bar stay crisp). To
 change it, edit the SVGs, run `.\scripts\icon.ps1` (needs
 `cargo install --locked resvg`) and commit the SVGs together with the
 regenerated `mygearpanel.ico` and `mygearpanel-256.png`. Never edit the ICO or
-the PNG by hand. The ICO is embedded into `omnigear-app.exe`
-(`crates/omnigear-app/build.rs`) and given to the Velopack installer
+the PNG by hand. The ICO is embedded into `mygearpanel.exe`
+(`crates/mygearpanel-app/build.rs`) and given to the Velopack installer
 (`release.yml`); the PNG is shown in README.md.
 
 ## Translations
@@ -249,7 +249,7 @@ MyGearPanel speaks English and Polish from the start. English is the source
 of every text and the fallback for any other language.
 
 - **Every text the user reads is a field of `Strings`**
-  (`crates/omnigear-i18n/src/strings.rs`), never a string literal in the
+  (`crates/mygearpanel-i18n/src/strings.rs`), never a string literal in the
   app. Widgets take their texts from the app; the app takes them from
   `model.strings()`. Names that are the same in every language (the app
   name, device names, units of numbers) are not texts.
@@ -266,7 +266,7 @@ of every text and the fallback for any other language.
   app (correct diacritics, natural word order); they are often longer, so
   check both languages with `--lang en` and `--lang pl` screenshots.
 - **The language** comes from `--lang <tag>`, otherwise from the Windows
-  display language (`omnigear_win::user_language`), otherwise English. The
+  display language (`mygearpanel_win::user_language`), otherwise English. The
   user can switch it live in the "Language" card of the Settings page.
 
 Adding a language (e.g. German):
@@ -363,21 +363,21 @@ We write Rust for the latest stable toolchain (`rust-toolchain.toml` follows
 - `#[expect(lint, reason = "...")]`, never `#[allow]` (see "No warnings").
 - No `unsafe`, with exactly one exception. The workspace denies
   `unsafe_code`, and every crate root has `#![forbid(unsafe_code)]`, which
-  nothing inside the crate can override. Only `omnigear-win`, the thin layer
+  nothing inside the crate can override. Only `mygearpanel-win`, the thin layer
   over the Windows API, opts out with a crate-level
   `#![expect(unsafe_code, reason = "...")]` (written as
   `cfg_attr(windows, ...)`, because the crate is empty elsewhere). There,
   every `unsafe` block does one unsafe operation and starts with a
   `// SAFETY:` comment saying why it is sound; clippy enforces both
   (`multiple_unsafe_ops_per_block`, `undocumented_unsafe_blocks`). A new
-  crate never gets this exception: it asks `omnigear-win` (or a future
-  `omnigear-hid`) for a safe API instead.
+  crate never gets this exception: it asks `mygearpanel-win` (or a future
+  `mygearpanel-hid`) for a safe API instead.
 - Inline format arguments: `format!("{value} Hz")`, not `format!("{} Hz", value)`.
 - `let`-`else` and let-chains (`if let Some(x) = a && x > 0`) where they read
   better than nested `if`s.
 - `std::sync::LazyLock` / `OnceLock`, not `lazy_static` or `once_cell`.
 - Module files as `foo.rs` + `foo/bar.rs`, never `foo/mod.rs`.
-- No `anyhow` in library crates; they return `omnigear_core::Result`.
+- No `anyhow` in library crates; they return `mygearpanel_core::Result`.
 - `impl Trait` arguments and iterators instead of manual index loops.
 - `#[must_use]` where ignoring a return value is a bug (clippy pedantic
   points out most of them).
@@ -386,7 +386,7 @@ We write Rust for the latest stable toolchain (`rust-toolchain.toml` follows
 
 - Library crates define errors with a `thiserror` enum and return
   `crate::Result<T>` (an alias for `Result<T, Error>`). Use the error type of
-  `omnigear-core` unless a crate really needs its own.
+  `mygearpanel-core` unless a crate really needs its own.
 - No `unwrap()`, `expect()`, `panic!()`, `todo!()` or `dbg!()` outside tests.
   Clippy enforces this. If something "cannot fail", return an error anyway or
   explain in a comment why a different construct is safe.
@@ -410,7 +410,7 @@ it is in range, and no other code checks it again.
 ## Hardware I/O only through `Transport`
 
 Drivers never open devices, call hidapi or touch the OS. They receive
-something that implements `omnigear_core::Transport` (`write` a report,
+something that implements `mygearpanel_core::Transport` (`write` a report,
 `read` a report) and do everything through it. Why:
 
 - drivers can be unit tested with `MockTransport`, without hardware,
@@ -428,12 +428,12 @@ How to test a driver:
 3. Queue the device's answers with `MockTransport::push_response`, apply the
    setting, compare `MockTransport::written()` with the expected reports.
 
-See `crates/omnigear-core/tests/example_driver.rs` for the pattern. Driver
+See `crates/mygearpanel-core/tests/example_driver.rs` for the pattern. Driver
 crates get `MockTransport` through the `testing` feature:
 
 ```toml
 [dev-dependencies]
-omnigear-core = { path = "../omnigear-core", features = ["testing"] }
+mygearpanel-core = { path = "../mygearpanel-core", features = ["testing"] }
 ```
 
 ## Protocol notes
@@ -478,9 +478,9 @@ that fits our architecture.
 - Functions returning `Result` have an `# Errors` section; add `# Panics` if
   something can panic (it should not).
 - Add an example (it becomes a doc-test) where usage is not obvious.
-- A new or changed command of the `omnigear` CLI updates
+- A new or changed command of `mygearpanel-cli` updates
   [docs/CLI.md](docs/CLI.md) in the same commit (a test checks that every
-  command of `omnigear --help` has a section there).
+  command of `mygearpanel-cli --help` has a section there).
 
 ## Tests
 
@@ -489,11 +489,11 @@ that fits our architecture.
 - Integration tests (public API only, or running the binary) live in
   `crates/<crate>/tests/`.
 - A new device state or page goes into `states()` in
-  `crates/omnigear-app/tests/pages/states.rs`: its layout is then checked in
+  `crates/mygearpanel-app/tests/pages/states.rs`: its layout is then checked in
   every language and window size.
 - A new control or flow gets a test in
-  `crates/omnigear-app/tests/pages/flows.rs`: it drives the real page by mouse
-  and keyboard and checks what is shown and the effects asked for.
+  `crates/mygearpanel-app/tests/pages/flows.rs`: it drives the real page by
+  mouse and keyboard and checks what is shown and the effects asked for.
 - What needs a real desktop (taskbar, tray icon, windows) is a case in the
   optional `scripts/ui-check.ps1`: a new case is one `Add-Case` block there.
   Name it in the matching check of [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md).
@@ -507,7 +507,7 @@ that fits our architecture.
 Standard Rust naming (`snake_case` functions and modules, `CamelCase` types,
 `SCREAMING_SNAKE_CASE` constants). Additionally:
 
-- Crates: `omnigear-<name>`.
+- Crates: `mygearpanel-<name>`.
 - Units in names when a plain number is used: `timeout_ms`, `as_hz()`.
 - Prefer full words: `polling_rate`, not `pr`.
 - Verbs for constructors, conversions and protocol functions: see "Code
@@ -650,8 +650,8 @@ problem instead.
 |-------|---------------|----------------|
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
-| Size budget of `omnigear-app.exe` | CI `windows` | `cargo build --release --locked -p omnigear-app`, then `.\scripts\size-check.ps1` |
-| Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p omnigear-app -p omnigear-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
+| Size budget of `mygearpanel.exe` | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
+| Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |

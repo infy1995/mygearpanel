@@ -1,0 +1,20 @@
+[package]
+name = "mygearpanel-devices"
+description = "Finds the connected devices MyGearPanel supports, for every frontend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mygearpanel-core = { path = "../mygearpanel-core" }
+
+# Devices are found through the Windows HID API; elsewhere the list is empty.
+[target.'cfg(windows)'.dependencies]
+mygearpanel-logitech = { path = "../mygearpanel-logitech" }
+mygearpanel-steelseries = { path = "../mygearpanel-steelseries" }
+mygearpanel-win = { path = "../mygearpanel-win" }
+
+[lints]
+workspace = true

@@ -10,8 +10,8 @@ here as arrays, with a `// capture:` comment naming the entry.
 - Tool: a throwaway script outside the repository that wrote short
   requests to the receiver's collection `FF00` usage `0x0001` (interface 2,
   Col01), long requests to usage `0x0002` (Col02), and read both. Entries
-  marked "(hid send)" were made with `omnigear hid send`, which writes and
-  reads usage `0x0001` only.
+  marked "(hid send)" were made with `mygearpanel-cli hid send`, which writes
+  and reads usage `0x0001` only.
 - Connection: LIGHTSPEED receiver `046D:C54D`, receiver slot 1 (device
   index `0x01`).
 - Firmware: mouse 32.5.29, receiver 7.2.11 (as given by the owner from
@@ -399,10 +399,10 @@ getFeatureId of index `0x04` and `0x0E` (receiver, slot 1):
 ## Set functions
 
 Recorded 2026-12-20. Receiver slot 1, G HUB closed (only `lghub_updater`
-ran). The requests were sent by `omnigear set` (software ID A; the
+ran). The requests were sent by `mygearpanel-cli set` (software ID A; the
 request bytes are what MyGearPanel's encoder builds for these values); a
 listener that sent nothing read both `FF00` collections and recorded the
-replies and events. Every `omnigear` run connects first (feature lookup,
+replies and events. Every `mygearpanel-cli` run connects first (feature lookup,
 onboard mode, sensor capabilities, DPI list, rate list) and these replies
 are left out except the onboard mode.
 
@@ -474,8 +474,8 @@ receiver answered a register request of another program
 
 Recorded 2026-12-20, receiver slot 1, G HUB closed. getRate (0x8061
 function 2) with parameter 0 and parameter 1 (raw requests from a
-throwaway probe), around `omnigear set polling-rate 2000` and
-`omnigear set polling-rate 1000`.
+throwaway probe), around `mygearpanel-cli set polling-rate 2000` and
+`mygearpanel-cli set polling-rate 1000`.
 
 Before:
 
@@ -496,7 +496,7 @@ After `set polling-rate 2000`:
 ```
 
 After `set polling-rate 1000`: both answered `03` again (same bytes as
-"Before"), and `omnigear get polling-rate` printed `1000 Hz`.
+"Before"), and `mygearpanel-cli get polling-rate` printed `1000 Hz`.
 
 ## Device name and pairing information
 

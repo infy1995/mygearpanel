@@ -1,0 +1,269 @@
+//! Texts of the MyGearPanel user interface in every supported language.
+//!
+//! Every text the user sees is a field of [`Strings`]. Each language is one
+//! `const Strings` value in its own file (`en.rs`, `pl.rs`), so a text that
+//! is missing in one language is a compile error, not a blank label at run
+//! time. There are no translation files to load and no dependencies.
+//!
+//! Plain texts are `&'static str`; texts that contain a value are functions
+//! that format it, so each language can put the value where its grammar
+//! wants it and pick the right plural form ([`Language::plural`]).
+//!
+//! # Examples
+//!
+//! ```
+//! use mygearpanel_i18n::Language;
+//!
+//! let language = Language::from_tag("pl-PL").unwrap_or_default();
+//!
+//! assert_eq!(language, Language::Polish);
+//! assert_eq!(language.strings().devices, "Urządzenia");
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod en;
+mod pl;
+mod strings;
+
+pub use strings::Strings;
+
+/// A language the user interface is translated to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Language {
+    /// English, the source of every text and the fallback.
+    #[default]
+    English,
+    /// Polish.
+    Polish,
+}
+
+impl Language {
+    /// Every supported language, sorted by its own name.
+    pub const ALL: [Self; 2] = [Self::English, Self::Polish];
+
+    /// Parses a BCP 47 language tag such as `pl-PL`, `en_US` or `PL`.
+    ///
+    /// Only the primary subtag (the part before `-` or `_`) counts, without
+    /// regard to case. Returns `None` for a language without translation;
+    /// callers then fall back to [`Language::default`].
+    #[must_use]
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let primary = tag.split(['-', '_']).next()?;
+        Self::ALL
+            .into_iter()
+            .find(|language| language.tag().eq_ignore_ascii_case(primary))
+    }
+
+    /// Returns the primary BCP 47 subtag, e.g. `pl`.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Polish => "pl",
+        }
+    }
+
+    /// Returns the name of the language in the language itself, e.g.
+    /// "Polski", as shown in a language picker.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Polish => "Polski",
+        }
+    }
+
+    /// Returns every text of the user interface in this language.
+    #[must_use]
+    pub const fn strings(self) -> &'static Strings {
+        match self {
+            Self::English => &en::EN,
+            Self::Polish => &pl::PL,
+        }
+    }
+
+    /// Returns which plural form this language uses for `count` things.
+    ///
+    /// English: 1 is [`PluralCategory::One`], everything else
+    /// [`PluralCategory::Other`]. Polish: 1 is `One`; numbers ending in 2, 3
+    /// or 4, except 12, 13 and 14, are `Few` (2 godziny, 22 godziny); the rest
+    /// is `Many` (5 godzin, 12 godzin).
+    #[must_use]
+    pub const fn plural(self, count: u64) -> PluralCategory {
+        if count == 1 {
+            return PluralCategory::One;
+        }
+        match self {
+            Self::English => PluralCategory::Other,
+            Self::Polish if matches!(count % 10, 2..=4) && !matches!(count % 100, 12..=14) => {
+                PluralCategory::Few
+            }
+            Self::Polish => PluralCategory::Many,
+        }
+    }
+}
+
+/// The plural form of a word, named as in Unicode CLDR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluralCategory {
+    /// One thing: "1 hour", "1 godzina".
+    One,
+    /// A few things (Polish): "2 godziny".
+    Few,
+    /// Many things (Polish): "5 godzin".
+    Many,
+    /// Any other count (English): "0 hours", "2 hours".
+    Other,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_from_tag_reads_primary_subtag() {
+        for (tag, expected) in [
+            ("pl-PL", Some(Language::Polish)),
+            ("PL", Some(Language::Polish)),
+            ("en_US", Some(Language::English)),
+            ("en-GB", Some(Language::English)),
+            ("de-DE", None),
+            ("", None),
+        ] {
+            let language = Language::from_tag(tag);
+
+            assert_eq!(language, expected, "tag {tag:?}");
+        }
+    }
+
+    #[test]
+    fn language_tag_parses_back() {
+        for language in Language::ALL {
+            let parsed = Language::from_tag(language.tag());
+
+            assert_eq!(parsed, Some(language));
+        }
+    }
+
+    #[test]
+    fn language_default_is_english() {
+        assert_eq!(Language::default(), Language::English);
+    }
+
+    #[test]
+    fn language_strings_differ_per_language() {
+        let english = Language::English.strings();
+        let polish = Language::Polish.strings();
+
+        assert_ne!(english.about, polish.about);
+    }
+
+    #[test]
+    fn strings_pl_and_en_have_mouse_texts() {
+        let texts = |strings: &Strings| {
+            [
+                strings.searching_devices,
+                strings.not_connected,
+                strings.not_connected_hint,
+                strings.dpi_separate_xy,
+                strings.lift_off,
+                strings.lift_off_hint,
+                strings.lift_off_auto_hint,
+                strings.lift_off_low,
+                strings.lift_off_medium,
+                strings.lift_off_high,
+                strings.rates_wireless,
+                strings.rates_wired,
+                strings.connection_wireless,
+                strings.connection_cable,
+                strings.g_hub_running,
+                strings.steelseries_gg_running,
+                strings.dismiss,
+                strings.failure_take_control,
+                strings.reason_not_connected,
+                strings.reason_timed_out,
+                strings.reason_invalid_value,
+                strings.reason_unsupported,
+                strings.reason_protocol,
+                strings.reason_transport,
+                strings.save_no_location,
+                strings.save_failed,
+                strings.worker_failed,
+                strings.show_on_taskbar,
+                strings.background,
+                strings.close_to_tray,
+                strings.start_with_windows,
+                strings.open_log_folder,
+                strings.tray_open,
+                strings.tray_exit,
+                strings.low_battery_title,
+                strings.oled_display,
+                strings.oled_live_stats,
+                strings.oled_refresh_interval,
+                strings.oled_metrics,
+                strings.oled_metric_clock,
+                strings.oled_metric_battery,
+                strings.oled_metric_cpu_load,
+                strings.oled_metric_ram,
+                strings.oled_metric_gpu_temp,
+                strings.oled_stay_light_hint,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+        let english = Language::English.strings();
+        let polish = Language::Polish.strings();
+        assert_ne!((english.failure_apply)("x"), (polish.failure_apply)("x"));
+        assert_ne!(
+            (english.battery_level)(85, true),
+            (polish.battery_level)(85, true)
+        );
+        assert_ne!(
+            (english.battery_not_connected)("x", 85),
+            (polish.battery_not_connected)("x", 85)
+        );
+        assert_ne!((english.tray_more)(2), (polish.tray_more)(2));
+    }
+
+    #[test]
+    fn plural_english_has_one_and_other() {
+        for (count, expected) in [
+            (0, PluralCategory::Other),
+            (1, PluralCategory::One),
+            (2, PluralCategory::Other),
+            (5, PluralCategory::Other),
+            (101, PluralCategory::Other),
+        ] {
+            let category = Language::English.plural(count);
+
+            assert_eq!(category, expected, "count {count}");
+        }
+    }
+
+    #[test]
+    fn plural_polish_has_one_few_and_many() {
+        for (count, expected) in [
+            (0, PluralCategory::Many),
+            (1, PluralCategory::One),
+            (2, PluralCategory::Few),
+            (4, PluralCategory::Few),
+            (5, PluralCategory::Many),
+            (12, PluralCategory::Many),
+            (14, PluralCategory::Many),
+            (22, PluralCategory::Few),
+            (25, PluralCategory::Many),
+            (101, PluralCategory::Many),
+            (112, PluralCategory::Many),
+        ] {
+            let category = Language::Polish.plural(count);
+
+            assert_eq!(category, expected, "count {count}");
+        }
+    }
+}

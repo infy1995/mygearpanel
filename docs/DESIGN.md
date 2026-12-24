@@ -3,9 +3,9 @@
 > For: people and agents who add or change UI. Contains: the look and layout rules, what each color, text role and widget is for, accessibility and wording.
 
 This file says *what to use when*. The values (colors, sizes, radii) live
-only in `crates/omnigear-ui/src/theme.rs`; this file names the tokens and
+only in `crates/mygearpanel-ui/src/theme.rs`; this file names the tokens and
 never repeats their values. The visual reference is the gallery
-(`cargo run -p omnigear-app -- --gallery`) and the screenshots from
+(`cargo run -p mygearpanel-app -- --gallery`) and the screenshots from
 `scripts/screenshots.ps1`. The code rules (widgets, theme tokens, no literal
 colors in the app) are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements).

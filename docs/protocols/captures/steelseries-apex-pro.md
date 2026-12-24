@@ -7,7 +7,7 @@ Raw request and reply bytes recorded from one real wired SteelSeries Apex Pro
 copy bytes from here as arrays, with a `// capture:` comment naming the entry.
 
 - Date: 2026-12-21 (OLED), 2026-12-22 (firmware query, brightness probe, direct RGB, onboard restore)
-- Tool: `omnigear hid list`, `omnigear hid caps`, `omnigear hid send`, `omnigear hid feature` (`MI_01`, usage page `0xFFC0`, usage `0x0001`)
+- Tool: `mygearpanel-cli hid list`, `mygearpanel-cli hid caps`, `mygearpanel-cli hid send`, `mygearpanel-cli hid feature` (`MI_01`, usage page `0xFFC0`, usage `0x0001`)
 - Connection: wired USB (`1038:1610`)
 - Firmware: `4.16.8` (read via `00 90`)
 - Software running alongside: none (SteelSeries GG fully closed before sending any report)
@@ -15,7 +15,7 @@ copy bytes from here as arrays, with a `// capture:` comment naming the entry.
 
 ## HID interfaces and capabilities
 
-Read-only enumeration (`omnigear hid list` and `omnigear hid caps`) of vendor collections on `1038:1610`:
+Read-only enumeration (`mygearpanel-cli hid list` and `mygearpanel-cli hid caps`) of vendor collections on `1038:1610`:
 
 ```text
 1038:1610 ffc0:0001 \\?\HID#VID_1038&PID_1610&MI_01#...
@@ -41,7 +41,7 @@ Clear OLED (all pixel bytes `0x00`, padded with `0x00` to 643 bytes):
 
 ## Firmware version (`0x90`)
 
-Read-only query via `omnigear hid send 1038:1610 ffc0:0001 00 90` (65-byte output report, 65-byte input reply decoding to ASCII `"4.16.8"`):
+Read-only query via `mygearpanel-cli hid send 1038:1610 ffc0:0001 00 90` (65-byte output report, 65-byte input reply decoding to ASCII `"4.16.8"`):
 
 ```text
 > 00 90 (padded with 0x00 to 65 bytes)
@@ -50,7 +50,7 @@ Read-only query via `omnigear hid send 1038:1610 ffc0:0001 00 90` (65-byte outpu
 
 ## Brightness query and set (`0xA3` / `0x23`)
 
-Probed on `1038:1610` (FW `4.16.8`) via `omnigear hid send 1038:1610 ffc0:0001`:
+Probed on `1038:1610` (FW `4.16.8`) via `mygearpanel-cli hid send 1038:1610 ffc0:0001`:
 
 ```text
 > 00 a3 (padded with 0x00 to 65 bytes)
@@ -85,7 +85,7 @@ Follow-up 10-key verification lighting Tab (`0x2B`), Caps Lock (`0x39`), Left Sh
 
 ## Return to onboard lighting (`0x3B`)
 
-Restored the keyboard's active onboard lighting profile immediately (`omnigear hid send 1038:1610 ffc0:0001 00 3b`):
+Restored the keyboard's active onboard lighting profile immediately (`mygearpanel-cli hid send 1038:1610 ffc0:0001 00 3b`):
 
 ```text
 > 00 3b (padded with 0x00 to 65 bytes)

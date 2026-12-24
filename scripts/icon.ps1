@@ -9,8 +9,8 @@
 #
 # Writes:
 #   assets/icon/mygearpanel.ico      every size Windows asks for (16 to 256 px),
-#                                 embedded in omnigear-app.exe and used by the
-#                                 Velopack installer
+#                                 embedded in mygearpanel.exe and used by
+#                                 the Velopack installer
 #   assets/icon/mygearpanel-256.png  the 256 px image shown in README.md
 #
 # Needs the resvg CLI: cargo install --locked resvg

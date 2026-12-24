@@ -516,86 +516,86 @@ dependencies = [
 ]
 
 [[package]]
+name = "mygearpanel-app"
+version = "0.1.0-rc.2"
+dependencies = [
+ "embed-resource",
+ "mygearpanel-core",
+ "mygearpanel-devices",
+ "mygearpanel-i18n",
+ "mygearpanel-logitech",
+ "mygearpanel-ui",
+ "mygearpanel-win",
+ "velopack",
+]
+
+[[package]]
+name = "mygearpanel-cli"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+ "mygearpanel-devices",
+ "mygearpanel-win",
+]
+
+[[package]]
+name = "mygearpanel-core"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+ "thiserror",
+]
+
+[[package]]
+name = "mygearpanel-devices"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+ "mygearpanel-logitech",
+ "mygearpanel-steelseries",
+ "mygearpanel-win",
+]
+
+[[package]]
+name = "mygearpanel-i18n"
+version = "0.1.0-rc.2"
+
+[[package]]
+name = "mygearpanel-logitech"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+]
+
+[[package]]
+name = "mygearpanel-steelseries"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+]
+
+[[package]]
+name = "mygearpanel-ui"
+version = "0.1.0-rc.2"
+
+[[package]]
+name = "mygearpanel-win"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+ "mygearpanel-ui",
+ "thiserror",
+ "windows 0.101.0",
+ "windows-numerics 0.101.0",
+]
+
+[[package]]
 name = "normpath"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b11ce00d2594068e8a27c9146fdc5cf9f3ac38eb42c7cd34d05fea618873ac9f"
 dependencies = [
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "omnigear-app"
-version = "0.1.0-rc.2"
-dependencies = [
- "embed-resource",
- "omnigear-core",
- "omnigear-devices",
- "omnigear-i18n",
- "omnigear-logitech",
- "omnigear-ui",
- "omnigear-win",
- "velopack",
-]
-
-[[package]]
-name = "omnigear-cli"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
- "omnigear-devices",
- "omnigear-win",
-]
-
-[[package]]
-name = "omnigear-core"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
- "thiserror",
-]
-
-[[package]]
-name = "omnigear-devices"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
- "omnigear-logitech",
- "omnigear-steelseries",
- "omnigear-win",
-]
-
-[[package]]
-name = "omnigear-i18n"
-version = "0.1.0-rc.2"
-
-[[package]]
-name = "omnigear-logitech"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
-]
-
-[[package]]
-name = "omnigear-steelseries"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
-]
-
-[[package]]
-name = "omnigear-ui"
-version = "0.1.0-rc.2"
-
-[[package]]
-name = "omnigear-win"
-version = "0.1.0-rc.2"
-dependencies = [
- "omnigear-core",
- "omnigear-ui",
- "thiserror",
- "windows 0.101.0",
- "windows-numerics 0.101.0",
 ]
 
 [[package]]

@@ -1,0 +1,267 @@
+//! Rendering a UI tree to a PNG file, without a window.
+
+use std::path::Path;
+
+use mygearpanel_ui::element::Interaction;
+use mygearpanel_ui::program::paint_root;
+use mygearpanel_ui::{Element, Point, Rect, Size, Theme};
+use windows::Win32::Foundation::{GENERIC_WRITE, RPC_E_CHANGED_MODE};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmap,
+    IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapEncoderNoCache,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
+};
+use windows::core::HSTRING;
+
+use crate::Error;
+use crate::canvas::{D2dCanvas, StrokeStyles};
+use crate::text::TextSystem;
+
+/// Largest screenshot side in DIPs.
+const MAX_SIDE: f32 = 8192.0;
+
+/// Renders `root` with `theme` to a PNG file at `path`, at 96 DPI, creating
+/// the folder of `path` if needed.
+///
+/// The image is `size.width` wide. It is at least `size.height` high and
+/// grows to fit the content, so nothing is cut off. Returns the size of the
+/// image in pixels.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidSize`] if `size` is not positive and finite (or
+/// larger than 8192), [`Error::Io`] if the folder of `path` cannot be
+/// created, and [`Error::Windows`] if Direct2D, DirectWrite or WIC fail,
+/// e.g. when `path` cannot be written.
+pub fn render_to_png<Msg>(
+    mut root: Element<Msg>,
+    theme: &Theme,
+    size: Size,
+    path: &Path,
+) -> Result<(u32, u32), Error> {
+    let valid = |side: f32| (1.0..=MAX_SIDE).contains(&side);
+    if !valid(size.width) || !valid(size.height) {
+        return Err(Error::InvalidSize {
+            width: size.width,
+            height: size.height,
+        });
+    }
+    if let Some(folder) = path.parent()
+        && !folder.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(folder)?;
+    }
+    let _com = ComApartment::enter()?;
+    let mut text = TextSystem::new(&theme.fonts)?;
+    let content = root.measure(Size::new(size.width, f32::INFINITY), &mut text, theme);
+    let height = content.height.clamp(size.height, MAX_SIDE);
+    let viewport = Rect::from_origin_size(Point::default(), Size::new(size.width, height));
+    root.layout(viewport, &mut text, theme);
+
+    let width_px = whole_pixels(size.width);
+    let height_px = whole_pixels(height);
+    // SAFETY: creates the in-process WIC factory; COM is initialised above.
+    let wic: IWICImagingFactory =
+        unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    // SAFETY: the pixel format GUID outlives the call.
+    let bitmap = unsafe {
+        wic.CreateBitmap(
+            width_px,
+            height_px,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapCacheOnLoad,
+        )?
+    };
+
+    // SAFETY: plain factory creation without options.
+    let factory: ID2D1Factory =
+        unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+    let target = bitmap_target(&factory, &bitmap)?;
+    // SAFETY: starts drawing on our target; EndDraw below pairs with it.
+    unsafe { target.BeginDraw() };
+    let mut strokes = StrokeStyles::default();
+    if let Ok(mut canvas) = D2dCanvas::new(&target, &factory, &mut strokes, &mut text) {
+        paint_root(&root, viewport, &mut canvas, theme, &Interaction::default());
+    }
+    // SAFETY: pairs with BeginDraw above; no tags wanted.
+    unsafe { target.EndDraw(None, None)? };
+
+    save_png(&wic, &bitmap, path, width_px, height_px)?;
+    Ok((width_px, height_px))
+}
+
+/// COM initialised on this thread for as long as the value lives.
+pub(crate) struct ComApartment {
+    initialised: bool,
+}
+
+impl ComApartment {
+    /// Initialises COM, or uses the apartment the thread is already in.
+    pub(crate) fn enter() -> Result<Self, Error> {
+        // SAFETY: plain call; balanced by CoUninitialize in `drop` when it
+        // succeeds.
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if result.is_ok() {
+            Ok(Self { initialised: true })
+        } else if result == RPC_E_CHANGED_MODE {
+            // The thread already uses another apartment model; WIC and the
+            // shell work in either, and that apartment is not ours to end.
+            Ok(Self { initialised: false })
+        } else {
+            Err(windows::core::Error::from(result).into())
+        }
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.initialised {
+            // SAFETY: balances the successful CoInitializeEx in `enter`; all
+            // COM objects of the screenshot are dropped before this guard.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Creates a Direct2D target that draws into `bitmap` at 96 DPI.
+fn bitmap_target(factory: &ID2D1Factory, bitmap: &IWICBitmap) -> Result<ID2D1RenderTarget, Error> {
+    let properties = D2D1_RENDER_TARGET_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
+    // SAFETY: `properties` and `bitmap` outlive the call.
+    let target = unsafe { factory.CreateWicBitmapRenderTarget(bitmap, &raw const properties)? };
+    // ClearType needs an opaque target that knows its pixel layout; a
+    // bitmap gets grayscale anti-aliasing.
+    // SAFETY: plain setter on our target.
+    unsafe { target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
+    Ok(target)
+}
+
+/// Encodes `bitmap` as PNG into the file at `path`.
+fn save_png(
+    wic: &IWICImagingFactory,
+    bitmap: &IWICBitmap,
+    path: &Path,
+    width: u32,
+    height: u32,
+) -> Result<(), Error> {
+    // SAFETY: plain object creation.
+    let stream = unsafe { wic.CreateStream()? };
+    let path = HSTRING::from(path.as_os_str());
+    // SAFETY: `path` is a valid wide string that outlives the call.
+    unsafe { stream.InitializeFromFilename(&path, GENERIC_WRITE.0)? };
+    // SAFETY: the format GUID outlives the call; no preferred vendor.
+    let encoder = unsafe { wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())? };
+    // SAFETY: `stream` is a live stream opened for writing.
+    unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache)? };
+    let mut frame = None;
+    let mut options = None;
+    // SAFETY: both out pointers are valid places for the results.
+    unsafe { encoder.CreateNewFrame(&raw mut frame, &raw mut options)? };
+    let frame =
+        frame.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_POINTER))?;
+    // SAFETY: `options` is the property bag the encoder just gave us.
+    unsafe { frame.Initialize(options.as_ref())? };
+    // SAFETY: plain setter.
+    unsafe { frame.SetSize(width, height)? };
+    let mut format = GUID_WICPixelFormat32bppPBGRA;
+    // SAFETY: `format` is valid; the encoder may change it to the nearest
+    // format it supports and converts the pixels then.
+    unsafe { frame.SetPixelFormat(&raw mut format)? };
+    // SAFETY: `bitmap` is live; no rectangle means the whole bitmap.
+    unsafe { frame.WriteSource(bitmap, std::ptr::null())? };
+    // SAFETY: plain call on a fully written frame.
+    unsafe { frame.Commit()? };
+    // SAFETY: plain call after the only frame was committed.
+    unsafe { encoder.Commit()? };
+    Ok(())
+}
+
+/// Converts a validated size in DIPs (at 96 DPI, so pixels) to whole
+/// pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "sides are checked to be within 1..=8192 before the cast"
+)]
+fn whole_pixels(dips: f32) -> u32 {
+    dips.ceil().clamp(1.0, MAX_SIDE) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_ui::Length;
+    use mygearpanel_ui::widget::{Surface, SurfaceTone};
+
+    use super::*;
+
+    #[test]
+    fn render_to_png_with_zero_size_is_rejected() {
+        let root: Element<()> = Element::column(vec![]);
+
+        let result = render_to_png(
+            root,
+            &Theme::dark(),
+            Size::new(0.0, 10.0),
+            Path::new("x.png"),
+        );
+
+        assert!(matches!(result, Err(Error::InvalidSize { .. })));
+    }
+
+    /// Renders an empty strip above a region filled with one color, scrolled
+    /// up by `scroll`, and returns the PNG file.
+    fn png_scrolled_by(scroll: f32) -> Vec<u8> {
+        let filled = Element::<()>::column(Vec::new())
+            .background(Surface::new(SurfaceTone::Sidebar))
+            .height(Length::Fixed(300.0));
+        let region = Element::column(vec![filled])
+            .height(Length::Fixed(100.0))
+            .scrollable();
+        let strip = Element::spacer().height(Length::Fixed(20.0));
+        let mut root = Element::column(vec![strip, region]);
+        root.set_scrolls(&[scroll]);
+        let name = format!("mygearpanel-clip-{}-{scroll}.png", std::process::id());
+        let path = std::env::temp_dir().join(name);
+
+        render_to_png(root, &Theme::dark(), Size::new(100.0, 140.0), &path).unwrap();
+
+        let png = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        png
+    }
+
+    #[test]
+    fn render_to_png_clips_a_region_to_its_visible_part() {
+        let at_the_top = png_scrolled_by(0.0);
+        let scrolled = png_scrolled_by(50.0);
+        let scrolled_away = png_scrolled_by(1000.0);
+
+        // The visible part has one color either way; without the clip the
+        // scrolled content would cover the strip above the region.
+        assert!(at_the_top == scrolled);
+        assert!(at_the_top != scrolled_away);
+    }
+
+    #[test]
+    fn whole_pixels_rounds_up() {
+        assert_eq!(whole_pixels(10.2), 11);
+    }
+}

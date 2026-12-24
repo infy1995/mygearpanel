@@ -1,19 +1,19 @@
-# The `omnigear` command
+# The `mygearpanel-cli` command
 
-> For: users and developers of the `omnigear` command. Contains: every command, exit codes and errors.
+> For: users and developers of the `mygearpanel-cli` command. Contains: every command, exit codes and errors.
 
-`omnigear` is MyGearPanel's command line tool. It reads and changes the
+`mygearpanel-cli` is MyGearPanel's command line tool. It reads and changes the
 settings of the connected devices, for scripts and for checking a driver
 without the app, and it has two developer commands for protocol work.
 
 Build and run it from the repository:
 
 ```powershell
-cargo run -p omnigear-cli -- list
+cargo run -p mygearpanel-cli -- list
 ```
 
-`omnigear --help` prints the same commands as this page; a unit test
-(`crates/omnigear-cli/src/main.rs`) checks that every command of the help
+`mygearpanel-cli --help` prints the same commands as this page; a unit test
+(`crates/mygearpanel-cli/src/main.rs`) checks that every command of the help
 is described here. A new or changed command updates this page.
 
 ## Device settings
@@ -28,7 +28,7 @@ cable; an unknown model may be listed twice.
 requested setting (or has a battery, for `get battery`). The live stats on a
 keyboard's OLED display are set only in the app.
 
-### `omnigear list`
+### `mygearpanel-cli list`
 
 Lists the supported devices that are connected: vendor and product ID
 (for a mouse behind a receiver, its wireless PID), kind, name, connection
@@ -36,27 +36,27 @@ Lists the supported devices that are connected: vendor and product ID
 name; any other mouse shows the name it gives itself.
 
 ```text
-> omnigear list
+> mygearpanel-cli list
 046d:40a9  Mouse  PRO X SUPERLIGHT 2  wireless  battery 92%
 ```
 
 Without a device it prints `No supported devices found.`
 
-### `omnigear get <SETTING>`
+### `mygearpanel-cli get <SETTING>`
 
 Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
 `brightness` or `battery`.
 
 ```text
-> omnigear get dpi
+> mygearpanel-cli get dpi
 800 DPI
-> omnigear get dpi-xy
+> mygearpanel-cli get dpi-xy
 X 800 DPI, Y 800 DPI
-> omnigear get lift-off
+> mygearpanel-cli get lift-off
 medium
-> omnigear get polling-rate
+> mygearpanel-cli get polling-rate
 1000 Hz
-> omnigear get battery
+> mygearpanel-cli get battery
 92%
 ```
 
@@ -64,7 +64,7 @@ A charging battery shows as `92%, charging`. Write-only settings (such as
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
 
-### `omnigear set <SETTING> <VALUE>`
+### `mygearpanel-cli set <SETTING> <VALUE>`
 
 Changes one setting. The value is checked before anything is sent: DPI
 must be in the mouse's range and on its step, the polling rate must be one
@@ -75,26 +75,26 @@ and a static color may be followed by a brightness percentage `0` to `100`),
 and brightness is `0` to `100` on devices with separate hardware brightness.
 
 ```text
-> omnigear set dpi 1600
+> mygearpanel-cli set dpi 1600
 DPI set to 1600 DPI
-> omnigear set dpi-xy 1600 800
+> mygearpanel-cli set dpi-xy 1600 800
 DPI (X/Y) set to X 1600 DPI, Y 800 DPI
-> omnigear set lift-off low
+> mygearpanel-cli set lift-off low
 lift-off distance set to low
-> omnigear set polling-rate 2000
+> mygearpanel-cli set polling-rate 2000
 polling rate set to 2000 Hz
-> omnigear set lighting 00aaff
+> mygearpanel-cli set lighting 00aaff
 lighting set to #00aaff
-> omnigear set lighting 00aaff 80
+> mygearpanel-cli set lighting 00aaff 80
 lighting set to #00aaff at 80%
-> omnigear set lighting onboard
+> mygearpanel-cli set lighting onboard
 lighting set to onboard
 ```
 
 No supported device has separate hardware brightness today. On the Gen 1
 Apex Pro, where brightness scales static RGB colors in software,
-`omnigear set brightness 80` exits with code 1 and asks you to pass color
-and brightness together with `omnigear set lighting rrggbb <percent>`.
+`mygearpanel-cli set brightness 80` exits with code 1 and asks you to pass color
+and brightness together with `mygearpanel-cli set lighting rrggbb <percent>`.
 
 The mouse does not store these values: it is switched to host mode
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
@@ -105,29 +105,29 @@ they last until it is switched off or another program changes them.
 Developer commands for reading a device's protocol (Windows only). How
 protocol notes and captures are written: [protocols/README.md](protocols/README.md).
 
-### `omnigear hid list`
+### `mygearpanel-cli hid list`
 
 Lists every HID collection: vendor and product ID, usage page and usage,
 and the path Windows gives it.
 
 ```text
-> omnigear hid list
+> mygearpanel-cli hid list
 046d:c54d ff00:0001 \\?\HID#VID_046D&PID_C54D&MI_02&Col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
 046d:c54d ff00:0002 \\?\HID#VID_046D&PID_C54D&MI_02&Col02#7&1a2b3c4d&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
 ```
 
-### `omnigear hid caps <VID:PID> <USAGE_PAGE[:USAGE]>`
+### `mygearpanel-cli hid caps <VID:PID> <USAGE_PAGE[:USAGE]>`
 
 Opens the matching collection without sending any report and prints its
 declared input, output and feature report lengths in bytes.
 
 ```text
-> omnigear hid caps 1038:1610 ffc0:0001
+> mygearpanel-cli hid caps 1038:1610 ffc0:0001
 using \\?\HID#VID_1038&PID_1610&MI_01#...
 input=65 output=65 feature=643
 ```
 
-### `omnigear hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
 
 Writes one report to the first collection with these IDs and usage page
 (and usage, if given), then prints every report that collection receives
@@ -136,7 +136,7 @@ usage page, e.g. `ff00:0002` for the long HID++ collection of a Logitech
 receiver. Only the chosen collection is read.
 
 ```text
-> omnigear hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a
+> mygearpanel-cli hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a
 using \\?\HID#VID_046D&PID_C54D&MI_02&Col01#...
 > 10 01 00 1a 00 00 5a
 < 10 01 8f 00 1a 08 00
@@ -146,13 +146,13 @@ Send only requests whose effect is known: never anything that writes
 firmware or device memory (see [CONTRIBUTING.md](../CONTRIBUTING.md),
 "Firmware").
 
-### `omnigear hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
 
 Sends one HID feature report (`HidD_SetFeature`) to the matching collection,
 padding shorter reports with zeros up to the declared feature report length.
 
 ```text
-> omnigear hid feature 1038:1610 ffc0:0001 00 61 00
+> mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 61 00
 using \\?\HID#VID_1038&PID_1610&MI_01#...
 > 00 61 00 (3 bytes)
 ```
@@ -181,8 +181,8 @@ Errors go to stderr, starting with `error:`.
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
 | `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
 | `setting not supported by this device: ...` | the device cannot change this setting | - |
-| `this device cannot report its ...` | the setting is write-only on this hardware | change it with `omnigear set` instead |
-| `this device has no separate hardware brightness; ...` | brightness only scales a static color in software on this hardware | pass color and brightness together with `omnigear set lighting rrggbb <percent>` |
+| `this device cannot report its ...` | the setting is write-only on this hardware | change it with `mygearpanel-cli set` instead |
+| `this device has no separate hardware brightness; ...` | brightness only scales a static color in software on this hardware | pass color and brightness together with `mygearpanel-cli set lighting rrggbb <percent>` |
 | `protocol error: ...` | the device refused the request; the message names the feature and the error code | report it with the message |
 
 **G HUB running**: the commands still work, but G HUB talks to the same

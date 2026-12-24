@@ -28,7 +28,7 @@ publish = false
 [workspace.dependencies]
 # Derive macro for library error enums (see CONTRIBUTING.md, "Errors").
 thiserror = "2"
-# Bindings to the Windows API, used only by omnigear-win (the one crate
+# Bindings to the Windows API, used only by mygearpanel-win (the one crate
 # with `unsafe`): Win32 windowing, Direct2D for drawing, DirectWrite for
 # text, DWM for the dark title bar and Mica, WIC for PNG screenshots,
 # Globalization for the user's language; HID, the Configuration Manager
@@ -72,13 +72,13 @@ windows = { version = "0.101.0", features = [
 # The 2D point type (`Vector2`) that the Direct2D functions of `windows`
 # take. `windows` uses it without re-exporting it; same version as `windows`.
 windows-numerics = "0.101.0"
-# Installer and in-app updates for omnigear-app (Setup.exe, delta updates
+# Installer and in-app updates for mygearpanel-app (Setup.exe, delta updates
 # from GitHub Releases). The `vpk` CLI in .github/workflows/release.yml must
 # use the same version.
 # `public-utils` adds no dependency: it makes `bundle::Manifest` public, which
 # an update source of our own (watched_source.rs) has to name.
 velopack = { version = "1.2.161", features = ["public-utils"] }
-# Build dependency of omnigear-app: compiles its .rc file (the app icon)
+# Build dependency of mygearpanel-app: compiles its .rc file (the app icon)
 # with the Windows SDK resource compiler and links it into the exe, so
 # Explorer, the taskbar and the installer show the icon. Cargo cannot do
 # this itself; on other systems it does nothing.
@@ -86,7 +86,7 @@ embed-resource = "3.0.12"
 
 [workspace.lints.rust]
 # No `unsafe` in our code. "deny" and not "forbid", so that exactly one crate
-# can opt out: omnigear-win, the thin layer over the Windows API, which
+# can opt out: mygearpanel-win, the thin layer over the Windows API, which
 # cannot avoid `unsafe` and says so with a crate-level
 # `#![expect(unsafe_code, reason = "...")]`. Every other crate root has
 # `#![forbid(unsafe_code)]`, which nothing inside it can override
@@ -115,7 +115,7 @@ dbg_macro = "warn"
 # do not pile up, and the reason documents why the exception exists.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
-# Only omnigear-win has `unsafe`. Every `unsafe` block there must say why it
+# Only mygearpanel-win has `unsafe`. Every `unsafe` block there must say why it
 # is sound (`// SAFETY: ...`) and do only one unsafe operation, so each
 # reason covers exactly one call.
 undocumented_unsafe_blocks = "warn"

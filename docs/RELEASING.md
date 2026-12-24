@@ -8,7 +8,7 @@ A release is made by pushing a version tag. Building and publishing happen in
 
 ## Before the first release
 
-- `REPOSITORY_URL` in `crates/omnigear-app/src/updates.rs` must name the
+- `REPOSITORY_URL` in `crates/mygearpanel-app/src/updates.rs` must name the
   GitHub repository (it does: `infy1995/mygearpanel`). If the repository is
   ever moved or renamed, change it; the release workflow fails while it
   points elsewhere.

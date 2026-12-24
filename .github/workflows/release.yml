@@ -57,14 +57,14 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           $metadata = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object name -eq 'omnigear-app').version
+          $version = ($metadata.packages | Where-Object name -eq 'mygearpanel-app').version
           if ($env:TAG -ne "v$version") {
             Write-Error "tag $env:TAG does not match the workspace version $version (expected v$version)"
             exit 1
           }
           $url = "https://github.com/$env:REPOSITORY"
-          if (-not (Select-String -Path crates/omnigear-app/src/updates.rs -SimpleMatch "`"$url`"" -Quiet)) {
-            Write-Error "REPOSITORY_URL in crates/omnigear-app/src/updates.rs is not $url"
+          if (-not (Select-String -Path crates/mygearpanel-app/src/updates.rs -SimpleMatch "`"$url`"" -Quiet)) {
+            Write-Error "REPOSITORY_URL in crates/mygearpanel-app/src/updates.rs is not $url"
             exit 1
           }
           $prerelease = ($version -match '^[^+]*-').ToString().ToLowerInvariant()
@@ -110,7 +110,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --release --locked -p omnigear-app
+        run: cargo build --release --locked -p mygearpanel-app
 
       # Fails when the app needs the Visual C++ runtime, which a clean Windows
       # does not have.
@@ -124,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force publish | Out-Null
-          Copy-Item target/release/omnigear-app.exe publish/
+          Copy-Item target/release/mygearpanel.exe publish/
           ./scripts/licenses.ps1 publish
 
       - name: Install vpk
@@ -150,7 +150,7 @@ jobs:
       - name: Pack
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe omnigear-app.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
+        run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe mygearpanel.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
 
       # Adds the "New contributors" section to the notes. It comes after "Pack", so
       # only the GitHub Release has it, and before the upload, so GitHub does not

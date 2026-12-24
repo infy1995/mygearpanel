@@ -6,12 +6,12 @@ follows, and where to find the rest.
 
 - The map of all docs ("I want to ... read ..."): [docs/README.md](docs/README.md).
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) (the coding standard, including
-  "Code style (one voice)"; imitate `crates/omnigear-core/src/setting.rs`)
+  "Code style (one voice)"; imitate `crates/mygearpanel-core/src/setting.rs`)
   and, for new devices, [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).
   Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   Releases and updates (Velopack): [docs/RELEASING.md](docs/RELEASING.md).
 - Reviewing a pull request or your own branch: follow
-  [docs/REVIEWING.md](docs/REVIEWING.md). The skill `omnigear-review` starts
+  [docs/REVIEWING.md](docs/REVIEWING.md). The skill `mygearpanel-review` starts
   it; it lies in `.agents/skills/` and `.claude/skills/` (Claude Code), and
   both files must stay the same.
 - After every change run `scripts/check.ps1` from PowerShell (fmt, clippy,

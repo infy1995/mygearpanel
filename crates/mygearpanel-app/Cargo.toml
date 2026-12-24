@@ -1,0 +1,36 @@
+[package]
+name = "mygearpanel-app"
+description = "Desktop app of MyGearPanel (native Windows UI, Velopack updates)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mygearpanel"
+path = "src/main.rs"
+
+[dependencies]
+mygearpanel-core = { path = "../mygearpanel-core" }
+mygearpanel-devices = { path = "../mygearpanel-devices" }
+mygearpanel-i18n = { path = "../mygearpanel-i18n" }
+mygearpanel-ui = { path = "../mygearpanel-ui" }
+velopack.workspace = true
+
+# The window exists only on Windows; elsewhere the app's logic still builds
+# and is tested, and `main` explains that there is no window.
+[target.'cfg(windows)'.dependencies]
+mygearpanel-win = { path = "../mygearpanel-win" }
+
+# Embeds the app icon (mygearpanel-app.rc) into the Windows executable.
+# The sleep and wake test drives the real Logitech driver with recorded
+# reports.
+[dev-dependencies]
+mygearpanel-logitech = { path = "../mygearpanel-logitech" }
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true

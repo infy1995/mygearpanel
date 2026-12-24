@@ -825,7 +825,7 @@ if ($List) {
 $root = Split-Path $PSScriptRoot -Parent
 $build = -not $Exe
 if ($build) {
-    $Exe = Join-Path $root 'target/release/omnigear-app.exe'
+    $Exe = Join-Path $root 'target/release/mygearpanel.exe'
 } elseif (-not (Test-Path $Exe -PathType Leaf)) {
     Stop-Script "$Exe not found."
 }
@@ -857,7 +857,7 @@ if (-not $Yes) {
 
 if ($build) {
     Set-Location $root
-    cargo build --release --locked -q -p omnigear-app
+    cargo build --release --locked -q -p mygearpanel-app
     if ($LASTEXITCODE -ne 0) {
         Stop-Script 'The build failed.'
     }
