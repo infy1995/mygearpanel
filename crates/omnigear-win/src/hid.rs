@@ -81,7 +81,7 @@ impl HidDeviceInfo {
     /// Windows gives each top-level collection its own path. The paths of
     /// one interface differ only in the collection number, in two places:
     /// `&Col02` in the hardware ID and the last `&0001` of the instance ID,
-    /// as in `\\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{...}`.
+    /// as in `\\?\HID#VID_046D&PID_C54D&MI_02&Col02#7&1a2b3c4d&0&0001#{...}`.
     /// The ID is the path without both, in lower case. A path without
     /// collections is its own ID.
     #[must_use]
@@ -858,12 +858,12 @@ mod tests {
         assert_eq!(millis, u32::MAX - 1);
     }
 
-    // Paths as `omnigear hid list` showed them for the owner's receiver.
-    const RECEIVER_SHORT: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col01#c&3b871a59&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
-    const RECEIVER_LONG: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
-    const RECEIVER_CONSUMER: &str = r"\\?\HID#VID_046D&PID_C54D&MI_01&Col02#c&2856fe1b&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    // Paths in the form `omnigear hid list` shows; the instance IDs are made up.
+    const RECEIVER_SHORT: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    const RECEIVER_LONG: &str = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col02#7&1a2b3c4d&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    const RECEIVER_CONSUMER: &str = r"\\?\HID#VID_046D&PID_C54D&MI_01&Col02#7&2b3c4d5e&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
     const RECEIVER_MOUSE: &str =
-        r"\\?\HID#VID_046D&PID_C54D&MI_00#c&1526e1dd&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        r"\\?\HID#VID_046D&PID_C54D&MI_00#7&3c4d5e6f&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 
     #[test]
     fn interface_id_of_collections_of_one_interface_is_equal() {

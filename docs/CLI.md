@@ -96,8 +96,8 @@ and the path Windows gives it.
 
 ```text
 > omnigear hid list
-046d:c54d ff00:0001 \\?\HID#VID_046D&PID_C54D&MI_02&Col01#c&3b871a59&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
-046d:c54d ff00:0002 \\?\HID#VID_046D&PID_C54D&MI_02&Col02#c&3b871a59&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+046d:c54d ff00:0001 \\?\HID#VID_046D&PID_C54D&MI_02&Col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+046d:c54d ff00:0002 \\?\HID#VID_046D&PID_C54D&MI_02&Col02#7&1a2b3c4d&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
 ```
 
 ### `omnigear hid caps <VID:PID> <USAGE_PAGE[:USAGE]>`
