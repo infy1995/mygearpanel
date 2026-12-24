@@ -152,6 +152,23 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe omnigear-app.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
 
+      # Adds the "New contributors" section to the notes. It comes after "Pack", so
+      # only the GitHub Release has it, and before the upload, so GitHub does not
+      # take the new release for an earlier one. A test version gets none. A
+      # failure only costs the section, so it does not stop the release.
+      - name: List new contributors
+        if: steps.version.outputs.prerelease == 'false'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $section = ./scripts/new-contributors.ps1 $env:TAG $env:REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($section) { Add-Content -Path $env:NOTES_FILE -Value (@('') + $section) -Encoding utf8NoBOM }
+
       # --pre marks a test version as a GitHub pre-release.
       - name: Upload to GitHub Releases
         shell: pwsh

@@ -36,6 +36,22 @@ Velopack package (the app does not show them yet). The workflow
 stops when CHANGELOG.md has no section for the tagged version, or an empty
 one.
 
+The text of a normal GitHub Release ends with a "New contributors" section:
+everyone whose first pull request was merged since the last normal release,
+except the owner of the repository and bots. The workflow gets it
+from GitHub with `scripts/new-contributors.ps1`; it is not in CHANGELOG.md.
+Without new people there is no section, and when GitHub does not answer, the
+release goes out without it. A preview, which changes nothing:
+
+```powershell
+.\scripts\new-contributors.ps1 v0.2.0 infy1995/mygearpanel
+```
+
+The first normal release has no normal release before it, so GitHub counts from
+the start of the project, but only when there is no test release either. Before
+0.1.0, delete the releases and the tags of its test versions; this cannot be
+undone.
+
 Install git-cliff once (it is a Rust program, like MyGearPanel):
 
 ```powershell
@@ -86,11 +102,11 @@ through one too. The tag comes after the merge.
 7. The workflow checks that the tag equals the version (`v` + version) and
    that CHANGELOG.md has a section for it, tests, builds, packs with
    Velopack (with that section as release notes) and publishes the GitHub
-   Release with the update packages and the same notes. Last, it renames the
-   installer from `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
-   `MyGearPanel-Setup.exe`. If only this last step fails, rename the file by hand
-   on the release page and do not run the job again: the release already
-   exists.
+   Release with the update packages, the same notes and the new contributors.
+   Last, it renames the installer from `MyGearPanel-win-Setup.exe`, the name
+   Velopack gives it, to `MyGearPanel-Setup.exe`. If only this last step fails,
+   rename the file by hand on the release page and do not run the job again:
+   the release already exists.
 
 ## Test releases
 

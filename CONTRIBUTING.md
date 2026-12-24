@@ -103,6 +103,7 @@ scripts/licenses.ps1    collects the license texts shipped with the app
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
+scripts/new-contributors.ps1  lists a release's new contributors
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
 cliff.toml              how git-cliff turns commits into CHANGELOG.md
 deny.toml               cargo-deny: licenses, advisories, sources
