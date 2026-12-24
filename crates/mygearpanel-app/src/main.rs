@@ -91,7 +91,8 @@ fn main() -> ExitCode {
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
-    use mygearpanel_app::preferences::{self, Preferences};
+    use mygearpanel_app::data_file::FileProblem;
+    use mygearpanel_app::preferences::Preferences;
     use mygearpanel_app::wake;
     use mygearpanel_ui::Theme;
     use mygearpanel_win::WindowConfig;
@@ -136,10 +137,12 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     // Read only here: a screenshot must not depend on this machine.
-    let preferences_path = preferences_path(simulated);
-    if let Some(path) = &preferences_path {
-        model.preferences = Preferences::load(path);
-    }
+    let preferences_file = preferences_path(simulated).map(|path| {
+        let loaded = Preferences::load(&path, autostart_registered);
+        model.preferences = loaded.content;
+        model.file_problem = loaded.problem;
+        loaded.file
+    });
     model.portable =
         std::env::current_exe().is_ok_and(|exe| mygearpanel_app::autostart::is_portable(&exe));
     if !simulated {
@@ -147,13 +150,12 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     }
     // Without a place for the file, or without the thread, the choices last
     // until exit.
-    let (preferences_sender, saver) = preferences_path
-        .and_then(|path| {
-            preferences::spawn_saver(path)
-                .inspect_err(|err| eprintln!("error: cannot save preferences: {err}"))
-                .ok()
-        })
-        .unzip();
+    let (preferences_sender, saver_input) = std::sync::mpsc::channel();
+    let mut saver = None;
+    if model.file_problem == Some(FileProblem::Damaged) {
+        // Writing the file anew keeps a copy of the damaged one.
+        save_preferences(&preferences_sender, &model);
+    }
     // The worker reports its first list soon; until then the page says
     // it is searching instead of "no devices".
     model.searching = true;
@@ -163,7 +165,10 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let result = mygearpanel_win::run_app(
         &config,
         model,
-        |proxy| worker = start_worker(proxy, worker_input, simulated, initial_oled),
+        |proxy| {
+            worker = start_worker(proxy, worker_input, simulated, initial_oled);
+            saver = preferences_file.and_then(|file| start_saver(proxy, file, saver_input));
+        },
         move |model, msg, proxy, shell| {
             let effect = app::update(model, msg);
             handle_effect(
@@ -172,7 +177,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 proxy,
                 shell,
                 commands.as_ref(),
-                preferences_sender.as_ref(),
+                &preferences_sender,
                 simulated,
             );
         },
@@ -346,7 +351,7 @@ fn handle_effect(
     proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
     shell: &mygearpanel_win::Shell,
     commands: Option<&CommandSender>,
-    preferences_sender: Option<&std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>>,
+    preferences_sender: &std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>,
     simulated: bool,
 ) {
     use mygearpanel_app::app::Effect;
@@ -453,13 +458,40 @@ fn run(_options: &Options) -> Result<(), &'static str> {
 /// Sends the preferences of `model` to the thread that writes them.
 #[cfg(windows)]
 fn save_preferences(
-    sender: Option<&std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>>,
+    sender: &std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>,
     model: &mygearpanel_app::app::Model,
 ) {
-    if let Some(sender) = sender {
-        // The thread runs as long as this sender exists.
-        let _ = sender.send(model.preferences.clone());
-    }
+    // Without the thread nobody listens; the page said so at start.
+    let _ = sender.send(model.preferences.clone());
+}
+
+/// Starts the thread that writes the preferences. A failure is reported on
+/// stderr and to the page.
+#[cfg(windows)]
+fn start_saver(
+    proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
+    file: mygearpanel_app::data_file::DataFile,
+    input: std::sync::mpsc::Receiver<mygearpanel_app::preferences::Preferences>,
+) -> Option<std::thread::JoinHandle<()>> {
+    use mygearpanel_app::app::Msg;
+    use mygearpanel_app::devices::SaveFailure;
+
+    let saver_proxy = proxy.clone();
+    let failed = move |kind| {
+        let _ = saver_proxy.send(Msg::SaveFailed(SaveFailure::Io(kind)));
+    };
+    mygearpanel_app::preferences::spawn_saver(file, input, failed)
+        .inspect_err(|err| {
+            eprintln!("error: cannot save preferences: {err}");
+            let _ = proxy.send(Msg::SaveFailed(SaveFailure::Io(err.kind())));
+        })
+        .ok()
+}
+
+/// Whether the app is registered to start at sign-in.
+#[cfg(windows)]
+fn autostart_registered() -> bool {
+    mygearpanel_win::autostart_registered(mygearpanel_app::autostart::AUTOSTART_NAME)
 }
 
 /// Registers the running app to start at sign-in (`on`), or removes the
@@ -499,7 +531,11 @@ fn velopack_app() -> VelopackApp<'static> {
     use mygearpanel_app::preferences::Preferences;
 
     let wanted = || {
-        Preferences::default_path().is_none_or(|path| Preferences::load(&path).start_with_windows)
+        Preferences::default_path().is_none_or(|path| {
+            Preferences::load(&path, autostart_registered)
+                .content
+                .start_with_windows
+        })
     };
     VelopackApp::build()
         .set_auto_apply_on_startup(false)

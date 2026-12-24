@@ -8,7 +8,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -59,6 +59,26 @@ pub fn unregister_autostart(name: &str) -> Result<(), Error> {
     Ok(result.ok()?)
 }
 
+/// Whether something is registered to start at sign-in under `name`. When the
+/// registry cannot be read, nothing is.
+#[must_use]
+pub fn autostart_registered(name: &str) -> bool {
+    // SAFETY: only the size is asked for (no data buffer); the strings are
+    // null-terminated and alive for the call.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+    }
+    .is_ok()
+}
+
 /// Builds the command line: the quoted path, then the arguments.
 fn command_line(exe: &Path, arguments: &str) -> String {
     let mut line = format!("\"{}\"", exe.display());
@@ -84,8 +104,6 @@ mod tests {
 
     /// Reads back the command line stored under `name`, if there is one.
     fn registered_command(name: &str) -> Option<String> {
-        use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
-
         let name = HSTRING::from(name);
         let mut bytes = 0_u32;
         // SAFETY: only the size is asked for (no data buffer); the strings
@@ -132,6 +150,7 @@ mod tests {
 
         register_autostart(&name, Path::new(r"C:\Test Dir\MyGearPanel.exe"), "--hidden").unwrap();
         let stored = registered_command(&name);
+        let registered = autostart_registered(&name);
         unregister_autostart(&name).unwrap();
         let after = registered_command(&name);
 
@@ -139,7 +158,9 @@ mod tests {
             stored.as_deref(),
             Some(r#""C:\Test Dir\MyGearPanel.exe" --hidden"#)
         );
+        assert!(registered);
         assert_eq!(after, None);
+        assert!(!autostart_registered(&name));
         assert!(unregister_autostart(&name).is_ok());
     }
 

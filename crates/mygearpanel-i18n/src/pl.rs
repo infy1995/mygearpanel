@@ -58,6 +58,10 @@ pub(crate) const PL: Strings = Strings {
                        (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
     save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \
                   MyGearPanel.",
+    file_damaged: "Część zapisanych ustawień była uszkodzona i nie jest używana. Kopia starego \
+                   pliku jest w %APPDATA%\\MyGearPanel.",
+    file_unreadable: "Nie udało się odczytać pliku ustawień, więc jego ustawienia nie są używane. \
+                      Plik zostaje w %APPDATA%\\MyGearPanel, przynajmniej jako kopia.",
     worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom MyGearPanel ponownie.",
 
     check_for_updates: "Sprawdź aktualizacje",

@@ -139,6 +139,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
     `taskbar.<vid:pid>`, written by a small thread of its own)
+    and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
+    starting: readable lines are used, and a damaged or unreadable file is
+    copied to `.bad` before it is written over)
     and `low_battery.rs` (one notification per drop, also with the widget off).
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 

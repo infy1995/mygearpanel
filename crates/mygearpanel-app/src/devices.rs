@@ -57,11 +57,12 @@ use mygearpanel_core::{
 use mygearpanel_ui::Proxy;
 
 use crate::app::Msg;
+use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
     OledInterval, OledMetric, OledSnapshot, render_oled_frame_shifted,
 };
-use crate::settings_store::{DeviceKey, SettingsStore, app_data_file};
+use crate::settings_store::{DeviceKey, SettingsStore};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
@@ -744,7 +745,7 @@ pub struct Worker<E, S> {
     environment: E,
     send: S,
     store: SettingsStore,
-    store_path: Option<PathBuf>,
+    store_file: Option<DataFile>,
     slots: Vec<Slot>,
     /// Requested settings not sent yet, at most one per device and kind.
     pending: Vec<(DeviceKey, Setting)>,
@@ -792,14 +793,19 @@ pub struct Worker<E, S> {
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Creates a worker with the saved settings `store`, saved to
-    /// `store_path` (`None` if there is nowhere to save them).
-    pub fn new(environment: E, send: S, store: SettingsStore, store_path: Option<PathBuf>) -> Self {
+    /// `store_file` (`None` if there is nowhere to save them).
+    pub fn new(
+        environment: E,
+        send: S,
+        store: SettingsStore,
+        store_file: Option<DataFile>,
+    ) -> Self {
         let now = Instant::now();
         Self {
             environment,
             send,
             store,
-            store_path,
+            store_file,
             slots: Vec::new(),
             pending: Vec::new(),
             published: None,
@@ -818,6 +824,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             log: EventLog::off(now),
             unsupported: BTreeSet::new(),
             stopped: false,
+        }
+    }
+
+    /// Tells the UI that the settings file was loaded with `problem`. A
+    /// damaged file is written anew at once, which keeps a copy of it.
+    pub fn report_file_problem(&mut self, problem: FileProblem) {
+        self.report(Msg::FileProblem(problem));
+        if problem == FileProblem::Damaged {
+            self.save_now();
         }
     }
 
@@ -1779,11 +1794,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// stay in memory, to be saved with the next change.
     fn save_now(&mut self) {
         self.save_due = None;
-        let failure = if let Some(path) = &self.store_path {
-            let Err(error) = self.store.save(path) else {
+        let failure = if let Some(file) = &mut self.store_file {
+            let Err(error) = self.store.save(file) else {
                 return;
             };
-            eprintln!("mygearpanel: cannot save {}: {error}", path.display());
+            eprintln!(
+                "mygearpanel: cannot save {}: {error}",
+                file.path().display()
+            );
             SaveFailure::Io(error.kind())
         } else {
             eprintln!("mygearpanel: cannot save the settings: APPDATA is not set");
@@ -1975,11 +1993,19 @@ fn spawn_worker<E: Environment>(
     thread::Builder::new()
         .name("devices".to_owned())
         .spawn(move || {
-            let store = path
-                .as_deref()
-                .map_or_else(SettingsStore::default, SettingsStore::load);
+            let (store, file, problem) = match path.as_deref().map(SettingsStore::load) {
+                Some(Loaded {
+                    content,
+                    file,
+                    problem,
+                }) => (content, Some(file), problem),
+                None => (SettingsStore::default(), None, None),
+            };
             let send = move |msg| proxy.send(msg);
-            let mut worker = Worker::new(environment(wake), send, store, path);
+            let mut worker = Worker::new(environment(wake), send, store, file);
+            if let Some(problem) = problem {
+                worker.report_file_problem(problem);
+            }
             worker.set_oled_configs(oled_configs);
             if let Some(log) = log
                 && let Err(error) = worker.log_to(&log, LOG_LIMIT)
@@ -2563,7 +2589,9 @@ mod tests {
                 during_discover();
             }
             if let Some(path) = &self.watch {
-                let saved = SettingsStore::load(path).get(KEY, SettingKind::Dpi, None);
+                let saved = SettingsStore::load(path)
+                    .content
+                    .get(KEY, SettingKind::Dpi, None);
                 self.seen_on_disk.lock().unwrap().push(saved);
             }
             for timeout in &self.timeouts {
@@ -2705,9 +2733,9 @@ mod tests {
             });
             let (commands, receiver) = mpsc::channel();
             // The save-failure test gives a path that cannot be written.
-            let _ = store.save(path);
+            let _ = store.save(&mut DataFile::new(path));
             Self {
-                worker: Worker::new(environment, send, store, Some(path.to_owned())),
+                worker: Worker::new(environment, send, store, Some(DataFile::new(path))),
                 found,
                 g_hub,
                 steelseries_gg,
@@ -2780,7 +2808,9 @@ mod tests {
 
         /// The value of `kind` in the settings file as it is now.
         fn on_disk(&self, kind: SettingKind, connection: Option<Connection>) -> Option<Setting> {
-            SettingsStore::load(&self.path).get(KEY, kind, connection)
+            SettingsStore::load(&self.path)
+                .content
+                .get(KEY, kind, connection)
         }
 
         fn take_messages(&self) -> Vec<Msg> {
@@ -3278,7 +3308,9 @@ mod tests {
         worker.run(&receiver);
 
         assert_eq!(
-            SettingsStore::load(&path).get(KEY, SettingKind::Dpi, None),
+            SettingsStore::load(&path)
+                .content
+                .get(KEY, SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2000)))
         );
     }
@@ -3310,7 +3342,7 @@ mod tests {
             applied(&script),
             [Setting::Dpi(dpi(2000)), Setting::LiftOff(LiftOff::Medium)]
         );
-        let store = SettingsStore::load(&path);
+        let store = SettingsStore::load(&path).content;
         assert_eq!(
             store.get(KEY, SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2000)))
@@ -3334,7 +3366,9 @@ mod tests {
         // The device never answers, so the process may end during the write.
         script.lock().unwrap().apply_errors = VecDeque::from([Error::Timeout, Error::Timeout]);
         script.lock().unwrap().during_apply = Some(Box::new(move || {
-            let saved = SettingsStore::load(&path).get(KEY, SettingKind::Dpi, None);
+            let saved = SettingsStore::load(&path)
+                .content
+                .get(KEY, SettingKind::Dpi, None);
             sink.lock().unwrap().push(saved);
         }));
         harness.apply(Setting::Dpi(dpi(2000)));
@@ -3638,6 +3672,40 @@ mod tests {
         let failures = failures(&harness.take_messages());
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].reason, FailureReason::NotConnected);
+    }
+
+    #[test]
+    fn damaged_file_is_reported_and_written_anew_at_once() {
+        let dir = TempDir::new("damaged-file");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let good = fs::read_to_string(dir.file()).unwrap();
+        fs::write(dir.file(), format!("{good}garbage\n")).unwrap();
+        let loaded = SettingsStore::load(&dir.file());
+        harness.worker.store = loaded.content;
+        harness.worker.store_file = Some(loaded.file);
+
+        harness.worker.report_file_problem(loaded.problem.unwrap());
+
+        assert_eq!(
+            harness.take_messages(),
+            vec![Msg::FileProblem(FileProblem::Damaged)]
+        );
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), good);
+    }
+
+    #[test]
+    fn unreadable_file_is_reported_and_left_alone() {
+        let dir = TempDir::new("unreadable-file");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        fs::write(dir.file(), "kept").unwrap();
+
+        harness.worker.report_file_problem(FileProblem::Unreadable);
+
+        assert_eq!(
+            harness.take_messages(),
+            vec![Msg::FileProblem(FileProblem::Unreadable)]
+        );
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), "kept");
     }
 
     #[test]
@@ -5934,7 +6002,10 @@ mod tests {
                 .any(|msg| matches!(msg, Msg::ApplyFailed(_)))
         );
         harness.worker.finish();
-        assert_eq!(SettingsStore::load(&dir.file()), SettingsStore::default());
+        assert_eq!(
+            SettingsStore::load(&dir.file()).content,
+            SettingsStore::default()
+        );
         assert_eq!(harness.last_views()[0].settings, Vec::new());
     }
 

@@ -12,19 +12,19 @@
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
-//! version's options survive. Reading never fails: a missing or damaged
-//! file gives the defaults.
+//! version's options survive. Reading never fails: a missing file gives the
+//! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 
+use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::oled::{OledConfig, OledInterval, OledMetric};
-use crate::settings_store::{DeviceKey, app_data_file, write_atomically};
+use crate::settings_store::DeviceKey;
 
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
@@ -84,51 +84,68 @@ impl Preferences {
         app_data_file("app.txt")
     }
 
-    /// Loads the file. A missing or unreadable file gives the defaults; an
-    /// unreadable one is also reported on stderr.
+    /// Loads the file. A missing or unreadable file gives the defaults, a
+    /// damaged one what its other lines say.
+    ///
+    /// When a file is there but does not tell whether the app starts with
+    /// Windows, `starts_now` does: it returns whether the app is registered,
+    /// so the user's choice stays as it is.
     #[must_use]
-    pub fn load(path: &Path) -> Self {
-        match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(err) => {
-                eprintln!(
-                    "mygearpanel: {} could not be read ({err}); using default preferences",
-                    path.display()
-                );
-                Self::default()
-            }
+    pub fn load(path: &Path, starts_now: impl FnOnce() -> bool) -> Loaded<Self> {
+        let loaded = DataFile::read(path);
+        let mut preferences = Self::default();
+        let exists = loaded.problem.is_some() || path.exists();
+        if exists {
+            preferences.start_with_windows = starts_now();
         }
+        // The app never writes an empty file.
+        let empty = exists && loaded.problem.is_none() && loaded.content.trim().is_empty();
+        let (preferences, damaged) = preferences.with_text(&loaded.content);
+        let mut loaded = loaded.map(|_| preferences);
+        if empty {
+            loaded.set_problem(FileProblem::Damaged, "it is empty");
+        }
+        for line in damaged {
+            loaded.set_problem(FileProblem::Damaged, &format!("{line:?} is not understood"));
+        }
+        loaded
     }
-
     /// Writes the file atomically, the same way the device settings are
     /// written. The folder is created if it does not exist.
     ///
     /// # Errors
     ///
     /// Returns the I/O error if the folder or file cannot be written.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        write_atomically(path, &self.to_text())
+    pub fn save(&self, file: &mut DataFile) -> io::Result<()> {
+        file.write(&self.to_text())
     }
 
-    /// Reads the file text. Never fails: lines that cannot be understood are
-    /// kept in order and written back by [`to_text`](Self::to_text). A later
-    /// `close_to_tray` or `taskbar.` line overrides an earlier one.
+    /// Reads the file text. Never fails: damaged lines are left out, and
+    /// lines of a newer version are kept in order and written back by
+    /// [`to_text`](Self::to_text). A later `close_to_tray` or `taskbar.` line
+    /// overrides an earlier one.
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        let mut preferences = Self::default();
-        for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if !preferences.apply(trimmed) {
-                preferences.unknown_lines.push(line.to_owned());
-            }
-        }
-        preferences
+        Self::default().with_text(text).0
     }
 
+    /// Returns these preferences changed by the lines of `text`, and the
+    /// lines that are damaged.
+    fn with_text(mut self, text: &str) -> (Self, Vec<String>) {
+        let mut damaged = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || self.apply(trimmed) {
+                continue;
+            }
+            if is_damaged(trimmed) {
+                damaged.push(trimmed.to_owned());
+            } else {
+                self.unknown_lines.push(line.to_owned());
+            }
+        }
+        (self, damaged)
+    }
     /// Applies one `key = value` line; `false` if it is not understood.
     fn apply(&mut self, line: &str) -> bool {
         let Some((key, value)) = line.split_once('=') else {
@@ -273,29 +290,38 @@ impl Preferences {
     }
 }
 
-/// Starts the thread that writes preferences to `path`, so the UI never
+/// Starts the thread that writes preferences to `file`, so the UI never
 /// waits for the disk.
 ///
-/// It writes what is sent to it, skipping what a newer one already replaced.
-/// It ends, after the last write, once the sender is dropped. A failed write
-/// is reported on stderr.
+/// It writes what arrives at `receiver`, skipping what a newer one already
+/// replaced. It ends, after the last write, once the sender is dropped. A
+/// failed write goes to stderr and to `failed`.
 ///
 /// # Errors
 ///
 /// Returns the I/O error if the thread cannot be started.
-pub fn spawn_saver(path: PathBuf) -> io::Result<(Sender<Preferences>, JoinHandle<()>)> {
-    let (sender, receiver) = mpsc::channel::<Preferences>();
-    let handle = thread::Builder::new()
+pub fn spawn_saver(
+    mut file: DataFile,
+    receiver: Receiver<Preferences>,
+    failed: impl Fn(io::ErrorKind) + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new()
         .name("preferences".to_owned())
         .spawn(move || {
             while let Ok(first) = receiver.recv() {
                 let newest = receiver.try_iter().last().unwrap_or(first);
-                if let Err(err) = newest.save(&path) {
-                    eprintln!("error: cannot save {}: {err}", path.display());
+                if let Err(err) = newest.save(&mut file) {
+                    eprintln!("error: cannot save {}: {err}", file.path().display());
+                    failed(err.kind());
                 }
             }
-        })?;
-    Ok((sender, handle))
+        })
+}
+/// Whether a line that was not understood is damaged, not one of a newer
+/// version: it is no `key = value`, or a switch that is neither on nor off.
+fn is_damaged(line: &str) -> bool {
+    line.split_once('=')
+        .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
 }
 
 fn parse_bool(text: &str) -> Option<bool> {
@@ -308,6 +334,9 @@ fn parse_bool(text: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::mpsc;
+
     use super::*;
 
     const MOUSE: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
@@ -422,7 +451,7 @@ mod tests {
     #[test]
     fn preferences_skip_comments_and_blank_lines_and_let_later_lines_win() {
         let preferences = Preferences::parse(
-            "\u{feff}# note\n\nclose_to_tray = false\nclose_to_tray = maybe\n\
+            "# note\n\nclose_to_tray = false\nclose_to_tray = maybe\n\
              taskbar.046d:40a9 = false\ntaskbar.046d:40a9 = true\n",
         );
 
@@ -430,7 +459,7 @@ mod tests {
         assert!(preferences.show_on_taskbar(MOUSE));
         assert_eq!(
             preferences.to_text(),
-            "close_to_tray = false\nstart_with_windows = true\nclose_to_tray = maybe\n"
+            "close_to_tray = false\nstart_with_windows = true\n"
         );
     }
 
@@ -439,18 +468,80 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("mygearpanel-prefs-missing-{}", std::process::id()));
 
-        assert_eq!(Preferences::load(&path), Preferences::default());
+        assert_eq!(
+            Preferences::load(&path, || true).content,
+            Preferences::default()
+        );
     }
 
     #[test]
-    fn preferences_load_unreadable_file_is_default() {
+    fn preferences_load_unreadable_file_keeps_the_start_with_windows() {
         // A folder in place of the file cannot be read as text.
         let path =
             std::env::temp_dir().join(format!("mygearpanel-prefs-folder-{}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
 
-        assert_eq!(Preferences::load(&path), Preferences::default());
+        let loaded = Preferences::load(&path, || false);
+
+        assert_eq!(loaded.problem, Some(FileProblem::Unreadable));
+        assert!(!loaded.content.start_with_windows);
+        assert!(loaded.content.close_to_tray);
         let _ = fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn damaged_file_keeps_its_good_lines_and_the_start_with_windows() {
+        let path =
+            std::env::temp_dir().join(format!("mygearpanel-prefs-damaged-{}", std::process::id()));
+        let load = |text: &[u8], starts_now: bool| {
+            fs::write(&path, text).unwrap();
+            let loaded = Preferences::load(&path, || starts_now);
+            let content = loaded.content;
+            (
+                loaded.problem,
+                content.close_to_tray,
+                content.start_with_windows,
+            )
+        };
+
+        let damaged = Some(FileProblem::Damaged);
+        let lost = b"close_to_tray = false\n\0\0\0\0";
+        assert_eq!(load(lost, false), (damaged, false, false));
+        assert_eq!(load(lost, true), (damaged, false, true));
+        let known = b"start_with_windows = true\n\xff\xff";
+        assert_eq!(load(known, false), (damaged, true, true));
+        for cut in [
+            &b"close_to_tray = false\nstart_with_win"[..],
+            b"close_to_tray = false\nstart_with_windows = fal",
+        ] {
+            assert_eq!(load(cut, false), (damaged, false, false));
+        }
+        assert_eq!(load(b"", false), (damaged, true, false));
+        // Without damage, but without the choice.
+        assert_eq!(
+            load(b"close_to_tray = false\n", false),
+            (None, false, false)
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn spawn_saver_reports_a_failed_save() {
+        // A file where the folder should be.
+        let blocker =
+            std::env::temp_dir().join(format!("mygearpanel-prefs-blocker-{}", std::process::id()));
+        fs::write(&blocker, "").unwrap();
+        let (failures, failed) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let file = DataFile::new(blocker.join("app.txt"));
+
+        let handle = spawn_saver(file, receiver, move |kind| failures.send(kind).unwrap()).unwrap();
+        sender.send(Preferences::default()).unwrap();
+        drop(sender);
+        handle.join().unwrap();
+
+        assert_eq!(failed.iter().count(), 1);
+        let _ = fs::remove_file(&blocker);
     }
 
     #[test]
@@ -461,7 +552,8 @@ mod tests {
         let path = folder.join("app.txt");
         let mut preferences = Preferences::default();
 
-        let (sender, handle) = spawn_saver(path.clone()).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let handle = spawn_saver(DataFile::new(&path), receiver, |kind| panic!("{kind}")).unwrap();
         preferences.close_to_tray = false;
         sender.send(preferences.clone()).unwrap();
         preferences.set_show_on_taskbar(MOUSE, false);
@@ -469,7 +561,7 @@ mod tests {
         drop(sender);
         handle.join().unwrap();
 
-        assert_eq!(Preferences::load(&path), preferences);
+        assert_eq!(Preferences::load(&path, || true).content, preferences);
         let _ = fs::remove_dir_all(&folder);
     }
 
@@ -483,9 +575,9 @@ mod tests {
         preferences.close_to_tray = false;
         preferences.set_show_on_taskbar(MOUSE, false);
 
-        preferences.save(&path).unwrap();
+        preferences.save(&mut DataFile::new(&path)).unwrap();
 
-        assert_eq!(Preferences::load(&path), preferences);
+        assert_eq!(Preferences::load(&path, || true).content, preferences);
         let leftovers = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .filter(|entry| {

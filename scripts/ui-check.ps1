@@ -504,7 +504,10 @@ function Start-App([string[]]$Arguments = @(), [string[]]$Preferences = @()) {
         Remove-Item $folder -Recurse -Force
     }
     New-Item -ItemType Directory $folder | Out-Null
-    Set-Content (Join-Path $folder 'app.txt') $Preferences -Encoding Ascii
+    # An empty file would count as damaged.
+    if ($Preferences) {
+        Set-Content (Join-Path $folder 'app.txt') $Preferences -Encoding Ascii
+    }
 
     $start = New-Object Diagnostics.ProcessStartInfo $Exe, ((@('--sample-devices') + $Arguments) -join ' ')
     $start.UseShellExecute = $false

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use mygearpanel_app::app::{
     self, Effect, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
+use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
@@ -647,6 +648,33 @@ fn first_device_leaves_the_focus_on_what_belongs_to_no_device() {
     let mut banner = TestApp::new(Vec::new());
     banner.worker(Msg::SaveFailed(SaveFailure::NoLocation));
     assert!(keeps_focus(&mut banner, &Msg::DismissProblem, found));
+}
+
+#[test]
+fn message_about_an_unreadable_file_is_not_replaced_by_a_smaller_one() {
+    let mut app = app_with_mouse();
+    app.worker(Msg::FileProblem(FileProblem::Unreadable));
+
+    app.worker(Msg::FileProblem(FileProblem::Damaged));
+
+    let shown = app.program.model().file_problem;
+    assert_eq!(shown, Some(FileProblem::Unreadable));
+}
+
+#[test]
+fn message_about_a_damaged_file_goes_only_when_dismissed() {
+    let mut app = app_with_mouse();
+    app.worker(Msg::FileProblem(FileProblem::Damaged));
+    app.worker(Msg::ApplyFailed(timed_out()));
+
+    assert!(keeps_focus(
+        &mut app,
+        &Msg::DismissFileProblem,
+        Msg::DismissProblem
+    ));
+    app.key(Key::Activate);
+
+    assert_eq!(app.program.model().file_problem, None);
 }
 
 #[test]

@@ -189,6 +189,8 @@ mod tests {
                 strings.reason_transport,
                 strings.save_no_location,
                 strings.save_failed,
+                strings.file_damaged,
+                strings.file_unreadable,
                 strings.worker_failed,
                 strings.show_on_taskbar,
                 strings.background,

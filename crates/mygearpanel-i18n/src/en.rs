@@ -56,6 +56,10 @@ pub(crate) const EN: Strings = Strings {
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
                        (APPDATA). They last until MyGearPanel closes.",
     save_failed: "Could not save the settings file. The values last until MyGearPanel closes.",
+    file_damaged: "Some saved settings were damaged and are not used. A copy of the old file is in \
+                   %APPDATA%\\MyGearPanel.",
+    file_unreadable: "A settings file could not be read, so its settings are not used. The file \
+                      stays in %APPDATA%\\MyGearPanel, at least as a copy.",
     worker_failed: "Could not start looking for devices. Restart MyGearPanel.",
 
     check_for_updates: "Check for updates",

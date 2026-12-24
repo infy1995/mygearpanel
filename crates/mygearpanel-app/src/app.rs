@@ -16,6 +16,7 @@ use mygearpanel_ui::widget::{
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
+use crate::data_file::FileProblem;
 use crate::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
@@ -151,6 +152,9 @@ pub struct Model {
     pub device_views: Vec<DeviceView>,
     /// The last problem of the device worker, until the next one.
     pub device_problem: Option<DeviceProblem>,
+    /// A saved file that was damaged or unreadable at start, until the user
+    /// hides the message.
+    pub file_problem: Option<FileProblem>,
     /// Whether the device worker is still looking for the devices at start;
     /// the page shows that instead of "no devices".
     pub searching: bool,
@@ -276,13 +280,18 @@ pub enum Msg {
     SetSeparateXy(DeviceKey, bool),
     /// The user hid the shown device problem.
     DismissProblem,
+    /// A saved file was damaged or could not be read at start.
+    FileProblem(FileProblem),
+    /// The user hid the message about a saved file.
+    DismissFileProblem,
     /// The device worker started looking for the devices.
     SearchingDevices,
     /// The device worker reports the devices it knows.
     DevicesChanged(Vec<DeviceView>),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
-    /// The settings file was not saved; the values stay in memory.
+    /// The settings or the preferences were not saved; the values stay in
+    /// memory.
     SaveFailed(SaveFailure),
     /// The device worker thread could not start.
     DeviceWorkerFailed(std::io::ErrorKind),
@@ -403,6 +412,8 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             model.device_problem = None;
             Effect::None
         }
+        Msg::FileProblem(problem) => show_file_problem(model, Some(problem)),
+        Msg::DismissFileProblem => show_file_problem(model, None),
         Msg::SearchingDevices => {
             model.searching = true;
             Effect::None
@@ -868,6 +879,13 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     }
 }
 
+/// Shows `problem` of a saved file, unless a worse one is shown; `None` hides
+/// the message.
+fn show_file_problem(model: &mut Model, problem: Option<FileProblem>) -> Effect {
+    model.file_problem = problem.and(model.file_problem.max(problem));
+    Effect::None
+}
+
 /// Applies `change` to the OLED config of `device`; saves and notifies the
 /// worker when `change` returns `true`.
 fn update_oled(
@@ -1038,6 +1056,19 @@ fn main_page(model: &Model) -> Element<Msg> {
             };
             sections.push(Banner::warning(text).into());
         }
+    }
+    if let Some(problem) = model.file_problem {
+        let text = match problem {
+            FileProblem::Damaged => strings.file_damaged,
+            FileProblem::Unreadable => strings.file_unreadable,
+        };
+        sections.push(
+            Element::from(
+                Banner::warning(text).action(strings.dismiss, Msg::DismissFileProblem),
+            )
+            // The banner below has the same button.
+            .key("file problem"),
+        );
     }
     if let Some(problem) = model.device_problem {
         sections.push(

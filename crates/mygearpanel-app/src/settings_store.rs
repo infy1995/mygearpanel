@@ -20,39 +20,26 @@
 //! the last line wins. A leading UTF-8 byte order mark is ignored.
 //!
 //! The worker applies these values on every (re)connect, so the file must
-//! never stop the app from starting: a file that cannot be read or parsed is
-//! renamed to `settings.txt.bad` (or the next free `settings.txt.bad.1`, ...)
-//! and the app starts with empty settings. Temporary files an interrupted
-//! save of an earlier run left next to it (`settings.txt.<pid>.<n>.tmp`)
-//! are removed when the file is loaded.
+//! never stop the app from starting: a line that cannot be understood costs
+//! only itself, and the damaged file is kept as a copy ([`crate::data_file`]).
+//! Temporary files an interrupted save of an earlier run left next to it
+//! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use mygearpanel_core::{
     Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind,
 };
 
+use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
+
 /// What a line of the file is wrong with. Only used to word the message
-/// that goes to stderr when the file is set aside.
+/// that goes to stderr.
 type LineError = String;
-
-/// How many `.bad` files are kept before the last one is replaced.
-const MAX_BAD_FILES: u32 = 100;
-
-/// Saves in this process take turns, so the last one to start is the last
-/// one to finish and its full content is what ends up in the file.
-static SAVE_LOCK: Mutex<()> = Mutex::new(());
-
-/// Counts saves, to give each one its own temporary file.
-static SAVE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Identifies a device in the settings file: `vendor_id:product_id`.
 ///
@@ -153,47 +140,36 @@ impl SettingsStore {
 
     /// Loads the settings file.
     ///
-    /// A missing file gives an empty store. A file that cannot be read or has
-    /// a line that cannot be understood is renamed to `<path>.bad` (the
-    /// reason goes to stderr) and an empty store is returned, so a damaged
-    /// file never stops the app from starting. An earlier `.bad` file is
-    /// never replaced: the next free `.bad.1`, `.bad.2`, ... is used.
-    /// Temporary files that other processes' saves left behind are removed
-    /// first.
+    /// A missing file gives an empty store. Lines that cannot be understood
+    /// are left out (the reason goes to stderr), and so is a file that cannot
+    /// be read; the caller learns it from [`Loaded::problem`]. Temporary files
+    /// that other processes' saves left behind are removed first.
     #[must_use]
-    pub fn load(path: &Path) -> Self {
+    pub fn load(path: &Path) -> Loaded<Self> {
         sweep_temp_files(path);
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Self::default(),
-            Err(err) => {
-                set_aside(path, &format!("cannot read it: {err}"));
-                return Self::default();
-            }
-        };
-        match parse(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
-            Ok(store) => store,
-            Err(reason) => {
-                set_aside(path, &reason);
-                Self::default()
-            }
+        let loaded = DataFile::read(path);
+        let (store, errors) = parse(&loaded.content);
+        let mut loaded = loaded.map(|_| store);
+        for error in errors {
+            loaded.set_problem(FileProblem::Damaged, &error);
         }
+        loaded
     }
 
-    /// Writes the settings to `path`.
+    /// Writes the settings to `file`.
     ///
     /// The text goes to a temporary file of its own in the same folder
-    /// first, is flushed to disk and is then renamed over `path`, so a crash
-    /// in the middle of a write leaves the old file intact. Saves in the same
-    /// process run one at a time. The folder is created if it does not exist.
+    /// first, is flushed to disk and is then renamed over the file, so a
+    /// crash in the middle of a write leaves the old file intact. Saves in
+    /// the same process run one at a time. The folder is created if it does
+    /// not exist.
     ///
     /// # Errors
     ///
     /// Returns the I/O error if the folder or file cannot be written.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        write_atomically(path, &self.to_text())
+    pub fn save(&self, file: &mut DataFile) -> io::Result<()> {
+        file.write(&self.to_text())
     }
-
     /// Returns the saved setting of `kind` for `device`, if there is one.
     ///
     /// `connection` selects the per-connection value; pass `None` for
@@ -232,43 +208,6 @@ impl SettingsStore {
         }
         text
     }
-}
-
-/// Returns `%APPDATA%\MyGearPanel\<name>`, or `None` if `APPDATA` is not set
-/// or empty.
-pub(crate) fn app_data_file(name: &str) -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(appdata).join("MyGearPanel").join(name))
-}
-
-/// Writes `text` to `path` so that a crash in the middle leaves the old file
-/// intact: the text goes to a temporary file of its own in the same folder,
-/// is flushed to disk and is renamed over `path`. Saves in the same process
-/// run one at a time. The folder is created if it does not exist.
-pub(crate) fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(folder) = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-    {
-        fs::create_dir_all(folder)?;
-    }
-    let number = SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = with_suffix(path, &format!(".{}.{number}.tmp", std::process::id()));
-    let _turn = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let saved = write_synced(&temp, text).and_then(|()| fs::rename(&temp, path));
-    if saved.is_err() {
-        // Do not leave the temporary file behind; the error to report is
-        // the one that made the save fail.
-        let _ = fs::remove_file(&temp);
-    }
-    saved
-}
-
-/// Writes `text` to a new file at `path` and flushes it to disk.
-fn write_synced(path: &Path, text: &str) -> io::Result<()> {
-    let mut file = File::create(path)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
 }
 
 /// The name of a setting in the file.
@@ -313,46 +252,47 @@ fn value_text(setting: Setting) -> String {
     }
 }
 
-/// Parses the whole file. Fails on the first line that is not understood and
-/// cannot be a newer version's.
-fn parse(text: &str) -> Result<SettingsStore, LineError> {
+/// Parses the whole file: the settings, and what is wrong with each line that
+/// is not understood and cannot be a newer version's.
+fn parse(text: &str) -> (SettingsStore, Vec<LineError>) {
     let mut store = SettingsStore::default();
+    let mut errors = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let number = index + 1;
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| format!("line {number}: no `=` in {line:?}"))?;
-        let (key, value) = (key.trim(), value.trim());
-        let parts: Vec<&str> = key.split('.').collect();
-        let [device, name, rest @ ..] = parts.as_slice() else {
-            return Err(format!("line {number}: {key:?} is not device.setting"));
-        };
-        let device: DeviceKey = device
-            .parse()
-            .map_err(|reason| format!("line {number}: {reason}"))?;
-        // Anything else may be written by a newer version: keep it.
-        let known = kind_from_name(name).and_then(|kind| match rest {
-            [] => Some((kind, None)),
-            [name] => connection_from_name(name).map(|connection| (kind, Some(connection))),
-            _ => None,
-        });
-        let Some((kind, connection)) = known else {
-            store.unknown_lines.push(line.to_owned());
-            continue;
-        };
-        let setting =
-            parse_value(kind, value).map_err(|reason| format!("line {number}: {reason}"))?;
-        store
-            .entries
-            .insert(entry_key(device, kind, connection), setting);
+        if let Err(reason) = parse_line(&mut store, line) {
+            errors.push(format!("line {}: {reason}", index + 1));
+        }
     }
-    Ok(store)
+    (store, errors)
 }
 
+/// Adds what `line` says to `store`.
+fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
+    let (key, value) = line
+        .split_once('=')
+        .ok_or_else(|| format!("no `=` in {line:?}"))?;
+    let (key, value) = (key.trim(), value.trim());
+    let parts: Vec<&str> = key.split('.').collect();
+    let [device, name, rest @ ..] = parts.as_slice() else {
+        return Err(format!("{key:?} is not device.setting"));
+    };
+    let device: DeviceKey = device.parse()?;
+    // Anything else may be written by a newer version: keep it.
+    let known = kind_from_name(name).and_then(|kind| match rest {
+        [] => Some((kind, None)),
+        [name] => connection_from_name(name).map(|connection| (kind, Some(connection))),
+        _ => None,
+    });
+    let Some((kind, connection)) = known else {
+        store.unknown_lines.push(line.to_owned());
+        return Ok(());
+    };
+    store.set(device, parse_value(kind, value)?, connection);
+    Ok(())
+}
 fn kind_from_name(name: &str) -> Option<SettingKind> {
     [
         SettingKind::Dpi,
@@ -413,85 +353,12 @@ fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
     }
 }
 
-/// `settings.txt` -> `settings.txt.bad`
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = OsString::from(path.as_os_str());
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-/// The first of `<path>.bad`, `<path>.bad.1`, ... that does not exist yet.
-/// After [`MAX_BAD_FILES`] files the last name is reused.
-fn free_bad_path(path: &Path) -> PathBuf {
-    let bad = with_suffix(path, ".bad");
-    if !bad.exists() {
-        return bad;
-    }
-    let mut candidate = bad.clone();
-    for number in 1..MAX_BAD_FILES {
-        candidate = with_suffix(&bad, &format!(".{number}"));
-        if !candidate.exists() {
-            break;
-        }
-    }
-    candidate
-}
-
-/// Removes the temporary files of saves that never finished
-/// (`<path>.<pid>.<n>.tmp`, left by a crash or a power cut). Those of this
-/// process are kept: one of its saves may be writing one now. A file that
-/// cannot be removed stays; it is only clutter.
-fn sweep_temp_files(path: &Path) {
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-        return;
-    };
-    let folder = if folder.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        folder
-    };
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    let prefix = format!("{}.", name.to_string_lossy());
-    let own_pid = std::process::id().to_string();
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let middle = file_name
-            .to_str()
-            .and_then(|file_name| file_name.strip_prefix(&prefix))
-            .and_then(|rest| rest.strip_suffix(".tmp"))
-            .and_then(|middle| middle.split_once('.'));
-        let Some((pid, number)) = middle else {
-            continue;
-        };
-        let digits =
-            |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-        if digits(pid) && digits(number) && pid != own_pid {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-/// Renames a file that cannot be used to the next free `.bad` name and says
-/// why on stderr. The file is never deleted.
-fn set_aside(path: &Path, reason: &str) {
-    let bad = free_bad_path(path);
-    match fs::rename(path, &bad) {
-        Ok(()) => eprintln!(
-            "mygearpanel: {} is damaged ({reason}); moved to {}, starting with empty settings",
-            path.display(),
-            bad.display()
-        ),
-        Err(err) => eprintln!(
-            "mygearpanel: {} is damaged ({reason}) and could not be moved aside ({err}); starting with empty settings",
-            path.display()
-        ),
-    }
-}
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::data_file::with_suffix;
 
     const KEY: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
 
@@ -538,7 +405,7 @@ mod tests {
         let path = dir.file();
         fs::write(&path, "046d:40a9.dpi = 800\n046d:40a9.dpi = 1600\n").unwrap();
 
-        let store = SettingsStore::load(&path);
+        let store = SettingsStore::load(&path).content;
 
         assert_eq!(
             store.get(KEY, SettingKind::Dpi, None),
@@ -565,7 +432,7 @@ mod tests {
             fs::write(file, "").unwrap();
         }
 
-        let _ = SettingsStore::load(&path);
+        let _ = SettingsStore::load(&path).content;
 
         assert!(!stale.exists());
         assert!(own.exists());
@@ -607,8 +474,8 @@ mod tests {
             None,
         );
 
-        store.save(&dir.file()).unwrap();
-        let loaded = SettingsStore::load(&dir.file());
+        store.save(&mut DataFile::new(dir.file())).unwrap();
+        let loaded = SettingsStore::load(&dir.file()).content;
 
         assert_eq!(loaded, store);
         assert_eq!(
@@ -632,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn onboard_lighting_and_invalid_lighting_or_brightness_behave_as_expected() {
+    fn onboard_lighting_and_zero_brightness_survive_a_round_trip() {
         let dir = TempDir::new("lighting-variants");
         let keyboard = DeviceKey::new(0x1038, 0x1610);
         let mut store = SettingsStore::default();
@@ -642,23 +509,9 @@ mod tests {
             Setting::Brightness(Brightness::new(0).unwrap()),
             None,
         );
-        store.save(&dir.file()).unwrap();
+        store.save(&mut DataFile::new(dir.file())).unwrap();
 
-        assert_eq!(SettingsStore::load(&dir.file()), store);
-
-        for bad in [
-            "1038:1610.lighting = rainbow\n",
-            "1038:1610.brightness = 150\n",
-        ] {
-            let bad_dir = TempDir::new("bad-lighting");
-            fs::write(bad_dir.file(), bad).unwrap();
-
-            assert_eq!(
-                SettingsStore::load(&bad_dir.file()),
-                SettingsStore::default()
-            );
-            assert!(with_suffix(&bad_dir.file(), ".bad").exists());
-        }
+        assert_eq!(SettingsStore::load(&dir.file()).content, store);
     }
 
     #[test]
@@ -703,50 +556,153 @@ mod tests {
     fn missing_file_is_empty_store() {
         let dir = TempDir::new("missing");
 
-        let store = SettingsStore::load(&dir.file());
+        let store = SettingsStore::load(&dir.file()).content;
 
         assert_eq!(store, SettingsStore::default());
         assert!(!with_suffix(&dir.file(), ".bad").exists());
     }
 
-    #[test]
-    fn corrupt_line_renames_file_and_starts_empty() {
-        let dir = TempDir::new("corrupt");
-        let text = "046d:40a9.dpi = 1600\n046d:40a9.polling_rate.wired = fast\n";
-        fs::write(dir.file(), text).unwrap();
-
-        let store = SettingsStore::load(&dir.file());
-
-        assert_eq!(store, SettingsStore::default());
-        assert!(!dir.file().exists());
-        assert_eq!(
-            fs::read_to_string(with_suffix(&dir.file(), ".bad")).unwrap(),
-            text
-        );
+    /// Writes `bytes` as the settings file, loads it and saves it again.
+    /// Returns what was loaded and the content of the kept copy.
+    fn load_and_save(dir: &TempDir, bytes: &[u8]) -> (Loaded<SettingsStore>, Option<Vec<u8>>) {
+        fs::write(dir.file(), bytes).unwrap();
+        let mut loaded = SettingsStore::load(&dir.file());
+        assert_eq!(fs::read(dir.file()).unwrap(), bytes, "changed by loading");
+        loaded.content.save(&mut loaded.file).unwrap();
+        (loaded, fs::read(with_suffix(&dir.file(), ".bad")).ok())
     }
 
     #[test]
-    fn line_without_equals_sign_is_corrupt() {
-        let dir = TempDir::new("no-equals");
+    fn damaged_line_costs_only_itself_and_the_file_is_copied() {
+        for damage in [
+            &b"046d:40a9.polling_rate.wired = fast"[..],
+            b"1038:1610.lighting = rainbow",
+            b"1038:1610.brightness = 150",
+            b"garbage",
+            b"\xff\xfe\x00\x80",
+            b"\0\0\0\0",
+        ] {
+            let dir = TempDir::new("damaged");
+            let bytes = [damage, b"\n046d:40a9.dpi = 1600\n"].concat();
+
+            let (loaded, copy) = load_and_save(&dir, &bytes);
+
+            let mut expected = SettingsStore::default();
+            expected.set(KEY, Setting::Dpi(dpi(1600)), None);
+            assert_eq!(loaded.content, expected);
+            assert_eq!(loaded.problem, Some(FileProblem::Damaged));
+            assert_eq!(copy, Some(bytes));
+            // The damage is gone from the file, so it is reported once.
+            let again = SettingsStore::load(&dir.file());
+            assert_eq!(again.content, expected);
+            assert_eq!(again.problem, None);
+        }
+    }
+
+    #[test]
+    fn only_the_first_save_copies_the_damaged_file() {
+        let dir = TempDir::new("one-copy");
+        let (mut loaded, _) = load_and_save(&dir, b"garbage\n");
+
+        loaded.content.save(&mut loaded.file).unwrap();
+
+        assert!(!with_suffix(&dir.file(), ".bad.1").exists());
+    }
+
+    #[test]
+    fn what_cannot_be_copied_is_moved_aside() {
+        let dir = TempDir::new("folder");
+        // A folder in place of the file cannot be read or copied.
+        fs::create_dir(dir.file()).unwrap();
+        let mut loaded = SettingsStore::load(&dir.file());
+
+        loaded.content.save(&mut loaded.file).unwrap();
+
+        assert_eq!(loaded.problem, Some(FileProblem::Unreadable));
+        assert!(dir.file().is_file());
+        assert!(with_suffix(&dir.file(), ".bad").is_dir());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_that_fails_leaves_the_damaged_file_and_no_copy() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = TempDir::new("replace-fails");
         fs::write(dir.file(), "garbage\n").unwrap();
+        let mut loaded = SettingsStore::load(&dir.file());
+        // The file can be read and copied, but not replaced.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(dir.file())
+            .unwrap();
 
-        let store = SettingsStore::load(&dir.file());
+        assert!(loaded.content.save(&mut loaded.file).is_err());
 
-        assert_eq!(store, SettingsStore::default());
-        assert!(with_suffix(&dir.file(), ".bad").exists());
+        drop(held);
+        let bad = with_suffix(&dir.file(), ".bad");
+        assert!(!bad.exists());
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), "garbage\n");
+        assert_no_temp_files(&dir.0);
+        // The next save still keeps the copy.
+        loaded.content.save(&mut loaded.file).unwrap();
+        assert_eq!(fs::read_to_string(bad).unwrap(), "garbage\n");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn unreadable_file_is_set_aside() {
-        let dir = TempDir::new("binary");
-        fs::write(dir.file(), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    fn file_held_for_a_moment_is_read_after_all() {
+        use std::os::windows::fs::OpenOptionsExt;
 
-        let store = SettingsStore::load(&dir.file());
+        let dir = TempDir::new("held-shortly");
+        fs::write(dir.file(), "046d:40a9.dpi = 1600\n").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.file())
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
 
-        assert_eq!(store, SettingsStore::default());
-        assert!(with_suffix(&dir.file(), ".bad").exists());
+        let loaded = SettingsStore::load(&dir.file());
+
+        release.join().unwrap();
+        assert_eq!(loaded.problem, None);
+        assert_ne!(loaded.content, SettingsStore::default());
     }
 
+    /// Another program that holds the file, e.g. a virus scanner.
+    #[cfg(windows)]
+    #[test]
+    fn file_another_program_holds_is_never_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TempDir::new("held");
+        let text = "046d:40a9.dpi = 1600\n";
+        fs::write(dir.file(), text).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.file())
+            .unwrap();
+        let mut loaded = SettingsStore::load(&dir.file());
+        let mut store = loaded.content;
+        store.set(KEY, Setting::LiftOff(LiftOff::High), None);
+        assert_eq!(loaded.problem, Some(FileProblem::Unreadable));
+        assert!(store.save(&mut loaded.file).is_err());
+
+        drop(held);
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), text);
+        store.save(&mut loaded.file).unwrap();
+
+        let bad = with_suffix(&dir.file(), ".bad");
+        assert_eq!(fs::read_to_string(bad).unwrap(), text);
+        assert_eq!(SettingsStore::load(&dir.file()).content, store);
+    }
     #[test]
     fn unknown_lines_are_kept_when_saving() {
         let dir = TempDir::new("unknown");
@@ -761,16 +717,16 @@ mod tests {
         );
         fs::write(dir.file(), text).unwrap();
 
-        let mut store = SettingsStore::load(&dir.file());
+        let mut store = SettingsStore::load(&dir.file()).content;
         store.set(KEY, Setting::LiftOff(LiftOff::High), None);
-        store.save(&dir.file()).unwrap();
+        store.save(&mut DataFile::new(dir.file())).unwrap();
 
         let saved = fs::read_to_string(dir.file()).unwrap();
         for line in unknown {
             assert!(saved.lines().any(|saved| saved == line), "lost {line}");
         }
         assert!(!with_suffix(&dir.file(), ".bad").exists());
-        let reloaded = SettingsStore::load(&dir.file());
+        let reloaded = SettingsStore::load(&dir.file()).content;
         assert_eq!(
             reloaded.get(KEY, SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(1600)))
@@ -794,7 +750,7 @@ mod tests {
                     store.set(KEY, Setting::Dpi(dpi(value)), None);
                     store.set(KEY, Setting::LiftOff(LiftOff::Low), None);
                     for _ in 0..50 {
-                        store.save(&path).unwrap();
+                        store.save(&mut DataFile::new(&path)).unwrap();
                     }
                 })
             })
@@ -803,7 +759,7 @@ mod tests {
             handle.join().unwrap();
         }
 
-        let loaded = SettingsStore::load(&path);
+        let loaded = SettingsStore::load(&path).content;
 
         let dpi_saved = loaded.get(KEY, SettingKind::Dpi, None);
         assert!(
@@ -817,11 +773,8 @@ mod tests {
     #[test]
     fn second_corruption_keeps_the_first_bad_file() {
         let dir = TempDir::new("two-bad");
-        fs::write(dir.file(), "first\n").unwrap();
-        let _ = SettingsStore::load(&dir.file());
-        fs::write(dir.file(), "second\n").unwrap();
-
-        let _ = SettingsStore::load(&dir.file());
+        let _ = load_and_save(&dir, b"first\n");
+        let _ = load_and_save(&dir, b"second\n");
 
         let bad = with_suffix(&dir.file(), ".bad");
         assert_eq!(fs::read_to_string(&bad).unwrap(), "first\n");
@@ -834,7 +787,7 @@ mod tests {
         let dir = TempDir::new("bom");
         fs::write(dir.file(), "\u{feff}046d:40a9.dpi = 1600\n").unwrap();
 
-        let store = SettingsStore::load(&dir.file());
+        let store = SettingsStore::load(&dir.file()).content;
 
         assert_eq!(
             store.get(KEY, SettingKind::Dpi, None),
@@ -859,9 +812,9 @@ mod tests {
             store.set(device, Setting::PollingRate(rate), Some(Connection::Wired));
         }
 
-        store.save(&dir.file()).unwrap();
+        store.save(&mut DataFile::new(dir.file())).unwrap();
 
-        assert_eq!(SettingsStore::load(&dir.file()), store);
+        assert_eq!(SettingsStore::load(&dir.file()).content, store);
     }
 
     #[test]
@@ -886,12 +839,12 @@ mod tests {
         let path = dir.0.join("MyGearPanel").join("settings.txt");
         let mut store = SettingsStore::default();
         store.set(KEY, Setting::Dpi(dpi(800)), None);
-        store.save(&path).unwrap();
+        store.save(&mut DataFile::new(&path)).unwrap();
         store.set(KEY, Setting::Dpi(dpi(3200)), None);
 
-        store.save(&path).unwrap();
+        store.save(&mut DataFile::new(&path)).unwrap();
 
-        assert_eq!(SettingsStore::load(&path), store);
+        assert_eq!(SettingsStore::load(&path).content, store);
         assert_no_temp_files(path.parent().unwrap());
     }
 }

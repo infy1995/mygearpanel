@@ -87,7 +87,7 @@ mod window;
 #[cfg(windows)]
 pub use arrivals::DeviceArrivals;
 #[cfg(windows)]
-pub use autostart::{register_autostart, unregister_autostart};
+pub use autostart::{autostart_registered, register_autostart, unregister_autostart};
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]

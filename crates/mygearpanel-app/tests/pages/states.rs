@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 
 use mygearpanel_app::app::{self, Model, Msg, Page, UpdateState};
+use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
@@ -78,6 +79,20 @@ pub fn states(language: Language) -> Vec<State> {
                 vec![Msg::SaveFailed(SaveFailure::Io(
                     ErrorKind::PermissionDenied,
                 ))],
+            ),
+        ),
+        (
+            "file-damaged",
+            main(
+                vec![mouse()],
+                vec![Msg::FileProblem(FileProblem::Damaged), failure.clone()],
+            ),
+        ),
+        (
+            "file-unreadable",
+            main(
+                vec![mouse()],
+                vec![Msg::FileProblem(FileProblem::Unreadable)],
             ),
         ),
         (

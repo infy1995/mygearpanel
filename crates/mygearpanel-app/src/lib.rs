@@ -4,6 +4,8 @@
 //!
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`autostart`]: whether the app is installed, for starting at sign-in,
+//! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
+//!   losing what a damaged one held,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
@@ -33,6 +35,7 @@ use crate::updates::InstallOutcome;
 
 pub mod app;
 pub mod autostart;
+pub mod data_file;
 pub mod devices;
 pub mod gallery;
 pub mod keyboard_page;

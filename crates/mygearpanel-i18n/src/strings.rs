@@ -137,6 +137,14 @@ pub struct Strings {
     /// Writing the settings file failed: "Could not save the settings
     /// file. The values last until MyGearPanel closes."
     pub save_failed: &'static str,
+    /// A file of saved settings was damaged: "Some saved settings were
+    /// damaged and are not used. A copy of the old file is in
+    /// %APPDATA%\MyGearPanel."
+    pub file_damaged: &'static str,
+    /// A file of saved settings could not be read: "A settings file could
+    /// not be read, so its settings are not used. The file stays in
+    /// %APPDATA%\MyGearPanel, at least as a copy."
+    pub file_unreadable: &'static str,
     /// The search for devices could not start: "Could not start looking
     /// for devices. Restart MyGearPanel."
     pub worker_failed: &'static str,
