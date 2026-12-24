@@ -111,7 +111,16 @@ release. It follows the steps above, with these differences:
   release, also what the test releases already had: `cliff.toml` does not
   count their tags. The sections of the test releases stay below it.
 
+## License texts
+
+The installer, the updates and the portable zip carry the license of OmniGear
+and the notices of everything built into it. `scripts/licenses.ps1` collects
+them from the crates themselves, so there is no list to maintain. It fails
+when a crate ships no license file: then add its text from its repository as
+`assets/licenses/<crate>.txt`.
+
 ## Updating Velopack
 
 The `velopack` crate in `Cargo.toml` and `VPK_VERSION` in the release
 workflow must always have the same version. Change both in one commit.
+Compare `assets/licenses/velopack.txt` with the `LICENSE` of the new version, too.

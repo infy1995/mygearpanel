@@ -68,6 +68,7 @@ crates/
                         (`omnigear-logitech`: HID++ 2.0;
                         `omnigear-steelseries`: Apex OLED)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
+assets/licenses/        license texts of crates that ship none
 assets/screenshots/     the screenshot in README.md
 docs/
   README.md             the map: which doc to read for which task
@@ -98,6 +99,7 @@ scripts/check.{sh,ps1}  the checks CI and you run
 scripts/check-commit-msg.sh  the commit message rule (hook + CI)
 scripts/setup-hooks.ps1 enables .githooks/ (once after cloning)
 scripts/size-check.ps1  the size budget of omnigear-app.exe
+scripts/licenses.ps1    collects the license texts shipped with the app
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
@@ -648,6 +650,7 @@ problem instead.
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size budget of `omnigear-app.exe` | CI `windows` | `cargo build --release --locked -p omnigear-app`, then `.\scripts\size-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p omnigear-app -p omnigear-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
+| License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |
 | Licenses, RustSec advisories, duplicate crates, sources | CI `cargo-deny` (Linux); advisories also weekly (`security-audit.yml`) | `cargo install --locked cargo-deny`, then `cargo deny check` |

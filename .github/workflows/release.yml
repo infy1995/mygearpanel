@@ -118,12 +118,14 @@ jobs:
         shell: pwsh
         run: ./scripts/runtime-check.ps1
 
-      # Velopack packs a whole folder; only the app goes into the installer.
+      # Velopack packs a whole folder: the app and the license texts that must
+      # go with it.
       - name: Collect files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force publish | Out-Null
           Copy-Item target/release/omnigear-app.exe publish/
+          ./scripts/licenses.ps1 publish
 
       - name: Install vpk
         run: dotnet tool install --global vpk --version "$env:VPK_VERSION"
