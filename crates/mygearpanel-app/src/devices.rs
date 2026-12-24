@@ -17,7 +17,8 @@
 //! profile (`docs/protocols/logitech.md`, "Decisions").
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
-//! when the worker stops, so a dragged slider costs one write.
+//! when the worker stops, so a dragged slider costs one write. A change is
+//! saved once the device took it; only at the exit it is saved first.
 //!
 //! Between turns the worker sleeps until a device has a report, a command
 //! arrives, G HUB exits, a device arrives, or a retry, the settings file or
@@ -838,16 +839,22 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Runs until the UI is gone or every command sender is dropped, then
-    /// writes the settings file if a change is still waiting.
+    /// saves and sends the changes that are still waiting.
     pub fn run(mut self, commands: &Receiver<Command>) {
         self.start(Instant::now());
         while self.turn(commands, Instant::now()) {}
         self.finish();
     }
 
-    /// Writes the settings file now if a change waits for [`SAVE_DELAY`] and
-    /// clears any active OLED displays on clean shutdown.
+    /// Writes the settings file now if a change waits for [`SAVE_DELAY`] or
+    /// was not sent yet, clears any active OLED displays, and sends the
+    /// changes that were not sent yet.
+    ///
+    /// The app waits only a moment for its threads, so the file comes first:
+    /// a change the device does not take in time is sent the next time it
+    /// connects.
     pub fn finish(&mut self) {
+        let unsent = self.remember_pending();
         if self.save_due.is_some() {
             self.save_now();
         }
@@ -855,6 +862,34 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             slot.clear_oled();
         }
         self.environment.release_telemetry();
+        for (index, setting) in unsent {
+            let result = self.send_to_device(index, setting);
+            self.log
+                .note(|| format!("apply {setting:?} at exit: {}", outcome(&result)));
+        }
+    }
+
+    /// Takes the changes that were not sent yet and stores those their
+    /// device can take, also when its link just broke. Returns those of
+    /// connected devices, with the index of the device's slot.
+    fn remember_pending(&mut self) -> Vec<(usize, Setting)> {
+        let mut unsent = Vec::new();
+        for (key, setting) in mem::take(&mut self.pending) {
+            let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
+                continue;
+            };
+            let slot = &self.slots[index];
+            let connected = slot.connected;
+            if check(setting, &slot.capabilities, &slot.supported).is_err() {
+                continue;
+            }
+            self.remember(index, setting, slot.connection);
+            self.schedule_save();
+            if connected {
+                unsent.push((index, setting));
+            }
+        }
+        unsent
     }
 
     /// Tells the UI it searches, checks for G HUB, finds the devices and
@@ -908,6 +943,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.refresh_oleds(now);
         if self.stopped {
+            // The UI may have sent a last change while the worker was busy.
+            self.take_commands(commands);
             return false;
         }
         let mut handles: Vec<WaitHandle> = self
@@ -971,8 +1008,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Queues `command`; a newer value replaces a waiting one of the same
-    /// device and kind.
+    /// Queues `command`; a newer value takes the place of the waiting ones
+    /// it [`replaces`].
     fn queue(&mut self, command: Command) {
         let (key, setting) = match command {
             Command::Apply(key, setting) => (key, setting),
@@ -1032,14 +1069,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 return;
             }
         };
-        let waiting = self
-            .pending
-            .iter_mut()
-            .find(|(other, queued)| *other == key && queued.kind() == setting.kind());
-        match waiting {
-            Some(queued) => queued.1 = setting,
-            None => self.pending.push((key, setting)),
-        }
+        self.pending
+            .retain(|(other, queued)| *other != key || !replaces(setting.kind(), queued.kind()));
+        self.pending.push((key, setting));
     }
 
     /// Sends the pending settings one by one, taking new commands after
@@ -2005,6 +2037,13 @@ fn outcome(result: &mygearpanel_core::Result<()>) -> String {
     }
 }
 
+/// Whether a new value of kind `new` makes a waiting one of kind `old`
+/// useless: the same kind does, and DPI and DPI X/Y set the same thing.
+fn replaces(new: SettingKind, old: SettingKind) -> bool {
+    let is_dpi = |kind| matches!(kind, SettingKind::Dpi | SettingKind::DpiXy);
+    new == old || (is_dpi(new) && is_dpi(old))
+}
+
 /// Returns the connection a saved setting belongs to: the polling rate is
 /// saved per connection, everything else once.
 const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> {
@@ -2501,6 +2540,9 @@ mod tests {
         /// the worker sleeps; that `wait` then returns
         /// [`WaitOutcome::Command`].
         during_wait: Option<Box<dyn FnOnce()>>,
+        /// Runs during the next `discover`, as if the UI did something
+        /// during a slow scan.
+        during_discover: Option<Box<dyn FnOnce()>>,
         /// Fake telemetry sample returned to the worker.
         telemetry: Arc<Mutex<WorkerTelemetrySample>>,
         /// Number of `sample_telemetry` calls made.
@@ -2517,6 +2559,9 @@ mod tests {
             unsupported: &mut dyn FnMut(String),
         ) -> Vec<Box<dyn Device + Send>> {
             self.scans.fetch_add(1, Ordering::SeqCst);
+            if let Some(during_discover) = self.during_discover.take() {
+                during_discover();
+            }
             if let Some(path) = &self.watch {
                 let saved = SettingsStore::load(path).get(KEY, SettingKind::Dpi, None);
                 self.seen_on_disk.lock().unwrap().push(saved);
@@ -3235,6 +3280,176 @@ mod tests {
         assert_eq!(
             SettingsStore::load(&path).get(KEY, SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2000)))
+        );
+    }
+
+    #[test]
+    fn change_sent_right_before_the_exit_is_applied_and_written() {
+        let dir = TempDir::new("change-then-exit");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script.lock().unwrap().applied.clear();
+        harness.apply(Setting::Dpi(dpi(2000)));
+        harness.apply(Setting::LiftOff(LiftOff::Medium));
+        let Harness {
+            mut worker,
+            commands,
+            receiver,
+            path,
+            start,
+            ..
+        } = harness;
+        drop(commands);
+
+        while worker.turn(&receiver, start) {}
+        worker.finish();
+
+        assert_eq!(
+            applied(&script),
+            [Setting::Dpi(dpi(2000)), Setting::LiftOff(LiftOff::Medium)]
+        );
+        let store = SettingsStore::load(&path);
+        assert_eq!(
+            store.get(KEY, SettingKind::Dpi, None),
+            Some(Setting::Dpi(dpi(2000)))
+        );
+        assert_eq!(
+            store.get(KEY, SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
+        );
+    }
+
+    #[test]
+    fn change_sent_right_before_the_exit_is_on_disk_before_it_is_sent() {
+        let dir = TempDir::new("exit-save-first");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let path = dir.file();
+        // The device never answers, so the process may end during the write.
+        script.lock().unwrap().apply_errors = VecDeque::from([Error::Timeout, Error::Timeout]);
+        script.lock().unwrap().during_apply = Some(Box::new(move || {
+            let saved = SettingsStore::load(&path).get(KEY, SettingKind::Dpi, None);
+            sink.lock().unwrap().push(saved);
+        }));
+        harness.apply(Setting::Dpi(dpi(2000)));
+        let (commands, _) = mpsc::channel();
+        drop(mem::replace(&mut harness.commands, commands));
+
+        while harness.worker.turn(&harness.receiver, harness.start) {}
+        harness.worker.finish();
+
+        assert_eq!(
+            seen.lock().unwrap().first(),
+            Some(&Some(Setting::Dpi(dpi(2000))))
+        );
+    }
+
+    #[test]
+    fn change_sent_during_a_scan_that_ends_after_the_exit_is_applied_and_written() {
+        let dir = TempDir::new("exit-in-scan");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script.lock().unwrap().applied.clear();
+        let (other, _) =
+            ScriptedDevice::boxed_with_id(0xC547, Connection::Wireless, &factory_values());
+        harness.will_find(vec![other]);
+        let commands = harness.commands.clone();
+        let accept = Arc::clone(&harness.accept);
+        harness.worker.environment.during_discover = Some(Box::new(move || {
+            commands
+                .send(Command::Apply(KEY, Setting::Dpi(dpi(2000))))
+                .unwrap();
+            accept.store(false, Ordering::SeqCst);
+        }));
+        harness.signal_arrival();
+
+        while harness.worker.turn(&harness.receiver, harness.start) {}
+        harness.worker.finish();
+
+        assert_eq!(applied(&script), [Setting::Dpi(dpi(2000))]);
+        assert_eq!(
+            harness.on_disk(SettingKind::Dpi, None),
+            Some(Setting::Dpi(dpi(2000)))
+        );
+    }
+
+    #[test]
+    fn change_waiting_behind_a_broken_link_at_the_exit_is_written() {
+        let dir = TempDir::new("exit-broken-link");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script.lock().unwrap().apply_errors = VecDeque::from([Error::Disconnected]);
+        harness.apply(Setting::Dpi(dpi(2000)));
+        harness.apply(Setting::LiftOff(LiftOff::Medium));
+        // The app exits while the first change is being sent.
+        let (commands, _) = mpsc::channel();
+        let mut sender = Some(mem::replace(&mut harness.commands, commands));
+        script.lock().unwrap().during_apply = Some(Box::new(move || drop(sender.take())));
+
+        while harness.worker.turn(&harness.receiver, harness.start) {}
+        harness.worker.finish();
+
+        assert_eq!(
+            harness.on_disk(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
+        );
+    }
+
+    #[test]
+    fn newest_of_several_waiting_dpi_changes_wins() {
+        let dir = TempDir::new("dpi-order");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script.lock().unwrap().applied.clear();
+        let newest = Setting::DpiXy {
+            x: dpi(1200),
+            y: dpi(1000),
+        };
+        harness.apply(Setting::DpiXy {
+            x: dpi(1100),
+            y: dpi(1000),
+        });
+        harness.apply(Setting::Dpi(dpi(800)));
+        harness.apply(newest);
+
+        harness.turn_at(Duration::ZERO);
+
+        assert_eq!(applied(&script), [newest]);
+        assert_eq!(harness.saved(SettingKind::DpiXy, None), Some(newest));
+    }
+
+    #[test]
+    fn value_out_of_range_right_before_the_exit_is_not_saved() {
+        let dir = TempDir::new("exit-range");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wired, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script.lock().unwrap().apply_calls.clear();
+        // On a step of 10 (the step below 1000), not of 50 (above).
+        harness.apply(Setting::Dpi(dpi(11_130)));
+        let (commands, _) = mpsc::channel();
+        drop(mem::replace(&mut harness.commands, commands));
+
+        while harness.worker.turn(&harness.receiver, harness.start) {}
+        harness.worker.finish();
+
+        assert_eq!(script.lock().unwrap().apply_calls, []);
+        assert_eq!(
+            harness.on_disk(SettingKind::Dpi, None),
+            Some(Setting::Dpi(dpi(1600)))
         );
     }
 

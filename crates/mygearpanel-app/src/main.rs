@@ -50,7 +50,8 @@ use mygearpanel_app::wake::{CommandInbox, CommandSender};
 use velopack::VelopackApp;
 
 /// Longest time the app waits for its threads after the window closed (they
-/// write a waiting change of the settings or preferences when they stop).
+/// write a waiting change of the settings or preferences when they stop; the
+/// device thread then also sends it to the device).
 #[cfg(windows)]
 const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
