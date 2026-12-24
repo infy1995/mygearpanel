@@ -9,12 +9,10 @@ whatever the brand.
 
 ![The page of a Logitech PRO X SUPERLIGHT 2 mouse in OmniGear: sensitivity, lift-off distance and polling rate](assets/screenshots/mouse.png)
 
-Today every vendor ships its own heavy suite: SteelSeries GG, Logitech G HUB,
-Corsair iCUE, Turtle Beach Swarm II and more. They are large, run in
-the background, often ask for an account, and you need several of them as
-soon as your gear comes from different brands. The goal of OmniGear is to
-replace them with a single small app for what those suites change: DPI,
-polling rate, lighting, EQ and other device settings, across brands.
+Each vendor has its own app for this: SteelSeries GG, Logitech G HUB, Corsair
+iCUE, Turtle Beach Swarm II and more. With gear from different brands you need
+several of them. The goal of OmniGear is one small app for what they change:
+DPI, polling rate, lighting, EQ and other device settings, across brands.
 
 - **Small and fast**: a native Rust app, no web engine, no background
   services.
@@ -92,11 +90,13 @@ task: [docs/README.md](docs/README.md).
 
 ## Safety
 
-- OmniGear **never writes firmware**. It only sends the same settings
-  commands the vendor apps send.
+- The OmniGear app **never writes firmware**. It only sends the settings and
+  display commands described in [docs/protocols](docs/protocols/README.md).
+- The command line tool can also send raw bytes that you type yourself
+  (`omnigear hid`). It is meant for protocol work; nothing checks those bytes.
 - Vendor apps talk to the same devices and may overwrite or conflict with
   OmniGear's changes. Close them while testing.
-- Use at your own risk: this project is not affiliated with any vendor.
+- Use at your own risk.
 
 ## Contributing
 
@@ -105,6 +105,15 @@ the project. To add support for a device, follow
 [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).
 
 OmniGear is built with the help of Claude AI.
+
+## Trademarks
+
+OmniGear is an independent project. It is not affiliated with, endorsed by or
+sponsored by Logitech, SteelSeries, Corsair, Turtle Beach or any other device
+maker.
+
+Product and company names are trademarks of their owners. OmniGear uses them
+only to name the devices and apps it is about.
 
 ## License
 
