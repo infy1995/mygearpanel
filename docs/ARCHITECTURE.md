@@ -130,7 +130,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     device's page, or hides the window when it is in front with that page open.
     `tray.rs` owns the fallback icon (hidden while every widget fits), its
     Open/Exit menu and the notifications (a click on one acts as a click on the
-    icon); `paint.rs` paints the main window; `window.rs` (`Shell`) hides the
+    icon). When the shell does not take the icon or a change of it (Explorer
+    is busy after sign-in), it tries again after 1, 5, 15 and 60 seconds,
+    then stops until there is a new taskbar or something new to show; a
+    notification waits for these tries and is dropped after the last;
+    `paint.rs` paints the main window; `window.rs` (`Shell`) hides the
     window instead of closing it, and removes the tray icon before the window is
     destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,

@@ -4,7 +4,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIIF_NONE, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY, NIS_HIDDEN,
-    NOTIFY_ICON_STATE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NOTIFY_ICON_MESSAGE, NOTIFY_ICON_STATE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, HICON, KillTimer, MF_STRING, PostMessageW,
@@ -17,7 +18,7 @@ use windows::core::{HSTRING, w};
 use crate::icon::{destroy_icon, load_icon};
 use crate::paint::window_dpi;
 use crate::taskbar::{find_taskbar, taskbar_dpi};
-use crate::window::{NOTIFY_TIMER, size_of_u32};
+use crate::window::{NOTIFY_TIMER, TRAY_RETRY_TIMER, size_of_u32};
 
 /// Sent by the shell to the owner window for events on the icon.
 pub(crate) const WM_APP_TRAY: u32 = WM_APP + 2;
@@ -25,6 +26,10 @@ pub(crate) const WM_APP_TRAY: u32 = WM_APP + 2;
 const ICON_ID: u32 = 1;
 /// How long the icon stays after a notification while it is not needed.
 const NOTIFY_SHOW_MS: u32 = 10_000;
+/// The pauses before each new try after the shell did not take the icon, in
+/// milliseconds: soon after a short hiccup, up to 81 s in all for a slow
+/// sign-in.
+const RETRY_PAUSES_MS: [u32; 4] = [1_000, 5_000, 15_000, 60_000];
 /// A selection made with the keyboard (shellapi.h: `NIN_SELECT | NINF_KEY`).
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -72,8 +77,12 @@ pub(crate) struct Tray {
     visible: bool,
     /// Whether the icon is shown for a notification.
     notifying: bool,
+    /// The title and body of a notification the shell did not take yet.
+    notification: Option<(String, String)>,
     /// Whether the icon was removed for good (see [`Tray::remove`]).
     removed: bool,
+    /// Whether the shell has the icon, and the tries left.
+    link: ShellLink,
 }
 
 impl Tray {
@@ -81,7 +90,7 @@ impl Tray {
     /// `owner`, which must pass its messages to [`Tray::handle`].
     ///
     /// Returns `None` if the `TaskbarCreated` message cannot be registered.
-    /// If the taskbar is not there yet, the icon is added once it is.
+    /// If the taskbar is not there yet or too busy, the icon is added later.
     pub(crate) fn new(owner: HWND, icon_resource: Option<u16>) -> Option<Self> {
         // SAFETY: the name is a static wide string.
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -99,8 +108,10 @@ impl Tray {
             visible: false,
             notifying: false,
             removed: false,
+            notification: None,
+            link: ShellLink::new(),
         };
-        tray.re_add();
+        tray.send(Cause::Taskbar);
         Some(tray)
     }
 
@@ -119,28 +130,16 @@ impl Tray {
         }
         self.visible = visible;
         tooltip.clone_into(&mut self.tooltip);
-        self.modify(&self.data());
+        self.send(Cause::Change);
     }
 
-    /// Shows a notification with `title` and `body`. The icon stays shown
-    /// for at least 10 s, also when the app stops needing it meanwhile
-    /// (e.g. a taskbar widget gets placed).
+    /// Shows a notification with `title` and `body`. When the shell does not
+    /// take it now, it waits for the next tries and is dropped after the
+    /// last. The icon stays shown for at least 10 s, also when the app stops
+    /// needing it meanwhile (e.g. a taskbar widget gets placed).
     pub(crate) fn notify(&mut self, title: &str, body: &str) {
-        if self.removed {
-            return;
-        }
-        self.notifying = true;
-        // Hides the icon later if it is not needed; setting it again
-        // restarts the wait.
-        // SAFETY: `owner` is the window of this thread; no callback, so
-        // the owner gets WM_TIMER.
-        unsafe { SetTimer(Some(self.owner), NOTIFY_TIMER, NOTIFY_SHOW_MS, None) };
-        let mut data = self.data();
-        data.uFlags |= NIF_INFO;
-        data.dwInfoFlags = NIIF_NONE;
-        copy_wide(&mut data.szInfoTitle, title);
-        copy_wide(&mut data.szInfo, body);
-        self.modify(&data);
+        self.notification = Some(join_notifications(self.notification.take(), title, body));
+        self.send(Cause::Change);
     }
 
     /// Handles a message of the owner window: icon events, the end of a
@@ -166,7 +165,11 @@ impl Tray {
                 // SAFETY: `owner` is the window of this thread.
                 let _ = unsafe { KillTimer(Some(self.owner), NOTIFY_TIMER) };
                 self.notifying = false;
-                self.modify(&self.data());
+                self.send(Cause::Change);
+                None
+            }
+            WM_TIMER if wparam.0 == TRAY_RETRY_TIMER => {
+                self.send(Cause::Retry);
                 None
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE => {
@@ -174,7 +177,7 @@ impl Tray {
                 None
             }
             _ if msg == self.taskbar_created => {
-                self.re_add();
+                self.send(Cause::Taskbar);
                 None
             }
             _ => None,
@@ -192,32 +195,69 @@ impl Tray {
         // SAFETY: `owner` is the window of this thread; fails only if the
         // timer is not set.
         let _ = unsafe { KillTimer(Some(self.owner), NOTIFY_TIMER) };
+        self.stop_retry_timer();
         let data = self.data();
         // A failure means the taskbar is gone, and the icon with it.
         // SAFETY: `data` is valid and outlives the call.
         let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const data) };
     }
 
-    /// Adds the icon again, e.g. after Explorer restarted and forgot it.
-    pub(crate) fn re_add(&mut self) {
+    /// Brings the icon in the shell up to date because of `cause`, unless it
+    /// was removed. When the shell does not take it, a timer tries again.
+    fn send(&mut self, cause: Cause) {
         if self.removed {
             return;
         }
         // The taskbar may come back at another DPI.
-        let old = self.reload_icon();
-        let mut data = self.data();
-        // SAFETY: `data` is valid and outlives the call.
-        if unsafe { Shell_NotifyIconW(NIM_ADD, &raw const data) }.as_bool() {
-            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            // Fails only on Windows versions older than Vista.
-            // SAFETY: as above.
-            let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &raw const data) };
+        let old = if self.dpi() == self.icon_dpi {
+            None
         } else {
-            // The icon may still be there (TaskbarCreated may also come
-            // while the taskbar lives on, e.g. after a DPI change); then it
-            // gets the reloaded icon. Otherwise there is no taskbar yet, and
-            // TaskbarCreated comes when there is one.
-            self.modify(&data);
+            self.reload_icon()
+        };
+        let mut data = self.data();
+        if let Some((title, body)) = &self.notification {
+            data.dwInfoFlags = NIIF_NONE;
+            copy_wide(&mut data.szInfoTitle, title);
+            copy_wide(&mut data.szInfo, body);
+        }
+        let flags = data.uFlags;
+        let notification = self.notification.is_some();
+        let next = self
+            .link
+            .send(cause, notification, |message, with_notification| {
+                data.uFlags = if with_notification {
+                    flags | NIF_INFO
+                } else {
+                    flags
+                };
+                // One field holds the version and a timeout that only
+                // Windows 2000 and XP read.
+                data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                // SAFETY: `data` is valid and outlives the call.
+                unsafe { Shell_NotifyIconW(message, &raw const data) }.as_bool()
+            });
+        match next {
+            Next::Done => {
+                self.stop_retry_timer();
+                if self.notification.take().is_some() {
+                    self.notifying = true;
+                    // Hides the icon later if it is not needed; setting it
+                    // again restarts the wait.
+                    // SAFETY: `owner` is the window of this thread; no
+                    // callback, so the owner gets WM_TIMER.
+                    unsafe { SetTimer(Some(self.owner), NOTIFY_TIMER, NOTIFY_SHOW_MS, None) };
+                }
+            }
+            Next::Wait => {}
+            Next::RetryIn(pause) => {
+                // SAFETY: as above.
+                unsafe { SetTimer(Some(self.owner), TRAY_RETRY_TIMER, pause, None) };
+            }
+            Next::GiveUp => {
+                self.stop_retry_timer();
+                // It would be out of date by the time there is an icon.
+                self.notification = None;
+            }
         }
         // The shell copied the new icon, so the old one can go.
         if let Some(old) = old {
@@ -225,17 +265,18 @@ impl Tray {
         }
     }
 
+    /// Stops the timer for the next try to add the icon.
+    fn stop_retry_timer(&self) {
+        // SAFETY: `owner` is the window of this thread; fails only if the
+        // timer is not set.
+        let _ = unsafe { KillTimer(Some(self.owner), TRAY_RETRY_TIMER) };
+    }
+
     /// Loads the icon again if the taskbar's DPI changed since it was
     /// loaded, and shows it.
     pub(crate) fn follow_taskbar_dpi(&mut self) {
-        if self.dpi() == self.icon_dpi {
-            return;
-        }
-        let old = self.reload_icon();
-        self.modify(&self.data());
-        // The shell copied the new icon, so the old one can go.
-        if let Some(old) = old {
-            destroy_icon(old);
+        if self.dpi() != self.icon_dpi {
+            self.send(Cause::Change);
         }
     }
 
@@ -257,21 +298,9 @@ impl Tray {
         std::mem::replace(&mut self.icon, icon)
     }
 
-    /// Sends `data` to the shell for the registered icon, unless the icon
-    /// was removed.
-    fn modify(&self, data: &NOTIFYICONDATAW) {
-        if self.removed {
-            return;
-        }
-        // A failure means the taskbar is gone; the icon is added again with
-        // the current data when it comes back.
-        // SAFETY: `data` is valid and outlives the call.
-        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, std::ptr::from_ref(data)) };
-    }
-
     /// Whether the icon is shown now.
     fn shown(&self) -> bool {
-        self.visible || self.notifying
+        self.visible || self.notifying || self.notification.is_some()
     }
 
     /// Describes the icon as it should be now.
@@ -367,6 +396,123 @@ fn tray_event(wparam: WPARAM, lparam: LPARAM) -> Option<TrayEvent> {
     }
 }
 
+/// Why the shell gets a message about the icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The app started or there is a new taskbar.
+    Taskbar,
+    /// The pause before the next try is over.
+    Retry,
+    /// The icon looks different now or has a notification to show.
+    Change,
+}
+
+/// What to do after [`ShellLink::send`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    /// The shell has the icon as it should be now.
+    Done,
+    /// The timer for the next try is running already.
+    Wait,
+    /// Try again after this many milliseconds.
+    RetryIn(u32),
+    /// Every try failed.
+    GiveUp,
+}
+
+/// Whether the shell has the icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Registration {
+    /// It took the icon and its last change.
+    Added,
+    /// It did not take the icon or a change; another try comes.
+    Waiting,
+    /// Every try failed. The next [`Cause`] tries again.
+    GaveUp,
+}
+
+/// Keeps the icon in the shell: tries again when the shell does not take a
+/// message, e.g. while Explorer is busy after sign-in. The tries end, so a
+/// Windows without a taskbar does not wake the app forever.
+#[derive(Debug)]
+struct ShellLink {
+    registration: Registration,
+    /// How many of [`RETRY_PAUSES_MS`] were used.
+    pauses_used: usize,
+}
+
+impl ShellLink {
+    const fn new() -> Self {
+        Self {
+            registration: Registration::GaveUp,
+            pauses_used: 0,
+        }
+    }
+
+    /// Brings the icon in the shell up to date through `notify`, which sends
+    /// one message, with the waiting notification or without it, and tells
+    /// whether the shell took it. `notification` tells whether one waits.
+    fn send(
+        &mut self,
+        cause: Cause,
+        notification: bool,
+        mut notify: impl FnMut(NOTIFY_ICON_MESSAGE, bool) -> bool,
+    ) -> Next {
+        match (cause, self.registration) {
+            (Cause::Change, Registration::Waiting) => return Next::Wait,
+            (Cause::Change, Registration::Added) => {
+                if notify(NIM_MODIFY, notification) {
+                    return Next::Done;
+                }
+                self.pauses_used = 0;
+                return self.wait_or_give_up();
+            }
+            (Cause::Change, Registration::GaveUp) if notification => self.pauses_used = 0,
+            (Cause::Taskbar, _) => self.pauses_used = 0,
+            (Cause::Change | Cause::Retry, _) => {}
+        }
+        // The shell refuses to add an icon that is already there:
+        // TaskbarCreated also comes while the taskbar lives on (e.g. after a
+        // DPI change), and a busy shell may take the icon but answer too
+        // late. Changing the icon works then.
+        let taken = (notify(NIM_ADD, false) || notify(NIM_MODIFY, false))
+            && notify(NIM_SETVERSION, false)
+            && (!notification || notify(NIM_MODIFY, true));
+        if taken {
+            self.registration = Registration::Added;
+            Next::Done
+        } else {
+            self.wait_or_give_up()
+        }
+    }
+
+    /// Plans the next try, as long as there are pauses left.
+    fn wait_or_give_up(&mut self) -> Next {
+        if let Some(&pause) = RETRY_PAUSES_MS.get(self.pauses_used) {
+            self.pauses_used += 1;
+            self.registration = Registration::Waiting;
+            Next::RetryIn(pause)
+        } else {
+            self.registration = Registration::GaveUp;
+            Next::GiveUp
+        }
+    }
+}
+/// Returns the notification to show when one with `title` and `body` comes
+/// while `waiting` was not shown yet: both texts under the same title,
+/// otherwise the new one.
+fn join_notifications(
+    waiting: Option<(String, String)>,
+    title: &str,
+    body: &str,
+) -> (String, String) {
+    let body = match waiting {
+        Some((other, before)) if other == title => format!("{before}\n{body}"),
+        _ => body.to_owned(),
+    };
+    (title.to_owned(), body)
+}
+
 /// Copies `text` into the fixed, NUL-terminated wide string `target`, cut
 /// at a character boundary when it is too long.
 fn copy_wide(target: &mut [u16], text: &str) {
@@ -386,6 +532,8 @@ fn copy_wide(target: &mut [u16], text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
     use super::*;
@@ -399,6 +547,170 @@ mod tests {
 
         copy_wide(&mut target, "😀");
         assert_eq!(target, [0xd83d, 0xde00, 0, 0]);
+    }
+
+    /// A shell that answers from a list, then takes everything.
+    #[derive(Default)]
+    struct FakeShell {
+        /// Whether it takes the next messages.
+        answers: VecDeque<bool>,
+        /// Every message, and whether it carried the notification.
+        sent: Vec<(NOTIFY_ICON_MESSAGE, bool)>,
+    }
+
+    impl FakeShell {
+        /// Sends through `link`; the shell answers with `answers`, then
+        /// takes everything. Returns what to do next.
+        fn send(
+            &mut self,
+            link: &mut ShellLink,
+            cause: Cause,
+            notification: bool,
+            answers: &[bool],
+        ) -> Next {
+            self.sent.clear();
+            self.answers = answers.iter().copied().collect();
+            link.send(cause, notification, |message, with_notification| {
+                self.sent.push((message, with_notification));
+                self.answers.pop_front().unwrap_or(true)
+            })
+        }
+    }
+
+    /// What a shell that is too busy answers.
+    const BUSY: &[bool] = &[false; 4];
+
+    /// A link whose icon the shell took.
+    fn added() -> ShellLink {
+        let mut link = ShellLink::new();
+        FakeShell::default().send(&mut link, Cause::Taskbar, false, &[]);
+        link
+    }
+
+    #[test]
+    fn new_icon_is_added_with_its_version() {
+        let mut shell = FakeShell::default();
+
+        let next = shell.send(&mut ShellLink::new(), Cause::Taskbar, false, &[]);
+
+        assert_eq!(next, Next::Done);
+        assert_eq!(shell.sent, [(NIM_ADD, false), (NIM_SETVERSION, false)]);
+    }
+
+    #[test]
+    fn icon_that_is_already_there_is_changed_and_gets_its_version() {
+        let mut shell = FakeShell::default();
+
+        let next = shell.send(&mut ShellLink::new(), Cause::Taskbar, false, &[false]);
+
+        assert_eq!(next, Next::Done);
+        assert_eq!(
+            shell.sent,
+            [
+                (NIM_ADD, false),
+                (NIM_MODIFY, false),
+                (NIM_SETVERSION, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn busy_shell_is_tried_again_with_longer_pauses_until_it_gives_up() {
+        let mut shell = FakeShell::default();
+        let mut link = ShellLink::new();
+
+        let mut nexts = vec![shell.send(&mut link, Cause::Taskbar, false, BUSY)];
+        for _ in 0..4 {
+            nexts.push(shell.send(&mut link, Cause::Retry, false, BUSY));
+        }
+
+        assert_eq!(
+            nexts,
+            [
+                Next::RetryIn(1_000),
+                Next::RetryIn(5_000),
+                Next::RetryIn(15_000),
+                Next::RetryIn(60_000),
+                Next::GiveUp
+            ]
+        );
+        // A new taskbar starts over.
+        assert_eq!(
+            shell.send(&mut link, Cause::Taskbar, false, BUSY),
+            Next::RetryIn(1_000)
+        );
+    }
+
+    #[test]
+    fn notification_sent_while_the_icon_is_missing_is_shown_once_it_is_there() {
+        let mut shell = FakeShell::default();
+        let mut link = ShellLink::new();
+        shell.send(&mut link, Cause::Taskbar, false, BUSY);
+
+        // The running timer brings the change; a busy shell gets no more.
+        assert_eq!(shell.send(&mut link, Cause::Change, true, &[]), Next::Wait);
+        assert_eq!(shell.sent, []);
+
+        assert_eq!(shell.send(&mut link, Cause::Retry, true, &[]), Next::Done);
+        assert_eq!(
+            shell.sent,
+            [
+                (NIM_ADD, false),
+                (NIM_SETVERSION, false),
+                (NIM_MODIFY, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn waiting_notification_is_joined_with_the_next_of_the_same_title() {
+        let low = |body: &str| ("Low battery".to_owned(), body.to_owned());
+
+        assert_eq!(
+            join_notifications(Some(low("Mouse: 15%")), "Low battery", "Headset: 10%"),
+            low("Mouse: 15%\nHeadset: 10%")
+        );
+        assert_eq!(
+            join_notifications(Some(low("Mouse: 15%")), "Update", "Ready"),
+            ("Update".to_owned(), "Ready".to_owned())
+        );
+    }
+
+    #[test]
+    fn change_the_shell_did_not_take_is_tried_again() {
+        let mut shell = FakeShell::default();
+        let mut link = added();
+
+        assert_eq!(
+            shell.send(&mut link, Cause::Change, false, BUSY),
+            Next::RetryIn(1_000)
+        );
+        // The icon is there, so adding it fails and changing it works.
+        assert_eq!(
+            shell.send(&mut link, Cause::Retry, false, &[false]),
+            Next::Done
+        );
+        shell.send(&mut link, Cause::Change, true, &[]);
+        assert_eq!(shell.sent, [(NIM_MODIFY, true)]);
+    }
+
+    #[test]
+    fn after_giving_up_a_change_tries_once_and_a_notification_starts_over() {
+        let mut shell = FakeShell::default();
+        let mut link = ShellLink::new();
+        shell.send(&mut link, Cause::Taskbar, false, BUSY);
+        for _ in 0..4 {
+            shell.send(&mut link, Cause::Retry, false, BUSY);
+        }
+
+        assert_eq!(
+            shell.send(&mut link, Cause::Change, false, BUSY),
+            Next::GiveUp
+        );
+        assert_eq!(
+            shell.send(&mut link, Cause::Change, true, BUSY),
+            Next::RetryIn(1_000)
+        );
     }
 
     #[test]

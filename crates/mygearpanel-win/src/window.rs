@@ -96,6 +96,8 @@ const MISSED_SESSION_UNLOCK_TIMER: usize = 6;
 const MISSED_SUSPEND_TIMER: usize = 7;
 /// Id of the timer that stands for a missed system resume while busy.
 const MISSED_RESUME_TIMER: usize = 8;
+/// The app window's timer that tries to add the tray icon again.
+pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
