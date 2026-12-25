@@ -1000,7 +1000,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Gives the control back and lets go of the keys that are held. Returns
-    /// whether the keyboard answered.
+    /// whether the keyboard answered; a refusal is an answer too.
     pub(super) fn stop_control(&mut self, index: usize) -> bool {
         self.end_recording(index);
         self.release_keys(index);
@@ -1011,7 +1011,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let stopped = with_control(slot, |control| control.stop());
         self.log
             .note(|| format!("stop control: {}", outcome(&stopped)));
-        stopped.is_ok()
+        stopped.err().is_none_or(|error| !is_link_error(&error))
     }
 
     /// Ends the control after `error`. The user hears of it once nothing is

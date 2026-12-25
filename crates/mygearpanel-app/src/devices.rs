@@ -7163,6 +7163,8 @@ mod tests {
         starts: usize,
         /// Whether a picture was shown since the start.
         has_shown: bool,
+        /// How every `stop` fails.
+        stop_error: Option<fn() -> Error>,
         /// Errors of the next `show` calls; success after them.
         show_errors: VecDeque<Error>,
         /// The shortcuts that do not work, once told.
@@ -7304,7 +7306,7 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.control.push("stop");
             state.is_watched = false;
-            Ok(())
+            state.stop_error.map_or(Ok(()), |error| Err(error()))
         }
 
         fn keep_alive(&mut self) -> mygearpanel_core::Result<bool> {
@@ -8941,6 +8943,27 @@ mod tests {
         harness.turn_at(Duration::from_secs(9));
 
         assert_eq!(take_control_calls(&state), ["show", "show", "stop"]);
+        assert!(harness.worker.slots[0].connected);
+    }
+
+    #[test]
+    fn link_is_lost_only_if_stop_gets_no_answer_after_late_pictures() {
+        let no_reply: fn() -> Error = || Error::Timeout;
+        let refused: fn() -> Error = || Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        for (error, is_connected) in [(no_reply, false), (refused, true)] {
+            let dir = TempDir::new("effect-stop");
+            let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+            state.lock().unwrap().show_errors = [Error::Timeout, Error::Timeout].into();
+            state.lock().unwrap().stop_error = Some(error);
+
+            harness.turn_at(Duration::from_secs(3));
+            harness.turn_at(Duration::from_secs(5));
+
+            assert_eq!(take_control_calls(&state), ["show", "show", "stop"]);
+            assert_eq!(harness.worker.slots[0].connected, is_connected);
+        }
     }
 
     #[test]
