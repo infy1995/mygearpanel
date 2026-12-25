@@ -17,6 +17,7 @@ pub(crate) const EN: Strings = Strings {
 
     searching_devices: "Searching for devices...",
     not_connected: "Not connected",
+    restarting: "Restarting…",
     in_use: "In use by another program",
     not_connected_hint: "The device is asleep, off or out of range. These values are applied \
                          when it connects again.",
@@ -24,15 +25,12 @@ pub(crate) const EN: Strings = Strings {
     battery_not_connected,
     battery_last,
     turn_on_headset: "Turn on the headset to change its settings.",
-    values_kept_by_headset: "These settings are stored in the headset and also work without MyGearPanel.",
-    connect_keyboard: "The keyboard is not connected. After a change of the polling rate it \
-                       comes back by itself in a moment.",
-    values_kept_by_keyboard: "These settings are stored in the keyboard and also work without MyGearPanel.",
-    keyboard_rate_hint: "After a change the keyboard disconnects for about a second and does not \
-                         type during that time.",
-    high_rate_hint: "At 2000 Hz and above the processor has more work, and some games may \
-                     stutter. If that happens, choose 1000 Hz.",
-    high_load: "Higher load",
+    values_kept_by_headset: "settings stored in the headset",
+    connect_keyboard: "The keyboard is not connected.",
+    keyboard_restarts: "The keyboard is restarting…",
+    values_kept_by_keyboard: "settings stored in the keyboard",
+    keyboard_rate_hint: "After a change the keyboard disconnects for about a second.",
+    high_rate_hint: "A high rate gives the processor more work.",
     sound: "Sound",
     microphone: "Microphone",
     controls: "Controls",
@@ -95,8 +93,7 @@ pub(crate) const EN: Strings = Strings {
     lift_off_low: "Low",
     lift_off_medium: "Medium",
     lift_off_high: "High",
-    rates_wireless: "Rates of the wireless connection",
-    rates_wired: "Rates of the cable connection",
+    rates_depend: "The available rates depend on the connection.",
     g_hub_running: "Logitech G HUB is running. MyGearPanel still works, but G HUB may overwrite \
                     these values.",
     steelseries_gg_running: "SteelSeries GG is running. MyGearPanel still works, but \
@@ -156,14 +153,16 @@ pub(crate) const EN: Strings = Strings {
     connection_cable: "Cable",
     sensitivity: "Sensitivity",
     exact_value: "Exact value",
-    values_kept_by_app: "MyGearPanel applies these values every time the mouse connects.",
+    values_kept_by_app: "MyGearPanel applies its values every time the mouse connects.",
     unit_dpi: "DPI",
     dpi_stage,
     dpi_hint: "Lower values give finer aim, higher values faster turns.",
     polling_rate: "Polling rate",
     unit_hz: "Hz",
     report_interval,
-    polling_rate_hint: "Higher rates react sooner and use more battery.",
+    polling_rate_hint: "Higher rates react sooner but give the processor more work.",
+    polling_rate_battery_hint: "Higher rates react sooner but give the processor more work and \
+                                shorten the battery life.",
     battery: "Battery",
     battery_time_left,
     discharging: "Discharging",

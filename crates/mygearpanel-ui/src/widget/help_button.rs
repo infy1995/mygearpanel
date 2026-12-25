@@ -1,0 +1,119 @@
+//! The small button that shows and hides the explanation of a card.
+
+use crate::canvas::{Canvas, Fill, TextMeasure};
+use crate::element::{Draw, Element, State};
+use crate::geometry::{Rect, Size};
+use crate::theme::{Glyph, Space, Theme};
+use crate::widget::{Label, Surface, SurfaceTone};
+
+/// An information icon beside the title of a card, with an explanation in a
+/// popup ([`Element::popup`]). It sends its message when the popup should
+/// open or close.
+///
+/// Cards add it themselves with [`Card::help`](crate::widget::Card::help).
+#[derive(Debug, Clone)]
+pub struct HelpButton<Msg> {
+    text: String,
+    is_open: bool,
+    on_click: Msg,
+}
+
+impl<Msg> HelpButton<Msg> {
+    /// Creates the button for the explanation `text`, which is shown while
+    /// `is_open`.
+    pub fn new(text: impl Into<String>, is_open: bool, on_click: Msg) -> Self {
+        Self {
+            text: text.into(),
+            is_open,
+            on_click,
+        }
+    }
+}
+
+impl<Msg> From<HelpButton<Msg>> for Element<Msg> {
+    fn from(button: HelpButton<Msg>) -> Self {
+        let face = HelpFace {
+            is_open: button.is_open,
+        };
+        let element = Self::leaf(face).key("help").on_click(button.on_click);
+        if !button.is_open {
+            return element;
+        }
+        element.popup(
+            Self::column(vec![Label::new(button.text).into()])
+                .padding(Space::M, Space::S)
+                .background(Surface::new(SurfaceTone::Popup)),
+        )
+    }
+}
+
+/// What a [`HelpButton`] paints.
+#[derive(Debug, Clone, Copy)]
+struct HelpFace {
+    is_open: bool,
+}
+
+impl Draw for HelpFace {
+    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let side = theme.metrics.icon_size + 2.0 * theme.spacing.xs;
+        Size::new(side, side)
+    }
+
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
+        let colors = &theme.colors;
+        let background = if state.pressed {
+            Some(colors.control_pressed)
+        } else if state.hovered {
+            Some(colors.control_hover)
+        } else {
+            self.is_open.then_some(colors.control)
+        };
+        if let Some(color) = background {
+            canvas.fill_rect(rect, theme.radii.medium, Fill::Solid(color));
+        }
+        let color = if self.is_open || state.hovered {
+            colors.text
+        } else {
+            colors.text_muted
+        };
+        let xs = theme.spacing.xs;
+        canvas.icon(
+            Glyph::INFO,
+            rect.inset(xs, xs),
+            theme.metrics.icon_size,
+            color,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Point;
+    use crate::widget::test_support::{message_at, render};
+
+    #[test]
+    fn help_button_click_sends_message() {
+        let (element, _) = render(
+            HelpButton::new("Why", false, 5),
+            Size::new(24.0, 24.0),
+            None,
+        );
+
+        assert_eq!(message_at(&element, Point::new(12.0, 12.0)), Some(5));
+    }
+
+    #[test]
+    fn help_button_shows_its_text_only_while_open() {
+        let theme = Theme::dark();
+        let shown = |is_open| {
+            let button = HelpButton::new("Why", is_open, 1);
+            let (element, mut canvas) = render(button, Size::new(24.0, 24.0), None);
+            element.paint_popup(&mut canvas, &theme);
+            canvas.texts().join(", ")
+        };
+
+        assert_eq!(shown(false), "");
+        assert_eq!(shown(true), "Why");
+    }
+}

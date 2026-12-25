@@ -2,14 +2,16 @@
 
 use crate::element::{Align, Element, Length};
 use crate::theme::{Space, TextRole};
-use crate::widget::{Badge, Label, Surface, SurfaceTone};
+use crate::widget::{Badge, HelpButton, Label, Surface, SurfaceTone, Switch};
 
 /// A rounded, borderless panel with an optional title at its top, stacking
 /// its children vertically.
 #[derive(Debug)]
 pub struct Card<Msg> {
     title: Option<String>,
+    switch: Option<Switch<Msg>>,
     badge: Option<Badge>,
+    help: Option<HelpButton<Msg>>,
     children: Vec<Element<Msg>>,
 }
 
@@ -19,7 +21,9 @@ impl<Msg> Card<Msg> {
     pub fn new() -> Self {
         Self {
             title: None,
+            switch: None,
             badge: None,
+            help: None,
             children: Vec::new(),
         }
     }
@@ -28,6 +32,23 @@ impl<Msg> Card<Msg> {
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Returns the card with `switch` in place of a title, for one setting
+    /// that can be off.
+    #[must_use]
+    pub fn switch(mut self, switch: Switch<Msg>) -> Self {
+        self.switch = Some(switch.as_title());
+        self
+    }
+
+    /// Returns the card with a [`HelpButton`] after its title, which shows
+    /// `text` in a popup while `is_open`; a card without a title or a switch
+    /// has no button. `on_toggle` is sent when the popup should open or close.
+    #[must_use]
+    pub fn help(mut self, text: impl Into<String>, is_open: bool, on_toggle: Msg) -> Self {
+        self.help = Some(HelpButton::new(text, is_open, on_toggle));
         self
     }
 
@@ -53,13 +74,32 @@ impl<Msg> Default for Card<Msg> {
     }
 }
 
-impl<Msg> From<Card<Msg>> for Element<Msg> {
+impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
     fn from(card: Card<Msg>) -> Self {
-        let children = Self::column(card.children).spacing(Space::M);
+        let mut children = card.children;
+        let help = card.help;
+        if let Some(switch) = card.switch {
+            let switch = match help {
+                Some(help) => switch.help(help),
+                None => switch,
+            };
+            children.insert(0, switch.into());
+            return Self::column(children)
+                .spacing(Space::M)
+                .padding(Space::L, Space::L)
+                .background(Surface::new(SurfaceTone::Card));
+        }
+        let children = Self::column(children).spacing(Space::M);
         let body = match card.title {
             Some(title) => {
                 let key = title.clone();
                 let title = Self::from(Label::new(title).role(TextRole::SectionTitle));
+                let title = match help {
+                    Some(help) => Self::row(vec![title, help.into()])
+                        .spacing(Space::Xs)
+                        .align(Align::Center),
+                    None => title,
+                };
                 let title = match card.badge {
                     Some(badge) => Self::row(vec![title.width(Length::Fill), badge.into()])
                         .spacing(Space::M)
@@ -134,6 +174,37 @@ mod tests {
         let with_badge = measure(&card().badge(Badge::new(Glyph::MIC_OFF, "Muted")).into());
 
         assert_eq!(plain.height, with_badge.height);
+    }
+
+    #[test]
+    fn card_with_open_help_is_as_tall_as_without() {
+        let height = |is_open| {
+            let card = Card::new()
+                .title("Rate")
+                .child(Label::new("1000"))
+                .help("Why", is_open, 4);
+            measure(&card.into()).height
+        };
+
+        assert_eq!(height(true), height(false));
+    }
+
+    #[test]
+    fn card_help_of_a_switch_does_not_toggle_it() {
+        let theme = Theme::dark();
+        let card = Card::new()
+            .switch(Switch::new("Gate", true).on_toggle(1))
+            .help("Why", false, 4);
+
+        let (element, canvas) = render(card, Size::new(300.0, 80.0), None);
+
+        assert_eq!(canvas.texts(), vec!["Gate"]);
+        let switch = &element.children()[0];
+        let help = switch.children()[1].rect();
+        assert_eq!(message_at(&element, help.center()), Some(4));
+        let track = Point::new(switch.rect().right() - 5.0, help.center().y);
+        assert_eq!(message_at(&element, track), Some(1));
+        assert_eq!(switch.rect().right(), 300.0 - theme.spacing.l);
     }
 
     #[test]

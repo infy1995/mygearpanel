@@ -18,6 +18,7 @@ pub(crate) const PL: Strings = Strings {
 
     searching_devices: "Szukanie urządzeń...",
     not_connected: "Brak połączenia",
+    restarting: "Uruchamia się ponownie…",
     in_use: "Używane przez inny program",
     not_connected_hint: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem. Te wartości \
                          zostaną ustawione, gdy znów się połączy.",
@@ -25,15 +26,12 @@ pub(crate) const PL: Strings = Strings {
     battery_not_connected,
     battery_last,
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
-    values_kept_by_headset: "Te ustawienia są zapisane w słuchawkach i działają też bez MyGearPanel.",
-    connect_keyboard: "Klawiatura nie jest podłączona. Po zmianie częstotliwości za chwilę \
-                       wróci sama.",
-    values_kept_by_keyboard: "Te ustawienia są zapisane w klawiaturze i działają też bez MyGearPanel.",
-    keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę i w tym czasie nie \
-                         pisze.",
-    high_rate_hint: "Od 2000 Hz wzwyż procesor ma więcej pracy i niektóre gry mogą się \
-                     przycinać. Jeśli tak się dzieje, wybierz 1000 Hz.",
-    high_load: "Większe obciążenie",
+    values_kept_by_headset: "ustawienia zapisane w słuchawkach",
+    connect_keyboard: "Klawiatura nie jest podłączona.",
+    keyboard_restarts: "Klawiatura uruchamia się ponownie…",
+    values_kept_by_keyboard: "ustawienia zapisane w klawiaturze",
+    keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę.",
+    high_rate_hint: "Wysoka częstotliwość bardziej obciąża procesor.",
     sound: "Dźwięk",
     microphone: "Mikrofon",
     controls: "Sterowanie",
@@ -91,13 +89,12 @@ pub(crate) const PL: Strings = Strings {
     dpi_separate_xy: "Osobno dla osi X i Y",
     lift_off: "Odległość od powierzchni (LOD)",
     lift_off_hint: "Jak wysoko można unieść mysz, zanim przestanie śledzić ruch.",
-    lift_off_auto_hint: "Gdy tryb powierzchni myszy jest automatyczny, mysz może sama \
-                         dobierać tę odległość.",
-    lift_off_low: "Niska",
+    lift_off_auto_hint: "W automatycznym trybie powierzchni mysz może sama dobierać tę \
+                         odległość.",
+    lift_off_low: "Mała",
     lift_off_medium: "Średnia",
-    lift_off_high: "Wysoka",
-    rates_wireless: "Wartości dla połączenia bezprzewodowego",
-    rates_wired: "Wartości dla połączenia przewodowego",
+    lift_off_high: "Duża",
+    rates_depend: "Dostępne wartości zależą od połączenia.",
     g_hub_running: "Logitech G HUB jest uruchomiony. MyGearPanel nadal działa, ale G HUB może \
                     nadpisać te wartości.",
     steelseries_gg_running: "SteelSeries GG jest uruchomiony. MyGearPanel nadal działa, ale \
@@ -159,14 +156,16 @@ pub(crate) const PL: Strings = Strings {
     connection_cable: "Kabel",
     sensitivity: "Czułość",
     exact_value: "Dokładna wartość",
-    values_kept_by_app: "MyGearPanel ustawia te wartości po każdym podłączeniu myszy.",
+    values_kept_by_app: "MyGearPanel ustawia wartości po każdym podłączeniu myszy.",
     unit_dpi: "DPI",
     dpi_stage,
     dpi_hint: "Niższe wartości dają precyzyjniejsze celowanie, wyższe – szybsze obroty.",
     polling_rate: "Częstotliwość raportowania",
     unit_hz: "Hz",
     report_interval,
-    polling_rate_hint: "Wyższa częstotliwość to szybsza reakcja, ale i większe zużycie baterii.",
+    polling_rate_hint: "Wyższa wartość to szybsza reakcja, ale więcej pracy dla procesora.",
+    polling_rate_battery_hint: "Wyższa wartość to szybsza reakcja, ale więcej pracy dla procesora i \
+                                krótszy czas pracy na baterii.",
     battery: "Bateria",
     battery_time_left,
     discharging: "Rozładowuje się",

@@ -2,29 +2,23 @@
 //! keyboard and a headset look and work the same (docs/DESIGN.md, "Layout and
 //! spacing").
 
-use mygearpanel_ui::widget::{Banner, Label, NumberField, Slider};
-use mygearpanel_ui::{Element, Length, Space, TextRole};
+use mygearpanel_ui::theme::Glyph;
+use mygearpanel_ui::widget::{Banner, Card, Icon, IconTone, Label, NumberField, Slider};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
-use crate::app::Msg;
+use crate::app::{HelpTopic, Msg};
 
 /// The end of a slider in percent.
 const PERCENT_MAX: u8 = 100;
 
 /// Returns `cards` one below the other. `notice` above them says why they are
-/// disabled, `note` below them where the values are kept.
-pub(crate) fn device_page(
-    cards: Vec<Element<Msg>>,
-    note: Option<&str>,
-    notice: Option<&str>,
-) -> Element<Msg> {
+/// disabled.
+pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<&str>) -> Element<Msg> {
     let mut parts = Vec::new();
     if let Some(notice) = notice {
         parts.push(Banner::warning(notice).into());
     }
     parts.extend(cards);
-    if let Some(note) = note {
-        parts.push(muted(note));
-    }
     Element::column(parts).spacing(Space::M)
 }
 
@@ -74,7 +68,24 @@ fn percent(number: u32) -> u8 {
     u8::try_from(number).map_or(PERCENT_MAX, |percent| percent.min(PERCENT_MAX))
 }
 
-/// Returns an explanation or a note.
-pub(crate) fn muted(text: &str) -> Element<Msg> {
-    Label::new(text).role(TextRole::Muted).into()
+/// Returns `card` with a button that shows and hides its explanation `text`;
+/// `open` is the topic that is shown now.
+pub(crate) fn with_help(
+    card: Card<Msg>,
+    topic: HelpTopic,
+    text: impl Into<String>,
+    open: Option<HelpTopic>,
+) -> Card<Msg> {
+    card.help(text, open == Some(topic), Msg::ToggleHelp(topic))
+}
+
+/// Returns a warning about the value chosen above it.
+pub(crate) fn warning(text: &str) -> Element<Msg> {
+    Element::row(vec![
+        Icon::new(Glyph::WARNING).tone(IconTone::Warning).into(),
+        Element::from(Label::new(text).role(TextRole::Warning)).width(Length::Fill),
+    ])
+    .spacing(Space::S)
+    .align(Align::Center)
+    .width(Length::Fill)
 }

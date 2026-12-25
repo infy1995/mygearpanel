@@ -97,6 +97,7 @@ pub fn sample_mouse() -> DeviceView {
         connection: Some(Connection::Wireless),
         last_connection: Connection::Wireless,
         keeps_settings: false,
+        restarts: false,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -275,6 +276,7 @@ fn other_device(
         connection: Some(connection),
         last_connection: connection,
         keeps_settings: false,
+        restarts: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

@@ -275,6 +275,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 if self.root.hit_test(point) != self.focused {
                     self.commit_draft(text);
                 }
+                if !self.is_on_popup(point) {
+                    self.close_popup(text);
+                }
                 self.focused = None;
                 self.interaction.pressed = self.root.hit_test(point);
                 self.interaction.drag = self.interaction.pressed.and_then(|id| {
@@ -331,7 +334,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 if let Some(point) = self.pointer {
                     self.drag_to(point);
                 }
-                (self.scroll_of(region) - before).abs() > f32::EPSILON
+                let scrolled = (self.scroll_of(region) - before).abs() > f32::EPSILON;
+                if scrolled {
+                    self.close_popup(text);
+                }
+                scrolled
             }
             InputEvent::Key(key) => self.handle_key(key, text),
             InputEvent::Text(character) => self.type_character(character),
@@ -369,8 +376,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Paints the whole window: background, tree and focus ring.
     pub fn paint(&self, canvas: &mut dyn Canvas) {
         let viewport = Rect::from_origin_size(Point::default(), self.viewport);
-        paint_root(&self.root, viewport, canvas, &self.theme, &self.interaction);
+        paint_page(&self.root, viewport, canvas, &self.theme, &self.interaction);
         self.paint_focus(canvas);
+        self.root.paint_popup(canvas, &self.theme);
     }
 
     /// Paints the ring around the focused element, unless the element is
@@ -402,6 +410,23 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if view.is_some() {
             canvas.pop_clip();
         }
+    }
+
+    /// Returns whether `point` is on the open popup or on the element it
+    /// belongs to, whose click closes it.
+    fn is_on_popup(&self, point: Point) -> bool {
+        let on_popup = |popup: &Element<Msg>| popup.rect().contains(point);
+        self.root.open_popup().is_some_and(on_popup)
+            || self.root.popup_owner().is_some_and(on_popup)
+    }
+
+    /// Closes the open popup; returns whether there was one.
+    fn close_popup(&mut self, text: &mut dyn TextMeasure) -> bool {
+        let Some(id) = self.root.popup_owner().map(Element::id) else {
+            return false;
+        };
+        self.click(id, text);
+        true
     }
 
     fn click(&mut self, id: WidgetId, text: &mut dyn TextMeasure) {
@@ -549,6 +574,12 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
+        if matches!(key, Key::Escape | Key::Tab | Key::BackTab)
+            && self.close_popup(text)
+            && key == Key::Escape
+        {
+            return true;
+        }
         if let Some(id) = self.focused_field() {
             return self.handle_field_key(id, key, text);
         }
@@ -748,11 +779,22 @@ impl<Model: fmt::Debug, Msg> fmt::Debug for Program<Model, Msg> {
     }
 }
 
-/// Paints the window background and the tree `root` into `viewport`.
-///
-/// [`Program::paint`] uses it for the window; backends use it to render a
-/// tree without a program (screenshots).
+/// Paints the window background, the tree `root` and its popup into
+/// `viewport`. Backends use it to render a tree without a program
+/// (screenshots).
 pub fn paint_root<Msg>(
+    root: &Element<Msg>,
+    viewport: Rect,
+    canvas: &mut dyn Canvas,
+    theme: &Theme,
+    interaction: &Interaction,
+) {
+    paint_page(root, viewport, canvas, theme, interaction);
+    root.paint_popup(canvas, theme);
+}
+
+/// Paints the window background and the tree `root`, without its popup.
+fn paint_page<Msg>(
     root: &Element<Msg>,
     viewport: Rect,
     canvas: &mut dyn Canvas,
@@ -843,6 +885,100 @@ mod tests {
     fn click(program: &mut Program<u32, Msg>, text: &mut RecordingCanvas, point: Point) {
         program.handle(InputEvent::PointerPressed(point), text);
         program.handle(InputEvent::PointerReleased(point), text);
+    }
+
+    /// A page of 60 x 500: a button at y 40 that opens and closes a popup of
+    /// 20 x 20 (the model is odd while it is open), and one at y 80 that adds
+    /// 10.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a view takes the model by reference"
+    )]
+    fn popup_view(total: &u32) -> Element<Msg> {
+        let owner = Element::leaf(Block).key("owner").on_click(Msg::Add(1));
+        let owner = if total % 2 == 1 {
+            owner.popup(Element::leaf(Block))
+        } else {
+            owner
+        };
+        let gap = |height| Element::spacer().height(Length::Fixed(height));
+        Element::column(vec![
+            gap(40.0),
+            Element::row(vec![owner]),
+            gap(20.0),
+            Element::row(vec![
+                Element::leaf(Block).key("other").on_click(Msg::Add(10)),
+            ]),
+            gap(400.0),
+        ])
+    }
+
+    /// Returns a program with an open popup.
+    fn popup_program() -> (Program<u32, Msg>, RecordingCanvas) {
+        let mut text = RecordingCanvas::new();
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(0, update, popup_view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        click(&mut program, &mut text, Point::new(10.0, 50.0));
+        assert!(program.root().open_popup().is_some());
+        (program, text)
+    }
+
+    #[test]
+    fn program_click_on_the_owner_closes_its_popup() {
+        let (mut program, mut text) = popup_program();
+
+        click(&mut program, &mut text, Point::new(10.0, 50.0));
+
+        assert_eq!(program.model(), &2);
+    }
+
+    #[test]
+    fn program_click_on_a_popup_leaves_it_open() {
+        let (mut program, mut text) = popup_program();
+        let inside = program.root().open_popup().unwrap().rect().center();
+
+        click(&mut program, &mut text, inside);
+
+        assert_eq!(program.model(), &1);
+    }
+
+    #[test]
+    fn program_click_elsewhere_closes_the_popup_and_counts() {
+        let (mut program, mut text) = popup_program();
+
+        click(&mut program, &mut text, Point::new(10.0, 90.0));
+
+        assert_eq!(program.model(), &12);
+    }
+
+    #[test]
+    fn program_popup_of_a_scrolled_page_stays_in_the_window() {
+        let mut text = RecordingCanvas::new();
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(0, update, popup_view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        program.scroll_to(0, 35.0, &mut text);
+
+        click(&mut program, &mut text, Point::new(10.0, 10.0));
+
+        let popup = program.root().open_popup().expect("an open popup");
+        assert!(popup.rect().y >= 0.0, "{:?}", popup.rect());
+    }
+
+    #[test]
+    fn program_scroll_escape_and_tab_close_the_popup() {
+        for event in [
+            InputEvent::Wheel { notches: -1.0 },
+            InputEvent::Key(Key::Escape),
+            InputEvent::Key(Key::Tab),
+        ] {
+            let (mut program, mut text) = popup_program();
+
+            assert!(program.handle(event, &mut text), "{event:?}");
+
+            assert_eq!(program.model(), &2, "{event:?}");
+        }
     }
 
     #[test]

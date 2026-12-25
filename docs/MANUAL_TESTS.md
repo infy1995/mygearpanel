@@ -155,10 +155,11 @@ still to be done by hand.
     listed with its brightness and polling rate, and nothing on it changes. Drag
     the brightness slider and let go: the lights change once, without a flicker,
     and the keyboard keeps typing.
-    Choose another polling rate: the keyboard is listed as not connected for a
-    moment, comes back with the new rate and types; from 2000 Hz on a badge says
-    "Higher load". Unplug it and plug it in:
-    both values are as before. Start iCUE and use the lighting: a banner says
+    Choose another polling rate: the page says for a moment that the keyboard
+    is restarting, then it comes back with the new rate and types; from 2000 Hz
+    on a line under the rates says that the processor has more work. Unplug it:
+    the page says that it is not connected. Plug it in: both values are as
+    before. Start iCUE and use the lighting: a banner says
     that iCUE runs, the controls are disabled, and the CPU use of MyGearPanel in
     Task Manager stays near zero. Quit iCUE: the keyboard is connected again
     without a click. Put the old values back.

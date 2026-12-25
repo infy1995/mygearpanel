@@ -36,7 +36,7 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 
 | Token | Use for |
 | ----- | ------- |
-| `sidebar`, `background`, `surface` | three steps of depth: the sidebar rail, the window, cards. Content sits on `surface`; nothing deeper than a card inside a card |
+| `sidebar`, `background`, `surface` | three steps of depth: the sidebar rail, the window, cards. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `background` pressed |
 | `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab |
 | `track` | the unfilled part of sliders, progress bars and gauges |
@@ -63,7 +63,8 @@ Text is chosen by purpose with `TextRole`; sizes and weights are tokens.
 | `SectionTitle` | the semibold title at the top of a card (body size) |
 | `CardTitle` | the app name at the top of the sidebar; not inside cards |
 | `Body` | normal text and values |
-| `Muted` | explanations, notes, hints under controls |
+| `Muted` | explanations and notes |
+| `Warning` | a short warning about the chosen value, next to a warning icon |
 | `Caption` | the muted line under the device name, the second line of a sidebar item, group captions such as "Devices" |
 | `Display` | one large number, e.g. a DPI value in a tile |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
@@ -86,21 +87,28 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   Without devices a clickable line in the device list (search or devices
   icon) leads back to the main page.
 - **Device page**: the device name (`PageTitle`), a muted line with the
-  connection and battery, then the tabs, then the sections. The tab row
+  connection, the battery and, for a device that stores its settings itself,
+  where they are; then the tabs, then the sections. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab with things that are rarely changed ("Device") comes last.
 - **Cards**: one column, all as wide as the content, which stops growing at
   `content_max_width`. A page of a device is built with the helpers in
   `crates/mygearpanel-app/src/setting_rows.rs`, so all devices look the same.
 - **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
-  controls, then the hint. A choice goes *below* its name. A `Switch` has its
-  name on the left and the track at the right edge; as the only thing in a
-  card it carries the title (`Switch::as_title`). A `Slider` has its name on
+  controls. A choice goes *below* its name. A `Switch` has its
+  name on the left and the track at the right edge; as the only setting of a
+  card it takes the place of the title (`Card::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
-- **Below the cards**: one muted sentence says where the values are kept
-  (applied by MyGearPanel, or stored in the device). Settings of the app, such
-  as the battery on the taskbar, come after it.
+- **Explanations** are hidden: a card shows its name and its controls, and
+  a help button beside the name (`Card::help`) opens the text in a popup, so
+  nothing on the page moves. One is open at a time; a click elsewhere, Escape,
+  Tab or scrolling closes it. Never put a grey sentence under a control.
+- **Warnings** show only while they apply: one line with an icon under the
+  control (`warning` in `setting_rows.rs`) that says what the choice costs,
+  e.g. while a high polling rate is chosen.
+- **Below the cards** of the device come the settings of the app, such as the
+  battery on the taskbar.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`
@@ -126,6 +134,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a group of related controls | `Card` with a title |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state of a card that needs attention but is no failure (the microphone is muted) | `Badge`, beside the title with `Card::badge`; when it matters on every page, also `NavItem::note` in the sidebar |
+| the explanation of a card | `HelpButton`, with `Card::help` |
 | a glyph next to text | `Icon` |
 | one device's battery level on the taskbar | `BatteryBadge` |
 

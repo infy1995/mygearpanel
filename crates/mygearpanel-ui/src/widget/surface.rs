@@ -1,6 +1,6 @@
 //! The filled background of cards, controls, banners and the sidebar.
 
-use crate::canvas::{Canvas, Fill};
+use crate::canvas::{Canvas, Fill, Stroke};
 use crate::element::{Draw, State};
 use crate::geometry::Rect;
 use crate::theme::Theme;
@@ -14,6 +14,8 @@ pub enum SurfaceTone {
     Control,
     /// The sidebar navigation rail along the left edge of the window.
     Sidebar,
+    /// A popup above the page, outlined because it can lie on a card.
+    Popup,
     /// A message that needs attention, tinted with the warning color.
     Warning,
     /// A message about a failure, tinted with the danger color.
@@ -45,11 +47,20 @@ impl Draw for Surface {
                 colors.control_pressed,
                 theme.radii.full.min(rect.height / 2.0),
             ),
+            (SurfaceTone::Popup, _) => (colors.control, theme.radii.medium),
             (SurfaceTone::Sidebar, _) => (colors.sidebar, 0.0),
             (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
             (SurfaceTone::Danger, _) => (colors.danger_subtle, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
+        if self.tone == SurfaceTone::Popup {
+            let width = theme.metrics.border_width;
+            canvas.stroke_rect(
+                rect.inset(width / 2.0, width / 2.0),
+                radius,
+                Stroke::solid(colors.text_muted, width),
+            );
+        }
     }
 }
 

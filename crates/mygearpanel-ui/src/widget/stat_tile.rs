@@ -55,7 +55,7 @@ impl<Msg> StatTile<Msg> {
     }
 }
 
-impl<Msg> From<StatTile<Msg>> for Element<Msg> {
+impl<Msg: 'static> From<StatTile<Msg>> for Element<Msg> {
     fn from(tile: StatTile<Msg>) -> Self {
         let heading = Self::row(vec![
             Icon::new(tile.glyph).tone(IconTone::Muted).into(),

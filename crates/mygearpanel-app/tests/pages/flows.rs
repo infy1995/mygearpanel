@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mygearpanel_app::app::{
-    self, Effect, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -358,6 +358,50 @@ fn dragging_the_dpi_slider_sends_one_setting_on_release() {
     assert!(dpi.get() > 1600, "{dpi:?}");
     // The page follows the user before the mouse reports back.
     assert!(app.shows(&dpi.get().to_string()));
+}
+
+/// Clicks the help button about `topic`.
+fn click_help(app: &mut TestApp, topic: HelpTopic) {
+    let root = app.program.root();
+    let at = root
+        .clickable_ids()
+        .into_iter()
+        .find(|&id| root.message(id) == Some(&Msg::ToggleHelp(topic)))
+        .and_then(|id| root.find(id))
+        .expect("the help button is there")
+        .rect()
+        .center();
+    app.click_at(at);
+}
+
+#[test]
+fn another_help_button_replaces_the_open_explanation() {
+    let mut app = app_with_mouse();
+
+    click_help(&mut app, HelpTopic::PollingRate);
+    click_help(&mut app, HelpTopic::Sensitivity);
+    assert_eq!(app.model().open_help, Some(HelpTopic::Sensitivity));
+
+    click_help(&mut app, HelpTopic::Sensitivity);
+    assert_eq!(app.model().open_help, None);
+}
+
+#[test]
+fn slider_dragged_with_an_open_explanation_sends_one_setting() {
+    let mut app = app_with_mouse();
+    click_help(&mut app, HelpTopic::Sensitivity);
+    app.effects();
+
+    app.press_slider(0, 0.3);
+    assert_eq!(app.model().open_help, None);
+    app.move_slider(0, 0.9);
+    app.release_slider(0, 0.9);
+
+    let sent = app.effects();
+    let settings = sent
+        .iter()
+        .filter(|effect| matches!(effect, Effect::ApplySetting(..)));
+    assert_eq!(settings.count(), 1, "{sent:?}");
 }
 
 #[test]

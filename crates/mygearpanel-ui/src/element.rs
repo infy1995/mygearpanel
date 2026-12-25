@@ -310,6 +310,8 @@ pub struct Element<Msg> {
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
     on_escape: Option<Msg>,
+    /// See [`Element::popup`].
+    popup: Option<Popup<Msg>>,
     /// Width taken from the theme; replaces `width` (see
     /// [`Element::width_from_theme`]).
     width_from_theme: Option<fn(&Theme) -> f32>,
@@ -320,6 +322,13 @@ pub struct Element<Msg> {
     key: Option<u64>,
     id: WidgetId,
     rect: Rect,
+}
+
+/// What an element shows above the page (see [`Element::popup`]).
+struct Popup<Msg> {
+    content: Box<Element<Msg>>,
+    /// Whether the element it belongs to is in view as of the last layout.
+    shown: bool,
 }
 
 /// The state of a scrolling region (see [`Element::scrollable`]).
@@ -410,6 +419,23 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_escape(mut self, msg: Msg) -> Self {
         self.on_escape = Some(msg);
+        self
+    }
+
+    /// Returns the clickable element with `content` shown next to it, above
+    /// everything else: it takes no room on the page. A page has one popup at
+    /// a time, and nothing in it can be clicked.
+    ///
+    /// Clicking the element again closes it, so its message must be the one
+    /// that does. The [`Program`](crate::Program) sends the same message when
+    /// the user presses the mouse elsewhere, scrolls, or presses Escape or
+    /// Tab.
+    #[must_use]
+    pub fn popup(mut self, content: Self) -> Self {
+        self.popup = Some(Popup {
+            content: Box::new(content),
+            shown: false,
+        });
         self
     }
 
@@ -527,6 +553,11 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the number given by the last [`Element::layout`].
+    pub(crate) const fn id(&self) -> WidgetId {
+        self.id
+    }
+
     /// Returns the rectangle given by the last [`Element::layout`].
     #[must_use]
     pub fn rect(&self) -> Rect {
@@ -613,6 +644,10 @@ impl<Msg> Element<Msg> {
     pub fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme) {
         let mut next_id = 0;
         self.layout_with_ids(rect, text, theme, &mut next_id);
+        // A page that scrolls as a whole starts above the window.
+        let top = rect.y.max(0.0);
+        let window = Rect::new(rect.x, top, rect.width, rect.bottom() - top);
+        self.layout_popup(window, None, text, theme, &mut next_id);
     }
 
     /// Paints the element and its children.
@@ -645,9 +680,44 @@ impl<Msg> Element<Msg> {
         }
     }
 
-    /// Returns the innermost clickable element at `point`.
+    /// Paints the popup of the page, if one is open; call it after
+    /// [`Element::paint`] on the root.
+    pub fn paint_popup(&self, canvas: &mut dyn Canvas, theme: &Theme) {
+        if let Some(content) = self.open_popup() {
+            content.paint(canvas, theme, &Interaction::default());
+        }
+    }
+
+    /// Returns what the open popup of the page shows (see
+    /// [`Element::popup`]); `None` while its element is out of view.
+    #[must_use]
+    pub fn open_popup(&self) -> Option<&Self> {
+        let popup = self.popup_owner()?.popup.as_ref()?;
+        popup.shown.then_some(&*popup.content)
+    }
+
+    /// Returns the element whose popup is open, if any.
+    pub(crate) fn popup_owner(&self) -> Option<&Self> {
+        if self.popup.is_some() {
+            return Some(self);
+        }
+        self.children().iter().find_map(Self::popup_owner)
+    }
+
+    /// Returns the innermost clickable element at `point`; `None` on the open
+    /// popup, which covers what is below it.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
+        let covered = self
+            .open_popup()
+            .is_some_and(|popup| popup.rect.contains(point));
+        if covered {
+            return None;
+        }
+        self.hit_test_page(point)
+    }
+
+    fn hit_test_page(&self, point: Point) -> Option<WidgetId> {
         let visible = self.scroll_view().is_none_or(|view| view.contains(point));
         if !visible || !self.rect.contains(point) {
             return None;
@@ -655,7 +725,7 @@ impl<Msg> Element<Msg> {
         self.children()
             .iter()
             .rev()
-            .find_map(|child| child.hit_test(point))
+            .find_map(|child| child.hit_test_page(point))
             .or_else(|| self.is_interactive().then_some(self.id))
     }
 
@@ -788,6 +858,7 @@ impl<Msg> Element<Msg> {
             on_adjust: None,
             edit: None,
             on_escape: None,
+            popup: None,
             width_from_theme: None,
             max_width: None,
             scroll: None,
@@ -844,6 +915,37 @@ impl<Msg> Element<Msg> {
         self.rect = rect;
         if let Content::Stack(stack) = &mut self.content {
             stack.layout(rect, text, theme, next_id);
+        }
+    }
+
+    /// Places the popup in the tree inside `window`; `view` is the visible
+    /// part of the scrolling region around the element.
+    fn layout_popup(
+        &mut self,
+        window: Rect,
+        view: Option<Rect>,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+        next_id: &mut u32,
+    ) {
+        let view = self.scroll_view().or(view);
+        let owner = self.rect;
+        if let Some(popup) = &mut self.popup {
+            popup.shown = view.is_none_or(|view| view.intersection(owner).is_some());
+            let margin = theme.spacing.s;
+            let room = window.inset(margin, margin);
+            let width = theme.metrics.popup_max_width.min(room.width);
+            let size = popup
+                .content
+                .measure(Size::new(width, f32::INFINITY), text, theme);
+            let origin = popup_origin(owner, size, room, theme.spacing.xs);
+            let rect = Rect::from_origin_size(origin, size);
+            popup.content.layout_with_ids(rect, text, theme, next_id);
+        }
+        if let Content::Stack(stack) = &mut self.content {
+            for child in &mut stack.children {
+                child.layout_popup(window, view, text, theme, next_id);
+            }
         }
     }
 
@@ -1031,6 +1133,20 @@ impl<Msg> Stack<Msg> {
     }
 }
 
+/// Returns where a popup of `size` goes in `room`, `gap` away from its
+/// `owner`: above it, so the controls below stay visible, or below it when
+/// there is no room above.
+fn popup_origin(owner: Rect, size: Size, room: Rect, gap: f32) -> Point {
+    let above = owner.y - gap - size.height;
+    let y = if above >= room.y {
+        above
+    } else {
+        owner.bottom() + gap
+    };
+    let x = owner.x.min(room.right() - size.width).max(room.x);
+    Point::new(x, y)
+}
+
 /// An invisible leaf, used by [`Element::spacer`].
 struct Empty;
 
@@ -1116,6 +1232,53 @@ mod tests {
         }
 
         fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+    }
+
+    /// Returns where a popup of 60 x 20 is in a window of 200 x 100, for an
+    /// owner of 10 x 10 at (`x`, `y`).
+    fn popup_at(x: f32, y: f32) -> Rect {
+        let owner = block(10.0, 10.0).on_click(1).popup(block(60.0, 20.0));
+        let row = Element::row(vec![Element::spacer().width(Length::Fixed(x)), owner])
+            .align(Align::Start);
+        let mut root = Element::column(vec![Element::spacer().height(Length::Fixed(y)), row]);
+        root.layout(
+            Rect::new(0.0, 0.0, 200.0, 100.0),
+            &mut RecordingCanvas::new(),
+            &Theme::dark(),
+        );
+        root.open_popup().expect("an open popup").rect()
+    }
+
+    #[test]
+    fn popup_is_above_its_owner_or_below_without_room() {
+        let gap = Theme::dark().spacing.xs;
+
+        assert_eq!(
+            popup_at(50.0, 60.0),
+            Rect::new(50.0, 40.0 - gap, 60.0, 20.0)
+        );
+        assert_eq!(popup_at(50.0, 5.0), Rect::new(50.0, 15.0 + gap, 60.0, 20.0));
+    }
+
+    #[test]
+    fn popup_stays_inside_the_window() {
+        let right = popup_at(180.0, 60.0).right();
+
+        assert!((right - (200.0 - Theme::dark().spacing.s)).abs() < 0.01);
+    }
+
+    #[test]
+    fn popup_takes_no_room_on_the_page() {
+        let (mut text, theme) = (RecordingCanvas::new(), Theme::dark());
+        let owner = || block(10.0, 10.0).on_click(1);
+        let available = Size::new(200.0, 100.0);
+
+        let closed = owner().measure(available, &mut text, &theme);
+        let open = owner()
+            .popup(block(60.0, 20.0))
+            .measure(available, &mut text, &theme);
+
+        assert_eq!(open, closed);
     }
 
     #[test]

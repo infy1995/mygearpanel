@@ -9,18 +9,15 @@
 
 use std::rc::Rc;
 
-use mygearpanel_core::{
-    Connection, DeviceKind, Dpi, DpiRange, LiftOff, PollingRate, Setting, SettingKind,
-};
+use mygearpanel_core::{Connection, DeviceKind, Dpi, DpiRange, LiftOff, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{Badge, Card, Choices, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
 
-use crate::app::{DeviceProblem, DpiAxis, Msg};
+use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
-use crate::setting_rows::{device_page, muted, slider_row};
+use crate::setting_rows::{device_page, slider_row, warning, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
@@ -39,22 +36,23 @@ const LIFT_OFFS: [LiftOff; 3] = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
 /// `dpi` is the X and Y sensitivity to show: what the user asked for until
 /// the device worker reports it (see `Model::pending_dpi`), else the
 /// reported one. `separate_xy` says whether the user switched on separate X
-/// and Y; the switch is also on while X and Y differ.
+/// and Y; the switch is also on while X and Y differ. `help` is the
+/// explanation that is open.
 pub(crate) fn settings(
     view: &DeviceView,
     dpi: Option<(Dpi, Dpi)>,
     separate_xy: bool,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.connection.is_some();
     let cards = [
-        dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, enabled, strings)),
-        polling_rate_card(view, enabled, strings),
-        lift_off_card(view, enabled, strings),
+        dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, help, strings)),
+        polling_rate_card(view, enabled, help, strings),
+        lift_off_card(view, enabled, help, strings),
     ];
     device_page(
         cards.into_iter().flatten().collect(),
-        Some(strings.values_kept_by_app),
         (!enabled).then_some(strings.not_connected_hint),
     )
 }
@@ -77,12 +75,22 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
     plain
 }
 
+/// Returns why a device cannot be used now: it is not connected, or it
+/// restarts.
+const fn absence(view: &DeviceView, strings: &Strings) -> &'static str {
+    if view.restarts {
+        strings.restarting
+    } else {
+        strings.not_connected
+    }
+}
+
 /// Returns what to show next to the name of a device: not connected, its
 /// battery level, or that it uses a cable. `None` when there is nothing to
 /// say.
 pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
     match (view.connection, view.battery) {
-        (None, _) => Some(strings.not_connected.to_owned()),
+        (None, _) => Some(absence(view, strings).to_owned()),
         (Some(_), Some(battery)) => {
             Some((strings.battery_level)(battery.percent, battery.charging))
         }
@@ -92,12 +100,13 @@ pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
 }
 
 /// Returns the line under the name of a device: how it is connected and its
-/// battery ("Wireless receiver · 85%"), or that it is not connected and the
-/// last level of its battery.
+/// battery ("Wireless receiver · 85%"), and where its settings are if it
+/// stores them itself; or that it is not connected and the last level of its
+/// battery.
 pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
     let connection = match view.connection {
         None => {
-            let state = strings.not_connected;
+            let state = absence(view, strings);
             return view.battery.map_or_else(
                 || state.to_owned(),
                 |battery| format!("{state} · {}", (strings.battery_last)(battery.percent)),
@@ -106,13 +115,21 @@ pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
         Some(Connection::Wired) => strings.connection_cable,
         Some(Connection::Wireless) => strings.connection_wireless,
     };
-    match view.battery {
-        Some(battery) => format!(
-            "{connection} · {}",
-            (strings.battery_level)(battery.percent, battery.charging)
-        ),
-        None => connection.to_owned(),
-    }
+    let battery = view
+        .battery
+        .map(|battery| (strings.battery_level)(battery.percent, battery.charging));
+    let kept = view.keeps_settings.then(|| {
+        match view.info.kind {
+            DeviceKind::Headset => strings.values_kept_by_headset,
+            DeviceKind::Mouse | DeviceKind::Keyboard => strings.values_kept_by_keyboard,
+        }
+        .to_owned()
+    });
+    std::iter::once(connection.to_owned())
+        .chain(battery)
+        .chain(kept)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Returns the text of a problem of the device worker.
@@ -159,9 +176,10 @@ fn dpi_card(
     view: &DeviceView,
     (x, y): (Dpi, Dpi),
     separate_xy: bool,
-    enabled: bool,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
+    let enabled = view.connection.is_some();
     let range = Rc::new(view.capabilities.dpi.clone()?);
     if !view.supported.contains(&SettingKind::Dpi) {
         return None;
@@ -210,7 +228,8 @@ fn dpi_card(
             switch
         });
     }
-    Some(card.into())
+    let text = format!("{} {}", strings.dpi_hint, strings.values_kept_by_app);
+    Some(with_help(card, HelpTopic::Sensitivity, text, help).into())
 }
 
 /// Returns a slider over the DPI values the device takes, one position per
@@ -257,7 +276,12 @@ pub(crate) fn dpi_slider(
     })
 }
 
-fn lift_off_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Option<Element<Msg>> {
+fn lift_off_card(
+    view: &DeviceView,
+    enabled: bool,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
     if !view.capabilities.lift_off || !view.supported.contains(&SettingKind::LiftOff) {
         return None;
     }
@@ -281,29 +305,26 @@ fn lift_off_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Option<
             Msg::ApplySetting(key, Setting::LiftOff(lift_off)),
         )
     });
-    Some(
-        Card::new()
-            .title(strings.lift_off)
-            .child(Choices::new(options, selected).enabled(enabled))
-            .child(muted(strings.lift_off_hint))
-            .child(muted(strings.lift_off_auto_hint))
-            .into(),
-    )
+    let card = Card::new()
+        .title(strings.lift_off)
+        .child(Choices::new(options, selected).enabled(enabled));
+    let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
+    Some(with_help(card, HelpTopic::LiftOff, text, help).into())
 }
 
 /// Returns the polling rate card with the rates the device reported for the
-/// connection it uses, named under them, or a note about a change. A hint
-/// tells what high rates cost, and a badge that one of them is chosen.
+/// connection it uses, or used last. While a high rate is chosen, a warning
+/// says what it costs.
 pub(crate) fn polling_rate_card(
     view: &DeviceView,
     enabled: bool,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
     let rates = &view.capabilities.polling_rates;
     if rates.is_empty() || !view.supported.contains(&SettingKind::PollingRate) {
         return None;
     }
-    let is_high = |rate: PollingRate| rate.as_hz() >= HIGH_RATE_HZ;
     let current = view.settings.iter().find_map(|setting| match setting {
         Setting::PollingRate(rate) => Some(*rate),
         _ => None,
@@ -319,26 +340,24 @@ pub(crate) fn polling_rate_card(
             Msg::ApplySetting(key, Setting::PollingRate(rate)),
         )
     });
-    let mut card = Card::new().title(format!("{} ({})", strings.polling_rate, strings.unit_hz));
-    if current.is_some_and(is_high) {
-        card = card.badge(Badge::new(Glyph::WARNING, strings.high_load));
+    let mut card = Card::new()
+        .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
+        .child(Choices::new(options, selected).enabled(enabled));
+    if current.is_some_and(|rate| rate.as_hz() >= HIGH_RATE_HZ) {
+        card = card.child(warning(strings.high_rate_hint));
     }
-    card = card.child(Choices::new(options, selected).enabled(enabled));
-    // While not connected, the rates are those of the last connection.
-    let connection = match view.last_connection {
-        // It has only a cable, and a change interrupts typing.
-        _ if view.info.kind == DeviceKind::Keyboard => strings.keyboard_rate_hint,
-        Connection::Wireless => strings.rates_wireless,
-        Connection::Wired => strings.rates_wired,
+    let cost = if view.capabilities.battery {
+        strings.polling_rate_battery_hint
+    } else {
+        strings.polling_rate_hint
     };
-    card = card.child(muted(connection));
-    if view.capabilities.battery && view.last_connection == Connection::Wireless {
-        card = card.child(muted(strings.polling_rate_hint));
-    }
-    if rates.iter().copied().any(is_high) {
-        card = card.child(muted(strings.high_rate_hint));
-    }
-    Some(card.into())
+    let more = if view.info.kind == DeviceKind::Keyboard {
+        strings.keyboard_rate_hint
+    } else {
+        strings.rates_depend
+    };
+    let text = format!("{cost} {more}");
+    Some(with_help(card, HelpTopic::PollingRate, text, help).into())
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
 //! An on/off switch with a label, e.g. "Separate X and Y".
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure, TextStyle};
-use crate::element::{Draw, Element, State};
+use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Color, TextRole, Theme};
+use crate::theme::{Color, Space, TextRole, Theme};
+use crate::widget::HelpButton;
 
 /// A label with a small track at the right edge; the knob in the track is on
 /// the right when on.
@@ -17,6 +18,7 @@ use crate::theme::{Color, TextRole, Theme};
 pub struct Switch<Msg> {
     face: SwitchFace,
     on_toggle: Option<Msg>,
+    help: Option<HelpButton<Msg>>,
 }
 
 impl<Msg> Switch<Msg> {
@@ -30,6 +32,7 @@ impl<Msg> Switch<Msg> {
                 is_title: false,
             },
             on_toggle: None,
+            help: None,
         }
     }
 
@@ -48,17 +51,50 @@ impl<Msg> Switch<Msg> {
         self.face.is_title = true;
         self
     }
+
+    /// Returns the switch with `help` after its label. It stays usable while
+    /// the switch is disabled.
+    #[must_use]
+    pub(super) fn help(mut self, help: HelpButton<Msg>) -> Self {
+        self.help = Some(help);
+        self
+    }
 }
 
 impl<Msg: 'static> From<Switch<Msg>> for Element<Msg> {
     fn from(switch: Switch<Msg>) -> Self {
         let key = switch.face.label.clone();
-        let element = Self::leaf(switch.face).key(key);
+        let element = match switch.help {
+            Some(help) => Self::row(vec![
+                Self::leaf(LabelSpace(switch.face.clone())),
+                help.into(),
+            ])
+            .spacing(Space::Xs)
+            .align(Align::Center)
+            .width(Length::Fill)
+            .background(switch.face),
+            None => Self::leaf(switch.face),
+        }
+        .key(key);
         match switch.on_toggle {
             Some(msg) => element.on_click(msg),
             None => element,
         }
     }
+}
+
+/// Keeps the room of the label that the switch around it paints.
+#[derive(Debug, Clone)]
+struct LabelSpace(SwitchFace);
+
+impl Draw for LabelSpace {
+    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let style = self.0.text_style(theme);
+        let label = text.measure_text(&self.0.label, &style, f32::INFINITY);
+        Size::new(label.width, theme.metrics.control_height)
+    }
+
+    fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
 }
 
 /// What a [`Switch`] paints.

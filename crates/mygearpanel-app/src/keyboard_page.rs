@@ -8,11 +8,20 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Card, Choices, ColorSwatch, Label, NumberField, Slider, Switch};
 use mygearpanel_ui::{Color, Element, Space, TextRole};
 
-use crate::app::Msg;
+use crate::app::{HelpTopic, Msg};
 use crate::devices::DeviceView;
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
-use crate::setting_rows::{device_page, muted, percent_row, slider_row};
+use crate::setting_rows::{device_page, percent_row, slider_row, with_help};
+
+/// What the tabs of a keyboard need besides the device.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TabState {
+    /// Whether its vendor application runs.
+    pub app_runs: bool,
+    /// The explanation that is open.
+    pub help: Option<HelpTopic>,
+}
 
 /// Color offered when the user first switches from onboard to static lighting.
 pub(crate) const DEFAULT_STATIC_COLOR: RgbColor = RgbColor::new(0x00, 0xCC, 0xFF);
@@ -71,34 +80,38 @@ pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
 }
 
 /// Returns the lighting tab content of `view`, with the not-connected note
-/// when the keyboard is offline. `app_runs`: its vendor application runs.
+/// when the keyboard is offline.
 pub(crate) fn lighting_tab(
     view: &DeviceView,
     lighting_state: LightingState,
-    app_runs: bool,
+    state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.connection.is_some();
     let card = if view.supported.contains(&SettingKind::Lighting) {
-        lighting_card(view, lighting_state, enabled, strings)
+        lighting_card(view, lighting_state, enabled, state.help, strings)
     } else {
         brightness_card(view, lighting_state.brightness, enabled, strings)
     };
-    tab_section(view, card, app_runs, strings)
+    tab_section(view, card, state, strings)
 }
 
-/// Returns the tab with the settings of the device itself. `app_runs`: its
-/// vendor application runs.
-pub(crate) fn device_tab(view: &DeviceView, app_runs: bool, strings: &Strings) -> Element<Msg> {
-    let card = polling_rate_card(view, view.connection.is_some(), strings);
-    tab_section(view, card, app_runs, strings)
+/// Returns the tab with the settings of the device itself.
+pub(crate) fn device_tab(view: &DeviceView, state: TabState, strings: &Strings) -> Element<Msg> {
+    let card = polling_rate_card(view, view.connection.is_some(), state.help, strings);
+    tab_section(view, card, state, strings)
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
 /// the keyboard is offline.
-pub(crate) fn oled_tab(view: &DeviceView, config: &OledConfig, strings: &Strings) -> Element<Msg> {
-    let card = oled_card(view, config, view.connection.is_some(), strings);
-    tab_section(view, Some(card), false, strings)
+pub(crate) fn oled_tab(
+    view: &DeviceView,
+    config: &OledConfig,
+    state: TabState,
+    strings: &Strings,
+) -> Element<Msg> {
+    let card = oled_card(view, config, view.connection.is_some(), state.help, strings);
+    tab_section(view, Some(card), state, strings)
 }
 
 /// Returns the page with the one card of a keyboard tab. While the vendor
@@ -107,19 +120,17 @@ pub(crate) fn oled_tab(view: &DeviceView, config: &OledConfig, strings: &Strings
 fn tab_section(
     view: &DeviceView,
     card: Option<Element<Msg>>,
-    app_runs: bool,
+    state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
-    let is_connected = view.connection.is_some();
-    let (note, notice) = if view.keeps_settings {
-        let notice = (!is_connected && !app_runs).then_some(strings.connect_keyboard);
-        // Nothing to note before its values were read.
-        let note = card.is_some().then_some(strings.values_kept_by_keyboard);
-        (note, notice)
-    } else {
-        (None, (!is_connected).then_some(strings.not_connected_hint))
+    let notice = match (view.connection, view.keeps_settings) {
+        (Some(_), _) => None,
+        (None, false) => Some(strings.not_connected_hint),
+        (None, true) if state.app_runs => None,
+        (None, true) if view.restarts => Some(strings.keyboard_restarts),
+        (None, true) => Some(strings.connect_keyboard),
     };
-    device_page(card.into_iter().collect(), note, notice)
+    device_page(card.into_iter().collect(), notice)
 }
 
 /// Returns the card of a keyboard whose lights only have a brightness, once
@@ -140,6 +151,7 @@ fn lighting_card(
     view: &DeviceView,
     state: LightingState,
     enabled: bool,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
     let caps = view.capabilities.lighting?;
@@ -226,7 +238,7 @@ fn lighting_card(
             ));
     }
 
-    Some(card.child(muted(strings.lighting_hint)).into())
+    Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
 
 /// Returns the preset [`ColorSwatch`] row under its caption.
@@ -316,6 +328,7 @@ fn oled_card(
     view: &DeviceView,
     config: &OledConfig,
     enabled: bool,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
     let key = view.key;
@@ -358,7 +371,7 @@ fn oled_card(
         );
     }
 
-    Card::new()
+    let card = Card::new()
         .title(strings.oled_display)
         .child(master)
         .child(
@@ -370,9 +383,8 @@ fn oled_card(
             ])
             .spacing(Space::S),
         )
-        .child(Element::column(metrics_column).spacing(Space::S))
-        .child(muted(strings.oled_stay_light_hint))
-        .into()
+        .child(Element::column(metrics_column).spacing(Space::S));
+    with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 
 /// Returns the translated label for `metric`.

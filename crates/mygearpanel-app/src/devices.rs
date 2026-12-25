@@ -153,6 +153,10 @@ pub const LOG_LIMIT: u64 = 1024 * 1024;
 /// within this time are saved together.
 pub const SAVE_DELAY: Duration = Duration::from_millis(500);
 
+/// How long a keyboard may be away after a change of its polling rate until
+/// it counts as not connected; it takes about one second.
+const RESTART_TIME: Duration = Duration::from_secs(5);
+
 /// Most events taken from one device in one turn; the rest is taken in the
 /// next turn, so a device that never stops reporting cannot stall the
 /// others or the commands.
@@ -234,6 +238,9 @@ pub struct DeviceView {
     pub last_connection: Connection,
     /// Whether it stores its settings itself.
     pub keeps_settings: bool,
+    /// Whether it is away because of a change of its polling rate, and is
+    /// expected back in a moment.
+    pub restarts: bool,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -638,6 +645,16 @@ enum OledDirty {
     Full,
 }
 
+/// A keyboard that restarts after a change of its polling rate.
+#[derive(Debug, Clone, Copy)]
+struct Restart {
+    key: DeviceKey,
+    /// When it counts as not connected if it is still away.
+    until: Instant,
+    /// Whether it was seen away.
+    left: bool,
+}
+
 /// One device the worker knows, connected or not.
 struct Slot {
     key: DeviceKey,
@@ -829,6 +846,9 @@ pub struct Worker<E, S> {
     other_program_seen: Option<Instant>,
     /// Devices whose values, which they keep, are read again in this turn.
     kept_due: Vec<DeviceKey>,
+    /// The keyboard that took a new polling rate, and until when its absence
+    /// counts as the restart that follows.
+    restart: Option<Restart>,
     /// Whether vendor apps are looked for in this turn: one exited, a device
     /// connected or the window was shown.
     vendor_app_check_due: bool,
@@ -890,6 +910,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             vendor_app_watches: Vec::new(),
             other_program_seen: None,
             kept_due: Vec::new(),
+            restart: None,
             vendor_app_check_due: false,
             rescan_due: false,
             arrival_seen: false,
@@ -1018,6 +1039,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return false;
         }
         self.poll_events();
+        if self.restart.is_some_and(|restart| now >= restart.until) {
+            self.restart = None;
+            self.publish();
+        }
         // One process snapshot per turn is enough.
         let vendor_apps_checked = mem::take(&mut self.vendor_app_check_due);
         if vendor_apps_checked {
@@ -1086,11 +1111,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.take_commands(commands)
     }
 
-    /// Returns when the next check is due (the settings file, a retry, a
-    /// lost device to forget); it may have passed. `None`: nothing is due,
+    /// Returns when the next check is due (the settings file, a retry, the
+    /// end of a restart, a lost device to forget); it may have passed. `None`: nothing is due,
     /// the worker sleeps until something wakes it.
     fn next_deadline(&self) -> Option<Instant> {
-        [self.save_due, self.retries.due]
+        let restart_ends = self.restart.map(|restart| restart.until);
+        [self.save_due, self.retries.due, restart_ends]
             .into_iter()
             .chain(self.slots.iter().map(Slot::forget_at))
             .chain(self.slots.iter().map(|slot| slot.oled_next_due))
@@ -1224,6 +1250,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(()) => {
                 let keeps = self.slots[index].kept.is_some();
                 if keeps {
+                    let kept = self.slots[index].kept.as_ref();
+                    let is_new = kept.is_some_and(|kept| !kept.contains(&setting));
+                    if is_new && matches!(setting, Setting::PollingRate(_)) {
+                        self.restart = Some(Restart {
+                            key,
+                            until: self.now + RESTART_TIME,
+                            left: false,
+                        });
+                    }
                     self.keep(index, setting);
                     // A keyboard leaves the bus after a change of its polling
                     // rate, and Windows tells when it is back.
@@ -2000,9 +2035,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.report(Msg::SaveFailed(failure));
     }
 
+    /// Ends the restart of a keyboard that left and is back.
+    fn follow_restart(&mut self) {
+        let Some(restart) = &mut self.restart else {
+            return;
+        };
+        let connected = self
+            .slots
+            .iter()
+            .any(|slot| slot.key == restart.key && slot.connected);
+        if !connected {
+            restart.left = true;
+        } else if restart.left {
+            self.restart = None;
+        }
+    }
+
     /// Reports every known device to the UI, unless the list is the same
     /// as the one sent last.
     fn publish(&mut self) {
+        self.follow_restart();
         let views: Vec<DeviceView> = self
             .slots
             .iter()
@@ -2012,6 +2064,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
                 keeps_settings: slot.kept.is_some(),
+                restarts: !slot.connected
+                    && self.restart.is_some_and(|restart| restart.key == slot.key),
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot.kept.clone().unwrap_or_else(|| {
@@ -7135,14 +7189,35 @@ mod tests {
         };
         let expected = [Setting::PollingRate(PollingRate::Hz1000), brightness(92)];
         assert_eq!(away.connection, None);
+        assert!(away.restarts);
         assert_eq!(settings(&away), expected);
         assert_eq!(back.connection, Some(Connection::Wired));
+        assert!(!back.restarts);
+        assert!(
+            harness.worker.restart.is_none(),
+            "unplugging it now is no restart"
+        );
         assert_eq!(settings(&back), expected);
         assert_eq!(
             state.lock().unwrap().applied,
             [Setting::PollingRate(PollingRate::Hz1000)],
             "sent once, not again after the reconnect"
         );
+    }
+
+    #[test]
+    fn kept_keyboard_that_does_not_come_back_counts_as_not_connected() {
+        let dir = TempDir::new("kept-rate-lost");
+        let (mut harness, _state) = kept_harness(&dir, false);
+
+        harness.apply_to_kept(Setting::PollingRate(PollingRate::Hz1000));
+        harness.turn_at(Duration::from_secs(1));
+        assert!(harness.kept_view().restarts);
+        harness.turn_at(Duration::from_secs(1) + RESTART_TIME);
+
+        let view = harness.kept_view();
+        assert_eq!(view.connection, None);
+        assert!(!view.restarts);
     }
 
     #[test]

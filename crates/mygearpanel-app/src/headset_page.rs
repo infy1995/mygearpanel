@@ -13,9 +13,9 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{self, Badge, Card, Choices, Switch};
 
-use crate::app::{DeviceTab, Msg};
+use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::devices::DeviceView;
-use crate::setting_rows::{device_page, muted, percent_row};
+use crate::setting_rows::{device_page, percent_row, with_help};
 use crate::settings_store::DeviceKey;
 
 /// Which quiet game sounds are amplified, in the order shown.
@@ -145,12 +145,14 @@ pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
 }
 
 /// Returns the content of `tab` of the headset `view`, showing `settings`.
-/// `notice` says why the controls are disabled.
+/// `notice` says why the controls are disabled, `help` which explanation is
+/// open.
 pub(crate) fn tab(
     tab: DeviceTab,
     view: &DeviceView,
     settings: Vec<HeadsetSetting>,
     notice: Option<&str>,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
     let page = Page {
@@ -158,6 +160,7 @@ pub(crate) fn tab(
         enabled: view.connection.is_some(),
         is_mic_muted: is_mic_muted(view),
         settings,
+        help,
         strings,
     };
     let cards = match tab {
@@ -175,9 +178,7 @@ pub(crate) fn tab(
         DeviceTab::Device => vec![page.power(), page.hub_lights()],
         DeviceTab::Settings | DeviceTab::Lighting | DeviceTab::Oled => Vec::new(),
     };
-    let cards: Vec<Element<Msg>> = cards.into_iter().flatten().collect();
-    let note = (!cards.is_empty()).then_some(strings.values_kept_by_headset);
-    device_page(cards, note, notice)
+    device_page(cards.into_iter().flatten().collect(), notice)
 }
 
 /// What the cards of a headset need.
@@ -186,6 +187,7 @@ struct Page<'a> {
     enabled: bool,
     is_mic_muted: bool,
     settings: Vec<HeadsetSetting>,
+    help: Option<HelpTopic>,
     strings: &'a Strings,
 }
 
@@ -249,26 +251,23 @@ impl Page<'_> {
             HeadsetSetting::NoiseCancellation(on) => Some(on),
             _ => None,
         })?;
-        let mut card = Card::new().child(
-            self.switch(
-                strings.noise_cancellation,
-                on,
-                HeadsetSetting::NoiseCancellation,
-            )
-            .as_title(),
-        );
+        let mut card = Card::new().switch(self.switch(
+            strings.noise_cancellation,
+            on,
+            HeadsetSetting::NoiseCancellation,
+        ));
         if let Some(balance) = self.find(|setting| match setting {
             HeadsetSetting::NoiseCancellationBalance(level) => Some(level),
             _ => None,
         }) {
-            card = card
-                .child(self.level(
-                    strings.noise_cancellation_level,
-                    balance,
-                    on,
-                    HeadsetSetting::NoiseCancellationBalance,
-                ))
-                .child(muted(strings.noise_cancellation_hint));
+            card = card.child(self.level(
+                strings.noise_cancellation_level,
+                balance,
+                on,
+                HeadsetSetting::NoiseCancellationBalance,
+            ));
+            let hint = strings.noise_cancellation_hint;
+            card = with_help(card, HelpTopic::NoiseCancellation, hint, self.help);
         }
         Some(card.into())
     }
@@ -279,10 +278,11 @@ impl Page<'_> {
             HeadsetSetting::HearingBoost(on) => Some(on),
             _ => None,
         })?;
-        let mut card = Card::new().child(
-            self.switch(strings.hearing_boost, on, HeadsetSetting::HearingBoost)
-                .as_title(),
-        );
+        let mut card = Card::new().switch(self.switch(
+            strings.hearing_boost,
+            on,
+            HeadsetSetting::HearingBoost,
+        ));
         if let Some(mode) = self.find(|setting| match setting {
             HeadsetSetting::HearingBoostMode(mode) => Some(mode),
             _ => None,
@@ -311,7 +311,8 @@ impl Page<'_> {
                 HeadsetSetting::HearingBoostLevel,
             ));
         }
-        Some(card.child(muted(strings.hearing_boost_hint)).into())
+        let hint = strings.hearing_boost_hint;
+        Some(with_help(card, HelpTopic::HearingBoost, hint, self.help).into())
     }
 
     fn microphone(&self) -> Option<Element<Msg>> {
@@ -340,14 +341,14 @@ impl Page<'_> {
             ));
         }
         if let Some(level) = monitoring {
-            card = card
-                .child(self.level(
-                    strings.mic_monitoring,
-                    level,
-                    true,
-                    HeadsetSetting::MicMonitoring,
-                ))
-                .child(muted(strings.mic_monitoring_hint));
+            card = card.child(self.level(
+                strings.mic_monitoring,
+                level,
+                true,
+                HeadsetSetting::MicMonitoring,
+            ));
+            let hint = strings.mic_monitoring_hint;
+            card = with_help(card, HelpTopic::Microphone, hint, self.help);
         }
         Some(card.into())
     }
@@ -358,10 +359,8 @@ impl Page<'_> {
             HeadsetSetting::NoiseGate(on) => Some(on),
             _ => None,
         })?;
-        let mut card = Card::new().child(
-            self.switch(strings.noise_gate, on, HeadsetSetting::NoiseGate)
-                .as_title(),
-        );
+        let mut card =
+            Card::new().switch(self.switch(strings.noise_gate, on, HeadsetSetting::NoiseGate));
         if let Some(level) = self.find(|setting| match setting {
             HeadsetSetting::NoiseGateLevel(level) => Some(level),
             _ => None,
@@ -373,7 +372,8 @@ impl Page<'_> {
                 HeadsetSetting::NoiseGateLevel,
             ));
         }
-        Some(card.child(muted(strings.noise_gate_hint)).into())
+        let hint = strings.noise_gate_hint;
+        Some(with_help(card, HelpTopic::NoiseGate, hint, self.help).into())
     }
 
     fn equalizer(&self, equalizer: Equalizer) -> Option<Element<Msg>> {

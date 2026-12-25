@@ -196,6 +196,8 @@ pub struct Model {
     pub selected_device: usize,
     /// Index of the selected tab for the selected device.
     pub selected_tab: usize,
+    /// The explanation that is open on the page of the selected device.
+    pub open_help: Option<HelpTopic>,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -281,6 +283,8 @@ pub enum Msg {
     SelectDevice(usize),
     /// The user picked the tab at this index for the selected device.
     SelectTab(usize),
+    /// The user clicked the help button of a card.
+    ToggleHelp(HelpTopic),
     /// The user picked a language.
     SetLanguage(Language),
     /// Something happened on the gallery page.
@@ -384,6 +388,29 @@ pub enum Effect {
     OpenLogFolder,
 }
 
+/// What an explanation behind the help button of a card is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpTopic {
+    /// The sensitivity of a mouse.
+    Sensitivity,
+    /// The polling rate.
+    PollingRate,
+    /// The lift-off distance.
+    LiftOff,
+    /// The lighting of a keyboard.
+    Lighting,
+    /// The display of a keyboard.
+    Oled,
+    /// Noise cancellation.
+    NoiseCancellation,
+    /// The boost of quiet sounds.
+    HearingBoost,
+    /// The levels of the microphone.
+    Microphone,
+    /// The noise gate of the microphone.
+    NoiseGate,
+}
+
 /// Changes `model` for `msg`.
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
     match msg {
@@ -401,6 +428,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::ShowPage(page) => {
             model.page = page;
+            model.open_help = None;
             Effect::None
         }
         Msg::OpenLogFolder => Effect::OpenLogFolder,
@@ -409,9 +437,11 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::SelectTab(index) => {
-            if index < selected_device_tab_count(model) {
-                model.selected_tab = index;
-            }
+            select_tab(model, index);
+            Effect::None
+        }
+        Msg::ToggleHelp(topic) => {
+            model.open_help = (model.open_help != Some(topic)).then_some(topic);
             Effect::None
         }
         Msg::Gallery(msg) => {
@@ -481,6 +511,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
+            model.open_help = None;
             Effect::None
         }
     }
@@ -505,7 +536,16 @@ fn select_device(model: &mut Model, index: usize) {
         if model.selected_device != index {
             model.selected_device = index;
             model.selected_tab = 0;
+            model.open_help = None;
         }
+    }
+}
+
+/// Shows the tab at `index` of the selected device.
+fn select_tab(model: &mut Model, index: usize) {
+    if index < selected_device_tab_count(model) {
+        model.selected_tab = index;
+        model.open_help = None;
     }
 }
 
@@ -738,6 +778,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             .position(|view| view.info.kind != DeviceKind::Headset)
             .unwrap_or(0);
         model.selected_tab = 0;
+        model.open_help = None;
     }
     // A request is done once the device reports its value; a device
     // that went away or is not connected shows what it has.
@@ -781,6 +822,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     model.device_views = views;
     if model.selected_tab >= selected_device_tab_count(model) {
         model.selected_tab = 0;
+        model.open_help = None;
     }
     if low.is_empty() {
         return Effect::None;
@@ -1272,22 +1314,26 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         // The banner about its application says what to do.
         let app_runs = has_running_app(model, view);
         if let Some(active) = active {
+            let keyboard = keyboard_page::TabState {
+                app_runs,
+                help: model.open_help,
+            };
             cards.push(match active {
                 DeviceTab::Settings => {
                     let separate = model.separate_xy.contains(&view.key);
                     let dpi = shown_dpi_xy(model, view);
-                    mouse_page::settings(view, dpi, separate, strings)
+                    mouse_page::settings(view, dpi, separate, model.open_help, strings)
                 }
                 DeviceTab::Lighting => {
                     let lighting = shown_lighting(model, view);
-                    keyboard_page::lighting_tab(view, lighting, app_runs, strings)
+                    keyboard_page::lighting_tab(view, lighting, keyboard, strings)
                 }
                 DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
-                    keyboard_page::device_tab(view, app_runs, strings)
+                    keyboard_page::device_tab(view, keyboard, strings)
                 }
                 DeviceTab::Oled => {
                     let oled = model.preferences.oled_config(view.key);
-                    keyboard_page::oled_tab(view, &oled, strings)
+                    keyboard_page::oled_tab(view, &oled, keyboard, strings)
                 }
                 DeviceTab::Sound
                 | DeviceTab::Microphone
@@ -1302,7 +1348,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                     let settings = headset_page::shown_settings(view, &asked);
                     let notice =
                         (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
-                    headset_page::tab(active, view, settings, notice, strings)
+                    headset_page::tab(active, view, settings, notice, model.open_help, strings)
                 }
             });
         }
@@ -1502,6 +1548,7 @@ mod tests {
             &theme,
             &mygearpanel_ui::element::Interaction::default(),
         );
+        root.paint_popup(&mut canvas, &theme);
         canvas
     }
 
@@ -1923,6 +1970,7 @@ mod tests {
             connection: None,
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
+            restarts: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2037,6 +2085,7 @@ mod tests {
             connection,
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
+            restarts: false,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -2126,15 +2175,6 @@ mod tests {
                 "{rate} shown in {texts:?}"
             );
         }
-        let strings = model.strings();
-        assert!(
-            texts.contains(&strings.rates_wireless.to_owned()),
-            "{texts:?}"
-        );
-        assert!(
-            !texts.contains(&strings.rates_wired.to_owned()),
-            "{texts:?}"
-        );
     }
 
     #[test]
@@ -2150,6 +2190,7 @@ mod tests {
             connection,
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            restarts: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2229,6 +2270,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            restarts: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2325,7 +2367,11 @@ mod tests {
         assert!(device.contains(&"8000".to_owned()), "{device:?}");
         assert!(device.contains(&strings.high_rate_hint.to_owned()));
         for shown in [lighting, device] {
-            assert!(shown.contains(&strings.values_kept_by_keyboard.to_owned()));
+            assert!(
+                shown
+                    .iter()
+                    .any(|text| text.contains(strings.values_kept_by_keyboard))
+            );
         }
     }
 
@@ -2947,8 +2993,7 @@ mod tests {
         let cards: Vec<mygearpanel_ui::Rect> =
             settings.children().iter().map(Element::rect).collect();
 
-        // Three cards and the note below them.
-        assert_eq!(cards.len(), 4, "{cards:?}");
+        assert_eq!(cards.len(), 3, "{cards:?}");
         assert!(
             cards.windows(2).all(|pair| pair[0].bottom() < pair[1].y),
             "{cards:?}"
@@ -3088,27 +3133,88 @@ mod tests {
     }
 
     #[test]
-    fn view_disconnected_still_names_last_connection_of_rates() {
-        let model = model_with(mouse(None));
+    fn update_toggle_help_shows_one_explanation_at_a_time() {
+        let mut model = model_with(mouse(None));
+        let strings = model.strings();
+        let shows = |model: &Model, text: &str| texts(model).iter().any(|t| t.contains(text));
+        assert!(!shows(&model, strings.rates_depend));
 
-        let texts = texts(&model);
+        update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
+        assert!(shows(&model, strings.rates_depend));
 
-        assert!(
-            texts.contains(&model.strings().rates_wireless.to_owned()),
-            "{texts:?}"
-        );
+        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
+        assert!(shows(&model, strings.lift_off_hint));
+        assert!(!shows(&model, strings.rates_depend));
+
+        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
+        assert!(!shows(&model, strings.lift_off_hint));
     }
 
     #[test]
-    fn view_lift_off_notes_automatic_surface_mode() {
-        let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+    fn view_rate_help_tells_of_the_battery_only_with_one() {
+        let shows_battery = |battery| {
+            let mut view = mouse(Some(mygearpanel_core::Connection::Wired));
+            view.capabilities.battery = battery;
+            let mut model = model_with(view);
+            update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
+            let hint = model.strings().polling_rate_battery_hint;
+            texts(&model).iter().any(|text| text.contains(hint))
+        };
+
+        assert!(shows_battery(true));
+        assert!(!shows_battery(false));
+    }
+
+    #[test]
+    fn update_hiding_the_window_closes_the_explanation() {
+        let mut model = model_with(mouse(None));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
+
+        update(&mut model, Msg::WindowVisible(false));
+
+        assert_eq!(model.open_help, None);
+    }
+
+    #[test]
+    fn update_leaving_a_tab_closes_the_explanation() {
+        let keyboard = crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        let mut model = model_with(keyboard);
+        update(&mut model, Msg::SelectTab(1));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
+
+        update(&mut model, Msg::SelectTab(0));
+
+        assert_eq!(model.open_help, None);
+    }
+
+    #[test]
+    fn view_of_keyboard_that_restarts_says_so() {
+        let mut keyboard =
+            crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        keyboard.connection = None;
+        keyboard.restarts = true;
+        let model = model_with(keyboard);
 
         let texts = texts(&model);
 
-        assert!(
-            texts.contains(&model.strings().lift_off_auto_hint.to_owned()),
-            "{texts:?}"
-        );
+        let strings = model.strings();
+        assert!(texts.contains(&strings.keyboard_restarts.to_owned()));
+        assert!(!texts.contains(&strings.connect_keyboard.to_owned()));
+        // In the sidebar and under the name.
+        let restarting = texts.iter().filter(|text| *text == strings.restarting);
+        assert_eq!(restarting.count(), 2, "{texts:?}");
+        assert!(!texts.contains(&strings.not_connected.to_owned()));
+    }
+
+    #[test]
+    fn view_lift_off_help_tells_of_automatic_surface_mode() {
+        let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
+
+        let texts = texts(&model);
+
+        let hint = model.strings().lift_off_auto_hint;
+        assert!(texts.iter().any(|text| text.contains(hint)), "{texts:?}");
     }
 
     #[test]
@@ -3327,6 +3433,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            restarts: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -3377,6 +3484,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            restarts: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

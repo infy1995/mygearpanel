@@ -270,6 +270,10 @@ fn check(root: &Element<Msg>, window: Size, theme: &Theme) -> Vec<Finding> {
     checker.visit(root, view, None);
     checker.check_overlaps();
     checker.check_sizes(root);
+    // A popup covers the page on purpose, so it is checked on its own.
+    if let Some(popup) = root.open_popup() {
+        checker.visit(popup, None, None);
+    }
     checker.findings
 }
 

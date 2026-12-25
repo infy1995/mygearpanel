@@ -133,6 +133,9 @@ pub enum TextRole {
     Body,
     /// Normal text with less contrast, for explanations and notes.
     Muted,
+    /// A short warning about the value chosen above it; always next to an
+    /// icon.
+    Warning,
     /// Small muted text, e.g. above a value.
     Caption,
     /// The name of the app in the sidebar.
@@ -283,6 +286,8 @@ pub struct Metrics {
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,
+    /// Largest width of a popup.
+    pub popup_max_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
     pub row_label_width: f32,
     /// Width of the sidebar navigation rail.
@@ -401,6 +406,7 @@ impl Theme {
                 control_height: 32.0,
                 control_padding: 14.0,
                 content_max_width: 760.0,
+                popup_max_width: 360.0,
                 row_label_width: 160.0,
                 sidebar_width: 232.0,
                 nav_item_height: 40.0,
@@ -433,6 +439,7 @@ impl Theme {
         let (size, weight, color) = match role {
             TextRole::Body | TextRole::Control => (sizes.body, FontWeight::Regular, colors.text),
             TextRole::Muted => (sizes.body, FontWeight::Regular, colors.text_muted),
+            TextRole::Warning => (sizes.body, FontWeight::Regular, colors.warning),
             TextRole::Caption => (sizes.caption, FontWeight::Regular, colors.text_muted),
             TextRole::CardTitle => (sizes.card_title, FontWeight::Semibold, colors.text),
             TextRole::PageTitle => (sizes.page_title, FontWeight::Semibold, colors.text),
@@ -552,6 +559,15 @@ mod tests {
 
             assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
         }
+    }
+
+    #[test]
+    fn theme_warning_text_on_a_card_has_enough_contrast() {
+        let colors = Theme::dark().colors;
+
+        let ratio = contrast_ratio(colors.warning, colors.surface);
+
+        assert!(ratio >= 4.5, "contrast {ratio:.2}");
     }
 
     #[test]

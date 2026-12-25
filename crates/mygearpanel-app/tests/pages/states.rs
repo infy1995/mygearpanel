@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::io::ErrorKind;
 
-use mygearpanel_app::app::{self, Model, Msg, Page, UpdateState};
+use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
@@ -117,6 +117,10 @@ pub fn states(language: Language) -> Vec<State> {
             "several",
             main(devices_in(SampleState::Several), Vec::new()),
         ),
+        (
+            "mouse-help",
+            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::PollingRate)]),
+        ),
         ("many-devices", main(many_mice(), Vec::new())),
         ("long-name", main(vec![mouse_with_long_name()], Vec::new())),
         ("gallery", model(Page::Gallery, language, [])),
@@ -169,6 +173,31 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
             keyboard(corsair_keyboard(), vec![Msg::SelectTab(1)]),
         ),
         (
+            "keyboard-help",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::PollingRate)],
+            ),
+        ),
+        (
+            "keyboard-restarts",
+            keyboard(
+                DeviceView {
+                    connection: None,
+                    restarts: true,
+                    ..corsair_keyboard()
+                },
+                vec![Msg::SelectTab(1)],
+            ),
+        ),
+        (
+            "keyboard-oled-help",
+            keyboard(
+                steelseries_keyboard(),
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Oled)],
+            ),
+        ),
+        (
             "keyboard-icue",
             keyboard(
                 DeviceView {
@@ -213,7 +242,17 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         }
     }
     let custom = [Msg::DevicesChanged(custom), Msg::SelectTab(0)];
+    let help = |index, topic| {
+        let msgs = [
+            Msg::DevicesChanged(devices_in(SampleState::Headset)),
+            Msg::SelectTab(index),
+            Msg::ToggleHelp(topic),
+        ];
+        model(Page::Main, language, msgs)
+    };
     vec![
+        ("headset-help-switch", help(0, HelpTopic::HearingBoost)),
+        ("headset-help-title", help(1, HelpTopic::Microphone)),
         ("headset-sound-custom", model(Page::Main, language, custom)),
         (
             "headset-microphone-muted",
@@ -253,6 +292,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         connection: Some(Connection::Wired),
         last_connection: Connection::Wired,
         keeps_settings: false,
+        restarts: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

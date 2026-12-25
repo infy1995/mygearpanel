@@ -44,6 +44,9 @@ pub struct Strings {
     /// Detail of a device that is asleep, off or out of range, in the sidebar
     /// and under its title: "Not connected".
     pub not_connected: &'static str,
+    /// In place of "Not connected" while a keyboard restarts after a change
+    /// of its polling rate: "Restarting…".
+    pub restarting: &'static str,
     /// The same place, for a device that is left alone while the application
     /// of its vendor runs: "In use by another program".
     pub in_use: &'static str,
@@ -63,27 +66,24 @@ pub struct Strings {
     /// Note above the settings of a headset that is switched off:
     /// "Turn on the headset to change its settings."
     pub turn_on_headset: &'static str,
-    /// Note below the settings of a headset:
-    /// "These settings are stored in the headset and also work without MyGearPanel."
+    /// Part of the line under the name of a headset: "settings stored in the
+    /// headset".
     pub values_kept_by_headset: &'static str,
     /// Shown on the page of a keyboard that is not connected:
-    /// "The keyboard is not connected. After a change of the polling rate it
-    /// comes back by itself in a moment."
+    /// "The keyboard is not connected."
     pub connect_keyboard: &'static str,
-    /// Note below the settings of a keyboard that keeps them itself:
-    /// "These settings are stored in the keyboard and also work without MyGearPanel."
+    /// Shown on the page of a keyboard that restarts after a change of its
+    /// polling rate: "The keyboard is restarting…"
+    pub keyboard_restarts: &'static str,
+    /// Part of the line under the name of a keyboard that keeps its settings
+    /// itself: "settings stored in the keyboard".
     pub values_kept_by_keyboard: &'static str,
-    /// Note below the polling rates of a keyboard:
-    /// "After a change the keyboard disconnects for about a second and does
-    /// not type during that time."
+    /// Second sentence of the explanation of the polling rates of a keyboard:
+    /// "After a change the keyboard disconnects for about a second."
     pub keyboard_rate_hint: &'static str,
-    /// Warning below the polling rates of a device that has high ones: "At
-    /// 2000 Hz and above the processor has more work, and some games may
-    /// stutter. If that happens, choose 1000 Hz."
+    /// Warning below the polling rates while a high one is chosen: "A high
+    /// rate gives the processor more work."
     pub high_rate_hint: &'static str,
-    /// Badge beside the title of the polling rates while a high one is
-    /// chosen: "Higher load".
-    pub high_load: &'static str,
     /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
     /// Tab and card with the settings of the microphone: "Microphone".
@@ -218,10 +218,10 @@ pub struct Strings {
     /// Title of the card with the lift-off distance (LOD is the usual
     /// abbreviation, kept in every language): "Lift-off distance (LOD)".
     pub lift_off: &'static str,
-    /// Note under the lift-off choices: "How high the mouse can be lifted
+    /// Explanation of the lift-off distance: "How high the mouse can be lifted
     /// before it stops tracking."
     pub lift_off_hint: &'static str,
-    /// Second note under the lift-off choices; MyGearPanel cannot change the
+    /// Second sentence of the explanation of the lift-off distance; MyGearPanel cannot change the
     /// surface mode yet: "With the mouse's surface mode on automatic, the
     /// mouse may pick this distance itself."
     pub lift_off_auto_hint: &'static str,
@@ -231,12 +231,9 @@ pub struct Strings {
     pub lift_off_medium: &'static str,
     /// The longest lift-off distance: "High".
     pub lift_off_high: &'static str,
-    /// Note under the polling rates when the mouse uses its receiver: "Rates
-    /// of the wireless connection".
-    pub rates_wireless: &'static str,
-    /// Note under the polling rates when the mouse uses its cable: "Rates of
-    /// the cable connection".
-    pub rates_wired: &'static str,
+    /// Second sentence of the explanation of the polling rates of a mouse:
+    /// "The available rates depend on the connection."
+    pub rates_depend: &'static str,
     /// Warning shown while Logitech G HUB runs (G HUB is a product name):
     /// "Logitech G HUB is running. MyGearPanel still works, but G HUB may
     /// overwrite these values."
@@ -381,13 +378,14 @@ pub struct Strings {
     pub sensitivity: &'static str,
     /// Name of a slider below buttons with common values: "Exact value".
     pub exact_value: &'static str,
-    /// Note below the settings of a mouse, which does not keep them itself.
+    /// Second sentence of the explanation of the sensitivity: "MyGearPanel
+    /// applies its values every time the mouse connects."
     pub values_kept_by_app: &'static str,
     /// Unit of mouse sensitivity: "DPI".
     pub unit_dpi: &'static str,
     /// Which DPI step is active, e.g. "Stage 3 of 4".
     pub dpi_stage: fn(usize, usize) -> String,
-    /// Note under the DPI choices: "Lower values give finer aim, higher
+    /// Explanation of the sensitivity: "Lower values give finer aim, higher
     /// values faster turns."
     pub dpi_hint: &'static str,
     /// How often the mouse reports, as a tile caption and a card title:
@@ -398,9 +396,13 @@ pub struct Strings {
     /// Time between two reports in milliseconds, e.g. "A report every 0.5
     /// ms" (use the decimal separator of the language).
     pub report_interval: fn(f64) -> String,
-    /// Note under the polling rate choices: "Higher rates react sooner and
-    /// use more battery."
+    /// Explanation of the polling rates of a wired device: "Higher rates react
+    /// sooner but give the processor more work."
     pub polling_rate_hint: &'static str,
+    /// Explanation of the polling rates of a device with a battery: "Higher
+    /// rates react sooner but give the processor more work and shorten the
+    /// battery life."
+    pub polling_rate_battery_hint: &'static str,
     /// Battery, as a tile caption and a card title: "Battery".
     pub battery: &'static str,
     /// How long the battery lasts, in hours: "About 70 hours left".
@@ -466,7 +468,7 @@ pub struct Strings {
     pub oled_metric_ram: &'static str,
     /// OLED metric label for NVIDIA GPU temperature: "NVIDIA GPU temperature".
     pub oled_metric_gpu_temp: &'static str,
-    /// Hint under the OLED controls explaining the refresh behaviour:
+    /// Explanation of the keyboard display and when it refreshes:
     /// "Clock refreshes once a minute, battery follows events, updates pause
     /// while locked or asleep, and turning it off clears the display to black."
     pub oled_stay_light_hint: &'static str,
@@ -488,7 +490,7 @@ pub struct Strings {
     pub lighting_green: &'static str,
     /// Caption above the blue RGB channel slider: "Blue".
     pub lighting_blue: &'static str,
-    /// Hint under the keyboard lighting controls: "Onboard leaves the
+    /// Explanation of the keyboard lighting: "Onboard leaves the
     /// keyboard's own lighting profile untouched. Brightness scales the static
     /// color."
     pub lighting_hint: &'static str,

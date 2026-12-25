@@ -18,6 +18,7 @@ use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Space, TextRole};
 use crate::app::{Msg, page};
 use crate::mouse_page;
 use crate::sample::{MOUSE_NAME, sample_dpi};
+use crate::setting_rows::warning;
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
@@ -62,6 +63,8 @@ pub struct Gallery {
     pub sensitivity: u32,
     /// Whether the sample switch is on.
     pub switch: bool,
+    /// Whether the sample explanation is open.
+    pub help: bool,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
     /// Gains of the sample equalizer, in tenths of a decibel.
@@ -77,6 +80,7 @@ impl Default for Gallery {
             polling_rate: 3,
             sensitivity: 1600,
             switch: false,
+            help: false,
             swatch: 3,
             gains: [60, 35, 0, -20, -45],
         }
@@ -98,6 +102,8 @@ pub enum GalleryMsg {
     SetSensitivity(u32),
     /// The sample switch was clicked.
     ToggleSwitch,
+    /// The help button of a sample card was clicked.
+    ToggleHelp,
     /// A color swatch was picked.
     SelectSwatch(usize),
     /// A band of the sample equalizer (its index) was set to a gain.
@@ -115,6 +121,10 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
         }
         GalleryMsg::ToggleSwitch => {
             gallery.switch = !gallery.switch;
+            return;
+        }
+        GalleryMsg::ToggleHelp => {
+            gallery.help = !gallery.help;
             return;
         }
         GalleryMsg::SetGain(band, tenths) => {
@@ -281,12 +291,16 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .title(strings.sensitivity)
             .badge(Badge::new(Glyph::MIC_OFF, strings.mic_muted))
             .child(dpi)
-            .child(Label::new(strings.dpi_hint).role(TextRole::Muted))
+            .help(
+                strings.dpi_hint,
+                gallery.help,
+                gallery_msg(GalleryMsg::ToggleHelp),
+            )
             .into(),
         Card::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
             .child(rates)
-            .child(Label::new(strings.polling_rate_hint).role(TextRole::Muted))
+            .child(warning(strings.high_rate_hint))
             .into(),
     ])
     .spacing(Space::M)
