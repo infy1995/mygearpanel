@@ -15,7 +15,8 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    Lighting, LightingCapabilities, OledSpec, RgbColor, Setting, SettingKind,
+    GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, RgbColor, Setting,
+    SettingKind,
 };
 use mygearpanel_i18n::Language;
 
@@ -176,7 +177,27 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ];
         model(Page::Main, language, msgs)
     };
+    let mut muted = devices_in(SampleState::Headset);
+    for setting in muted.iter_mut().flat_map(|device| &mut device.settings) {
+        if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
+            *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+        }
+    }
+    let muted = [Msg::DevicesChanged(muted), Msg::SelectTab(1)];
+    // The widest row of presets.
+    let mut custom = devices_in(SampleState::Headset);
+    for setting in custom.iter_mut().flat_map(|device| &mut device.settings) {
+        if let Setting::Headset(HeadsetSetting::GamePreset(preset)) = setting {
+            *preset = GamePreset::Custom;
+        }
+    }
+    let custom = [Msg::DevicesChanged(custom), Msg::SelectTab(0)];
     vec![
+        ("headset-sound-custom", model(Page::Main, language, custom)),
+        (
+            "headset-microphone-muted",
+            model(Page::Main, language, muted),
+        ),
         ("headset-sound", tab(SampleState::Headset, 0)),
         ("headset-microphone", tab(SampleState::Headset, 1)),
         ("headset-controls", tab(SampleState::Headset, 2)),

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, NavItem,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, NavItem,
     ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Space, TextRole};
@@ -168,7 +168,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
-            section("Card, Choices", settings(gallery, strings)),
+            section("Card, Badge, Choices", settings(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("Equalizer", equalizers(gallery, strings)),
@@ -204,9 +204,13 @@ fn devices(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         .enumerate()
         .map(|(index, (glyph, name, battery))| {
             let detail = battery.map_or_else(|| strings.connection_cable.to_owned(), percent);
-            NavItem::new(*glyph, *name)
-                .detail(detail)
-                .selected(index == gallery.device)
+            let item = NavItem::new(*glyph, *name).detail(detail);
+            let item = if index == 2 {
+                item.note(Glyph::MIC_OFF)
+            } else {
+                item
+            };
+            item.selected(index == gallery.device)
                 .on_click(gallery_msg(GalleryMsg::SelectDevice(index)))
                 .into()
         })
@@ -275,6 +279,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Card::new()
             .title(strings.sensitivity)
+            .badge(Badge::new(Glyph::MIC_OFF, strings.mic_muted))
             .child(dpi)
             .child(Label::new(strings.dpi_hint).role(TextRole::Muted))
             .into(),

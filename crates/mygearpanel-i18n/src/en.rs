@@ -37,6 +37,7 @@ pub(crate) const EN: Strings = Strings {
     hearing_boost_gunshots: "Gunshots",
     hearing_boost_legacy: "Classic",
     hearing_boost_level: "Strength",
+    mic_muted: "Muted",
     mic_sensitivity: "Sensitivity",
     mic_monitoring: "Mic monitoring",
     mic_monitoring_hint: "Mic monitoring is how loud you hear your own voice.",

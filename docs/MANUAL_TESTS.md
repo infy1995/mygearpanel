@@ -144,7 +144,10 @@ still to be done by hand.
     Microphone, Controls, Device) and put it back: the headset follows, and
     after hiding and showing the window the page shows the same values. Drag
     a band of each equalizer: the value follows the mouse, and after the release
-    the preset is "Custom"; choose a preset: all bands move to it. Turn
+    the preset is "Custom"; choose a preset: all bands move to it. Mute
+    the microphone by moving it with the Microphone tab open: within a few
+    seconds a badge beside the title and an icon in the device list say so, and
+    both go away when it is unmuted. Turn
     the wheel or press the button, then hide and show the window: the page
     shows what changed.
 

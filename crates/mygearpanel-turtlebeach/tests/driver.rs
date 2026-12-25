@@ -373,6 +373,28 @@ mod tests {
     }
 
     #[test]
+    fn mic_muted_is_read_and_followed_but_never_written() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.take_requests();
+        assert_eq!(
+            read(&mut headset, HeadsetSettingKind::MicMuted),
+            HeadsetSetting::MicMuted(false)
+        );
+
+        link.notify("Mic", r#""600":"1""#);
+        headset.battery().unwrap();
+        link.take_requests();
+        let muted = read(&mut headset, HeadsetSettingKind::MicMuted);
+        let result = headset.apply(Setting::Headset(HeadsetSetting::MicMuted(false)));
+
+        assert_eq!(muted, HeadsetSetting::MicMuted(true));
+        assert!(matches!(result, Err(Error::InvalidValue { .. })));
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+    }
+
+    #[test]
     fn apply_writes_one_value_and_remembers_it() {
         let link = Link::new();
         let mut headset = link.driver();

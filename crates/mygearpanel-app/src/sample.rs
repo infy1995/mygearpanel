@@ -184,6 +184,7 @@ fn headset_with_settings() -> DeviceView {
     let settings = [
         HeadsetSetting::AutoShutOff(AutoShutOff::After10Minutes),
         HeadsetSetting::WakeOnMotion(true),
+        HeadsetSetting::MicMuted(false),
         HeadsetSetting::MicSensitivity(level(100)),
         HeadsetSetting::MicMonitoring(level(30)),
         HeadsetSetting::NoiseGate(true),

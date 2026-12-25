@@ -21,9 +21,10 @@ pub(crate) const KEY_GAME_PRESET: u16 = 0x1210;
 pub(crate) const KEY_MIC_PRESET: u16 = 0x1310;
 
 /// Settings without a parameter, in the order they are read.
-const PLAIN_KINDS: [HeadsetSettingKind; 15] = [
+const PLAIN_KINDS: [HeadsetSettingKind; 16] = [
     HeadsetSettingKind::AutoShutOff,
     HeadsetSettingKind::WakeOnMotion,
+    HeadsetSettingKind::MicMuted,
     HeadsetSettingKind::MicSensitivity,
     HeadsetSettingKind::MicMonitoring,
     HeadsetSettingKind::NoiseGate,
@@ -141,6 +142,7 @@ pub(crate) fn address(kind: HeadsetSettingKind) -> (Record, u16) {
     match kind {
         HeadsetSettingKind::AutoShutOff => (Record::Status, 0x280),
         HeadsetSettingKind::WakeOnMotion => (Record::Status, 0x2E0),
+        HeadsetSettingKind::MicMuted => (Record::Mic, 0x600),
         HeadsetSettingKind::MicSensitivity => (Record::Mic, 0x610),
         HeadsetSettingKind::MicMonitoring => (Record::Mic, 0x620),
         HeadsetSettingKind::NoiseGate => (Record::Sound, 0x700),
@@ -189,8 +191,10 @@ pub(crate) fn encode_value(setting: HeadsetSetting) -> Option<i16> {
         HeadsetSetting::HearingBoostMode(value) => number_of(HEARING_BOOST_MODES, &value),
         HeadsetSetting::Wheel(value) => number_of(WHEEL_FUNCTIONS, &value).map(|number| number + 1),
         HeadsetSetting::Button(value) => number_of(BUTTON_FUNCTIONS, &value),
-        // The headset chooses "custom" itself when a band is changed.
-        HeadsetSetting::GamePreset(GamePreset::Custom)
+        // The headset chooses "custom" itself when a band is changed, and the
+        // microphone is muted by moving it.
+        HeadsetSetting::MicMuted(_)
+        | HeadsetSetting::GamePreset(GamePreset::Custom)
         | HeadsetSetting::MicPreset(MicPreset::Custom) => None,
         HeadsetSetting::GamePreset(value) => number_of(GAME_PRESETS, &value),
         HeadsetSetting::MicPreset(value) => number_of(MIC_PRESETS, &value),
@@ -211,6 +215,7 @@ pub(crate) fn decode_value(kind: HeadsetSettingKind, number: i16) -> Option<Head
             HeadsetSetting::AutoShutOff(value_of(AUTO_SHUT_OFF, number)?)
         }
         HeadsetSettingKind::WakeOnMotion => HeadsetSetting::WakeOnMotion(on()?),
+        HeadsetSettingKind::MicMuted => HeadsetSetting::MicMuted(on()?),
         HeadsetSettingKind::MicSensitivity => HeadsetSetting::MicSensitivity(level()?),
         HeadsetSettingKind::MicMonitoring => HeadsetSetting::MicMonitoring(level()?),
         HeadsetSettingKind::NoiseGate => HeadsetSetting::NoiseGate(on()?),
@@ -297,7 +302,7 @@ mod tests {
         let count = keys.len();
         keys.dedup();
 
-        assert_eq!(count, 37);
+        assert_eq!(count, 38);
         assert_eq!(keys.len(), count);
     }
 
@@ -322,16 +327,17 @@ mod tests {
                 let Some(setting) = decode_value(kind, number) else {
                     continue;
                 };
-                let is_custom = matches!(
+                let is_read_only = matches!(
                     setting,
-                    HeadsetSetting::GamePreset(GamePreset::Custom)
+                    HeadsetSetting::MicMuted(_)
+                        | HeadsetSetting::GamePreset(GamePreset::Custom)
                         | HeadsetSetting::MicPreset(MicPreset::Custom)
                 );
 
                 assert_eq!(setting.kind(), kind);
                 assert_eq!(
                     encode_value(setting),
-                    (!is_custom).then_some(number),
+                    (!is_read_only).then_some(number),
                     "{setting:?}"
                 );
             }

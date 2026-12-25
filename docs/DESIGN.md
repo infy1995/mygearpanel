@@ -125,6 +125,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
+| a state of a card that needs attention but is no failure (the microphone is muted) | `Badge`, beside the title with `Card::badge`; when it matters on every page, also `NavItem::note` in the sidebar |
 | a glyph next to text | `Icon` |
 | one device's battery level on the taskbar | `BatteryBadge` |
 

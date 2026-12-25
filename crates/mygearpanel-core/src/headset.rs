@@ -9,6 +9,9 @@ pub enum HeadsetSetting {
     AutoShutOff(AutoShutOff),
     /// Whether the headset wakes up when it is moved.
     WakeOnMotion(bool),
+    /// Whether the microphone is muted, by moving it on the headset. Only the
+    /// headset changes it, so it can be read but not applied.
+    MicMuted(bool),
     /// Microphone sensitivity.
     MicSensitivity(Level),
     /// How loud the wearer hears their own microphone.
@@ -60,6 +63,7 @@ impl HeadsetSetting {
         match self {
             Self::AutoShutOff(_) => HeadsetSettingKind::AutoShutOff,
             Self::WakeOnMotion(_) => HeadsetSettingKind::WakeOnMotion,
+            Self::MicMuted(_) => HeadsetSettingKind::MicMuted,
             Self::MicSensitivity(_) => HeadsetSettingKind::MicSensitivity,
             Self::MicMonitoring(_) => HeadsetSettingKind::MicMonitoring,
             Self::NoiseGate(_) => HeadsetSettingKind::NoiseGate,
@@ -88,6 +92,8 @@ pub enum HeadsetSettingKind {
     AutoShutOff,
     /// See [`HeadsetSetting::WakeOnMotion`].
     WakeOnMotion,
+    /// See [`HeadsetSetting::MicMuted`].
+    MicMuted,
     /// See [`HeadsetSetting::MicSensitivity`].
     MicSensitivity,
     /// See [`HeadsetSetting::MicMonitoring`].
@@ -125,6 +131,7 @@ impl fmt::Display for HeadsetSettingKind {
         let name = match self {
             Self::AutoShutOff => "auto shut-off",
             Self::WakeOnMotion => "wake on motion",
+            Self::MicMuted => "microphone mute",
             Self::MicSensitivity => "microphone sensitivity",
             Self::MicMonitoring => "microphone monitoring",
             Self::NoiseGate => "noise gate",

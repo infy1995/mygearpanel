@@ -1090,6 +1090,12 @@ fn sidebar(model: &Model) -> Element<Msg> {
                 Some(detail) => item.detail(detail),
                 None => item,
             };
+            let view = model.device_views.get(index);
+            let item = if view.is_some_and(headset_page::is_mic_muted) {
+                item.note(Glyph::MIC_OFF)
+            } else {
+                item
+            };
             let item = item
                 .selected(model.page == Page::Main && index == model.selected_device)
                 .on_click(Msg::SelectDevice(index));
@@ -1438,25 +1444,15 @@ mod tests {
 
     /// Returns every text `view` draws for `model`.
     fn texts(model: &Model) -> Vec<String> {
-        let theme = Theme::dark();
-        let mut canvas = RecordingCanvas::new();
-        let mut root = view(model);
-        root.layout(
-            mygearpanel_ui::Rect::new(0.0, 0.0, 1000.0, 800.0),
-            &mut canvas,
-            &theme,
-        );
-        root.paint(
-            &mut canvas,
-            &theme,
-            &mygearpanel_ui::element::Interaction::default(),
-        );
-        canvas.texts().into_iter().map(str::to_owned).collect()
+        painted(model)
+            .texts()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     }
 
-    /// Returns the texts the content panel paints (not the sidebar), in
-    /// order.
-    fn content_texts(model: &Model) -> Vec<String> {
+    /// Returns what the window with `model` draws.
+    fn painted(model: &Model) -> RecordingCanvas {
         let theme = Theme::dark();
         let mut canvas = RecordingCanvas::new();
         let mut root = view(model);
@@ -1471,6 +1467,13 @@ mod tests {
             &mygearpanel_ui::element::Interaction::default(),
         );
         canvas
+    }
+
+    /// Returns the texts the content panel paints (not the sidebar), in
+    /// order.
+    fn content_texts(model: &Model) -> Vec<String> {
+        let theme = Theme::dark();
+        painted(model)
             .calls()
             .iter()
             .filter_map(|call| match call {
@@ -2378,6 +2381,34 @@ mod tests {
         let effect = update(&mut model, Msg::ApplySetting(headset.key, custom));
         assert_eq!(effect, Effect::None);
         assert_eq!(model.pending_headset, []);
+    }
+
+    #[test]
+    fn view_headset_says_that_the_microphone_is_muted() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Microphone);
+        let text = model.strings().mic_muted.to_owned();
+        // On the page, and beside the headset in the list of devices.
+        let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::MIC_OFF);
+        let marks = |model: &Model| painted(model).calls().iter().filter(is_mark).count();
+        assert_eq!(marks(&model), 0);
+        assert!(!content_texts(&model).contains(&text));
+        for setting in &mut headset.settings {
+            if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
+                *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+            }
+        }
+
+        update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+        assert!(content_texts(&model).contains(&text));
+        assert_eq!(marks(&model), 2);
+        update(&mut model, Msg::SelectTab(0));
+        assert_eq!(marks(&model), 1);
+
+        update(&mut model, Msg::SelectTab(1));
+        headset.connection = None;
+        update(&mut model, Msg::DevicesChanged(vec![headset]));
+        assert!(!content_texts(&model).contains(&text));
+        assert_eq!(marks(&model), 0);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! `chart.rs` here, drawing with [`Canvas::polyline`](crate::Canvas::polyline)
 //! and a gradient fill.
 
+mod badge;
 mod banner;
 mod battery_badge;
 mod button;
@@ -30,6 +31,7 @@ mod surface;
 mod switch;
 mod tabs;
 
+pub use badge::Badge;
 pub use banner::{Banner, BannerTone};
 pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};

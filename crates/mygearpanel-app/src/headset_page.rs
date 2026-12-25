@@ -10,7 +10,8 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{self, Card, Choices, Switch};
+use mygearpanel_ui::theme::Glyph;
+use mygearpanel_ui::widget::{self, Badge, Card, Choices, Switch};
 
 use crate::app::{DeviceTab, Msg};
 use crate::devices::DeviceView;
@@ -103,7 +104,8 @@ const fn tab_of(kind: HeadsetSettingKind) -> DeviceTab {
         | Kind::HearingBoostLevel
         | Kind::GamePreset
         | Kind::EqualizerBand(Equalizer::Game, _) => DeviceTab::Sound,
-        Kind::MicSensitivity
+        Kind::MicMuted
+        | Kind::MicSensitivity
         | Kind::MicMonitoring
         | Kind::NoiseGate
         | Kind::NoiseGateLevel
@@ -136,6 +138,12 @@ pub(crate) fn reported(view: &DeviceView) -> impl Iterator<Item = HeadsetSetting
     })
 }
 
+/// Returns whether the microphone of the headset `view` is muted. While the
+/// headset is off that is not known.
+pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
+    view.connection.is_some() && reported(view).any(|it| it == HeadsetSetting::MicMuted(true))
+}
+
 /// Returns the content of `tab` of the headset `view`, showing `settings`.
 /// `notice` says why the controls are disabled.
 pub(crate) fn tab(
@@ -148,6 +156,7 @@ pub(crate) fn tab(
     let page = Page {
         key: view.key,
         enabled: view.connection.is_some(),
+        is_mic_muted: is_mic_muted(view),
         settings,
         strings,
     };
@@ -175,6 +184,7 @@ pub(crate) fn tab(
 struct Page<'a> {
     key: DeviceKey,
     enabled: bool,
+    is_mic_muted: bool,
     settings: Vec<HeadsetSetting>,
     strings: &'a Strings,
 }
@@ -318,6 +328,9 @@ impl Page<'_> {
             return None;
         }
         let mut card = Card::new().title(strings.microphone);
+        if self.is_mic_muted {
+            card = card.badge(Badge::new(Glyph::MIC_OFF, strings.mic_muted));
+        }
         if let Some(level) = sensitivity {
             card = card.child(self.level(
                 strings.mic_sensitivity,
@@ -573,6 +586,8 @@ pub(crate) const fn failure_name(kind: HeadsetSettingKind, strings: &Strings) ->
     match kind {
         Kind::AutoShutOff => strings.setting_auto_shut_off,
         Kind::WakeOnMotion => strings.setting_wake_on_motion,
+        // Never applied, so this message never comes.
+        Kind::MicMuted => strings.microphone,
         Kind::MicSensitivity => strings.setting_mic_sensitivity,
         Kind::MicMonitoring => strings.setting_mic_monitoring,
         Kind::NoiseGate | Kind::NoiseGateLevel => strings.setting_noise_gate,

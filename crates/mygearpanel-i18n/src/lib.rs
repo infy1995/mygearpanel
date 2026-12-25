@@ -315,6 +315,7 @@ mod tests {
                 strings.hub_lights,
                 strings.hub_light_first,
                 strings.hub_light_second,
+                strings.mic_muted,
                 strings.equalizer,
                 strings.preset_bass,
                 strings.preset_bass_and_treble,

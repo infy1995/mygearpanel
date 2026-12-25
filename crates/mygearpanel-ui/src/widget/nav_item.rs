@@ -22,6 +22,7 @@ impl<Msg> NavItem<Msg> {
                 glyph,
                 label: label.into(),
                 detail: None,
+                note: None,
                 selected: false,
             },
             on_click: None,
@@ -32,6 +33,14 @@ impl<Msg> NavItem<Msg> {
     #[must_use]
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.face.detail = Some(detail.into());
+        self
+    }
+
+    /// Returns the navigation item with `glyph` at its end, for a state that
+    /// needs attention.
+    #[must_use]
+    pub fn note(mut self, glyph: Glyph) -> Self {
+        self.face.note = Some(glyph);
         self
     }
 
@@ -67,6 +76,7 @@ struct NavItemFace {
     glyph: Glyph,
     label: String,
     detail: Option<String>,
+    note: Option<Glyph>,
     selected: bool,
 }
 
@@ -94,10 +104,12 @@ impl NavItemFace {
         Size::new(natural.width.min(max_width), natural.height)
     }
 
-    fn horizontal_overhead(theme: &Theme) -> f32 {
+    /// Returns the width that is left of and right of the text.
+    fn horizontal_overhead(&self, theme: &Theme) -> f32 {
         let pad_x = theme.spacing.m;
-        let gap = theme.spacing.m;
-        2.0 * pad_x + theme.metrics.icon_size + gap
+        let icon = theme.metrics.icon_size + theme.spacing.m;
+        let note = self.note.map_or(0.0, |_| icon);
+        2.0 * pad_x + icon + note
     }
 
     /// Measures the label and optional detail on one line, each no wider than
@@ -120,7 +132,7 @@ impl NavItemFace {
 impl Draw for NavItemFace {
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let pad_y = theme.spacing.s;
-        let overhead = Self::horizontal_overhead(theme);
+        let overhead = self.horizontal_overhead(theme);
         let max_text = if available.width.is_finite() {
             (available.width - overhead).max(0.0)
         } else {
@@ -167,8 +179,14 @@ impl Draw for NavItemFace {
         let icon_rect = Rect::new(rect.x + pad_x, rect.y, icon_size, rect.height);
         canvas.icon(self.glyph, icon_rect, icon_size, icon_color);
 
+        if let Some(glyph) = self.note {
+            let x = rect.right() - pad_x - icon_size;
+            let note_rect = Rect::new(x, rect.y, icon_size, rect.height);
+            canvas.icon(glyph, note_rect, icon_size, colors.warning);
+        }
+
         let text_x = rect.x + pad_x + icon_size + gap;
-        let text_w = (rect.width - Self::horizontal_overhead(theme)).max(0.0);
+        let text_w = (rect.width - self.horizontal_overhead(theme)).max(0.0);
         let (label_size, detail_size) = self.text_sizes(text_w, canvas, theme);
         let total_height = label_size.height + detail_size.map_or(0.0, |size| size.height);
         let top = rect.y + (rect.height - total_height) / 2.0;
@@ -315,6 +333,29 @@ mod tests {
         element.paint(&mut canvas, &theme, &interaction);
 
         assert_eq!(canvas.fill_colors(), vec![theme.colors.background]);
+    }
+
+    #[test]
+    fn nav_item_note_is_at_the_end_and_the_text_stops_before_it() {
+        let theme = Theme::dark();
+        let item = NavItem::<u8>::new(Glyph::HEADSET, "A headset with a very long name")
+            .note(Glyph::MIC_OFF);
+
+        let (_, canvas) = render(item, Size::new(160.0, 40.0), None);
+
+        let note = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::Icon {
+                glyph, rect, color, ..
+            } if *glyph == Glyph::MIC_OFF => Some((*rect, *color)),
+            _ => None,
+        });
+        let (note, color) = note.expect("the note is painted");
+        assert_eq!(color, theme.colors.warning);
+        assert_eq!(note.right(), 160.0 - theme.spacing.m);
+        assert!(canvas.calls().iter().all(|call| match call {
+            DrawCall::Text { rect, .. } => rect.right() <= note.x,
+            _ => true,
+        }));
     }
 
     #[test]

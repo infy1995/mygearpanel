@@ -89,6 +89,8 @@ impl Glyph {
     pub const CHEVRON_RIGHT: Self = Self('\u{E76C}');
     /// An arrow pointing left, for going back a page.
     pub const BACK: Self = Self('\u{E72B}');
+    /// A crossed-out microphone.
+    pub const MIC_OFF: Self = Self('\u{F781}');
     /// A triangle with an exclamation mark, for warnings.
     pub const WARNING: Self = Self('\u{E7BA}');
     /// A circle with an exclamation mark, for failures.
@@ -550,6 +552,16 @@ mod tests {
 
             assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
         }
+    }
+
+    #[test]
+    fn theme_text_of_a_badge_on_a_card_has_enough_contrast() {
+        let colors = Theme::dark().colors;
+        let background = blend(colors.warning_subtle, colors.surface);
+
+        let ratio = contrast_ratio(colors.text, background);
+
+        assert!(ratio >= 4.5, "contrast {ratio:.2}");
     }
 
     #[test]

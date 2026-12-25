@@ -92,6 +92,9 @@ pub struct Strings {
     pub hearing_boost_legacy: &'static str,
     /// Slider for how much the game sounds are amplified: "Strength".
     pub hearing_boost_level: &'static str,
+    /// Beside the title of the microphone card while the microphone is muted:
+    /// "Muted".
+    pub mic_muted: &'static str,
     /// Slider for the sensitivity of the microphone: "Sensitivity".
     pub mic_sensitivity: &'static str,
     /// Slider for how loud the wearer hears their own voice, also a function of the wheel:
