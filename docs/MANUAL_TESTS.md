@@ -163,6 +163,10 @@ still to be done by hand.
     that iCUE runs, the controls are disabled, and the CPU use of MyGearPanel in
     Task Manager stays near zero. Quit iCUE: the keyboard is connected again
     without a click. Put the old values back.
+25. **Explanations.** On the page of a mouse click the "i" beside a name: the
+    explanation opens above it and nothing on the page moves. It closes with a
+    second click, a click elsewhere (which also does what was clicked), Escape,
+    Tab and the mouse wheel.
 
 ## Results
 
@@ -196,4 +200,5 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 20 Silent connection | sandbox, 2026-12-22, a local server that goes silent, limit shortened to 5 s: OK, the check and the download give up with the message, "Try again" installs the update; with the internet cut behind a router: not yet run |
 | 21 OLED live stats, lock and sleep | contributor's desktop (Apex Pro `1038:1610`), 2026-12-21: OK, OLED clears to black on sleep and app exit and redraws on wake; lock (`Win+L`): not yet run; dual-GPU laptop check: not yet run |
 | 22 Apex Pro lighting and brightness | contributor's desktop (Apex Pro `1038:1610`), 2026-12-22: OK, fresh start leaves onboard lighting untouched, static color / presets / RGB / brightness verified across all 112 keys, restart restores saved static color and brightness, switching back to Onboard restores onboard lighting; sleep/wake: not yet run (re-sync on wake is unit-tested) |
-| 24 Corsair K100 RGB | not yet run |
+| 24 Corsair K100 RGB | owner's desktop (K100 RGB by cable), 2026-12-25: OK; with the new texts about the restart and the processor load: not yet run |
+| 25 Explanations | not yet run |
