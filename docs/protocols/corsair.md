@@ -6,7 +6,7 @@ The USB HID protocol of newer Corsair keyboards and mice, which other
 projects call "Bragi". These notes cover the K100 RGB only. Our knowledge
 comes from public projects, from what the keyboard tells Windows about itself,
 from one [recording](captures/corsair-k100-rgb.md) of the vendor app at work
-[C] and from a test of our own requests on the keyboard [T].
+[C] and from two tests of our own requests on the keyboard [T] [T2].
 
 ## Device IDs
 
@@ -110,6 +110,10 @@ Notes:
 - While the computer is in control, the lock button only sends an event. The
   program then writes `0x45` itself [C].
 - The vendor app gives control back with `0x03` = `1` and nothing else [C].
+- While the computer is in control the keyboard still types all normal keys
+  itself, also after the program that took the control has ended [T2].
+- Unplugged while the computer is in control, it comes back controlling itself
+  and with its own lights [T2].
 
 ### Lighting
 
@@ -165,9 +169,11 @@ shortcut lock). **single source** [C]
 
 - Request: `00 08 12`
 - Notes: sent every 50 s [S2], every 20 s [S4], or 68 s apart by the vendor
-  app [C] while the computer controls the keyboard. What the keyboard does
-  without it is open.
-- Source: [S2], [S4], [C]
+  app [C] while the computer controls the keyboard.
+- Without any request the keyboard takes the control back by itself after
+  about a minute and shows its own lights again [T2]. So it also recovers when
+  the program that took the control ends without giving it back.
+- Source: [S2], [S4], [C], [T2]
 
 ### Keys the keyboard types itself
 
@@ -196,7 +202,8 @@ show them, and never put them in a capture file.
 The volume roller sends keys `103` (up) and `104` (down), pressing the wheel
 sends key `137`. The wheel and the roller of the recorded keyboard are worn:
 one step gives a burst of reports in both directions within milliseconds, so
-this recording cannot confirm the direction of the wheel.
+this recording cannot confirm the direction of the wheel. In [T2] one movement
+gave 26 reports within 0.2 s, 15 forwards and 11 backwards.
 
 Source: [S2], [S4], [C]
 
@@ -204,8 +211,8 @@ Source: [S2], [S4], [C]
 
 Never send these to a device before our own recording explains them.
 
-- What happens without the keep alive, and when the program that took
-  control ends without giving it back?
+- Does the keep alive alone hold the control, and what is the longest safe time
+  between two of them?
 - The vendor app also writes `0x09`, `0x0A`, `0x38` and `0x39` when it takes
   over [C]; [S4] uses them for a switch debounce time. Not needed so far.
 - Onboard profiles (lighting layers, macros, wheel modes; 8 MB of storage
@@ -225,6 +232,10 @@ from it.
   [captures/corsair-k100-rgb.md](captures/corsair-k100-rgb.md).
 - [T] Our test of 2026-12-25 on the owner's keyboard with the vendor app
   closed: brightness 50 % and 92 %, polling rate 1000 and 8000 Hz.
+- [T2] Our second test of 2026-12-25 on the same keyboard, vendor app closed:
+  one color on all lights, 150 s without a request, a program that ends
+  without giving the control back, and unplugging in that state. The owner
+  watched the lights and typed.
 - [S2] ckb-next, the daemon's Bragi files, and its issues
   [#1037](https://github.com/ckb-next/ckb-next/issues/1037) and
   [#1340](https://github.com/ckb-next/ckb-next/issues/1340):
