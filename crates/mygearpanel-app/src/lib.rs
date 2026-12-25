@@ -45,6 +45,7 @@ pub mod oled;
 pub mod options;
 pub mod preferences;
 pub mod sample;
+mod setting_rows;
 pub mod settings_store;
 pub mod simulated;
 pub mod updates;

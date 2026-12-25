@@ -66,8 +66,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `ProgressBar`,
-    `RingGauge`, `SegmentedControl`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
+    `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `ProgressBar`,
+    `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the
     next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.

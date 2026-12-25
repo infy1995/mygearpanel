@@ -217,6 +217,10 @@ pub struct Strings {
     pub connection_cable: &'static str,
     /// Mouse sensitivity, as a tile caption and a card title: "Sensitivity".
     pub sensitivity: &'static str,
+    /// Name of a slider below buttons with common values: "Exact value".
+    pub exact_value: &'static str,
+    /// Note below the settings of a mouse, which does not keep them itself.
+    pub values_kept_by_app: &'static str,
     /// Unit of mouse sensitivity: "DPI".
     pub unit_dpi: &'static str,
     /// Which DPI step is active, e.g. "Stage 3 of 4".

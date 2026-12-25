@@ -89,6 +89,8 @@ pub(crate) const PL: Strings = Strings {
     connection_wireless: "Odbiornik bezprzewodowy",
     connection_cable: "Kabel",
     sensitivity: "Czułość",
+    exact_value: "Dokładna wartość",
+    values_kept_by_app: "MyGearPanel ustawia te wartości po każdym podłączeniu myszy.",
     unit_dpi: "DPI",
     dpi_stage,
     dpi_hint: "Niższe wartości dają precyzyjniejsze celowanie, wyższe – szybsze obroty.",

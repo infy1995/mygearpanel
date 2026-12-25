@@ -203,6 +203,8 @@ mod tests {
                 strings.low_battery_title,
                 strings.oled_display,
                 strings.oled_live_stats,
+                strings.exact_value,
+                strings.values_kept_by_app,
                 strings.oled_refresh_interval,
                 strings.oled_metrics,
                 strings.oled_metric_clock,

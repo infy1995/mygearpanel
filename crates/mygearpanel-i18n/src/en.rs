@@ -86,6 +86,8 @@ pub(crate) const EN: Strings = Strings {
     connection_wireless: "Wireless receiver",
     connection_cable: "Cable",
     sensitivity: "Sensitivity",
+    exact_value: "Exact value",
+    values_kept_by_app: "MyGearPanel applies these values every time the mouse connects.",
     unit_dpi: "DPI",
     dpi_stage,
     dpi_hint: "Lower values give finer aim, higher values faster turns.",

@@ -11,11 +11,12 @@ use std::rc::Rc;
 
 use mygearpanel_core::{Connection, Dpi, DpiRange, LiftOff, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Card, Label, NumberField, SegmentedControl, Slider, Switch};
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
+use mygearpanel_ui::Element;
+use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
+use crate::setting_rows::{device_page, muted, slider_row};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
@@ -39,31 +40,17 @@ pub(crate) fn settings(
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.connection.is_some();
-    let side: Vec<Element<Msg>> = [
-        lift_off_card(view, enabled, strings),
+    let cards = [
+        dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, enabled, strings)),
         polling_rate_card(view, enabled, strings),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let mut cards = Vec::new();
-    if let Some(dpi) = dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, enabled, strings)) {
-        cards.push(dpi.width(Length::Fill));
-    }
-    if !side.is_empty() {
-        cards.push(Element::column(side).spacing(Space::Xl).width(Length::Fill));
-    }
-    let row = Element::row(cards).spacing(Space::Xl).align(Align::Start);
-    if enabled {
-        return row;
-    }
-    Element::column(vec![
-        Label::new(strings.not_connected_hint)
-            .role(TextRole::Muted)
-            .into(),
-        row,
-    ])
-    .spacing(Space::M)
+        lift_off_card(view, enabled, strings),
+    ];
+    device_page(
+        cards.into_iter().flatten().collect(),
+        Some(strings.values_kept_by_app),
+        enabled,
+        strings,
+    )
 }
 
 /// Returns the X and Y sensitivity of `view`: the saved X/Y values, or the
@@ -177,34 +164,30 @@ fn dpi_card(
         .iter()
         .position(|&preset| !separate && preset == x.get())
         .unwrap_or(presets.len());
-    let presets = SegmentedControl::new(
+    let presets = Choices::new(
         presets
             .into_iter()
             .map(|preset| (preset.to_string(), Msg::SetDpi(key, DpiAxis::Both, preset))),
         selected,
     )
     .enabled(enabled);
-    let slider = |axis: DpiAxis, name: Option<&str>, value: Dpi| {
-        let children = name
-            .map(|name| Label::new(name).into())
-            .into_iter()
-            .chain([dpi_slider(&range, value, enabled, strings, move |dpi| {
+    let slider = |axis: DpiAxis, name: &str, value: Dpi| {
+        slider_row(
+            name,
+            dpi_slider(&range, value, enabled, move |dpi| {
                 Msg::SetDpi(key, axis, dpi.get())
-            })])
-            .collect();
-        Element::row(children)
-            .key(name)
-            .spacing(Space::M)
-            .align(Align::Center)
-            .width(Length::Fill)
+            }),
+        )
     };
-    let mut card = Card::new().title(strings.sensitivity).child(presets);
+    let mut card = Card::new()
+        .title(format!("{} ({})", strings.sensitivity, strings.unit_dpi))
+        .child(presets);
     // Axis names are the same in every language.
     card = if separate {
-        card.child(slider(DpiAxis::X, Some("X"), x))
-            .child(slider(DpiAxis::Y, Some("Y"), y))
+        card.child(slider(DpiAxis::X, "X", x))
+            .child(slider(DpiAxis::Y, "Y", y))
     } else {
-        card.child(slider(DpiAxis::Both, None, x))
+        card.child(slider(DpiAxis::Both, strings.exact_value, x))
     };
     if has_xy {
         let switch = Switch::new(strings.dpi_separate_xy, separate);
@@ -227,7 +210,6 @@ pub(crate) fn dpi_slider(
     range: &Rc<DpiRange>,
     value: Dpi,
     enabled: bool,
-    strings: &Strings,
     on_set: impl Fn(Dpi) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
     let set = move |dpi: Dpi| (dpi != value).then(|| on_set(dpi));
@@ -239,7 +221,6 @@ pub(crate) fn dpi_slider(
         let typed = Rc::clone(range);
         let stepped = Rc::clone(range);
         NumberField::new(value.get())
-            .unit(strings.unit_dpi)
             .digits(DPI_DIGITS)
             .enabled(enabled)
             .on_commit(move |number| set(typed.nearest(number)))
@@ -290,9 +271,9 @@ fn lift_off_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Option<
     Some(
         Card::new()
             .title(strings.lift_off)
-            .child(SegmentedControl::new(options, selected).enabled(enabled))
-            .child(Label::new(strings.lift_off_hint).role(TextRole::Muted))
-            .child(Label::new(strings.lift_off_auto_hint).role(TextRole::Muted))
+            .child(Choices::new(options, selected).enabled(enabled))
+            .child(muted(strings.lift_off_hint))
+            .child(muted(strings.lift_off_auto_hint))
             .into(),
     )
 }
@@ -321,16 +302,13 @@ fn polling_rate_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Opt
     });
     let card = Card::new()
         .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
-        .child(SegmentedControl::new(options, selected).enabled(enabled));
+        .child(Choices::new(options, selected).enabled(enabled));
     // While not connected, the rates are those of the last connection.
     let connection = match view.last_connection {
         Connection::Wireless => strings.rates_wireless,
         Connection::Wired => strings.rates_wired,
     };
-    Some(
-        card.child(Label::new(connection).role(TextRole::Muted))
-            .into(),
-    )
+    Some(card.child(muted(connection)).into())
 }
 
 #[cfg(test)]

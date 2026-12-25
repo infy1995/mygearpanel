@@ -16,9 +16,9 @@ MyGearPanel is dark, flat and calm, and feels at home on Windows 11. Its own
 look comes from the layout and the palette, not from decoration:
 
 - a sidebar with the devices on the left, Settings pinned at its bottom;
-- borderless cards on a slightly lighter surface, with a muted semibold title
-  *above* the card;
-- capsule shapes for segmented controls and tabs;
+- one column of borderless cards on a slightly lighter surface, each with its
+  semibold title inside;
+- separate buttons for a choice, capsules for tabs;
 - graphite with a teal tint, and teal as the only brand color.
 
 What we avoid, so the app does not look like other tools:
@@ -26,7 +26,7 @@ What we avoid, so the app does not look like other tools:
 - device pills along the top of the window;
 - a header with a ring gauge and a big name with the percentage on the right;
 - tabs underlined with a line;
-- cards with a thin border and the title inside.
+- cards with a thin border, and two columns of cards side by side.
 
 Show less, not more: one idea per card, no ornament, no second accent color.
 
@@ -38,18 +38,19 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | ----- | ------- |
 | `sidebar`, `background`, `surface` | three steps of depth: the sidebar rail, the window, cards. Content sits on `surface`; nothing deeper than a card inside a card |
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `background` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card: segmented controls, secondary buttons, number fields |
+| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab |
 | `track` | the unfilled part of sliders, progress bars and gauges |
-| `border` | a rare thin outline (a focusable control that needs an edge); cards never use it |
-| `accent` and its states | the brand color: the selected segment or tab, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
+| `border` | a rare thin outline (a focusable control that needs an edge); cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
+| `accent` and its states | the brand color: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
 | `accent_subtle` | a faint tint behind a selected or connected item |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
 | `success`, `warning`, `danger` (and `warning_subtle`, `danger_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
 | `link` | clickable text |
 | `focus` | the keyboard focus ring only |
 
-Rules: the accent marks *selection and action*, never decoration, and never
-a state such as "good" (that is `success`). Do not tint text with the accent.
+Rules: the accent marks *chosen values and actions*, never decoration, and
+never a state such as "good" (that is `success`). Do not tint text with the accent.
+The selected tab is a place, not a value, so it is not in the accent color.
 A state is never shown by color alone: add an icon or a word.
 
 ## Typography
@@ -59,13 +60,13 @@ Text is chosen by purpose with `TextRole`; sizes and weights are tokens.
 | Role | Where |
 | ---- | ----- |
 | `PageTitle` | the page title: the device name, "Settings" |
-| `SectionTitle` | the muted semibold title above a card (body size) |
+| `SectionTitle` | the semibold title at the top of a card (body size) |
 | `CardTitle` | the app name at the top of the sidebar; not inside cards |
 | `Body` | normal text and values |
 | `Muted` | explanations, notes, hints under controls |
 | `Caption` | the muted line under the device name, the second line of a sidebar item, group captions such as "Devices" |
 | `Display` | one large number, e.g. a DPI value in a tile |
-| `Control`, `ControlSelected` | text inside buttons, segments and tabs (the selected one is semibold) |
+| `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
 | `Link` | clickable text |
 
 A text that must stay on one line (a device name in the sidebar) is drawn
@@ -87,15 +88,25 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Device page**: the device name (`PageTitle`), a muted line with the
   connection and battery, then the tabs, then the sections. The tab row
   appears only when the device has two or more tabs; a page with one tab has
-  no row.
-- **Sections**: a `Card` with a `SectionTitle` above it. Cards that sit side
-  by side keep their own heights; do not stretch them to match.
+  no row. A tab with things that are rarely changed ("Device") comes last.
+- **Cards**: one column, all as wide as the content, which stops growing at
+  `content_max_width`. A page of a device is built with the helpers in
+  `crates/mygearpanel-app/src/setting_rows.rs`, so all devices look the same.
+- **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
+  controls, then the hint. A choice goes *below* its name. A `Switch` has its
+  name on the left and the track at the right edge; as the only thing in a
+  card it carries the title (`Switch::as_title`). A `Slider` has its name on
+  the left (`slider_row`) and its value in a field on the right. The current
+  value is not repeated in the title.
+- **Below the cards**: one muted sentence says where the values are kept
+  (applied by MyGearPanel, or stored in the device). Settings of the app, such
+  as the battery on the taskbar, come after it.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
-  between a title and its card; `M` between controls inside a card; `L`
-  inside a card (padding); `Xl` between sections of a page, between
-  stacked cards and between columns; `Xxl` and `Xl` for the page margin. Use the
-  same step for the same job on every page.
+  between a title and its controls and between the buttons of a choice; `M`
+  between controls inside a card and between cards; `L` inside a card
+  (padding) and between the header, the tabs and the cards; `Xxl` and `Xl`
+  for the page margin. Use the same step for the same job on every page.
 - The window has a minimum size; a page must stay readable at it in both
   languages (check with screenshots, Polish texts are longer).
 
@@ -103,15 +114,15 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 
 | Need | Widget |
 | ---- | ------ |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `SegmentedControl` |
+| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
 | a preset RGB color | `ColorSwatch` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it |
+| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
-| a group of related controls | `Card` with a section title |
+| a group of related controls | `Card` with a title |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a glyph next to text | `Icon` |
 | one device's battery level on the taskbar | `BatteryBadge` |
@@ -127,12 +138,12 @@ its page, with the controls disabled and a note why.
   `text_on_accent` on the accent states. The theme tests enforce this; a new
   color token or a text on a new surface is added to those tests.
 - Everything that can be clicked can be reached with the keyboard: Tab and
-  Shift+Tab move between sidebar items, segments, tabs and buttons, Enter or
+  Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
   Space activates. Arrow keys adjust sliders, Up and Down step a number
   field. The focused element shows the `focus` ring. It keeps the focus when
   the page changes around it; when the element itself goes away, no other
-  element gets the focus. Segmented controls and tabs take no arrow keys: each
-  segment or tab is a stop of its own.
+  element gets the focus. Choices and tabs take no arrow keys: each
+  button or tab is a stop of its own.
 - Meaning is never carried by color alone (see Colors).
 
 ## Wording
@@ -145,8 +156,9 @@ its page, with the controls disabled and a note why.
 - Every text is a field of `Strings` with an English and a Polish value, and
   the Polish reads like a Polish app (see
   [CONTRIBUTING.md](../CONTRIBUTING.md#translations)).
-- Units and product names are not translated; units follow the value
-  ("1600 DPI", "1000 Hz").
+- Units and product names are not translated. In a sentence the unit follows
+  the value ("1600 DPI"); above controls it is in the name ("Sensitivity
+  (DPI)").
 - Section titles are nouns ("Sensitivity"), buttons are verbs ("Check for
   updates"), states are plain words ("Not connected", "Charging").
 

@@ -133,9 +133,9 @@ pub enum TextRole {
     Muted,
     /// Small muted text, e.g. above a value.
     Caption,
-    /// The title of a card.
+    /// The name of the app in the sidebar.
     CardTitle,
-    /// The title of a section, above its card: small, semibold and muted.
+    /// The title of a card with settings: as large as normal text, semibold.
     SectionTitle,
     /// The title of a page or of the app.
     PageTitle,
@@ -160,7 +160,7 @@ pub struct Colors {
     pub surface: Color,
     /// A card or row under the mouse.
     pub surface_hover: Color,
-    /// Controls on a surface: secondary buttons, segmented controls.
+    /// Controls on a surface: secondary buttons, choices, the selected tab.
     pub control: Color,
     /// A control under the mouse.
     pub control_hover: Color,
@@ -278,6 +278,11 @@ pub struct Metrics {
     pub control_height: f32,
     /// Horizontal padding inside buttons, segments and tabs.
     pub control_padding: f32,
+    /// Largest width of the content of a page, so a switch stays near its
+    /// label in a wide window.
+    pub content_max_width: f32,
+    /// Width of the labels before sliders, so all sliders start in one line.
+    pub row_label_width: f32,
     /// Width of the sidebar navigation rail.
     pub sidebar_width: f32,
     /// Height of navigation items in the sidebar.
@@ -391,6 +396,8 @@ impl Theme {
                 focus_width: 2.0,
                 control_height: 32.0,
                 control_padding: 14.0,
+                content_max_width: 760.0,
+                row_label_width: 160.0,
                 sidebar_width: 232.0,
                 nav_item_height: 40.0,
                 nav_bar_width: 3.0,
@@ -423,10 +430,11 @@ impl Theme {
             TextRole::Muted => (sizes.body, FontWeight::Regular, colors.text_muted),
             TextRole::Caption => (sizes.caption, FontWeight::Regular, colors.text_muted),
             TextRole::CardTitle => (sizes.card_title, FontWeight::Semibold, colors.text),
-            TextRole::SectionTitle => (sizes.body, FontWeight::Semibold, colors.text_muted),
             TextRole::PageTitle => (sizes.page_title, FontWeight::Semibold, colors.text),
             TextRole::Display => (sizes.display, FontWeight::Bold, colors.text),
-            TextRole::ControlSelected => (sizes.body, FontWeight::Semibold, colors.text),
+            TextRole::SectionTitle | TextRole::ControlSelected => {
+                (sizes.body, FontWeight::Semibold, colors.text)
+            }
             TextRole::Link => (sizes.body, FontWeight::Regular, colors.link),
         };
         TextStyle {
@@ -488,14 +496,14 @@ mod tests {
     }
 
     #[test]
-    fn theme_section_title_is_muted_semibold_body_size() {
+    fn theme_section_title_is_semibold_body_text() {
         let theme = Theme::dark();
 
         let style = theme.text_style(TextRole::SectionTitle);
 
         assert_eq!(style.size, 14.0);
         assert_eq!(style.weight, FontWeight::Semibold);
-        assert_eq!(style.color, theme.colors.text_muted);
+        assert_eq!(style.color, theme.colors.text);
     }
 
     #[test]

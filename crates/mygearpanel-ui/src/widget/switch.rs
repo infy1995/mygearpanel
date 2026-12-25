@@ -5,7 +5,11 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, TextRole, Theme};
 
-/// A small track with a knob, on the right when on, followed by a label.
+/// A label with a small track at the right edge; the knob in the track is on
+/// the right when on.
+///
+/// In a column the switch is as wide as the column, so all switches of a page
+/// are in one line, and a click anywhere on it counts.
 ///
 /// Clicking it sends its message; the app then shows the new state. A
 /// switch without a message ([`Switch::on_toggle`]) is shown disabled.
@@ -23,6 +27,7 @@ impl<Msg> Switch<Msg> {
                 label: label.into(),
                 on,
                 enabled: false,
+                is_title: false,
             },
             on_toggle: None,
         }
@@ -33,6 +38,14 @@ impl<Msg> Switch<Msg> {
     pub fn on_toggle(mut self, msg: Msg) -> Self {
         self.on_toggle = Some(msg);
         self.face.enabled = true;
+        self
+    }
+
+    /// Returns the switch with its label as the title of the card it is in,
+    /// for a card with one setting that can be off.
+    #[must_use]
+    pub const fn as_title(mut self) -> Self {
+        self.face.is_title = true;
         self
     }
 }
@@ -54,6 +67,7 @@ struct SwitchFace {
     label: String,
     on: bool,
     enabled: bool,
+    is_title: bool,
 }
 
 impl SwitchFace {
@@ -65,7 +79,11 @@ impl SwitchFace {
         };
         TextStyle {
             color,
-            ..theme.text_style(TextRole::Control)
+            ..theme.text_style(if self.is_title {
+                TextRole::SectionTitle
+            } else {
+                TextRole::Control
+            })
         }
     }
 
@@ -78,7 +96,7 @@ impl SwitchFace {
             (true, true) if active => (colors.accent_hover, colors.text_on_accent),
             (true, true) => (colors.accent, colors.text_on_accent),
             (true, false) if active => (colors.control_hover, colors.text),
-            (true, false) => (colors.control, colors.text),
+            (true, false) => (colors.track, colors.text),
         }
     }
 }
@@ -97,7 +115,7 @@ impl Draw for SwitchFace {
         let metrics = &theme.metrics;
         let (track_color, knob_color) = self.colors(theme, state);
         let track = Rect::new(
-            rect.x,
+            rect.right() - metrics.switch_width,
             rect.y + (rect.height - metrics.switch_height) / 2.0,
             metrics.switch_width,
             metrics.switch_height,
@@ -109,7 +127,8 @@ impl Draw for SwitchFace {
             canvas.stroke_rect(
                 track.inset(border / 2.0, border / 2.0),
                 radius,
-                Stroke::solid(theme.colors.border, border),
+                // The track alone hardly differs from the card.
+                Stroke::solid(theme.colors.text_muted, border),
             );
         }
         let inset = theme.spacing.xs;
@@ -121,7 +140,10 @@ impl Draw for SwitchFace {
         };
         let knob = Rect::new(knob_x, track.y + inset, diameter, diameter);
         canvas.fill_rect(knob, diameter / 2.0, Fill::Solid(knob_color));
-        let (_, label) = rect.split_left(metrics.switch_width + theme.spacing.s);
+        let label = Rect {
+            width: rect.width - metrics.switch_width - theme.spacing.s,
+            ..rect
+        };
         canvas.text(&self.label, label, &self.text_style(theme));
     }
 }
@@ -165,10 +187,24 @@ mod tests {
         );
         assert_eq!(
             off.fill_colors(),
-            vec![theme.colors.control, theme.colors.text]
+            vec![theme.colors.track, theme.colors.text]
         );
         assert!(knob(&on).x > knob(&off).x);
         assert_eq!(on.texts(), vec!["XY"]);
+    }
+
+    #[test]
+    fn switch_track_is_at_the_right_edge() {
+        let theme = Theme::dark();
+
+        let (_, canvas) = render(
+            Switch::new("XY", true).on_toggle(1),
+            Size::new(200.0, 32.0),
+            None,
+        );
+
+        let right = knob(&canvas).right();
+        assert!((right - (200.0 - theme.spacing.xs)).abs() < 0.01, "{right}");
     }
 
     #[test]

@@ -10,8 +10,8 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, ColorSwatch, Label, NavItem, ProgressBar, RingGauge,
-    SegmentedControl, Sidebar, StatTile, Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Label, NavItem, ProgressBar,
+    RingGauge, Sidebar, StatTile, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Space, TextRole};
 
@@ -154,7 +154,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
-            section("Card, SegmentedControl", settings(gallery, strings)),
+            section("Card, Choices", settings(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("ColorSwatch", color_swatches(gallery)),
@@ -241,14 +241,14 @@ fn battery_badges() -> Element<Msg> {
 }
 
 fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
-    let dpi = SegmentedControl::new(
+    let dpi = Choices::new(
         DPI_STEPS
             .iter()
             .enumerate()
             .map(|(index, dpi)| (dpi.to_string(), gallery_msg(GalleryMsg::SelectDpi(index)))),
         gallery.dpi,
     );
-    let rates = SegmentedControl::new(
+    let rates = Choices::new(
         PollingRate::ALL.iter().enumerate().map(|(index, rate)| {
             (
                 rate.as_hz().to_string(),
@@ -257,7 +257,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         }),
         gallery.polling_rate,
     );
-    equal_row(vec![
+    Element::column(vec![
         Card::new()
             .title(strings.sensitivity)
             .child(dpi)
@@ -269,6 +269,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .child(Label::new(strings.polling_rate_hint).role(TextRole::Muted))
             .into(),
     ])
+    .spacing(Space::M)
 }
 
 fn banners(strings: &Strings) -> Element<Msg> {
@@ -292,7 +293,7 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     };
     let value = range.nearest(gallery.sensitivity);
     let slider = |enabled| {
-        mouse_page::dpi_slider(&range, value, enabled, strings, |dpi| {
+        mouse_page::dpi_slider(&range, value, enabled, |dpi| {
             gallery_msg(GalleryMsg::SetSensitivity(dpi.get()))
         })
     };
@@ -312,7 +313,7 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .child(slider(false))
             .child(switch)
             .child(
-                SegmentedControl::new(
+                Choices::new(
                     DPI_STEPS.map(|dpi| (dpi.to_string(), gallery_msg(GalleryMsg::SelectDpi(0)))),
                     gallery.dpi,
                 )

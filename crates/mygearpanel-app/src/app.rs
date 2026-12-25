@@ -11,8 +11,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Icon, IconTone, Label, NavItem, ProgressBar,
-    SegmentedControl, Sidebar, Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, NavItem, ProgressBar,
+    Sidebar, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
@@ -1046,10 +1046,13 @@ fn sidebar(model: &Model) -> Element<Msg> {
 }
 
 fn shell(model: &Model, sections: Vec<Element<Msg>>) -> Element<Msg> {
-    let content = Element::column(sections)
+    let sections = Element::column(sections)
+        .spacing(Space::L)
+        .max_width_from_theme(|theme| theme.metrics.content_max_width);
+    // The margin scrolls too, so the mouse wheel works all over the content.
+    let content = Element::column(vec![sections])
         .key(model.page)
         .padding(Space::Xxl, Space::Xl)
-        .spacing(Space::Xl)
         .width(Length::Fill)
         .scrollable();
     Element::row(vec![sidebar(model), content]).align(Align::Stretch)
@@ -1131,14 +1134,6 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     }
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
     if let Some(view) = model.device_views.get(model.selected_device) {
-        if view.capabilities.battery {
-            let on = model.preferences.show_on_taskbar(view.key);
-            sections.push(
-                Switch::new(strings.show_on_taskbar, on)
-                    .on_toggle(Msg::SetShowOnTaskbar(view.key, !on))
-                    .into(),
-            );
-        }
         let tabs = device_tabs(view);
         let tab_items: Vec<(String, Msg)> = tabs
             .iter()
@@ -1155,30 +1150,38 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
             sections.push(bar);
         }
+        let mut cards = Vec::new();
         if let Some(active) = tabs.get(model.selected_tab) {
-            match active {
+            cards.push(match active {
                 DeviceTab::Settings => {
                     let separate = model.separate_xy.contains(&view.key);
                     let dpi = shown_dpi_xy(model, view);
-                    sections.push(mouse_page::settings(view, dpi, separate, strings));
+                    mouse_page::settings(view, dpi, separate, strings)
                 }
                 DeviceTab::Lighting => {
                     let lighting = shown_lighting(model, view);
-                    sections.push(keyboard_page::lighting_tab(view, lighting, strings));
+                    keyboard_page::lighting_tab(view, lighting, strings)
                 }
                 DeviceTab::Oled => {
                     let oled = model.preferences.oled_config(view.key);
-                    sections.push(keyboard_page::oled_tab(view, &oled, strings));
+                    keyboard_page::oled_tab(view, &oled, strings)
                 }
-            }
+            });
         }
+        // Not a setting of the device, so it comes after them; it can be
+        // changed while the device is not connected.
+        if view.capabilities.battery {
+            let on = model.preferences.show_on_taskbar(view.key);
+            let switch = Switch::new(strings.show_on_taskbar, on)
+                .as_title()
+                .on_toggle(Msg::SetShowOnTaskbar(view.key, !on));
+            cards.push(Card::new().child(switch).into());
+        }
+        sections.push(Element::column(cards).spacing(Space::M));
     }
     // The same control of another device is another control: the keyboard
     // focus must not move there.
-    Element::column(sections)
-        .spacing(Space::Xl)
-        .width(Length::Fill)
-        .key(&device.ids)
+    Element::column(sections).spacing(Space::L).key(&device.ids)
 }
 
 /// Returns the settings page: language, running in the background, update
@@ -1214,11 +1217,14 @@ fn settings_page(model: &Model) -> Element<Msg> {
         Label::new(strings.settings)
             .role(TextRole::PageTitle)
             .into(),
-        // Not by its title, which changes with the language just picked.
-        Element::from(language).key("language"),
-        background.into(),
-        updates_card(model),
-        about.into(),
+        Element::column(vec![
+            // Not by its title, which changes with the language just picked.
+            Element::from(language).key("language"),
+            background.into(),
+            updates_card(model),
+            about.into(),
+        ])
+        .spacing(Space::M),
     ];
     shell(model, sections).on_escape(Msg::ShowPage(Page::Main))
 }
@@ -1302,13 +1308,13 @@ fn updates_card(model: &Model) -> Element<Msg> {
     card.into()
 }
 
-/// Returns the language picker: one segment per language.
+/// Returns the language picker: one button per language.
 fn language_picker(current: Language) -> Element<Msg> {
     let selected = Language::ALL
         .iter()
         .position(|language| *language == current)
         .unwrap_or_default();
-    SegmentedControl::new(
+    Choices::new(
         Language::ALL
             .into_iter()
             .map(|language| (language.name().to_owned(), Msg::SetLanguage(language))),
@@ -2203,8 +2209,8 @@ mod tests {
             texts.contains(&strings.not_connected.to_owned()),
             "{texts:?}"
         );
-        let field = ["1600", "DPI"].map(str::to_owned);
-        assert!(texts.windows(2).any(|pair| pair == field), "{texts:?}");
+        let row = [strings.exact_value, "1600"].map(str::to_owned);
+        assert!(texts.windows(2).any(|pair| pair == row), "{texts:?}");
     }
 
     #[test]
@@ -2506,31 +2512,36 @@ mod tests {
     }
 
     #[test]
-    fn view_mouse_cards_keep_their_own_heights() {
+    fn view_mouse_cards_are_one_column_of_limited_width() {
         let theme = Theme::dark();
         let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
         let mut root = view(&model);
         root.layout(
-            mygearpanel_ui::Rect::new(0.0, 0.0, 1000.0, 800.0),
+            mygearpanel_ui::Rect::new(0.0, 0.0, 1600.0, 800.0),
             &mut RecordingCanvas::new(),
             &theme,
         );
 
-        // The window is a row of the sidebar and the content; the content
-        // holds the part of the device: the header, the taskbar switch, then
-        // the row with the DPI card and the side cards.
+        // The window is a row of the sidebar and the content; in its margin
+        // are the sections, here only the part of the device: the header,
+        // then the settings and the taskbar switch.
         let content = &root.children()[1];
-        let device = &content.children()[0];
-        let row = &device.children()[2];
-        let heights: Vec<f32> = row
-            .children()
-            .iter()
-            .map(|column| column.rect().height)
-            .collect();
+        let device = &content.children()[0].children()[0];
+        let settings = &device.children()[1].children()[0];
+        let cards: Vec<mygearpanel_ui::Rect> =
+            settings.children().iter().map(Element::rect).collect();
 
-        assert_eq!(heights.len(), 2, "{heights:?}");
-        assert!(heights[0] < heights[1], "{heights:?}");
-        assert!(heights[1] < 800.0 - 2.0 * theme.spacing.xxl, "{heights:?}");
+        // Three cards and the note below them.
+        assert_eq!(cards.len(), 4, "{cards:?}");
+        assert!(
+            cards.windows(2).all(|pair| pair[0].bottom() < pair[1].y),
+            "{cards:?}"
+        );
+        let width = theme.metrics.content_max_width;
+        assert!(
+            cards.iter().all(|card| (card.width - width).abs() < 0.01),
+            "{cards:?}"
+        );
     }
 
     /// Returns the value the DPI number field shows.

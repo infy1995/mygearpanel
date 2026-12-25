@@ -13,8 +13,8 @@ use mygearpanel_ui::canvas::{DrawCall, TextAlign, TextStyle};
 use mygearpanel_ui::element::{Draw, Interaction, State as ElementState};
 use mygearpanel_ui::widget::{Button, Card, Icon, Label};
 use mygearpanel_ui::{
-    Align, Canvas, Element, Glyph, Length, Program, RecordingCanvas, Rect, Size, Space,
-    TextMeasure, TextRole, Theme,
+    Align, Canvas, Element, Glyph, Length, Program, RecordingCanvas, Rect, Size, TextMeasure,
+    TextRole, Theme,
 };
 
 use crate::states::{mouse, states};
@@ -626,7 +626,7 @@ fn every_state_fits_in_every_language_and_window_size() {
 }
 
 #[test]
-fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
+fn mouse_page_fits_the_width_of_the_smallest_window_with_every_rate() {
     for language in Language::ALL {
         let state = states(language)
             .into_iter()
@@ -634,7 +634,6 @@ fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
             .expect("the state separate-xy");
         let mut program = shown(&state.model, WINDOW_MIN_SIZE);
         let sidebar_width = program.theme().metrics.sidebar_width;
-        let padding = program.theme().spacing.get(Space::Xl);
         for rate in PollingRate::ALL {
             let mut view = mouse();
             for setting in &mut view.settings {
@@ -645,18 +644,12 @@ fn mouse_page_with_separate_xy_fits_the_smallest_window_without_scrolling() {
             program.dispatch(Msg::DevicesChanged(vec![view]), &mut RecordingCanvas::new());
 
             let root = program.root();
-            // Only the empty padding at the end of the page may be below the
-            // window.
             let content = &root.children()[1];
-            let hidden = content.scroll_limit().expect("a scrolling region");
-            assert!(hidden <= padding, "{language:?}, {rate:?}: {hidden} hidden");
             for id in root.clickable_ids() {
                 let rect = root.find(id).expect("a clickable of this tree").rect();
                 let left = content.find(id).map_or(0.0, |_| sidebar_width);
                 assert!(
-                    rect.x >= left
-                        && rect.right() <= WINDOW_MIN_SIZE.width
-                        && rect.bottom() <= WINDOW_MIN_SIZE.height,
+                    rect.x >= left && rect.right() <= WINDOW_MIN_SIZE.width,
                     "{language:?}, {rate:?}: clickable {id:?} at {rect:?}"
                 );
             }

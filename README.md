@@ -7,7 +7,7 @@
 One lightweight app for the settings of your mouse, keyboard and headset,
 whatever the brand.
 
-![The page of a Logitech PRO X SUPERLIGHT 2 mouse in MyGearPanel: sensitivity, lift-off distance and polling rate](assets/screenshots/mouse.png)
+![The page of a Logitech PRO X SUPERLIGHT 2 mouse in MyGearPanel: sensitivity, polling rate and lift-off distance](assets/screenshots/mouse.png)
 
 Each vendor has its own app for this: SteelSeries GG, Logitech G HUB, Corsair
 iCUE, Turtle Beach Swarm II and more. With gear from different brands you need

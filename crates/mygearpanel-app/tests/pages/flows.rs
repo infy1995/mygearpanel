@@ -278,7 +278,7 @@ fn go_to_settings(app: &mut TestApp) {
 fn picking_another_device_shows_its_page() {
     let mut app = TestApp::new(devices_in(SampleState::Several));
     let strings = app.strings();
-    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(strings.exact_value));
 
     app.click("Virtuoso");
 
@@ -290,7 +290,7 @@ fn picking_another_device_shows_its_page() {
         .filter(|text| *text == "Virtuoso")
         .count();
     assert_eq!(titles, 2);
-    assert!(!app.shows(strings.sensitivity));
+    assert!(!app.shows(strings.exact_value));
     assert!(app.shows(strings.show_on_taskbar));
     assert_eq!(app.effects(), Vec::new());
 }
@@ -302,15 +302,15 @@ fn settings_and_back_by_click_and_by_escape() {
 
     go_to_settings(&mut app);
     assert!(app.shows(strings.language));
-    assert!(!app.shows(strings.sensitivity));
+    assert!(!app.shows(strings.exact_value));
     app.click(&mouse().info.name);
     assert_eq!(app.model().page, Page::Main);
-    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(strings.exact_value));
 
     go_to_settings(&mut app);
     app.key(Key::Escape);
     assert_eq!(app.model().page, Page::Main);
-    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(strings.exact_value));
     assert_eq!(app.effects(), Vec::new());
 }
 
@@ -333,7 +333,7 @@ fn settings_and_back_by_keyboard() {
     app.focus(|msg| *msg == Msg::SelectDevice(0));
     app.key(Key::Activate);
     assert_eq!(app.model().page, Page::Main);
-    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(strings.exact_value));
     assert_eq!(app.effects(), Vec::new());
 }
 
@@ -754,7 +754,7 @@ fn selected_device_gone_shows_the_first_one() {
 
     assert_eq!(app.model().selected_device, 0);
     assert!(!app.shows("Virtuoso"));
-    assert!(app.shows(strings.sensitivity));
+    assert!(app.shows(strings.exact_value));
     assert!(app.shows(&mouse().info.name));
     assert_eq!(app.effects(), Vec::new());
 }

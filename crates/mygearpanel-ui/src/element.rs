@@ -307,6 +307,7 @@ pub struct Element<Msg> {
     /// Width taken from the theme; replaces `width` (see
     /// [`Element::width_from_theme`]).
     width_from_theme: Option<fn(&Theme) -> f32>,
+    max_width: Option<fn(&Theme) -> f32>,
     /// See [`Element::scrollable`].
     scroll: Option<Scroll>,
     /// See [`Element::key`].
@@ -359,6 +360,14 @@ impl<Msg> Element<Msg> {
     pub fn width_from_theme(mut self, width: fn(&Theme) -> f32) -> Self {
         self.width = Length::Hug;
         self.width_from_theme = Some(width);
+        self
+    }
+
+    /// Returns the element never wider than a width taken from the theme;
+    /// space beyond it stays empty on the right.
+    #[must_use]
+    pub fn max_width_from_theme(mut self, width: fn(&Theme) -> f32) -> Self {
+        self.max_width = Some(width);
         self
     }
 
@@ -563,7 +572,7 @@ impl<Msg> Element<Msg> {
     pub fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = self.width_in(theme);
         let limit = Size::new(
-            fixed_or(width, available.width),
+            self.limited(fixed_or(width, available.width), theme),
             fixed_or(self.height, available.height),
         );
         let content = self.measure_content(limit, text, theme);
@@ -580,6 +589,11 @@ impl<Msg> Element<Msg> {
             Content::Leaf(draw) => draw.measure(limit, text, theme),
             Content::Stack(stack) => stack.measure(limit, text, theme),
         }
+    }
+
+    /// Returns `width`, or the largest width of the element if that is less.
+    fn limited(&self, width: f32, theme: &Theme) -> f32 {
+        self.max_width.map_or(width, |max| width.min(max(theme)))
     }
 
     /// Returns the width length: the theme's width if one was set.
@@ -764,6 +778,7 @@ impl<Msg> Element<Msg> {
             edit: None,
             on_escape: None,
             width_from_theme: None,
+            max_width: None,
             scroll: None,
             key: None,
             id: WidgetId::default(),
@@ -792,7 +807,10 @@ impl<Msg> Element<Msg> {
     ) {
         self.id = WidgetId(*next_id);
         *next_id += 1;
-        let mut rect = rect;
+        let mut rect = Rect {
+            width: self.limited(rect.width, theme),
+            ..rect
+        };
         if let Some(scroll) = self.scroll {
             // A scrolling region is as tall as its content, moved up by the
             // scroll offset; the part it was given stays visible. This works
@@ -1151,6 +1169,19 @@ mod tests {
 
         assert_eq!(root.children()[0].rect(), Rect::new(0.0, 0.0, 100.0, 5.0));
         assert_eq!(root.children()[1].rect(), Rect::new(0.0, 9.0, 100.0, 8.0));
+    }
+
+    #[test]
+    fn column_layout_keeps_child_within_its_largest_width() {
+        let page =
+            || block(10.0, 5.0).max_width_from_theme(|theme| theme.metrics.content_max_width);
+        let max = Theme::dark().metrics.content_max_width;
+
+        let wide = laid_out(Element::column(vec![page()]), Size::new(2000.0, 100.0));
+        let narrow = laid_out(Element::column(vec![page()]), Size::new(500.0, 100.0));
+
+        assert_eq!(wide.children()[0].rect(), Rect::new(0.0, 0.0, max, 5.0));
+        assert_eq!(narrow.children()[0].rect().width, 500.0);
     }
 
     #[test]

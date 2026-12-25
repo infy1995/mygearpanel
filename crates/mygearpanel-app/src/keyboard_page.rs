@@ -5,14 +5,13 @@
 
 use mygearpanel_core::{Brightness, Lighting, RgbColor, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{
-    Card, ColorSwatch, Label, NumberField, SegmentedControl, Slider, Switch,
-};
-use mygearpanel_ui::{Color, Element, Length, Space, TextRole};
+use mygearpanel_ui::widget::{Card, Choices, ColorSwatch, Label, NumberField, Slider, Switch};
+use mygearpanel_ui::{Color, Element, Space, TextRole};
 
 use crate::app::Msg;
 use crate::devices::DeviceView;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
+use crate::setting_rows::{device_page, muted, slider_row};
 
 /// Color offered when the user first switches from onboard to static lighting.
 pub(crate) const DEFAULT_STATIC_COLOR: RgbColor = RgbColor::new(0x00, 0xCC, 0xFF);
@@ -81,20 +80,9 @@ pub(crate) fn oled_tab(view: &DeviceView, config: &OledConfig, strings: &Strings
     tab_section(oled_card(view, config, enabled, strings), enabled, strings)
 }
 
-/// Wraps a keyboard tab's card, adding the disconnected hint above it when
-/// `enabled` is `false`.
+/// Returns the page with the one card of a keyboard tab.
 fn tab_section(card: Element<Msg>, enabled: bool, strings: &Strings) -> Element<Msg> {
-    let content = card.width(Length::Fill);
-    if enabled {
-        return content;
-    }
-    Element::column(vec![
-        Label::new(strings.not_connected_hint)
-            .role(TextRole::Muted)
-            .into(),
-        content,
-    ])
-    .spacing(Space::M)
+    device_page(vec![card], None, enabled, strings)
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.
@@ -132,7 +120,7 @@ fn lighting_card(
 
     let mut card = Card::new()
         .title(strings.lighting)
-        .child(SegmentedControl::new(modes, selected_mode).enabled(enabled));
+        .child(Choices::new(modes, selected_mode).enabled(enabled));
 
     if caps.static_color {
         card = card.child(preset_swatches(
@@ -188,10 +176,7 @@ fn lighting_card(
             ));
     }
 
-    Some(
-        card.child(Label::new(strings.lighting_hint).role(TextRole::Muted))
-            .into(),
-    )
+    Some(card.child(muted(strings.lighting_hint)).into())
 }
 
 /// Returns the preset [`ColorSwatch`] row under its caption.
@@ -242,7 +227,6 @@ fn brightness_control(
             .map(|brightness| Msg::ApplySetting(key, Setting::Brightness(brightness)))
     };
     let field = NumberField::new(u32::from(current))
-        .unit("%")
         .digits(3)
         .enabled(enabled)
         .on_commit(move |number| {
@@ -268,14 +252,8 @@ fn brightness_control(
     .with_field(field, |position| {
         u32::try_from(position).unwrap_or(u32::from(Brightness::MAX))
     });
-    Element::column(vec![
-        Label::new(strings.lighting_brightness)
-            .role(TextRole::Caption)
-            .into(),
-        slider,
-    ])
-    .key(strings.lighting_brightness)
-    .spacing(Space::Xs)
+    // The unit is in the name, so all fields of the card are equally wide.
+    slider_row(&format!("{} (%)", strings.lighting_brightness), slider)
 }
 
 /// Returns a labelled `0..=255` RGB channel slider and number field.
@@ -305,12 +283,7 @@ fn channel_control(
     .with_field(field, |pos| {
         u32::try_from(pos).unwrap_or(u32::from(u8::MAX))
     });
-    Element::column(vec![
-        Label::new(label).role(TextRole::Caption).into(),
-        slider,
-    ])
-    .key(label)
-    .spacing(Space::Xs)
+    slider_row(label, slider)
 }
 
 /// Returns the OLED live display card: master on/off switch, refresh interval
@@ -333,7 +306,7 @@ fn oled_card(
         .iter()
         .position(|&interval| interval == config.interval)
         .unwrap_or(0);
-    let interval_picker = SegmentedControl::new(
+    let interval_picker = Choices::new(
         OledInterval::ALL
             .into_iter()
             .map(|interval| (interval.to_string(), Msg::SetOledInterval(key, interval))),
@@ -374,7 +347,7 @@ fn oled_card(
             .spacing(Space::S),
         )
         .child(Element::column(metrics_column).spacing(Space::S))
-        .child(Label::new(strings.oled_stay_light_hint).role(TextRole::Muted))
+        .child(muted(strings.oled_stay_light_hint))
         .into()
 }
 

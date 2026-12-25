@@ -1,12 +1,12 @@
-//! Tabs drawn as capsules, with the selected one filled in the accent color.
+//! Tabs drawn as capsules, with the selected one filled.
 
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Space, TextRole, Theme};
 
-/// A row of page names; the selected one is a capsule filled in the accent
-/// color.
+/// A row of page names; the selected one is a filled capsule. It is not in
+/// the accent color, which marks the chosen values on the page.
 #[derive(Debug, Clone)]
 pub struct Tabs<Msg> {
     tabs: Vec<(String, Msg)>,
@@ -55,7 +55,7 @@ struct Tab {
 impl Tab {
     fn text_style(&self, theme: &Theme, state: State) -> TextStyle {
         let (role, color) = match (self.selected, state.hovered) {
-            (true, _) => (TextRole::ControlSelected, theme.colors.text_on_accent),
+            (true, _) => (TextRole::ControlSelected, theme.colors.text),
             (false, true) => (TextRole::Control, theme.colors.text),
             (false, false) => (TextRole::Control, theme.colors.text_muted),
         };
@@ -84,7 +84,7 @@ impl Draw for Tab {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
         let background = match (self.selected, state.pressed, state.hovered) {
-            (true, _, _) => Some(colors.accent),
+            (true, _, _) => Some(colors.control),
             (false, true, _) => Some(colors.surface),
             (false, false, true) => Some(colors.surface_hover),
             (false, false, false) => None,
@@ -111,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn tabs_fill_only_selected_tab_as_accent_capsule() {
+    fn tabs_fill_only_selected_tab_as_capsule() {
         let theme = Theme::dark();
 
         let (element, canvas) = render(tabs(), Size::new(400.0, 40.0), None);
@@ -131,7 +131,7 @@ mod tests {
         let DrawCall::FillRect { rect, radius, fill } = fills[0] else {
             unreachable!()
         };
-        assert_eq!(*fill, Fill::Solid(theme.colors.accent));
+        assert_eq!(*fill, Fill::Solid(theme.colors.control));
         assert_eq!(*rect, element.children()[1].rect());
         assert!((radius - rect.height / 2.0).abs() < 0.01);
         assert_eq!(canvas.texts(), vec!["Overview", "Lighting", "Buttons"]);
@@ -139,7 +139,7 @@ mod tests {
             DrawCall::Text { text, style, .. } if text == "Lighting" => Some(style.color),
             _ => None,
         });
-        assert_eq!(lighting_color, Some(theme.colors.text_on_accent));
+        assert_eq!(lighting_color, Some(theme.colors.text));
     }
 
     #[test]
@@ -152,7 +152,7 @@ mod tests {
 
         assert_eq!(
             canvas.fill_colors(),
-            vec![theme.colors.surface_hover, theme.colors.accent]
+            vec![theme.colors.surface_hover, theme.colors.control]
         );
     }
 
