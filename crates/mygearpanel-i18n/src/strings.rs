@@ -58,180 +58,112 @@ pub struct Strings {
     /// Level of a device that is not connected, after its state: "last 85%".
     pub battery_last: fn(u8) -> String,
     /// Note above the settings of a headset that is switched off:
-
     /// "Turn on the headset to change its settings."
     pub turn_on_headset: &'static str,
     /// Note below the settings of a headset:
-
     /// "These settings are stored in the headset and also work without MyGearPanel."
     pub values_kept_by_headset: &'static str,
-    /// Tab of a headset with what the wearer hears:
-
-    /// "Sound"
+    /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
-    /// Tab and card with the settings of the microphone:
-
-    /// "Microphone"
+    /// Tab and card with the settings of the microphone: "Microphone".
     pub microphone: &'static str,
-    /// Tab with the wheel and the button of a headset:
-
-    /// "Controls"
+    /// Tab with the wheel and the button of a headset: "Controls".
     pub controls: &'static str,
-    /// Tab with settings that are rarely changed:
-
-    /// "Device"
+    /// Tab with settings that are rarely changed: "Device".
     pub device: &'static str,
     /// Switch for active noise cancellation, also a function of the button:
-
-    /// "Noise cancellation"
+    /// "Noise cancellation".
     pub noise_cancellation: &'static str,
-    /// Slider from ambient sound to the strongest noise cancellation:
-
-    /// "Level"
+    /// Slider from ambient sound to the strongest noise cancellation: "Level".
     pub noise_cancellation_level: &'static str,
     /// Explains the ends of the noise cancellation slider:
-
     /// "At 0% you hear your surroundings, at 100% the noise cancellation is strongest."
     pub noise_cancellation_hint: &'static str,
-    /// Switch that amplifies quiet game sounds:
-
-    /// "Game sound boost"
+    /// Switch that amplifies quiet game sounds: "Game sound boost".
     pub hearing_boost: &'static str,
     /// Explains the game sound boost and gives the name the maker uses:
-
     /// "Makes quiet sounds louder. The headset calls it Superhuman Hearing."
     pub hearing_boost_hint: &'static str,
-    /// Game sounds to amplify:
-
-    /// "Footsteps"
+    /// Game sounds to amplify: "Footsteps".
     pub hearing_boost_footsteps: &'static str,
-    /// Game sounds to amplify:
-
-    /// "Gunshots"
+    /// Game sounds to amplify: "Gunshots".
     pub hearing_boost_gunshots: &'static str,
-    /// Game sounds to amplify: the mode of older headsets:
-
-    /// "Classic"
+    /// Game sounds to amplify: the mode of older headsets: "Classic".
     pub hearing_boost_legacy: &'static str,
-    /// Slider for how much the game sounds are amplified:
-
-    /// "Strength"
+    /// Slider for how much the game sounds are amplified: "Strength".
     pub hearing_boost_level: &'static str,
-    /// Slider for the sensitivity of the microphone:
-
-    /// "Sensitivity"
+    /// Slider for the sensitivity of the microphone: "Sensitivity".
     pub mic_sensitivity: &'static str,
     /// Slider for how loud the wearer hears their own voice, also a function of the wheel:
-
-    /// "Mic monitoring"
+    /// "Mic monitoring".
     pub mic_monitoring: &'static str,
     /// Explains mic monitoring:
-
     /// "Mic monitoring is how loud you hear your own voice."
     pub mic_monitoring_hint: &'static str,
     /// Switch for the noise gate, also a function of the wheel and the button:
-
-    /// "Noise gate"
+    /// "Noise gate".
     pub noise_gate: &'static str,
-    /// Slider for how loud a sound must be to pass the noise gate:
-
-    /// "Threshold"
+    /// Slider for how loud a sound must be to pass the noise gate: "Threshold".
     pub noise_gate_level: &'static str,
     /// Explains the noise gate:
-
     /// "Cuts quiet sounds while you do not speak. A threshold that is too high also cuts quiet speech."
     pub noise_gate_hint: &'static str,
-    /// Card with what the wheel changes:
-
-    /// "Wheel"
+    /// Card with what the wheel changes: "Wheel".
     pub wheel: &'static str,
-    /// Function of the wheel: balance between game and chat:
-
-    /// "Game / chat"
+    /// Function of the wheel: balance between game and chat: "Game / chat".
     pub wheel_game_chat: &'static str,
-    /// Function of the wheel:
-
-    /// "Bass"
+    /// Function of the wheel: "Bass".
     pub wheel_bass: &'static str,
-    /// Function of the wheel:
-
-    /// "Treble"
+    /// Function of the wheel: "Treble".
     pub wheel_treble: &'static str,
-    /// Card with what the button does:
-
-    /// "Button"
+    /// Card with what the button does: "Button".
     pub button: &'static str,
-    /// Function of the button:
-
-    /// "Next equalizer preset"
+    /// Function of the button: "Next equalizer preset".
     pub button_next_preset: &'static str,
-    /// Card with when the headset switches itself off:
-
-    /// "Turn off when idle"
+    /// Card with when the headset switches itself off: "Turn off when idle".
     pub auto_shut_off: &'static str,
-    /// The headset does not switch itself off:
-
-    /// "Never"
+    /// The headset does not switch itself off: "Never".
     pub auto_shut_off_never: &'static str,
-    /// Switch for waking up when the headset is moved:
-
-    /// "Turn on when moved"
+    /// Switch for waking up when the headset is moved: "Turn on when moved".
     pub wake_on_motion: &'static str,
-    /// Card with the brightness of the lights:
-
-    /// "Charging hub lights"
+    /// Card with the brightness of the lights: "Charging hub lights".
     pub hub_lights: &'static str,
-    /// Slider for the first light:
-
-    /// "Light 1"
+    /// Slider for the first light: "Light 1".
     pub hub_light_first: &'static str,
-    /// Slider for the second light:
-
-    /// "Light 2"
+    /// Slider for the second light: "Light 2".
     pub hub_light_second: &'static str,
-    /// F
-
-    /// "auto shut-off"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "auto shut-off".
     pub setting_auto_shut_off: &'static str,
-    /// F
-
-    /// "wake on motion"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "wake on motion".
     pub setting_wake_on_motion: &'static str,
-    /// F
-
-    /// "microphone sensitivity"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "microphone sensitivity".
     pub setting_mic_sensitivity: &'static str,
-    /// F
-
-    /// "mic monitoring"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "mic monitoring".
     pub setting_mic_monitoring: &'static str,
-    /// F
-
-    /// "noise gate"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "noise gate".
     pub setting_noise_gate: &'static str,
-    /// F
-
-    /// "game sound boost"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "game sound boost".
     pub setting_hearing_boost: &'static str,
-    /// F
-
-    /// "noise cancellation"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "noise cancellation".
     pub setting_noise_cancellation: &'static str,
-    /// F
-
-    /// "wheel function"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "wheel function".
     pub setting_wheel: &'static str,
-    /// F
-
-    /// "button function"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "button function".
     pub setting_button: &'static str,
-    /// F
-
-    /// "equalizer"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "equalizer".
     pub setting_equalizer: &'static str,
-    /// F
-
-    /// "charging hub lights"
+    /// Name of a setting of a headset in a message about a failure:
+    /// "charging hub lights".
     pub setting_hub_lights: &'static str,
     /// Switch that sets the sensitivity of each axis on its own: "Separate
     /// X and Y".
