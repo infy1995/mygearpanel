@@ -12,8 +12,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, NavItem, ProgressBar,
-    Sidebar, Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
+    ProgressBar, Sidebar, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
@@ -26,7 +26,7 @@ use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
-use crate::keyboard_page;
+use crate::keyboard_page::{self, ControlledLights, LightsView};
 use crate::keys_page;
 use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
@@ -209,6 +209,9 @@ pub struct Model {
     pub open_help: Option<HelpTopic>,
     /// The parts picked on the drawing of the selected keyboard.
     pub selection: Selection,
+    /// Which controls of the lights of the selected keyboard the user asked
+    /// for.
+    pub lights_view: Option<LightsView>,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
     /// The key whose macro is being recorded. Only the device worker knows
@@ -366,6 +369,8 @@ pub enum Msg {
     Profile(DeviceKey, ProfileMsg),
     /// The user did something on the drawing of the selected keyboard.
     Drawing(DrawingMsg),
+    /// The user asked for these controls of the lights of a keyboard.
+    ShowLights(LightsView),
     /// Picked a key to change on the drawing of the selected keyboard.
     Keys(KeysMsg),
     /// The recording of the macro of this key ended, for whatever reason. The
@@ -563,18 +568,28 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Profile(device, msg) => change_profile(model, device, msg),
         Msg::Drawing(msg) => change_drawing(model, &msg),
+        Msg::ShowLights(shown) => show_lights(model, shown),
         Msg::Keys(msg) => change_keys(model, &msg),
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
         // What is typed elsewhere must not be recorded.
         Msg::FocusLost if model.recording.is_some() => Effect::StopRecording,
         Msg::FocusLost => Effect::None,
-        Msg::WindowVisible(visible) => {
-            model.window_visible = visible;
-            close_what_is_open(model);
-            Effect::None
-        }
+        Msg::WindowVisible(visible) => window_visible(model, visible),
     }
+}
+
+/// Shows the controls of `shown` below the drawing of the lights.
+fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
+    model.lights_view = Some(shown);
+    Effect::None
+}
+
+/// Notes whether the window is `visible`.
+fn window_visible(model: &mut Model, visible: bool) -> Effect {
+    model.window_visible = visible;
+    close_what_is_open(model);
+    Effect::None
 }
 
 /// Shows what `device` reported in place of the `setting` asked of it.
@@ -615,6 +630,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.selected_device = index;
             model.selected_tab = 0;
             model.selection = Selection::default();
+            model.lights_view = None;
             model.key_editor = KeyEditor::default();
             close_what_is_open(model);
         }
@@ -871,6 +887,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         model.selected_tab = 0;
         close_what_is_open(model);
         model.selection = Selection::default();
+        model.lights_view = None;
         model.key_editor = KeyEditor::default();
     }
     // Without the keyboard nothing can be answered.
@@ -1203,8 +1220,17 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
         return Effect::None;
     };
     match msg {
-        DrawingMsg::Pick(pick) => model.selection.pick(layout, pick),
-        DrawingMsg::PickGroup(group) => model.selection.pick_group(layout, *group),
+        DrawingMsg::Pick(pick) => {
+            // A part is picked to give it a color.
+            if matches!(pick, MapPick::Part(_) | MapPick::Frame { .. }) {
+                model.lights_view = Some(LightsView::Colors);
+            }
+            model.selection.pick(layout, pick);
+        }
+        DrawingMsg::PickGroup(group) => {
+            model.lights_view = Some(LightsView::Colors);
+            model.selection.pick_group(layout, *group);
+        }
         DrawingMsg::UndoColor => {
             let config = model.preferences.control_config(device);
             if let Some(config) = model.selection.undo(&config) {
@@ -1228,6 +1254,14 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     let pick = match msg {
         KeysMsg::Choose(is_choosing) => {
             model.key_editor.choose(*is_choosing);
+            return Effect::None;
+        }
+        KeysMsg::Open(kind) => {
+            model.key_editor.open(*kind);
+            return Effect::None;
+        }
+        KeysMsg::ShowPressing(is_pressing) => {
+            model.key_editor.show_pressing(*is_pressing);
             return Effect::None;
         }
         KeysMsg::Record => {
@@ -1545,25 +1579,29 @@ fn tab_content(
         }
         DeviceTab::Lighting => {
             let lighting = shown_lighting(model, view);
-            keyboard_page::lighting_tab(
-                view,
-                lighting,
-                control.as_ref().map(|control| (control, &model.selection)),
-                keyboard,
-                strings,
-            )
+            let lights = control.as_ref().map(|control| ControlledLights {
+                control,
+                selection: &model.selection,
+                shown: model.lights_view,
+            });
+            keyboard_page::lighting_tab(view, lighting, lights, keyboard, strings)
         }
         DeviceTab::Keys => {
             let control = control.unwrap_or_default();
+            let Some(layout) = view.layout.filter(|_| control.enabled) else {
+                let card = keyboard_page::take_over_card(view, model.open_help, strings);
+                return keyboard_page::tab_section(view, [card], keyboard, strings);
+            };
             let keys = keys_page::KeysState {
                 control: &control,
                 editor: &model.key_editor,
                 is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
             };
-            keys_page::keys_tab(view, keys, keyboard, strings)
+            keys_page::keys_tab(view, layout, keys, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
-            keyboard_page::device_tab(view, keyboard, strings)
+            let is_controlled = control.map(|control| control.enabled);
+            keyboard_page::device_tab(view, is_controlled, keyboard, strings)
         }
         DeviceTab::Oled => {
             let oled = model.preferences.oled_config(view.key);
@@ -1587,12 +1625,20 @@ fn tab_content(
 /// Returns the part of the main page about `device`, the selected one.
 fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
-    let mut header = vec![
-        Label::new(device.name.as_str())
-            .role(TextRole::PageTitle)
-            .into(),
-    ];
-    let line = model.device_views.get(model.selected_device).map_or_else(
+    let view = model.device_views.get(model.selected_device);
+    let profiles = view
+        .filter(|view| view.layout.is_some())
+        .map(|view| model.preferences.control_profiles(view.key));
+    let name = Label::new(device.name.as_str()).role(TextRole::PageTitle);
+    let mut title = vec![Element::from(name).width(Length::Fill)];
+    if let Some((view, profiles)) = view.zip(profiles.as_ref())
+        && profiles.is_enabled()
+    {
+        let asks = model.asks_delete_profile == Some(view.key);
+        title.push(keyboard_page::profile_row(view, profiles, asks, strings));
+    }
+    let mut header = vec![Element::row(title).spacing(Space::M)];
+    let line = view.map_or_else(
         || device.ids.clone(),
         |view| {
             if is_in_use(model, view) {
@@ -1604,26 +1650,14 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     );
     header.push(Label::new(line).role(TextRole::Caption).into());
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
-    if let Some(view) = model.device_views.get(model.selected_device) {
+    if let Some(view) = view {
         let tabs = device_tabs(view);
         let tab_items: Vec<(String, Msg)> = tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
             .collect();
-        let profiles = view
-            .layout
-            .map(|_| model.preferences.control_profiles(view.key));
         let control = profiles.as_ref().map(ControlProfiles::current);
-        if let Some(profiles) = &profiles {
-            sections.push(keyboard_page::control_card(
-                view,
-                profiles,
-                model.asks_delete_profile == Some(view.key),
-                model.open_help,
-                strings,
-            ));
-        }
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
             sections.push(bar);
         }

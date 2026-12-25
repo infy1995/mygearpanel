@@ -11,7 +11,8 @@ use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
 use mygearpanel_app::key_actions::{KeyAction, key_parts};
-use mygearpanel_app::key_editor::KeysMsg;
+use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
+use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
@@ -134,6 +135,7 @@ pub fn states(language: Language) -> Vec<State> {
     .into_iter()
     .chain(keyboard_states(language))
     .chain(controlled_keyboard_states(language))
+    .chain(key_states(language))
     .chain(effect_states(language))
     .chain(macro_states(language))
     .chain(headset_states(language))
@@ -247,6 +249,7 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
         let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
         model(Page::Main, language, msgs)
     };
+    let controlled = |msgs| controlled_keyboard(language, msgs);
     vec![
         (
             "keyboard-controlled",
@@ -278,18 +281,53 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
         ),
         (
             "keyboard-key-colors-help",
-            keyboard(
-                corsair_keyboard(),
-                vec![Msg::ToggleHelp(HelpTopic::KeyColors)],
-            ),
+            controlled(vec![Msg::ToggleHelp(HelpTopic::KeyColors)]),
         ),
         (
             "keyboard-control-help",
             keyboard(
                 corsair_keyboard(),
-                vec![Msg::ToggleHelp(HelpTopic::Control)],
+                vec![Msg::SelectTab(2), Msg::ToggleHelp(HelpTopic::Control)],
             ),
         ),
+        (
+            "keyboard-take-over",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Control)],
+            ),
+        ),
+        (
+            "keyboard-controlled-not-connected",
+            controlled(vec![Msg::DevicesChanged(vec![DeviceView {
+                connection: None,
+                ..corsair_keyboard()
+            }])]),
+        ),
+        (
+            "keyboard-effect-still",
+            controlled(vec![Msg::ShowLights(LightsView::Effect)]),
+        ),
+    ]
+}
+
+/// Returns a keyboard that MyGearPanel controls, after `msgs`.
+fn controlled_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
+    let start = [
+        Msg::DevicesChanged(vec![corsair_keyboard()]),
+        Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true)),
+    ];
+    model(Page::Main, language, start.into_iter().chain(msgs))
+}
+
+/// Returns the states of the keys, the wheel and the lock button, by name.
+fn key_states(language: Language) -> Vec<(&'static str, Model)> {
+    let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    let controlled = |msgs| controlled_keyboard(language, msgs);
+    vec![
         (
             "keyboard-keys",
             keyboard(
@@ -328,17 +366,43 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
         ),
         (
             "keyboard-lock-help",
-            keyboard(
-                corsair_keyboard(),
-                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::ShortcutLock)],
-            ),
+            controlled(vec![
+                Msg::SelectTab(1),
+                pick_key(114),
+                Msg::ToggleHelp(HelpTopic::ShortcutLock),
+            ]),
         ),
         (
             "keyboard-keys-help",
-            keyboard(
-                corsair_keyboard(),
-                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Keys)],
-            ),
+            controlled(vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Keys)]),
+        ),
+        (
+            "keyboard-wheel",
+            controlled(vec![Msg::SelectTab(1), pick_key(137)]),
+        ),
+        (
+            "keyboard-wheel-pressing",
+            controlled(vec![
+                Msg::SelectTab(1),
+                pick_key(137),
+                Msg::Keys(KeysMsg::ShowPressing(true)),
+                Msg::Keys(KeysMsg::Open(ActionKind::Media)),
+            ]),
+        ),
+        (
+            "keyboard-key-is-lock",
+            controlled(vec![
+                Msg::SelectTab(1),
+                pick_key(57),
+                Msg::ChangeControl(
+                    corsair_keyboard().key,
+                    ControlChange::Key(PartId(57), Some("shortcut_lock".parse().unwrap())),
+                ),
+            ]),
+        ),
+        (
+            "keyboard-key-is-fixed",
+            controlled(vec![Msg::SelectTab(1), pick_key(122)]),
         ),
     ]
 }

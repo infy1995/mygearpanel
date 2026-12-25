@@ -91,6 +91,40 @@ impl Glyph {
     pub const BACK: Self = Self('\u{E72B}');
     /// A crossed-out microphone.
     pub const MIC_OFF: Self = Self('\u{F781}');
+    /// A crossed-out speaker.
+    pub const MUTE: Self = Self('\u{E74F}');
+    /// A speaker with one wave, for a lower volume.
+    pub const VOLUME_DOWN: Self = Self('\u{E993}');
+    /// A speaker with every wave, for a higher volume.
+    pub const VOLUME_UP: Self = Self('\u{E995}');
+    /// A square, for stopping what plays.
+    pub const STOP: Self = Self('\u{E71A}');
+    /// A triangle, for playing.
+    pub const PLAY: Self = Self('\u{E768}');
+    /// An arrow to a line on the left, for the previous track.
+    pub const PREVIOUS: Self = Self('\u{E892}');
+    /// An arrow to a line on the right, for the next track.
+    pub const NEXT: Self = Self('\u{E893}');
+    /// A note, for music.
+    pub const MUSIC: Self = Self('\u{EC4F}');
+    /// A closed padlock.
+    pub const LOCK: Self = Self('\u{E72E}');
+    /// Head and shoulders, for a profile.
+    pub const PROFILE: Self = Self('\u{E77B}');
+    /// An arrow round in a circle, for something that is turned.
+    pub const TURN: Self = Self('\u{E7AD}');
+    /// A sun with long rays, for more light.
+    pub const BRIGHTER: Self = Self('\u{E706}');
+    /// A sun with short rays, for less light.
+    pub const DIMMER: Self = Self('\u{EC8A}');
+    /// A keyboard with one key marked, for a shortcut.
+    pub const SHORTCUT: Self = Self('\u{EDA7}');
+    /// A dot in a circle, for recording.
+    pub const RECORD: Self = Self('\u{E7C8}');
+    /// An arrow that turns back, for what was there before.
+    pub const UNDO: Self = Self('\u{E7A7}');
+    /// A cross, for nothing.
+    pub const CROSS: Self = Self('\u{E711}');
     /// A triangle with an exclamation mark, for warnings.
     pub const WARNING: Self = Self('\u{E7BA}');
     /// A circle with an exclamation mark, for failures.

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
-use crate::theme::{Color, TextRole, Theme};
+use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
@@ -22,15 +22,19 @@ const ONE_LINE: f32 = 1000.0;
 /// Smallest text of a label that does not fit its part, in DIPs.
 const SMALLEST_LABEL: f32 = 7.0;
 
+/// How much of the height of its place an icon takes at most.
+const ICON_PART: f32 = 0.7;
+
 /// One part of a [`PartMap`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapPart {
     rect: Rect,
     label: String,
+    icon: Option<Glyph>,
     light: Option<Color>,
     selected: bool,
     marked: bool,
-    strip: bool,
+    shape: Shape,
 }
 
 impl MapPart {
@@ -39,10 +43,11 @@ impl MapPart {
         Self {
             rect,
             label: label.into(),
+            icon: None,
             light: None,
             selected: false,
             marked: false,
-            strip: false,
+            shape: Shape::Key,
         }
     }
 
@@ -50,9 +55,33 @@ impl MapPart {
     #[must_use]
     pub fn strip(rect: Rect) -> Self {
         Self {
-            strip: true,
+            shape: Shape::Strip,
             ..Self::new(rect, "")
         }
+    }
+
+    /// Creates a ring that is only a light, `thickness` wide in the unit of
+    /// the map. Another part can lie in its hole, before it in the map.
+    #[must_use]
+    pub fn ring(rect: Rect, thickness: f32) -> Self {
+        Self {
+            shape: Shape::Ring(thickness),
+            ..Self::new(rect, "")
+        }
+    }
+
+    /// Returns the part as a circle, e.g. a wheel seen from above.
+    #[must_use]
+    pub const fn round(mut self) -> Self {
+        self.shape = Shape::Round;
+        self
+    }
+
+    /// Returns the part showing `icon` in place of its label.
+    #[must_use]
+    pub const fn icon(mut self, icon: Option<Glyph>) -> Self {
+        self.icon = icon;
+        self
     }
 
     /// Returns the part showing the color of its light. A part without one
@@ -70,11 +99,44 @@ impl MapPart {
         self
     }
 
+    const fn spot(&self) -> Spot {
+        Spot {
+            rect: self.rect,
+            is_round: matches!(self.shape, Shape::Round),
+        }
+    }
+
     /// Marks the part with a dot (`true`): the user changed what it does.
     #[must_use]
     pub const fn marked(mut self, marked: bool) -> Self {
         self.marked = marked;
         self
+    }
+}
+
+/// The outline of a [`MapPart`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    Key,
+    /// Only a light.
+    Strip,
+    Round,
+    /// A light round a hole, this thick.
+    Ring(f32),
+}
+
+/// Where a part can be picked.
+#[derive(Debug, Clone, Copy)]
+struct Spot {
+    rect: Rect,
+    is_round: bool,
+}
+
+impl Spot {
+    fn contains(&self, point: Point) -> bool {
+        let center = self.rect.center();
+        let distance = (point.x - center.x).hypot(point.y - center.y);
+        self.rect.contains(point) && (!self.is_round || distance <= self.rect.width / 2.0)
     }
 }
 
@@ -144,13 +206,13 @@ impl PartMap {
         self,
         on_pick: impl Fn(MapPick) -> Option<Msg> + 'static,
     ) -> Element<Msg> {
-        let rects: Rc<[Rect]> = self.parts.iter().map(|part| part.rect).collect();
+        let spots: Rc<[Spot]> = self.parts.iter().map(MapPart::spot).collect();
         let (size, cursor) = (self.size, self.cursor);
         Element::from(self).on_pick(move |pick| {
             let picked = match pick {
-                Pick::Area(area) => picked_by(area, size, &rects)?,
+                Pick::Area(area) => picked_by(area, size, &spots)?,
                 Pick::Move(right, down) => {
-                    MapPick::Cursor(next_part(&rects, cursor, (right, down))?)
+                    MapPick::Cursor(next_part(&spots, cursor, (right, down))?)
                 }
                 Pick::Toggle => MapPick::Part(cursor?),
                 Pick::Clear => MapPick::Clear,
@@ -185,11 +247,19 @@ fn touches(frame: Rect, part: Rect) -> bool {
         && part.y <= frame.bottom()
 }
 
+/// Returns whether `inner` lies in the hole of the ring at `outer`.
+fn surrounds(outer: Rect, inner: Rect) -> bool {
+    inner.x > outer.x
+        && inner.y > outer.y
+        && inner.right() < outer.right()
+        && inner.bottom() < outer.bottom()
+}
+
 /// Returns what the user picked with `area`; `None` between the parts.
-fn picked_by(area: Area, size: Size, rects: &[Rect]) -> Option<MapPick> {
+fn picked_by(area: Area, size: Size, spots: &[Spot]) -> Option<MapPick> {
     let at = |point: Point| {
         let point = Point::new(point.x * size.width, point.y * size.height);
-        rects.iter().position(|rect| rect.contains(point))
+        spots.iter().position(|spot| spot.contains(point))
     };
     let start = at(area.from);
     // A hand that shakes during a click stays on the part.
@@ -197,8 +267,8 @@ fn picked_by(area: Area, size: Size, rects: &[Rect]) -> Option<MapPick> {
         return start.map(MapPick::Part);
     }
     let frame = frame(area, size);
-    let parts: Vec<usize> = (0..rects.len())
-        .filter(|&index| touches(frame, rects[index]))
+    let parts: Vec<usize> = (0..spots.len())
+        .filter(|&index| touches(frame, spots[index].rect))
         .collect();
     (!parts.is_empty() && area.from != area.to).then_some(MapPick::Frame { start, parts })
 }
@@ -208,13 +278,16 @@ fn picked_by(area: Area, size: Size, rects: &[Rect]) -> Option<MapPick> {
 ///
 /// Left and right stay in the row, up and down in the column: only parts
 /// beside `from` count, the nearest first, then the one with most of its side
-/// next to it.
-fn next_part(rects: &[Rect], from: Option<usize>, (right, down): (i8, i8)) -> Option<usize> {
+/// next to it. What lies in the hole of a ring comes first from there.
+fn next_part(spots: &[Spot], from: Option<usize>, (right, down): (i8, i8)) -> Option<usize> {
     let Some(from) = from else {
-        return (!rects.is_empty()).then_some(0);
+        return (!spots.is_empty()).then_some(0);
     };
-    let origin = *rects.get(from)?;
-    let rank = |rect: &Rect| {
+    let origin = spots.get(from)?.rect;
+    let rank = |rect: Rect| {
+        if surrounds(origin, rect) {
+            return Some((-1.0, 0.0));
+        }
         let gap = if right > 0 {
             rect.x - origin.right()
         } else if right < 0 {
@@ -231,11 +304,11 @@ fn next_part(rects: &[Rect], from: Option<usize>, (right, down): (i8, i8)) -> Op
         };
         (gap > -TOUCHING && beside > TOUCHING).then_some((gap, -beside))
     };
-    rects
+    spots
         .iter()
         .enumerate()
         .filter(|&(index, _)| index != from)
-        .filter_map(|(index, rect)| Some((index, rank(rect)?)))
+        .filter_map(|(index, spot)| Some((index, rank(spot.rect)?)))
         .min_by(|(_, one), (_, other)| {
             let by_gap = one.0.total_cmp(&other.0);
             by_gap.then(one.1.total_cmp(&other.1))
@@ -244,47 +317,50 @@ fn next_part(rects: &[Rect], from: Option<usize>, (right, down): (i8, i8)) -> Op
 }
 
 impl PartMap {
+    /// Paints `part` at `rect`, the place of its face; one unit of the map is
+    /// `scale` DIPs.
     fn paint_part(
         &self,
         part: &MapPart,
-        rect: Rect,
+        (rect, scale): (Rect, f32),
         is_framed: bool,
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
         let colors = &theme.colors;
-        let radius = theme.radii.small;
         let face = match (part.selected, self.enabled, is_framed) {
             (true, true, _) => colors.accent,
             (_, true, true) => colors.control_hover,
             _ => colors.control,
         };
-        if part.strip {
-            let fill = part.light.unwrap_or(face);
-            canvas.fill_rect(rect, radius, Fill::Solid(fill));
-            if part.selected || is_framed {
-                let width = theme.metrics.focus_width;
-                canvas.stroke_rect(
-                    rect.inset(-width / 2.0, -width / 2.0),
-                    radius,
-                    // Lights often have a color close to the accent.
-                    Stroke::solid(
-                        if part.selected {
-                            colors.text
-                        } else {
-                            colors.accent
-                        },
-                        width,
-                    ),
-                );
+        let radius = match part.shape {
+            Shape::Key => theme.radii.small,
+            Shape::Round => theme.radii.full,
+            Shape::Strip => {
+                let fill = part.light.unwrap_or(face);
+                canvas.fill_rect(rect, theme.radii.small, Fill::Solid(fill));
+                Self::paint_outline(part, rect, theme.radii.small, is_framed, canvas, theme);
+                return;
             }
-            return;
-        }
+            Shape::Ring(thickness) => {
+                let width = thickness * scale;
+                let light = Stroke::solid(part.light.unwrap_or(face), width);
+                let middle = (rect.width - width) / 2.0;
+                canvas.arc(rect.center(), middle, 0.0, 360.0, light);
+                Self::paint_outline(part, rect, theme.radii.full, is_framed, canvas, theme);
+                return;
+            }
+        };
         canvas.fill_rect(rect, radius, Fill::Solid(face));
         let (_, below) = rect.split_top(rect.height - BAND - GAP);
         if let Some(light) = part.light {
             // On the accent color a band of the same color would be lost.
-            let band = Rect::new(rect.x + BAND, below.y, rect.width - 2.0 * BAND, BAND);
+            let side = if part.shape == Shape::Round {
+                rect.width / 3.0
+            } else {
+                BAND
+            };
+            let band = Rect::new(rect.x + side, below.y, rect.width - 2.0 * side, BAND);
             canvas.fill_rect(
                 band.inset(-GAP, -GAP),
                 radius,
@@ -297,28 +373,71 @@ impl PartMap {
             (_, true) => colors.text,
             (_, false) => colors.text_muted,
         };
+        let sign = if part.light.is_some() {
+            Rect::new(rect.x, rect.y, rect.width, rect.height - BAND - 2.0 * GAP)
+        } else {
+            rect
+        };
+        part.paint_sign(sign, color, canvas, theme);
+        if part.marked {
+            let (right, top) = if part.shape == Shape::Round {
+                (rect.center().x + BAND / 2.0, rect.y + GAP)
+            } else {
+                (rect.right() - GAP, rect.y + GAP)
+            };
+            let dot = Rect::new(right - BAND, top, BAND, BAND);
+            canvas.fill_rect(dot, theme.radii.full, Fill::Solid(color));
+        }
+    }
+
+    /// Paints the outline of a light that is picked or lies in the frame.
+    fn paint_outline(
+        part: &MapPart,
+        rect: Rect,
+        radius: f32,
+        is_framed: bool,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        if !part.selected && !is_framed {
+            return;
+        }
+        // Lights often have a color close to the accent.
+        let color = if part.selected {
+            theme.colors.text
+        } else {
+            theme.colors.accent
+        };
+        let width = theme.metrics.focus_width;
+        canvas.stroke_rect(
+            rect.inset(-width / 2.0, -width / 2.0),
+            radius,
+            Stroke::solid(color, width),
+        );
+    }
+}
+
+impl MapPart {
+    /// Paints the icon or the label into `rect`. Both shrink with the window
+    /// instead of losing a part.
+    fn paint_sign(&self, rect: Rect, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
+        if let Some(icon) = self.icon {
+            let size = theme.metrics.icon_size.min(rect.height * ICON_PART);
+            canvas.icon(icon, rect, size, color);
+            return;
+        }
         let mut style = crate::canvas::TextStyle {
             color,
             ..theme
                 .text_style(TextRole::Caption)
                 .aligned(TextAlign::Center)
         };
-        let label = if part.light.is_some() {
-            Rect::new(rect.x, rect.y, rect.width, rect.height - BAND - 2.0 * GAP)
-        } else {
-            rect
-        };
-        // Labels shrink with the window instead of losing letters.
-        let needed = canvas.measure_text(&part.label, &style, ONE_LINE);
-        let fit = (label.width / needed.width.max(1.0)).min(label.height / needed.height.max(1.0));
+        let needed = canvas.measure_text(&self.label, &style, ONE_LINE);
+        let fit = (rect.width / needed.width.max(1.0)).min(rect.height / needed.height.max(1.0));
         if fit < 1.0 {
             style.size = (style.size * fit).max(SMALLEST_LABEL);
         }
-        canvas.text_trimmed(&part.label, label, &style);
-        if part.marked {
-            let dot = Rect::new(rect.right() - 2.0 * BAND, rect.y + BAND, BAND, BAND);
-            canvas.fill_rect(dot, theme.radii.full, Fill::Solid(color));
-        }
+        canvas.text_trimmed(&self.label, rect, &style);
     }
 }
 
@@ -353,7 +472,7 @@ impl Draw for PartMap {
         for part in &self.parts {
             let is_framed = drawn.is_some_and(|drawn| touches(drawn, part.rect));
             let face = place(part.rect).inset(GAP, GAP);
-            self.paint_part(part, face, is_framed, canvas, theme);
+            self.paint_part(part, (face, scale), is_framed, canvas, theme);
         }
         let width = theme.metrics.focus_width;
         let cursor = self.cursor.filter(|_| state.focused);
@@ -389,6 +508,11 @@ mod tests {
         ]
     }
 
+    fn spots(rects: Vec<Rect>) -> Vec<Spot> {
+        let parts = rects.into_iter().map(|rect| MapPart::new(rect, ""));
+        parts.map(|part| part.spot()).collect()
+    }
+
     const SIZE: Size = Size::new(4.0, 2.0);
 
     fn area(from: (f32, f32), to: (f32, f32)) -> Area {
@@ -409,7 +533,7 @@ mod tests {
 
     #[test]
     fn picked_by_click_is_the_part_even_with_a_shaking_hand() {
-        let picked = picked_by(area((1.2, 0.5), (1.4, 0.6)), SIZE, &rects());
+        let picked = picked_by(area((1.2, 0.5), (1.4, 0.6)), SIZE, &spots(rects()));
 
         assert_eq!(picked, Some(MapPick::Part(1)));
     }
@@ -421,7 +545,7 @@ mod tests {
             parts: vec![0, 1, 3],
         });
 
-        let up_left = picked_by(area((1.5, 0.9), (0.5, 0.2)), SIZE, &rects());
+        let up_left = picked_by(area((1.5, 0.9), (0.5, 0.2)), SIZE, &spots(rects()));
         assert_eq!(
             up_left,
             Some(MapPick::Frame {
@@ -429,21 +553,21 @@ mod tests {
                 parts: vec![0, 1],
             })
         );
-        let down_left = picked_by(area((1.5, 0.5), (0.5, 1.5)), SIZE, &rects());
+        let down_left = picked_by(area((1.5, 0.5), (0.5, 1.5)), SIZE, &spots(rects()));
         assert_eq!(down_left, expected);
     }
 
     #[test]
     fn picked_by_click_between_the_parts_is_nothing() {
         assert_eq!(
-            picked_by(area((2.2, 0.5), (2.2, 0.5)), SIZE, &rects()),
+            picked_by(area((2.2, 0.5), (2.2, 0.5)), SIZE, &spots(rects())),
             None
         );
     }
 
     #[test]
     fn next_part_goes_along_the_rows_and_stops_at_the_edge() {
-        let rects = rects();
+        let rects = spots(rects());
         assert_eq!(next_part(&rects, None, (1, 0)), Some(0));
         assert_eq!(next_part(&rects, Some(0), (1, 0)), Some(1));
         assert_eq!(next_part(&rects, Some(1), (1, 0)), Some(2));
@@ -456,16 +580,76 @@ mod tests {
     #[test]
     fn next_part_prefers_the_row_to_a_nearer_part_in_another_row() {
         // A wide key below two narrow ones, with a neighbour on its right.
-        let rects = [
+        let rects = spots(vec![
             Rect::new(0.0, 0.0, 1.0, 1.0),
             Rect::new(3.0, 0.0, 1.0, 1.0),
             Rect::new(0.0, 1.0, 6.0, 1.0),
             Rect::new(6.0, 1.0, 1.0, 1.0),
-        ];
+        ]);
 
         assert_eq!(next_part(&rects, Some(2), (1, 0)), Some(3));
         assert_eq!(next_part(&rects, Some(3), (-1, 0)), Some(2));
         assert_eq!(next_part(&rects, Some(3), (0, -1)), None);
+    }
+
+    /// A key, a wheel in its ring and another key.
+    fn wheel_parts() -> Vec<MapPart> {
+        vec![
+            MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "Q"),
+            MapPart::new(Rect::new(1.5, 0.5, 1.0, 1.0), "Wheel")
+                .round()
+                .icon(Some(Glyph::TURN)),
+            MapPart::ring(Rect::new(1.2, 0.2, 1.6, 1.6), 0.2),
+            MapPart::new(Rect::new(3.0, 0.0, 1.0, 1.0), "W"),
+        ]
+    }
+
+    #[test]
+    fn picked_by_click_tells_the_round_wheel_from_its_ring() {
+        let spots: Vec<Spot> = wheel_parts().iter().map(MapPart::spot).collect();
+        let click = |x, y| picked_by(area((x, y), (x, y)), SIZE, &spots);
+
+        assert_eq!(click(2.0, 1.0), Some(MapPick::Part(1)));
+        // In the corner beside the circle.
+        assert_eq!(click(1.52, 0.52), Some(MapPick::Part(2)));
+        assert_eq!(click(1.3, 1.0), Some(MapPick::Part(2)));
+    }
+
+    #[test]
+    fn next_part_goes_through_the_ring_into_its_wheel_and_out() {
+        let spots: Vec<Spot> = wheel_parts().iter().map(MapPart::spot).collect();
+        let walk = |start, step| {
+            std::iter::successors(Some(start), |&at| next_part(&spots, Some(at), step))
+                .take(5)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(walk(0, (1, 0)), [0, 2, 1, 3]);
+        assert_eq!(walk(3, (-1, 0)), [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn part_map_draws_the_ring_as_a_circle_and_an_icon_in_place_of_the_label() {
+        let light = Color::rgba(1, 2, 3, 255);
+        let mut parts = wheel_parts();
+        parts[2] = parts[2].clone().light(Some(light));
+
+        let (_, canvas) = render::<()>(PartMap::new(SIZE, parts), Size::new(400.0, 200.0), None);
+
+        assert_eq!(canvas.texts(), ["Q", "W"]);
+        let has =
+            |wanted: &dyn Fn(&crate::canvas::DrawCall) -> bool| canvas.calls().iter().any(wanted);
+        assert!(has(&|call| matches!(
+            call,
+            crate::canvas::DrawCall::Icon {
+                glyph: Glyph::TURN,
+                ..
+            }
+        )));
+        assert!(has(&|call| matches!(
+            call,
+            crate::canvas::DrawCall::Arc { stroke, .. } if stroke.color == light
+        )));
     }
 
     #[test]

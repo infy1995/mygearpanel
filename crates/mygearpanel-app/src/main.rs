@@ -21,10 +21,14 @@
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
 //!   `several`, `headset`, `headset-off`, `keyboard`,
-//!   `keyboard-controlled`) instead of the connected devices;
+//!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
+//!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`) instead of the
+//!   connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,
+//! - `--size <width>x<height>` and `--scale <percent>`: with `--screenshot`,
+//!   the size of the page in DIPs and the scale of the screen,
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
 //! - `--updated-to <version>`: start on the settings page and say whether
@@ -272,7 +276,13 @@ fn render_screenshot(
             .map(|device| DeviceSummary::from_info(device.info()))
             .collect();
     }
-    mygearpanel_win::render_to_png(app::view(&model), &config.theme, config.size, path)?;
+    mygearpanel_win::render_to_png(
+        app::view(&model),
+        &config.theme,
+        options.size.unwrap_or(config.size),
+        options.scale,
+        path,
+    )?;
     Ok(())
 }
 

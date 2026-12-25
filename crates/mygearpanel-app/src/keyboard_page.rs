@@ -6,25 +6,29 @@
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, Lighting, PartKind, PartLabel, PartName,
-    RgbColor, Setting, SettingKind,
+    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, Lighting, PartId, PartKind, PartLabel,
+    PartName, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::Strings;
+use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, ColorSwatch, Label, MapPart, MapPick, NumberField, PartMap, Slider,
-    Switch,
+    Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
+    Slider, Switch,
 };
-use mygearpanel_ui::{Align, Color, Element, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Color, Element, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
-use crate::control::{ControlChange, ControlConfig, WheelAction};
+use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
 use crate::effects::{Direction, EffectKind, LightEffect, Speed, WaveColors};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
-use crate::setting_rows::{device_page, percent_row, slider_row, with_help};
+use crate::setting_rows::{device_page, named_row, percent_row, slider_row, titled_row, with_help};
+
+/// How much of its width the ring of a wheel is thick.
+const RING_PART: f32 = 1.0 / 7.0;
 
 /// What the tabs of a keyboard need besides the device.
 #[derive(Debug, Clone, Copy)]
@@ -91,12 +95,10 @@ pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
     view.info.kind == DeviceKind::Keyboard && view.supported.contains(&SettingKind::PollingRate)
 }
 
-/// Returns the card that says who controls the keyboard `view`, and by which
-/// profile.
-pub(crate) fn control_card(
+/// Returns the card that says who controls the keyboard `view`.
+fn control_card(
     view: &DeviceView,
-    profiles: &ControlProfiles,
-    asks_delete: bool,
+    is_controlled: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
@@ -110,139 +112,167 @@ pub(crate) fn control_card(
             Msg::ChangeControl(view.key, ControlChange::Enabled(enabled)),
         )
     });
-    let connected = view.connection.is_some();
-    let choices = Choices::new(options, usize::from(profiles.is_enabled())).enabled(connected);
-    let enabled = connected && profiles.is_enabled();
-    let asks = enabled && asks_delete;
-    let card = Card::new()
-        .title(strings.controlled_by)
-        .child(choices)
-        .child(profile_row(view, profiles, asks, enabled, strings));
+    let choices =
+        Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
+    let card = Card::new().title(strings.controlled_by).child(choices);
     with_help(card, HelpTopic::Control, strings.controlled_by_hint, help).into()
 }
 
-/// Returns the row that chooses, adds and deletes profiles. While `asks` the
-/// question before deleting takes the place of the buttons.
-fn profile_row(
+/// Returns the card that stands in for what works only while MyGearPanel
+/// controls the keyboard `view`, with the button that starts that.
+pub(crate) fn take_over_card(
+    view: &DeviceView,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let topic = HelpTopic::Control;
+    let is_open = help == Some(topic);
+    let button = Button::primary(strings.take_control);
+    let button = if view.connection.is_some() {
+        button.on_click(Msg::ChangeControl(view.key, ControlChange::Enabled(true)))
+    } else {
+        button
+    };
+    let row = titled_row(vec![
+        Label::new(strings.keyboard_in_control).into(),
+        HelpButton::new(strings.controlled_by_hint, is_open, Msg::ToggleHelp(topic)).into(),
+        Element::spacer(),
+        button.into(),
+    ]);
+    Card::new().child(row).into()
+}
+
+/// Returns the profiles of the keyboard `view` for the head of its page:
+/// their numbers and the buttons to add and delete one. While `asks` the
+/// question before deleting takes their place.
+///
+/// The row ends at the edge of the page, so what comes last keeps its place.
+/// "Delete" and "Add" always have the same places there, also when they are
+/// not shown: more clicks at one place then never open or answer the question.
+pub(crate) fn profile_row(
     view: &DeviceView,
     profiles: &ControlProfiles,
     asks: bool,
-    enabled: bool,
     strings: &Strings,
 ) -> Element<Msg> {
+    let enabled = view.connection.is_some();
     let msg = |msg| Msg::Profile(view.key, msg);
-    let options = (0..profiles.all().len())
-        .map(|index| ((index + 1).to_string(), msg(ProfileMsg::Choose(index))));
-    let choices = Choices::new(options, profiles.active()).enabled(enabled);
-    let end = if asks {
-        let question = Label::new((strings.ask_delete_profile)(profiles.active() + 1));
-        [
-            Element::from(question).width(Length::Fill),
-            button_when(enabled, strings.delete, msg(ProfileMsg::Delete)),
-            button_when(enabled, strings.cancel, msg(ProfileMsg::AskDelete(false))),
+    let asks = asks && enabled;
+    let add = button_when(enabled, strings.add, msg(ProfileMsg::Add));
+    let delete = button_when(enabled, strings.delete, msg(ProfileMsg::AskDelete(true)));
+    let row: Vec<Element<Msg>> = if asks {
+        vec![
+            Label::new((strings.ask_delete_profile)(profiles.active() + 1)).into(),
+            button_when(true, strings.delete, msg(ProfileMsg::Delete)),
+            button_when(true, strings.cancel, msg(ProfileMsg::AskDelete(false))),
+            delete.only_place(),
+            add.only_place(),
         ]
     } else {
-        [
-            Element::spacer(),
-            button_when(
-                enabled && profiles.can_add(),
-                strings.add,
-                msg(ProfileMsg::Add),
-            ),
-            button_when(
-                enabled && profiles.can_delete(),
-                strings.delete,
-                msg(ProfileMsg::AskDelete(true)),
-            ),
-        ]
+        let options = (0..profiles.all().len())
+            .map(|index| ((index + 1).to_string(), msg(ProfileMsg::Choose(index))));
+        let mut row = vec![
+            Label::new(strings.profile).role(TextRole::Muted).into(),
+            Choices::new(options, profiles.active())
+                .enabled(enabled)
+                .into(),
+        ];
+        if profiles.can_delete() {
+            row.push(delete);
+        }
+        row.push(if profiles.can_add() {
+            add
+        } else {
+            add.only_place()
+        });
+        row
     };
     // With a key of its own for the question, the keyboard focus does not go
     // from one "Delete" to the other.
-    let end = Element::row(end.into())
-        .spacing(Space::S)
-        .align(Align::Center)
-        .width(Length::Fill)
-        .key(if asks { "question" } else { "buttons" });
-    Element::row(vec![
-        Label::new(strings.profile).into(),
-        choices.into(),
-        end,
-    ])
-    .spacing(Space::S)
-    .align(Align::Center)
+    titled_row(row).key(if asks { "question" } else { "buttons" })
 }
 
-/// Returns the card with what the control wheel does. The names do not fit
-/// in one row.
-pub(crate) fn wheel_card(
-    view: &DeviceView,
-    current: WheelAction,
-    enabled: bool,
-    strings: &Strings,
-) -> Element<Msg> {
-    let rows = WheelAction::ALL
-        .chunks(4)
-        .map(|actions| {
-            let selected = actions.iter().position(|&action| action == current);
-            let options = actions.iter().map(|&action| {
-                (
-                    wheel_action_name(action, strings).to_owned(),
-                    Msg::ChangeControl(view.key, ControlChange::Wheel(action)),
-                )
-            });
-            Choices::new(options, selected.unwrap_or(actions.len()))
-                .enabled(enabled)
-                .into()
+/// Which controls the card below the drawing of the lights shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightsView {
+    /// The colors of the keys.
+    Colors,
+    /// The effect and its options.
+    Effect,
+}
+
+/// What the page shows of the lights of a keyboard that MyGearPanel controls.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ControlledLights<'a> {
+    /// The choices of the user.
+    pub control: &'a ControlConfig,
+    /// The parts picked on the drawing.
+    pub selection: &'a Selection,
+    /// The controls the user asked for; without that, those of what the
+    /// lights do now.
+    pub shown: Option<LightsView>,
+}
+
+impl ControlledLights<'_> {
+    /// Tells whether the lights move.
+    fn moves(&self) -> bool {
+        self.control.effect.kind != EffectKind::Static
+    }
+
+    /// Returns the controls that the page shows.
+    fn view(&self) -> LightsView {
+        self.shown.unwrap_or(if self.moves() {
+            LightsView::Effect
+        } else {
+            LightsView::Colors
         })
-        .collect();
-    Card::new()
-        .title(strings.wheel)
-        .child(Element::column(rows).spacing(Space::S))
-        .into()
-}
-
-const fn wheel_action_name(action: WheelAction, strings: &Strings) -> &'static str {
-    match action {
-        WheelAction::KeyBrightness => strings.wheel_key_brightness,
-        WheelAction::Volume => strings.wheel_volume,
-        WheelAction::Tracks => strings.wheel_tracks,
-        WheelAction::Scroll => strings.wheel_scroll,
-        WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
-        WheelAction::Zoom => strings.wheel_zoom,
-        WheelAction::Nothing => strings.wheel_nothing,
     }
 }
 
 /// Returns the lighting tab content of `view`, with the not-connected note
-/// when the keyboard is offline.
+/// when the keyboard is offline. A keyboard that MyGearPanel can control, but
+/// does not, has only its brightness.
 pub(crate) fn lighting_tab(
     view: &DeviceView,
     lighting_state: LightingState,
-    control: Option<(&ControlConfig, &Selection)>,
+    controlled: Option<ControlledLights<'_>>,
+    state: TabState,
+    strings: &'static Strings,
+) -> Element<Msg> {
+    let enabled = view.connection.is_some();
+    let brightness = lighting_state.brightness;
+    let cards: Vec<Element<Msg>> = if let Some((lights, layout)) = controlled.zip(view.layout) {
+        if lights.control.enabled {
+            vec![
+                drawing_card(view, layout, lights, state.help, strings),
+                lights_card(view, layout, lights, brightness, strings),
+            ]
+        } else {
+            let take_over = take_over_card(view, state.help, strings);
+            let brightness = brightness_card(view, brightness, enabled, strings);
+            std::iter::once(take_over).chain(brightness).collect()
+        }
+    } else if view.supported.contains(&SettingKind::Lighting) {
+        let card = lighting_card(view, lighting_state, enabled, state.help, strings);
+        card.into_iter().collect()
+    } else {
+        let card = brightness_card(view, brightness, enabled, strings);
+        card.into_iter().collect()
+    };
+    tab_section(view, cards, state, strings)
+}
+
+/// Returns the tab with the settings of the device itself. `is_controlled`
+/// says whether MyGearPanel controls the keyboard, if it can.
+pub(crate) fn device_tab(
+    view: &DeviceView,
+    is_controlled: Option<bool>,
     state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
-    let enabled = view.connection.is_some();
-    let card = if let Some((control, selection)) = control {
-        Some(controlled_lighting_card(
-            view,
-            lighting_state.brightness,
-            (control, selection),
-            state.help,
-            strings,
-        ))
-    } else if view.supported.contains(&SettingKind::Lighting) {
-        lighting_card(view, lighting_state, enabled, state.help, strings)
-    } else {
-        brightness_card(view, lighting_state.brightness, enabled, strings)
-    };
-    tab_section(view, card, state, strings)
-}
-
-/// Returns the tab with the settings of the device itself.
-pub(crate) fn device_tab(view: &DeviceView, state: TabState, strings: &Strings) -> Element<Msg> {
-    let card = polling_rate_card(view, view.connection.is_some(), state.help, strings);
-    tab_section(view, card, state, strings)
+    let control = is_controlled.map(|is_on| control_card(view, is_on, state.help, strings));
+    let rate = polling_rate_card(view, view.connection.is_some(), state.help, strings);
+    tab_section(view, control.into_iter().chain(rate), state, strings)
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
@@ -289,38 +319,38 @@ fn brightness_card(
     Some(Card::new().title(strings.lighting).child(control).into())
 }
 
-/// Returns the drawing of a keyboard with the colors of its lights. While the
-/// keyboard is in control they are not known, and nothing can be picked.
+/// Returns the drawing of a keyboard with the colors of its lights and what is
+/// picked on it.
 fn lights_map(
     layout: &'static KeyboardLayout,
-    control: &ControlConfig,
-    selection: &Selection,
-    enabled: bool,
+    color_of: impl Fn(PartId) -> RgbColor,
     strings: &Strings,
-) -> Element<Msg> {
+    is_picked: impl Fn(PartId) -> bool,
+) -> PartMap {
     let parts = layout
         .parts()
         .map(|part| {
-            let color = control.color_of(part.id);
+            let light = ui_color(color_of(part.id));
             map_part(part, strings)
-                .light(enabled.then_some(Color::rgba(color.r, color.g, color.b, 255)))
-                .selected(enabled && selection.parts().contains(&part.id))
+                .light(Some(light))
+                .selected(is_picked(part.id))
         })
         .collect();
-    let (width, height) = layout.size;
-    let map = PartMap::new(Size::new(f32::from(width), f32::from(height)), parts).enabled(enabled);
-    if !enabled {
-        return map.into();
-    }
-    let is_empty = selection.parts().is_empty();
-    map.cursor(selection.cursor())
-        .on_pick(move |pick| {
-            (pick != MapPick::Clear || !is_empty).then_some(Msg::Drawing(DrawingMsg::Pick(pick)))
-        })
-        .key("keyboard")
+    PartMap::new(map_size(layout), parts)
 }
 
-/// Returns `part` of a keyboard as a part of its drawing.
+const fn ui_color(color: RgbColor) -> Color {
+    Color::rgba(color.r, color.g, color.b, 255)
+}
+
+/// Returns the size of the drawing of `layout`.
+pub(crate) fn map_size(layout: &KeyboardLayout) -> Size {
+    let (width, height) = layout.size;
+    Size::new(f32::from(width), f32::from(height))
+}
+
+/// Returns `part` of a keyboard as a part of its drawing. What has a common
+/// sign shows it in place of its name.
 pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
     let place = part.place;
     let rect = Rect::new(
@@ -330,13 +360,38 @@ pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
         f32::from(place.height),
     );
     if part.kind == PartKind::Edge {
-        MapPart::strip(rect)
+        return MapPart::strip(rect);
+    }
+    let PartLabel::Named(name) = part.label else {
+        return MapPart::new(rect, part_label(part.label, strings));
+    };
+    if name == PartName::WheelRing {
+        return MapPart::ring(rect, rect.width * RING_PART);
+    }
+    let shown = MapPart::new(rect, part_label(part.label, strings)).icon(part_glyph(name));
+    if name == PartName::Wheel {
+        shown.round()
     } else {
-        MapPart::new(rect, part_label(part.label, strings))
+        shown
     }
 }
 
-/// Returns the text on a part of the drawing.
+/// Returns the sign for `name`. A logo is no sign that everybody knows.
+const fn part_glyph(name: PartName) -> Option<Glyph> {
+    match name {
+        PartName::Profile => Some(Glyph::PROFILE),
+        PartName::Wheel => Some(Glyph::TURN),
+        PartName::Lock => Some(Glyph::LOCK),
+        PartName::Mute => Some(Glyph::MUTE),
+        PartName::Stop => Some(Glyph::STOP),
+        PartName::Previous => Some(Glyph::PREVIOUS),
+        PartName::Play => Some(Glyph::PLAY),
+        PartName::Next => Some(Glyph::NEXT),
+        PartName::WheelRing | PartName::Logo => None,
+    }
+}
+
+/// Returns the name of a part of the drawing.
 pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static str {
     match label {
         PartLabel::Printed(text) => text,
@@ -370,9 +425,39 @@ fn has_several_colors(
     colors.any(|color| Some(color) != first)
 }
 
-/// Returns the buttons that pick parts often picked together.
-fn group_row(enabled: bool, strings: &Strings) -> Element<Msg> {
-    let buttons = PartGroup::ALL
+/// Returns the card with the drawing and what helps to pick on it: the parts
+/// often picked together, and the way back from a color.
+fn drawing_card(
+    view: &DeviceView,
+    layout: &'static KeyboardLayout,
+    lights: ControlledLights<'_>,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let ControlledLights {
+        control, selection, ..
+    } = lights;
+    let enabled = view.connection.is_some();
+    let picked = selection.parts();
+    let map = lights_map(
+        layout,
+        |part| control.color_of(part),
+        strings,
+        |part| picked.contains(&part),
+    )
+    .enabled(enabled);
+    let map = if enabled {
+        let is_empty = picked.is_empty();
+        map.cursor(selection.cursor())
+            .on_pick(move |pick| {
+                (pick != MapPick::Clear || !is_empty)
+                    .then_some(Msg::Drawing(DrawingMsg::Pick(pick)))
+            })
+            .key("keyboard")
+    } else {
+        map.into()
+    };
+    let mut row: Vec<Element<Msg>> = PartGroup::ALL
         .into_iter()
         .map(|group| {
             let name = match group {
@@ -385,42 +470,36 @@ fn group_row(enabled: bool, strings: &Strings) -> Element<Msg> {
             button_when(enabled, name, Msg::Drawing(DrawingMsg::PickGroup(group)))
         })
         .collect();
-    Element::row(buttons).spacing(Space::S)
+    row.push(Element::spacer());
+    if selection.can_undo() && lights.view() == LightsView::Colors {
+        let undo = Msg::Drawing(DrawingMsg::UndoColor);
+        row.push(button_when(enabled, strings.undo, undo));
+    }
+    let topic = HelpTopic::KeyColors;
+    let is_open = help == Some(topic);
+    row.push(HelpButton::new(strings.key_colors_hint, is_open, Msg::ToggleHelp(topic)).into());
+    Card::new().child(map).child(titled_row(row)).into()
 }
 
-/// Returns the line that says what a color is for, with the buttons to drop
-/// the selection and to take back a color.
-fn selection_row(
+/// Returns the line that says what a color is for.
+fn selection_text(
+    layout: &KeyboardLayout,
+    control: &ControlConfig,
     selection: &Selection,
-    has_several_colors: bool,
-    enabled: bool,
     strings: &Strings,
-) -> Element<Msg> {
-    let picked = selection.parts().len();
-    let mut text = if picked == 0 {
-        strings.whole_keyboard.to_owned()
-    } else {
-        (strings.parts_selected)(picked)
+) -> String {
+    let picked = selection.parts();
+    let name = layout.parts().find(|part| picked.contains(&part.id));
+    let text = match (picked.len(), name) {
+        (0, _) | (_, None) => strings.whole_keyboard.to_owned(),
+        (1, Some(part)) if part.kind == PartKind::Edge => strings.group_edge.to_owned(),
+        (1, Some(part)) => part_label(part.label, strings).to_owned(),
+        (count, _) => (strings.parts_selected)(count),
     };
-    if has_several_colors {
-        text = format!("{text} · {}", strings.several_colors);
+    if has_several_colors(layout, control, selection) {
+        return format!("{text} · {}", strings.several_colors);
     }
-    Element::row(vec![
-        Label::new(text).into(),
-        Element::spacer(),
-        button_when(
-            enabled && picked > 0,
-            strings.deselect,
-            Msg::Drawing(DrawingMsg::Pick(MapPick::Clear)),
-        ),
-        button_when(
-            enabled && selection.can_undo(),
-            strings.undo,
-            Msg::Drawing(DrawingMsg::UndoColor),
-        ),
-    ])
-    .spacing(Space::S)
-    .align(Align::Center)
+    text
 }
 
 /// Returns a button that works while `enabled`.
@@ -434,25 +513,81 @@ pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
     .into()
 }
 
-/// Returns the lighting card of a keyboard that MyGearPanel can control. Its
-/// brightness works also without that.
-fn controlled_lighting_card(
+/// Returns the card with the controls of the colors or of the effect. It is as
+/// tall as the taller of both, so nothing moves with a choice.
+fn lights_card(
     view: &DeviceView,
-    shown: Brightness,
-    (control, selection): (&ControlConfig, &Selection),
-    help: Option<HelpTopic>,
+    layout: &KeyboardLayout,
+    lights: ControlledLights<'_>,
+    brightness: Brightness,
     strings: &Strings,
 ) -> Element<Msg> {
+    let ControlledLights {
+        control, selection, ..
+    } = lights;
+    let enabled = view.connection.is_some();
+    let (moves, shown) = (lights.moves(), lights.view());
+    let options = [
+        (strings.effect_colors, LightsView::Colors),
+        (strings.effect, LightsView::Effect),
+    ]
+    .map(|(name, shown)| (name.to_owned(), Msg::ShowLights(shown)));
+    let selected = usize::from(shown == LightsView::Effect);
+    let mut head = vec![Choices::new(options, selected).into(), Element::spacer()];
+    match shown {
+        LightsView::Colors => {
+            let text = selection_text(layout, control, selection, strings);
+            head.push(Label::new(text).role(TextRole::Muted).into());
+            if !selection.parts().is_empty() {
+                let clear = Msg::Drawing(DrawingMsg::Pick(MapPick::Clear));
+                head.push(button_when(enabled, strings.deselect, clear));
+            }
+        }
+        LightsView::Effect if moves => {
+            let all = Switch::new(strings.effect_all, control.effect_all);
+            let change = ControlChange::EffectAll(!control.effect_all);
+            head.push(if enabled {
+                all.on_toggle(Msg::ChangeControl(view.key, change)).into()
+            } else {
+                all.into()
+            });
+        }
+        LightsView::Effect => {}
+    }
+    // The wave with two colors has every option there is.
+    let tallest = LightEffect {
+        kind: EffectKind::Wave,
+        wave: WaveColors::Two,
+        ..control.effect
+    };
+    let colors = || color_rows(view, layout, lights, brightness, strings);
+    let body = match shown {
+        LightsView::Colors => colors(),
+        LightsView::Effect => effect_rows(view, control.effect, strings),
+    };
+    let body = Element::column(body).spacing(Space::M);
+    let others = [colors(), effect_rows(view, tallest, strings)]
+        .map(|rows| Element::column(rows).spacing(Space::M));
+    Card::new()
+        .child(titled_row(head))
+        .child(body.room_for(others.into()))
+        .into()
+}
+
+/// Returns the rows that choose the color of what is picked, and the
+/// brightness of all lights.
+fn color_rows(
+    view: &DeviceView,
+    layout: &KeyboardLayout,
+    lights: ControlledLights<'_>,
+    shown: Brightness,
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
+    let ControlledLights {
+        control, selection, ..
+    } = lights;
     let key = view.key;
-    let connected = view.connection.is_some();
-    let enabled = connected && control.enabled;
-    // The drawing shows no selection then, so the rest must not either.
-    let nothing = Selection::default();
-    let selection = if enabled { selection } else { &nothing };
-    let is_mixed = enabled
-        && view
-            .layout
-            .is_some_and(|layout| has_several_colors(layout, control, selection));
+    let enabled = view.connection.is_some();
     let picked = Rc::new(selection.parts().clone());
     let on_color = {
         let picked = Rc::clone(&picked);
@@ -469,30 +604,14 @@ fn controlled_lighting_card(
     let current = picked
         .first()
         .map_or(control.color, |&part| control.color_of(part));
-    let selected = (control.enabled && !is_mixed).then_some(current);
-    let mut card = Card::new().title(strings.lighting);
-    if let Some(layout) = view.layout {
-        card = card
-            .child(lights_map(layout, control, selection, enabled, strings))
-            .child(group_row(enabled, strings))
-            .child(selection_row(selection, is_mixed, enabled, strings));
-    }
-    card = card.child(preset_swatches(
-        strings.lighting_presets,
-        selected,
-        enabled,
-        &on_color,
-    ));
+    let selected = (!has_several_colors(layout, control, selection)).then_some(current);
+    let presets = swatches(selected, enabled, &on_color);
+    let mut rows = vec![named_row(strings.lighting_presets, presets)];
     if brightness(view).is_some() {
-        card = card.child(brightness_control(key, shown, connected, strings));
+        rows.push(brightness_control(key, shown, enabled, strings));
     }
-    for channel in channel_controls(current, enabled, &on_color, strings) {
-        card = card.child(channel);
-    }
-    for row in effect_rows(view, control, enabled, strings) {
-        card = card.child(row);
-    }
-    with_help(card, HelpTopic::KeyColors, strings.key_colors_hint, help).into()
+    rows.extend(channel_controls(current, enabled, &on_color, strings));
+    rows
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.
@@ -559,16 +678,11 @@ fn lighting_card(
     Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
 
-/// Returns the rows with the lighting effects and the options of the chosen
-/// one. What it does not have keeps its place and cannot be used.
-fn effect_rows(
-    view: &DeviceView,
-    control: &ControlConfig,
-    enabled: bool,
-    strings: &Strings,
-) -> [Element<Msg>; 6] {
+/// Returns the lighting effects, with `effect` chosen, and only the options
+/// it has.
+fn effect_rows(view: &DeviceView, effect: LightEffect, strings: &Strings) -> Vec<Element<Msg>> {
     let key = view.key;
-    let effect = control.effect;
+    let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     // One row would be too wide for the smallest window.
     let half = EffectKind::ALL.len().div_ceil(2);
@@ -581,10 +695,11 @@ fn effect_rows(
         let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()
     });
-    let kinds = Element::column(vec![
-        Label::new(strings.effect).role(TextRole::Caption).into(),
-        Element::column(kinds.collect()).spacing(Space::S),
-    ]);
+    let kinds = Element::column(kinds.collect()).spacing(Space::S);
+    let mut rows = vec![kinds.key(strings.effect)];
+    if effect.kind == EffectKind::Static {
+        return rows;
+    }
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {
             Speed::Slow => strings.speed_slow,
@@ -594,59 +709,59 @@ fn effect_rows(
         (name.to_owned(), change(LightEffect { speed, ..effect }))
     });
     let speed = Speed::ALL.iter().position(|&speed| speed == effect.speed);
-    let directions = Direction::ALL.map(|direction| {
-        let name = match direction {
-            Direction::Right => strings.direction_right,
-            Direction::Left => strings.direction_left,
-            Direction::Up => strings.direction_up,
-            Direction::Down => strings.direction_down,
-        };
-        let msg = change(LightEffect {
-            direction,
-            ..effect
+    let choices = |options, selected: Option<usize>| {
+        let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
+        choices.enabled(enabled).into()
+    };
+    rows.push(named_row(
+        strings.effect_speed,
+        choices(Vec::from(speeds), speed),
+    ));
+    if effect.kind == EffectKind::Wave {
+        let directions = Direction::ALL.map(|direction| {
+            let name = match direction {
+                Direction::Right => strings.direction_right,
+                Direction::Left => strings.direction_left,
+                Direction::Up => strings.direction_up,
+                Direction::Down => strings.direction_down,
+            };
+            let msg = change(LightEffect {
+                direction,
+                ..effect
+            });
+            (name.to_owned(), msg)
         });
-        (name.to_owned(), msg)
-    });
-    let mut all = Direction::ALL.iter();
-    let direction = all.position(|&direction| direction == effect.direction);
-    let waves = WaveColors::ALL.map(|wave| {
-        let name = match wave {
-            WaveColors::Rainbow => strings.wave_rainbow,
-            WaveColors::Two => strings.wave_two_colors,
-        };
-        (name.to_owned(), change(LightEffect { wave, ..effect }))
-    });
-    let wave = WaveColors::ALL.iter().position(|&wave| wave == effect.wave);
-    let is_moving = enabled && effect.kind != EffectKind::Static;
-    let is_wave = enabled && effect.kind == EffectKind::Wave;
-    let has_rainbow = enabled && effect.kind.has_rainbow();
-    let swatches = |caption, at: usize| {
-        let is_used = enabled && at < effect.color_count();
-        preset_swatches(caption, Some(effect.colors[at]), is_used, move |color| {
+        let mut all = Direction::ALL.iter();
+        let direction = all.position(|&direction| direction == effect.direction);
+        rows.push(named_row(
+            strings.effect_direction,
+            choices(directions.into(), direction),
+        ));
+    }
+    if effect.kind.has_rainbow() {
+        let waves = WaveColors::ALL.map(|wave| {
+            let name = match wave {
+                WaveColors::Rainbow => strings.wave_rainbow,
+                WaveColors::Two => strings.wave_two_colors,
+            };
+            (name.to_owned(), change(LightEffect { wave, ..effect }))
+        });
+        let wave = WaveColors::ALL.iter().position(|&wave| wave == effect.wave);
+        rows.push(named_row(
+            strings.effect_colors,
+            choices(waves.into(), wave),
+        ));
+    }
+    let names = [strings.effect_color, strings.effect_second_color];
+    for (at, name) in names.into_iter().enumerate().take(effect.color_count()) {
+        let row = swatches(Some(effect.colors[at]), enabled, move |color| {
             let mut colors = effect.colors;
             colors[at] = color;
             change(LightEffect { colors, ..effect })
-        })
-    };
-    let includes_all = Switch::new(strings.effect_all, control.effect_all);
-    let includes_all = if is_moving {
-        let msg = ControlChange::EffectAll(!control.effect_all);
-        includes_all.on_toggle(Msg::ChangeControl(key, msg))
-    } else {
-        includes_all
-    };
-    [
-        kinds.spacing(Space::Xs).key(strings.effect),
-        Element::row(vec![
-            choices_row(strings.effect_speed, speeds, speed, is_moving),
-            choices_row(strings.effect_colors, waves, wave, has_rainbow),
-        ])
-        .spacing(Space::L),
-        choices_row(strings.effect_direction, directions, direction, is_wave),
-        swatches(strings.effect_color, 0),
-        swatches(strings.effect_second_color, 1),
-        includes_all.into(),
-    ]
+        });
+        rows.push(named_row(name, row));
+    }
+    rows
 }
 
 const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
@@ -664,49 +779,39 @@ const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
     }
 }
 
-/// Returns the buttons with `options` under their caption.
-fn choices_row(
-    caption: &str,
-    options: impl IntoIterator<Item = (String, Msg)>,
-    selected: Option<usize>,
-    enabled: bool,
-) -> Element<Msg> {
-    let choices = Choices::new(options, selected.unwrap_or(usize::MAX)).enabled(enabled);
-    Element::column(vec![
-        Label::new(caption).role(TextRole::Caption).into(),
-        choices.into(),
-    ])
-    .spacing(Space::Xs)
-    .key(caption)
-}
-
-/// Returns the preset [`ColorSwatch`] row under its `caption`, with the swatch
-/// of the color `selected` chosen.
+/// Returns the preset colors under their `caption`, with the color `selected`
+/// chosen.
 fn preset_swatches(
     caption: &str,
     selected: Option<RgbColor>,
     enabled: bool,
     on_color: impl Fn(RgbColor) -> Msg,
 ) -> Element<Msg> {
-    let swatches: Vec<Element<Msg>> = LIGHTING_PRESETS
-        .into_iter()
-        .map(|preset| {
-            let swatch = ColorSwatch::new(Color::rgba(preset.r, preset.g, preset.b, 255))
-                .selected(selected == Some(preset));
-            if enabled {
-                swatch.on_click(on_color(preset))
-            } else {
-                swatch
-            }
-            .into()
-        })
-        .collect();
     Element::column(vec![
         Label::new(caption).role(TextRole::Caption).into(),
-        Element::row(swatches).spacing(Space::S),
+        swatches(selected, enabled, on_color),
     ])
     .spacing(Space::Xs)
     .key(caption)
+}
+
+/// Returns a [`ColorSwatch`] for each preset color, with the color `selected`
+/// chosen.
+fn swatches(
+    selected: Option<RgbColor>,
+    enabled: bool,
+    on_color: impl Fn(RgbColor) -> Msg,
+) -> Element<Msg> {
+    let swatches = LIGHTING_PRESETS.map(|preset| {
+        let swatch = ColorSwatch::new(ui_color(preset)).selected(selected == Some(preset));
+        if enabled {
+            swatch.on_click(on_color(preset))
+        } else {
+            swatch
+        }
+        .into()
+    });
+    Element::row(swatches.into()).spacing(Space::S)
 }
 
 /// Returns the sliders for the red, green and blue part of `color`.

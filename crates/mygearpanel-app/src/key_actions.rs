@@ -124,6 +124,12 @@ impl KeyPress {
         self
     }
 
+    /// Returns the virtual-key code of the key without its modifiers.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        self.code
+    }
+
     /// Tells whether `modifier` is held.
     #[must_use]
     pub const fn has(self, modifier: Modifier) -> bool {
@@ -196,7 +202,7 @@ pub enum KeyFunction {
 }
 
 impl KeyFunction {
-    /// Every function in the order of the page.
+    /// Every function.
     pub const ALL: [Self; 10] = [
         Self::VolumeUp,
         Self::VolumeDown,
@@ -206,6 +212,24 @@ impl KeyFunction {
         Self::PlayPause,
         Self::PreviousTrack,
         Self::NextTrack,
+        Self::ShortcutLock,
+        Self::NextProfile,
+    ];
+
+    /// The functions for the sound and the music.
+    pub const MEDIA: [Self; 6] = [
+        Self::VolumeDown,
+        Self::VolumeUp,
+        Self::Mute,
+        Self::PreviousTrack,
+        Self::PlayPause,
+        Self::NextTrack,
+    ];
+
+    /// The functions for the keyboard itself.
+    pub const KEYBOARD: [Self; 4] = [
+        Self::DimmerKeys,
+        Self::BrighterKeys,
         Self::ShortcutLock,
         Self::NextProfile,
     ];
@@ -453,6 +477,14 @@ mod tests {
     use mygearpanel_devices::K100_LAYOUT as LAYOUT;
 
     use super::*;
+
+    #[test]
+    fn key_functions_all_have_a_place_on_the_page() {
+        for function in KeyFunction::ALL {
+            let places = KeyFunction::MEDIA.iter().chain(&KeyFunction::KEYBOARD);
+            assert_eq!(places.filter(|&&at| at == function).count(), 1);
+        }
+    }
 
     #[test]
     fn key_action_names_round_trip() {

@@ -187,10 +187,24 @@ mod tests {
         assert_ne!(english.about, polish.about);
     }
 
+    /// Asserts that every text of `texts` is there and differs between the
+    /// languages.
+    fn assert_translated(texts: fn(&Strings) -> Vec<&'static str>) {
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+    }
+
     #[test]
-    fn strings_pl_and_en_have_keyboard_texts() {
-        let texts = |strings: &Strings| {
+    fn strings_pl_and_en_have_key_texts() {
+        assert_translated(|strings| {
             [
+                strings.keyboard_in_control,
+                strings.take_control,
                 strings.controlled_by,
                 strings.controlled_by_keyboard,
                 strings.controlled_by_hint,
@@ -214,17 +228,34 @@ mod tests {
                 strings.key_as_usual,
                 strings.key_default,
                 strings.key_or_shortcut,
+                strings.key_media,
+                strings.key_keyboard,
+                strings.press_modifiers,
+                strings.press_key,
+                strings.wheel_turning,
+                strings.wheel_pressing,
                 strings.key_macro,
                 strings.macro_is_empty,
                 strings.record,
                 strings.stop_recording,
                 strings.recording_hint,
+                strings.macro_recording,
+                strings.macro_playback,
                 strings.macro_once,
                 strings.macro_while_held,
                 strings.macro_until_pressed,
                 strings.macro_pauses,
                 strings.choose_key,
                 strings.cancel,
+            ]
+            .to_vec()
+        });
+    }
+
+    #[test]
+    fn strings_pl_and_en_have_key_function_and_light_texts() {
+        assert_translated(|strings| {
+            [
                 strings.volume_up,
                 strings.volume_down,
                 strings.play_pause,
@@ -234,6 +265,7 @@ mod tests {
                 strings.dimmer_keys,
                 strings.next_profile,
                 strings.shortcut_lock,
+                strings.shortcut_lock_what,
                 strings.shortcut_lock_hint,
                 strings.windows_key,
                 strings.group_letters,
@@ -278,14 +310,8 @@ mod tests {
                 strings.deselect,
                 strings.undo,
             ]
-        };
-        let english = texts(Language::English.strings());
-        let polish = texts(Language::Polish.strings());
-
-        for (english, polish) in english.into_iter().zip(polish) {
-            assert!(!english.is_empty() && !polish.is_empty());
-            assert_ne!(english, polish);
-        }
+            .to_vec()
+        });
     }
 
     #[test]

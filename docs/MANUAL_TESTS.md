@@ -169,12 +169,13 @@ still to be done by hand.
     Tab and the mouse wheel.
 
 26. **Corsair K100 RGB controlled by MyGearPanel.** With iCUE closed, open the
-    page of the keyboard and choose "Controlled by: MyGearPanel": within a
+    page of the keyboard and click "Let MyGearPanel control it" (tab "Lighting" or
+    "Keys", or "Controlled by" on the tab "Device"): within a
     second all lights take the chosen color, and the keyboard keeps typing. Pick
     another color and drag the color sliders: the lights follow. Pick each row of
     keys, the edge, the logo and the ring of the wheel on the drawing and color
     them: exactly these light up. "Undo" brings the last colors back. On the tab
-    "Keys" try every function of the wheel in a browser with a long page and
+    "Keys" pick the wheel on the drawing and try every function of the wheel in a browser with a long page and
     music in the background. Press G1 to G6 in a program that shows key names:
     F13 to F18, each released when you let go. Leave the keyboard for three
     minutes: the color stays. Lock the desktop: the keyboard shows its own
@@ -189,7 +190,8 @@ still to be done by hand.
     control, open the tab "Keys". Give Caps Lock the shortcut Ctrl + C: it
     copies and no longer switches capitals. Give another key the letter A and
     hold it: after half a second it repeats. Give the wheel button "Mute" and G1
-    "Louder", and try both. "Default" brings each key back. Press the padlock
+    "Louder", and try both. "Default" brings each key back. Pick the padlock
+    on the drawing: the card below says what it locks. Press the padlock
     button: it turns red and the Windows key does nothing; press it again: the
     key works. Lock and unlock the desktop with the shortcuts locked: the button
     is still red. Hold a key with a Ctrl shortcut and lock the desktop with
@@ -203,7 +205,7 @@ still to be done by hand.
     "Keys", pick G1, choose "Macro" and click "Record". Type a word with a
     capital letter and press the Windows key and Alt + Tab: nothing is typed
     anywhere and no window changes. Turn the wheel: nothing happens. Click
-    "Stop": the line under the drawing names the keys, and all keys type again.
+    "Stop": the line "Recording" names the keys, and all keys type again.
     Press G1 in an editor: the word appears. Try the three ways to play it and
     the recorded pauses. While a macro plays until it is pressed again, lock the
     desktop, unplug the keyboard, start iCUE and quit MyGearPanel, each in turn:
@@ -214,7 +216,7 @@ still to be done by hand.
     not repeat after you let go. End MyGearPanel in Task Manager while recording
     and note when the keys type again. The log names no key.
 29. **Profiles of the Corsair K100 RGB.** With MyGearPanel in control, click
-    "Add" in the card "Controlled by": profile 2 is chosen and nothing else
+    "Add" beside the name of the keyboard: profile 2 is chosen and nothing else
     changes. Give it another color, wheel function and work for G1. Press the
     profile button of the keyboard: colors, wheel and G1 change with each press,
     also with the window closed to the tray. Give G1 the letter A in one profile
@@ -226,7 +228,8 @@ still to be done by hand.
     it; "Delete" removes the profile. Restart MyGearPanel: the same profile is
     chosen.
 30. **Lighting effects of the Corsair K100 RGB.** With MyGearPanel in control,
-    choose "Breathing", "Color cycle" and "Wave" on the tab "Lighting", each at
+    choose "Breathing", "Color cycle" and "Wave" on the tab "Lighting" under
+    "Effect", each at
     every speed: they move evenly and never flash. The wave goes in the chosen
     direction, also with two colors, and "Include edge, logo and wheel" brings
     these lights in and out. Nothing on the page moves, and a color picked on

@@ -11,7 +11,7 @@ use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, MapPart,
-    NavItem, PartMap, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs,
+    NavItem, PartMap, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -184,6 +184,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Equalizer", equalizers(gallery, strings)),
             section("ColorSwatch", color_swatches(gallery)),
             section("PartMap", part_maps()),
+            section("Tiles", tiles()),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
     )
@@ -398,7 +399,8 @@ fn color_swatches(gallery: &Gallery) -> Element<Msg> {
     Element::row(items).spacing(Space::S)
 }
 
-/// Returns a small map with a picked and a marked part, and a disabled one.
+/// Returns a small map with a picked and a marked part, a round one in its
+/// ring, and a disabled map.
 fn part_maps() -> Element<Msg> {
     let parts = || {
         let light = Some(Color::from_hex(SWATCH_COLORS[0]));
@@ -410,13 +412,37 @@ fn part_maps() -> Element<Msg> {
             MapPart::new(Rect::new(200.0, 0.0, 95.0, 90.0), "E")
                 .light(light)
                 .marked(true),
-            MapPart::strip(Rect::new(0.0, 100.0, 295.0, 20.0)).light(light),
+            MapPart::new(Rect::new(300.0, 0.0, 95.0, 90.0), "Play")
+                .icon(Some(Glyph::PLAY))
+                .light(light),
+            MapPart::new(Rect::new(422.0, 17.0, 86.0, 86.0), "Wheel")
+                .icon(Some(Glyph::TURN))
+                .round()
+                .light(light),
+            MapPart::ring(Rect::new(400.0, -5.0, 130.0, 130.0), 18.0).light(light),
+            MapPart::strip(Rect::new(0.0, 100.0, 395.0, 20.0)).light(light),
         ]
     };
     let size = Size::new(1000.0, 120.0);
     equal_row(vec![
         PartMap::new(size, parts()).into(),
         PartMap::new(size, parts()).enabled(false).into(),
+    ])
+}
+
+/// Returns tiles with the first one chosen, and disabled ones.
+fn tiles() -> Element<Msg> {
+    let tiles = || {
+        [
+            (Glyph::KEYBOARD, "Keyboard"),
+            (Glyph::MUSIC, "Media"),
+            (Glyph::RECORD, "Macro"),
+        ]
+        .map(|(icon, name)| (Tile::new(icon, name), gallery_msg(GalleryMsg::SelectTab(0))))
+    };
+    equal_row(vec![
+        Tiles::new(tiles(), 3, 0).into(),
+        Tiles::new(tiles(), 3, 0).enabled(false).into(),
     ])
 }
 

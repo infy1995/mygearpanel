@@ -25,12 +25,24 @@ pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<&str>) -> Ele
 /// Returns `slider` after its name. All names are equally wide, so the
 /// sliders of a page start in one line.
 pub(crate) fn slider_row(name: &str, slider: Element<Msg>) -> Element<Msg> {
+    named_row(name, slider.width(Length::Fill))
+}
+
+/// Returns `control` after its name. All names are equally wide, so the
+/// controls of a card start in one line.
+pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
     Element::row(vec![
         Element::from(Label::new(name)).width_from_theme(|theme| theme.metrics.row_label_width),
-        slider.width(Length::Fill),
+        control,
     ])
     .key(name)
     .spacing(Space::M)
+}
+
+/// Returns the first line of a card or of a part of it: a title with what
+/// belongs beside it.
+pub(crate) fn titled_row(parts: Vec<Element<Msg>>) -> Element<Msg> {
+    Element::row(parts).spacing(Space::S).align(Align::Center)
 }
 
 /// Returns a slider with a number field for a `value` from 0 to 100, after

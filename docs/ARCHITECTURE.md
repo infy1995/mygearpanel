@@ -68,7 +68,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
     `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the
+    `Switch`, `Tabs`, `Tiles`). A line chart (battery history, DPI curves) will be the
     next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
@@ -106,7 +106,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
-    `headset`, `headset-off`, `keyboard`, `keyboard-controlled`; `--tab <number>` picks the tab).
+    `headset`, `headset-off`, `keyboard`, `keyboard-controlled`,
+    `keyboard-usual`, `keyboard-effect`, `keyboard-macro`, `keyboard-wheel`,
+    `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
+    `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on

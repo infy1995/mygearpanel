@@ -26,6 +26,20 @@ const BOTTOM: u16 = 700;
 const WIDTH: u16 = 2465;
 const HEIGHT: u16 = 800;
 
+/// The ring of the wheel, and the wheel in its hole.
+const RING: Place = Place {
+    x: LETTERS + 255,
+    y: 32,
+    width: 140,
+    height: 140,
+};
+const WHEEL: Place = Place {
+    x: RING.x + 22,
+    y: RING.y + 22,
+    width: 96,
+    height: 96,
+};
+
 /// Thickness of the lights on the edge.
 const EDGE: u16 = 30;
 
@@ -62,6 +76,11 @@ const fn named(id: u8, name: PartName, x: u16, width: u16) -> KeyboardPart {
         label: PartLabel::Named(name),
         ..part(id, "", x, TOP, width, 100)
     }
+}
+
+/// Returns `part` at `place`.
+const fn at(place: Place, part: KeyboardPart) -> KeyboardPart {
+    KeyboardPart { place, ..part }
 }
 
 /// Returns `part` with `count` lights that always have one color together.
@@ -118,8 +137,8 @@ const RIGHT_EDGE: [KeyboardPart; 11] = edge(171, false, WIDTH - EDGE, EDGE, HEIG
 
 const TOP_ROW: &[KeyboardPart] = &[
     named(128, PartName::Profile, G_KEYS, 160),
-    named(137, PartName::Wheel, LETTERS + 75, 250),
-    lights(8, named(182, PartName::WheelRing, LETTERS + 325, 250)),
+    at(WHEEL, named(137, PartName::Wheel, 0, 0)),
+    lights(8, at(RING, named(182, PartName::WheelRing, 0, 0))),
     named(114, PartName::Lock, LETTERS + 600, 225),
     lights(3, named(190, PartName::Logo, LETTERS + 875, 250)),
     named(102, PartName::Mute, ARROWS - 200, 200),
@@ -327,7 +346,9 @@ mod tests {
                     || b.x + b.width <= a.x
                     || a.y + a.height <= b.y
                     || b.y + b.height <= a.y;
-                assert!(apart, "{id:?} and {:?}", other.id);
+                // Only the wheel lies in another part: in the hole of its ring.
+                let is_wheel = (id, other.id) == (PartId(137), PartId(182));
+                assert!(apart || is_wheel, "{id:?} and {:?}", other.id);
             }
         }
     }

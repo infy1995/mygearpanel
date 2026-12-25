@@ -355,6 +355,8 @@ pub struct Element<Msg> {
     /// [`Element::width_from_theme`]).
     width_from_theme: Option<fn(&Theme) -> f32>,
     max_width: Option<fn(&Theme) -> f32>,
+    /// See [`Element::room_for`].
+    room: Vec<Self>,
     /// See [`Element::scrollable`].
     scroll: Option<Scroll>,
     /// See [`Element::key`].
@@ -423,6 +425,25 @@ impl<Msg> Element<Msg> {
     pub fn max_width_from_theme(mut self, width: fn(&Theme) -> f32) -> Self {
         self.max_width = Some(width);
         self
+    }
+
+    /// Returns the element at least as tall as each of `others`, which are
+    /// measured at its width and never shown. What takes the place of one of
+    /// them then moves nothing below it.
+    #[must_use]
+    pub fn room_for(mut self, others: Vec<Self>) -> Self {
+        self.room = others;
+        self
+    }
+
+    /// Returns an empty place as large as the element, for what is not there
+    /// now but keeps its place. Nothing in it is painted, clicked or focused.
+    #[must_use]
+    pub fn only_place(self) -> Self
+    where
+        Msg: 'static,
+    {
+        Self::leaf(EmptyPlace(self))
     }
 
     /// Returns the element as a scrolling region: when its content is taller
@@ -666,9 +687,12 @@ impl<Msg> Element<Msg> {
             fixed_or(self.height, available.height),
         );
         let content = self.measure_content(limit, text, theme);
+        let height = self.room.iter().fold(content.height, |height, other| {
+            height.max(other.measure(limit, text, theme).height)
+        });
         Size::new(
             fixed_or(width, content.width),
-            fixed_or(self.height, content.height),
+            fixed_or(self.height, height),
         )
     }
 
@@ -948,6 +972,7 @@ impl<Msg> Element<Msg> {
             popup: None,
             width_from_theme: None,
             max_width: None,
+            room: Vec::new(),
             scroll: None,
             key: None,
             id: WidgetId::default(),
@@ -1244,6 +1269,17 @@ impl Draw for Empty {
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
 }
 
+/// The place of an element that is not shown, see [`Element::only_place`].
+struct EmptyPlace<Msg>(Element<Msg>);
+
+impl<Msg> Draw for EmptyPlace<Msg> {
+    fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        self.0.measure(available, text, theme)
+    }
+
+    fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+}
+
 /// Returns the fixed length, or `otherwise` for Hug and Fill.
 fn fixed_or(length: Length, otherwise: f32) -> f32 {
     match length {
@@ -1337,6 +1373,43 @@ mod tests {
             &Theme::dark(),
         );
         root.open_popup().expect("an open popup").rect()
+    }
+
+    #[test]
+    fn room_for_others_keeps_the_place_of_the_tallest_and_shows_none() {
+        let shown = block(10.0, 10.0).on_click(1);
+        let others = vec![
+            block(10.0, 40.0).on_click(2),
+            // 100 of area on a width of 5: 20 tall.
+            Element::leaf(Wrap),
+        ];
+        let first = Element::column(vec![shown]).room_for(others);
+        let mut root = Element::column(vec![first, block(10.0, 10.0)]);
+        let mut canvas = RecordingCanvas::new();
+        let theme = Theme::dark();
+
+        root.layout(Rect::new(0.0, 0.0, 5.0, 100.0), &mut canvas, &theme);
+        root.paint(&mut canvas, &theme, &Interaction::default());
+
+        assert_eq!(root.children()[1].rect().y, 40.0);
+        assert_eq!(canvas.fill_colors().len(), 2);
+        assert_eq!(root.clickable_ids().len(), 1);
+    }
+
+    #[test]
+    fn only_place_is_as_large_as_the_element_and_nothing_else() {
+        let gone = block(30.0, 10.0).on_click(1).key("gone").only_place();
+        let mut root = Element::row(vec![gone, block(10.0, 10.0)]);
+        let mut canvas = RecordingCanvas::new();
+        let theme = Theme::dark();
+
+        root.layout(Rect::new(0.0, 0.0, 100.0, 10.0), &mut canvas, &theme);
+        root.paint(&mut canvas, &theme, &Interaction::default());
+
+        assert_eq!(root.children()[1].rect().x, 30.0);
+        assert_eq!(canvas.fill_colors().len(), 1);
+        assert_eq!(root.hit_test(Point::new(5.0, 5.0)), None);
+        assert_eq!(root.clickable_ids(), []);
     }
 
     #[test]

@@ -472,6 +472,10 @@ pub struct Strings {
     /// "Clock refreshes once a minute, battery follows events, updates pause
     /// while locked or asleep, and turning it off clears the display to black."
     pub oled_stay_light_hint: &'static str,
+    /// The keyboard shows its own colors and does its own work now.
+    pub keyboard_in_control: &'static str,
+    /// Button that makes MyGearPanel control the keyboard.
+    pub take_control: &'static str,
     /// Title of the card that says who controls a keyboard: "Controlled by".
     pub controlled_by: &'static str,
     /// The keyboard controls itself: "The keyboard".
@@ -527,6 +531,18 @@ pub struct Strings {
     pub key_default: &'static str,
     /// Choice that makes a key press another one or a shortcut.
     pub key_or_shortcut: &'static str,
+    /// Choice of what a key does: something with the sound or the music.
+    pub key_media: &'static str,
+    /// Choice of what a key does: something with the keyboard itself.
+    pub key_keyboard: &'static str,
+    /// Name of the keys held together with the one chosen: "Together with".
+    pub press_modifiers: &'static str,
+    /// Name of the key that another one presses: "Key".
+    pub press_key: &'static str,
+    /// What turning the wheel does: "Turning".
+    pub wheel_turning: &'static str,
+    /// What pressing the wheel does: "Pressing".
+    pub wheel_pressing: &'static str,
     /// Choice that makes a key press the keys recorded for it: "Macro".
     pub key_macro: &'static str,
     /// What stands for the keys of a macro without any: "nothing recorded yet".
@@ -539,6 +555,10 @@ pub struct Strings {
     /// Shown while a macro is recorded: how to end it. The keys do not work
     /// meanwhile.
     pub recording_hint: &'static str,
+    /// Name of the keys recorded for a macro: "Recording".
+    pub macro_recording: &'static str,
+    /// Name of how long a macro plays: "Playback".
+    pub macro_playback: &'static str,
     /// How long a macro plays: "Once".
     pub macro_once: &'static str,
     /// How long a macro plays: while its key is held.
@@ -569,6 +589,8 @@ pub struct Strings {
     pub next_profile: &'static str,
     /// The lock of Windows shortcuts, a card and a key function.
     pub shortcut_lock: &'static str,
+    /// Name of the shortcuts that the lock is for: "What it locks".
+    pub shortcut_lock_what: &'static str,
     /// Explanation of the lock of shortcuts.
     pub shortcut_lock_hint: &'static str,
     /// Shortcut that can be locked: "Windows key".

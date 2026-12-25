@@ -73,7 +73,7 @@ macro, the sound, the music), each picked on a drawing of the US keyboard, the
 function of the wheel, the G keys (as the keys F13 to F18 until you change them)
 and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. On
 an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
-That is off until you choose it on the page of the keyboard. MyGearPanel then
+That is off until you choose it on the page of the keyboard ("Let MyGearPanel control it"). MyGearPanel then
 receives every key press from the keyboard; it does not store, log or send them.
 The exception is a macro that you record: its keys are saved as text in
 `%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and

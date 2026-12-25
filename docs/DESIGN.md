@@ -95,11 +95,26 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   `content_max_width`. A page of a device is built with the helpers in
   `crates/mygearpanel-app/src/setting_rows.rs`, so all devices look the same.
 - **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
-  controls. A choice goes *below* its name. A `Switch` has its
+  controls. A choice goes *below* its name, or beside it (`named_row`) in a card with
+  several of them. A `Switch` has its
   name on the left and the track at the right edge; as the only setting of a
   card it takes the place of the title (`Card::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
+- **Only what applies**: a card shows the controls that belong to what is
+  chosen now, never greyed out ones for something else (the options of a
+  lighting effect, the kinds of work of a key). Its height is that of its
+  tallest content at the current width (`Element::room_for`), so nothing moves
+  when something else is chosen. A button that can do
+  nothing now (one profile more than there can be) is not shown; where buttons
+  come and go, the one that is clicked again and again keeps its place.
+  A button that asks for confirmation never has the confirming button at its
+  own place: a double click must not answer the question.
+- **A drawing is the menu**: on the page of a keyboard one picks a key, the
+  wheel or the lock on the drawing, and the one card below it belongs to the
+  picked part: names in a column on the left, controls beside them. A part with
+  a common sign (play, mute, a padlock) shows the glyph instead of its word; the
+  word stands in the card below and is its accessible name.
 - **Explanations** are hidden: a card shows its name and its controls, and
   a help button beside the name (`Card::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,
@@ -123,6 +138,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
+| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph over a short name |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | a value from a range | `Slider` plus `NumberField` for the exact value |

@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 
 use mygearpanel_i18n::Language;
+use mygearpanel_ui::Size;
 
 use crate::app::Page;
 use crate::sample::SampleState;
 use crate::updates::UPDATED_TO_ARGUMENT;
 
 /// What the app was asked to do.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     /// The page to show.
     pub page: Page,
@@ -29,6 +30,12 @@ pub struct Options {
     /// The tab of the sample device to show (`--tab <number>`, from 0); only
     /// with `--screenshot`.
     pub tab: usize,
+    /// The size of the page in DIPs (`--size <width>x<height>`), instead of
+    /// that of a new window; only with `--screenshot`.
+    pub size: Option<Size>,
+    /// The scale of the screen (`--scale <percent>`), 1.0 for 100 %; only with
+    /// `--screenshot`.
+    pub scale: f32,
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
     pub hidden: bool,
@@ -36,6 +43,22 @@ pub struct Options {
     /// (`--updated-to <version>`). The settings page then says whether that
     /// worked.
     pub updated_to: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            page: Page::default(),
+            language: None,
+            screenshot: None,
+            sample_devices: None,
+            tab: 0,
+            size: None,
+            scale: 1.0,
+            hidden: false,
+            updated_to: None,
+        }
+    }
 }
 
 impl Options {
@@ -48,7 +71,8 @@ impl Options {
     /// # Errors
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
-    /// a path, a `--tab` without a number or without `--screenshot`, a
+    /// a path, a `--tab`, `--size` or `--scale` without a number or without
+    /// `--screenshot`, a
     /// `--lang` without a supported language, an `--updated-to`
     /// without a version, an unknown sample state, or a sample state other
     /// than `connected` without `--screenshot`.
@@ -69,6 +93,14 @@ impl Options {
                         .next()
                         .and_then(|value| value.parse().ok())
                         .ok_or_else(|| "--tab needs a number, from 0".to_owned())?;
+                }
+                "--size" => options.size = Some(parse_size(args.next().as_deref())?),
+                "--scale" => {
+                    let percent = args.next().and_then(|value| value.parse::<u16>().ok());
+                    let percent = percent.filter(|percent| (100..=500).contains(percent));
+                    options.scale = percent
+                        .map(|percent| f32::from(percent) / 100.0)
+                        .ok_or_else(|| "--scale needs a percentage from 100 to 500".to_owned())?;
                 }
                 "--hidden" => options.hidden = true,
                 "--screenshot" => {
@@ -103,6 +135,10 @@ impl Options {
         if options.tab != 0 && options.screenshot.is_none() {
             return Err("--tab needs --screenshot".to_owned());
         }
+        let has_look = options.size.is_some() || options.scale > 1.0;
+        if has_look && options.screenshot.is_none() {
+            return Err("--size and --scale need --screenshot".to_owned());
+        }
         Ok(options)
     }
 }
@@ -116,6 +152,16 @@ fn parse_sample_state(value: Option<String>) -> Result<SampleState, String> {
         let names = SampleState::ALL.map(SampleState::name).join(", ");
         format!("unknown sample state: {value} (known: {names})")
     })
+}
+
+/// Parses the value after `--size`, e.g. `880x520`.
+fn parse_size(value: Option<&str>) -> Result<Size, String> {
+    let side = |text: &str| text.parse::<u16>().ok().filter(|&side| side > 0);
+    value
+        .and_then(|value| value.split_once('x'))
+        .and_then(|(width, height)| Some((side(width)?, side(height)?)))
+        .map(|(width, height)| Size::new(f32::from(width), f32::from(height)))
+        .ok_or_else(|| "--size needs a width and a height, e.g. 880x520".to_owned())
 }
 
 /// Parses the value after `--lang`, e.g. `pl`.
@@ -198,6 +244,29 @@ mod tests {
     }
 
     #[test]
+    fn options_size_and_scale_are_of_a_screenshot() {
+        let options = parse(&[
+            "--screenshot",
+            "o.png",
+            "--size",
+            "880x520",
+            "--scale",
+            "150",
+        ])
+        .unwrap();
+
+        assert_eq!(options.size, Some(Size::new(880.0, 520.0)));
+        assert!((options.scale - 1.5).abs() < f32::EPSILON);
+        for wrong in [["--size", "880"], ["--size", "0x9"], ["--scale", "50"]] {
+            assert!(parse(&[&["--screenshot", "o.png"], &wrong[..]].concat()).is_err());
+        }
+        assert_eq!(
+            parse(&["--size", "880x520"]),
+            Err("--size and --scale need --screenshot".to_owned())
+        );
+    }
+
+    #[test]
     fn options_sample_devices_hidden_is_allowed() {
         let options = parse(&["--sample-devices", "--hidden"]).unwrap();
 
@@ -225,7 +294,7 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard, keyboard-controlled)".to_owned())
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-macro, keyboard-wheel, keyboard-lock)".to_owned())
         );
     }
 

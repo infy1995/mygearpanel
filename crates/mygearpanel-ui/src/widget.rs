@@ -32,6 +32,7 @@ mod stat_tile;
 mod surface;
 mod switch;
 mod tabs;
+mod tiles;
 
 pub use badge::Badge;
 pub use banner::{Banner, BannerTone};
@@ -55,6 +56,7 @@ pub use stat_tile::StatTile;
 pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
+pub use tiles::{Tile, Tiles};
 
 /// Helpers shared by the widget tests.
 #[cfg(test)]

@@ -31,26 +31,28 @@ use crate::text::TextSystem;
 /// Largest screenshot side in DIPs.
 const MAX_SIDE: f32 = 8192.0;
 
-/// Renders `root` with `theme` to a PNG file at `path`, at 96 DPI, creating
-/// the folder of `path` if needed.
+/// Renders `root` with `theme` to a PNG file at `path`, creating the folder of
+/// `path` if needed. `scale` is that of the screen: 1.0 is 96 DPI.
 ///
-/// The image is `size.width` wide. It is at least `size.height` high and
+/// The image is `size.width` wide, in DIPs. It is at least `size.height` high and
 /// grows to fit the content, so nothing is cut off. Returns the size of the
 /// image in pixels.
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidSize`] if `size` is not positive and finite (or
-/// larger than 8192), [`Error::Io`] if the folder of `path` cannot be
+/// Returns [`Error::InvalidSize`] if `size`, also with `scale`, is not
+/// positive and finite (or larger than 8192), [`Error::Io`] if the folder of `path` cannot be
 /// created, and [`Error::Windows`] if Direct2D, DirectWrite or WIC fail,
 /// e.g. when `path` cannot be written.
 pub fn render_to_png<Msg>(
     mut root: Element<Msg>,
     theme: &Theme,
     size: Size,
+    scale: f32,
     path: &Path,
 ) -> Result<(u32, u32), Error> {
-    let valid = |side: f32| (1.0..=MAX_SIDE).contains(&side);
+    let valid =
+        |side: f32| (1.0..=MAX_SIDE).contains(&side) && (1.0..=MAX_SIDE).contains(&(side * scale));
     if !valid(size.width) || !valid(size.height) {
         return Err(Error::InvalidSize {
             width: size.width,
@@ -65,12 +67,12 @@ pub fn render_to_png<Msg>(
     let _com = ComApartment::enter()?;
     let mut text = TextSystem::new(&theme.fonts)?;
     let content = root.measure(Size::new(size.width, f32::INFINITY), &mut text, theme);
-    let height = content.height.clamp(size.height, MAX_SIDE);
+    let height = content.height.clamp(size.height, MAX_SIDE / scale.max(1.0));
     let viewport = Rect::from_origin_size(Point::default(), Size::new(size.width, height));
     root.layout(viewport, &mut text, theme);
 
-    let width_px = whole_pixels(size.width);
-    let height_px = whole_pixels(height);
+    let width_px = whole_pixels(size.width * scale);
+    let height_px = whole_pixels(height * scale);
     // SAFETY: creates the in-process WIC factory; COM is initialised above.
     let wic: IWICImagingFactory =
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
@@ -87,7 +89,7 @@ pub fn render_to_png<Msg>(
     // SAFETY: plain factory creation without options.
     let factory: ID2D1Factory =
         unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-    let target = bitmap_target(&factory, &bitmap)?;
+    let target = bitmap_target(&factory, &bitmap, 96.0 * scale)?;
     // SAFETY: starts drawing on our target; EndDraw below pairs with it.
     unsafe { target.BeginDraw() };
     let mut strokes = StrokeStyles::default();
@@ -134,15 +136,19 @@ impl Drop for ComApartment {
     }
 }
 
-/// Creates a Direct2D target that draws into `bitmap` at 96 DPI.
-fn bitmap_target(factory: &ID2D1Factory, bitmap: &IWICBitmap) -> Result<ID2D1RenderTarget, Error> {
+/// Creates a Direct2D target that draws into `bitmap` at `dpi`.
+fn bitmap_target(
+    factory: &ID2D1Factory,
+    bitmap: &IWICBitmap,
+    dpi: f32,
+) -> Result<ID2D1RenderTarget, Error> {
     let properties = D2D1_RENDER_TARGET_PROPERTIES {
         pixelFormat: D2D1_PIXEL_FORMAT {
             format: DXGI_FORMAT_B8G8R8A8_UNORM,
             alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
         },
-        dpiX: 96.0,
-        dpiY: 96.0,
+        dpiX: dpi,
+        dpiY: dpi,
         ..Default::default()
     };
     // SAFETY: `properties` and `bitmap` outlive the call.
@@ -220,6 +226,7 @@ mod tests {
             root,
             &Theme::dark(),
             Size::new(0.0, 10.0),
+            1.0,
             Path::new("x.png"),
         );
 
@@ -241,7 +248,7 @@ mod tests {
         let name = format!("mygearpanel-clip-{}-{scroll}.png", std::process::id());
         let path = std::env::temp_dir().join(name);
 
-        render_to_png(root, &Theme::dark(), Size::new(100.0, 140.0), &path).unwrap();
+        render_to_png(root, &Theme::dark(), Size::new(100.0, 140.0), 1.0, &path).unwrap();
 
         let png = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

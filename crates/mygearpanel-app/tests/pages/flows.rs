@@ -14,7 +14,8 @@ use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
 use mygearpanel_app::effects::{EffectKind, LightEffect};
-use mygearpanel_app::key_editor::KeysMsg;
+use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
+use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OledInterval, OledMetric};
 use mygearpanel_app::preferences::Preferences;
@@ -30,6 +31,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
 use mygearpanel_ui::element::WidgetId;
+use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::{InputEvent, Key, Point, Program, RecordingCanvas, Theme};
 
 use crate::states::{many_mice, mouse, steelseries_keyboard};
@@ -115,6 +117,34 @@ impl TestApp {
             }
         }
         found
+    }
+
+    /// Tells whether the card of the picked key says that `name` does `work`:
+    /// the two texts of its first line.
+    fn says(&self, name: &str, work: &str) -> bool {
+        let texts = self.texts();
+        texts.windows(2).any(|pair| pair == [name, work])
+    }
+
+    /// Returns the height of the page beside the sidebar.
+    fn page_height(&self) -> f32 {
+        let regions = self.program.root().regions();
+        let page = regions.last().expect("the page scrolls");
+        page.children()[0].rect().height
+    }
+
+    /// Returns where `glyph` is painted first.
+    fn icon(&self, glyph: Glyph) -> Point {
+        let painted = self.painted();
+        let mut calls = painted.calls().iter();
+        calls
+            .find_map(|call| match call {
+                DrawCall::Icon {
+                    glyph: shown, rect, ..
+                } => (*shown == glyph).then(|| rect.center()),
+                _ => None,
+            })
+            .expect("the icon is painted")
     }
 
     fn click_at(&mut self, at: Point) {
@@ -987,10 +1017,11 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
 
-    // The keyboard is in control: no other wheel function can be picked.
+    // The keyboard is in control: there is only the way to change that.
     assert!(!config(&app).enabled);
     app.click(strings.keys);
-    assert_eq!(app.clickables(strings.wheel_volume), []);
+    assert!(app.shows(strings.keyboard_in_control));
+    assert!(!app.shows("Esc"));
     app.effects();
 
     app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Enabled(true)));
@@ -998,6 +1029,9 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     assert!(config(&app).enabled);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
 
+    assert!(!app.shows(strings.wheel_volume), "the wheel is not picked");
+    let wheel = app.icon(Glyph::TURN);
+    app.click_at(wheel);
     let volume = Msg::ChangeControl(key, ControlChange::Wheel(WheelAction::Volume));
     app.focus(|msg| *msg == volume);
     app.key(Key::Activate);
@@ -1043,6 +1077,9 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert!(!app.can_send(&glow), "the keyboard is in control");
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.effects();
+    assert!(!app.can_send(&glow), "the colors are shown first");
+    app.click(strings.effect);
+    assert!(!app.shows(strings.effect_speed), "nothing moves yet");
     let of = |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     let all = Msg::ChangeControl(key, ControlChange::EffectAll(true));
     // The effects are at the end of the page.
@@ -1053,6 +1090,8 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     scroll(&mut app, -100.0);
     let places = |app: &TestApp| names.map(|name| app.clickables(name)[0].1);
     let before = places(&app);
+    let end = |app: &TestApp| app.page_height();
+    let height = end(&app);
 
     // Which options each effect has: speed, direction, colors, the edge.
     for (kind, name, options) in [
@@ -1078,6 +1117,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         assert_eq!(usable, options[..3], "{kind:?}");
         assert_eq!(app.can_send(&all), options[3], "{kind:?}");
         assert_eq!(places(&app), before, "{kind:?}");
+        assert_eq!(end(&app), height, "{kind:?}");
     }
 
     app.click(strings.speed_fast);
@@ -1097,12 +1137,18 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     // The drawing still colors keys, and the options outlive another effect.
     scroll(&mut app, 100.0);
     app.click("W");
+    app.click(strings.effect);
     scroll(&mut app, -100.0);
     app.click(strings.effect_static);
-    assert_eq!(app.clickables(strings.speed_fast), []);
+    assert!(!app.shows(strings.speed_fast), "it has no speed");
     app.click(strings.effect_wave);
     assert_eq!(config(&app).effect.to_string(), text);
     assert_eq!(app.model().selection.parts().len(), 1);
+
+    // The colors keep the height of the page too.
+    app.worker(Msg::ShowLights(LightsView::Colors));
+    assert_eq!(end(&app), height);
+    assert!(!app.shows(strings.effect_wave));
 }
 
 #[test]
@@ -1202,7 +1248,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.effects();
     app.click(strings.keys);
     // No key is picked: there is nothing to choose for.
-    assert_eq!(app.clickables(strings.volume_up), []);
+    assert!(!app.shows(strings.key_media));
     assert!(app.shows(strings.pick_a_key));
 
     app.click("Caps");
@@ -1214,7 +1260,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     let ctrl_c = Msg::ChangeControl(key, ControlChange::Key(PartId(57), ctrl_c));
     app.focus(|msg| *msg == ctrl_c);
     app.key(Key::Activate);
-    assert!(app.shows("Caps: Ctrl + C"));
+    assert!(app.says("Caps", "Ctrl + C"));
     assert_eq!(app.effects().len(), 2);
 
     // Another key for the same shortcut, with the keyboard: right of C is V.
@@ -1228,7 +1274,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.click(strings.choose_key);
     app.focus_element(map);
     app.key(Key::Escape);
-    assert!(app.shows("Caps: Ctrl + V"));
+    assert!(app.says("Caps", "Ctrl + V"));
 
     // A key without a code can not be chosen; the page says so and waits.
     app.click(strings.choose_key);
@@ -1236,10 +1282,15 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     assert!(app.shows(strings.key_cannot_be_chosen));
     assert_eq!(action(&app, 57).as_deref(), Some("key:ctrl+56"));
 
-    // Any other work for the key ends the choosing.
+    // Another kind of work ends the choosing; the shortcut stays until one
+    // of its options is chosen.
+    app.click(strings.key_media);
+    assert!(!app.shows(strings.key_cannot_be_chosen));
+    assert_eq!(action(&app, 57).as_deref(), Some("key:ctrl+56"));
+    assert!(app.says("Caps", "Ctrl + V"));
     app.click(strings.volume_up);
     assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
-    assert!(app.shows(&format!("Caps: {}", strings.volume_up)));
+    assert!(app.says("Caps", strings.volume_up));
     app.click("V");
     assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
     app.click("Caps");
@@ -1248,7 +1299,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
 
     app.click("Fn");
     assert!(app.shows(strings.key_is_fixed));
-    assert_eq!(app.clickables(strings.volume_up), []);
+    assert!(!app.shows(strings.key_media));
 }
 
 /// Returns the app on the tab "Keys" of the keyboard, where Caps Lock plays a
@@ -1274,14 +1325,14 @@ fn keyboard_macro_is_recorded_and_plays_as_chosen() {
         let config = app.model().preferences.control_config(key);
         config.macros.get(&caps_lock).map(ToString::to_string)
     };
-    assert!(app.shows("Caps: Macro (nothing recorded yet)"));
+    assert!(app.shows(strings.macro_is_empty));
 
     app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
     app.click(strings.record);
     assert_eq!(app.effects(), [Effect::StartRecording(key, caps_lock)]);
     assert!(app.shows(strings.recording_hint));
     // Nothing else can be chosen meanwhile.
-    for name in [strings.volume_up, strings.macro_while_held, "V"] {
+    for name in [strings.key_media, strings.macro_while_held, "V"] {
         assert_eq!(app.clickables(name), [], "{name}");
     }
     app.click(strings.stop_recording);
@@ -1295,7 +1346,7 @@ fn keyboard_macro_is_recorded_and_plays_as_chosen() {
         recorded.parse().unwrap(),
     ));
 
-    assert!(app.shows("Caps: Macro (Ctrl · C)"));
+    assert!(app.shows("Ctrl · C"));
     let config = app.model().preferences.control_config(key);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config)]);
     app.click(strings.macro_while_held);
@@ -1305,11 +1356,11 @@ fn keyboard_macro_is_recorded_and_plays_as_chosen() {
     assert_eq!(text(&app).as_deref(), Some(expected));
 
     // Other work for the key keeps the recording.
-    app.click(strings.volume_up);
-    assert_eq!(app.clickables(strings.record), []);
-    assert_eq!(app.clickables(strings.macro_while_held), []);
+    app.click(strings.wheel_nothing);
+    assert!(!app.shows(strings.record));
+    assert!(!app.shows(strings.macro_while_held));
     app.click(strings.key_macro);
-    assert!(app.shows("Caps: Macro (Ctrl · C)"));
+    assert!(app.shows("Ctrl · C"));
     assert_eq!(text(&app).as_deref(), Some(expected));
 }
 
@@ -1318,15 +1369,18 @@ fn keyboard_macro_stays_when_nothing_is_recorded() {
     let (mut app, key) = app_with_macro();
     let strings = app.strings();
     let caps_lock = PartId(57);
-    let recorded = "once quick 43+0 43-50".parse().unwrap();
-    app.worker(Msg::MacroRecorded(key, caps_lock, recorded));
+    let recorded: Macro = "once quick 43+0 43-50".parse().unwrap();
+    app.worker(Msg::MacroRecorded(key, caps_lock, recorded.clone()));
     app.effects();
 
     app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
     app.key(Key::Activate);
     app.worker(Msg::MacroRecorded(key, caps_lock, Macro::default()));
 
-    assert!(app.shows("Caps: Macro (C)"));
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.macros.get(&caps_lock), Some(&recorded));
+    assert!(app.says("Caps", strings.key_macro));
+    assert!(app.says(strings.macro_recording, "C"));
     assert_eq!(app.clickables(strings.record).len(), 1);
     assert_eq!(app.effects(), [Effect::StartRecording(key, caps_lock)]);
 }
@@ -1409,11 +1463,10 @@ fn keyboard_profiles_are_added_chosen_and_deleted() {
     };
     // The keyboard is in control: there is nothing to choose.
     for name in [strings.profile, "1", add, delete] {
-        assert!(app.shows(name), "{name}");
-        assert_eq!(app.clickables(name), [], "{name}");
+        assert!(!app.shows(name), "{name}");
     }
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
-    assert_eq!(app.clickables(delete), [], "the only one stays");
+    assert!(!app.shows(delete), "the only one stays");
     app.effects();
 
     app.click(add);
@@ -1433,7 +1486,7 @@ fn keyboard_profiles_are_added_chosen_and_deleted() {
         app.click(add);
     }
     assert_eq!(profiles_of(&app, key), (vec![0, 255, 0, 0, 0], 4));
-    assert_eq!(app.clickables(add), []);
+    assert!(!app.shows(add));
 
     app.focus(|msg| *msg == choose(1));
     app.key(Key::Activate);
@@ -1453,14 +1506,124 @@ fn keyboard_profiles_are_added_chosen_and_deleted() {
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
     assert!(!can_choose(&app, 0));
     for name in [add, delete] {
-        assert_eq!(app.clickables(name), [], "{name}");
+        assert!(!app.shows(name), "{name}");
     }
+}
+
+#[test]
+fn keyboard_profile_buttons_that_go_away_pass_nothing_on() {
+    // With a held Enter: when "Add" goes, nothing else gets it.
+    let (mut app, key) = app_with_profiles(MAX_PROFILES - 1);
+    app.focus(|msg| *msg == Msg::Profile(key, ProfileMsg::Add));
+    app.key(Key::Activate);
+    app.effects();
+    app.key(Key::Activate);
+    assert_eq!(app.effects(), []);
+    assert_eq!(profiles_of(&app, key).0.len(), MAX_PROFILES);
+    assert_eq!(app.model().asks_delete_profile, None);
+
+    // "Delete" goes with the last but one profile.
+    let (mut app, key) = app_with_profiles(2);
+    app.click(app.strings().delete);
+    app.focus(|msg| *msg == Msg::Profile(key, ProfileMsg::Delete));
+    app.key(Key::Activate);
+    app.effects();
+    assert!(!app.shows(app.strings().delete));
+    app.key(Key::Activate);
+    assert_eq!(app.effects(), []);
+    assert_eq!(profiles_of(&app, key).0.len(), 1);
+}
+
+/// Runs `check` on the app with every number of profiles from `least` on, in
+/// both languages, in the smallest and the usual window.
+fn for_all_profile_rows(least: usize, check: impl Fn(&mut TestApp, DeviceKey, &str)) {
+    for language in Language::ALL {
+        for size in [WINDOW_MIN_SIZE, WINDOW_SIZE] {
+            for count in least..=MAX_PROFILES {
+                let (mut app, key) = app_with_profiles(count);
+                app.program.resize(size, &mut app.canvas);
+                app.worker(Msg::SetLanguage(language));
+                app.effects();
+                check(&mut app, key, &format!("{count}, {language:?}, {size:?}"));
+            }
+        }
+    }
+}
+
+/// Returns points on the left edge, in the middle and on the right edge of
+/// the button that sends `msg`.
+fn points_on(app: &TestApp, msg: &Msg) -> [Point; 3] {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    let id = ids.find(|&id| root.message(id) == Some(msg));
+    let rect = root.find(id.expect("the button is there")).unwrap().rect();
+    let y = rect.center().y;
+    [rect.x + 1.0, rect.center().x, rect.right() - 1.0].map(|x| Point::new(x, y))
+}
+
+#[test]
+fn keyboard_profile_question_is_not_answered_by_more_clicks_at_its_button() {
+    for_all_profile_rows(2, |app, key, case| {
+        let count = profiles_of(app, key).0.len();
+        let ask = Msg::Profile(key, ProfileMsg::AskDelete(true));
+        for at in points_on(app, &ask) {
+            for click in 1..=3 {
+                app.click_at(at);
+                assert_eq!(profiles_of(app, key).0.len(), count, "{case}, {at:?}");
+                let asks = app.model().asks_delete_profile;
+                assert_eq!(asks, Some(key), "{case}, {at:?}, click {click}");
+            }
+            app.click(app.strings().cancel);
+        }
+    });
+}
+
+#[test]
+fn keyboard_profile_answers_do_not_ask_or_delete_again() {
+    for_all_profile_rows(2, |app, key, case| {
+        let count = profiles_of(app, key).0.len();
+        let ask = Msg::Profile(key, ProfileMsg::AskDelete(true));
+        let answers = [(ProfileMsg::AskDelete(false), 0), (ProfileMsg::Delete, 1)];
+        for (answer, deleted) in answers {
+            for index in 0..3 {
+                while profiles_of(app, key).0.len() < count {
+                    app.worker(Msg::Profile(key, ProfileMsg::Add));
+                }
+                app.worker(ask.clone());
+                let at = points_on(app, &Msg::Profile(key, answer))[index];
+                for _ in 0..3 {
+                    app.click_at(at);
+                    let left = profiles_of(app, key).0.len();
+                    assert_eq!(left, count - deleted, "{case}, {answer:?}, {at:?}");
+                    assert_eq!(app.model().asks_delete_profile, None, "{case}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn keyboard_profiles_added_by_clicks_at_one_place_end_without_a_question() {
+    for_all_profile_rows(1, |app, key, case| {
+        if profiles_of(app, key).0.len() == MAX_PROFILES {
+            return;
+        }
+        let add = Msg::Profile(key, ProfileMsg::Add);
+        for at in points_on(app, &add) {
+            for _ in 0..MAX_PROFILES + 2 {
+                app.click_at(at);
+                assert_eq!(app.model().asks_delete_profile, None, "{case}, {at:?}");
+            }
+            assert_eq!(profiles_of(app, key).0.len(), MAX_PROFILES, "{case}");
+            app.worker(Msg::Profile(key, ProfileMsg::Delete));
+        }
+    });
 }
 
 #[test]
 fn keyboard_profile_question_moves_nothing_and_a_held_enter_does_not_answer() {
     let (mut app, key) = app_with_profiles(2);
-    // Every text below the card with the profiles, and its place.
+    // Every text below the profiles, and its place.
     let below = |app: &TestApp| {
         let painted = app.painted();
         let texts = painted.calls().iter().filter_map(|call| match call {
@@ -1602,6 +1765,9 @@ fn keyboard_lock_gets_its_shortcuts() {
     let strings = app.strings();
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.click(strings.keys);
+    assert!(!app.shows("Alt + Tab"), "the lock is not picked");
+    let lock = app.icon(Glyph::LOCK);
+    app.click_at(lock);
 
     app.focus(|msg| {
         *msg == Msg::ChangeControl(key, ControlChange::Shortcut(Shortcut::AltTab, true))
@@ -1614,6 +1780,136 @@ fn keyboard_lock_gets_its_shortcuts() {
 
     let config = app.model().preferences.control_config(key);
     assert_eq!(config.shortcuts, [Shortcut::AltTab].into());
+
+    // With other work for the button, the key that locks has the shortcuts.
+    app.click(strings.wheel_nothing);
+    assert!(!app.shows("Alt + Tab"));
+    app.click("Caps");
+    assert!(!app.shows("Alt + Tab"));
+    app.click(strings.key_keyboard);
+    app.click(strings.shortcut_lock);
+    assert!(app.shows("Alt + Tab"));
+}
+
+#[test]
+fn keyboard_wheel_is_turned_and_pressed_and_nothing_moves() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.click(strings.keys);
+    let height = |app: &TestApp| app.page_height();
+    let before = height(&app);
+
+    let wheel = app.icon(Glyph::TURN);
+    app.click_at(wheel);
+    assert_eq!(height(&app), before);
+    app.click(strings.wheel_zoom);
+    assert_eq!(config(&app).wheel, WheelAction::Zoom);
+
+    app.click(strings.wheel_pressing);
+    assert!(!app.shows(strings.wheel_zoom));
+    for kind in ActionKind::ALL {
+        app.worker(Msg::Keys(KeysMsg::Open(kind)));
+        assert_eq!(height(&app), before, "{kind:?}");
+    }
+    app.click(strings.key_media);
+    app.focus(|msg| {
+        let mute = Some("mute".parse().unwrap());
+        *msg == Msg::ChangeControl(key, ControlChange::Key(PartId(137), mute))
+    });
+    app.key(Key::Activate);
+
+    let pressed = config(&app).keys.get(&PartId(137)).map(ToString::to_string);
+    assert_eq!(pressed.as_deref(), Some("mute"));
+    assert_eq!(config(&app).wheel, WheelAction::Zoom);
+}
+
+#[test]
+fn keyboard_keys_tab_keeps_its_height_with_the_fullest_card() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let caps_lock = PartId(57);
+    let codes = ["08", "a0", "5b", "6b", "14", "2e", "61", "62", "63"];
+    let steps = codes.map(|code| format!("{code}+0 {code}-50"));
+    let long = format!("until_pressed recorded {}", steps.join(" "));
+    for language in Language::ALL {
+        for size in [WINDOW_MIN_SIZE, WINDOW_SIZE] {
+            let mut app = TestApp::new(vec![keyboard.clone()]);
+            app.program.resize(size, &mut app.canvas);
+            app.worker(Msg::SetLanguage(language));
+            app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+            app.worker(Msg::SelectTab(1));
+            let height = app.page_height();
+            let give = |app: &mut TestApp, action: &str| {
+                let action = Some(action.parse().unwrap());
+                app.worker(Msg::ChangeControl(
+                    key,
+                    ControlChange::Key(caps_lock, action),
+                ));
+                assert_eq!(
+                    app.page_height(),
+                    height,
+                    "{action:?}, {language:?}, {size:?}"
+                );
+            };
+            app.click("Caps");
+            assert_eq!(app.page_height(), height);
+
+            give(&mut app, "key:ctrl+shift+alt+win+43");
+            for choosing in [KeysMsg::Choose(true), KeysMsg::Choose(false)] {
+                app.worker(Msg::Keys(choosing));
+                assert_eq!(app.page_height(), height, "{language:?}, {size:?}");
+            }
+            // The key locks, so the choices of the lock stand below its own.
+            give(&mut app, "shortcut_lock");
+            assert!(app.shows("Alt + Tab"));
+            give(&mut app, "macro");
+            app.worker(Msg::MacroRecorded(key, caps_lock, long.parse().unwrap()));
+            assert_eq!(app.page_height(), height, "macro, {language:?}, {size:?}");
+            app.worker(Msg::Keys(KeysMsg::Record));
+            assert_eq!(
+                app.page_height(),
+                height,
+                "recording, {language:?}, {size:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keyboard_pick_under_the_effect_goes_to_the_colors() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Color(RgbColor::new(255, 0, 0)),
+    ));
+    assert!(app.shows(strings.undo));
+    app.click(strings.effect);
+    app.click(strings.effect_wave);
+    assert!(!app.shows(strings.undo), "it is for the colors");
+
+    // The arrow keys only look around; Space picks.
+    let map = app.clickables("W")[0].0;
+    app.focus_element(map);
+    app.key(Key::Right);
+    assert!(app.shows(strings.effect_wave));
+    app.key(Key::Space);
+    assert!(!app.shows(strings.effect_wave));
+    assert!(app.shows(strings.deselect) && app.shows(strings.undo));
+    assert_eq!(app.model().selection.parts().len(), 1);
+
+    for pick in ["W", strings.group_arrows] {
+        app.click(strings.effect);
+        app.click(pick);
+        assert!(app.shows(strings.deselect), "{pick}");
+    }
 }
 
 #[test]
@@ -1633,14 +1929,17 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
         RgbColor::new(255, 0, 0),
     );
     app.worker(Msg::ChangeControl(key, paint));
-    assert!(app.shows(&(strings.parts_selected)(1)));
+    // On the key and in the line that says what a color is for.
+    let shown = app.texts().into_iter().filter(|text| text == "W");
+    assert_eq!(shown.count(), 2);
     app.click(strings.deselect);
     assert!(app.shows(&mixed));
 
     // In its own control the keyboard shows neither colors nor a selection.
     app.click("W");
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
-    assert!(app.shows(whole));
+    assert!(!app.shows("W") && !app.shows(whole));
+    assert!(app.shows(strings.keyboard_in_control));
 }
 
 #[test]

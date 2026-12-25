@@ -16,6 +16,7 @@ use mygearpanel_ui::widget::MapPick;
 use crate::app::Msg;
 use crate::control::ControlChange;
 use crate::devices::DeviceView;
+use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::profiles::ProfileMsg;
@@ -48,11 +49,21 @@ pub enum SampleState {
     /// The same keyboard, controlled by MyGearPanel, with W, A, S and D
     /// picked and red, and Caps Lock as Ctrl + C.
     KeyboardControlled,
+    /// The keyboard, controlled by MyGearPanel, with nothing chosen yet.
+    KeyboardUsual,
+    /// The keyboard with a wave in two colors.
+    KeyboardEffect,
+    /// The keyboard with G1 picked, which plays a macro.
+    KeyboardMacro,
+    /// The keyboard with the wheel picked.
+    KeyboardWheel,
+    /// The keyboard with the lock button picked.
+    KeyboardLock,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 14] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -62,6 +73,11 @@ impl SampleState {
         Self::HeadsetOff,
         Self::Keyboard,
         Self::KeyboardControlled,
+        Self::KeyboardUsual,
+        Self::KeyboardEffect,
+        Self::KeyboardMacro,
+        Self::KeyboardWheel,
+        Self::KeyboardLock,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -77,6 +93,11 @@ impl SampleState {
             Self::HeadsetOff => "headset-off",
             Self::Keyboard => "keyboard",
             Self::KeyboardControlled => "keyboard-controlled",
+            Self::KeyboardUsual => "keyboard-usual",
+            Self::KeyboardEffect => "keyboard-effect",
+            Self::KeyboardMacro => "keyboard-macro",
+            Self::KeyboardWheel => "keyboard-wheel",
+            Self::KeyboardLock => "keyboard-lock",
         }
     }
 
@@ -156,7 +177,13 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             headset.connection = None;
             return vec![headset];
         }
-        SampleState::Keyboard | SampleState::KeyboardControlled => {
+        SampleState::Keyboard
+        | SampleState::KeyboardControlled
+        | SampleState::KeyboardUsual
+        | SampleState::KeyboardEffect
+        | SampleState::KeyboardMacro
+        | SampleState::KeyboardWheel
+        | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
         }
     }
@@ -167,27 +194,62 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
 /// devices of [`devices_in`] were found.
 #[must_use]
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
-    if state != SampleState::KeyboardControlled {
-        return Vec::new();
-    }
     let key = keyboard_with_settings().key;
+    let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
+    match state {
+        SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
+        SampleState::KeyboardUsual => {}
+        SampleState::KeyboardEffect => {
+            let wave = LightEffect {
+                kind: EffectKind::Wave,
+                wave: WaveColors::Two,
+                ..LightEffect::default()
+            };
+            steps.push(Msg::ChangeControl(key, ControlChange::Effect(wave)));
+        }
+        SampleState::KeyboardMacro => {
+            let g1 = PartId(131);
+            // Ctrl down, C down and up, Ctrl up.
+            let recorded = "once quick a2+0 43+80 43-60 a2-40".parse();
+            steps.extend(
+                recorded.ok().map(|recorded| {
+                    Msg::ChangeControl(key, ControlChange::MacroKeys(g1, recorded))
+                }),
+            );
+            let play = ControlChange::Key(g1, Some(KeyAction::Macro));
+            steps.push(Msg::ChangeControl(key, play));
+            steps.extend(pick(g1));
+        }
+        SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
+        SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
+        _ => return Vec::new(),
+    }
+    steps
+}
+
+/// Returns the message that picks `part` on the drawing of the keys.
+fn pick(part: PartId) -> Option<Msg> {
+    key_parts(&mygearpanel_devices::K100_LAYOUT)
+        .position(|key| key.id == part)
+        .map(|index| Msg::Keys(KeysMsg::Pick(MapPick::Part(index))))
+}
+
+/// Returns the steps to red W, A, S and D in a second profile, and Caps Lock
+/// as Ctrl + C.
+fn colors_and_shortcut(key: DeviceKey) -> Vec<Msg> {
     let group = PartGroup::Wasd;
     let layout = &mygearpanel_devices::K100_LAYOUT;
     let caps_lock = PartId(57);
-    let pick = key_parts(layout)
-        .position(|part| part.id == caps_lock)
-        .map(|index| Msg::Keys(KeysMsg::Pick(MapPick::Part(index))));
     // Ctrl + C.
     let copy = KeyAction::Press(KeyPress::new(0x43).toggled(Modifier::Ctrl));
     let red = ControlChange::Paint(group.parts(layout), RgbColor::new(0xE8, 0x3B, 0x3B));
     let mut steps = vec![
-        Msg::ChangeControl(key, ControlChange::Enabled(true)),
         Msg::Profile(key, ProfileMsg::Add),
         Msg::Drawing(DrawingMsg::PickGroup(group)),
         Msg::ChangeControl(key, red),
         Msg::ChangeControl(key, ControlChange::Key(caps_lock, Some(copy))),
     ];
-    steps.extend(pick);
+    steps.extend(pick(caps_lock));
     steps
 }
 
