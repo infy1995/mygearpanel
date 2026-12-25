@@ -293,6 +293,8 @@ pub struct Metrics {
     pub progress_height: f32,
     /// Diameter of the thumb of sliders.
     pub slider_thumb: f32,
+    /// Height of the sliders of an equalizer.
+    pub equalizer_height: f32,
     /// Thickness of ring gauges.
     pub ring_width: f32,
     /// Size of icons next to text.
@@ -403,6 +405,7 @@ impl Theme {
                 nav_bar_width: 3.0,
                 progress_height: 6.0,
                 slider_thumb: 18.0,
+                equalizer_height: 136.0,
                 ring_width: 6.0,
                 icon_size: 16.0,
                 icon_size_large: 20.0,

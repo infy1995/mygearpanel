@@ -293,6 +293,12 @@ pub trait Draw {
         let _ = theme;
         rect
     }
+
+    /// Returns whether the value grows from the bottom of the track to its
+    /// top; otherwise it grows from left to right.
+    fn is_vertical(&self) -> bool {
+        false
+    }
 }
 
 /// A node of the UI tree; see the module docs.
@@ -743,20 +749,25 @@ impl<Msg> Element<Msg> {
         })
     }
 
-    /// Returns where `x` lies along the track of adjustable element `id`,
+    /// Returns where `point` lies along the track of adjustable element `id`,
     /// from 0.0 (start) to 1.0 (end); `None` if it is not adjustable.
     #[must_use]
-    pub fn track_fraction(&self, id: WidgetId, x: f32, theme: &Theme) -> Option<f32> {
+    pub fn track_fraction(&self, id: WidgetId, point: Point, theme: &Theme) -> Option<f32> {
         let element = self.find(id)?;
         element.on_adjust.as_ref()?;
         let Content::Leaf(draw) = &element.content else {
             return None;
         };
         let track = draw.track(element.rect, theme);
-        if track.width <= 0.0 {
+        let (distance, length) = if draw.is_vertical() {
+            (track.bottom() - point.y, track.height)
+        } else {
+            (point.x - track.x, track.width)
+        };
+        if length <= 0.0 {
             return Some(0.0);
         }
-        Some(((x - track.x) / track.width).clamp(0.0, 1.0))
+        Some((distance / length).clamp(0.0, 1.0))
     }
 
     /// Returns the numbers of all clickable, adjustable and editable

@@ -16,6 +16,7 @@ mod button;
 mod card;
 mod choices;
 mod color_swatch;
+mod equalizer;
 mod icon;
 mod label;
 mod nav_item;
@@ -35,6 +36,7 @@ pub use button::{Button, ButtonVariant};
 pub use card::Card;
 pub use choices::Choices;
 pub use color_swatch::ColorSwatch;
+pub use equalizer::Equalizer;
 pub use icon::{Icon, IconTone};
 pub use label::Label;
 pub use nav_item::NavItem;
@@ -90,7 +92,7 @@ mod test_support {
     /// mouse is released there.
     pub(super) fn adjust_at<Msg>(element: &Element<Msg>, point: Point) -> Option<Msg> {
         let id = element.hit_test(point)?;
-        let fraction = element.track_fraction(id, point.x, &Theme::dark())?;
+        let fraction = element.track_fraction(id, point, &Theme::dark())?;
         element.adjustment(id, Adjust::To(fraction))
     }
 

@@ -261,7 +261,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         match event {
             InputEvent::PointerMoved(point) => {
                 self.pointer = Some(point);
-                let dragged = self.drag_to(point.x);
+                let dragged = self.drag_to(point);
                 self.update_hover() || dragged
             }
             InputEvent::PointerLeft => {
@@ -278,7 +278,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.focused = None;
                 self.interaction.pressed = self.root.hit_test(point);
                 self.interaction.drag = self.interaction.pressed.and_then(|id| {
-                    let fraction = self.root.track_fraction(id, point.x, &self.theme)?;
+                    let fraction = self.root.track_fraction(id, point, &self.theme)?;
                     Some((id, fraction))
                 });
                 // Pressing an adjustable or editable element focuses it, so
@@ -307,7 +307,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
-                self.drag_to(point.x);
+                self.drag_to(point);
                 let pressed = self.interaction.pressed.take();
                 self.pressed_at = None;
                 if let Some((id, fraction)) = self.interaction.drag.take() {
@@ -327,6 +327,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 };
                 let before = self.scroll_of(region);
                 self.scroll_to(region, before - notches * WHEEL_STEP, text);
+                // The track moved under the mouse.
+                if let Some(point) = self.pointer {
+                    self.drag_to(point);
+                }
                 (self.scroll_of(region) - before).abs() > f32::EPSILON
             }
             InputEvent::Key(key) => self.handle_key(key, text),
@@ -338,11 +342,21 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     pub fn dispatch(&mut self, msg: Msg, text: &mut dyn TextMeasure) {
         (self.update)(&mut self.model, msg);
         let focus = self.focused.and_then(|id| self.root.identity(id));
+        let pressed = self
+            .interaction
+            .pressed
+            .and_then(|id| self.root.identity(id));
         self.root = (self.view)(&self.model);
         self.place(text);
         // The numbers are new, so the focus looks for the same control.
         let before = self.focused;
         self.focused = focus.and_then(|identity| self.root.find_identity(identity));
+        // So does a press, or a drag would end when something appears before
+        // it. `settle` checks an element without a key by its place.
+        if let Some(id) = pressed.and_then(|identity| self.root.find_identity(identity)) {
+            self.interaction.pressed = Some(id);
+            self.interaction.drag = self.interaction.drag.map(|(_, fraction)| (id, fraction));
+        }
         // Typed digits move with their field, which has the focus.
         self.interaction.draft = self
             .interaction
@@ -418,13 +432,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
-    /// Moves the dragged element's position to `x`; returns whether there
-    /// is a drag to repaint.
-    fn drag_to(&mut self, x: f32) -> bool {
+    /// Moves the dragged element's position to `point`; returns whether
+    /// there is a drag to repaint.
+    fn drag_to(&mut self, point: Point) -> bool {
         let Some((id, _)) = self.interaction.drag else {
             return false;
         };
-        if let Some(fraction) = self.root.track_fraction(id, x, &self.theme) {
+        if let Some(fraction) = self.root.track_fraction(id, point, &self.theme) {
             self.interaction.drag = Some((id, fraction));
         }
         true

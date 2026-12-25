@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Adjust, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Space, Theme};
+use crate::theme::{Color, Colors, Space, Theme};
 use crate::widget::NumberField;
 
 /// How many positions Page Up and Page Down move unless [`Slider::page`]
@@ -174,6 +174,19 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
     }
 }
 
+/// Returns the color of the thumb of a slider.
+pub(super) const fn thumb_color(enabled: bool, colors: &Colors, state: State) -> Color {
+    if !enabled {
+        colors.text_muted
+    } else if state.pressed || state.drag.is_some() {
+        colors.accent_pressed
+    } else if state.hovered {
+        colors.accent_hover
+    } else {
+        colors.accent
+    }
+}
+
 /// What a [`Slider`] looks like.
 #[derive(Debug, Clone, Copy)]
 struct Face {
@@ -214,15 +227,7 @@ impl Draw for Face {
             let filled = Rect::new(bar.x, bar.y, thumb_x - bar.x, bar.height);
             canvas.fill_rect(filled, radius, Fill::Solid(fill));
         }
-        let color = if !self.enabled {
-            colors.text_muted
-        } else if state.pressed || state.drag.is_some() {
-            colors.accent_pressed
-        } else if state.hovered {
-            colors.accent_hover
-        } else {
-            colors.accent
-        };
+        let color = thumb_color(self.enabled, colors, state);
         let diameter = metrics.slider_thumb;
         let thumb = Rect::new(
             thumb_x - diameter / 2.0,

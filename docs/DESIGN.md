@@ -117,6 +117,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
 | a preset RGB color | `ColorSwatch` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
+| the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
 | a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected |

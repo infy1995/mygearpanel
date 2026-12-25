@@ -130,7 +130,7 @@ impl TestApp {
         let theme = self.program.theme();
         root.clickable_ids()
             .into_iter()
-            .filter(|&id| root.track_fraction(id, 0.0, theme).is_some())
+            .filter(|&id| root.track_fraction(id, Point::default(), theme).is_some())
             .collect()
     }
 
@@ -143,7 +143,8 @@ impl TestApp {
         let (mut low, mut high) = (rect.x, rect.right());
         for _ in 0..40 {
             let middle = low.midpoint(high);
-            let at = root.track_fraction(id, middle, theme).unwrap_or_default();
+            let point = Point::new(middle, rect.center().y);
+            let at = root.track_fraction(id, point, theme).unwrap_or_default();
             if at < fraction {
                 low = middle;
             } else {
