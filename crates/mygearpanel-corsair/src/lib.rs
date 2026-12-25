@@ -7,13 +7,18 @@
 
 mod discovery;
 mod driver;
+mod events;
+mod lighting;
 mod models;
 mod protocol;
 
 pub use discovery::find_keyboards_noting;
 pub use driver::CorsairKeyboard;
+pub use events::{Button, EVENT_LEN, KeyboardEvent, decode_event};
+pub use lighting::{LIGHT_COUNT, encode_open_lighting, encode_single_color};
 pub use models::{
-    MODELS, Model, VENDOR_APP_PROCESSES, VENDOR_ID, is_control_collection, model_for,
+    MODELS, Model, VENDOR_APP_PROCESSES, VENDOR_ID, is_control_collection, is_events_collection,
+    model_for,
 };
 pub use protocol::{
     Controller, FirmwareVersion, Property, REPORT_LEN, decode_brightness, decode_controller,

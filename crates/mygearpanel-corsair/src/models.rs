@@ -11,6 +11,9 @@ const VENDOR_USAGE_PAGE: u16 = 0xFF42;
 /// Usage of the vendor collection that takes requests and sends the replies.
 const CONTROL_USAGE: u16 = 0x0001;
 
+/// Usage of the vendor collection that reports the keys and the wheel.
+const EVENTS_USAGE: u16 = 0x0002;
+
 /// Executable names of the iCUE processes that control the keyboard.
 pub const VENDOR_APP_PROCESSES: &[&str] = &["iCUE.exe"];
 
@@ -38,6 +41,14 @@ pub struct Model {
 #[must_use]
 pub fn is_control_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
     vendor_id == VENDOR_ID && usage_page == VENDOR_USAGE_PAGE && usage == CONTROL_USAGE
+}
+
+/// Tells whether a HID collection is the events collection of a Corsair
+/// keyboard. It reports every key the user presses while the computer
+/// controls the keyboard: read it only with [`decode_event`](crate::decode_event).
+#[must_use]
+pub fn is_events_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
+    vendor_id == VENDOR_ID && usage_page == VENDOR_USAGE_PAGE && usage == EVENTS_USAGE
 }
 
 /// Returns the known Corsair model for `product_id`, or `None`.

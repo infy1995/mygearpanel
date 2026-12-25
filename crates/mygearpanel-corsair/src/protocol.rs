@@ -11,7 +11,7 @@ use mygearpanel_core::{Brightness, Error, PollingRate, Result, SettingKind};
 pub const REPORT_LEN: usize = 1025;
 
 /// First byte of every request to the keyboard itself.
-const TARGET_KEYBOARD: u8 = 0x08;
+pub(crate) const TARGET_KEYBOARD: u8 = 0x08;
 /// Command that writes a property.
 const COMMAND_WRITE: u8 = 0x01;
 /// Command that reads a property.
