@@ -7,20 +7,33 @@ use std::time::{Duration, Instant};
 use mygearpanel_core::{
     Battery, BrightnessControl, Capabilities, ComputerControl, Connection, Device, DeviceEvent,
     DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame, LightingCapabilities, PartId,
-    PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
+    PollingRate, Result, Setting, SettingKind, Shortcut, Transport, WaitHandle,
 };
 
 use crate::events::{EVENT_LEN, KeyboardEvent, decode_event};
+use crate::keys::{encode_close_keys, encode_open_keys, encode_taken_keys};
 use crate::lighting::{encode_close_lighting, encode_frame, encode_open_lighting};
 use crate::models::Model;
 use crate::protocol::{
     Controller, Property, REPORT_LEN, decode_accepted, decode_brightness, decode_controller,
     decode_polling_rate, decode_property, encode_keep_alive, encode_read_property,
-    encode_set_brightness, encode_set_controller, encode_set_polling_rate, is_reply_to,
+    encode_set_brightness, encode_set_controller, encode_set_locked_shortcuts,
+    encode_set_polling_rate, encode_set_shortcut_lock, is_reply_to, shortcut_bits,
 };
 
 /// Longest wait for a reply. The recorded keyboard answered within 31 ms.
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The same while the control goes back: the end of the app waits for it.
+const STOP_REPLY_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// Longest time the replies are waited for while the control goes back. What
+/// is left then is still sent, but nothing waits for its reply.
+///
+/// It is enough for the keys, the lock and the control, each tried twice, at
+/// a keyboard that does not answer: 6 requests, and before each of them the
+/// wait for a reply that is still on its way.
+const STOP_TIME: Duration = Duration::from_millis(1200);
 
 /// Most reports thrown away before a request; it only stops a keyboard that
 /// never runs out of them.
@@ -56,8 +69,21 @@ pub struct CorsairKeyboard<T: Transport> {
     control: Control,
     /// Whether a reply to another program was seen.
     has_company: bool,
+    /// The keys kept from typing.
+    taken: Vec<PartId>,
+    /// Whether the keyboard may have keys that do not type. Only a reply
+    /// says that it has none any more.
+    may_have_silent_keys: bool,
+    /// The bits of the shortcuts the lock of the keyboard had. `None` while
+    /// the driver did not change the lock.
+    shortcuts_before: Option<u8>,
     /// The buttons that are down.
     down: Vec<PartId>,
+    /// The last report of the keys while the computer is in control. It holds
+    /// what the user types and is only asked about keys that are taken.
+    last_keys: Option<[u8; EVENT_LEN]>,
+    /// When the control must be back, while it goes back.
+    stop_by: Option<Instant>,
     /// What the user did and nobody collected yet, oldest first.
     inputs: VecDeque<InputEvent>,
 }
@@ -90,7 +116,12 @@ impl<T: Transport> CorsairKeyboard<T> {
             is_reply_missing: false,
             control: Control::NotTaken,
             has_company: false,
+            taken: Vec::new(),
+            may_have_silent_keys: false,
+            shortcuts_before: None,
             down: Vec::new(),
+            last_keys: None,
+            stop_by: None,
             inputs: VecDeque::new(),
         }
     }
@@ -174,17 +205,94 @@ impl<T: Transport> CorsairKeyboard<T> {
         decode_accepted(request, &self.receive(request)?)
     }
 
-    /// Opens the lights. A program that ended without closing them may have
-    /// left them open; they are then closed first.
-    fn open_lighting(&mut self) -> Result<()> {
-        match self.request(&encode_open_lighting()) {
+    /// Opens a resource with the request `open`. A program that ended without
+    /// closing it may have left it open; it is then closed first.
+    fn open_with(&mut self, open: &[u8; REPORT_LEN], close: &[u8; REPORT_LEN]) -> Result<()> {
+        match self.request(open) {
             Err(Error::Protocol { .. }) => {
                 // Only the second try counts.
-                let _ = self.request(&encode_close_lighting());
-                self.request(&encode_open_lighting())
+                let _ = self.request(close);
+                self.request(open)
             }
             result => result,
         }
+    }
+
+    /// Runs `action`, once more if no answer came.
+    fn try_twice(&mut self, action: impl Fn(&mut Self) -> Result<()>) -> Result<()> {
+        match action(self) {
+            Err(Error::Timeout) => action(self),
+            result => result,
+        }
+    }
+
+    /// Lets the keyboard type every key itself except `keys`. After
+    /// [`Error::Protocol`] it types the same keys as before.
+    fn write_taken_keys(&mut self, keys: &[PartId]) -> Result<()> {
+        // Set first: a request whose reply is lost may have worked.
+        self.may_have_silent_keys |= !keys.is_empty();
+        self.open_with(&encode_open_keys(), &encode_close_keys())?;
+        let written = self.request(&encode_taken_keys(keys));
+        if written.is_ok() && keys.is_empty() {
+            self.may_have_silent_keys = false;
+        }
+        let closed = match self.request(&encode_close_keys()) {
+            // The keys are written; the next change closes them first.
+            Err(Error::Protocol { .. }) => Ok(()),
+            result => result,
+        };
+        written.and(closed)
+    }
+
+    /// Switches the shortcut lock off and brings back the shortcuts it had.
+    fn restore_lock(&mut self) -> Result<()> {
+        if let Some(bits) = self.shortcuts_before {
+            self.request(&encode_set_shortcut_lock(false))?;
+            self.request(&encode_set_locked_shortcuts(bits))?;
+            self.shortcuts_before = None;
+        }
+        Ok(())
+    }
+
+    /// Lets all keys type, unlocks the shortcuts and gives the control back.
+    fn end_control(&mut self) -> Result<()> {
+        let mut restored = Ok(());
+        if self.control == Control::Kept {
+            if self.may_have_silent_keys {
+                restored = self.try_twice(|keyboard| keyboard.write_taken_keys(&[]));
+            }
+            // The control goes back whatever happens here.
+            restored = restored.and(self.try_twice(Self::restore_lock));
+            self.control = Control::Borrowed;
+        }
+        self.taken.clear();
+        self.down.clear();
+        self.last_keys = None;
+        self.inputs.clear();
+        let given_back = self.try_twice(Self::give_control_back);
+        given_back.and(restored)
+    }
+
+    /// Returns which of `keys` were down in the last report.
+    fn held_keys(&self, keys: &[PartId]) -> Vec<PartId> {
+        let report = self.last_keys.as_ref();
+        match report.and_then(|report| decode_event(report, keys)) {
+            Some(KeyboardEvent::Down(mut down)) => {
+                down.retain(|part| keys.contains(part));
+                down
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Tells that the change needs the control.
+    fn check_control(&self) -> Result<()> {
+        if self.control == Control::Kept {
+            return Ok(());
+        }
+        Err(Error::Protocol {
+            message: "the keyboard controls itself".to_owned(),
+        })
     }
 
     /// Keeps what a report of the events collection says for
@@ -193,8 +301,9 @@ impl<T: Transport> CorsairKeyboard<T> {
         if self.control != Control::Kept {
             return;
         }
-        match decode_event(report) {
+        match decode_event(report, &self.taken) {
             Some(KeyboardEvent::Down(down)) => {
+                self.last_keys = report.try_into().ok();
                 let before = std::mem::replace(&mut self.down, down);
                 let released = before.iter().filter(|part| !self.down.contains(part));
                 let pressed = self.down.iter().filter(|part| !before.contains(part));
@@ -216,19 +325,18 @@ impl<T: Transport> CorsairKeyboard<T> {
     /// Sends `request` after throwing away the replies that nobody waits for
     /// any more.
     fn send(&mut self, request: &[u8; REPORT_LEN]) -> Result<()> {
-        let mut wait = if self.is_reply_missing {
-            REPLY_TIMEOUT
-        } else {
-            Duration::ZERO
-        };
+        let mut wait_until = self.is_reply_missing.then(|| self.reply_deadline());
         for _ in 0..MAX_STALE_REPORTS {
             let mut buf = [0; REPORT_LEN];
+            let wait = wait_until.map_or(Duration::ZERO, |until| {
+                until.saturating_duration_since(Instant::now())
+            });
             match self.transport.read(&mut buf, wait) {
                 Ok(EVENT_LEN) => self.take_input(&buf[..EVENT_LEN]),
                 Ok(_) => {
                     // At most one of them is our own late reply.
                     self.has_company |= !std::mem::take(&mut self.is_reply_missing);
-                    wait = Duration::ZERO;
+                    wait_until = None;
                 }
                 Err(Error::Timeout) => break,
                 Err(error) => return Err(error),
@@ -238,9 +346,19 @@ impl<T: Transport> CorsairKeyboard<T> {
         self.transport.write(request)
     }
 
-    /// Waits for the reply to `request`, at most [`REPLY_TIMEOUT`].
+    /// Returns until when a reply is waited for.
+    fn reply_deadline(&self) -> Instant {
+        let now = Instant::now();
+        match self.stop_by {
+            Some(stop_by) => stop_by.min(now + STOP_REPLY_TIMEOUT),
+            None => now + REPLY_TIMEOUT,
+        }
+    }
+
+    /// Waits for the reply to `request`, at most until
+    /// [`Self::reply_deadline`].
     fn receive(&mut self, request: &[u8; REPORT_LEN]) -> Result<Vec<u8>> {
-        let deadline = Instant::now() + REPLY_TIMEOUT;
+        let deadline = self.reply_deadline();
         let mut buf = [0; REPORT_LEN];
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -383,7 +501,7 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
         self.control = Control::Borrowed;
         let started = self
             .request(&encode_set_controller(Controller::Computer))
-            .and_then(|()| self.open_lighting());
+            .and_then(|()| self.open_with(&encode_open_lighting(), &encode_close_lighting()));
         if started.is_ok() {
             self.control = Control::Kept;
         } else {
@@ -393,13 +511,15 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
         started
     }
 
+    /// Waits at most `STOP_TIME` for replies. The shortcut lock is off after
+    /// it, also if it was on before: a lock that a crash of this program left
+    /// behind looks like one of the user, and a dead Windows key is worse than
+    /// a lock to press again.
     fn stop(&mut self) -> Result<()> {
-        if self.control == Control::Kept {
-            self.control = Control::Borrowed;
-        }
-        self.down.clear();
-        self.inputs.clear();
-        self.give_control_back()
+        self.stop_by = Some(Instant::now() + STOP_TIME);
+        let stopped = self.end_control();
+        self.stop_by = None;
+        stopped
     }
 
     fn keep_alive(&mut self) -> Result<bool> {
@@ -410,18 +530,42 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
         let controller = decode_controller(self.property(Property::Controller)?)?;
         if controller == Controller::Keyboard {
             self.control = Control::NotTaken;
+            // The keys may still be held when they are taken again.
+            let last_keys = self.last_keys;
             self.stop()?;
+            self.last_keys = last_keys;
         }
         Ok(self.control == Control::Kept)
     }
 
     fn show(&mut self, frame: &LightFrame) -> Result<()> {
-        if self.control != Control::Kept {
-            return Err(Error::Protocol {
-                message: "the keyboard controls itself".to_owned(),
-            });
-        }
+        self.check_control()?;
         self.request(&encode_frame(frame))
+    }
+
+    fn take_keys(&mut self, keys: &[PartId]) -> Result<()> {
+        self.check_control()?;
+        let result = self.write_taken_keys(keys);
+        if !matches!(result, Err(Error::Protocol { .. })) {
+            let is_new = |key: &&PartId| !self.taken.contains(key);
+            let new: Vec<PartId> = keys.iter().filter(is_new).copied().collect();
+            // Windows got the press of a key that is held already.
+            self.down.extend(self.held_keys(&new));
+            // Also without a reply: the request may have worked.
+            self.taken = keys.to_vec();
+        }
+        result
+    }
+
+    fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()> {
+        self.check_control()?;
+        if self.shortcuts_before.is_none() {
+            self.shortcuts_before = Some(self.property(Property::LockedShortcuts)?[0]);
+        }
+        if !shortcuts.is_empty() {
+            self.request(&encode_set_locked_shortcuts(shortcut_bits(shortcuts)))?;
+        }
+        self.request(&encode_set_shortcut_lock(!shortcuts.is_empty()))
     }
 }
 

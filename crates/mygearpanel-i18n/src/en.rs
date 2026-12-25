@@ -210,9 +210,26 @@ pub(crate) const EN: Strings = Strings {
     wheel_zoom: "Zoom",
     wheel_nothing: "Nothing",
     g_keys: "G keys",
-    g_keys_send,
-    g_keys_hint: "No ordinary keyboard has the keys F13 and up, so you can use them as shortcuts \
-                  in other programs. Programs that run as administrator do not receive them.",
+    keys_hint: "Click a key on the drawing and choose what it does; a dot marks the keys you changed. G1 to G6 work as the keys F13 to F18 until you change them: no ordinary keyboard has these, so they are free for shortcuts in other programs. Programs that run as administrator receive neither the G keys nor the keys you changed.",
+    pick_a_key: "Click a key on the drawing to change what it does.",
+    choose_key_hint: "Now click the key that should be pressed.",
+    key_cannot_be_chosen: "This key cannot be chosen. Click another one.",
+    key_is_fixed: "Fn works inside the keyboard and cannot be changed.",
+    key_as_usual: "as usual",
+    key_default: "Default",
+    key_or_shortcut: "Key or shortcut",
+    choose_key: "Choose key",
+    cancel: "Cancel",
+    volume_up: "Louder",
+    volume_down: "Quieter",
+    play_pause: "Play / pause",
+    previous_track: "Previous track",
+    next_track: "Next track",
+    brighter_keys: "Brighter keys",
+    dimmer_keys: "Dimmer keys",
+    shortcut_lock: "Shortcut lock",
+    shortcut_lock_hint: "The button with the padlock keeps these shortcuts from working, so a slip does not take you out of a game. While they are locked, the button is red. Press it again to unlock.",
+    windows_key: "Windows key",
     group_letters: "Letters",
     group_arrows: "Arrows",
     group_edge: "Edge",
@@ -244,10 +261,6 @@ pub(crate) const EN: Strings = Strings {
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
 };
-
-fn g_keys_send(count: usize) -> String {
-    format!("G1 to G{count} work as the keys F13 to F{}.", 12 + count)
-}
 
 fn parts_selected(count: usize) -> String {
     format!("Selected: {count}")

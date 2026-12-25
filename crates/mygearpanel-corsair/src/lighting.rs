@@ -6,17 +6,11 @@
 
 use mygearpanel_core::{LightFrame, PartId};
 
-use crate::protocol::{REPORT_LEN, TARGET_KEYBOARD};
+use crate::protocol::{COMMAND_WRITE_DATA, REPORT_LEN, TARGET_KEYBOARD, encode_close, encode_open};
 
 /// How many lights a frame has. Some numbers have no light behind them.
 const LIGHT_COUNT: u8 = 193;
 
-/// Command that writes the first part of the data of an open resource.
-const COMMAND_WRITE_DATA: u8 = 0x06;
-/// Command that closes a resource.
-const COMMAND_CLOSE: u8 = 0x05;
-/// Command that opens a resource.
-const COMMAND_OPEN: u8 = 0x0D;
 /// Number the driver gives the open lighting resource.
 const LIGHTING_HANDLE: u8 = 0x01;
 /// The lighting resource.
@@ -30,28 +24,15 @@ const COLORS_AT: usize = 10;
 
 /// Builds the request that opens the lights for writing. It is needed once
 /// after the computer took the control.
-// [0] report id 0x00  [1] target 0x08  [2] command 0x0d  [3] handle
-// [4..6] resource (little endian)
 #[must_use]
 pub fn encode_open_lighting() -> [u8; REPORT_LEN] {
-    let mut report = [0; REPORT_LEN];
-    report[1] = TARGET_KEYBOARD;
-    report[2] = COMMAND_OPEN;
-    report[3] = LIGHTING_HANDLE;
-    report[4] = LIGHTING_RESOURCE;
-    report
+    encode_open(LIGHTING_HANDLE, LIGHTING_RESOURCE)
 }
 
 /// Builds the request that closes the lights again.
-// [0] report id 0x00  [1] target 0x08  [2] command 0x05  [3] 0x01  [4] handle
 #[must_use]
 pub fn encode_close_lighting() -> [u8; REPORT_LEN] {
-    let mut report = [0; REPORT_LEN];
-    report[1] = TARGET_KEYBOARD;
-    report[2] = COMMAND_CLOSE;
-    report[3] = 0x01;
-    report[4] = LIGHTING_HANDLE;
-    report
+    encode_close(LIGHTING_HANDLE)
 }
 
 /// Builds the request that shows `frame`.

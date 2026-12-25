@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use mygearpanel_core::{Brightness, Error, PollingRate, Result, SettingKind};
+use mygearpanel_core::{Brightness, Error, PollingRate, Result, SettingKind, Shortcut};
 
 /// Length of a report of the control collection, with the report ID.
 pub const REPORT_LEN: usize = 1025;
@@ -18,6 +18,12 @@ const COMMAND_WRITE: u8 = 0x01;
 const COMMAND_READ: u8 = 0x02;
 /// Command that tells the keyboard the computer is still there.
 const COMMAND_KEEP_ALIVE: u8 = 0x12;
+/// Command that closes a resource.
+const COMMAND_CLOSE: u8 = 0x05;
+/// Command that opens a resource.
+const COMMAND_OPEN: u8 = 0x0D;
+/// Command that writes the first part of the data of an open resource.
+pub(crate) const COMMAND_WRITE_DATA: u8 = 0x06;
 /// Status of a request that worked.
 const STATUS_OK: u8 = 0x00;
 /// Brightness steps of the keyboard in one percent.
@@ -37,6 +43,10 @@ pub enum Property {
     Controller,
     /// Version of the firmware.
     FirmwareVersion,
+    /// Whether the shortcut lock is on.
+    ShortcutLock,
+    /// Which shortcuts the lock keeps from working.
+    LockedShortcuts,
 }
 
 impl Property {
@@ -47,6 +57,8 @@ impl Property {
             Self::Brightness => 0x02,
             Self::Controller => 0x03,
             Self::FirmwareVersion => 0x13,
+            Self::ShortcutLock => 0x45,
+            Self::LockedShortcuts => 0x4A,
         }
     }
 }
@@ -134,6 +146,55 @@ pub fn encode_set_brightness(brightness: Brightness) -> [u8; REPORT_LEN] {
     encode_write_property(Property::Brightness, steps)
 }
 
+/// Builds the request that turns the shortcut lock on or off.
+#[must_use]
+pub fn encode_set_shortcut_lock(is_on: bool) -> [u8; REPORT_LEN] {
+    encode_write_property(Property::ShortcutLock, u16::from(is_on))
+}
+
+/// Builds the request that chooses the shortcuts the lock keeps from working,
+/// one bit for each ([`shortcut_bits`]).
+#[must_use]
+pub fn encode_set_locked_shortcuts(bits: u8) -> [u8; REPORT_LEN] {
+    encode_write_property(Property::LockedShortcuts, u16::from(bits))
+}
+
+/// Returns the bits of `shortcuts` for [`encode_set_locked_shortcuts`].
+#[must_use]
+pub fn shortcut_bits(shortcuts: &[Shortcut]) -> u8 {
+    shortcuts.iter().fold(0, |bits, shortcut| {
+        bits | match shortcut {
+            Shortcut::WindowsKey => 1,
+            Shortcut::AltTab => 2,
+            Shortcut::AltF4 => 4,
+            Shortcut::ShiftTab => 8,
+        }
+    })
+}
+
+/// Builds the request that opens `resource` for writing; the program picks
+/// the `handle`.
+// [0] report id 0x00  [1] target 0x08  [2] command 0x0d  [3] handle
+// [4..6] resource (little endian)
+pub(crate) const fn encode_open(handle: u8, resource: u8) -> [u8; REPORT_LEN] {
+    let mut report = [0; REPORT_LEN];
+    report[1] = TARGET_KEYBOARD;
+    report[2] = COMMAND_OPEN;
+    report[3] = handle;
+    report[4] = resource;
+    report
+}
+
+/// Builds the request that closes what is open as `handle`.
+// [0] report id 0x00  [1] target 0x08  [2] command 0x05  [3] 0x01  [4] handle
+pub(crate) const fn encode_close(handle: u8) -> [u8; REPORT_LEN] {
+    let mut report = [0; REPORT_LEN];
+    report[1] = TARGET_KEYBOARD;
+    report[2] = COMMAND_CLOSE;
+    report[3] = 0x01;
+    report[4] = handle;
+    report
+}
 /// Builds the request that writes `value` to `property`. Private, so only the
 /// properties with a function of their own can be written.
 // [0] report id 0x00  [1] target 0x08  [2] command 0x01  [3] property

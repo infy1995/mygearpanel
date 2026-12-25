@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, RgbColor};
+use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
+
+use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 
 /// How long the steps of the wheel are gathered before they count.
 ///
@@ -23,15 +25,15 @@ const BRIGHTNESS_GATHER: Duration = Duration::from_millis(100);
 /// Most steps of the wheel that count at once.
 const MAX_STEPS: i32 = 10;
 
-/// Virtual-key code of F13; G1 sends it, G2 sends F14 and so on.
-const FIRST_G_KEY_CODE: u16 = 0x7C;
-
 /// Virtual-key codes the wheel sends.
 const CONTROL_KEY: u16 = 0x11;
 const VOLUME_DOWN: u16 = 0xAE;
 const VOLUME_UP: u16 = 0xAF;
 const NEXT_TRACK: u16 = 0xB0;
 const PREVIOUS_TRACK: u16 = 0xB1;
+
+/// Color of the light of the lock button while the shortcuts are locked.
+const LOCKED_COLOR: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
 
 /// Color of the lights until the user picks one.
 const DEFAULT_COLOR: RgbColor = RgbColor::new(0x00, 0xCC, 0xFF);
@@ -155,6 +157,10 @@ pub struct ControlConfig {
     pub colors: BTreeMap<PartId, RgbColor>,
     /// What the wheel does.
     pub wheel: WheelAction,
+    /// Keys that do something else than usual.
+    pub keys: BTreeMap<PartId, KeyAction>,
+    /// The shortcuts that the lock keeps from working.
+    pub shortcuts: BTreeSet<Shortcut>,
 }
 
 impl Default for ControlConfig {
@@ -164,6 +170,8 @@ impl Default for ControlConfig {
             color: DEFAULT_COLOR,
             colors: BTreeMap::new(),
             wheel: WheelAction::default(),
+            keys: BTreeMap::new(),
+            shortcuts: [Shortcut::WindowsKey].into(),
         }
     }
 }
@@ -179,6 +187,10 @@ pub enum ControlChange {
     Paint(BTreeSet<PartId>, RgbColor),
     /// What the wheel does.
     Wheel(WheelAction),
+    /// What a key does; `None` is its usual work.
+    Key(PartId, Option<KeyAction>),
+    /// Whether the lock keeps a shortcut from working.
+    Shortcut(Shortcut, bool),
 }
 
 impl ControlConfig {
@@ -202,6 +214,18 @@ impl ControlConfig {
                 }
             }
             ControlChange::Wheel(wheel) => self.wheel = wheel,
+            ControlChange::Key(part, Some(action)) => {
+                self.keys.insert(part, action);
+            }
+            ControlChange::Key(part, None) => {
+                self.keys.remove(&part);
+            }
+            ControlChange::Shortcut(shortcut, true) => {
+                self.shortcuts.insert(shortcut);
+            }
+            ControlChange::Shortcut(shortcut, false) => {
+                self.shortcuts.remove(&shortcut);
+            }
         }
         self
     }
@@ -212,9 +236,37 @@ impl ControlConfig {
         self.colors.get(&part).copied().unwrap_or(self.color)
     }
 
-    /// Returns the picture the lights of a keyboard with `layout` show.
+    /// Returns what `part` of a keyboard with `layout` does; `None` if it
+    /// types as usual or does nothing.
     #[must_use]
-    pub fn frame(&self, layout: &KeyboardLayout) -> LightFrame {
+    pub fn action_of(&self, layout: &KeyboardLayout, part: PartId) -> Option<KeyAction> {
+        let own = self.keys.get(&part).copied();
+        own.or_else(|| default_action(layout, part))
+    }
+
+    /// Tells whether a part of a keyboard with `layout` locks the shortcuts.
+    /// Without one nothing could unlock them.
+    #[must_use]
+    pub fn has_lock(&self, layout: &KeyboardLayout) -> bool {
+        let lock = Some(KeyAction::Function(KeyFunction::ShortcutLock));
+        key_parts(layout).any(|part| self.action_of(layout, part.id) == lock)
+    }
+
+    /// Returns the keys of `layout` that must not type any more. Buttons
+    /// that never did are not among them.
+    #[must_use]
+    pub fn taken_keys(&self, layout: &KeyboardLayout) -> Vec<PartId> {
+        key_parts(layout)
+            .filter(|part| part.kind == PartKind::Key && !layout.is_silent(part.id))
+            .map(|part| part.id)
+            .filter(|part| self.keys.contains_key(part))
+            .collect()
+    }
+
+    /// Returns the picture the lights of a keyboard with `layout` show, with
+    /// its shortcuts locked or not.
+    #[must_use]
+    pub fn frame(&self, layout: &KeyboardLayout, is_locked: bool) -> LightFrame {
         let mut frame = LightFrame::filled(self.color);
         for part in layout.parts() {
             for light in 0..part.lights {
@@ -224,16 +276,11 @@ impl ControlConfig {
                 );
             }
         }
+        if let Some(button) = layout.lock_button.filter(|_| is_locked) {
+            frame.set(button, LOCKED_COLOR);
+        }
         frame
     }
-}
-
-/// Returns the virtual-key code that the G key at `position` sends, from 0,
-/// or `None` past F24.
-#[must_use]
-pub fn g_key_code(position: usize) -> Option<u16> {
-    let position = u16::try_from(position).ok().filter(|&at| at < 12)?;
-    Some(FIRST_G_KEY_CODE + position)
 }
 
 /// Gathers the steps of a wheel ([`WheelAction::gather`]).
@@ -340,13 +387,13 @@ mod tests {
         let ring = PartId(182);
 
         let painted = ControlConfig::default().with(ControlChange::Paint([ring].into(), red));
-        let frame = painted.frame(layout);
+        let frame = painted.frame(layout, false);
         assert_eq!(frame.color(ring), red);
         assert_eq!(frame.color(PartId(189)), red);
         assert_eq!(frame.color(PartId(190)), DEFAULT_COLOR);
 
         let one_color = painted.with(ControlChange::Color(green));
-        assert_eq!(one_color.frame(layout), LightFrame::filled(green));
+        assert_eq!(one_color.frame(layout, false), LightFrame::filled(green));
     }
 
     #[test]
@@ -390,10 +437,53 @@ mod tests {
     }
 
     #[test]
-    fn g_key_code_goes_from_f13_to_f24() {
-        assert_eq!(g_key_code(0), Some(0x7C));
-        assert_eq!(g_key_code(5), Some(0x81));
-        assert_eq!(g_key_code(11), Some(0x87));
-        assert_eq!(g_key_code(12), None);
+    fn control_config_takes_only_keys_that_type() {
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        let mut config = ControlConfig::default();
+        // A, G1, Fn and a light of the edge.
+        for part in [4, 131, 122, 140] {
+            config = config.with(ControlChange::Key(PartId(part), Some(KeyAction::Nothing)));
+        }
+
+        assert_eq!(config.taken_keys(layout), [PartId(4)]);
+        assert_eq!(
+            config.action_of(layout, PartId(131)),
+            Some(KeyAction::Nothing)
+        );
+        let usual = config.with(ControlChange::Key(PartId(131), None));
+        assert_eq!(
+            usual.action_of(layout, PartId(131)),
+            default_action(layout, PartId(131))
+        );
+    }
+
+    #[test]
+    fn control_config_has_a_lock_while_a_key_is_for_it() {
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        let lock = KeyAction::Function(KeyFunction::ShortcutLock);
+        let usual = ControlConfig::default();
+
+        let without = usual
+            .clone()
+            .with(ControlChange::Key(PartId(114), Some(KeyAction::Nothing)));
+        let on_a_key = without
+            .clone()
+            .with(ControlChange::Key(PartId(57), Some(lock)));
+
+        assert!(usual.has_lock(layout));
+        assert!(!without.has_lock(layout));
+        assert!(on_a_key.has_lock(layout));
+    }
+
+    #[test]
+    fn control_config_shows_the_lock_on_its_button() {
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        let config = ControlConfig::default();
+
+        assert_eq!(config.frame(layout, true).color(PartId(114)), LOCKED_COLOR);
+        assert_eq!(
+            config.frame(layout, false).color(PartId(114)),
+            DEFAULT_COLOR
+        );
     }
 }

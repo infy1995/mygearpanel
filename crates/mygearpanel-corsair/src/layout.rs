@@ -72,6 +72,7 @@ const fn lights(count: u8, part: KeyboardPart) -> KeyboardPart {
         ..part
     }
 }
+
 /// Returns `N` lights on the edge from `first` on, side by side or one below
 /// the other, between `start` and `end`.
 const fn edge<const N: usize>(
@@ -245,7 +246,10 @@ const BOTTOM_ROW: &[KeyboardPart] = &[
     part(107, "Alt", LETTERS + 250, BOTTOM, 125, 100),
     part(44, "Space", LETTERS + 375, BOTTOM, 650, 100),
     part(111, "Alt", LETTERS + 1025, BOTTOM, 125, 100),
-    key(122, "Fn", LETTERS + 1150, BOTTOM),
+    KeyboardPart {
+        kind: PartKind::Fixed,
+        ..key(122, "Fn", LETTERS + 1150, BOTTOM)
+    },
     key(101, "≡", LETTERS + 1250, BOTTOM),
     part(109, "Ctrl", LETTERS + 1350, BOTTOM, 150, 100),
     key(80, "←", ARROWS, BOTTOM),
@@ -278,6 +282,9 @@ pub const K100_LAYOUT: KeyboardLayout = KeyboardLayout {
         PartId(135),
         PartId(136),
     ],
+    wheel_button: Some(PartId(137)),
+    lock_button: Some(PartId(114)),
+    profile_button: Some(PartId(128)),
     has_wheel: true,
 };
 

@@ -22,10 +22,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 
-use mygearpanel_core::{PartId, RgbColor};
+use mygearpanel_core::{PartId, RgbColor, Shortcut};
 
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::settings_store::DeviceKey;
 
@@ -243,6 +244,8 @@ impl Preferences {
             "color" => config.color = parse_color(value)?,
             "colors" => config.colors = parse_part_colors(value),
             "wheel" => config.wheel = value.parse().ok()?,
+            "keys" => config.keys = parse_keys(value),
+            "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
             _ => return None,
         }
         self.set_control_config(device, config);
@@ -289,6 +292,20 @@ impl Preferences {
                 let _ = writeln!(text, "{start}.colors = {}", colors.join(" "));
             }
             let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
+            if !config.keys.is_empty() {
+                let keys: Vec<String> = config
+                    .keys
+                    .iter()
+                    .map(|(part, action)| format!("{}:{action}", part.0))
+                    .collect();
+                let _ = writeln!(text, "{start}.keys = {}", keys.join(" "));
+            }
+            let shortcuts: Vec<&str> = config
+                .shortcuts
+                .iter()
+                .map(|&shortcut| shortcut_key(shortcut))
+                .collect();
+            let _ = writeln!(text, "{start}.shortcuts = {}", shortcuts.join(" "));
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -382,6 +399,36 @@ fn is_damaged(line: &str) -> bool {
         .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
 }
 
+/// Reads what keys do: `131:nothing 132:key:ctrl+43`. An entry it does not
+/// understand is left out, so the others are not lost with it.
+fn parse_keys(text: &str) -> BTreeMap<PartId, KeyAction> {
+    text.split_whitespace()
+        .filter_map(|entry| {
+            let (part, action) = entry.split_once(':')?;
+            Some((PartId(part.parse().ok()?), action.parse().ok()?))
+        })
+        .collect()
+}
+
+const fn shortcut_key(shortcut: Shortcut) -> &'static str {
+    match shortcut {
+        Shortcut::WindowsKey => "win",
+        Shortcut::AltTab => "alt_tab",
+        Shortcut::AltF4 => "alt_f4",
+        Shortcut::ShiftTab => "shift_tab",
+    }
+}
+
+/// Reads the shortcuts that the lock is for: `win alt_tab`, or nothing.
+fn parse_shortcuts(text: &str) -> Option<BTreeSet<Shortcut>> {
+    text.split_whitespace()
+        .map(|name| {
+            let mut all = Shortcut::ALL.into_iter();
+            all.find(|&shortcut| shortcut_key(shortcut) == name)
+        })
+        .collect()
+}
+
 /// Reads the colors of parts: `4:#ff0000 5:#00ff00`. An entry it does not
 /// understand is left out, so the others are not lost with it.
 fn parse_part_colors(text: &str) -> BTreeMap<PartId, RgbColor> {
@@ -464,6 +511,12 @@ mod tests {
             color: RgbColor::new(0x01, 0xAB, 0xFF),
             colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
             wheel: crate::control::WheelAction::Zoom,
+            keys: [
+                (PartId(57), "key:ctrl+43".parse().unwrap()),
+                (PartId(131), KeyAction::Nothing),
+            ]
+            .into(),
+            shortcuts: BTreeSet::new(),
         };
         let mut preferences = Preferences::default();
         preferences.set_control_config(keyboard, config.clone());

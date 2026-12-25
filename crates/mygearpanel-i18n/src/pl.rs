@@ -215,10 +215,26 @@ pub(crate) const PL: Strings = Strings {
     wheel_zoom: "Powiększenie",
     wheel_nothing: "Nic",
     g_keys: "Klawisze G",
-    g_keys_send,
-    g_keys_hint: "Zwykłe klawiatury nie mają klawiszy od F13 wzwyż, więc możesz ich użyć jako \
-                  skrótów w innych programach. Programy uruchomione jako administrator ich nie \
-                  dostają.",
+    keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić; kropka oznacza zmienione klawisze. G1–G6 działają jak klawisze F13–F18, dopóki ich nie zmienisz: zwykłe klawiatury ich nie mają, więc nadają się na skróty w innych programach. Programy uruchomione jako administrator nie dostają ani klawiszy G, ani zmienionych klawiszy.",
+    pick_a_key: "Kliknij klawisz na rysunku, aby zmienić, co robi.",
+    choose_key_hint: "Teraz kliknij na rysunku klawisz, który ma być wciskany.",
+    key_cannot_be_chosen: "Tego klawisza nie można wybrać. Kliknij inny.",
+    key_is_fixed: "Klawisz Fn działa wewnątrz klawiatury i nie można go zmienić.",
+    key_as_usual: "działa jak zwykle",
+    key_default: "Domyślnie",
+    key_or_shortcut: "Klawisz lub skrót",
+    choose_key: "Wybierz klawisz",
+    cancel: "Anuluj",
+    volume_up: "Głośniej",
+    volume_down: "Ciszej",
+    play_pause: "Graj / pauza",
+    previous_track: "Poprzedni utwór",
+    next_track: "Następny utwór",
+    brighter_keys: "Jaśniejsze klawisze",
+    dimmer_keys: "Ciemniejsze klawisze",
+    shortcut_lock: "Blokada skrótów",
+    shortcut_lock_hint: "Przycisk z kłódką wyłącza te skróty, żeby przypadkowe naciśnięcie nie wyrzuciło Cię z gry. Gdy są zablokowane, przycisk świeci na czerwono. Naciśnij go jeszcze raz, aby odblokować.",
+    windows_key: "Klawisz Windows",
     group_letters: "Litery",
     group_arrows: "Strzałki",
     group_edge: "Krawędź",
@@ -250,10 +266,6 @@ pub(crate) const PL: Strings = Strings {
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
 };
-
-fn g_keys_send(count: usize) -> String {
-    format!("G1–G{count} działają jak klawisze F13–F{}.", 12 + count)
-}
 
 fn parts_selected(count: usize) -> String {
     format!("Zaznaczone: {count}")

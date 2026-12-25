@@ -21,6 +21,8 @@ pub struct Place {
 pub enum PartKind {
     /// A key or a button.
     Key,
+    /// A key that works inside the keyboard only, such as Fn.
+    Fixed,
     /// A light that is no key, such as a logo.
     Light,
     /// A piece of the light around the keyboard.
@@ -87,6 +89,12 @@ pub struct KeyboardLayout {
     pub rows: &'static [&'static [KeyboardPart]],
     /// The keys without a meaning of their own (G keys), in their order.
     pub macro_keys: &'static [PartId],
+    /// The button in the middle of the control wheel.
+    pub wheel_button: Option<PartId>,
+    /// The button that locks shortcuts of Windows.
+    pub lock_button: Option<PartId>,
+    /// The button that changes the profile.
+    pub profile_button: Option<PartId>,
     /// Whether it has a control wheel.
     pub has_wheel: bool,
 }
@@ -95,5 +103,12 @@ impl KeyboardLayout {
     /// Returns every part, row by row.
     pub fn parts(&self) -> impl Iterator<Item = &'static KeyboardPart> + use<> {
         self.rows.iter().copied().flatten()
+    }
+
+    /// Tells whether `part` types nothing by itself.
+    #[must_use]
+    pub fn is_silent(&self, part: PartId) -> bool {
+        let buttons = [self.wheel_button, self.lock_button, self.profile_button];
+        self.macro_keys.contains(&part) || buttons.contains(&Some(part))
     }
 }

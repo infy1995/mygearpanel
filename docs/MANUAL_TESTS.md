@@ -185,6 +185,20 @@ still to be done by hand.
     color is back. Unplug the keyboard with a G key held down, and lock the
     desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel` names no key. Choose "The
     keyboard" at the end.
+27. **Keys and shortcut lock of the Corsair K100 RGB.** With MyGearPanel in
+    control, open the tab "Keys". Give Caps Lock the shortcut Ctrl + C: it
+    copies and no longer switches capitals. Give another key the letter A and
+    hold it: after half a second it repeats. Give the wheel button "Mute" and G1
+    "Louder", and try both. "Default" brings each key back. Press the padlock
+    button: it turns red and the Windows key does nothing; press it again: the
+    key works. Lock and unlock the desktop with the shortcuts locked: the button
+    is still red. Hold a key with a Ctrl shortcut and lock the desktop with
+    Windows + L on another keyboard or from the start menu; let go and unlock:
+    Ctrl is not stuck. With Caps Lock changed, quit MyGearPanel: Caps Lock works as
+    usual again. End it in Task Manager instead and note what Caps Lock does
+    after two minutes; after the next start and quit it works in any case. Do
+    the same with the shortcuts locked: note whether the Windows key works after
+    two minutes; after the next start and quit it works, and the lock is off.
 
 ## Results
 
@@ -221,3 +235,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 24 Corsair K100 RGB | owner's desktop (K100 RGB by cable), 2026-12-25: OK, also with the texts about the restart and the processor load |
 | 25 Explanations | owner, 2026-12-25: OK |
 | 26 Corsair K100 RGB controlled by MyGearPanel | not yet run |
+| 27 Keys and shortcut lock of the Corsair K100 RGB | not yet run |

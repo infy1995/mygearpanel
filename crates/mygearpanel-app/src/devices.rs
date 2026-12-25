@@ -366,9 +366,12 @@ pub trait Environment {
     /// limit).
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome;
 
-    /// Sends `outputs` to Windows as if the user had done them. The default
-    /// drops them.
-    fn send_output(&mut self, _outputs: &[Output]) {}
+    /// Sends `outputs` to Windows as if the user had done them. Returns
+    /// whether Windows took them all; it does not while the desktop is
+    /// locked. The default drops them.
+    fn send_output(&mut self, _outputs: &[Output]) -> bool {
+        true
+    }
 
     /// Reads the requested OS telemetry metrics for active OLED displays.
     fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -510,7 +513,7 @@ impl Environment for SystemEnvironment {
     }
 
     #[cfg(windows)]
-    fn send_output(&mut self, outputs: &[Output]) {
+    fn send_output(&mut self, outputs: &[Output]) -> bool {
         use mygearpanel_win::UserInput;
 
         let inputs: Vec<UserInput> = outputs
@@ -522,8 +525,8 @@ impl Environment for SystemEnvironment {
                 Output::ScrollSideways(steps) => UserInput::ScrollSideways(steps),
             })
             .collect();
-        // Nothing can be done about it, and the log must not tell of keys.
-        let _ = mygearpanel_win::send_input(&inputs);
+        // The log must not tell of keys, so the error goes no further.
+        mygearpanel_win::send_input(&inputs).is_ok()
     }
 
     #[cfg(windows)]
@@ -911,6 +914,9 @@ pub struct Worker<E, S> {
     oled_configs: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
     control_configs: BTreeMap<DeviceKey, ControlConfig>,
+    /// Virtual-key codes of the keys whose release Windows did not take. They
+    /// are sent again after an unlock and before anything else is sent.
+    unsent_ups: Vec<u16>,
     /// Cached OS telemetry sample reused on battery-only redraws between polls.
     last_telemetry: WorkerTelemetrySample,
     /// Whether the desktop is locked or the computer is asleep (OLED paused).
@@ -957,6 +963,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             events_waiting: false,
             oled_configs: BTreeMap::new(),
             control_configs: BTreeMap::new(),
+            unsent_ups: Vec::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             session_paused: false,
             shown: Shown::default(),
@@ -1019,9 +1026,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some() {
             self.save_now();
         }
+        // First, because a keyboard left behind would lack keys.
         for index in 0..self.slots.len() {
             self.stop_control(index);
-            self.slots[index].clear_oled();
+        }
+        self.send_unsent_ups();
+        for slot in &mut self.slots {
+            slot.clear_oled();
         }
         self.environment.release_telemetry();
         for (index, setting) in unsent {
@@ -1229,6 +1240,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         self.environment.release_telemetry();
                         self.stop_asking();
                     } else {
+                        self.send_unsent_ups();
                         self.ask_everything();
                         for index in 0..self.slots.len() {
                             if self.slots[index].capabilities.oled.is_some() {
@@ -1734,7 +1746,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             ask,
             closed_for,
             layout: device.keyboard_layout(),
-            controlled: Controlled::default(),
+            controlled: index.map_or_else(Controlled::default, |index| {
+                self.slots[index].controlled.for_new_slot()
+            }),
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -2479,7 +2493,7 @@ mod tests {
 
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Dpi, DpiRange, DpiSegment, HeadsetSetting, HeadsetSettingKind,
-        InputEvent, Level, LiftOff, LightFrame, PartId, PollingRate, RgbColor,
+        InputEvent, Level, LiftOff, LightFrame, PartId, PollingRate, RgbColor, Shortcut,
     };
 
     use super::*;
@@ -2906,6 +2920,8 @@ mod tests {
         telemetry_released: Arc<AtomicUsize>,
         /// Everything sent to Windows.
         outputs: Vec<Output>,
+        /// Whether Windows takes nothing.
+        refuses_output: bool,
     }
 
     impl Environment for FakeEnvironment {
@@ -2989,8 +3005,11 @@ mod tests {
             outcome
         }
 
-        fn send_output(&mut self, outputs: &[Output]) {
-            self.outputs.extend_from_slice(outputs);
+        fn send_output(&mut self, outputs: &[Output]) -> bool {
+            if !self.refuses_output {
+                self.outputs.extend_from_slice(outputs);
+            }
+            !self.refuses_output
         }
 
         fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -7079,6 +7098,10 @@ mod tests {
     const ICUE_HANDLE: WaitHandle = WaitHandle(103);
 
     #[derive(Default)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "independent faults, set by the tests"
+    )]
     struct KeptState {
         brightness: u8,
         rate: Option<PollingRate>,
@@ -7100,17 +7123,18 @@ mod tests {
         control_lost: bool,
         /// What the user does with the keys and the wheel.
         inputs: VecDeque<InputEvent>,
+        /// The keys that do not type, once told.
+        taken: Option<Vec<PartId>>,
+        /// The shortcuts that do not work, once told.
+        locked: Option<Vec<Shortcut>>,
+        /// Whether it knows no lock.
+        refuses_lock: bool,
+        /// Whether it types every key itself.
+        refuses_keys: bool,
     }
 
     /// How often the fake keyboard must hear from the computer.
     const SIGN_OF_LIFE: Duration = Duration::from_secs(50);
-
-    const FAKE_LAYOUT: KeyboardLayout = KeyboardLayout {
-        size: (100, 100),
-        rows: &[],
-        macro_keys: &[PartId(131), PartId(132)],
-        has_wheel: true,
-    };
 
     /// A keyboard that keeps its settings and is left alone while iCUE runs.
     struct FakeKeptKeyboard {
@@ -7214,7 +7238,7 @@ mod tests {
         }
 
         fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
-            Some(&FAKE_LAYOUT)
+            Some(&mygearpanel_devices::K100_LAYOUT)
         }
 
         fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
@@ -7249,6 +7273,28 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.control.push("show");
             state.frame = Some(frame.clone());
+            Ok(())
+        }
+
+        fn take_keys(&mut self, keys: &[PartId]) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            if state.refuses_keys {
+                return Err(Error::Protocol {
+                    message: "no such resource".to_owned(),
+                });
+            }
+            state.taken = Some(keys.to_vec());
+            Ok(())
+        }
+
+        fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            if state.refuses_lock {
+                return Err(Error::Protocol {
+                    message: "no such property".to_owned(),
+                });
+            }
+            state.locked = Some(shortcuts.to_vec());
             Ok(())
         }
     }
@@ -7309,11 +7355,14 @@ mod tests {
 
     impl Harness {
         fn set_control(&self, enabled: bool, wheel: WheelAction) {
-            let config = ControlConfig {
+            self.send_control(ControlConfig {
                 enabled,
                 wheel,
                 ..ControlConfig::default()
-            };
+            });
+        }
+
+        fn send_control(&self, config: ControlConfig) {
             self.commands
                 .send(Command::SetControl(KEPT_KEY, config))
                 .unwrap();
@@ -7513,6 +7562,389 @@ mod tests {
             harness.take_outputs(),
             [Output::KeyDown(0x7D), Output::KeyUp(0x7D)]
         );
+    }
+
+    /// Returns choices that keep the control, where `part` does `action`.
+    fn with_key(part: PartId, action: &str) -> ControlConfig {
+        ControlConfig {
+            enabled: true,
+            keys: [(part, action.parse().unwrap())].into(),
+            ..ControlConfig::default()
+        }
+    }
+
+    #[test]
+    fn changed_key_presses_a_shortcut_and_repeats_only_its_key() {
+        let dir = TempDir::new("control-shortcut");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+        let caps_lock = PartId(57);
+        harness.send_control(with_key(caps_lock, "key:ctrl+43"));
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(state.lock().unwrap().taken, Some(vec![caps_lock]));
+        // Windows would not hear its release if it was held just now.
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x14)]);
+
+        let (down, up) = ([InputEvent::Down(caps_lock)], [InputEvent::Up(caps_lock)]);
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0xA2), Output::KeyDown(0x43)]
+        );
+        let repeats_at = Duration::from_millis(3500);
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + repeats_at)
+        );
+        harness.turn_at(repeats_at);
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0x43)]);
+        play(&mut harness, &state, &up, Duration::from_secs(4));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x43), Output::KeyUp(0xA2)]
+        );
+        assert!(
+            harness.worker.slots[0].controlled.wakes_at()
+                > Some(harness.start + Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn changed_key_lets_go_when_it_gets_other_work() {
+        let dir = TempDir::new("control-other-work");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(with_key(PartId(57), "key:ctrl+43"));
+        harness.turn_at(Duration::from_secs(2));
+        let down = [InputEvent::Down(PartId(57))];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        harness.take_outputs();
+
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x43), Output::KeyUp(0xA2)]
+        );
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+    }
+
+    #[test]
+    fn key_held_by_two_buttons_goes_up_with_the_last_one() {
+        let dir = TempDir::new("control-two-buttons");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let (g1, g2) = (PartId(131), PartId(132));
+        harness.send_control(ControlConfig {
+            enabled: true,
+            keys: [
+                (g1, "key:ctrl+43".parse().unwrap()),
+                (g2, "key:ctrl+56".parse().unwrap()),
+            ]
+            .into(),
+            ..ControlConfig::default()
+        });
+        harness.turn_at(Duration::from_secs(2));
+
+        let both = [InputEvent::Down(g1), InputEvent::Down(g2)];
+        play(&mut harness, &state, &both, Duration::from_secs(3));
+        harness.take_outputs();
+        let first = [InputEvent::Up(g1)];
+        play(&mut harness, &state, &first, Duration::from_millis(3100));
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x43)]);
+        let second = [InputEvent::Up(g2)];
+        play(&mut harness, &state, &second, Duration::from_millis(3200));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x56), Output::KeyUp(0xA2)]
+        );
+    }
+
+    #[test]
+    fn lock_button_locks_the_shortcuts_also_after_a_break() {
+        let dir = TempDir::new("control-lock");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        assert_eq!(locked(&state), Some(vec![]));
+        let press = [InputEvent::Down(PartId(114)), InputEvent::Up(PartId(114))];
+
+        play(&mut harness, &state, &press, Duration::from_secs(2));
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+        let frame = state.lock().unwrap().frame.clone().unwrap();
+        assert_eq!(frame.color(PartId(114)), RgbColor::new(255, 0, 0));
+
+        for paused in [true, false] {
+            state.lock().unwrap().locked = None;
+            let command = Command::SetSessionPaused(paused);
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_secs(if paused { 4 } else { 5 }));
+        }
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+
+        play(&mut harness, &state, &press, Duration::from_secs(6));
+        harness.turn_at(Duration::from_secs(7));
+        assert_eq!(locked(&state), Some(vec![]));
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    /// The shortcut lock goes down and up.
+    const LOCK_PRESS: [InputEvent; 2] =
+        [InputEvent::Down(PartId(114)), InputEvent::Up(PartId(114))];
+
+    fn locked(state: &Mutex<KeptState>) -> Option<Vec<Shortcut>> {
+        state.lock().unwrap().locked.clone()
+    }
+
+    /// Presses the lock button at two seconds.
+    fn press_lock(harness: &mut Harness, state: &Mutex<KeptState>) {
+        play(harness, state, &LOCK_PRESS, Duration::from_secs(2));
+        harness.turn_at(Duration::from_millis(2100));
+    }
+
+    #[test]
+    fn lock_ends_when_no_key_is_left_to_unlock() {
+        let dir = TempDir::new("control-lock-gone");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        press_lock(&mut harness, &state);
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+
+        harness.send_control(with_key(PartId(114), "mute"));
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(locked(&state), Some(vec![]));
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(locked(&state), Some(vec![]));
+    }
+
+    #[test]
+    fn lock_button_without_shortcuts_changes_nothing() {
+        let dir = TempDir::new("control-lock-empty");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(ControlConfig {
+            enabled: true,
+            shortcuts: BTreeSet::new(),
+            ..ControlConfig::default()
+        });
+        press_lock(&mut harness, &state);
+
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(locked(&state), Some(vec![]));
+    }
+
+    #[test]
+    fn lock_without_shortcuts_does_not_come_back_with_the_next_one() {
+        let dir = TempDir::new("control-lock-emptied");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        press_lock(&mut harness, &state);
+        let with = |shortcuts: &[Shortcut]| ControlConfig {
+            enabled: true,
+            shortcuts: shortcuts.iter().copied().collect(),
+            ..ControlConfig::default()
+        };
+
+        harness.send_control(with(&[]));
+        harness.turn_at(Duration::from_secs(10));
+        harness.send_control(with(&[Shortcut::AltTab]));
+        harness.turn_at(Duration::from_secs(11));
+
+        assert_eq!(locked(&state), Some(vec![]));
+    }
+
+    #[test]
+    fn lock_the_keyboard_refuses_shows_no_red_light() {
+        let dir = TempDir::new("control-lock-refused");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        state.lock().unwrap().refuses_lock = true;
+
+        press_lock(&mut harness, &state);
+
+        let frame = state.lock().unwrap().frame.clone().unwrap();
+        assert_ne!(frame.color(PartId(114)), RgbColor::new(255, 0, 0));
+        assert!(!harness.worker.slots[0].controlled.is_locked());
+        // The next press tries to lock again.
+        state.lock().unwrap().refuses_lock = false;
+        play(&mut harness, &state, &LOCK_PRESS, Duration::from_secs(3));
+        harness.turn_at(Duration::from_secs(4));
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+    }
+
+    #[test]
+    fn lock_outlives_a_keyboard_that_was_unplugged() {
+        let dir = TempDir::new("control-lock-unplugged");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        press_lock(&mut harness, &state);
+        state.lock().unwrap().gone = true;
+        harness.turn_at(Duration::from_secs(3));
+        {
+            let mut state = state.lock().unwrap();
+            state.gone = false;
+            state.locked = None;
+        }
+
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_secs(4));
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+    }
+
+    #[test]
+    fn locked_shortcut_is_not_pressed_by_a_key_either() {
+        let dir = TempDir::new("control-lock-key");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let g1 = PartId(131);
+        harness.send_control(with_key(g1, "key:win+44"));
+        harness.turn_at(Duration::from_millis(1500));
+        press_lock(&mut harness, &state);
+        let pressed = [InputEvent::Down(g1), InputEvent::Up(g1)];
+
+        play(&mut harness, &state, &pressed, Duration::from_secs(3));
+        assert_eq!(harness.take_outputs(), []);
+        play(&mut harness, &state, &LOCK_PRESS, Duration::from_secs(4));
+        harness.turn_at(Duration::from_secs(5));
+        play(&mut harness, &state, &pressed, Duration::from_secs(6));
+
+        assert_eq!(harness.take_outputs().len(), 4);
+    }
+
+    #[test]
+    fn control_goes_on_when_the_keyboard_keeps_its_keys() {
+        let dir = TempDir::new("control-no-keys");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        state.lock().unwrap().refuses_keys = true;
+
+        for (second, part) in [(1, 57), (2, 58)] {
+            harness.send_control(with_key(PartId(part), "mute"));
+            harness.turn_at(Duration::from_secs(second));
+        }
+        assert_eq!(take_control_calls(&state), ["start", "show", "show"]);
+        assert_eq!(harness.take_outputs(), []);
+        let g1 = [InputEvent::Down(PartId(131)), InputEvent::Up(PartId(131))];
+        play(&mut harness, &state, &g1, Duration::from_secs(3));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0x7C), Output::KeyUp(0x7C)]
+        );
+        let text = fs::read_to_string(&log).unwrap();
+        assert_eq!(text.matches("take keys").count(), 1, "{text}");
+        let messages = harness.messages.lock().unwrap();
+        let is_failure = |msg: &Msg| matches!(msg, Msg::ApplyFailed(_));
+        assert!(!messages.iter().any(is_failure));
+    }
+
+    #[test]
+    fn key_up_that_windows_did_not_take_is_sent_after_the_unlock() {
+        let dir = TempDir::new("control-unsent");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let down = [InputEvent::Down(PartId(131))];
+        play(&mut harness, &state, &down, Duration::from_secs(2));
+        harness.take_outputs();
+
+        harness.worker.environment.refuses_output = true;
+        for (second, paused) in [(3, true), (4, false)] {
+            let command = Command::SetSessionPaused(paused);
+            harness.commands.send(command).unwrap();
+            harness.worker.environment.refuses_output = paused;
+            harness.turn_at(Duration::from_secs(second));
+        }
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7C)]);
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn key_up_that_windows_did_not_take_is_sent_before_the_next_key() {
+        let dir = TempDir::new("control-unsent-next");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let g1 = [InputEvent::Down(PartId(131)), InputEvent::Up(PartId(131))];
+        play(&mut harness, &state, &g1[..1], Duration::from_secs(2));
+        harness.take_outputs();
+        harness.worker.environment.refuses_output = true;
+        play(&mut harness, &state, &g1[1..], Duration::from_secs(3));
+        harness.worker.environment.refuses_output = false;
+
+        let g2 = [InputEvent::Down(PartId(132))];
+        play(&mut harness, &state, &g2, Duration::from_secs(4));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x7C), Output::KeyDown(0x7D)]
+        );
+    }
+
+    #[test]
+    fn brightness_key_repeats_slowly_in_bigger_steps() {
+        let dir = TempDir::new("control-held-brightness");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let g1 = PartId(131);
+        harness.send_control(with_key(g1, "dimmer_keys"));
+        harness.turn_at(Duration::from_secs(2));
+
+        let down = [InputEvent::Down(g1)];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        for millis in [3000, 3499, 3500, 3500, 3749, 3750, 3750] {
+            harness.turn_at(Duration::from_millis(millis));
+        }
+
+        assert_eq!(
+            state.lock().unwrap().applied,
+            [brightness(87), brightness(77), brightness(67)]
+        );
+    }
+
+    #[test]
+    fn changed_key_is_let_go_when_the_keyboard_took_the_control_back() {
+        let dir = TempDir::new("control-lost-changed");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let caps_lock = PartId(57);
+        harness.send_control(with_key(caps_lock, "key:43"));
+        press_lock(&mut harness, &state);
+        let lost_at = Duration::from_secs(1) + SIGN_OF_LIFE;
+        let down = [InputEvent::Down(caps_lock)];
+        let pressed_at = lost_at.checked_sub(Duration::from_millis(100)).unwrap();
+        play(&mut harness, &state, &down, pressed_at);
+        harness.take_outputs();
+        take_control_calls(&state);
+        {
+            let mut state = state.lock().unwrap();
+            state.control_lost = true;
+            state.taken = None;
+            state.locked = None;
+        }
+
+        harness.turn_at(lost_at);
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x43), Output::KeyUp(0x14)]
+        );
+        assert_eq!(take_control_calls(&state), ["alive", "start", "show"]);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![caps_lock]));
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+        harness.turn_at(lost_at + Duration::from_secs(2));
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn control_goes_on_when_the_keyboard_knows_no_lock() {
+        let dir = TempDir::new("control-no-lock");
+        let (mut harness, state) = kept_harness(&dir, false);
+        state.lock().unwrap().refuses_lock = true;
+        harness.set_control(true, WheelAction::Nothing);
+
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(2));
+
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
     }
 
     #[test]

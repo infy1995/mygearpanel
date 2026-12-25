@@ -75,6 +75,25 @@ impl LightFrame {
     }
 }
 
+/// A shortcut of Windows that a keyboard can keep from working, so a slip in a
+/// game does not leave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Shortcut {
+    /// The Windows keys.
+    WindowsKey,
+    /// Alt+Tab.
+    AltTab,
+    /// Alt+F4.
+    AltF4,
+    /// Shift+Tab.
+    ShiftTab,
+}
+
+impl Shortcut {
+    /// Every shortcut in the order of the page.
+    pub const ALL: [Self; 4] = [Self::WindowsKey, Self::AltTab, Self::AltF4, Self::ShiftTab];
+}
+
 /// The part of a driver that runs a device from the computer
 /// ([`Device::computer_control`](crate::Device::computer_control)).
 ///
@@ -94,7 +113,9 @@ pub trait ComputerControl {
     fn start(&mut self) -> Result<()>;
 
     /// Gives the control back to the device; does nothing if the device has
-    /// it already.
+    /// it already. All keys type again, and the lock of
+    /// [`Self::lock_shortcuts`] is off, unless the device does not answer. It
+    /// takes only a moment also then, because the app waits for it at its end.
     ///
     /// # Errors
     ///
@@ -117,6 +138,31 @@ pub trait ComputerControl {
     /// not in control, or a transport/protocol error if talking to the device
     /// fails.
     fn show(&mut self, frame: &LightFrame) -> Result<()>;
+
+    /// Keeps `keys` from typing, until the next call or [`Self::stop`]. They
+    /// are reported as [`InputEvent`]s instead, like the extra buttons. All
+    /// other keys type and are not reported. A key that is held during the
+    /// call is reported from its next press on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
+    /// not in control or the device refuses it; the same keys type as before
+    /// then. Returns a transport error if talking to the device fails.
+    fn take_keys(&mut self, keys: &[PartId]) -> Result<()>;
+
+    /// Keeps `shortcuts` from working, and no others, until the next call or
+    /// [`Self::stop`]. That brings back the shortcuts the device had for its
+    /// lock, but always leaves the lock off: after a crash our own lock would
+    /// be taken for one of the user, and a dead Windows key is worse than a
+    /// lock to press again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
+    /// not in control, or a transport/protocol error if talking to the device
+    /// fails.
+    fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()>;
 }
 
 #[cfg(test)]

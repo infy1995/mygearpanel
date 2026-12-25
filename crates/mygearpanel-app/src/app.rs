@@ -24,7 +24,10 @@ use crate::devices::{
 };
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
+use crate::key_actions::{KeyAction, KeyPress};
+use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page;
+use crate::keys_page;
 use crate::low_battery::LowBatteryWatch;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
@@ -204,6 +207,8 @@ pub struct Model {
     pub open_help: Option<HelpTopic>,
     /// The parts picked on the drawing of the selected keyboard.
     pub selection: Selection,
+    /// The key being changed on the drawing of the selected keyboard.
+    pub key_editor: KeyEditor,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -348,6 +353,8 @@ pub enum Msg {
     ChangeControl(DeviceKey, ControlChange),
     /// The user did something on the drawing of the selected keyboard.
     Drawing(DrawingMsg),
+    /// Picked a key to change on the drawing of the selected keyboard.
+    Keys(KeysMsg),
     /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
     SessionPaused(bool),
     /// The window came on the screen (`true`), or was hidden or minimized.
@@ -415,8 +422,10 @@ pub enum HelpTopic {
     Lighting,
     /// Who controls a keyboard.
     Control,
-    /// The G keys of a keyboard.
-    GKeys,
+    /// What the keys of a keyboard do.
+    Keys,
+    /// The lock of the Windows shortcuts.
+    ShortcutLock,
     /// Picking keys on the drawing of a keyboard.
     KeyColors,
     /// The display of a keyboard.
@@ -527,6 +536,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Drawing(msg) => change_drawing(model, &msg),
+        Msg::Keys(msg) => change_keys(model, &msg),
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
@@ -562,6 +572,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.selected_device = index;
             model.selected_tab = 0;
             model.selection = Selection::default();
+            model.key_editor = KeyEditor::default();
             model.open_help = None;
         }
     }
@@ -572,6 +583,7 @@ fn select_tab(model: &mut Model, index: usize) {
     if index < selected_device_tab_count(model) {
         model.selected_tab = index;
         model.open_help = None;
+        model.key_editor.choose(false);
     }
 }
 
@@ -806,6 +818,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         model.selected_tab = 0;
         model.open_help = None;
         model.selection = Selection::default();
+        model.key_editor = KeyEditor::default();
     }
     // A request is done once the device reports its value; a device
     // that went away or is not connected shows what it has.
@@ -1062,6 +1075,10 @@ fn update_oled(
 /// Applies `change` to how `device` is controlled; saves and notifies the
 /// worker if that changed something.
 fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) -> Effect {
+    if matches!(change, ControlChange::Key(..)) {
+        // The next click on the drawing must not change the key again.
+        model.key_editor.choose(false);
+    }
     let before = model.preferences.control_config(device);
     let config = before.clone().with(change.clone());
     if config == before {
@@ -1093,6 +1110,35 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
         }
     }
     Effect::None
+}
+
+/// Changes which key of the selected keyboard is being changed, or gives it
+/// the key it shall press.
+fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
+    let Some(view) = model.device_views.get(model.selected_device) else {
+        return Effect::None;
+    };
+    let (device, Some(layout)) = (view.key, view.layout) else {
+        return Effect::None;
+    };
+    let pick = match msg {
+        KeysMsg::Choose(is_choosing) => {
+            model.key_editor.choose(*is_choosing);
+            return Effect::None;
+        }
+        KeysMsg::Pick(pick) => pick,
+    };
+    let Some((part, code)) = model.key_editor.pick(layout, pick) else {
+        return Effect::None;
+    };
+    let before = model.preferences.control_config(device);
+    let press = match before.action_of(layout, part) {
+        // The modifiers were chosen for the shortcut, not for its key.
+        Some(KeyAction::Press(press)) => press.with_code(code),
+        _ => KeyPress::new(code),
+    };
+    let change = ControlChange::Key(part, Some(KeyAction::Press(press)));
+    change_control(model, device, &change)
 }
 
 /// Shows one slider per axis, or one for both; going back to one slider
@@ -1379,7 +1425,7 @@ fn tab_content(
         }
         DeviceTab::Keys => {
             let control = control.unwrap_or_default();
-            keyboard_page::keys_tab(view, &control, keyboard, strings)
+            keys_page::keys_tab(view, &control, &model.key_editor, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
             keyboard_page::device_tab(view, keyboard, strings)

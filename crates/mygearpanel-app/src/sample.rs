@@ -9,12 +9,15 @@ use mygearpanel_core::{
     AutoShutOff, Band, Battery, Brightness, BrightnessControl, ButtonFunction, Capabilities,
     Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset,
     HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, LightingCapabilities, MicPreset,
-    PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
+    PartId, PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
 };
+use mygearpanel_ui::widget::MapPick;
 
 use crate::app::Msg;
 use crate::control::ControlChange;
 use crate::devices::DeviceView;
+use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
+use crate::key_editor::KeysMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
@@ -42,7 +45,7 @@ pub enum SampleState {
     /// A keyboard that keeps its settings itself.
     Keyboard,
     /// The same keyboard, controlled by MyGearPanel, with W, A, S and D
-    /// picked and red.
+    /// picked and red, and Caps Lock as Ctrl + C.
     KeyboardControlled,
 }
 
@@ -168,15 +171,22 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     }
     let key = keyboard_with_settings().key;
     let group = PartGroup::Wasd;
-    let red = ControlChange::Paint(
-        group.parts(&mygearpanel_devices::K100_LAYOUT),
-        RgbColor::new(0xE8, 0x3B, 0x3B),
-    );
-    vec![
+    let layout = &mygearpanel_devices::K100_LAYOUT;
+    let caps_lock = PartId(57);
+    let pick = key_parts(layout)
+        .position(|part| part.id == caps_lock)
+        .map(|index| Msg::Keys(KeysMsg::Pick(MapPick::Part(index))));
+    // Ctrl + C.
+    let copy = KeyAction::Press(KeyPress::new(0x43).toggled(Modifier::Ctrl));
+    let red = ControlChange::Paint(group.parts(layout), RgbColor::new(0xE8, 0x3B, 0x3B));
+    let mut steps = vec![
         Msg::ChangeControl(key, ControlChange::Enabled(true)),
         Msg::Drawing(DrawingMsg::PickGroup(group)),
         Msg::ChangeControl(key, red),
-    ]
+        Msg::ChangeControl(key, ControlChange::Key(caps_lock, Some(copy))),
+    ];
+    steps.extend(pick);
+    steps
 }
 
 /// Returns the folder for the files of the app run with simulated mice

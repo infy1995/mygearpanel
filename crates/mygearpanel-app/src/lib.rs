@@ -9,6 +9,8 @@
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`control`]: what MyGearPanel does with a keyboard it controls,
+//! - [`key_actions`]: what a key does instead of its own work,
+//! - [`key_editor`]: which key the user changes on the drawing,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
@@ -42,7 +44,10 @@ pub mod data_file;
 pub mod devices;
 pub mod gallery;
 mod headset_page;
+pub mod key_actions;
+pub mod key_editor;
 pub mod keyboard_page;
+mod keys_page;
 pub mod low_battery;
 pub mod mouse_page;
 pub mod oled;

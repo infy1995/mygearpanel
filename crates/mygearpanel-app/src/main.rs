@@ -8,9 +8,10 @@
 //! in the tray; with "Keep running when the window is closed" on, closing
 //! the window only hides it, and Exit in the tray menu ends the app. On
 //! exit nothing is restored: the settings
-//! stay in the mouse. The worker is waited for at most one second,
-//! so a settings change still waiting to be saved is written, and closing
-//! stays quick.
+//! stay in the mouse. A keyboard that MyGearPanel controls gets the control
+//! back. The threads are waited for at most two seconds, so that is done, a
+//! settings change still waiting to be saved is written, and closing stays
+//! quick.
 //!
 //! Options (for development):
 //!
@@ -55,8 +56,13 @@ use velopack::VelopackApp;
 /// Longest time the app waits for its threads after the window closed (they
 /// write a waiting change of the settings or preferences when they stop; the
 /// device thread then also sends it to the device).
+///
+/// A keyboard that does not answer needs the longest: up to 0.5 s for the
+/// request under way and 1.2 s until its driver gives up handing the control
+/// back; without that some of its keys would not type. A request that is being
+/// repeated just then can take longer than this. The rest is for the files. Threads that are done earlier are not waited for.
 #[cfg(windows)]
-const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Name of the mutex that keeps one copy of the app per Windows session.
 #[cfg(windows)]

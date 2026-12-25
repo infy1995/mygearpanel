@@ -499,11 +499,47 @@ pub struct Strings {
     pub wheel_nothing: &'static str,
     /// Title of the card about the extra keys of a keyboard: "G keys".
     pub g_keys: &'static str,
-    /// What the G keys do, given how many there are: "G1 to G6 work as the
-    /// keys F13 to F18."
-    pub g_keys_send: fn(usize) -> String,
-    /// Explanation of the G keys: what the keys F13 and up are good for.
-    pub g_keys_hint: &'static str,
+    /// Explanation of the drawing of the keys.
+    pub keys_hint: &'static str,
+    /// No key is picked on the drawing yet.
+    pub pick_a_key: &'static str,
+    /// The next click on the drawing says which key is pressed.
+    pub choose_key_hint: &'static str,
+    /// The key just clicked cannot be pressed by another one: "This key cannot
+    /// be chosen. Click another one."
+    pub key_cannot_be_chosen: &'static str,
+    /// Why Fn has no other work.
+    pub key_is_fixed: &'static str,
+    /// What a key does that was not changed: "as usual".
+    pub key_as_usual: &'static str,
+    /// Choice that gives a key its usual work back: "Default".
+    pub key_default: &'static str,
+    /// Choice that makes a key press another one or a shortcut.
+    pub key_or_shortcut: &'static str,
+    /// Button that chooses the key of a shortcut on the drawing.
+    pub choose_key: &'static str,
+    /// Button that gives up what was started: "Cancel".
+    pub cancel: &'static str,
+    /// Key function: "Louder".
+    pub volume_up: &'static str,
+    /// Key function: "Quieter".
+    pub volume_down: &'static str,
+    /// Key function: "Play / pause".
+    pub play_pause: &'static str,
+    /// Key function: "Previous track".
+    pub previous_track: &'static str,
+    /// Key function: "Next track".
+    pub next_track: &'static str,
+    /// Key function: brighter lights of the keyboard.
+    pub brighter_keys: &'static str,
+    /// Key function: dimmer lights of the keyboard.
+    pub dimmer_keys: &'static str,
+    /// The lock of Windows shortcuts, a card and a key function.
+    pub shortcut_lock: &'static str,
+    /// Explanation of the lock of shortcuts.
+    pub shortcut_lock_hint: &'static str,
+    /// Shortcut that can be locked: "Windows key".
+    pub windows_key: &'static str,
     /// Button that picks the letters of a keyboard: "Letters".
     pub group_letters: &'static str,
     /// Button that picks the arrow keys: "Arrows".

@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Brightness, BrightnessControl, ComputerControl, Connection, Device, DeviceEvent, Dpi, Error,
-    InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Transport,
+    InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut,
+    Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -23,6 +24,10 @@ const CLOSE: u8 = 0x05;
 const FRAME: u8 = 0x06;
 const OPEN: u8 = 0x0D;
 const KEEP_ALIVE: u8 = 0x12;
+const LOCK: u8 = 0x45;
+const SHORTCUTS: u8 = 0x4A;
+/// Number of the open keys.
+const KEYS: u8 = 0x02;
 
 /// What the keyboard does wrong.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +38,14 @@ enum Fault {
     Status(u8),
     /// Does not answer the next request in time, but later.
     LateOnce,
+    /// Answers this many requests, and the one after them too late.
+    LateAfter(u8),
+    /// Does nothing and does not answer.
+    Silent,
+    /// Neither answers what concerns the keys nor does it.
+    IgnoresKeys,
+    /// Refuses to open the keys.
+    RefusesKeys,
     /// Leaves the bus before it answers a change of a setting.
     GoneAfterWrite,
     /// Leaves the bus after it answered a change of a setting.
@@ -60,10 +73,19 @@ struct Keyboard {
     controller: u8,
     /// Whether the lights are open for writing.
     is_open: bool,
+    /// Whether the keys are open for writing.
+    has_open_keys: bool,
+    /// The keys that do not type.
+    silent: Vec<usize>,
+    /// The shortcut lock and the bits of its shortcuts.
+    lock: u16,
+    shortcuts: u16,
     fault: Fault,
     written: Vec<Vec<u8>>,
     replies: VecDeque<Vec<u8>>,
     late: Option<Vec<u8>>,
+    /// How long the driver waited for replies that did not come.
+    waited: Duration,
 }
 
 /// A keyboard that answers like the recorded one.
@@ -139,6 +161,8 @@ impl Transport for FakeKeyboard {
         let value = u16::from_le_bytes([report[5], report[6]]);
         let answer = match (keyboard.fault, command, property) {
             (Fault::Status(status), ..) => reply(command, status, 0x3E2D),
+            (Fault::Silent, ..) | (Fault::IgnoresKeys, OPEN | FRAME, KEYS) => return Ok(()),
+            (Fault::RefusesKeys, OPEN, KEYS) => reply(OPEN, 0x03, 0),
             (_, READ, RATE) => reply(READ, 0, keyboard.rate.into()),
             (_, READ, CONTROLLER) => reply(READ, 0, keyboard.controller.into()),
             (Fault::KeepsControlOnce, WRITE, CONTROLLER) if value == 1 => {
@@ -150,6 +174,22 @@ impl Transport for FakeKeyboard {
                 reply(WRITE, 0, 0)
             }
             (_, KEEP_ALIVE, _) => reply(KEEP_ALIVE, 0, 0),
+            (_, OPEN, KEYS) => {
+                let works = keyboard.controller == 2 && !keyboard.has_open_keys;
+                keyboard.has_open_keys |= works;
+                reply(OPEN, if works { 0 } else { 0x03 }, 0)
+            }
+            (_, CLOSE, _) if report[4] == KEYS => {
+                keyboard.has_open_keys = false;
+                reply(CLOSE, 0, 0)
+            }
+            (_, FRAME, KEYS) => {
+                let works = keyboard.has_open_keys;
+                keyboard.silent = (0..138).filter(|key| report[8 + key] == 0).collect();
+                reply(FRAME, if works { 0 } else { 0x03 }, 0)
+            }
+            (_, READ, LOCK) => reply(READ, 0, keyboard.lock),
+            (_, READ, SHORTCUTS) => reply(READ, 0, keyboard.shortcuts),
             (_, OPEN, _) => {
                 let works = keyboard.controller == 2 && !keyboard.is_open;
                 keyboard.is_open |= works;
@@ -169,6 +209,14 @@ impl Transport for FakeKeyboard {
                 keyboard.rate = report[5];
                 reply(WRITE, 0, 0)
             }
+            (_, WRITE, LOCK) => {
+                keyboard.lock = value;
+                reply(WRITE, 0, 0)
+            }
+            (_, WRITE, SHORTCUTS) => {
+                keyboard.shortcuts = value;
+                reply(WRITE, 0, 0)
+            }
             (_, WRITE, BRIGHTNESS) => {
                 keyboard.brightness = value;
                 reply(WRITE, 0, 0)
@@ -176,7 +224,11 @@ impl Transport for FakeKeyboard {
             _ => reply(command, 0x05, 0),
         };
         match keyboard.fault {
-            Fault::LateOnce => {
+            Fault::LateAfter(left @ 1..) => {
+                keyboard.fault = Fault::LateAfter(left - 1);
+                keyboard.replies.push_back(answer);
+            }
+            Fault::LateOnce | Fault::LateAfter(0) => {
                 keyboard.fault = Fault::None;
                 keyboard.late = Some(answer);
             }
@@ -199,12 +251,13 @@ impl Transport for FakeKeyboard {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
         let mut keyboard = self.0.borrow_mut();
         if keyboard.fault == Fault::Gone {
             return Err(Error::Disconnected);
         }
         let Some(report) = keyboard.replies.pop_front() else {
+            keyboard.waited += timeout;
             // The late reply arrives right after the driver gave up.
             let late = keyboard.late.take();
             keyboard.replies.extend(late);
@@ -617,6 +670,184 @@ fn poll_event_reports_g_keys_and_the_wheel_while_in_control() {
             input(InputEvent::Up(PartId(131))),
         ]
     );
+}
+
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Keys the keyboard
+// types itself
+#[test]
+fn take_keys_silences_and_reports_only_these_until_stop() {
+    const CAPS_LOCK: PartId = PartId(57);
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    assert!(matches!(
+        driver.take_keys(&[CAPS_LOCK]),
+        Err(Error::Protocol { .. })
+    ));
+    driver.start().unwrap();
+
+    driver.take_keys(&[CAPS_LOCK]).unwrap();
+    assert_eq!(keyboard.0.borrow().silent, [57]);
+    // Caps Lock and Enter go down together.
+    let mut both = [0; 20];
+    both[2] = 0x02;
+    both[3 + 57 / 8] = 1 << (57 % 8);
+    both[3 + 40 / 8] |= 1 << (40 % 8);
+    keyboard.report_event(&both);
+    let first = driver.poll_event(Duration::ZERO).unwrap();
+    let second = driver.poll_event(Duration::ZERO).unwrap();
+    driver.stop().unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::Input(InputEvent::Down(CAPS_LOCK))));
+    assert_eq!(second, None);
+    assert_eq!(keyboard.0.borrow().silent, [0; 0]);
+    assert!(!keyboard.0.borrow().has_open_keys);
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
+fn stop_gives_the_control_back_even_if_the_keys_stay_silent() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[PartId(57)]).unwrap();
+    keyboard.set_fault(Fault::IgnoresKeys);
+
+    let stopped = driver.stop();
+
+    assert!(stopped.is_err());
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
+fn stop_leaves_no_silent_key_and_no_lock_when_one_reply_is_late() {
+    // Open, write and close the keys, two writes for the lock, the control.
+    for answered in 0..6 {
+        let keyboard = FakeKeyboard::new(7, 1000);
+        keyboard.0.borrow_mut().shortcuts = 0x0E;
+        let mut driver = keyboard.driver();
+        driver.start().unwrap();
+        driver.take_keys(&[PartId(57)]).unwrap();
+        driver.lock_shortcuts(&[Shortcut::WindowsKey]).unwrap();
+        keyboard.set_fault(Fault::LateAfter(answered));
+
+        let stopped = driver.stop();
+
+        assert!(stopped.is_ok(), "{answered}");
+        assert_eq!(keyboard.0.borrow().silent, [0; 0], "{answered}");
+        assert_eq!(keyboard.0.borrow().lock, 0, "{answered}");
+        assert_eq!(keyboard.0.borrow().shortcuts, 0x0E, "{answered}");
+        assert_eq!(keyboard.controller(), 1, "{answered}");
+    }
+}
+
+#[test]
+fn stop_lets_keys_type_that_a_failed_request_left_silent() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[PartId(57)]).unwrap();
+    keyboard.set_fault(Fault::LateOnce);
+    let released = driver.take_keys(&[]);
+    assert!(matches!(released, Err(Error::Timeout)));
+    assert_eq!(keyboard.0.borrow().silent, [57]);
+
+    driver.stop().unwrap();
+
+    assert_eq!(keyboard.0.borrow().silent, [0; 0]);
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
+fn stop_of_a_silent_keyboard_is_short_and_still_sends_the_control_back() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[PartId(57)]).unwrap();
+    driver.lock_shortcuts(&[Shortcut::WindowsKey]).unwrap();
+    keyboard.set_fault(Fault::Silent);
+    keyboard.0.borrow_mut().waited = Duration::ZERO;
+
+    let stopped = driver.stop();
+
+    assert!(matches!(stopped, Err(Error::Timeout)));
+    let waited = keyboard.0.borrow().waited;
+    assert!(waited <= Duration::from_millis(1200), "{waited:?}");
+    let last = keyboard.writes().pop();
+    assert_eq!(last, Some(vec![0x00, 0x08, WRITE, CONTROLLER, 0, 1, 0, 0]));
+}
+
+/// Returns a report of the events collection with only `key` down.
+fn only_down(key: u8) -> [u8; 20] {
+    let mut report = [0; 20];
+    report[2] = 0x02;
+    report[3 + usize::from(key / 8)] = 1 << (key % 8);
+    report
+}
+
+#[test]
+fn key_taken_while_it_is_down_counts_from_its_next_press() {
+    const CAPS_LOCK: PartId = PartId(57);
+    for is_lost in [false, true] {
+        let keyboard = FakeKeyboard::new(7, 1000);
+        let mut driver = keyboard.driver();
+        driver.start().unwrap();
+        keyboard.report_event(&only_down(CAPS_LOCK.0));
+        assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
+        if is_lost {
+            keyboard.0.borrow_mut().controller = 1;
+            assert!(!driver.keep_alive().unwrap());
+            driver.start().unwrap();
+        }
+
+        driver.take_keys(&[CAPS_LOCK]).unwrap();
+        keyboard.report_event(&only_down(CAPS_LOCK.0));
+        keyboard.report_event(&[0x00, 0x00, 0x02]);
+        keyboard.report_event(&only_down(CAPS_LOCK.0));
+
+        let events: Vec<_> =
+            std::iter::from_fn(|| driver.poll_event(Duration::ZERO).unwrap()).collect();
+        let expected = [InputEvent::Up(CAPS_LOCK), InputEvent::Down(CAPS_LOCK)];
+        assert!(events == expected.map(DeviceEvent::Input), "{is_lost}");
+    }
+}
+
+#[test]
+fn keys_the_keyboard_does_not_hand_over_are_not_reported() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    keyboard.set_fault(Fault::RefusesKeys);
+
+    let taken = driver.take_keys(&[PartId(57)]);
+    keyboard.report_event(&only_down(57));
+
+    assert!(matches!(taken, Err(Error::Protocol { .. })));
+    assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
+}
+
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Shortcut lock
+#[test]
+fn stop_brings_back_the_shortcuts_of_the_lock_and_switches_it_off() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    // As a run that crashed leaves it.
+    keyboard.0.borrow_mut().lock = 1;
+    keyboard.0.borrow_mut().shortcuts = 0x0E;
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+
+    driver
+        .lock_shortcuts(&[Shortcut::WindowsKey, Shortcut::AltTab])
+        .unwrap();
+    let locked = (keyboard.0.borrow().lock, keyboard.0.borrow().shortcuts);
+    driver.lock_shortcuts(&[]).unwrap();
+    let unlocked = keyboard.0.borrow().lock;
+    driver.lock_shortcuts(&Shortcut::ALL).unwrap();
+    driver.stop().unwrap();
+
+    assert_eq!(locked, (1, 0x03));
+    assert_eq!(unlocked, 0);
+    assert_eq!(keyboard.0.borrow().lock, 0);
+    assert_eq!(keyboard.0.borrow().shortcuts, 0x0E);
 }
 
 #[test]

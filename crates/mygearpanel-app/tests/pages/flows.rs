@@ -18,7 +18,8 @@ use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
-    Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
+    Brightness, Dpi, LiftOff, Lighting, PartId, PollingRate, RgbColor, Setting, SettingKind,
+    Shortcut,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
@@ -984,7 +985,9 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     assert!(config(&app).enabled);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
 
-    app.click(strings.wheel_volume);
+    let volume = Msg::ChangeControl(key, ControlChange::Wheel(WheelAction::Volume));
+    app.focus(|msg| *msg == volume);
+    app.key(Key::Activate);
     assert_eq!(config(&app).wheel, WheelAction::Volume);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
 
@@ -1081,6 +1084,91 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     assert_eq!(picked(&app), [8, w]);
     app.key(Key::Escape);
     assert_eq!(picked(&app), [0; 0]);
+}
+
+#[test]
+fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let action = |app: &TestApp, part| {
+        let config = app.model().preferences.control_config(key);
+        config.keys.get(&PartId(part)).map(ToString::to_string)
+    };
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+    app.click(strings.keys);
+    // No key is picked: there is nothing to choose for.
+    assert_eq!(app.clickables(strings.volume_up), []);
+    assert!(app.shows(strings.pick_a_key));
+
+    app.click("Caps");
+    app.click(strings.key_or_shortcut);
+    assert!(app.shows(strings.choose_key_hint));
+    app.click("C");
+    assert_eq!(action(&app, 57).as_deref(), Some("key:43"));
+    let ctrl_c = Some("key:ctrl+43".parse().unwrap());
+    let ctrl_c = Msg::ChangeControl(key, ControlChange::Key(PartId(57), ctrl_c));
+    app.focus(|msg| *msg == ctrl_c);
+    app.key(Key::Activate);
+    assert!(app.shows("Caps: Ctrl + C"));
+    assert_eq!(app.effects().len(), 2);
+
+    // Another key for the same shortcut, with the keyboard: right of C is V.
+    app.click(strings.choose_key);
+    let map = app.clickables("V")[0].0;
+    app.focus_element(map);
+    app.key(Key::Right);
+    app.key(Key::Activate);
+    assert_eq!(action(&app, 57).as_deref(), Some("key:ctrl+56"));
+    // Escape gives up choosing and keeps the shortcut.
+    app.click(strings.choose_key);
+    app.focus_element(map);
+    app.key(Key::Escape);
+    assert!(app.shows("Caps: Ctrl + V"));
+
+    // A key without a code can not be chosen; the page says so and waits.
+    app.click(strings.choose_key);
+    app.click("Fn");
+    assert!(app.shows(strings.key_cannot_be_chosen));
+    assert_eq!(action(&app, 57).as_deref(), Some("key:ctrl+56"));
+
+    // Any other work for the key ends the choosing.
+    app.click(strings.volume_up);
+    assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
+    assert!(app.shows(&format!("Caps: {}", strings.volume_up)));
+    app.click("V");
+    assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
+    app.click("Caps");
+    app.click(strings.key_default);
+    assert_eq!(action(&app, 57), None);
+
+    app.click("Fn");
+    assert!(app.shows(strings.key_is_fixed));
+    assert_eq!(app.clickables(strings.volume_up), []);
+}
+
+#[test]
+fn keyboard_lock_gets_its_shortcuts() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.click(strings.keys);
+
+    app.focus(|msg| {
+        *msg == Msg::ChangeControl(key, ControlChange::Shortcut(Shortcut::AltTab, true))
+    });
+    app.key(Key::Activate);
+    app.focus(|msg| {
+        *msg == Msg::ChangeControl(key, ControlChange::Shortcut(Shortcut::WindowsKey, false))
+    });
+    app.key(Key::Activate);
+
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.shortcuts, [Shortcut::AltTab].into());
 }
 
 #[test]

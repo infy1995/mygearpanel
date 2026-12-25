@@ -159,6 +159,7 @@ crates/mygearpanel-<vendor>/
                     (or protocol.rs + protocol/ when it grows)
     models.rs       const table of supported models
     layout.rs       only keyboards the app draws: where their keys are
+    keys.rs         only keyboards whose keys can stop typing: which do
     driver.rs       the `Device` impl, generic over `T: Transport`
     discovery.rs    which devices answer behind one interface, generic over
                     `T: Transport` (called by mygearpanel-devices)

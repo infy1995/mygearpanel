@@ -243,12 +243,16 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
   `ControlConfig` in `control.rs`) is controlled by the worker
   (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the
-  G keys and the wheel into input for Windows (`mygearpanel_win::send_input`) and
-  gives the keyboard a sign of life every 50 seconds. That is the only timer, and
-  only while it is in control; it also gathers the steps of the wheel for 30 ms
-  after a turn (`WheelFilter`). It gives the control back when the user switches
-  it off, on lock and sleep and at the exit; after a crash the keyboard takes it
-  back itself. The events of such a keyboard contain every key press. They stay
+  G keys, the keys the user changed (`key_actions.rs`; the keyboard stops typing
+  these itself) and the wheel into input for Windows
+  (`mygearpanel_win::send_input`) and gives the keyboard a sign of life every 50
+  seconds while it is in control. Other timers run only for a moment after the
+  user did something: the steps of the wheel are gathered for 30 ms after a turn
+  (`WheelFilter`; 100 ms for the brightness), and a changed key repeats while it
+  is held. A key-up that Windows does not take, as on a locked desktop, is sent
+  again after the unlock and before the next output. The worker gives the control
+  back when the user switches it off, on lock and sleep and at the exit; after a
+  crash the keyboard takes it back itself. The events of such a keyboard contain every key press. They stay
   in the driver and the worker, are never logged, and their `Debug` output does
   not show the key.
   The Corsair keyboard is closed while iCUE runs

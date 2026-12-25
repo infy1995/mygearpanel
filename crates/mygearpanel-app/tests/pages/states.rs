@@ -10,16 +10,19 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
+use mygearpanel_app::key_actions::key_parts;
+use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, RgbColor, Setting,
-    SettingKind,
+    GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId, RgbColor,
+    Setting, SettingKind,
 };
 use mygearpanel_i18n::Language;
+use mygearpanel_ui::widget::MapPick;
 
 /// How many mice the state `many-devices` has: more than the sidebar has
 /// room for.
@@ -268,10 +271,43 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
             ),
         ),
         (
+            "keyboard-keys-changed",
+            keyboard(
+                corsair_keyboard(),
+                steps_in(SampleState::KeyboardControlled)
+                    .into_iter()
+                    .chain([Msg::SelectTab(1)])
+                    .collect(),
+            ),
+        ),
+        (
+            "keyboard-key-not-chosen",
+            keyboard(
+                corsair_keyboard(),
+                steps_in(SampleState::KeyboardControlled)
+                    .into_iter()
+                    .chain([
+                        Msg::SelectTab(1),
+                        // Caps Lock, which shall press Fn.
+                        pick_key(57),
+                        Msg::Keys(KeysMsg::Choose(true)),
+                        pick_key(122),
+                    ])
+                    .collect(),
+            ),
+        ),
+        (
+            "keyboard-lock-help",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::ShortcutLock)],
+            ),
+        ),
+        (
             "keyboard-keys-help",
             keyboard(
                 corsair_keyboard(),
-                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::GKeys)],
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Keys)],
             ),
         ),
     ]
@@ -332,6 +368,13 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
 /// Returns the sample mouse, connected and with every setting.
 pub fn mouse() -> DeviceView {
     sample_mouse()
+}
+
+/// Returns the click on the key `id` of the sample keyboard.
+fn pick_key(id: u8) -> Msg {
+    let mut keys = corsair_keyboard().layout.into_iter().flat_map(key_parts);
+    let index = keys.position(|key| key.id == PartId(id));
+    Msg::Keys(KeysMsg::Pick(MapPick::Part(index.unwrap())))
 }
 
 /// Returns the sample keyboard that keeps its settings itself.

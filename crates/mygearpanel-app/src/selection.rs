@@ -146,7 +146,10 @@ impl Selection {
         let now = match change {
             ControlChange::Color(color) => (None, *color),
             ControlChange::Paint(parts, color) => (Some(parts.clone()), *color),
-            ControlChange::Enabled(_) | ControlChange::Wheel(_) => return,
+            ControlChange::Enabled(_)
+            | ControlChange::Wheel(_)
+            | ControlChange::Key(..)
+            | ControlChange::Shortcut(..) => return,
         };
         let goes_on = self
             .last

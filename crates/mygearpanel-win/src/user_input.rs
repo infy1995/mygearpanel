@@ -56,8 +56,7 @@ fn native(input: UserInput) -> INPUT {
 }
 
 fn key(code: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-    // SAFETY: the function takes plain numbers and touches no memory of ours.
-    let scan = unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_VSC) };
+    let scan = scan_code(code);
     let extended = if is_extended(code) {
         KEYEVENTF_EXTENDEDKEY
     } else {
@@ -69,7 +68,7 @@ fn key(code: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(code),
                 // Some games read the scan code and not the key.
-                wScan: u16::try_from(scan).unwrap_or(0),
+                wScan: scan,
                 dwFlags: flags | extended,
                 time: 0,
                 dwExtraInfo: 0,
@@ -95,14 +94,32 @@ fn wheel(steps: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
+/// Returns the scan code of the key with this virtual-key code, 0 if it has
+/// none. A prefix is left out ([`is_extended`]).
+fn scan_code(code: u16) -> u16 {
+    match code {
+        // Pause: Windows returns none, because its code has the prefix 0xE1.
+        // Without it the key differs from Num Lock by its flag.
+        0x13 => 0x45,
+        // Print Screen: Windows returns SysRq, which is Alt + Print Screen.
+        0x2C => 0x37,
+        _ => {
+            // SAFETY: the function takes plain numbers and touches no memory
+            // of ours.
+            let scan = unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_VSC) };
+            u16::try_from(scan).unwrap_or(0)
+        }
+    }
+}
+
 /// Tells whether Windows wants the key with this virtual-key code marked as
 /// one of the keys that keyboards got later: the block above the arrows, the
-/// arrows, the Windows and right-hand modifier keys, divide on the number pad
-/// and the media keys.
+/// arrows, Print Screen, Num Lock, the Windows, Menu and right-hand modifier
+/// keys except Shift, divide on the number pad and the media keys.
 const fn is_extended(code: u16) -> bool {
     matches!(
         code,
-        0x21..=0x28 | 0x2C..=0x2E | 0x5B..=0x5D | 0x6F | 0xA3 | 0xA5..=0xB7
+        0x21..=0x28 | 0x2C..=0x2E | 0x5B..=0x5D | 0x6F | 0x90 | 0xA3 | 0xA5..=0xB7
     )
 }
 
@@ -134,6 +151,51 @@ mod tests {
         assert_eq!(down.dwFlags, KEYBD_EVENT_FLAGS(0));
         assert_eq!(up.wVk, VIRTUAL_KEY(0x7C));
         assert_eq!(up.dwFlags, KEYEVENTF_KEYUP);
+    }
+
+    #[test]
+    fn native_keys_have_the_scan_codes_of_a_keyboard() {
+        // Source: Microsoft, "Keyboard Input Overview", scan codes; `true`
+        // is the prefix 0xE0.
+        let keys = [
+            ("Pause", 0x13, 0x45, false),
+            ("Num Lock", 0x90, 0x45, true),
+            ("Print Screen", 0x2C, 0x37, true),
+            ("Scroll Lock", 0x91, 0x46, false),
+            ("Page Up", 0x21, 0x49, true),
+            ("Page Down", 0x22, 0x51, true),
+            ("End", 0x23, 0x4F, true),
+            ("Home", 0x24, 0x47, true),
+            ("Left", 0x25, 0x4B, true),
+            ("Up", 0x26, 0x48, true),
+            ("Right", 0x27, 0x4D, true),
+            ("Down", 0x28, 0x50, true),
+            ("Insert", 0x2D, 0x52, true),
+            ("Delete", 0x2E, 0x53, true),
+            ("Windows", 0x5B, 0x5B, true),
+            ("Menu", 0x5D, 0x5D, true),
+            ("left Ctrl", 0xA2, 0x1D, false),
+            ("right Ctrl", 0xA3, 0x1D, true),
+            ("left Alt", 0xA4, 0x38, false),
+            ("right Alt", 0xA5, 0x38, true),
+            ("left Shift", 0xA0, 0x2A, false),
+            ("right Shift", 0xA1, 0x36, false),
+            ("number pad /", 0x6F, 0x35, true),
+            ("number pad *", 0x6A, 0x37, false),
+            ("number pad 0", 0x60, 0x52, false),
+            ("number pad 7", 0x67, 0x47, false),
+            ("number pad 9", 0x69, 0x49, false),
+        ];
+        for (name, code, scan, is_extended) in keys {
+            let data = key_data(UserInput::KeyDown(code));
+
+            assert_eq!(data.wScan, scan, "{name}");
+            assert_eq!(
+                data.dwFlags.contains(KEYEVENTF_EXTENDEDKEY),
+                is_extended,
+                "{name}"
+            );
+        }
     }
 
     #[test]

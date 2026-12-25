@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Brightness, DeviceKind, KeyboardLayout, Lighting, PartKind, PartLabel, PartName, RgbColor,
-    Setting, SettingKind,
+    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, Lighting, PartKind, PartLabel, PartName,
+    RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{
@@ -112,30 +112,9 @@ pub(crate) fn control_card(
     with_help(card, HelpTopic::Control, strings.controlled_by_hint, help).into()
 }
 
-/// Returns the tab with the G keys and the control wheel. They work only
-/// while MyGearPanel controls the keyboard.
-pub(crate) fn keys_tab(
-    view: &DeviceView,
-    control: &ControlConfig,
-    state: TabState,
-    strings: &Strings,
-) -> Element<Msg> {
-    let enabled = view.connection.is_some() && control.enabled;
-    let has_wheel = view.layout.is_some_and(|layout| layout.has_wheel);
-    let g_keys = view.layout.map_or(0, |layout| layout.macro_keys.len());
-    let wheel = has_wheel.then(|| wheel_card(view, control.wheel, enabled, strings));
-    let g_keys = (g_keys > 0).then(|| {
-        let card = Card::new()
-            .title(strings.g_keys)
-            .child(Label::new((strings.g_keys_send)(g_keys)));
-        with_help(card, HelpTopic::GKeys, strings.g_keys_hint, state.help).into()
-    });
-    tab_section(view, wheel.into_iter().chain(g_keys), state, strings)
-}
-
 /// Returns the card with what the control wheel does. The names do not fit
 /// in one row.
-fn wheel_card(
+pub(crate) fn wheel_card(
     view: &DeviceView,
     current: WheelAction,
     enabled: bool,
@@ -221,7 +200,7 @@ pub(crate) fn oled_tab(
 /// Returns the page with the cards of a keyboard tab. While the vendor
 /// application of a keyboard that keeps its settings runs, the banner about
 /// it says why the cards are disabled.
-fn tab_section(
+pub(crate) fn tab_section(
     view: &DeviceView,
     cards: impl IntoIterator<Item = Element<Msg>>,
     state: TabState,
@@ -262,20 +241,8 @@ fn lights_map(
     let parts = layout
         .parts()
         .map(|part| {
-            let place = part.place;
-            let rect = Rect::new(
-                f32::from(place.x),
-                f32::from(place.y),
-                f32::from(place.width),
-                f32::from(place.height),
-            );
-            let shape = if part.kind == PartKind::Edge {
-                MapPart::strip(rect)
-            } else {
-                MapPart::new(rect, part_label(part.label, strings))
-            };
             let color = control.color_of(part.id);
-            shape
+            map_part(part, strings)
                 .light(enabled.then_some(Color::rgba(color.r, color.g, color.b, 255)))
                 .selected(enabled && selection.parts().contains(&part.id))
         })
@@ -293,8 +260,24 @@ fn lights_map(
         .key("keyboard")
 }
 
+/// Returns `part` of a keyboard as a part of its drawing.
+pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
+    let place = part.place;
+    let rect = Rect::new(
+        f32::from(place.x),
+        f32::from(place.y),
+        f32::from(place.width),
+        f32::from(place.height),
+    );
+    if part.kind == PartKind::Edge {
+        MapPart::strip(rect)
+    } else {
+        MapPart::new(rect, part_label(part.label, strings))
+    }
+}
+
 /// Returns the text on a part of the drawing.
-const fn part_label(label: PartLabel, strings: &Strings) -> &'static str {
+pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static str {
     match label {
         PartLabel::Printed(text) => text,
         PartLabel::Named(name) => match name {
@@ -381,7 +364,7 @@ fn selection_row(
 }
 
 /// Returns a button that works while `enabled`.
-fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
+pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
     let button = Button::secondary(name);
     if enabled {
         button.on_click(msg)

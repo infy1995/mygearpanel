@@ -37,7 +37,7 @@ pub use battery::Battery;
 pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, LightingCapabilities, OledSpec,
 };
-pub use control::{ComputerControl, InputEvent, LightFrame, PartId};
+pub use control::{ComputerControl, InputEvent, LightFrame, PartId, Shortcut};
 pub use device::{Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
 pub use error::{Error, Result};
 pub use headset::{
