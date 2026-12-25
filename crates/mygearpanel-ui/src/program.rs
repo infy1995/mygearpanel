@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Adjust, Draft, Edit, Element, Interaction, WidgetId};
+use crate::element::{Adjust, Area, Draft, Edit, Element, Interaction, Pick, WidgetId};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 
@@ -284,12 +284,17 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     let fraction = self.root.track_fraction(id, point, &self.theme)?;
                     Some((id, fraction))
                 });
-                // Pressing an adjustable or editable element focuses it, so
-                // the keys work on it after the click.
+                self.interaction.area = self.interaction.pressed.and_then(|id| {
+                    let from = self.root.position_in(id, point)?;
+                    let area = Area { from, to: from };
+                    self.root.is_pickable(id).then_some((id, area))
+                });
+                // Pressing one of these focuses it, so the keys work on it
+                // after the click.
                 self.focused = self.interaction.drag.map(|(id, _)| id).or_else(|| {
                     self.interaction
                         .pressed
-                        .filter(|&id| self.root.is_editable(id))
+                        .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
                 });
                 self.pressed_at = self
                     .interaction
@@ -313,7 +318,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.drag_to(point);
                 let pressed = self.interaction.pressed.take();
                 self.pressed_at = None;
-                if let Some((id, fraction)) = self.interaction.drag.take() {
+                if let Some((id, area)) = self.interaction.area.take() {
+                    self.pick(id, Pick::Area(area), text);
+                } else if let Some((id, fraction)) = self.interaction.drag.take() {
                     // The one message of a drag: its final position.
                     self.adjust(id, Adjust::To(fraction), text);
                 } else if let Some(id) = pressed
@@ -363,6 +370,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(id) = pressed.and_then(|identity| self.root.find_identity(identity)) {
             self.interaction.pressed = Some(id);
             self.interaction.drag = self.interaction.drag.map(|(_, fraction)| (id, fraction));
+            self.interaction.area = self.interaction.area.map(|(_, area)| (id, area));
         }
         // Typed digits move with their field, which has the focus.
         self.interaction.draft = self
@@ -376,7 +384,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Paints the whole window: background, tree and focus ring.
     pub fn paint(&self, canvas: &mut dyn Canvas) {
         let viewport = Rect::from_origin_size(Point::default(), self.viewport);
-        paint_page(&self.root, viewport, canvas, &self.theme, &self.interaction);
+        let interaction = Interaction {
+            focused: self.focused,
+            ..self.interaction
+        };
+        paint_page(&self.root, viewport, canvas, &self.theme, &interaction);
         self.paint_focus(canvas);
         self.root.paint_popup(canvas, &self.theme);
     }
@@ -448,6 +460,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     fn forget_press(&mut self) {
         self.interaction.pressed = None;
         self.interaction.drag = None;
+        self.interaction.area = None;
         self.pressed_at = None;
     }
 
@@ -457,9 +470,57 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
-    /// Moves the dragged element's position to `point`; returns whether
-    /// there is a drag to repaint.
+    /// Sends the message for `pick`; returns whether there was one.
+    fn pick(&mut self, id: WidgetId, pick: Pick, text: &mut dyn TextMeasure) -> bool {
+        let msg = self.root.pick(id, pick);
+        let has_msg = msg.is_some();
+        if let Some(msg) = msg {
+            self.dispatch(msg, text);
+        }
+        has_msg
+    }
+
+    /// Handles a key on the focused map `id`; `None` for a key that means the
+    /// same as everywhere.
+    fn handle_map_key(
+        &mut self,
+        id: WidgetId,
+        key: Key,
+        text: &mut dyn TextMeasure,
+    ) -> Option<bool> {
+        let pick = match key {
+            Key::Left => Pick::Move(-1, 0),
+            Key::Right => Pick::Move(1, 0),
+            Key::Up => Pick::Move(0, -1),
+            Key::Down => Pick::Move(0, 1),
+            Key::Activate | Key::Space => Pick::Toggle,
+            // First the frame being drawn goes, then what was picked before.
+            Key::Escape if self.interaction.area.is_some() => {
+                self.forget_press();
+                return Some(true);
+            }
+            Key::Escape => return self.pick(id, Pick::Clear, text).then_some(true),
+            Key::Tab
+            | Key::BackTab
+            | Key::PageDown
+            | Key::PageUp
+            | Key::Home
+            | Key::End
+            | Key::Backspace => return None,
+        };
+        self.pick(id, pick, text);
+        Some(true)
+    }
+
+    /// Moves the dragged element's position, or the corner of the frame being
+    /// drawn, to `point`; returns whether there is a drag to repaint.
     fn drag_to(&mut self, point: Point) -> bool {
+        if let Some((id, area)) = self.interaction.area {
+            if let Some(to) = self.root.position_in(id, point) {
+                self.interaction.area = Some((id, Area { to, ..area }));
+            }
+            return true;
+        }
         let Some((id, _)) = self.interaction.drag else {
             return false;
         };
@@ -582,6 +643,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
         if let Some(id) = self.focused_field() {
             return self.handle_field_key(id, key, text);
+        }
+        if let Some(id) = self.focused.filter(|&id| self.root.is_pickable(id))
+            && let Some(handled) = self.handle_map_key(id, key, text)
+        {
+            return handled;
         }
         if let Some(adjust) = key.adjust() {
             let Some(id) = self.focused else {

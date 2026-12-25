@@ -66,7 +66,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `ProgressBar`,
+    `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`). A line chart (battery history, DPI curves) will be the
     next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
@@ -106,7 +106,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
-    `headset`, `headset-off`; `--tab <number>` picks the tab).
+    `headset`, `headset-off`, `keyboard`, `keyboard-controlled`; `--tab <number>` picks the tab).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on

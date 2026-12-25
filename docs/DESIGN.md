@@ -124,6 +124,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
 | a preset RGB color | `ColorSwatch` |
+| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
@@ -154,7 +155,8 @@ its page, with the controls disabled and a note why.
   field. The focused element shows the `focus` ring. It keeps the focus when
   the page changes around it; when the element itself goes away, no other
   element gets the focus. Choices and tabs take no arrow keys: each
-  button or tab is a stop of its own.
+  button or tab is a stop of its own. A `PartMap` is one stop: the arrow
+  keys move inside it, Space picks and Escape drops the selection.
 - Meaning is never carried by color alone (see Colors).
 
 ## Wording

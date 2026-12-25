@@ -53,7 +53,7 @@ pub mod theme;
 pub mod widget;
 
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
-pub use element::{Align, Element, Length};
+pub use element::{Align, Element, Length, Pick};
 pub use geometry::{Point, Rect, Size};
 pub use program::{Cursor, InputEvent, Key, Program, Proxy};
 pub use theme::{Color, Glyph, Space, TextRole, Theme};

@@ -116,6 +116,11 @@ pub struct State {
     /// While digits are typed into the element (see [`Element::on_edit`]):
     /// the digits typed so far, shown instead of the value.
     pub draft: Option<Draft>,
+    /// The frame being drawn across the element (see [`Element::on_pick`]).
+    pub area: Option<Area>,
+    /// The element has the keyboard focus. Its ring is painted for it; this
+    /// is for what the arrow keys do inside the element.
+    pub focused: bool,
 }
 
 /// Which elements are hovered, pressed and dragged, passed to
@@ -134,6 +139,10 @@ pub struct Interaction {
     pub shared_drag: Option<f32>,
     /// The editable element being typed into, with its digits so far.
     pub draft: Option<(WidgetId, Draft)>,
+    /// The element whose parts are being picked, with the frame so far.
+    pub area: Option<(WidgetId, Area)>,
+    /// The element with the keyboard focus.
+    pub focused: Option<WidgetId>,
 }
 
 impl Interaction {
@@ -152,6 +161,11 @@ impl Interaction {
                 .draft
                 .filter(|(edited, _)| *edited == id)
                 .map(|(_, draft)| draft),
+            area: self
+                .area
+                .filter(|(framed, _)| *framed == id)
+                .map(|(_, area)| area),
+            focused: self.focused == Some(id),
         }
     }
 }
@@ -170,6 +184,30 @@ pub enum Adjust {
     First,
     /// Go to the end (End).
     Last,
+}
+
+/// The frame the user draws across an element with the mouse, as parts of
+/// the size of the element: from (0, 0), its top left corner, to (1, 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    /// Where the mouse button went down.
+    pub from: Point,
+    /// Where the mouse is now.
+    pub to: Point,
+}
+
+/// One request to an element whose parts are picked (a map), see
+/// [`Element::on_pick`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pick {
+    /// Pick what this frame touches. A click is a frame without a size.
+    Area(Area),
+    /// Go to the next part: this many to the right and down (arrow keys).
+    Move(i8, i8),
+    /// Pick or drop the part gone to (Enter or Space).
+    Toggle,
+    /// Drop everything picked (Escape).
+    Clear,
 }
 
 /// One request to an editable element (a number field), see
@@ -308,6 +346,7 @@ pub struct Element<Msg> {
     height: Length,
     on_click: Option<Msg>,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
+    on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
@@ -473,6 +512,20 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_adjust(mut self, on_adjust: impl Fn(Adjust) -> Option<Msg> + 'static) -> Self {
         self.on_adjust = Some(Rc::new(on_adjust));
+        self
+    }
+
+    /// Returns the element turning clicks, frames drawn with the mouse and
+    /// keys into messages with `on_pick` (a map of parts).
+    ///
+    /// Releasing the mouse sends [`Pick::Area`] once; until then the frame is
+    /// in [`State::area`]. The arrow keys, Enter, Space and Escape send their
+    /// [`Pick`] while the element has the keyboard focus. `on_pick` returns
+    /// `None` when the request changes nothing, so nothing is sent; Escape
+    /// then removes the focus as everywhere.
+    #[must_use]
+    pub fn on_pick(mut self, on_pick: impl Fn(Pick) -> Option<Msg> + 'static) -> Self {
+        self.on_pick = Some(Rc::new(on_pick));
         self
     }
 
@@ -786,6 +839,39 @@ impl<Msg> Element<Msg> {
         on_adjust(adjust)
     }
 
+    /// Returns the message for `pick` on element `id`, if its parts can be
+    /// picked and the request changes something.
+    #[must_use]
+    pub fn pick(&self, id: WidgetId, pick: Pick) -> Option<Msg> {
+        let on_pick = self.find(id)?.on_pick.as_ref()?;
+        on_pick(pick)
+    }
+
+    /// Returns whether the parts of element `id` can be picked.
+    #[must_use]
+    pub fn is_pickable(&self, id: WidgetId) -> bool {
+        self.find(id)
+            .is_some_and(|element| element.on_pick.is_some())
+    }
+
+    /// Returns where `point` lies in element `id`, from (0, 0) to (1, 1);
+    /// a point outside counts as the nearest one inside.
+    #[must_use]
+    pub fn position_in(&self, id: WidgetId, point: Point) -> Option<Point> {
+        let rect = self.find(id)?.rect;
+        let part = |distance: f32, length: f32| {
+            if length > 0.0 {
+                (distance / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        Some(Point::new(
+            part(point.x - rect.x, rect.width),
+            part(point.y - rect.y, rect.height),
+        ))
+    }
+
     /// Returns the message for `edit` on element `id`, if it is editable
     /// and the request changes something.
     #[must_use]
@@ -856,6 +942,7 @@ impl<Msg> Element<Msg> {
             height: Length::Hug,
             on_click: None,
             on_adjust: None,
+            on_pick: None,
             edit: None,
             on_escape: None,
             popup: None,
@@ -951,7 +1038,10 @@ impl<Msg> Element<Msg> {
 
     /// Returns whether the element reacts to the mouse or the keyboard.
     fn is_interactive(&self) -> bool {
-        self.on_click.is_some() || self.on_adjust.is_some() || self.edit.is_some()
+        self.on_click.is_some()
+            || self.on_adjust.is_some()
+            || self.on_pick.is_some()
+            || self.edit.is_some()
     }
 
     fn take_scrolls(&mut self, offsets: &mut dyn Iterator<Item = f32>) {
