@@ -101,7 +101,7 @@ docs/
                         + guardrails (see "Guardrails")
   release.yml           tag v* -> Velopack installer on GitHub Releases
   security-audit.yml    weekly check for RustSec advisories
-  workflow-lint.yml     zizmor + actionlint when .github/ changes
+  workflow-lint.yml     zizmor + actionlint on every pull request
 .github/dependabot.yml  weekly dependency update pull requests
 .github/pull_request_template.md  what a pull request description asks for
 .github/ISSUE_TEMPLATE/ bug report, feature request, new device support
@@ -673,7 +673,7 @@ problem instead.
 | Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |
 | Licenses, RustSec advisories, duplicate crates, sources | CI `cargo-deny` (Linux); advisories also weekly (`security-audit.yml`) | `cargo install --locked cargo-deny`, then `cargo deny check` |
-| Workflow security and mistakes (zizmor, actionlint) | CI `Workflow lint`, when `.github/` changes | in WSL: `uvx zizmor .github`, `uvx --from actionlint-py actionlint` |
+| Workflow security and mistakes (zizmor, actionlint) | CI `Workflow lint` (every pull request) | in WSL: `uvx zizmor .github`, `uvx --from actionlint-py actionlint` |
 | Dependency updates | Dependabot, weekly pull requests | - |
 
 Where each rule lives, so it is defined only once:

@@ -1,4 +1,7 @@
-# Lints the GitHub Actions setup whenever something under .github/ changes:
+# Lints the GitHub Actions setup on every pull request, and on main when
+# something under .github/ changes. Pull requests have no path filter because
+# this check is required: a skipped workflow would block the merge.
+#
 # zizmor finds security problems (template injection, broad permissions,
 # unpinned actions, ...), actionlint finds mistakes (syntax, expressions,
 # shell scripts). Locally (Python tools, so in WSL on Windows):
@@ -12,8 +15,6 @@ on:
     paths:
       - ".github/**"
   pull_request:
-    paths:
-      - ".github/**"
 
 permissions:
   contents: read
