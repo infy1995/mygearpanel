@@ -11,7 +11,7 @@ use mygearpanel_ui::{Color, Element, Space, TextRole};
 use crate::app::Msg;
 use crate::devices::DeviceView;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
-use crate::setting_rows::{device_page, muted, slider_row};
+use crate::setting_rows::{device_page, muted, percent_row, slider_row};
 
 /// Color offered when the user first switches from onboard to static lighting.
 pub(crate) const DEFAULT_STATIC_COLOR: RgbColor = RgbColor::new(0x00, 0xCC, 0xFF);
@@ -82,7 +82,8 @@ pub(crate) fn oled_tab(view: &DeviceView, config: &OledConfig, strings: &Strings
 
 /// Returns the page with the one card of a keyboard tab.
 fn tab_section(card: Element<Msg>, enabled: bool, strings: &Strings) -> Element<Msg> {
-    device_page(vec![card], None, enabled, strings)
+    let notice = (!enabled).then_some(strings.not_connected_hint);
+    device_page(vec![card], None, notice)
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.
@@ -219,41 +220,15 @@ fn brightness_control(
     enabled: bool,
     strings: &Strings,
 ) -> Element<Msg> {
-    let current = value.get();
-    let apply = move |percent: u8| {
-        (percent != current)
-            .then(|| Brightness::new(percent).ok())
-            .flatten()
-            .map(|brightness| Msg::ApplySetting(key, Setting::Brightness(brightness)))
-    };
-    let field = NumberField::new(u32::from(current))
-        .digits(3)
-        .enabled(enabled)
-        .on_commit(move |number| {
-            let clamped =
-                u8::try_from(number.min(u32::from(Brightness::MAX))).unwrap_or(Brightness::MAX);
-            apply(clamped)
-        })
-        .on_step(move |steps| {
-            let next = (i32::from(current) + steps).clamp(0, i32::from(Brightness::MAX));
-            u8::try_from(next).ok().and_then(apply)
-        });
-    let slider = Slider::new(
-        usize::from(current),
-        usize::from(Brightness::MAX) + 1,
-        move |position| {
-            let percent = u8::try_from(position).unwrap_or(Brightness::MAX);
+    percent_row(
+        strings.lighting_brightness,
+        value.get(),
+        enabled,
+        move |percent| {
             let brightness = Brightness::new(percent).unwrap_or(value);
             Msg::ApplySetting(key, Setting::Brightness(brightness))
         },
     )
-    .page(10)
-    .enabled(enabled)
-    .with_field(field, |position| {
-        u32::try_from(position).unwrap_or(u32::from(Brightness::MAX))
-    });
-    // The unit is in the name, so all fields of the card are equally wide.
-    slider_row(&format!("{} (%)", strings.lighting_brightness), slider)
 }
 
 /// Returns a labelled `0..=255` RGB channel slider and number field.

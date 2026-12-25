@@ -21,6 +21,51 @@ pub(crate) const EN: Strings = Strings {
                          when it connects again.",
     battery_level,
     battery_not_connected,
+    battery_last,
+    turn_on_headset: "Turn on the headset to change its settings.",
+    values_kept_by_headset: "These settings are stored in the headset and also work without MyGearPanel.",
+    sound: "Sound",
+    microphone: "Microphone",
+    controls: "Controls",
+    device: "Device",
+    noise_cancellation: "Noise cancellation",
+    noise_cancellation_level: "Level",
+    noise_cancellation_hint: "At 0% you hear your surroundings, at 100% the noise cancellation is strongest.",
+    hearing_boost: "Game sound boost",
+    hearing_boost_hint: "Makes quiet sounds louder. The headset calls it Superhuman Hearing.",
+    hearing_boost_footsteps: "Footsteps",
+    hearing_boost_gunshots: "Gunshots",
+    hearing_boost_legacy: "Classic",
+    hearing_boost_level: "Strength",
+    mic_sensitivity: "Sensitivity",
+    mic_monitoring: "Mic monitoring",
+    mic_monitoring_hint: "Mic monitoring is how loud you hear your own voice.",
+    noise_gate: "Noise gate",
+    noise_gate_level: "Threshold",
+    noise_gate_hint: "Cuts quiet sounds while you do not speak. A threshold that is too high also cuts quiet speech.",
+    wheel: "Wheel",
+    wheel_game_chat: "Game / chat",
+    wheel_bass: "Bass",
+    wheel_treble: "Treble",
+    button: "Button",
+    button_next_preset: "Next equalizer preset",
+    auto_shut_off: "Turn off when idle",
+    auto_shut_off_never: "Never",
+    wake_on_motion: "Turn on when moved",
+    hub_lights: "Charging hub lights",
+    hub_light_first: "Light 1",
+    hub_light_second: "Light 2",
+    setting_auto_shut_off: "auto shut-off",
+    setting_wake_on_motion: "wake on motion",
+    setting_mic_sensitivity: "microphone sensitivity",
+    setting_mic_monitoring: "mic monitoring",
+    setting_noise_gate: "noise gate",
+    setting_hearing_boost: "game sound boost",
+    setting_noise_cancellation: "noise cancellation",
+    setting_wheel: "wheel function",
+    setting_button: "button function",
+    setting_equalizer: "equalizer",
+    setting_hub_lights: "charging hub lights",
     dpi_separate_xy: "Separate X and Y",
     lift_off: "Lift-off distance (LOD)",
     lift_off_hint: "How high the mouse can be lifted before it stops tracking.",
@@ -144,6 +189,10 @@ fn tray_more(count: usize) -> String {
 
 fn battery_not_connected(name: &str, percent: u8) -> String {
     format!("{name}: not connected, last {percent}%")
+}
+
+fn battery_last(percent: u8) -> String {
+    format!("last {percent}%")
 }
 
 fn battery_level(percent: u8, charging: bool) -> String {

@@ -233,7 +233,67 @@ mod tests {
             (english.battery_not_connected)("x", 85),
             (polish.battery_not_connected)("x", 85)
         );
+        assert_ne!((english.battery_last)(85), (polish.battery_last)(85));
         assert_ne!((english.tray_more)(2), (polish.tray_more)(2));
+    }
+
+    #[test]
+    fn strings_pl_and_en_have_headset_texts() {
+        let texts = |strings: &Strings| {
+            [
+                strings.turn_on_headset,
+                strings.values_kept_by_headset,
+                strings.sound,
+                strings.microphone,
+                strings.controls,
+                strings.device,
+                strings.noise_cancellation,
+                strings.noise_cancellation_level,
+                strings.noise_cancellation_hint,
+                strings.hearing_boost,
+                strings.hearing_boost_hint,
+                strings.hearing_boost_footsteps,
+                strings.hearing_boost_gunshots,
+                strings.hearing_boost_legacy,
+                strings.hearing_boost_level,
+                strings.mic_sensitivity,
+                strings.mic_monitoring,
+                strings.mic_monitoring_hint,
+                strings.noise_gate,
+                strings.noise_gate_level,
+                strings.noise_gate_hint,
+                strings.wheel,
+                strings.wheel_game_chat,
+                strings.wheel_bass,
+                strings.wheel_treble,
+                strings.button,
+                strings.button_next_preset,
+                strings.auto_shut_off,
+                strings.auto_shut_off_never,
+                strings.wake_on_motion,
+                strings.hub_lights,
+                strings.hub_light_first,
+                strings.hub_light_second,
+                strings.setting_auto_shut_off,
+                strings.setting_wake_on_motion,
+                strings.setting_mic_sensitivity,
+                strings.setting_mic_monitoring,
+                strings.setting_noise_gate,
+                strings.setting_hearing_boost,
+                strings.setting_noise_cancellation,
+                strings.setting_wheel,
+                strings.setting_button,
+                strings.setting_equalizer,
+                strings.setting_hub_lights,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
     }
 
     #[test]

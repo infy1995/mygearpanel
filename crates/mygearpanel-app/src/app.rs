@@ -6,7 +6,8 @@
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, Lighting, RgbColor, Setting, SettingKind,
+    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, Lighting, RgbColor, Setting,
+    SettingKind,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
@@ -18,9 +19,10 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
 use crate::data_file::FileProblem;
 use crate::devices::{
-    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
+    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown, VendorApp,
 };
 use crate::gallery::{self, Gallery, GalleryMsg};
+use crate::headset_page;
 use crate::keyboard_page;
 use crate::low_battery::LowBatteryWatch;
 use crate::mouse_page;
@@ -64,6 +66,14 @@ pub enum DeviceTab {
     Lighting,
     /// Monochrome OLED display.
     Oled,
+    /// What the wearer of a headset hears.
+    Sound,
+    /// The microphone of a headset.
+    Microphone,
+    /// The wheel and the button of a headset.
+    Controls,
+    /// Settings of a headset that are rarely changed.
+    Device,
 }
 
 /// How a connected device is shown.
@@ -144,6 +154,8 @@ impl UpdateState {
 pub struct Model {
     /// The page shown.
     pub page: Page,
+    /// Whether the window is on the screen: not hidden and not minimized.
+    pub window_visible: bool,
     /// The language of every text.
     pub language: Language,
     /// Connected devices, in the order found.
@@ -175,6 +187,8 @@ pub struct Model {
     pub pending_lighting: Vec<(DeviceKey, Lighting)>,
     /// Brightness asked of a device that the worker has not reported yet.
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
+    /// Settings asked of a headset that it has not reported yet.
+    pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
     /// Last static RGB color chosen or reported for a device, recalled when
     /// switching back from onboard to static lighting.
     pub last_static_color: Vec<(DeviceKey, RgbColor)>,
@@ -319,6 +333,8 @@ pub enum Msg {
     ToggleOledMetric(DeviceKey, OledMetric),
     /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
     SessionPaused(bool),
+    /// The window came on the screen (`true`), or was hidden or minimized.
+    WindowVisible(bool),
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -386,13 +402,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::OpenLogFolder => Effect::OpenLogFolder,
         Msg::SelectDevice(index) => {
-            if index < model.devices.len() {
-                model.page = Page::Main;
-                if model.selected_device != index {
-                    model.selected_device = index;
-                    model.selected_tab = 0;
-                }
-            }
+            select_device(model, index);
             Effect::None
         }
         Msg::SelectTab(index) => {
@@ -465,6 +475,34 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
+        Msg::WindowVisible(visible) => {
+            model.window_visible = visible;
+            Effect::None
+        }
+    }
+}
+
+/// Shows the page of the device at `index`, on its first tab if another one
+/// was selected.
+fn select_device(model: &mut Model, index: usize) {
+    if index < model.devices.len() {
+        model.page = Page::Main;
+        if model.selected_device != index {
+            model.selected_device = index;
+            model.selected_tab = 0;
+        }
+    }
+}
+
+/// Returns what the user sees, for the device worker.
+#[must_use]
+pub fn shown(model: &Model) -> Shown {
+    if !model.window_visible {
+        return Shown::Nothing;
+    }
+    match model.device_views.get(model.selected_device) {
+        Some(view) if model.page == Page::Main => Shown::Device(view.key),
+        _ => Shown::Window,
     }
 }
 
@@ -509,6 +547,8 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         on_shown_by_another_copy: Msg::ShowWindow,
         on_session_paused: Some(Msg::SessionPaused(true)),
         on_session_resumed: Some(Msg::SessionPaused(false)),
+        on_window_visible: Some(Msg::WindowVisible(true)),
+        on_window_hidden: Some(Msg::WindowVisible(false)),
         menu: vec![
             MenuItem {
                 label: strings.tray_open.to_owned(),
@@ -705,6 +745,13 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
                 && keyboard_page::brightness(view) != Some(expected)
         })
     });
+    model.pending_headset.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && !headset_page::reported(view).any(|setting| setting == expected)
+        })
+    });
     for view in &views {
         if let Some(Lighting::Static(color)) = keyboard_page::lighting(view) {
             remember_static_color(model, view.key, color);
@@ -823,11 +870,14 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_brightness.retain(|&(key, _)| key != device);
             model.pending_brightness.push((device, brightness));
         }
-        Setting::Dpi(_)
-        | Setting::DpiXy { .. }
-        | Setting::PollingRate(_)
-        | Setting::LiftOff(_)
-        | Setting::Headset(_) => {}
+        Setting::Headset(setting) => {
+            model
+                .pending_headset
+                .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
+            model.pending_headset.push((device, setting));
+        }
+        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
+        }
     }
     Effect::ApplySetting(device, setting)
 }
@@ -888,6 +938,12 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
             .pending_brightness
             .retain(|&(key, _)| key != failure.device);
     }
+    model.pending_headset.retain(|&(key, setting)| {
+        key != failure.device
+            || failure
+                .setting
+                .is_some_and(|kind| kind != SettingKind::Headset(setting.kind()))
+    });
     if !is_link_failure_of_worker(failure) {
         model.device_problem = Some(DeviceProblem::Failed(failure));
     }
@@ -960,6 +1016,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if view.capabilities.oled.is_some() {
         tabs.push(DeviceTab::Oled);
     }
+    tabs.extend(headset_page::tabs(view));
     tabs
 }
 
@@ -1126,12 +1183,10 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             .into(),
     ];
     let line = model.device_views.get(model.selected_device).map_or_else(
-        || Some(device.ids.clone()),
+        || device.ids.clone(),
         |view| mouse_page::header_line(view, strings),
     );
-    if let Some(detail) = line {
-        header.push(Label::new(detail).role(TextRole::Caption).into());
-    }
+    header.push(Label::new(line).role(TextRole::Caption).into());
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
     if let Some(view) = model.device_views.get(model.selected_device) {
         let tabs = device_tabs(view);
@@ -1143,6 +1198,10 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                     DeviceTab::Settings => strings.settings,
                     DeviceTab::Lighting => strings.lighting,
                     DeviceTab::Oled => strings.oled,
+                    DeviceTab::Sound => strings.sound,
+                    DeviceTab::Microphone => strings.microphone,
+                    DeviceTab::Controls => strings.controls,
+                    DeviceTab::Device => strings.device,
                 };
                 (label.to_owned(), Msg::SelectTab(index))
             })
@@ -1151,7 +1210,8 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             sections.push(bar);
         }
         let mut cards = Vec::new();
-        if let Some(active) = tabs.get(model.selected_tab) {
+        let active = tabs.get(model.selected_tab).copied();
+        if let Some(active) = active {
             cards.push(match active {
                 DeviceTab::Settings => {
                     let separate = model.separate_xy.contains(&view.key);
@@ -1166,11 +1226,33 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                     let oled = model.preferences.oled_config(view.key);
                     keyboard_page::oled_tab(view, &oled, strings)
                 }
+                DeviceTab::Sound
+                | DeviceTab::Microphone
+                | DeviceTab::Controls
+                | DeviceTab::Device => {
+                    let asked: Vec<HeadsetSetting> = model
+                        .pending_headset
+                        .iter()
+                        .filter(|(key, _)| *key == view.key)
+                        .map(|&(_, setting)| setting)
+                        .collect();
+                    let settings = headset_page::shown_settings(view, &asked);
+                    // The banner about its application says what to do.
+                    let app_runs = model
+                        .running_vendor_apps
+                        .iter()
+                        .any(|app| app.vendor_id() == view.info.vendor_id);
+                    let notice =
+                        (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
+                    headset_page::tab(active, view, settings, notice, strings)
+                }
             });
         }
         // Not a setting of the device, so it comes after them; it can be
-        // changed while the device is not connected.
-        if view.capabilities.battery {
+        // changed while the device is not connected. With a tab for the
+        // device it is only there.
+        let has_place = active == Some(DeviceTab::Device) || !tabs.contains(&DeviceTab::Device);
+        if view.capabilities.battery && has_place {
             let on = model.preferences.show_on_taskbar(view.key);
             let switch = Switch::new(strings.show_on_taskbar, on)
                 .as_title()
@@ -2133,7 +2215,7 @@ mod tests {
     }
 
     #[test]
-    fn view_of_headset_has_no_mouse_settings_and_warns_about_swarm() {
+    fn view_of_headset_has_its_own_tabs_and_warns_about_swarm() {
         let mut headset = mouse(None);
         headset.key = DeviceKey::new(0x10F5, 0x2287);
         headset.info.vendor_id = 0x10F5;
@@ -2141,7 +2223,7 @@ mod tests {
         headset.supported = vec![SettingKind::Headset(
             mygearpanel_core::HeadsetSettingKind::MicMonitoring,
         )];
-        assert_eq!(device_tabs(&headset), []);
+        assert_eq!(device_tabs(&headset), [DeviceTab::Microphone]);
         let mut model = model_with(headset);
         update(
             &mut model,
@@ -2150,6 +2232,9 @@ mod tests {
         let warning = model.strings().turtle_beach_swarm_running.to_owned();
 
         assert!(texts(&model).contains(&warning));
+        // Switching it on would not help.
+        let turn_on = model.strings().turn_on_headset.to_owned();
+        assert!(!texts(&model).contains(&turn_on));
         // No mouse is listed that could show it.
         update(
             &mut model,
@@ -2157,6 +2242,126 @@ mod tests {
         );
         let g_hub = model.strings().g_hub_running.to_owned();
         assert!(texts(&model).contains(&g_hub));
+    }
+
+    /// Returns a model with the sample headset, showing the tab `tab`.
+    fn model_with_headset(tab: DeviceTab) -> (Model, DeviceView) {
+        let headset = crate::sample::devices_in(crate::sample::SampleState::Headset).remove(0);
+        let mut model = model_with(headset.clone());
+        let tabs = device_tabs(&headset);
+        model.selected_tab = tabs.iter().position(|&shown| shown == tab).unwrap();
+        (model, headset)
+    }
+
+    fn mic_monitoring(percent: u8) -> Setting {
+        Setting::Headset(HeadsetSetting::MicMonitoring(
+            mygearpanel_core::Level::new(percent).unwrap(),
+        ))
+    }
+
+    /// Returns the text of the number field after the slider `name`.
+    fn field_after(model: &Model, name: &str) -> String {
+        let texts = content_texts(model);
+        let index = texts
+            .iter()
+            .position(|text| text.starts_with(name))
+            .unwrap();
+        texts[index + 1].clone()
+    }
+
+    #[test]
+    fn view_headset_change_is_shown_until_reported_or_failed() {
+        let (mut model, headset) = model_with_headset(DeviceTab::Microphone);
+        let name = model.strings().mic_monitoring;
+        assert_eq!(field_after(&model, name), "30");
+
+        let effect = update(
+            &mut model,
+            Msg::ApplySetting(headset.key, mic_monitoring(55)),
+        );
+        assert_eq!(
+            effect,
+            Effect::ApplySetting(headset.key, mic_monitoring(55))
+        );
+        // A report of something else, e.g. the battery, comes first.
+        update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+        assert_eq!(field_after(&model, name), "55");
+
+        let failure = DeviceFailure {
+            device: headset.key,
+            action: FailedAction::Apply,
+            setting: Some(mic_monitoring(55).kind()),
+            reason: FailureReason::TimedOut,
+        };
+        update(&mut model, Msg::ApplyFailed(failure));
+        assert_eq!(field_after(&model, name), "30");
+        let message = (model.strings().failure_apply)(model.strings().setting_mic_monitoring);
+        assert!(texts(&model).iter().any(|text| text.starts_with(&message)));
+
+        update(
+            &mut model,
+            Msg::ApplySetting(headset.key, mic_monitoring(60)),
+        );
+        let mut reported = headset;
+        for setting in &mut reported.settings {
+            if setting.kind() == mic_monitoring(0).kind() {
+                *setting = mic_monitoring(60);
+            }
+        }
+        update(&mut model, Msg::DevicesChanged(vec![reported]));
+        assert_eq!(model.pending_headset, []);
+        assert_eq!(field_after(&model, name), "60");
+    }
+
+    #[test]
+    fn view_headset_has_the_taskbar_switch_only_on_the_device_tab() {
+        for tab in [
+            DeviceTab::Sound,
+            DeviceTab::Microphone,
+            DeviceTab::Controls,
+            DeviceTab::Device,
+        ] {
+            let (model, _) = model_with_headset(tab);
+            let switch = model.strings().show_on_taskbar.to_owned();
+
+            let shown = content_texts(&model).contains(&switch);
+
+            assert_eq!(shown, tab == DeviceTab::Device, "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn view_headset_that_is_off_says_so_and_changes_nothing() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
+        assert!(messages(&model).iter().any(changes_a_setting));
+        headset.connection = None;
+        update(&mut model, Msg::DevicesChanged(vec![headset]));
+
+        let texts = content_texts(&model);
+
+        let strings = model.strings();
+        assert!(texts.contains(&strings.turn_on_headset.to_owned()));
+        assert_eq!(texts[1], format!("{} · last 99%", strings.not_connected));
+        assert!(!messages(&model).iter().any(changes_a_setting));
+    }
+
+    #[test]
+    fn view_headset_level_is_disabled_while_its_switch_is_off() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
+        let levels = |model: &Model| {
+            let messages = messages(model);
+            messages.iter().filter(|msg| changes_a_setting(msg)).count()
+        };
+        let before = levels(&model);
+        for setting in &mut headset.settings {
+            if let Setting::Headset(HeadsetSetting::NoiseCancellation(on)) = setting {
+                *on = false;
+            }
+        }
+        update(&mut model, Msg::DevicesChanged(vec![headset]));
+
+        assert!(levels(&model) < before);
+        assert!(levels(&model) > 0);
     }
 
     #[test]
@@ -2508,7 +2713,11 @@ mod tests {
         let strings = model.strings();
         // The name, then the line under it.
         assert_eq!(texts[0], "Test Mouse", "{texts:?}");
-        assert_eq!(texts[1], strings.not_connected, "{texts:?}");
+        assert_eq!(
+            texts[1],
+            format!("{} · last 85%", strings.not_connected),
+            "{texts:?}"
+        );
     }
 
     #[test]
@@ -3017,6 +3226,21 @@ mod tests {
             battery.map(|percent| mygearpanel_core::Battery::new(percent, false).unwrap());
         view.capabilities.battery = battery.is_some();
         view
+    }
+
+    #[test]
+    fn worker_is_told_what_the_user_sees() {
+        let mut model = model_with(superlight(800));
+        assert_eq!(shown(&model), Shown::Nothing, "the window starts hidden");
+
+        let effect = update(&mut model, Msg::WindowVisible(true));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(shown(&model), Shown::Device(superlight(800).key));
+        update(&mut model, Msg::ShowPage(Page::Settings));
+        assert_eq!(shown(&model), Shown::Window);
+        update(&mut model, Msg::WindowVisible(false));
+
+        assert_eq!(shown(&model), Shown::Nothing);
     }
 
     #[test]

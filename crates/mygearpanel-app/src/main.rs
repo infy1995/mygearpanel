@@ -19,8 +19,10 @@
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
-//!   `several`) instead of the connected devices; without it, run the app
-//!   with simulated mice (below),
+//!   `several`, `headset`, `headset-off`) instead of the connected devices;
+//!   without it, run the app with simulated mice (below),
+//! - `--tab <number>`: with `--screenshot`, show this tab of the device,
+//!   counted from 0,
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
 //! - `--updated-to <version>`: start on the settings page and say whether
@@ -92,6 +94,7 @@ fn main() -> ExitCode {
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
     use mygearpanel_app::data_file::FileProblem;
+    use mygearpanel_app::devices::{Command, Shown};
     use mygearpanel_app::preferences::Preferences;
     use mygearpanel_app::wake;
     use mygearpanel_ui::Theme;
@@ -161,6 +164,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     model.searching = true;
     let (commands, worker_input) = split_channel(wake::channel());
     let mut worker = None;
+    let mut shown = Shown::default();
     let initial_oled = model.preferences.oled_configs().clone();
     let result = mygearpanel_win::run_app(
         &config,
@@ -180,6 +184,13 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 &preferences_sender,
                 simulated,
             );
+            let now_shown = app::shown(model);
+            if now_shown != shown
+                && let Some(commands) = &commands
+            {
+                shown = now_shown;
+                let _ = commands.send(Command::SetShown(shown));
+            }
         },
         app::view,
         app::shell_state,
@@ -237,6 +248,7 @@ fn render_screenshot(
             &mut model,
             app::Msg::DevicesChanged(sample::devices_in(state)),
         );
+        app::update(&mut model, app::Msg::SelectTab(options.tab));
     } else if options.page == app::Page::Main {
         model.devices = connected_devices()
             .iter()

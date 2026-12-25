@@ -71,8 +71,8 @@ use crate::wake::{CommandInbox, Wake};
 
 mod asked;
 
-pub use asked::ASK_BATTERY_EVERY;
 use asked::NextQuestion;
+pub use asked::{ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, Shown};
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -156,6 +156,8 @@ pub enum Command {
     /// they run, and list the devices again if there is none or one is not
     /// connected.
     WindowShown,
+    /// The user sees something else of the app now.
+    SetShown(Shown),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -809,6 +811,8 @@ pub struct Worker<E, S> {
     last_telemetry: WorkerTelemetrySample,
     /// Whether the desktop is locked or the computer is asleep (OLED paused).
     session_paused: bool,
+    /// What the user sees of the app.
+    shown: Shown,
     /// The time of the current turn.
     now: Instant,
     log: EventLog,
@@ -847,6 +851,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_configs: BTreeMap::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             session_paused: false,
+            shown: Shown::default(),
             now,
             log: EventLog::off(now),
             unsupported: BTreeSet::new(),
@@ -1105,9 +1110,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 return;
             }
+            Command::SetShown(shown) => {
+                self.set_shown(shown);
+                return;
+            }
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
-                self.ask_everything();
                 // Someone looks at the list: a device that is not connected
                 // is looked for again, also one that has a handle (asleep,
                 // or awake after its retries ran out), or when the last scan
@@ -1698,8 +1706,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     fn mark_disconnected(&mut self, index: usize) {
-        let had_battery = self.slots[index].battery.is_some();
         let slot = &mut self.slots[index];
+        // One that is off is asked again and again: only the first time counts.
+        let had_battery = slot.connected && slot.battery.is_some();
         slot.connected = false;
         slot.oled_shown = false;
         slot.oled_last_frame = None;
@@ -6340,6 +6349,13 @@ mod tests {
         mem::take(&mut state.lock().unwrap().calls)
     }
 
+    impl Harness {
+        /// Tells the worker what the user sees from its next turn on.
+        fn show(&self, shown: Shown) {
+            self.commands.send(Command::SetShown(shown)).unwrap();
+        }
+    }
+
     /// Starts a worker with a headset and runs its first turn, at 0.
     fn headset_harness(dir: &TempDir) -> (Harness, Arc<Mutex<HeadsetState>>) {
         let (headset, state) = FakeHeadset::boxed();
@@ -6402,7 +6418,7 @@ mod tests {
         take_calls(&state);
         state.lock().unwrap().monitoring = 30;
 
-        harness.commands.send(Command::WindowShown).unwrap();
+        harness.show(Shown::Window);
         harness.turn_at(Duration::from_secs(5));
 
         assert_eq!(take_calls(&state), ["battery", "refresh"]);
@@ -6506,6 +6522,81 @@ mod tests {
         let view = harness.last_view_for(HEADSET_KEY).unwrap();
         assert_eq!(view.connection, Some(Connection::Wireless));
         assert_eq!(harness.scans.load(Ordering::SeqCst), 1, "no rescans");
+    }
+
+    #[test]
+    fn headset_switched_on_while_its_page_is_shown_is_noticed_at_once() {
+        let dir = TempDir::new("headset-on");
+        let (mut harness, state) = headset_harness(&dir);
+        state.lock().unwrap().off = true;
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at(Duration::from_secs(1));
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+
+        state.lock().unwrap().off = false;
+        harness.turn_at(Duration::from_secs(1) + ASK_SHOWN_DEVICE_EVERY);
+
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+    }
+
+    #[test]
+    fn headset_is_asked_as_often_as_the_user_can_see_it() {
+        let dir = TempDir::new("headset-shown");
+        let (mut harness, state) = headset_harness(&dir);
+        let mut at = Duration::ZERO;
+
+        for (shown, every) in [
+            (Shown::Device(HEADSET_KEY), ASK_SHOWN_DEVICE_EVERY),
+            (Shown::Window, ASK_WHILE_WINDOW_SHOWN_EVERY),
+            (Shown::Device(KEY), ASK_WHILE_WINDOW_SHOWN_EVERY),
+            (Shown::Nothing, ASK_BATTERY_EVERY),
+        ] {
+            harness.show(shown);
+            harness.turn_at(at);
+            take_calls(&state);
+
+            harness.turn_at(at + every.checked_sub(Duration::from_millis(1)).unwrap());
+            assert_eq!(take_calls(&state), Vec::<String>::new(), "{shown:?}");
+            at += every;
+            harness.turn_at(at);
+            assert_eq!(take_calls(&state), ["battery"], "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn headset_is_read_when_its_page_is_opened_but_not_when_it_is_left() {
+        let dir = TempDir::new("headset-page");
+        let (mut harness, state) = headset_harness(&dir);
+        harness.show(Shown::Window);
+        harness.turn_at(Duration::from_secs(1));
+        take_calls(&state);
+
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+        harness.show(Shown::Window);
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+    }
+
+    #[test]
+    fn headset_is_not_asked_for_its_page_while_the_session_is_locked() {
+        let dir = TempDir::new("headset-page-locked");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+        harness
+            .commands
+            .send(Command::SetSessionPaused(true))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(1));
+
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at(Duration::from_secs(2));
+        harness.turn_at(ASK_BATTERY_EVERY);
+
+        assert_eq!(take_calls(&state), Vec::<String>::new());
     }
 
     #[test]

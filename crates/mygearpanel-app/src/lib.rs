@@ -38,6 +38,7 @@ pub mod autostart;
 pub mod data_file;
 pub mod devices;
 pub mod gallery;
+mod headset_page;
 pub mod keyboard_page;
 pub mod low_battery;
 pub mod mouse_page;

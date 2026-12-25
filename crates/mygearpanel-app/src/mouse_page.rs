@@ -16,6 +16,7 @@ use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
+use crate::headset_page;
 use crate::setting_rows::{device_page, muted, slider_row};
 
 /// DPI values offered above the slider, where the device accepts them.
@@ -48,8 +49,7 @@ pub(crate) fn settings(
     device_page(
         cards.into_iter().flatten().collect(),
         Some(strings.values_kept_by_app),
-        enabled,
-        strings,
+        (!enabled).then_some(strings.not_connected_hint),
     )
 }
 
@@ -86,21 +86,27 @@ pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
 }
 
 /// Returns the line under the name of a device: how it is connected and its
-/// battery ("Wireless receiver · 85%"), or the state when it is not
-/// connected.
-pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> Option<String> {
+/// battery ("Wireless receiver · 85%"), or that it is not connected and the
+/// last level of its battery.
+pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
     let connection = match view.connection {
-        None => return status(view, strings),
+        None => {
+            let state = strings.not_connected;
+            return view.battery.map_or_else(
+                || state.to_owned(),
+                |battery| format!("{state} · {}", (strings.battery_last)(battery.percent)),
+            );
+        }
         Some(Connection::Wired) => strings.connection_cable,
         Some(Connection::Wireless) => strings.connection_wireless,
     };
-    Some(match view.battery {
+    match view.battery {
         Some(battery) => format!(
             "{connection} · {}",
             (strings.battery_level)(battery.percent, battery.charging)
         ),
         None => connection.to_owned(),
-    })
+    }
 }
 
 /// Returns the text of a problem of the device worker.
@@ -121,7 +127,8 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         Some(SettingKind::LiftOff) => strings.setting_lift_off,
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
-        Some(SettingKind::Headset(_)) | None => strings.setting_all,
+        Some(SettingKind::Headset(kind)) => headset_page::failure_name(kind, strings),
+        None => strings.setting_all,
     };
     let action = match failure.action {
         FailedAction::Apply => (strings.failure_apply)(setting),

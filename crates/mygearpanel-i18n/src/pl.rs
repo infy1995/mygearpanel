@@ -22,6 +22,51 @@ pub(crate) const PL: Strings = Strings {
                          zostaną ustawione, gdy znów się połączy.",
     battery_level,
     battery_not_connected,
+    battery_last,
+    turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
+    values_kept_by_headset: "Te ustawienia są zapisane w słuchawkach i działają też bez MyGearPanel.",
+    sound: "Dźwięk",
+    microphone: "Mikrofon",
+    controls: "Sterowanie",
+    device: "Urządzenie",
+    noise_cancellation: "Redukcja hałasu",
+    noise_cancellation_level: "Poziom redukcji",
+    noise_cancellation_hint: "Przy 0% słychać otoczenie, przy 100% redukcja jest najmocniejsza.",
+    hearing_boost: "Wzmocnienie odgłosów gry",
+    hearing_boost_hint: "Podgłaśnia ciche dźwięki. W słuchawkach nazywa się to Superhuman Hearing.",
+    hearing_boost_footsteps: "Kroki",
+    hearing_boost_gunshots: "Strzały",
+    hearing_boost_legacy: "Klasyczne",
+    hearing_boost_level: "Siła",
+    mic_sensitivity: "Czułość",
+    mic_monitoring: "Odsłuch głosu",
+    mic_monitoring_hint: "Odsłuch głosu to głośność, z jaką słyszysz siebie.",
+    noise_gate: "Bramka szumów",
+    noise_gate_level: "Próg",
+    noise_gate_hint: "Wycina ciche dźwięki, gdy nie mówisz. Za wysoki próg utnie też cichą mowę.",
+    wheel: "Pokrętło",
+    wheel_game_chat: "Gra / czat",
+    wheel_bass: "Basy",
+    wheel_treble: "Wysokie tony",
+    button: "Przycisk",
+    button_next_preset: "Kolejny korektor",
+    auto_shut_off: "Wyłącz po bezczynności",
+    auto_shut_off_never: "Nigdy",
+    wake_on_motion: "Włącz po poruszeniu",
+    hub_lights: "Światła stacji ładującej",
+    hub_light_first: "Światło 1",
+    hub_light_second: "Światło 2",
+    setting_auto_shut_off: "wyłączanie po bezczynności",
+    setting_wake_on_motion: "włączanie po poruszeniu",
+    setting_mic_sensitivity: "czułość mikrofonu",
+    setting_mic_monitoring: "odsłuch głosu",
+    setting_noise_gate: "bramka szumów",
+    setting_hearing_boost: "wzmocnienie odgłosów gry",
+    setting_noise_cancellation: "redukcja hałasu",
+    setting_wheel: "funkcja pokrętła",
+    setting_button: "funkcja przycisku",
+    setting_equalizer: "korektor",
+    setting_hub_lights: "światła stacji ładującej",
     dpi_separate_xy: "Osobno dla osi X i Y",
     lift_off: "Odległość od powierzchni (LOD)",
     lift_off_hint: "Jak wysoko można unieść mysz, zanim przestanie śledzić ruch.",
@@ -148,6 +193,10 @@ fn tray_more(count: usize) -> String {
 
 fn battery_not_connected(name: &str, percent: u8) -> String {
     format!("{name}: brak połączenia, ostatnio {percent}%")
+}
+
+fn battery_last(percent: u8) -> String {
+    format!("ostatnio {percent}%")
 }
 
 fn battery_level(percent: u8, charging: bool) -> String {

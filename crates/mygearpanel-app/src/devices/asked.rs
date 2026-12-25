@@ -2,21 +2,46 @@
 //! the worker asks them, and what follows from the answers.
 //!
 //! Everything is read again when such a device is found, when the window is
-//! shown, when the session is unlocked or the computer wakes up, and when the
-//! vendor application stops. In between only the battery is read, every
-//! [`ASK_BATTERY_EVERY`]. While the session is locked, the computer sleeps or
-//! the vendor application runs nothing is asked and nothing wakes the
-//! worker (CONTRIBUTING.md, "Stay light").
+//! shown or the page of the device opened, when the session is unlocked or
+//! the computer wakes up, and when the vendor application stops. In between
+//! only the battery is read, which also tells whether the device is on: the
+//! less of the app the user sees ([`Shown`]), the more rarely. While the
+//! session is locked, the computer sleeps or the vendor application runs
+//! nothing is asked and nothing wakes the worker (CONTRIBUTING.md, "Stay
+//! light").
 
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{Battery, Device, Error};
 
 use super::{Environment, Msg, VendorApp, Worker};
+use crate::settings_store::DeviceKey;
 
 /// How often a device that must be asked is asked for its battery, or, while
 /// it does not answer, whether it is back.
 pub const ASK_BATTERY_EVERY: Duration = Duration::from_mins(5);
+
+/// [`ASK_BATTERY_EVERY`] while the window is shown: its sidebar tells
+/// whether the device is connected.
+pub const ASK_WHILE_WINDOW_SHOWN_EVERY: Duration = Duration::from_mins(1);
+
+/// [`ASK_BATTERY_EVERY`] while the page of the device is shown. A device
+/// that is off holds up the changes of the others for a quarter of a second
+/// each time, so not more often.
+pub const ASK_SHOWN_DEVICE_EVERY: Duration = Duration::from_secs(3);
+
+/// What the user sees of the app; a device that must be asked is asked the
+/// more often, the more of it is seen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shown {
+    /// The window is hidden or minimized.
+    #[default]
+    Nothing,
+    /// The window, on a page of no device.
+    Window,
+    /// The page of this device.
+    Device(DeviceKey),
+}
 
 /// What a device is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +83,42 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for next in self.slots.iter_mut().filter_map(|slot| slot.ask.as_mut()) {
             *next = NextQuestion::everything(now);
         }
+    }
+
+    /// Follows what the user sees: reads everything of a device whose page
+    /// was opened, and of all of them when the window was shown.
+    pub(super) fn set_shown(&mut self, shown: Shown) {
+        let before = std::mem::replace(&mut self.shown, shown);
+        if before == shown {
+            return;
+        }
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            // Without a due question nothing may be asked now.
+            let Some(next) = slot.ask.filter(|next| next.due.is_some()) else {
+                continue;
+            };
+            let next = if before == Shown::Nothing || shown == Shown::Device(slot.key) {
+                NextQuestion::everything(self.now)
+            } else {
+                NextQuestion {
+                    due: Some(self.next_ask(index)),
+                    ..next
+                }
+            };
+            self.slots[index].ask = Some(next);
+        }
+    }
+
+    /// Returns when the device in slot `index`, asked in this turn, is asked
+    /// again.
+    fn next_ask(&self, index: usize) -> Instant {
+        self.now
+            + match self.shown {
+                Shown::Nothing => ASK_BATTERY_EVERY,
+                Shown::Device(key) if key == self.slots[index].key => ASK_SHOWN_DEVICE_EVERY,
+                Shown::Window | Shown::Device(_) => ASK_WHILE_WINDOW_SHOWN_EVERY,
+            }
     }
 
     /// Asks nothing until [`Self::ask_everything`] is called.
@@ -128,7 +189,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// unless the transmitter itself is gone.
     pub(super) fn lose_link(&mut self, index: usize, error: &Error) {
         if self.slots[index].ask.is_some() && matches!(error, Error::Timeout) {
-            self.slots[index].ask = Some(NextQuestion::everything(self.now + ASK_BATTERY_EVERY));
+            self.slots[index].ask = Some(NextQuestion::everything(self.next_ask(index)));
             self.mark_disconnected(index);
         } else {
             self.drop_handle(index);
@@ -158,6 +219,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Asks the device in slot `index` what is due.
     fn ask(&mut self, index: usize) {
+        let ask_again = self.next_ask(index);
         let slot = &mut self.slots[index];
         let (Some(next), Some(device)) = (slot.ask, slot.device.as_mut()) else {
             return;
@@ -175,7 +237,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(battery) => {
                 slot.ask = Some(NextQuestion {
                     question: Question::Battery,
-                    due: Some(self.now + ASK_BATTERY_EVERY),
+                    due: Some(ask_again),
                 });
                 slot.connected = true;
                 slot.lost_since = None;
@@ -190,7 +252,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             // It answers, but not as expected: keep what is known.
             Err(Error::Protocol { .. }) => {
                 slot.ask = Some(NextQuestion {
-                    due: Some(self.now + ASK_BATTERY_EVERY),
+                    due: Some(ask_again),
                     ..next
                 });
             }

@@ -329,7 +329,11 @@ where
         let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
     }
     start(&proxy);
-    state.borrow_mut().update_shell();
+    {
+        let mut state = state.borrow_mut();
+        state.update_shell();
+        state.follow_visibility(hwnd);
+    }
 
     let result = message_loop();
     // SAFETY: plain query of a handle.
@@ -676,6 +680,8 @@ struct WindowState<Model, Msg> {
     dpi: u32,
     tracking_mouse: bool,
     session: SessionPause,
+    /// Whether the app was last told that the window is on the screen.
+    visible: bool,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -698,6 +704,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             dpi: 96,
             tracking_mouse: false,
             session: SessionPause::default(),
+            visible: false,
         })
     }
 
@@ -741,6 +748,48 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             }
         }
         Some(override_result.unwrap_or(result))
+    }
+
+    /// Shows the window in front of the others.
+    fn show(&mut self, hwnd: HWND) {
+        bring_to_front(hwnd);
+        // Restoring a minimized window sends WM_SIZE while the state is
+        // borrowed; lay out again here instead.
+        self.resize(hwnd);
+        self.follow_visibility(hwnd);
+    }
+
+    /// Hides the window; the app keeps running.
+    fn hide(&mut self, hwnd: HWND) {
+        // SAFETY: `hwnd` is our window; the result is the earlier
+        // visibility, not an error.
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        self.follow_visibility(hwnd);
+    }
+
+    /// Tells the app when the window came on the screen or left it.
+    fn follow_visibility(&mut self, hwnd: HWND) {
+        // SAFETY: plain query of a window handle.
+        let shown = unsafe { IsWindowVisible(hwnd) }.as_bool();
+        // SAFETY: plain query of a window handle.
+        let visible = shown && !unsafe { IsIconic(hwnd) }.as_bool();
+        if visible == self.visible || self.hooks.closed.get() {
+            return;
+        }
+        // Before the first shell state nobody can be told; `run_app` asks
+        // again after it.
+        let Some(state) = &self.shell_host.current else {
+            return;
+        };
+        self.visible = visible;
+        let event = if visible {
+            state.on_window_visible.clone()
+        } else {
+            state.on_window_hidden.clone()
+        };
+        if let Some(event) = event {
+            self.dispatch(event);
+        }
     }
 
     /// Hands what the shell should show for the current model to the shell
@@ -804,25 +853,20 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 // The context menu's modal loop passed the wakes and paints that
                 // came meanwhile to the default handling; catch up on them.
                 self.read_proxy(hwnd);
+                // So did the messages about the size.
+                self.follow_visibility(hwnd);
                 Some(LRESULT(0))
             }
             WM_CLOSE if (self.hooks.close_to_background)(self.program.model()) => {
-                // SAFETY: `hwnd` is our window; the result is the earlier
-                // visibility, not an error.
-                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                self.hide(hwnd);
                 Some(LRESULT(0))
             }
             WM_APP_SHOW => {
-                bring_to_front(hwnd);
-                // Restoring a minimized window sends WM_SIZE while the state
-                // is borrowed; lay out again here instead.
-                self.resize(hwnd);
+                self.show(hwnd);
                 Some(LRESULT(0))
             }
             WM_APP_HIDE => {
-                // SAFETY: `hwnd` is our window; the result is the earlier
-                // visibility, not an error.
-                let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+                self.hide(hwnd);
                 Some(LRESULT(0))
             }
             WM_DESTROY => {
@@ -841,6 +885,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             WM_ERASEBKGND if self.painter.has_target() => Some(LRESULT(1)),
             WM_SIZE => {
                 self.resize(hwnd);
+                self.follow_visibility(hwnd);
                 Some(LRESULT(0))
             }
             WM_DPICHANGED => {

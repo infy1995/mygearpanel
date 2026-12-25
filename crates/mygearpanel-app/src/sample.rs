@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff,
-    PollingRate, Setting, SettingKind,
+    AutoShutOff, Battery, ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi,
+    DpiRange, DpiSegment, HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, PollingRate,
+    Setting, SettingKind, WheelFunction,
 };
 
 use crate::devices::DeviceView;
@@ -30,16 +31,22 @@ pub enum SampleState {
     NotConnected,
     /// A mouse, a keyboard and a headset.
     Several,
+    /// A headset with every setting.
+    Headset,
+    /// The same headset, switched off.
+    HeadsetOff,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
         Self::Several,
+        Self::Headset,
+        Self::HeadsetOff,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -51,6 +58,8 @@ impl SampleState {
             Self::Charging => "charging",
             Self::NotConnected => "not-connected",
             Self::Several => "several",
+            Self::Headset => "headset",
+            Self::HeadsetOff => "headset-off",
         }
     }
 
@@ -121,6 +130,12 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
         SampleState::Several => return vec![mouse, keyboard(), headset()],
+        SampleState::Headset => return vec![headset_with_settings()],
+        SampleState::HeadsetOff => {
+            let mut headset = headset_with_settings();
+            headset.connection = None;
+            return vec![headset];
+        }
     }
     vec![mouse]
 }
@@ -154,6 +169,43 @@ fn headset() -> DeviceView {
         true,
     );
     view.battery = Battery::new(62, false).ok();
+    view
+}
+
+/// A headset that keeps its settings itself, with one value for each.
+fn headset_with_settings() -> DeviceView {
+    let mut view = headset();
+    view.key = DeviceKey::new(0x10f5, 0x2287);
+    view.info.vendor_id = 0x10f5;
+    view.info.product_id = 0x2287;
+    "Stealth Pro II".clone_into(&mut view.info.name);
+    view.battery = Battery::new(99, false).ok();
+    let level = |percent| Level::new(percent).unwrap_or(Level::ZERO);
+    let settings = [
+        HeadsetSetting::AutoShutOff(AutoShutOff::After10Minutes),
+        HeadsetSetting::WakeOnMotion(true),
+        HeadsetSetting::MicSensitivity(level(100)),
+        HeadsetSetting::MicMonitoring(level(30)),
+        HeadsetSetting::NoiseGate(true),
+        HeadsetSetting::NoiseGateLevel(level(40)),
+        HeadsetSetting::HearingBoost(true),
+        HeadsetSetting::HearingBoostMode(HearingBoostMode::Footsteps),
+        HeadsetSetting::HearingBoostLevel(level(50)),
+        HeadsetSetting::NoiseCancellation(true),
+        HeadsetSetting::NoiseCancellationBalance(level(70)),
+        HeadsetSetting::Wheel(WheelFunction::GameChatMix),
+        HeadsetSetting::Button(ButtonFunction::NoiseCancellation),
+        HeadsetSetting::HubLight {
+            light: HubLight::First,
+            level: level(60),
+        },
+        HeadsetSetting::HubLight {
+            light: HubLight::Second,
+            level: level(60),
+        },
+    ];
+    view.settings = settings.map(Setting::Headset).to_vec();
+    view.supported = view.settings.iter().map(Setting::kind).collect();
     view
 }
 

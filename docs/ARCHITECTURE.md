@@ -98,13 +98,15 @@ know nothing about devices, and the drivers know nothing about windows. Only
     its left edge; long names end with an ellipsis) with Settings pinned at
     the bottom. A device page has the name, a muted line with the connection
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
-    tabs on) and sections: a muted semibold title above a borderless card.
+    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs` and
+    `headset_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
-    `connected`, `low-battery`, `charging`, `not-connected`, `several`).
+    `connected`, `low-battery`, `charging`, `not-connected`, `several`,
+    `headset`, `headset-off`; `--tab <number>` picks the tab).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on
@@ -238,11 +240,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   nothing of it is saved. One that never reports on its own
   (`Device::must_be_asked`, the same headset) is asked by the worker
   (`devices/asked.rs`): for everything when it is found, when the window is
-  shown, after unlocking or waking the computer and when its vendor app
-  stopped; for the battery every 5 minutes (`ASK_BATTERY_EVERY`). While the
-  session is locked, the computer sleeps or the vendor app runs it is not
-  asked, and no timer runs for it. Without an answer it is listed as not
-  connected, but its handle stays, because that belongs to the transmitter.
+  shown or its page opened, after unlocking or waking the computer and when
+  its vendor app stopped; for the battery, which also tells whether it is
+  on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),
+  every minute on the other pages (`ASK_WHILE_WINDOW_SHOWN_EVERY`) and every
+  5 minutes while the window is hidden or minimized (`ASK_BATTERY_EVERY`).
+  The window tells the app when it comes on the screen or leaves it, and
+  `app::shown` tells the worker what the user sees (`Command::SetShown`).
+  While the session is locked, the computer sleeps or the vendor app runs it
+  is not asked, and no timer runs for it. Without an answer it is listed as
+  not connected, but its handle stays, because that belongs to the
+  transmitter.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
   nothing else (`Device::is_waiting`). The worker lists it as disconnected and

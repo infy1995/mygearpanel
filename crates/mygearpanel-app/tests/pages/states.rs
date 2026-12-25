@@ -122,6 +122,7 @@ pub fn states(language: Language) -> Vec<State> {
     ]
     .into_iter()
     .chain(keyboard_states(language))
+    .chain(headset_states(language))
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
     .collect()
@@ -162,6 +163,28 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
             "keyboard-oled-not-connected",
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
         ),
+    ]
+}
+
+/// Returns the states of the headset page, by name: every tab, with the
+/// headset on and off.
+fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
+    let tab = |state, index| {
+        let msgs = [
+            Msg::DevicesChanged(devices_in(state)),
+            Msg::SelectTab(index),
+        ];
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        ("headset-sound", tab(SampleState::Headset, 0)),
+        ("headset-microphone", tab(SampleState::Headset, 1)),
+        ("headset-controls", tab(SampleState::Headset, 2)),
+        ("headset-device", tab(SampleState::Headset, 3)),
+        ("headset-off-sound", tab(SampleState::HeadsetOff, 0)),
+        ("headset-off-microphone", tab(SampleState::HeadsetOff, 1)),
+        ("headset-off-controls", tab(SampleState::HeadsetOff, 2)),
+        ("headset-off-device", tab(SampleState::HeadsetOff, 3)),
     ]
 }
 

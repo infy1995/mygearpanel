@@ -26,6 +26,9 @@ pub struct Options {
     /// with simulated mice ([`crate::simulated`]) and only that state is
     /// allowed.
     pub sample_devices: Option<SampleState>,
+    /// The tab of the sample device to show (`--tab <number>`, from 0); only
+    /// with `--screenshot`.
+    pub tab: usize,
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
     pub hidden: bool,
@@ -45,7 +48,8 @@ impl Options {
     /// # Errors
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
-    /// a path, a `--lang` without a supported language, an `--updated-to`
+    /// a path, a `--tab` without a number or without `--screenshot`, a
+    /// `--lang` without a supported language, an `--updated-to`
     /// without a version, an unknown sample state, or a sample state other
     /// than `connected` without `--screenshot`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
@@ -59,6 +63,12 @@ impl Options {
                     options.sample_devices = Some(parse_sample_state(
                         args.next_if(|value| !value.starts_with("--")),
                     )?);
+                }
+                "--tab" => {
+                    options.tab = args
+                        .next()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or_else(|| "--tab needs a number, from 0".to_owned())?;
                 }
                 "--hidden" => options.hidden = true,
                 "--screenshot" => {
@@ -89,6 +99,9 @@ impl Options {
         {
             let name = state.name();
             return Err(format!("--sample-devices {name} needs --screenshot"));
+        }
+        if options.tab != 0 && options.screenshot.is_none() {
+            return Err("--tab needs --screenshot".to_owned());
         }
         Ok(options)
     }
@@ -170,6 +183,21 @@ mod tests {
     }
 
     #[test]
+    fn options_tab_needs_a_number_and_screenshot() {
+        let options = parse(&["--screenshot", "o.png", "--tab", "2"]).unwrap();
+
+        assert_eq!(options.tab, 2);
+        assert_eq!(
+            parse(&["--screenshot", "o.png", "--tab", "x"]),
+            Err("--tab needs a number, from 0".to_owned())
+        );
+        assert_eq!(
+            parse(&["--tab", "2"]),
+            Err("--tab needs --screenshot".to_owned())
+        );
+    }
+
+    #[test]
     fn options_sample_devices_hidden_is_allowed() {
         let options = parse(&["--sample-devices", "--hidden"]).unwrap();
 
@@ -197,7 +225,7 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several)".to_owned())
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off)".to_owned())
         );
     }
 

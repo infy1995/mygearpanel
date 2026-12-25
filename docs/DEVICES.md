@@ -45,8 +45,8 @@ them: [protocols/steelseries.md](protocols/steelseries.md).
 | Stealth Pro II | headset | USB transmitter (USB `10F5:2287`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
 <!-- devices:turtle-beach:end -->
 
-The app shows the headset and its battery; a page for its settings comes next.
-The protocol behind them: [protocols/turtle-beach.md](protocols/turtle-beach.md).
+The app has every setting except the equalizers, which come next. The protocol
+behind them: [protocols/turtle-beach.md](protocols/turtle-beach.md).
 
 The headset stores its settings itself, so MyGearPanel reads them and saves
 nothing. While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone:

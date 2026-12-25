@@ -153,6 +153,8 @@ pub struct Level(u8);
 impl Level {
     /// Highest level.
     pub const MAX: u8 = 100;
+    /// The lowest level.
+    pub const ZERO: Self = Self(0);
 
     /// Creates a level, or returns `None` above [`Level::MAX`].
     ///

@@ -64,6 +64,10 @@ pub struct ShellState<Msg> {
     pub on_session_paused: Option<Msg>,
     /// Sent when the desktop session unlocks and the computer is awake.
     pub on_session_resumed: Option<Msg>,
+    /// Sent when the window comes on the screen, also at start.
+    pub on_window_visible: Option<Msg>,
+    /// Sent when the window is hidden or minimized.
+    pub on_window_hidden: Option<Msg>,
     /// Menu shared by the tray icon and the widgets.
     pub menu: Vec<MenuItem<Msg>>,
 }
