@@ -6,9 +6,9 @@
 use std::path::PathBuf;
 
 use mygearpanel_core::{
-    AutoShutOff, Battery, ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi,
-    DpiRange, DpiSegment, HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, PollingRate,
-    Setting, SettingKind, WheelFunction,
+    AutoShutOff, Band, Battery, ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind,
+    Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting, HearingBoostMode,
+    HubLight, Level, LiftOff, MicPreset, PollingRate, Setting, SettingKind, WheelFunction,
 };
 
 use crate::devices::DeviceView;
@@ -193,6 +193,8 @@ fn headset_with_settings() -> DeviceView {
         HeadsetSetting::HearingBoostLevel(level(50)),
         HeadsetSetting::NoiseCancellation(true),
         HeadsetSetting::NoiseCancellationBalance(level(70)),
+        HeadsetSetting::GamePreset(GamePreset::Bass),
+        HeadsetSetting::MicPreset(MicPreset::Custom),
         HeadsetSetting::Wheel(WheelFunction::GameChatMix),
         HeadsetSetting::Button(ButtonFunction::NoiseCancellation),
         HeadsetSetting::HubLight {
@@ -204,7 +206,25 @@ fn headset_with_settings() -> DeviceView {
             level: level(60),
         },
     ];
-    view.settings = settings.map(Setting::Headset).to_vec();
+    let bands = |equalizer, gains: [i8; 10]| {
+        Band::all().zip(gains).filter_map(move |(band, tenths)| {
+            let gain = Gain::new(tenths)?;
+            Some(HeadsetSetting::EqualizerBand {
+                equalizer,
+                band,
+                gain,
+            })
+        })
+    };
+    view.settings = settings
+        .into_iter()
+        .chain(bands(Equalizer::Game, [60, 50, 40, 20, 0, 0, 0, 0, 0, 0]))
+        .chain(bands(
+            Equalizer::Mic,
+            [-40, -35, -11, 0, 10, 20, 40, 50, 40, 20],
+        ))
+        .map(Setting::Headset)
+        .collect();
     view.supported = view.settings.iter().map(Setting::kind).collect();
     view
 }

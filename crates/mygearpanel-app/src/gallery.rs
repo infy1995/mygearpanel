@@ -10,8 +10,8 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Label, NavItem, ProgressBar,
-    RingGauge, Sidebar, StatTile, Switch, Tabs,
+    Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, NavItem,
+    ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Space, TextRole};
 
@@ -21,6 +21,9 @@ use crate::sample::{MOUSE_NAME, sample_dpi};
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
+
+/// Frequencies of the bands of the sample [`Equalizer`], in hertz.
+const FREQUENCIES: [u16; 5] = [63, 250, 1000, 1600, 16000];
 
 /// Sample colors shown in the [`ColorSwatch`] section.
 const SWATCH_COLORS: [u32; 6] = [
@@ -61,6 +64,8 @@ pub struct Gallery {
     pub switch: bool,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
+    /// Gains of the sample equalizer, in tenths of a decibel.
+    pub gains: [i32; 5],
 }
 
 impl Default for Gallery {
@@ -73,6 +78,7 @@ impl Default for Gallery {
             sensitivity: 1600,
             switch: false,
             swatch: 3,
+            gains: [60, 35, 0, -20, -45],
         }
     }
 }
@@ -94,6 +100,8 @@ pub enum GalleryMsg {
     ToggleSwitch,
     /// A color swatch was picked.
     SelectSwatch(usize),
+    /// A band of the sample equalizer (its index) was set to a gain.
+    SetGain(usize, i32),
     /// The action of a sample banner was clicked; the banner stays.
     DismissSample,
 }
@@ -107,6 +115,12 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
         }
         GalleryMsg::ToggleSwitch => {
             gallery.switch = !gallery.switch;
+            return;
+        }
+        GalleryMsg::SetGain(band, tenths) => {
+            if let Some(gain) = gallery.gains.get_mut(band) {
+                *gain = tenths;
+            }
             return;
         }
         GalleryMsg::DismissSample => return,
@@ -157,6 +171,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Card, Choices", settings(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
+            section("Equalizer", equalizers(gallery, strings)),
             section("ColorSwatch", color_swatches(gallery)),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
@@ -284,6 +299,30 @@ fn banners(strings: &Strings) -> Element<Msg> {
         .into(),
     ])
     .spacing(Space::S)
+}
+
+/// Returns an equalizer and its disabled look.
+fn equalizers(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let equalizer = |enabled| {
+        gallery.gains.iter().zip(FREQUENCIES).enumerate().fold(
+            Equalizer::new(90, 5, strings.gain).enabled(enabled),
+            |equalizer, (band, (&gain, hertz))| {
+                equalizer.band((strings.frequency)(hertz), gain, move |tenths| {
+                    gallery_msg(GalleryMsg::SetGain(band, tenths))
+                })
+            },
+        )
+    };
+    equal_row(vec![
+        Card::new()
+            .title(strings.equalizer)
+            .child(equalizer(true))
+            .into(),
+        Card::new()
+            .title(strings.disabled)
+            .child(equalizer(false))
+            .into(),
+    ])
 }
 
 /// Returns an enabled slider and switch, and their disabled looks.
@@ -442,6 +481,16 @@ mod tests {
         update(&mut gallery, GalleryMsg::SetSensitivity(800));
 
         assert_eq!(gallery.sensitivity, 800);
+    }
+
+    #[test]
+    fn gallery_update_sets_gain_of_a_band() {
+        let mut gallery = Gallery::default();
+
+        update(&mut gallery, GalleryMsg::SetGain(1, -15));
+        update(&mut gallery, GalleryMsg::SetGain(9, 15));
+
+        assert_eq!(gallery.gains, [60, -15, 0, -20, -45]);
     }
 
     #[test]

@@ -55,6 +55,17 @@ pub(crate) const EN: Strings = Strings {
     hub_lights: "Charging hub lights",
     hub_light_first: "Light 1",
     hub_light_second: "Light 2",
+    equalizer: "Equalizer (dB)",
+    preset_signature: "Signature",
+    preset_bass: "Bass",
+    preset_bass_and_treble: "Bass and treble",
+    preset_vocal: "Voices",
+    preset_full: "Full",
+    preset_clear: "Clear",
+    preset_smooth: "Smooth",
+    preset_custom: "Custom",
+    gain,
+    frequency,
     setting_auto_shut_off: "auto shut-off",
     setting_wake_on_motion: "wake on motion",
     setting_mic_sensitivity: "microphone sensitivity",
@@ -189,6 +200,14 @@ fn tray_more(count: usize) -> String {
 
 fn battery_not_connected(name: &str, percent: u8) -> String {
     format!("{name}: not connected, last {percent}%")
+}
+
+fn gain(tenths: i32) -> String {
+    crate::gain(tenths, '.')
+}
+
+fn frequency(hertz: u16) -> String {
+    crate::frequency(hertz, '.')
 }
 
 fn battery_last(percent: u8) -> String {

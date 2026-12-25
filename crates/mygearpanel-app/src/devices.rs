@@ -1167,7 +1167,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .note(|| format!("apply {setting:?}: {}", outcome(&result)));
         match result {
             Ok(()) => {
-                if self.slots[index].kept.is_some() {
+                let keeps = self.slots[index].kept.is_some();
+                if keeps {
                     self.read_kept_settings(index);
                 } else {
                     let connection = self.slots[index].connection;
@@ -1175,6 +1176,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.schedule_save();
                 }
                 self.publish();
+                if keeps {
+                    self.report(Msg::SettingTaken(key, setting));
+                }
             }
             Err(error) => {
                 self.report(failure(FailureReason::from_error(&error)));
@@ -6681,8 +6685,11 @@ mod tests {
             .send(Command::Apply(HEADSET_KEY, monitoring(30)))
             .unwrap();
         harness.turn_at(Duration::from_secs(5));
+        let last = harness.messages.lock().unwrap().last().cloned();
         harness.worker.finish();
 
+        // After the report of its values, so the page never shows the old one.
+        assert_eq!(last, Some(Msg::SettingTaken(HEADSET_KEY, monitoring(30))));
         assert_eq!(take_calls(&state), ["apply"]);
         let view = harness.last_view_for(HEADSET_KEY).unwrap();
         assert_eq!(view.settings, [monitoring(30)]);

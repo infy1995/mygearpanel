@@ -228,7 +228,7 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
         let Setting::Headset(setting) = setting else {
             return Err(Error::UnsupportedSetting(kind));
         };
-        let (_, key) = address(setting.kind());
+        let (record, key) = address(setting.kind());
         let Some(value) = encode_value(setting) else {
             return Err(Error::InvalidValue {
                 setting: kind,
@@ -255,6 +255,11 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
                 Some(old) => self.values.insert(key, old),
                 None => self.values.remove(&key),
             };
+        } else if matches!(record, Record::GameEqualizer | Record::MicEqualizer) {
+            // A preset changes every band and a band the preset, and a gain
+            // is rounded. The change itself was taken, so without an answer
+            // now the values come with a later request.
+            let _ = self.fetch(&[record]);
         }
         result
     }

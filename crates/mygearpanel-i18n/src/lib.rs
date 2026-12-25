@@ -117,6 +117,34 @@ pub enum PluralCategory {
     Other,
 }
 
+/// Returns `tenths` as a number with a sign and at most one place after
+/// `separator`, e.g. "+3.5".
+fn gain(tenths: i32, separator: char) -> String {
+    let sign = match tenths.signum() {
+        1 => "+",
+        -1 => "-",
+        _ => "",
+    };
+    format!("{sign}{}", decimal(tenths.unsigned_abs(), separator))
+}
+
+/// Returns `hertz` as people write it on an equalizer, e.g. "250" or "1.6k".
+fn frequency(hertz: u16, separator: char) -> String {
+    if hertz < 1000 {
+        return hertz.to_string();
+    }
+    format!("{}k", decimal(u32::from(hertz) / 100, separator))
+}
+
+/// Returns `tenths` with one place after `separator`, or none for a whole
+/// number.
+fn decimal(tenths: u32, separator: char) -> String {
+    match tenths % 10 {
+        0 => (tenths / 10).to_string(),
+        rest => format!("{}{separator}{rest}", tenths / 10),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +266,19 @@ mod tests {
     }
 
     #[test]
+    fn strings_write_gains_and_frequencies_in_the_language() {
+        let english = Language::English.strings();
+        let polish = Language::Polish.strings();
+
+        let gains = [-90, -11, -5, 0, 35, 60].map(english.gain);
+        assert_eq!(gains, ["-9", "-1.1", "-0.5", "0", "+3.5", "+6"]);
+        let frequencies = [32, 630, 1000, 1600, 16000].map(english.frequency);
+        assert_eq!(frequencies, ["32", "630", "1k", "1.6k", "16k"]);
+        assert_eq!((polish.gain)(35), "+3,5");
+        assert_eq!((polish.frequency)(1600), "1,6k");
+    }
+
+    #[test]
     fn strings_pl_and_en_have_headset_texts() {
         let texts = |strings: &Strings| {
             [
@@ -274,6 +315,14 @@ mod tests {
                 strings.hub_lights,
                 strings.hub_light_first,
                 strings.hub_light_second,
+                strings.equalizer,
+                strings.preset_bass,
+                strings.preset_bass_and_treble,
+                strings.preset_vocal,
+                strings.preset_full,
+                strings.preset_clear,
+                strings.preset_smooth,
+                strings.preset_custom,
                 strings.setting_auto_shut_off,
                 strings.setting_wake_on_motion,
                 strings.setting_mic_sensitivity,

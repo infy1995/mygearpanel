@@ -6,8 +6,8 @@
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, Lighting, RgbColor, Setting,
-    SettingKind,
+    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
+    MicPreset, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
@@ -187,7 +187,7 @@ pub struct Model {
     pub pending_lighting: Vec<(DeviceKey, Lighting)>,
     /// Brightness asked of a device that the worker has not reported yet.
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
-    /// Settings asked of a headset that it has not reported yet.
+    /// Settings asked of a headset that it has not taken yet.
     pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
     /// Last static RGB color chosen or reported for a device, recalled when
     /// switching back from onboard to static lighting.
@@ -302,6 +302,9 @@ pub enum Msg {
     SearchingDevices,
     /// The device worker reports the devices it knows.
     DevicesChanged(Vec<DeviceView>),
+    /// A device that keeps its settings itself took this one; the value it
+    /// has now was reported before.
+    SettingTaken(DeviceKey, Setting),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// The settings or the preferences were not saved; the values stay in
@@ -429,6 +432,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::DevicesChanged(views) => devices_changed(model, views),
+        Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
         Msg::ApplyFailed(failure) => {
             apply_failed(model, failure);
             Effect::None
@@ -480,6 +484,14 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
     }
+}
+
+/// Shows what `device` reported in place of the `setting` asked of it.
+fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect {
+    model
+        .pending_headset
+        .retain(|&(key, asked)| key != device || Setting::Headset(asked) != setting);
+    Effect::None
 }
 
 /// Shows the page of the device at `index`, on its first tab if another one
@@ -745,12 +757,11 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
                 && keyboard_page::brightness(view) != Some(expected)
         })
     });
-    model.pending_headset.retain(|&(key, expected)| {
-        views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && !headset_page::reported(view).any(|setting| setting == expected)
-        })
+    // What it took goes with `Msg::SettingTaken`: the headset may round it.
+    model.pending_headset.retain(|&(key, _)| {
+        views
+            .iter()
+            .any(|view| view.key == key && view.connection.is_some())
     });
     for view in &views {
         if let Some(Lighting::Static(color)) = keyboard_page::lighting(view) {
@@ -870,6 +881,11 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_brightness.retain(|&(key, _)| key != device);
             model.pending_brightness.push((device, brightness));
         }
+        // The chosen button of bands the user set: only the headset picks it.
+        Setting::Headset(
+            HeadsetSetting::GamePreset(GamePreset::Custom)
+            | HeadsetSetting::MicPreset(MicPreset::Custom),
+        ) => return Effect::None,
         Setting::Headset(setting) => {
             model
                 .pending_headset
@@ -1406,6 +1422,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
+    use mygearpanel_core::{Band, Equalizer, Gain};
     use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::{RecordingCanvas, Theme};
 
@@ -2302,15 +2319,65 @@ mod tests {
             &mut model,
             Msg::ApplySetting(headset.key, mic_monitoring(60)),
         );
-        let mut reported = headset;
+        let mut reported = headset.clone();
         for setting in &mut reported.settings {
             if setting.kind() == mic_monitoring(0).kind() {
                 *setting = mic_monitoring(60);
             }
         }
         update(&mut model, Msg::DevicesChanged(vec![reported]));
+        update(
+            &mut model,
+            Msg::SettingTaken(headset.key, mic_monitoring(60)),
+        );
         assert_eq!(model.pending_headset, []);
         assert_eq!(field_after(&model, name), "60");
+    }
+
+    #[test]
+    fn view_headset_band_shows_the_value_the_headset_took() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
+        let band = |tenths| {
+            Setting::Headset(HeadsetSetting::EqualizerBand {
+                equalizer: Equalizer::Game,
+                band: Band::all().last().unwrap(),
+                gain: Gain::new(tenths).unwrap(),
+            })
+        };
+        let has =
+            |model: &Model, text: &str| content_texts(model).iter().any(|shown| shown == text);
+
+        update(&mut model, Msg::ApplySetting(headset.key, band(-35)));
+        assert!(has(&model, "-3.5"));
+        for setting in &mut headset.settings {
+            if setting.kind() == band(0).kind() {
+                *setting = band(-30);
+            }
+        }
+        update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+        update(&mut model, Msg::SettingTaken(headset.key, band(-35)));
+
+        assert!(!has(&model, "-3.5"));
+        assert!(has(&model, "-3"));
+    }
+
+    #[test]
+    fn view_headset_custom_preset_shows_only_while_chosen_and_sends_nothing() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
+        let custom = Setting::Headset(HeadsetSetting::GamePreset(GamePreset::Custom));
+        let text = model.strings().preset_custom.to_owned();
+        assert!(!content_texts(&model).contains(&text));
+        for setting in &mut headset.settings {
+            if setting.kind() == custom.kind() {
+                *setting = custom;
+            }
+        }
+        update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+
+        assert!(content_texts(&model).contains(&text));
+        let effect = update(&mut model, Msg::ApplySetting(headset.key, custom));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(model.pending_headset, []);
     }
 
     #[test]

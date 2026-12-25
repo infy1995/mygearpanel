@@ -237,9 +237,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   already installed.
   Some devices are the other way round. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach headset) is read on connect and
-  nothing of it is saved. One that never reports on its own
-  (`Device::must_be_asked`, the same headset) is asked by the worker
-  (`devices/asked.rs`): for everything when it is found, when the window is
+  nothing of it is saved. It may take another value than the one sent (it
+  rounds the gains of its equalizers), so the page shows the asked value only
+  until `Msg::SettingTaken`, and then what the device has. One that never
+  reports on its own (`Device::must_be_asked`, the same headset) is asked by
+  the worker (`devices/asked.rs`): for everything when it is found, when the window is
   shown or its page opened, after unlocking or waking the computer and when
   its vendor app stopped; for the battery, which also tells whether it is
   on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),

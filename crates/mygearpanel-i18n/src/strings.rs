@@ -132,6 +132,29 @@ pub struct Strings {
     pub hub_light_first: &'static str,
     /// Slider for the second light: "Light 2".
     pub hub_light_second: &'static str,
+    /// Card with an equalizer; its values are in decibels: "Equalizer (dB)".
+    pub equalizer: &'static str,
+    /// Equalizer preset with the sound its maker tuned; a name, not translated.
+    pub preset_signature: &'static str,
+    /// Equalizer preset for the game sound: "Bass".
+    pub preset_bass: &'static str,
+    /// Equalizer preset for the game sound: "Bass and treble".
+    pub preset_bass_and_treble: &'static str,
+    /// Equalizer preset for the game sound: "Voices".
+    pub preset_vocal: &'static str,
+    /// Equalizer preset for the microphone: "Full".
+    pub preset_full: &'static str,
+    /// Equalizer preset for the microphone: "Clear".
+    pub preset_clear: &'static str,
+    /// Equalizer preset for the microphone: "Smooth".
+    pub preset_smooth: &'static str,
+    /// Shown as the preset when the user set the bands: "Custom".
+    pub preset_custom: &'static str,
+    /// Gain of an equalizer band, given in tenths of a decibel: "+3.5".
+    pub gain: fn(i32) -> String,
+    /// Short name of an equalizer band, given its frequency in hertz: "250",
+    /// "1.6k".
+    pub frequency: fn(u16) -> String,
     /// Name of a setting of a headset in a message about a failure:
     /// "auto shut-off".
     pub setting_auto_shut_off: &'static str,

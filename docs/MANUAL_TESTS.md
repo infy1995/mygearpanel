@@ -142,7 +142,9 @@ still to be done by hand.
     shows every setting. Quit Swarm II: the headset is connected again without
     a click. Change one setting on each tab (Sound,
     Microphone, Controls, Device) and put it back: the headset follows, and
-    after hiding and showing the window the page shows the same values. Turn
+    after hiding and showing the window the page shows the same values. Drag
+    a band of each equalizer: the value follows the mouse, and after the release
+    the preset is "Custom"; choose a preset: all bands move to it. Turn
     the wheel or press the button, then hide and show the window: the page
     shows what changed.
 

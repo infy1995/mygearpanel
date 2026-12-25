@@ -5,12 +5,12 @@
 //! that was not read yet (the headset is off) is left out.
 
 use mygearpanel_core::{
-    AutoShutOff, ButtonFunction, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight,
-    Level, Setting, SettingKind, WheelFunction,
+    AutoShutOff, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind,
+    HearingBoostMode, HubLight, Level, MicPreset, Setting, SettingKind, WheelFunction,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Card, Choices, Switch};
+use mygearpanel_ui::widget::{self, Card, Choices, Switch};
 
 use crate::app::{DeviceTab, Msg};
 use crate::devices::DeviceView;
@@ -40,6 +40,31 @@ const BUTTON_FUNCTIONS: [ButtonFunction; 3] = [
     ButtonFunction::NoiseGate,
 ];
 
+/// Presets for the game sound, in the order shown.
+const GAME_PRESETS: [GamePreset; 4] = [
+    GamePreset::Signature,
+    GamePreset::Bass,
+    GamePreset::BassAndTreble,
+    GamePreset::Vocal,
+];
+
+/// Presets for the microphone, in the order shown.
+const MIC_PRESETS: [MicPreset; 4] = [
+    MicPreset::Signature,
+    MicPreset::Full,
+    MicPreset::Clarity,
+    MicPreset::Smooth,
+];
+
+/// Frequencies of the bands of the game equalizer, in hertz.
+const GAME_FREQUENCIES: [u16; 10] = [32, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+/// Frequencies of the bands of the microphone equalizer, in hertz.
+const MIC_FREQUENCIES: [u16; 10] = [100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300];
+
+/// Distance between two gains a band can be set to, in tenths of a decibel.
+const GAIN_STEP: i32 = 5;
+
 /// When the headset can switch itself off, in the order shown.
 const AUTO_SHUT_OFFS: [AutoShutOff; 5] = [
     AutoShutOff::Never,
@@ -60,14 +85,14 @@ pub(crate) fn tabs(view: &DeviceView) -> impl Iterator<Item = DeviceTab> {
     .into_iter()
     .filter(|&tab| {
         view.supported.iter().any(|kind| match kind {
-            SettingKind::Headset(kind) => tab_of(*kind) == Some(tab),
+            SettingKind::Headset(kind) => tab_of(*kind) == tab,
             _ => false,
         })
     })
 }
 
-/// Returns the tab that shows `kind`, or `None` for what has no control yet.
-const fn tab_of(kind: HeadsetSettingKind) -> Option<DeviceTab> {
+/// Returns the tab that shows `kind`.
+const fn tab_of(kind: HeadsetSettingKind) -> DeviceTab {
     use HeadsetSettingKind as Kind;
 
     match kind {
@@ -75,13 +100,17 @@ const fn tab_of(kind: HeadsetSettingKind) -> Option<DeviceTab> {
         | Kind::NoiseCancellationBalance
         | Kind::HearingBoost
         | Kind::HearingBoostMode
-        | Kind::HearingBoostLevel => Some(DeviceTab::Sound),
-        Kind::MicSensitivity | Kind::MicMonitoring | Kind::NoiseGate | Kind::NoiseGateLevel => {
-            Some(DeviceTab::Microphone)
-        }
-        Kind::Wheel | Kind::Button => Some(DeviceTab::Controls),
-        Kind::AutoShutOff | Kind::WakeOnMotion | Kind::HubLight(_) => Some(DeviceTab::Device),
-        Kind::GamePreset | Kind::MicPreset | Kind::EqualizerBand(..) => None,
+        | Kind::HearingBoostLevel
+        | Kind::GamePreset
+        | Kind::EqualizerBand(Equalizer::Game, _) => DeviceTab::Sound,
+        Kind::MicSensitivity
+        | Kind::MicMonitoring
+        | Kind::NoiseGate
+        | Kind::NoiseGateLevel
+        | Kind::MicPreset
+        | Kind::EqualizerBand(Equalizer::Mic, _) => DeviceTab::Microphone,
+        Kind::Wheel | Kind::Button => DeviceTab::Controls,
+        Kind::AutoShutOff | Kind::WakeOnMotion | Kind::HubLight(_) => DeviceTab::Device,
     }
 }
 
@@ -123,11 +152,19 @@ pub(crate) fn tab(
         strings,
     };
     let cards = match tab {
-        DeviceTab::Sound => [page.noise_cancellation(), page.hearing_boost()],
-        DeviceTab::Microphone => [page.microphone(), page.noise_gate()],
-        DeviceTab::Controls => [page.wheel(), page.button()],
-        DeviceTab::Device => [page.power(), page.hub_lights()],
-        DeviceTab::Settings | DeviceTab::Lighting | DeviceTab::Oled => [None, None],
+        DeviceTab::Sound => vec![
+            page.noise_cancellation(),
+            page.hearing_boost(),
+            page.equalizer(Equalizer::Game),
+        ],
+        DeviceTab::Microphone => vec![
+            page.microphone(),
+            page.noise_gate(),
+            page.equalizer(Equalizer::Mic),
+        ],
+        DeviceTab::Controls => vec![page.wheel(), page.button()],
+        DeviceTab::Device => vec![page.power(), page.hub_lights()],
+        DeviceTab::Settings | DeviceTab::Lighting | DeviceTab::Oled => Vec::new(),
     };
     let cards: Vec<Element<Msg>> = cards.into_iter().flatten().collect();
     let note = (!cards.is_empty()).then_some(strings.values_kept_by_headset);
@@ -326,6 +363,97 @@ impl Page<'_> {
         Some(card.child(muted(strings.noise_gate_hint)).into())
     }
 
+    fn equalizer(&self, equalizer: Equalizer) -> Option<Element<Msg>> {
+        let strings = self.strings;
+        let (presets, frequencies) = match equalizer {
+            Equalizer::Game => (self.game_presets(), GAME_FREQUENCIES),
+            Equalizer::Mic => (self.mic_presets(), MIC_FREQUENCIES),
+        };
+        let gain = strings.gain;
+        let mut bands =
+            widget::Equalizer::new(i32::from(Gain::MAX), GAIN_STEP, gain).enabled(self.enabled);
+        let mut found = false;
+        for setting in &self.settings {
+            let HeadsetSetting::EqualizerBand {
+                equalizer: of,
+                band,
+                gain,
+            } = *setting
+            else {
+                continue;
+            };
+            if of != equalizer {
+                continue;
+            }
+            let Some(&hertz) = frequencies.get(usize::from(band.index())) else {
+                continue;
+            };
+            found = true;
+            let key = self.key;
+            let name = (strings.frequency)(hertz);
+            bands = bands.band(name, i32::from(gain.get()), move |tenths| {
+                // The widget stays within the highest and the lowest gain.
+                let gain = i8::try_from(tenths)
+                    .ok()
+                    .and_then(Gain::new)
+                    .unwrap_or(gain);
+                change(
+                    key,
+                    HeadsetSetting::EqualizerBand {
+                        equalizer,
+                        band,
+                        gain,
+                    },
+                )
+            });
+        }
+        if !found && presets.is_none() {
+            return None;
+        }
+        let mut card = Card::new().title(strings.equalizer);
+        if let Some(presets) = presets {
+            card = card.child(presets);
+        }
+        if found {
+            card = card.child(bands);
+        }
+        Some(card.into())
+    }
+
+    fn game_presets(&self) -> Option<Choices<Msg>> {
+        let strings = self.strings;
+        let current = self.find(|setting| match setting {
+            HeadsetSetting::GamePreset(preset) => Some(preset),
+            _ => None,
+        })?;
+        let label = |preset| match preset {
+            GamePreset::Custom => strings.preset_custom,
+            GamePreset::Signature => strings.preset_signature,
+            GamePreset::Bass => strings.preset_bass,
+            GamePreset::BassAndTreble => strings.preset_bass_and_treble,
+            GamePreset::Vocal => strings.preset_vocal,
+        };
+        let presets = with_custom(&GAME_PRESETS, current, GamePreset::Custom);
+        Some(self.choices(&presets, current, true, label, HeadsetSetting::GamePreset))
+    }
+
+    fn mic_presets(&self) -> Option<Choices<Msg>> {
+        let strings = self.strings;
+        let current = self.find(|setting| match setting {
+            HeadsetSetting::MicPreset(preset) => Some(preset),
+            _ => None,
+        })?;
+        let label = |preset| match preset {
+            MicPreset::Custom => strings.preset_custom,
+            MicPreset::Signature => strings.preset_signature,
+            MicPreset::Full => strings.preset_full,
+            MicPreset::Clarity => strings.preset_clear,
+            MicPreset::Smooth => strings.preset_smooth,
+        };
+        let presets = with_custom(&MIC_PRESETS, current, MicPreset::Custom);
+        Some(self.choices(&presets, current, true, label, HeadsetSetting::MicPreset))
+    }
+
     fn wheel(&self) -> Option<Element<Msg>> {
         let strings = self.strings;
         let current = self.find(|setting| match setting {
@@ -424,6 +552,13 @@ impl Page<'_> {
         }
         found.then(|| card.into())
     }
+}
+
+/// Returns `presets`, and `custom` after them while it is the `current` one:
+/// the headset chooses it when a band is moved.
+fn with_custom<T: Copy + PartialEq>(presets: &[T], current: T, custom: T) -> Vec<T> {
+    let custom = (current == custom).then_some(custom);
+    presets.iter().copied().chain(custom).collect()
 }
 
 /// Returns the message that asks the headset `key` to take `setting`.

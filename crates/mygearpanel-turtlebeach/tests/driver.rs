@@ -398,10 +398,11 @@ mod tests {
         link.0.borrow_mut().notification =
             Some(r#"{"UP":"AQG","KVP":{"1210":"0","1220":"50","12c0":""}}"#.to_owned());
 
+        link.set_record("AQG", r#""1210":"0","1220":"50""#);
+
         headset
             .apply(Setting::Headset(first_band_gain(51)))
             .unwrap();
-        headset.battery().unwrap();
 
         let kind = HeadsetSettingKind::EqualizerBand(Equalizer::Game, first_band());
         assert_eq!(read(&mut headset, kind), first_band_gain(50));
@@ -409,6 +410,25 @@ mod tests {
             read(&mut headset, HeadsetSettingKind::GamePreset),
             HeadsetSetting::GamePreset(GamePreset::Custom)
         );
+    }
+
+    #[test]
+    fn apply_preset_reads_the_bands_it_changed() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.take_requests();
+        link.set_record("AQG", r#""1210":"2","1220":"60""#);
+
+        headset
+            .apply(Setting::Headset(HeadsetSetting::GamePreset(
+                GamePreset::Bass,
+            )))
+            .unwrap();
+
+        assert_eq!(link.take_requests(), [r#"{"0x1210":"2"}"#, "AQG"]);
+        let kind = HeadsetSettingKind::EqualizerBand(Equalizer::Game, first_band());
+        assert_eq!(read(&mut headset, kind), first_band_gain(60));
     }
 
     #[test]
