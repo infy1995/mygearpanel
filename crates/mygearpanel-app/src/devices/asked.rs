@@ -307,6 +307,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.lose_link(index, &error);
             }
         }
+        // Events that came with the answers wake nobody.
+        self.events_waiting = true;
         self.publish();
     }
 

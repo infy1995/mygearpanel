@@ -66,8 +66,14 @@ The app has a page with both settings; the `mygearpanel-cli` command
 
 The keyboard stores its settings itself, so MyGearPanel reads them and saves
 nothing. While Corsair iCUE runs, MyGearPanel leaves the keyboard alone: only one
-of the two programs can control it. Colors, effects, the wheel and the G keys
-are not supported yet.
+of the two programs can control it.
+
+One color for all lights, the function of the wheel and the G keys (as the keys
+F13 to F18) work while MyGearPanel controls the keyboard. That is off until you
+choose it on the page of the keyboard. MyGearPanel then receives every key press
+from the keyboard; it does not store, log or send them. The profiles and macros
+stored in the keyboard rest meanwhile. Effects and a color for each key are not
+supported yet.
 
 ## Untested
 

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 
 use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
+use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
@@ -127,6 +128,7 @@ pub fn states(language: Language) -> Vec<State> {
     ]
     .into_iter()
     .chain(keyboard_states(language))
+    .chain(controlled_keyboard_states(language))
     .chain(headset_states(language))
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
@@ -170,13 +172,13 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         (
             "keyboard-device",
-            keyboard(corsair_keyboard(), vec![Msg::SelectTab(1)]),
+            keyboard(corsair_keyboard(), vec![Msg::SelectTab(2)]),
         ),
         (
             "keyboard-help",
             keyboard(
                 corsair_keyboard(),
-                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::PollingRate)],
+                vec![Msg::SelectTab(2), Msg::ToggleHelp(HelpTopic::PollingRate)],
             ),
         ),
         (
@@ -187,7 +189,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
                     restarts: true,
                     ..corsair_keyboard()
                 },
-                vec![Msg::SelectTab(1)],
+                vec![Msg::SelectTab(2)],
             ),
         ),
         (
@@ -205,7 +207,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
                     ..corsair_keyboard()
                 },
                 vec![
-                    Msg::SelectTab(1),
+                    Msg::SelectTab(2),
                     Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
                 ],
             ),
@@ -213,6 +215,50 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-oled-not-connected",
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
+        ),
+    ]
+}
+
+/// Returns the states of a keyboard that MyGearPanel can control, by name.
+fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
+    let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        (
+            "keyboard-controlled",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::ChangeControl(
+                    corsair_keyboard().key,
+                    ControlChange::Enabled(true),
+                )],
+            ),
+        ),
+        (
+            "keyboard-control-help",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::ToggleHelp(HelpTopic::Control)],
+            ),
+        ),
+        (
+            "keyboard-keys",
+            keyboard(
+                corsair_keyboard(),
+                vec![
+                    Msg::SelectTab(1),
+                    Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true)),
+                ],
+            ),
+        ),
+        (
+            "keyboard-keys-help",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::GKeys)],
+            ),
         ),
     ]
 }
@@ -293,6 +339,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         last_connection: Connection::Wired,
         keeps_settings: false,
         restarts: false,
+        layout: None,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

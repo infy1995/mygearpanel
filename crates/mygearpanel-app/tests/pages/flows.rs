@@ -8,6 +8,7 @@ use std::rc::Rc;
 use mygearpanel_app::app::{
     self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
+use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
@@ -962,6 +963,41 @@ fn many_devices_tab_scrolls_the_sidebar_to_the_focused_one() {
     assert_eq!(app.clickables(&name).len(), 1);
     app.key(Key::Activate);
     assert_eq!(app.model().selected_device, last);
+}
+
+#[test]
+fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+
+    // The keyboard is in control: no other wheel function can be picked.
+    assert!(!config(&app).enabled);
+    app.click(strings.keys);
+    assert_eq!(app.clickables(strings.wheel_volume), []);
+    app.effects();
+
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.key(Key::Activate);
+    assert!(config(&app).enabled);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+
+    app.click(strings.wheel_volume);
+    assert_eq!(config(&app).wheel, WheelAction::Volume);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+
+    let red = RgbColor::new(255, 0, 0);
+    app.click(strings.lighting);
+    app.effects();
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Color(red)));
+    app.key(Key::Activate);
+    assert_eq!(config(&app).color, red);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+    // The same color again is nothing to send.
+    app.key(Key::Activate);
+    assert_eq!(app.effects(), []);
 }
 
 #[test]

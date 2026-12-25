@@ -240,6 +240,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`Device::keeps_settings`, the Turtle Beach headset and the Corsair keyboard)
   is read on connect, when the window is shown or its page opened, after a
   change and when the session is unlocked; nothing of it is saved.
+  A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
+  `ControlConfig` in `control.rs`) is controlled by the worker
+  (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the
+  G keys and the wheel into input for Windows (`mygearpanel_win::send_input`) and
+  gives the keyboard a sign of life every 50 seconds. That is the only timer, and
+  only while it is in control; it also gathers the steps of the wheel for 30 ms
+  after a turn (`WheelFilter`). It gives the control back when the user switches
+  it off, on lock and sleep and at the exit; after a crash the keyboard takes it
+  back itself. The events of such a keyboard contain every key press. They stay
+  in the driver and the worker, are never logged, and their `Debug` output does
+  not show the key.
   The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
   iCUE, up to 25 a second. If iCUE runs as administrator or for another user,

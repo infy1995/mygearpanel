@@ -6,7 +6,7 @@ The USB HID protocol of newer Corsair keyboards and mice, which other
 projects call "Bragi". These notes cover the K100 RGB only. Our knowledge
 comes from public projects, from what the keyboard tells Windows about itself,
 from one [recording](captures/corsair-k100-rgb.md) of the vendor app at work
-[C] and from two tests of our own requests on the keyboard [T] [T2].
+[C] and from three tests of our own requests on the keyboard [T] [T2] [T3].
 
 ## Device IDs
 
@@ -173,7 +173,9 @@ shortcut lock). **single source** [C]
 - Without any request the keyboard takes the control back by itself after
   about a minute and shows its own lights again [T2]. So it also recovers when
   the program that took the control ends without giving it back.
-- Source: [S2], [S4], [C], [T2]
+- Sent every 50 s it holds the control on its own: after 150 s with no other
+  request the computer was still in control [T3]. Longer times are not tested.
+- Source: [S2], [S4], [C], [T2], [T3]
 
 ### Keys the keyboard types itself
 
@@ -211,8 +213,6 @@ Source: [S2], [S4], [C]
 
 Never send these to a device before our own recording explains them.
 
-- Does the keep alive alone hold the control, and what is the longest safe time
-  between two of them?
 - The vendor app also writes `0x09`, `0x0A`, `0x38` and `0x39` when it takes
   over [C]; [S4] uses them for a switch debounce time. Not needed so far.
 - Onboard profiles (lighting layers, macros, wheel modes; 8 MB of storage
@@ -236,6 +236,9 @@ from it.
   one color on all lights, 150 s without a request, a program that ends
   without giving the control back, and unplugging in that state. The owner
   watched the lights and typed.
+- [T3] Our third test of 2026-12-25 on the same keyboard, vendor app closed:
+  the control taken, a keep alive after 50 and 100 s, the controller read after
+  150 s, the control given back.
 - [S2] ckb-next, the daemon's Bragi files, and its issues
   [#1037](https://github.com/ckb-next/ckb-next/issues/1037) and
   [#1340](https://github.com/ckb-next/ckb-next/issues/1340):

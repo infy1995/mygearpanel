@@ -194,6 +194,25 @@ pub(crate) const EN: Strings = Strings {
     oled_metric_gpu_temp: "NVIDIA GPU temperature",
     oled_stay_light_hint: "Clock refreshes once a minute, battery follows events, updates pause \
                            while locked or asleep, and turning it off clears the display to black.",
+    controlled_by: "Controlled by",
+    controlled_by_keyboard: "The keyboard",
+    controlled_by_app: "MyGearPanel",
+    controlled_by_hint: "Colors, the G keys and the wheel work only while MyGearPanel controls the \
+                         keyboard. The profiles and macros stored in the keyboard stop until you \
+                         switch back. MyGearPanel then receives every key press; it does not store \
+                         or send them. Some games do not allow programs that press keys for you.",
+    keys: "Keys",
+    wheel_key_brightness: "Key brightness",
+    wheel_volume: "Volume",
+    wheel_tracks: "Tracks",
+    wheel_scroll: "Scroll",
+    wheel_scroll_sideways: "Scroll sideways",
+    wheel_zoom: "Zoom",
+    wheel_nothing: "Nothing",
+    g_keys: "G keys",
+    g_keys_send,
+    g_keys_hint: "No ordinary keyboard has the keys F13 and up, so you can use them as shortcuts \
+                  in other programs. Programs that run as administrator do not receive them.",
     lighting: "Lighting",
     lighting_onboard: "Onboard",
     lighting_static: "Static color",
@@ -205,6 +224,10 @@ pub(crate) const EN: Strings = Strings {
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
 };
+
+fn g_keys_send(count: usize) -> String {
+    format!("G1 to G{count} work as the keys F13 to F{}.", 12 + count)
+}
 
 fn tray_more(count: usize) -> String {
     format!("+{count} more")

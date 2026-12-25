@@ -472,6 +472,38 @@ pub struct Strings {
     /// "Clock refreshes once a minute, battery follows events, updates pause
     /// while locked or asleep, and turning it off clears the display to black."
     pub oled_stay_light_hint: &'static str,
+    /// Title of the card that says who controls a keyboard: "Controlled by".
+    pub controlled_by: &'static str,
+    /// The keyboard controls itself: "The keyboard".
+    pub controlled_by_keyboard: &'static str,
+    /// MyGearPanel controls the keyboard: "MyGearPanel".
+    pub controlled_by_app: &'static str,
+    /// Explanation of the card "Controlled by": what MyGearPanel does with the
+    /// keyboard, what stops working meanwhile and what it hears.
+    pub controlled_by_hint: &'static str,
+    /// Tab with the G keys and the wheel of a keyboard: "Keys".
+    pub keys: &'static str,
+    /// Wheel function: the brightness of the keyboard. "Key brightness".
+    pub wheel_key_brightness: &'static str,
+    /// Wheel function: the volume of Windows. "Volume".
+    pub wheel_volume: &'static str,
+    /// Wheel function: the next or previous track. "Tracks".
+    pub wheel_tracks: &'static str,
+    /// Wheel function: scrolling up and down. "Scroll".
+    pub wheel_scroll: &'static str,
+    /// Wheel function: scrolling to the sides. "Scroll sideways".
+    pub wheel_scroll_sideways: &'static str,
+    /// Wheel function: "Zoom".
+    pub wheel_zoom: &'static str,
+    /// Wheel function: "Nothing".
+    pub wheel_nothing: &'static str,
+    /// Title of the card about the extra keys of a keyboard: "G keys".
+    pub g_keys: &'static str,
+    /// What the G keys do, given how many there are: "G1 to G6 work as the
+    /// keys F13 to F18."
+    pub g_keys_send: fn(usize) -> String,
+    /// Explanation of the G keys: what the keys F13 and up are good for.
+    pub g_keys_hint: &'static str,
     /// Title of the lighting card on a keyboard page: "Lighting".
     pub lighting: &'static str,
     /// Lighting mode that leaves the keyboard's own profile untouched:

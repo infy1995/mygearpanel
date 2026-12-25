@@ -166,11 +166,18 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut worker = None;
     let mut shown = Shown::default();
     let initial_oled = model.preferences.oled_configs().clone();
+    let initial_control = model.preferences.control_configs().clone();
     let result = mygearpanel_win::run_app(
         &config,
         model,
         |proxy| {
-            worker = start_worker(proxy, worker_input, simulated, initial_oled);
+            worker = start_worker(
+                proxy,
+                worker_input,
+                simulated,
+                initial_oled,
+                initial_control,
+            );
             saver = preferences_file.and_then(|file| start_saver(proxy, file, saver_input));
         },
         move |model, msg, proxy, shell| {
@@ -306,13 +313,17 @@ fn start_worker(
         mygearpanel_app::settings_store::DeviceKey,
         mygearpanel_app::oled::OledConfig,
     >,
+    initial_control: std::collections::BTreeMap<
+        mygearpanel_app::settings_store::DeviceKey,
+        mygearpanel_app::control::ControlConfig,
+    >,
 ) -> Option<std::thread::JoinHandle<()>> {
     input
         .and_then(|inbox| {
             if simulated {
                 spawn_simulated(proxy.clone(), inbox)
             } else {
-                mygearpanel_app::devices::spawn(proxy.clone(), inbox, initial_oled)
+                mygearpanel_app::devices::spawn(proxy.clone(), inbox, initial_oled, initial_control)
             }
         })
         .inspect_err(|err| {
@@ -382,6 +393,12 @@ fn handle_effect(
             save_preferences(preferences_sender, model);
             if let Some(commands) = commands {
                 let _ = commands.send(Command::SetOled(device, oled));
+            }
+        }
+        Effect::UpdateControl(device, control) => {
+            save_preferences(preferences_sender, model);
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::SetControl(device, control));
             }
         }
         Effect::SetSessionPaused(paused) => {

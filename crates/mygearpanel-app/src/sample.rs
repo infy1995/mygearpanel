@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, Brightness, BrightnessControl, ButtonFunction, Capabilities,
     Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset,
-    HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, LightingCapabilities, MicPreset,
-    PollingRate, Setting, SettingKind, WheelFunction,
+    HeadsetSetting, HearingBoostMode, HubLight, KeyboardLayout, Level, LiftOff,
+    LightingCapabilities, MicPreset, PartId, PollingRate, Setting, SettingKind, WheelFunction,
 };
 
 use crate::devices::DeviceView;
@@ -98,6 +98,7 @@ pub fn sample_mouse() -> DeviceView {
         last_connection: Connection::Wireless,
         keeps_settings: false,
         restarts: false,
+        layout: None,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -167,10 +168,24 @@ fn keyboard() -> DeviceView {
     )
 }
 
+/// Six G keys and a wheel.
+const SAMPLE_LAYOUT: KeyboardLayout = KeyboardLayout {
+    macro_keys: &[
+        PartId(131),
+        PartId(132),
+        PartId(133),
+        PartId(134),
+        PartId(135),
+        PartId(136),
+    ],
+    has_wheel: true,
+};
+
 /// A keyboard that keeps its polling rate and brightness itself.
 fn keyboard_with_settings() -> DeviceView {
     let mut view = keyboard();
     view.keeps_settings = true;
+    view.layout = Some(&SAMPLE_LAYOUT);
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,
@@ -277,6 +292,7 @@ fn other_device(
         last_connection: connection,
         keeps_settings: false,
         restarts: false,
+        layout: None,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

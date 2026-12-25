@@ -198,6 +198,27 @@ pub(crate) const PL: Strings = Strings {
     oled_stay_light_hint: "Zegar odświeża się raz na minutę, bateria reaguje na zdarzenia, \
                            aktualizacje zatrzymują się podczas blokady lub uśpienia, a wyłączenie \
                            czyści ekran do czerni.",
+    controlled_by: "Sterowanie klawiaturą",
+    controlled_by_keyboard: "Sama klawiatura",
+    controlled_by_app: "MyGearPanel",
+    controlled_by_hint: "Kolory, klawisze G i pokrętło działają tylko wtedy, gdy klawiaturą steruje \
+                         MyGearPanel. Profile i makra zapisane w klawiaturze nie działają, dopóki \
+                         nie przełączysz z powrotem. MyGearPanel dostaje wtedy informację o każdym \
+                         naciśniętym klawiszu, ale jej nie zapisuje ani nie wysyła. Niektóre gry \
+                         nie pozwalają na programy, które same naciskają klawisze.",
+    keys: "Klawisze",
+    wheel_key_brightness: "Jasność klawiszy",
+    wheel_volume: "Głośność",
+    wheel_tracks: "Utwory",
+    wheel_scroll: "Przewijanie",
+    wheel_scroll_sideways: "Przewijanie w bok",
+    wheel_zoom: "Powiększenie",
+    wheel_nothing: "Nic",
+    g_keys: "Klawisze G",
+    g_keys_send,
+    g_keys_hint: "Zwykłe klawiatury nie mają klawiszy od F13 wzwyż, więc możesz ich użyć jako \
+                  skrótów w innych programach. Programy uruchomione jako administrator ich nie \
+                  dostają.",
     lighting: "Podświetlenie",
     lighting_onboard: "Wbudowane",
     lighting_static: "Stały kolor",
@@ -209,6 +230,10 @@ pub(crate) const PL: Strings = Strings {
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
 };
+
+fn g_keys_send(count: usize) -> String {
+    format!("G1–G{count} działają jak klawisze F13–F{}.", 12 + count)
+}
 
 fn tray_more(count: usize) -> String {
     format!("+{count} więcej")

@@ -17,6 +17,7 @@ use mygearpanel_ui::widget::{
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
 
+use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown, VendorApp,
@@ -64,6 +65,8 @@ pub enum DeviceTab {
     Settings,
     /// RGB lighting and brightness.
     Lighting,
+    /// The G keys and the control wheel of a keyboard.
+    Keys,
     /// Monochrome OLED display.
     Oled,
     /// What the wearer of a headset hears.
@@ -338,6 +341,8 @@ pub enum Msg {
     SetOledInterval(DeviceKey, OledInterval),
     /// The user toggled one OLED metric on or off for a device.
     ToggleOledMetric(DeviceKey, OledMetric),
+    /// The user changed whether or how MyGearPanel controls a keyboard.
+    ChangeControl(DeviceKey, ControlChange),
     /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
     SessionPaused(bool),
     /// The window came on the screen (`true`), or was hidden or minimized.
@@ -362,6 +367,10 @@ pub enum Effect {
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
+    /// Save preferences and send
+    /// [`Command::SetControl`](crate::devices::Command::SetControl) to the
+    /// device worker.
+    UpdateControl(DeviceKey, ControlConfig),
     /// Tell the device worker whether the session is locked or asleep.
     SetSessionPaused(bool),
     /// Show the window (also when it is hidden) and bring it to the front.
@@ -399,6 +408,10 @@ pub enum HelpTopic {
     LiftOff,
     /// The lighting of a keyboard.
     Lighting,
+    /// Who controls a keyboard.
+    Control,
+    /// The G keys of a keyboard.
+    GKeys,
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -440,10 +453,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             select_tab(model, index);
             Effect::None
         }
-        Msg::ToggleHelp(topic) => {
-            model.open_help = (model.open_help != Some(topic)).then_some(topic);
-            Effect::None
-        }
+        Msg::ToggleHelp(topic) => toggle_help(model, topic),
         Msg::Gallery(msg) => {
             gallery::update(&mut model.gallery, msg);
             Effect::None
@@ -508,6 +518,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::ToggleOledMetric(device, metric) => {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
+        Msg::ChangeControl(device, change) => change_control(model, device, change),
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
@@ -525,6 +536,12 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     model
         .pending_brightness
         .retain(|&(key, asked)| key != device || Setting::Brightness(asked) != setting);
+    Effect::None
+}
+
+/// Opens the explanation of `topic`, or closes it.
+fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
+    model.open_help = (model.open_help != Some(topic)).then_some(topic);
     Effect::None
 }
 
@@ -1032,6 +1049,18 @@ fn update_oled(
     Effect::UpdateOled(device, config)
 }
 
+/// Applies `change` to how `device` is controlled; saves and notifies the
+/// worker if that changed something.
+fn change_control(model: &mut Model, device: DeviceKey, change: ControlChange) -> Effect {
+    let before = model.preferences.control_config(device);
+    let config = before.clone().with(change);
+    if config == before {
+        return Effect::None;
+    }
+    model.preferences.set_control_config(device, config.clone());
+    Effect::UpdateControl(device, config)
+}
+
 /// Shows one slider per axis, or one for both; going back to one slider
 /// sets Y to X, so the mouse matches the screen.
 fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effect {
@@ -1068,6 +1097,19 @@ fn has_general_settings(view: &DeviceView) -> bool {
     }
 }
 
+const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
+    match tab {
+        DeviceTab::Settings => strings.settings,
+        DeviceTab::Lighting => strings.lighting,
+        DeviceTab::Keys => strings.keys,
+        DeviceTab::Oled => strings.oled,
+        DeviceTab::Sound => strings.sound,
+        DeviceTab::Microphone => strings.microphone,
+        DeviceTab::Controls => strings.controls,
+        DeviceTab::Device => strings.device,
+    }
+}
+
 fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     let mut tabs = Vec::new();
     if has_general_settings(view) {
@@ -1075,6 +1117,9 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     }
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
+    }
+    if view.layout.is_some() {
+        tabs.push(DeviceTab::Keys);
     }
     if view.capabilities.oled.is_some() {
         tabs.push(DeviceTab::Oled);
@@ -1293,19 +1338,19 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         let tab_items: Vec<(String, Msg)> = tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| {
-                let label = match tab {
-                    DeviceTab::Settings => strings.settings,
-                    DeviceTab::Lighting => strings.lighting,
-                    DeviceTab::Oled => strings.oled,
-                    DeviceTab::Sound => strings.sound,
-                    DeviceTab::Microphone => strings.microphone,
-                    DeviceTab::Controls => strings.controls,
-                    DeviceTab::Device => strings.device,
-                };
-                (label.to_owned(), Msg::SelectTab(index))
-            })
+            .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
             .collect();
+        let control = view
+            .layout
+            .map(|_| model.preferences.control_config(view.key));
+        if let Some(control) = &control {
+            sections.push(keyboard_page::control_card(
+                view,
+                control,
+                model.open_help,
+                strings,
+            ));
+        }
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
             sections.push(bar);
         }
@@ -1326,7 +1371,11 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                 }
                 DeviceTab::Lighting => {
                     let lighting = shown_lighting(model, view);
-                    keyboard_page::lighting_tab(view, lighting, keyboard, strings)
+                    keyboard_page::lighting_tab(view, lighting, control.as_ref(), keyboard, strings)
+                }
+                DeviceTab::Keys => {
+                    let control = control.unwrap_or_default();
+                    keyboard_page::keys_tab(view, &control, keyboard, strings)
                 }
                 DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
                     keyboard_page::device_tab(view, keyboard, strings)
@@ -1971,6 +2020,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2086,6 +2136,7 @@ mod tests {
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -2191,6 +2242,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2271,6 +2323,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2351,13 +2404,13 @@ mod tests {
         let keyboard = crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
         assert_eq!(
             device_tabs(&keyboard),
-            [DeviceTab::Lighting, DeviceTab::Device]
+            [DeviceTab::Lighting, DeviceTab::Keys, DeviceTab::Device]
         );
         let mut model = model_with(keyboard);
         let strings = model.strings();
 
         let lighting = texts(&model);
-        update(&mut model, Msg::SelectTab(1));
+        update(&mut model, Msg::SelectTab(2));
         let device = texts(&model);
 
         let brightness = format!("{} (%)", strings.lighting_brightness);
@@ -3434,6 +3487,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -3485,6 +3539,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             restarts: false,
+            layout: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

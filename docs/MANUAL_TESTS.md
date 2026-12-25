@@ -168,6 +168,22 @@ still to be done by hand.
     second click, a click elsewhere (which also does what was clicked), Escape,
     Tab and the mouse wheel.
 
+26. **Corsair K100 RGB controlled by MyGearPanel.** With iCUE closed, open the
+    page of the keyboard and choose "Controlled by: MyGearPanel": within a
+    second all lights take the chosen color, and the keyboard keeps typing. Pick
+    another color and drag the color sliders: the lights follow. On the tab
+    "Keys" try every function of the wheel in a browser with a long page and
+    music in the background. Press G1 to G6 in a program that shows key names:
+    F13 to F18, each released when you let go. Leave the keyboard for three
+    minutes: the color stays. Lock the desktop: the keyboard shows its own
+    lights; unlock: the color is back. Close MyGearPanel from the tray: its own
+    lights are back at once. End it in Task Manager instead: they are back
+    within about a minute and the keyboard types all the time. Start iCUE while
+    MyGearPanel is in control: iCUE takes over without an error; quit it: the
+    color is back. Unplug the keyboard with a G key held down, and lock the
+    desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel` names no key. Choose "The
+    keyboard" at the end.
+
 ## Results
 
 Run on 2026-12-20 and 2026-12-21. "Sandbox" is a clean Windows 11 in Windows
@@ -200,5 +216,6 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 20 Silent connection | sandbox, 2026-12-22, a local server that goes silent, limit shortened to 5 s: OK, the check and the download give up with the message, "Try again" installs the update; with the internet cut behind a router: not yet run |
 | 21 OLED live stats, lock and sleep | contributor's desktop (Apex Pro `1038:1610`), 2026-12-21: OK, OLED clears to black on sleep and app exit and redraws on wake; lock (`Win+L`): not yet run; dual-GPU laptop check: not yet run |
 | 22 Apex Pro lighting and brightness | contributor's desktop (Apex Pro `1038:1610`), 2026-12-22: OK, fresh start leaves onboard lighting untouched, static color / presets / RGB / brightness verified across all 112 keys, restart restores saved static color and brightness, switching back to Onboard restores onboard lighting; sleep/wake: not yet run (re-sync on wake is unit-tested) |
-| 24 Corsair K100 RGB | owner's desktop (K100 RGB by cable), 2026-12-25: OK; with the new texts about the restart and the processor load: not yet run |
-| 25 Explanations | not yet run |
+| 24 Corsair K100 RGB | owner's desktop (K100 RGB by cable), 2026-12-25: OK, also with the texts about the restart and the processor load |
+| 25 Explanations | owner, 2026-12-25: OK |
+| 26 Corsair K100 RGB controlled by MyGearPanel | not yet run |

@@ -8,6 +8,7 @@
 //!   losing what a damaged one held,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`gallery`]: the `--gallery` page showing every widget,
+//! - [`control`]: what MyGearPanel does with a keyboard it controls,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
@@ -35,6 +36,7 @@ use crate::updates::InstallOutcome;
 
 pub mod app;
 pub mod autostart;
+pub mod control;
 pub mod data_file;
 pub mod devices;
 pub mod gallery;

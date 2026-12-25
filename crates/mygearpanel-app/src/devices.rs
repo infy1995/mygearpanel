@@ -23,6 +23,9 @@
 //! when the worker stops, so a dragged slider costs one write. A change is
 //! saved once the device took it; only at the exit it is saved first.
 //!
+//! A keyboard that MyGearPanel controls while it runs: see the `controlled`
+//! module.
+//!
 //! Between turns the worker sleeps until a device has a report, a command
 //! arrives, G HUB exits, a device arrives, or a retry, the settings file or
 //! forgetting a lost device ([`FORGET_AFTER`]) is due.
@@ -54,12 +57,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io, mem};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Lighting, Setting,
-    SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, KeyboardLayout,
+    Lighting, Setting, SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 
 use crate::app::Msg;
+use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
@@ -70,12 +74,14 @@ use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
 mod asked;
+mod controlled;
 
 use asked::NextQuestion;
 pub use asked::{
     ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, COLLECT_CHANGES_EVERY,
     Shown,
 };
+use controlled::Controlled;
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -169,6 +175,8 @@ pub enum Command {
     Apply(DeviceKey, Setting),
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
+    /// Change whether and how MyGearPanel controls a keyboard.
+    SetControl(DeviceKey, ControlConfig),
     /// Pause (`true`) or resume (`false`) OLED updates while the desktop is
     /// locked or the computer is asleep; resuming also re-applies saved
     /// settings to connected devices with lighting.
@@ -241,6 +249,8 @@ pub struct DeviceView {
     /// Whether it is away because of a change of its polling rate, and is
     /// expected back in a moment.
     pub restarts: bool,
+    /// What it has besides its keys, if MyGearPanel can control it.
+    pub layout: Option<&'static KeyboardLayout>,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -355,6 +365,10 @@ pub trait Environment {
     /// signalled, a command arrives or `timeout` has passed (`None`: no
     /// limit).
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome;
+
+    /// Sends `outputs` to Windows as if the user had done them. The default
+    /// drops them.
+    fn send_output(&mut self, _outputs: &[Output]) {}
 
     /// Reads the requested OS telemetry metrics for active OLED displays.
     fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -493,6 +507,23 @@ impl Environment for SystemEnvironment {
 
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome {
         self.wake.wait(handles, timeout)
+    }
+
+    #[cfg(windows)]
+    fn send_output(&mut self, outputs: &[Output]) {
+        use mygearpanel_win::UserInput;
+
+        let inputs: Vec<UserInput> = outputs
+            .iter()
+            .map(|&output| match output {
+                Output::KeyDown(code) => UserInput::KeyDown(code),
+                Output::KeyUp(code) => UserInput::KeyUp(code),
+                Output::Scroll(steps) => UserInput::Scroll(steps),
+                Output::ScrollSideways(steps) => UserInput::ScrollSideways(steps),
+            })
+            .collect();
+        // Nothing can be done about it, and the log must not tell of keys.
+        let _ = mygearpanel_win::send_input(&inputs);
     }
 
     #[cfg(windows)]
@@ -680,6 +711,10 @@ struct Slot {
     /// The running vendor application it is closed for
     /// ([`VendorApp::needs_device_alone`]).
     closed_for: Option<VendorApp>,
+    /// What it has besides its keys, if the computer can control it.
+    layout: Option<&'static KeyboardLayout>,
+    /// The control over it.
+    controlled: Controlled,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
     oled_last_frame: Option<[u8; OLED_BITMAP_LEN]>,
     /// Whether MyGearPanel is currently showing a picture on this device's OLED.
@@ -874,6 +909,8 @@ pub struct Worker<E, S> {
     events_waiting: bool,
     /// Per-device OLED live display configurations.
     oled_configs: BTreeMap<DeviceKey, OledConfig>,
+    /// Whether and how MyGearPanel controls the keyboards.
+    control_configs: BTreeMap<DeviceKey, ControlConfig>,
     /// Cached OS telemetry sample reused on battery-only redraws between polls.
     last_telemetry: WorkerTelemetrySample,
     /// Whether the desktop is locked or the computer is asleep (OLED paused).
@@ -919,6 +956,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             save_due: None,
             events_waiting: false,
             oled_configs: BTreeMap::new(),
+            control_configs: BTreeMap::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             session_paused: false,
             shown: Shown::default(),
@@ -943,6 +981,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.oled_configs = configs;
     }
 
+    /// Sets whether and how the keyboards are controlled, as loaded from the
+    /// preferences.
+    pub fn set_control_configs(&mut self, configs: BTreeMap<DeviceKey, ControlConfig>) {
+        self.control_configs = configs;
+    }
+
     /// Appends a diagnostic log to the file at `path` from now on, renamed
     /// to `<name>.old.log` past `limit` bytes, replacing the one before.
     ///
@@ -964,8 +1008,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Writes the settings file now if a change waits for [`SAVE_DELAY`] or
-    /// was not sent yet, clears any active OLED displays, and sends the
-    /// changes that were not sent yet.
+    /// was not sent yet, gives the keyboards their control back, clears any
+    /// active OLED displays, and sends the changes that were not sent yet.
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
@@ -975,8 +1019,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some() {
             self.save_now();
         }
-        for slot in &mut self.slots {
-            slot.clear_oled();
+        for index in 0..self.slots.len() {
+            self.stop_control(index);
+            self.slots[index].clear_oled();
         }
         self.environment.release_telemetry();
         for (index, setting) in unsent {
@@ -1067,6 +1112,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.ask_devices(vendor_apps_checked);
         self.refresh_oleds(now);
+        self.run_controls();
         if self.stopped {
             // The UI may have sent a last change while the worker was busy.
             self.take_commands(commands);
@@ -1120,6 +1166,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .into_iter()
             .chain(self.slots.iter().map(Slot::forget_at))
             .chain(self.slots.iter().map(|slot| slot.oled_next_due))
+            .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
             .chain(
                 self.slots
                     .iter()
@@ -1160,9 +1207,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 return;
             }
+            Command::SetControl(key, config) => {
+                self.control_configs.insert(key, config);
+                if let Some(slot) = self.slots.iter_mut().find(|slot| slot.key == key) {
+                    slot.controlled.forgive();
+                }
+                return;
+            }
             Command::SetSessionPaused(paused) => {
                 if self.session_paused != paused {
                     self.session_paused = paused;
+                    for slot in &mut self.slots {
+                        slot.controlled.forgive();
+                    }
                     if paused {
                         for slot in &mut self.slots {
                             slot.clear_oled();
@@ -1364,12 +1421,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for note in notes {
             self.log.note(|| format!("{name}: received {note}"));
         }
-        // Another program can cause many of these in a second.
-        if !matches!(event, Ok(None | Some(DeviceEvent::OtherProgram))) {
+        // Another program can cause many of these in a second, and nothing the
+        // user does with a keyboard belongs in a log.
+        if !matches!(
+            event,
+            Ok(None | Some(DeviceEvent::OtherProgram | DeviceEvent::Input(_)))
+        ) {
             self.log.note(|| format!("{name}: event {event:?}"));
         }
         match event {
             Ok(None) => return false,
+            Ok(Some(DeviceEvent::Input(input))) => self.take_input(index, input),
             Ok(Some(DeviceEvent::OtherProgram)) => {
                 let is_pause_over = self.other_program_seen.is_none_or(|seen| {
                     self.now.saturating_duration_since(seen) >= OTHER_PROGRAM_PAUSE
@@ -1670,6 +1732,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }),
             ask,
             closed_for,
+            layout: device.keyboard_layout(),
+            controlled: Controlled::default(),
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -1686,6 +1750,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         let has_battery = slot.battery.is_some();
         let index = if let Some(index) = index {
+            self.release_keys(index);
             self.slots[index] = slot;
             index
         } else {
@@ -2066,6 +2131,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 keeps_settings: slot.kept.is_some(),
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
+                layout: slot.layout,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot.kept.clone().unwrap_or_else(|| {
@@ -2190,6 +2256,7 @@ pub fn spawn(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
     oled_configs: BTreeMap<DeviceKey, OledConfig>,
+    control_configs: BTreeMap<DeviceKey, ControlConfig>,
 ) -> io::Result<JoinHandle<()>> {
     let path = SettingsStore::default_path();
     spawn_worker(
@@ -2197,7 +2264,7 @@ pub fn spawn(
         inbox,
         path,
         log_path(),
-        oled_configs,
+        (oled_configs, control_configs),
         SystemEnvironment::new,
     )
 }
@@ -2219,7 +2286,7 @@ pub fn spawn_simulated(
         inbox,
         Some(settings),
         None,
-        BTreeMap::new(),
+        (BTreeMap::new(), BTreeMap::new()),
         |wake| SimulatedEnvironment::new(mice, wake),
     )
 }
@@ -2232,7 +2299,10 @@ fn spawn_worker<E: Environment>(
     inbox: CommandInbox,
     path: Option<PathBuf>,
     log: Option<PathBuf>,
-    oled_configs: BTreeMap<DeviceKey, OledConfig>,
+    (oled_configs, control_configs): (
+        BTreeMap<DeviceKey, OledConfig>,
+        BTreeMap<DeviceKey, ControlConfig>,
+    ),
     environment: impl FnOnce(Arc<Wake>) -> E + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     let CommandInbox { receiver, wake } = inbox;
@@ -2253,6 +2323,7 @@ fn spawn_worker<E: Environment>(
                 worker.report_file_problem(problem);
             }
             worker.set_oled_configs(oled_configs);
+            worker.set_control_configs(control_configs);
             if let Some(log) = log
                 && let Err(error) = worker.log_to(&log, LOG_LIMIT)
             {
@@ -2406,11 +2477,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use mygearpanel_core::{
-        DeviceKind, Dpi, DpiRange, DpiSegment, HeadsetSetting, HeadsetSettingKind, Level, LiftOff,
-        PollingRate,
+        ComputerControl, DeviceKind, Dpi, DpiRange, DpiSegment, HeadsetSetting, HeadsetSettingKind,
+        InputEvent, Level, LiftOff, LightFrame, PartId, PollingRate, RgbColor,
     };
 
     use super::*;
+    use crate::control::{WHEEL_GATHER, WheelAction};
     use crate::preferences::Preferences;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
@@ -2831,6 +2903,8 @@ mod tests {
         telemetry_calls: Arc<AtomicUsize>,
         /// Number of `release_telemetry` calls made.
         telemetry_released: Arc<AtomicUsize>,
+        /// Everything sent to Windows.
+        outputs: Vec<Output>,
     }
 
     impl Environment for FakeEnvironment {
@@ -2912,6 +2986,10 @@ mod tests {
                 signalled.retain(|handle| *handle != handles[index]);
             }
             outcome
+        }
+
+        fn send_output(&mut self, outputs: &[Output]) {
+            self.outputs.extend_from_slice(outputs);
         }
 
         fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -7011,7 +7089,25 @@ mod tests {
         foreign: u32,
         applied: Vec<Setting>,
         reads: u32,
+        /// The calls that concern the control, in order.
+        control: Vec<&'static str>,
+        /// The picture shown last.
+        frame: Option<LightFrame>,
+        /// Errors of the next `start` calls; success after them.
+        start_errors: VecDeque<Error>,
+        /// Whether the keyboard took its control back.
+        control_lost: bool,
+        /// What the user does with the keys and the wheel.
+        inputs: VecDeque<InputEvent>,
     }
+
+    /// How often the fake keyboard must hear from the computer.
+    const SIGN_OF_LIFE: Duration = Duration::from_secs(50);
+
+    const FAKE_LAYOUT: KeyboardLayout = KeyboardLayout {
+        macro_keys: &[PartId(131), PartId(132)],
+        has_wheel: true,
+    };
 
     /// A keyboard that keeps its settings and is left alone while iCUE runs.
     struct FakeKeptKeyboard {
@@ -7107,11 +7203,50 @@ mod tests {
                 state.foreign -= 1;
                 return Ok(Some(DeviceEvent::OtherProgram));
             }
-            Ok(None)
+            Ok(state.inputs.pop_front().map(DeviceEvent::Input))
         }
 
         fn keeps_settings(&self) -> bool {
             true
+        }
+
+        fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+            Some(&FAKE_LAYOUT)
+        }
+
+        fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
+            Some(self)
+        }
+    }
+
+    impl ComputerControl for FakeKeptKeyboard {
+        fn keep_alive_every(&self) -> Duration {
+            SIGN_OF_LIFE
+        }
+
+        fn start(&mut self) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.control.push("start");
+            state.control_lost = false;
+            state.start_errors.pop_front().map_or(Ok(()), Err)
+        }
+
+        fn stop(&mut self) -> mygearpanel_core::Result<()> {
+            self.state.lock().unwrap().control.push("stop");
+            Ok(())
+        }
+
+        fn keep_alive(&mut self) -> mygearpanel_core::Result<bool> {
+            let mut state = self.state.lock().unwrap();
+            state.control.push("alive");
+            Ok(!state.control_lost)
+        }
+
+        fn show(&mut self, frame: &LightFrame) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.control.push("show");
+            state.frame = Some(frame.clone());
+            Ok(())
         }
     }
 
@@ -7167,6 +7302,317 @@ mod tests {
         assert_eq!(state.lock().unwrap().applied, []);
         harness.worker.finish();
         assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    impl Harness {
+        fn set_control(&self, enabled: bool, wheel: WheelAction) {
+            let config = ControlConfig {
+                enabled,
+                wheel,
+                ..ControlConfig::default()
+            };
+            self.commands
+                .send(Command::SetControl(KEPT_KEY, config))
+                .unwrap();
+        }
+
+        /// Returns what was sent to Windows since the last call.
+        fn take_outputs(&mut self) -> Vec<Output> {
+            mem::take(&mut self.worker.environment.outputs)
+        }
+    }
+
+    /// Starts a worker that took the control over the keyboard at one second.
+    fn controlled_harness(dir: &TempDir, wheel: WheelAction) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = kept_harness(dir, false);
+        harness.set_control(true, wheel);
+        harness.turn_at(Duration::from_secs(1));
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+        (harness, state)
+    }
+
+    fn take_control_calls(state: &Mutex<KeptState>) -> Vec<&'static str> {
+        mem::take(&mut state.lock().unwrap().control)
+    }
+
+    /// Puts what the user does into the keyboard and runs a turn at `offset`.
+    fn play(
+        harness: &mut Harness,
+        state: &Mutex<KeptState>,
+        inputs: &[InputEvent],
+        offset: Duration,
+    ) {
+        state.lock().unwrap().inputs.extend(inputs);
+        harness.turn_at(offset);
+    }
+
+    #[test]
+    fn control_is_not_taken_unless_the_user_wants_it() {
+        let dir = TempDir::new("control-off");
+        let (mut harness, state) = kept_harness(&dir, false);
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Down(PartId(131)), InputEvent::Wheel(1)],
+            Duration::from_secs(1),
+        );
+        harness.turn_at(Duration::from_secs(100));
+
+        assert_eq!(take_control_calls(&state), [""; 0]);
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn control_shows_a_color_only_when_it_changes() {
+        let dir = TempDir::new("control-color");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let red = RgbColor::new(255, 0, 0);
+
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(take_control_calls(&state), [""; 0]);
+        let config = ControlConfig {
+            enabled: true,
+            color: red,
+            wheel: WheelAction::Nothing,
+        };
+        harness
+            .commands
+            .send(Command::SetControl(KEPT_KEY, config))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(take_control_calls(&state), ["show"]);
+        assert_eq!(state.lock().unwrap().frame, Some(LightFrame::filled(red)));
+    }
+
+    #[test]
+    fn control_is_given_back_when_switched_off_locked_or_at_the_exit() {
+        let dir = TempDir::new("control-stop");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+
+        harness
+            .commands
+            .send(Command::SetSessionPaused(true))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(take_control_calls(&state), ["stop"]);
+        harness
+            .commands
+            .send(Command::SetSessionPaused(false))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+        harness.set_control(false, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(4));
+        assert_eq!(take_control_calls(&state), ["stop"]);
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(5));
+        take_control_calls(&state);
+        harness.worker.finish();
+
+        assert_eq!(take_control_calls(&state), ["stop"]);
+    }
+
+    #[test]
+    fn control_sends_a_sign_of_life_and_sleeps_in_between() {
+        let dir = TempDir::new("control-alive");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let started = Duration::from_secs(1);
+
+        harness.turn_at(started + SIGN_OF_LIFE.checked_sub(Duration::from_secs(1)).unwrap());
+        assert_eq!(take_control_calls(&state), [""; 0]);
+        harness.turn_at(started + SIGN_OF_LIFE);
+        assert_eq!(take_control_calls(&state), ["alive"]);
+        harness.turn_at(started + SIGN_OF_LIFE);
+
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + started + SIGN_OF_LIFE * 2)
+        );
+        state.lock().unwrap().control_lost = true;
+        harness.turn_at(started + SIGN_OF_LIFE * 2);
+        assert_eq!(take_control_calls(&state), ["alive", "start", "show"]);
+    }
+
+    #[test]
+    fn g_key_is_released_when_the_keyboard_took_the_control_back() {
+        let dir = TempDir::new("control-lost-key");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let down = [InputEvent::Down(PartId(131))];
+        play(&mut harness, &state, &down, Duration::from_secs(2));
+        harness.take_outputs();
+
+        state.lock().unwrap().control_lost = true;
+        harness.turn_at(Duration::from_secs(1) + SIGN_OF_LIFE);
+
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7C)]);
+    }
+
+    #[test]
+    fn worker_looks_for_events_that_came_during_a_request() {
+        let dir = TempDir::new("control-during");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        assert!(harness.worker.events_waiting, "after the colors");
+        harness.turn_at(Duration::from_secs(2));
+        assert!(!harness.worker.events_waiting);
+
+        harness.turn_at(Duration::from_secs(1) + SIGN_OF_LIFE);
+
+        assert!(harness.worker.events_waiting, "after the sign of life");
+    }
+
+    #[test]
+    fn control_that_fails_with_the_link_does_not_keep_the_worker_awake() {
+        for icue in [false, true] {
+            let name = if icue {
+                "control-link-icue"
+            } else {
+                "control-link"
+            };
+            let dir = TempDir::new(name);
+            let (mut harness, state) = kept_harness(&dir, false);
+            state.lock().unwrap().start_errors = [Error::Disconnected].into();
+            harness.set_control(true, WheelAction::Nothing);
+            harness.turn_at(Duration::from_secs(1));
+            assert_eq!(take_control_calls(&state), ["start"], "{icue}");
+
+            harness.icue().store(icue, Ordering::SeqCst);
+            harness.commands.send(Command::WindowShown).unwrap();
+            harness.turn_at(Duration::from_secs(2));
+
+            assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        }
+    }
+
+    #[test]
+    fn g_keys_press_f_keys_and_never_stay_down() {
+        let dir = TempDir::new("control-g-keys");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let g2 = PartId(132);
+
+        // An ordinary key is none of our business.
+        let typed = [InputEvent::Down(PartId(4)), InputEvent::Up(PartId(4))];
+        play(&mut harness, &state, &typed, Duration::from_secs(2));
+        assert_eq!(harness.take_outputs(), []);
+        let pressed = [InputEvent::Down(g2), InputEvent::Up(g2)];
+        play(&mut harness, &state, &pressed, Duration::from_secs(3));
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0x7D), Output::KeyUp(0x7D)]
+        );
+        play(&mut harness, &state, &pressed[..1], Duration::from_secs(4));
+        harness.set_control(false, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0x7D), Output::KeyUp(0x7D)]
+        );
+    }
+
+    #[test]
+    fn g_key_is_released_when_the_keyboard_is_gone_or_icue_starts() {
+        for icue in [false, true] {
+            let dir = TempDir::new(if icue { "control-icue" } else { "control-gone" });
+            let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+            let down = [InputEvent::Down(PartId(131))];
+            play(&mut harness, &state, &down, Duration::from_secs(2));
+            harness.take_outputs();
+
+            if icue {
+                harness.icue().store(true, Ordering::SeqCst);
+                harness.commands.send(Command::WindowShown).unwrap();
+            } else {
+                state.lock().unwrap().gone = true;
+            }
+            harness.turn_at(Duration::from_secs(3));
+
+            assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7C)], "{icue}");
+            assert_eq!(take_control_calls(&state), [""; 0], "{icue}");
+        }
+    }
+
+    #[test]
+    fn wheel_acts_once_its_steps_are_gathered() {
+        let dir = TempDir::new("control-wheel");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Volume);
+        let steps = [1, 1, -1].map(InputEvent::Wheel);
+        let turned = Duration::from_secs(2);
+
+        play(&mut harness, &state, &steps, turned);
+        assert_eq!(harness.take_outputs(), []);
+        harness.turn_at(turned + WHEEL_GATHER);
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0xAF), Output::KeyUp(0xAF)]
+        );
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn wheel_changes_the_brightness_of_the_keyboard() {
+        let dir = TempDir::new("control-brightness");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::KeyBrightness);
+        let turned = Duration::from_secs(2);
+
+        play(&mut harness, &state, &[InputEvent::Wheel(3)], turned);
+        harness.turn_at(turned + WheelAction::KeyBrightness.gather());
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(state.lock().unwrap().applied, [brightness(100)]);
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn control_that_fails_is_retried_twice_and_then_reported_once() {
+        let dir = TempDir::new("control-fails");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let refused = || Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        state.lock().unwrap().start_errors = (0..3).map(|_| refused()).collect();
+        let reports = |harness: &Harness| {
+            let messages = harness.messages.lock().unwrap();
+            let is_report = |msg: &&Msg| matches!(msg, Msg::ApplyFailed(failure) if failure.action == FailedAction::TakeControl);
+            messages.iter().filter(is_report).count()
+        };
+
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(reports(&harness), 0);
+        harness.turn_at(Duration::from_secs(7));
+        harness.turn_at(Duration::from_secs(60));
+        assert_eq!(take_control_calls(&state), ["start"; 3]);
+        assert_eq!(reports(&harness), 1);
+        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(61));
+
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+    }
+
+    #[test]
+    fn log_never_tells_of_a_key() {
+        let dir = TempDir::new("control-log");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Volume);
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+        let inputs = [
+            InputEvent::Down(PartId(4)),
+            InputEvent::Down(PartId(131)),
+            InputEvent::Up(PartId(131)),
+            InputEvent::Wheel(1),
+        ];
+
+        play(&mut harness, &state, &inputs, Duration::from_secs(2));
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
     }
 
     #[test]

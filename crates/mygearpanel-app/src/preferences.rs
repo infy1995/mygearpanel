@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 
+use mygearpanel_core::RgbColor;
+
+use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::settings_store::DeviceKey;
@@ -30,6 +33,7 @@ const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
 const TASKBAR_PREFIX: &str = "taskbar.";
 const OLED_PREFIX: &str = "oled.";
+const CONTROL_PREFIX: &str = "control.";
 
 /// The options of the app.
 ///
@@ -60,6 +64,8 @@ pub struct Preferences {
     hidden_widgets: BTreeSet<DeviceKey>,
     /// Per-device OLED live display settings.
     oled: BTreeMap<DeviceKey, OledConfig>,
+    /// Whether and how MyGearPanel controls the keyboards.
+    control: BTreeMap<DeviceKey, ControlConfig>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -71,6 +77,7 @@ impl Default for Preferences {
             start_with_windows: true,
             hidden_widgets: BTreeSet::new(),
             oled: BTreeMap::new(),
+            control: BTreeMap::new(),
             unknown_lines: Vec::new(),
         }
     }
@@ -155,6 +162,9 @@ impl Preferences {
         if let Some(rest) = key.strip_prefix(OLED_PREFIX) {
             return self.apply_oled(rest, value);
         }
+        if let Some(rest) = key.strip_prefix(CONTROL_PREFIX) {
+            return self.apply_control(rest, value).is_some();
+        }
         let Some(on) = parse_bool(value) else {
             return false;
         };
@@ -222,8 +232,24 @@ impl Preferences {
         }
     }
 
+    /// Applies one `control.<vid:pid>.<field> = <value>` entry; `None` if it is
+    /// not understood.
+    fn apply_control(&mut self, rest: &str, value: &str) -> Option<()> {
+        let (device, field) = rest.split_once('.')?;
+        let device = device.parse::<DeviceKey>().ok()?;
+        let mut config = self.control_config(device);
+        match field {
+            "enabled" => config.enabled = parse_bool(value)?,
+            "color" => config.color = parse_color(value)?,
+            "wheel" => config.wheel = value.parse().ok()?,
+            _ => return None,
+        }
+        self.set_control_config(device, config);
+        Some(())
+    }
+
     /// Renders the file text: `close_to_tray`, `start_with_windows`, the
-    /// hidden devices sorted, per-device OLED settings sorted,
+    /// hidden devices sorted, per-device OLED and control settings sorted,
     /// then the lines that were not understood.
     #[must_use]
     pub fn to_text(&self) -> String {
@@ -249,6 +275,12 @@ impl Preferences {
                 metrics.join(",")
             );
         }
+        for (device, config) in &self.control {
+            let start = format!("{CONTROL_PREFIX}{device}");
+            let _ = writeln!(text, "{start}.enabled = {}", config.enabled);
+            let _ = writeln!(text, "{start}.color = {}", config.color);
+            let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
+        }
         for line in &self.unknown_lines {
             text.push_str(line);
             text.push('\n');
@@ -271,6 +303,23 @@ impl Preferences {
     #[must_use]
     pub const fn oled_configs(&self) -> &BTreeMap<DeviceKey, OledConfig> {
         &self.oled
+    }
+
+    /// Returns whether and how MyGearPanel controls `device` (default: not).
+    #[must_use]
+    pub fn control_config(&self, device: DeviceKey) -> ControlConfig {
+        self.control.get(&device).cloned().unwrap_or_default()
+    }
+
+    /// Saves whether and how MyGearPanel controls `device`.
+    pub fn set_control_config(&mut self, device: DeviceKey, config: ControlConfig) {
+        self.control.insert(device, config);
+    }
+
+    /// Returns every stored choice of how a keyboard is controlled.
+    #[must_use]
+    pub const fn control_configs(&self) -> &BTreeMap<DeviceKey, ControlConfig> {
+        &self.control
     }
 
     /// Whether `device` gets a widget on the taskbar (on unless switched
@@ -324,6 +373,16 @@ fn is_damaged(line: &str) -> bool {
         .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
 }
 
+/// Reads a color as [`RgbColor`] writes it: `#00ccff`.
+fn parse_color(text: &str) -> Option<RgbColor> {
+    let digits = text.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some(RgbColor::new(r, g, b))
+}
+
 fn parse_bool(text: &str) -> Option<bool> {
     match text {
         "true" => Some(true),
@@ -375,6 +434,42 @@ mod tests {
                 crate::oled::OledMetric::CpuLoad,
             ]
         );
+    }
+
+    #[test]
+    fn control_preferences_round_trip() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let config = ControlConfig {
+            enabled: true,
+            color: RgbColor::new(0x01, 0xAB, 0xFF),
+            wheel: crate::control::WheelAction::Zoom,
+        };
+        let mut preferences = Preferences::default();
+        preferences.set_control_config(keyboard, config.clone());
+
+        let text = preferences.to_text();
+
+        assert!(
+            text.contains("control.1b1c:1b7d.color = #01abff\n"),
+            "{text}"
+        );
+        assert_eq!(Preferences::parse(&text).control_config(keyboard), config);
+    }
+
+    #[test]
+    fn control_preferences_keep_values_they_do_not_understand() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        for line in [
+            "control.1b1c:1b7d.wheel = warp\n",
+            "control.1b1c:1b7d.color = #+12345\n",
+            "control.1b1c:1b7d.color = 01abff\n",
+            "control.1b1c:1b7d.enabled = maybe\n",
+        ] {
+            let parsed = Preferences::parse(line);
+
+            assert_eq!(parsed.control_config(keyboard), ControlConfig::default());
+            assert!(parsed.to_text().contains(line), "{line}");
+        }
     }
 
     #[test]
