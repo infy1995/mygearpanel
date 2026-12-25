@@ -2,9 +2,9 @@
 # branches are left out: their pull request already runs the same checks.
 #
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
-# Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints
-# and tests everything, including mygearpanel-win, on the platform we ship for,
-# builds the release executables, checks the size budget and renders
+# Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints,
+# tests and documents everything, including mygearpanel-win, on the platform we
+# ship for, builds the release executables, checks the size budget and renders
 # screenshots. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
@@ -87,6 +87,13 @@ jobs:
 
       - name: test
         run: cargo test --workspace --locked
+
+      # On Linux mygearpanel-win is an empty crate, so only this step checks
+      # its docs.
+      - name: doc
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
       - name: build release executables
         run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli
