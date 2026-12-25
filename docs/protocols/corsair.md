@@ -4,9 +4,9 @@
 
 The USB HID protocol of newer Corsair keyboards and mice, which other
 projects call "Bragi". These notes cover the K100 RGB only. Our knowledge
-comes from public projects and from what the keyboard tells Windows about
-itself; **we have not recorded any traffic yet**, so no setter below is
-confirmed and MyGearPanel sends none of them.
+comes from public projects, from what the keyboard tells Windows about itself
+and from one [recording](captures/corsair-k100-rgb.md) of the vendor app at
+work [C]. MyGearPanel itself has not sent anything to the keyboard yet.
 
 ## Device IDs
 
@@ -53,12 +53,13 @@ Reply, 1025 bytes:
 | Offset | Size | Meaning |
 | ------ | ---- | ------- |
 | `0` | 1 | report ID `0x00` |
-| `1` | 1 | not described by the sources |
+| `1` | 1 | always `0x00` in our recording [C] |
 | `2` | 1 | the command it answers |
 | `3` | 1 | status: `0x00` success, everything else an error |
 | `4..` | | data |
 
-Status values other than success: `0x01` invalid value, `0x03` failed (for
+The bytes after an error status are left over from an earlier reply [C]: never
+read them. Status values other than success: `0x01` invalid value, `0x03` failed (for
 example the handle is already open, or not open), `0x05` not supported
 [S2], [S3]. Some K100 keyboards also answer `0x06` when a resource is not
 available [S2].
@@ -83,20 +84,24 @@ declares 1025 [S1], like [S2] and [S4] use.
 
 | Property | Meaning | Values | Source |
 | -------- | ------- | ------ | ------ |
-| `0x01` | polling rate | `1` to `7`: 125, 250, 500, 1000, 2000, 4000, 8000 Hz | [S2], [S4] |
-| `0x02` | brightness | `0` to `1000` | [S2], [S4] |
-| `0x03` | who controls the keyboard | `1` the keyboard itself, `2` the computer | [S2], [S3], [S4], [S5] |
-| `0x13` | firmware version (read only) | three parts: byte, byte, 16 bits little endian | [S2], [S4] |
-| `0x41` | physical layout (read only) | not listed here | [S2], [S3] |
-| `0x45` | shortcut lock | `0` off, `1` on | **single source** [S4] |
-| `0x4A` | shortcuts the lock blocks | bits: `1` Windows key, `2` Alt+Tab, `4` Alt+F4, `8` Shift+Tab | **single source** [S4] |
+| `0x01` | polling rate | `1` to `7`: 125, 250, 500, 1000, 2000, 4000, 8000 Hz | [S2], [S4], [C] |
+| `0x02` | brightness | `0` to `1000` | [S2], [S4], [C] |
+| `0x03` | who controls the keyboard | `1` the keyboard itself, `2` the computer | [S2], [S3], [S4], [S5], [C] |
+| `0x13` | firmware version (read only) | three parts: byte, byte, 16 bits little endian | [S2], [S4], [C] |
+| `0x41` | physical layout (read only) | `1` on a keyboard with the US layout [C] | [S2], [S3], [C] |
+| `0x45` | shortcut lock | `0` off, `1` on | [S4], [C] |
+| `0x4A` | shortcuts the lock blocks | bits: `1` Windows key, `2` Alt+Tab, `4` Alt+F4, `8` Shift+Tab | [S4], [C] |
 
 Notes:
 
-- After a change of the polling rate [S4] ends its session with the
-  keyboard, which suggests that the keyboard disconnects and comes back.
-- [S2] switches to computer control before it reads properties. Whether the
-  reads also work without that is open.
+- After a change of the polling rate the keyboard leaves the USB bus and comes
+  back within a few seconds [C].
+- Reading `0x03` and `0x13` also works while the keyboard controls itself [C].
+- The vendor app writes every brightness to `0x6D` as well [C], [S4]. What that
+  property does alone is open.
+- While the computer is in control, the lock button only sends an event. The
+  program then writes `0x45` itself [C].
+- The vendor app gives control back with `0x03` = `1` and nothing else [C].
 
 ### Lighting
 
@@ -114,20 +119,56 @@ Only possible while the computer controls the keyboard (property `0x03` is
 - Notes: wait for each reply; the keyboard drops parts sent back to back
   [S3]. There is an older resource, `0x0001`, with all red values first: some
   K100 keyboards refuse it [S2], others accept it but show nothing [S3].
-- Source: [S2], [S3], [S4], and [S5] for another Corsair keyboard
+- The vendor app opens the resource once with handle `1`, writes a frame every
+  40 ms while an effect runs, and nothing while the colours stay the same. The
+  colours stayed for more than 40 s without a new frame [C].
+- Source: [S2], [S3], [S4], [C], and [S5] for another Corsair keyboard
+
+Which light is where [C], found by lighting them one at a time in the vendor
+app (US layout):
+
+| Light | Where |
+| ----- | ----- |
+| `4..=101` | keys, by their HID usage of the keyboard page (`4` is A, `41` Esc) |
+| `102` | mute |
+| `105..=111` | left Ctrl, left Shift, left Alt, left Windows, right Ctrl, right Shift, right Alt |
+| `114` | shortcut lock button, right of the wheel |
+| `122` | Fn |
+| `123..=126` | stop, previous, play, next |
+| `128` | profile button, left of the wheel |
+| `131..=136` | G1 to G6 |
+| `137` | middle of the wheel |
+| `138..=159` | top edge, left to right |
+| `160..=170` | left edge, top to bottom |
+| `171..=181` | right edge, top to bottom |
+| `182..=189` | ring of the wheel, 8 lights; order open |
+| `190..=192` | logo, left to right |
+
+The vendor app leaves `0..=3`, `50`, `100`, `103`, `104`, `112`, `113`,
+`115..=121`, `127`, `129` and `130` dark; the light of Menu is `101`.
+
+A second layer lies on top of these colours: resource `0x002E`, opened with
+handle `0`. Data: `2B 00`, then 14 records of 5 bytes: light, red, green, blue,
+and `FF` to show the record or `00` to let the colour below through. Lights
+`0..=2` of this layer are the indicators next to the logo (`1` mute, `2`
+shortcut lock). **single source** [C]
 
 ### Keep alive (`0x12`)
 
 - Request: `00 08 12`
-- Notes: sent every 50 s [S2] or every 20 s [S4] while the computer controls
-  the keyboard. What the keyboard does without it is open.
-- Source: [S2], [S4]
+- Notes: sent every 50 s [S2], every 20 s [S4], or 68 s apart by the vendor
+  app [C] while the computer controls the keyboard. What the keyboard does
+  without it is open.
+- Source: [S2], [S4], [C]
 
 ### Keys the keyboard types itself
 
-- Open handle `2` on resource `0x0002`, then write one byte per key: `1` the
-  keyboard types the key itself, `0` it only sends an event.
-- Source: **single source** [S4]
+- Open handle `2` on resource `0x0002`, write 138 bytes, close the handle. One
+  byte per key, with the same numbers as the lights: `1` the keyboard types the
+  key itself, `0` it only sends an event.
+- The vendor app writes `0` for each remapped key and sends the new key from
+  the computer.
+- Source: [S4], [C]
 
 ### Events
 
@@ -138,27 +179,32 @@ show them, and never put them in a capture file.
 | Offset | Size | Meaning |
 | ------ | ---- | ------- |
 | `0` | 1 | report ID `0x00` |
-| `1` | 1 | not described by the sources |
+| `1` | 1 | always `0x00` in our recording [C] |
 | `2` | 1 | `0x02` keys, `0x05` control wheel, `0x01` notification |
-| `3..` | | keys: one bit for each key that is down |
-| `5..9` | 4 | wheel: signed steps, little endian; positive is clockwise |
+| `3..` | | keys: one bit for each key that is down, with the same numbers as the lights |
+| `3` | 1 | wheel: `0x60` |
+| `5..9` | 4 | wheel: signed steps, little endian; positive is clockwise [S2], [S4] |
 
-Source: [S2], [S4]
+The volume roller sends keys `103` (up) and `104` (down), pressing the wheel
+sends key `137`. The wheel and the roller of the recorded keyboard are worn:
+one step gives a burst of reports in both directions within milliseconds, so
+this recording cannot confirm the direction of the wheel.
+
+Source: [S2], [S4], [C]
 
 ## Open questions
 
 Never send these to a device before our own recording explains them.
 
-- Does the keyboard answer reads, and accept brightness and polling rate,
-  while it controls itself? Does it keep them when unplugged?
-- Which polling rates does `1B1C:1B7D` accept?
+- Does the keyboard accept brightness and polling rate while it controls
+  itself? Does it keep them when unplugged?
 - What happens without the keep alive, and when the program that took
   control ends without giving it back?
-- The shortcut lock (`0x45`, `0x4A`) and the keys resource have one source.
-- [S4] also writes property `0x6D` with the brightness, and `0x09`, `0x0A`,
-  `0x38` and `0x39` for a switch debounce time. Neither is needed so far.
+- The vendor app also writes `0x09`, `0x0A`, `0x38` and `0x39` when it takes
+  over [C]; [S4] uses them for a switch debounce time. Not needed so far.
 - Onboard profiles (lighting layers, macros, wheel modes; 8 MB of storage
-  according to [S6]): no source describes how they are stored.
+  according to [S6]): the vendor app reads files with the commands `0x08` and
+  `0x09` at its start [C]. Their format is not decoded.
 - Property `0x96` is left out on purpose: [S2] says it is known only from the
   vendor app's log, which is not a source we use.
 
@@ -169,14 +215,16 @@ from it.
 
 - [S1] What the owner's keyboard declares to Windows: hardware IDs, product
   name and HID capabilities, read on 2026-12-24 without sending it anything.
+- [C] Our recording of 2026-12-25:
+  [captures/corsair-k100-rgb.md](captures/corsair-k100-rgb.md).
 - [S2] ckb-next, the daemon's Bragi files, and its issues
   [#1037](https://github.com/ckb-next/ckb-next/issues/1037) and
   [#1340](https://github.com/ckb-next/ckb-next/issues/1340):
-  <https://github.com/ckb-next/ckb-next>. Not yet confirmed.
+  <https://github.com/ckb-next/ckb-next>. Confirmed by [C] where a row or note above names both.
 - [S3] OpenRGB, the Corsair Peripheral V2 controller:
-  <https://gitlab.com/CalcProgrammer1/OpenRGB>. Not yet confirmed.
+  <https://gitlab.com/CalcProgrammer1/OpenRGB>. Confirmed by [C] where a row or note above names both.
 - [S4] OpenLinkHub, the K100 device:
-  <https://github.com/jurkovic-nikola/OpenLinkHub>. Not yet confirmed.
+  <https://github.com/jurkovic-nikola/OpenLinkHub>. Confirmed by [C] where a row or note above names both.
 - [S5] keel, protocol notes on the Corsair Galleon 100 SD:
   <https://github.com/twidtwid/keel>. Another keyboard, so it supports a fact
   but does not confirm it for the K100.
