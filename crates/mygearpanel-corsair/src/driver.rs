@@ -34,6 +34,8 @@ pub struct CorsairKeyboard<T: Transport> {
     is_reply_missing: bool,
     /// Whether the driver took the control and has not given it back.
     has_control: bool,
+    /// Whether a reply to another program was seen.
+    has_company: bool,
 }
 
 impl<T: Transport> CorsairKeyboard<T> {
@@ -51,6 +53,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             },
             is_reply_missing: false,
             has_control: false,
+            has_company: false,
         }
     }
 
@@ -63,32 +66,45 @@ impl<T: Transport> CorsairKeyboard<T> {
     /// change makes it leave the USB bus for a moment.
     fn set_polling_rate(&mut self, rate: PollingRate) -> Result<()> {
         if self.polling_rate()? == rate {
-            return Ok(());
+            // The change before may have failed to do it.
+            return self.give_control_back();
         }
         let request = encode_set_polling_rate(rate)?;
-        self.with_control(|keyboard| {
+        let mut is_sent = false;
+        let result = self.with_control(|keyboard| {
             keyboard.send(&request)?;
+            is_sent = true;
+            decode_written(&keyboard.receive(&request)?)
+        });
+        match result {
             // It took the rate and left, at the latest before it could get
             // the control back; it returns controlling itself.
-            unless_gone(
-                keyboard
-                    .receive(&request)
-                    .and_then(|reply| decode_written(&reply)),
-            )?;
-            unless_gone(keyboard.give_control_back())
-        })
+            Err(Error::Disconnected) if is_sent => Ok(()),
+            // Perhaps it is silent because it is about to leave.
+            Err(Error::Timeout) if is_sent => match self.polling_rate() {
+                Ok(current) if current == rate => unless_gone(self.give_control_back()),
+                Err(Error::Disconnected) => Ok(()),
+                _ => result,
+            },
+            _ => result,
+        }
     }
 
     /// Runs `change` while the computer controls the keyboard, which refuses
-    /// changes otherwise, and gives the control back, also after an error. If
-    /// another program has the control, it keeps it.
+    /// changes otherwise, and gives the control back, also after an error.
+    ///
+    /// If the computer has the control already, a program that was seen
+    /// talking to the keyboard keeps it. Otherwise it was left behind, for
+    /// example by a change whose last reply was lost, and is given back too.
     fn with_control(&mut self, change: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        if !self.has_control
-            && decode_controller(self.property(Property::Controller)?)? == Controller::Keyboard
-        {
+        if !self.has_control {
+            let controller = decode_controller(self.property(Property::Controller)?)?;
             // Set first: a request whose reply is lost may have worked.
-            self.has_control = true;
-            if let Err(error) = self.write_property(&encode_set_controller(Controller::Computer)) {
+            self.has_control = controller == Controller::Keyboard || !self.has_company;
+            if controller == Controller::Keyboard
+                && let Err(error) =
+                    self.write_property(&encode_set_controller(Controller::Computer))
+            {
                 // The first error tells more than a second one.
                 let _ = self.give_control_back();
                 return Err(error);
@@ -133,7 +149,11 @@ impl<T: Transport> CorsairKeyboard<T> {
         };
         for _ in 0..MAX_STALE_REPORTS {
             match self.transport.read(&mut [0; REPORT_LEN], wait) {
-                Ok(_) => wait = Duration::ZERO,
+                Ok(_) => {
+                    // At most one of them is our own late reply.
+                    self.has_company |= !std::mem::take(&mut self.is_reply_missing);
+                    wait = Duration::ZERO;
+                }
                 Err(Error::Timeout) => break,
                 Err(error) => return Err(error),
             }
@@ -164,6 +184,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             if is_reply_to(request, report) {
                 return Ok(report.to_vec());
             }
+            self.has_company = true;
         }
     }
 }
@@ -236,7 +257,10 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
                 self.is_reply_missing = false;
                 Ok(None)
             }
-            Ok(_) => Ok(Some(DeviceEvent::OtherProgram)),
+            Ok(_) => {
+                self.has_company = true;
+                Ok(Some(DeviceEvent::OtherProgram))
+            }
             Err(Error::Timeout) => Ok(None),
             Err(error) => Err(error),
         }

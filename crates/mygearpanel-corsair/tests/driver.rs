@@ -36,6 +36,11 @@ enum Fault {
     Refuses,
     /// Does not answer the first request to give the control back.
     KeepsControlOnce,
+    /// Stops answering when its polling rate changes, but stays on the bus.
+    SilentAfterRate,
+    /// Takes a new polling rate without a reply, and leaves the bus when it is
+    /// asked again.
+    SilentThenGone,
     /// Is unplugged after the next reply is read.
     GoneAfterRead,
     /// Is unplugged.
@@ -143,6 +148,13 @@ impl Transport for FakeKeyboard {
             Fault::LateOnce => {
                 keyboard.fault = Fault::None;
                 keyboard.late = Some(answer);
+            }
+            // The keyboard gets quiet: this reply and the next one are lost.
+            Fault::SilentAfterRate if command == WRITE && property == RATE => {
+                keyboard.fault = Fault::KeepsControlOnce;
+            }
+            Fault::SilentThenGone if command == WRITE && property == RATE => {
+                keyboard.fault = Fault::GoneAfterRead;
             }
             Fault::GoneAfterWrite if command == WRITE && property != CONTROLLER => {
                 keyboard.fault = Fault::Gone;
@@ -326,9 +338,44 @@ fn apply_again_gives_back_the_control_that_was_kept() {
 }
 
 #[test]
+fn apply_polling_rate_gives_the_control_back_after_lost_replies() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.set_fault(Fault::SilentAfterRate);
+
+    let result = keyboard.driver().apply(hz(1000).unwrap());
+
+    assert!(result.is_ok());
+    assert_eq!(keyboard.0.borrow().rate, 4);
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
+fn apply_polling_rate_succeeds_when_the_keyboard_is_silent_before_it_leaves() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.set_fault(Fault::SilentThenGone);
+
+    let result = keyboard.driver().apply(hz(1000).unwrap());
+
+    assert!(result.is_ok());
+    assert_eq!(keyboard.0.borrow().rate, 4);
+}
+
+#[test]
+fn apply_gives_back_the_control_that_nobody_uses() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.0.borrow_mut().controller = 2;
+
+    keyboard.driver().apply(percent(50).unwrap()).unwrap();
+
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
 fn apply_leaves_the_control_to_another_program() {
     let keyboard = FakeKeyboard::new(7, 1000);
     keyboard.0.borrow_mut().controller = 2;
+    let foreign = reply(WRITE, 0, 0);
+    keyboard.0.borrow_mut().replies.push_back(foreign);
 
     keyboard.driver().apply(percent(50).unwrap()).unwrap();
 
