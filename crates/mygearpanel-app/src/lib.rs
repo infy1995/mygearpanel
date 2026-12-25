@@ -16,6 +16,7 @@
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
+//! - [`profiles`]: the profiles of a keyboard that MyGearPanel controls,
 //! - [`sample`]: sample devices in named states, for screenshots and tests,
 //! - [`selection`]: the parts picked on the drawing of a keyboard,
 //! - [`settings_store`]: the settings remembered for each device,
@@ -55,6 +56,7 @@ pub mod mouse_page;
 pub mod oled;
 pub mod options;
 pub mod preferences;
+pub mod profiles;
 pub mod sample;
 pub mod selection;
 mod setting_rows;

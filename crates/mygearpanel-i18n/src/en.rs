@@ -200,8 +200,14 @@ pub(crate) const EN: Strings = Strings {
     controlled_by_hint: "Colors, the G keys and the wheel work only while MyGearPanel controls the \
                          keyboard. The profiles and macros stored in the keyboard stop until you \
                          switch back. MyGearPanel then receives every key press; it does not send \
-                         or store them, except for macros that you record. Some games do not \
-                         allow programs that press keys for you.",
+                         or store them, except for macros that you record. The profiles on this \
+                         page, up to 5, are kept by MyGearPanel, not by the keyboard. Each has its \
+                         own colors, keys and wheel. The profile button goes to the next one. Some \
+                         games do not allow programs that press keys for you.",
+    profile: "Profile",
+    add: "Add",
+    delete: "Delete",
+    ask_delete_profile,
     keys: "Keys",
     wheel_key_brightness: "Key brightness",
     wheel_volume: "Volume",
@@ -237,6 +243,7 @@ pub(crate) const EN: Strings = Strings {
     next_track: "Next track",
     brighter_keys: "Brighter keys",
     dimmer_keys: "Dimmer keys",
+    next_profile: "Next profile",
     shortcut_lock: "Shortcut lock",
     shortcut_lock_hint: "The button with the padlock keeps these shortcuts from working, so a slip does not take you out of a game. While they are locked, the button is red. Press it again to unlock.",
     windows_key: "Windows key",
@@ -271,6 +278,10 @@ pub(crate) const EN: Strings = Strings {
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
 };
+
+fn ask_delete_profile(number: usize) -> String {
+    format!("Delete profile {number}?")
+}
 
 fn parts_selected(count: usize) -> String {
     format!("Selected: {count}")

@@ -33,6 +33,7 @@ use super::{
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
+use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
 
 /// How long after a failure the control is tried again: once after each of
@@ -678,6 +679,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Ends what the profile in force until now does on the keyboard `key`:
+    /// the keys that are held and the wheel may have other work in the next
+    /// one.
+    pub(super) fn switch_profile(&mut self, key: DeviceKey) {
+        if let Some(index) = self.slots.iter().position(|slot| slot.key == key) {
+            self.end_recording(index);
+            self.release_keys(index);
+            if let Some(session) = self.slots[index].controlled.session.as_mut() {
+                session.wheel = WheelFilter::default();
+            }
+        }
+    }
+
     /// Ends the recording, if there is one.
     pub(super) fn stop_recording(&mut self) {
         for index in 0..self.slots.len() {
@@ -910,6 +924,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 controlled.refresh();
                 // The next turn tells the keyboard.
                 self.events_waiting = true;
+            }
+            // Only the app knows the other profiles.
+            KeyFunction::NextProfile => {
+                let key = self.slots[index].key;
+                self.report(Msg::Profile(key, ProfileMsg::Next));
             }
             _ => {}
         }

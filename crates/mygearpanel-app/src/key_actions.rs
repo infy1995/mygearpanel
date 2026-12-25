@@ -191,12 +191,13 @@ pub enum KeyFunction {
     BrighterKeys,
     /// Makes the lights of the keyboard dimmer.
     DimmerKeys,
+    /// Goes to the next profile, after the last one to the first.
+    NextProfile,
 }
 
 impl KeyFunction {
     /// Every function in the order of the page.
-    pub const ALL: [Self; 9] = [
-        Self::ShortcutLock,
+    pub const ALL: [Self; 10] = [
         Self::VolumeUp,
         Self::VolumeDown,
         Self::BrighterKeys,
@@ -205,6 +206,8 @@ impl KeyFunction {
         Self::PlayPause,
         Self::PreviousTrack,
         Self::NextTrack,
+        Self::ShortcutLock,
+        Self::NextProfile,
     ];
 
     const fn as_key(self) -> &'static str {
@@ -218,11 +221,12 @@ impl KeyFunction {
             Self::NextTrack => "next_track",
             Self::BrighterKeys => "brighter_keys",
             Self::DimmerKeys => "dimmer_keys",
+            Self::NextProfile => "next_profile",
         }
     }
 
     /// Returns the virtual-key code that does it in Windows; `None` for what
-    /// is a matter of the keyboard.
+    /// is a matter of the keyboard or of MyGearPanel.
     #[must_use]
     pub const fn code(self) -> Option<u16> {
         match self {
@@ -232,7 +236,7 @@ impl KeyFunction {
             Self::PlayPause => Some(0xB3),
             Self::PreviousTrack => Some(0xB1),
             Self::NextTrack => Some(0xB0),
-            Self::ShortcutLock | Self::BrighterKeys | Self::DimmerKeys => None,
+            Self::ShortcutLock | Self::BrighterKeys | Self::DimmerKeys | Self::NextProfile => None,
         }
     }
 }
@@ -336,6 +340,9 @@ pub fn key_parts(layout: &KeyboardLayout) -> impl Iterator<Item = &'static Keybo
 pub fn default_action(layout: &KeyboardLayout, part: PartId) -> Option<KeyAction> {
     if layout.lock_button == Some(part) {
         return Some(KeyAction::Function(KeyFunction::ShortcutLock));
+    }
+    if layout.profile_button == Some(part) {
+        return Some(KeyAction::Function(KeyFunction::NextProfile));
     }
     let position = layout.macro_keys.iter().position(|&key| key == part)?;
     let code = F13.checked_add(u16::try_from(position).ok()?)?;
@@ -547,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn default_actions_are_f13_and_up_and_the_shortcut_lock() {
+    fn default_actions_are_f13_and_up_the_shortcut_lock_and_the_next_profile() {
         let press = |code| Some(KeyAction::Press(KeyPress::new(code)));
 
         assert_eq!(default_action(&LAYOUT, PartId(131)), press(0x7C));
@@ -555,6 +562,10 @@ mod tests {
         assert_eq!(
             default_action(&LAYOUT, PartId(114)),
             Some(KeyAction::Function(KeyFunction::ShortcutLock))
+        );
+        assert_eq!(
+            default_action(&LAYOUT, PartId(128)),
+            Some(KeyAction::Function(KeyFunction::NextProfile))
         );
         assert_eq!(default_action(&LAYOUT, PartId(4)), None);
         assert_eq!(default_action(&LAYOUT, PartId(137)), None);

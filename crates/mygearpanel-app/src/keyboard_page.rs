@@ -14,13 +14,14 @@ use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, Label, MapPart, MapPick, NumberField, PartMap, Slider,
     Switch,
 };
-use mygearpanel_ui::{Align, Color, Element, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Align, Color, Element, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
+use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::{device_page, percent_row, slider_row, with_help};
 
@@ -89,10 +90,12 @@ pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
     view.info.kind == DeviceKind::Keyboard && view.supported.contains(&SettingKind::PollingRate)
 }
 
-/// Returns the card that says who controls the keyboard `view`.
+/// Returns the card that says who controls the keyboard `view`, and by which
+/// profile.
 pub(crate) fn control_card(
     view: &DeviceView,
-    control: &ControlConfig,
+    profiles: &ControlProfiles,
+    asks_delete: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
@@ -106,10 +109,66 @@ pub(crate) fn control_card(
             Msg::ChangeControl(view.key, ControlChange::Enabled(enabled)),
         )
     });
-    let choices =
-        Choices::new(options, usize::from(control.enabled)).enabled(view.connection.is_some());
-    let card = Card::new().title(strings.controlled_by).child(choices);
+    let connected = view.connection.is_some();
+    let choices = Choices::new(options, usize::from(profiles.is_enabled())).enabled(connected);
+    let enabled = connected && profiles.is_enabled();
+    let asks = enabled && asks_delete;
+    let card = Card::new()
+        .title(strings.controlled_by)
+        .child(choices)
+        .child(profile_row(view, profiles, asks, enabled, strings));
     with_help(card, HelpTopic::Control, strings.controlled_by_hint, help).into()
+}
+
+/// Returns the row that chooses, adds and deletes profiles. While `asks` the
+/// question before deleting takes the place of the buttons.
+fn profile_row(
+    view: &DeviceView,
+    profiles: &ControlProfiles,
+    asks: bool,
+    enabled: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let msg = |msg| Msg::Profile(view.key, msg);
+    let options = (0..profiles.all().len())
+        .map(|index| ((index + 1).to_string(), msg(ProfileMsg::Choose(index))));
+    let choices = Choices::new(options, profiles.active()).enabled(enabled);
+    let end = if asks {
+        let question = Label::new((strings.ask_delete_profile)(profiles.active() + 1));
+        [
+            Element::from(question).width(Length::Fill),
+            button_when(enabled, strings.delete, msg(ProfileMsg::Delete)),
+            button_when(enabled, strings.cancel, msg(ProfileMsg::AskDelete(false))),
+        ]
+    } else {
+        [
+            Element::spacer(),
+            button_when(
+                enabled && profiles.can_add(),
+                strings.add,
+                msg(ProfileMsg::Add),
+            ),
+            button_when(
+                enabled && profiles.can_delete(),
+                strings.delete,
+                msg(ProfileMsg::AskDelete(true)),
+            ),
+        ]
+    };
+    // With a key of its own for the question, the keyboard focus does not go
+    // from one "Delete" to the other.
+    let end = Element::row(end.into())
+        .spacing(Space::S)
+        .align(Align::Center)
+        .width(Length::Fill)
+        .key(if asks { "question" } else { "buttons" });
+    Element::row(vec![
+        Label::new(strings.profile).into(),
+        choices.into(),
+        end,
+    ])
+    .spacing(Space::S)
+    .align(Align::Center)
 }
 
 /// Returns the card with what the control wheel does. The names do not fit

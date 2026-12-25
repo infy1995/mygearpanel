@@ -33,6 +33,7 @@ use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::preferences::Preferences;
+use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult, UpdateStatus};
@@ -213,6 +214,11 @@ pub struct Model {
     /// The key whose macro is being recorded. Only the device worker knows
     /// when that ends, so this stays until it says so.
     pub recording: Option<(DeviceKey, PartId)>,
+    /// The same key once its macro is not wanted any more: it was for a profile
+    /// that is not in force now.
+    pub dropped_recording: Option<(DeviceKey, PartId)>,
+    /// The keyboard whose page asks before the profile in force is deleted.
+    pub asks_delete_profile: Option<DeviceKey>,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -355,6 +361,9 @@ pub enum Msg {
     ToggleOledMetric(DeviceKey, OledMetric),
     /// The user changed whether or how MyGearPanel controls a keyboard.
     ChangeControl(DeviceKey, ControlChange),
+    /// The user did something with the profiles of a keyboard, on the page or
+    /// with a key of it.
+    Profile(DeviceKey, ProfileMsg),
     /// The user did something on the drawing of the selected keyboard.
     Drawing(DrawingMsg),
     /// Picked a key to change on the drawing of the selected keyboard.
@@ -392,6 +401,10 @@ pub enum Effect {
     /// [`Command::SetControl`](crate::devices::Command::SetControl) to the
     /// device worker.
     UpdateControl(DeviceKey, ControlConfig),
+    /// Save preferences and send
+    /// [`Command::SwitchProfile`](crate::devices::Command::SwitchProfile) to
+    /// the device worker.
+    SwitchProfile(DeviceKey, ControlConfig),
     /// Send
     /// [`Command::StartRecording`](crate::devices::Command::StartRecording) to
     /// the device worker.
@@ -473,8 +486,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::ShowPage(page) => {
-            model.page = page;
-            model.open_help = None;
+            show_page(model, page);
             Effect::None
         }
         Msg::OpenLogFolder => Effect::OpenLogFolder,
@@ -549,6 +561,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
+        Msg::Profile(device, msg) => change_profile(model, device, msg),
         Msg::Drawing(msg) => change_drawing(model, &msg),
         Msg::Keys(msg) => change_keys(model, &msg),
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
@@ -558,7 +571,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::FocusLost => Effect::None,
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
-            model.open_help = None;
+            close_what_is_open(model);
             Effect::None
         }
     }
@@ -581,6 +594,18 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
     Effect::None
 }
 
+/// Closes the explanation and the question that are open on the page.
+const fn close_what_is_open(model: &mut Model) {
+    model.open_help = None;
+    model.asks_delete_profile = None;
+}
+
+/// Shows `page` without what was open on the last one.
+const fn show_page(model: &mut Model, page: Page) {
+    model.page = page;
+    close_what_is_open(model);
+}
+
 /// Shows the page of the device at `index`, on its first tab if another one
 /// was selected.
 fn select_device(model: &mut Model, index: usize) {
@@ -591,7 +616,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.selected_tab = 0;
             model.selection = Selection::default();
             model.key_editor = KeyEditor::default();
-            model.open_help = None;
+            close_what_is_open(model);
         }
     }
 }
@@ -605,7 +630,7 @@ fn select_tab(model: &mut Model, index: usize) -> Effect {
     }
     let is_left = model.selected_tab != index;
     model.selected_tab = index;
-    model.open_help = None;
+    close_what_is_open(model);
     model.key_editor.choose(false);
     if is_left && model.recording.is_some() {
         return Effect::StopRecording;
@@ -844,10 +869,16 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             .position(|view| view.info.kind != DeviceKind::Headset)
             .unwrap_or(0);
         model.selected_tab = 0;
-        model.open_help = None;
+        close_what_is_open(model);
         model.selection = Selection::default();
         model.key_editor = KeyEditor::default();
     }
+    // Without the keyboard nothing can be answered.
+    model.asks_delete_profile.take_if(|key| {
+        !views
+            .iter()
+            .any(|view| view.key == *key && view.connection.is_some())
+    });
     // A request is done once the device reports its value; a device
     // that went away or is not connected shows what it has.
     model.pending_dpi.retain(|&(key, x, y)| {
@@ -1107,6 +1138,9 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
         // The next click on the drawing must not change the key again.
         model.key_editor.choose(false);
     }
+    if matches!(change, ControlChange::Enabled(_)) {
+        model.asks_delete_profile = None;
+    }
     let before = model.preferences.control_config(device);
     let config = before.clone().with(change.clone());
     if config == before {
@@ -1115,6 +1149,48 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
     model.selection.remember(&before, change);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
+}
+
+/// Does what the user wants with the profiles of `device`; saves and notifies
+/// the worker if another one is in force then.
+///
+/// What was picked on the page and the colors to take back belong to the
+/// profile that was left, like a macro that is just being recorded.
+fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effect {
+    let mut profiles = model.preferences.control_profiles(device);
+    let selected = model.device_views.get(model.selected_device);
+    let is_selected = selected.is_some_and(|view| view.key == device);
+    if is_selected {
+        let asks =
+            msg == ProfileMsg::AskDelete(true) && profiles.is_enabled() && profiles.can_delete();
+        model.asks_delete_profile = asks.then_some(device);
+    }
+    let is_switched = profiles.is_enabled()
+        && match msg {
+            ProfileMsg::Choose(index) => profiles.choose(index),
+            ProfileMsg::Next => profiles.go_to_next(),
+            ProfileMsg::Add => profiles.add(),
+            ProfileMsg::AskDelete(_) => false,
+            // The lines kept for the profile go with it.
+            ProfileMsg::Delete => {
+                let is_deleted = model.preferences.delete_control_profile(device);
+                profiles = model.preferences.control_profiles(device);
+                is_deleted
+            }
+        };
+    if !is_switched {
+        return Effect::None;
+    }
+    if is_selected {
+        model.selection = Selection::default();
+        model.key_editor = KeyEditor::default();
+    }
+    if model.recording.is_some_and(|(key, _)| key == device) {
+        model.dropped_recording = model.recording;
+    }
+    let config = profiles.current();
+    model.preferences.set_control_profiles(device, profiles);
+    Effect::SwitchProfile(device, config)
 }
 
 /// Changes which parts of the selected keyboard are picked, or takes back
@@ -1183,10 +1259,13 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
 }
 
 /// Keeps the macro `recorded` for `part` of `device`, unless no key was
-/// pressed.
+/// pressed or it was for another profile.
 fn macro_recorded(model: &mut Model, device: DeviceKey, part: PartId, recorded: Macro) -> Effect {
     model.recording.take_if(|asked| *asked == (device, part));
-    if recorded.is_empty() {
+    let dropped = model
+        .dropped_recording
+        .take_if(|asked| *asked == (device, part));
+    if recorded.is_empty() || dropped.is_some() {
         return Effect::None;
     }
     change_control(model, device, &ControlChange::MacroKeys(part, recorded))
@@ -1532,13 +1611,15 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             .enumerate()
             .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
             .collect();
-        let control = view
+        let profiles = view
             .layout
-            .map(|_| model.preferences.control_config(view.key));
-        if let Some(control) = &control {
+            .map(|_| model.preferences.control_profiles(view.key));
+        let control = profiles.as_ref().map(ControlProfiles::current);
+        if let Some(profiles) = &profiles {
             sections.push(keyboard_page::control_card(
                 view,
-                control,
+                profiles,
+                model.asks_delete_profile == Some(view.key),
                 model.open_help,
                 strings,
             ));

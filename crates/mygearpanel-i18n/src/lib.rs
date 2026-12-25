@@ -194,6 +194,9 @@ mod tests {
                 strings.controlled_by,
                 strings.controlled_by_keyboard,
                 strings.controlled_by_hint,
+                strings.profile,
+                strings.add,
+                strings.delete,
                 strings.keys,
                 strings.wheel_key_brightness,
                 strings.wheel_volume,
@@ -229,6 +232,7 @@ mod tests {
                 strings.next_track,
                 strings.brighter_keys,
                 strings.dimmer_keys,
+                strings.next_profile,
                 strings.shortcut_lock,
                 strings.shortcut_lock_hint,
                 strings.windows_key,
@@ -257,6 +261,15 @@ mod tests {
             assert_ne!(english, polish);
         }
     }
+
+    #[test]
+    fn strings_pl_and_en_ask_about_a_profile_by_its_number() {
+        let question = |language: Language| (language.strings().ask_delete_profile)(2);
+
+        assert_eq!(question(Language::English), "Delete profile 2?");
+        assert_eq!(question(Language::Polish), "Usunąć profil 2?");
+    }
+
     #[test]
     fn strings_pl_and_en_have_mouse_texts() {
         let texts = |strings: &Strings| {

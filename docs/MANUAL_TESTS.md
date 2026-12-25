@@ -213,6 +213,18 @@ still to be done by hand.
     letter while a recording ends: note whether it types once, and that it does
     not repeat after you let go. End MyGearPanel in Task Manager while recording
     and note when the keys type again. The log names no key.
+29. **Profiles of the Corsair K100 RGB.** With MyGearPanel in control, click
+    "Add" in the card "Controlled by": profile 2 is chosen and nothing else
+    changes. Give it another color, wheel function and work for G1. Press the
+    profile button of the keyboard: colors, wheel and G1 change with each press,
+    also with the window closed to the tray. Give G1 the letter A in one profile
+    and Ctrl in the other, hold G1 and press the profile button: no key stays
+    pressed. The same with a macro that plays until it is pressed again: it
+    stops. Give "Next profile" to another key and "Nothing" to the profile
+    button, and try both. Click "Delete": the question stands in the same row and
+    nothing moves; "Cancel", another tab and closing the window to the tray close
+    it; "Delete" removes the profile. Restart MyGearPanel: the same profile is
+    chosen.
 
 ## Results
 
@@ -251,3 +263,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 26 Corsair K100 RGB controlled by MyGearPanel | not yet run |
 | 27 Keys and shortcut lock of the Corsair K100 RGB | not yet run |
 | 28 Macros of the Corsair K100 RGB | not yet run |
+| 29 Profiles of the Corsair K100 RGB | not yet run |

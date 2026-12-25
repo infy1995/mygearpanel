@@ -9,6 +9,11 @@
 //! taskbar.046d:40a9 = false
 //! ```
 //!
+//! The first profile of a keyboard that MyGearPanel controls has the lines
+//! `control.<vid:pid>.<field>`, the others `control.<vid:pid>.p2.<field>`;
+//! `control.<vid:pid>.profile = 2` says which one is in force, if not the
+//! first.
+//!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
@@ -28,6 +33,7 @@ use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
+use crate::profiles::{ControlProfiles, MAX_PROFILES};
 use crate::settings_store::DeviceKey;
 
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
@@ -66,7 +72,7 @@ pub struct Preferences {
     /// Per-device OLED live display settings.
     oled: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
-    control: BTreeMap<DeviceKey, ControlConfig>,
+    control: BTreeMap<DeviceKey, ControlProfiles>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -164,9 +170,10 @@ impl Preferences {
     /// lines that are damaged.
     fn with_text(mut self, text: &str) -> (Self, Vec<String>) {
         let mut damaged = Vec::new();
+        let mut control = BTreeMap::new();
         for line in text.lines() {
             let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') || self.apply(trimmed) {
+            if trimmed.is_empty() || trimmed.starts_with('#') || self.apply(trimmed, &mut control) {
                 continue;
             }
             if is_damaged(trimmed) {
@@ -175,10 +182,14 @@ impl Preferences {
                 self.unknown_lines.push(line.to_owned());
             }
         }
+        let control = control.into_iter();
+        self.control
+            .extend(control.map(|(device, read)| (device, read.finish())));
         (self, damaged)
     }
-    /// Applies one `key = value` line; `false` if it is not understood.
-    fn apply(&mut self, line: &str) -> bool {
+    /// Applies one `key = value` line; `false` if it is not understood. What
+    /// is said of the keyboards goes to `control` until every line is read.
+    fn apply(&mut self, line: &str, control: &mut BTreeMap<DeviceKey, ReadProfiles>) -> bool {
         let Some((key, value)) = line.split_once('=') else {
             return false;
         };
@@ -187,7 +198,7 @@ impl Preferences {
             return self.apply_oled(rest, value);
         }
         if let Some(rest) = key.strip_prefix(CONTROL_PREFIX) {
-            return self.apply_control(rest, value).is_some();
+            return apply_control(control, rest, value).is_some();
         }
         let Some(on) = parse_bool(value) else {
             return false;
@@ -256,28 +267,6 @@ impl Preferences {
         }
     }
 
-    /// Applies one `control.<vid:pid>.<field> = <value>` entry; `None` if it is
-    /// not understood.
-    fn apply_control(&mut self, rest: &str, value: &str) -> Option<()> {
-        let (device, field) = rest.split_once('.')?;
-        let device = device.parse::<DeviceKey>().ok()?;
-        let mut config = self.control_config(device);
-        match field {
-            "enabled" => config.enabled = parse_bool(value)?,
-            "color" => config.color = parse_color(value)?,
-            "colors" => config.colors = parse_part_colors(value),
-            "wheel" => config.wheel = value.parse().ok()?,
-            "keys" => config.keys = parse_keys(value),
-            "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
-            _ => {
-                let part = field.strip_prefix("macro.")?.parse().ok()?;
-                config.macros.insert(PartId(part), value.parse().ok()?);
-            }
-        }
-        self.set_control_config(device, config);
-        Some(())
-    }
-
     /// Renders the file text: `close_to_tray`, `start_with_windows`, the
     /// hidden devices sorted, per-device OLED and control settings sorted,
     /// then the lines that were not understood.
@@ -305,36 +294,15 @@ impl Preferences {
                 metrics.join(",")
             );
         }
-        for (device, config) in &self.control {
-            let start = format!("{CONTROL_PREFIX}{device}");
-            let _ = writeln!(text, "{start}.enabled = {}", config.enabled);
-            let _ = writeln!(text, "{start}.color = {}", config.color);
-            if !config.colors.is_empty() {
-                let colors: Vec<String> = config
-                    .colors
-                    .iter()
-                    .map(|(part, color)| format!("{}:{color}", part.0))
-                    .collect();
-                let _ = writeln!(text, "{start}.colors = {}", colors.join(" "));
+        for (device, profiles) in &self.control {
+            let start = profile_start(*device, 1);
+            let _ = writeln!(text, "{start}.enabled = {}", profiles.is_enabled());
+            if profiles.active() > 0 {
+                let _ = writeln!(text, "{start}.profile = {}", profiles.active() + 1);
             }
-            let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
-            if !config.keys.is_empty() {
-                let keys: Vec<String> = config
-                    .keys
-                    .iter()
-                    .map(|(part, action)| format!("{}:{action}", part.0))
-                    .collect();
-                let _ = writeln!(text, "{start}.keys = {}", keys.join(" "));
+            for (number, config) in (1..).zip(profiles.all()) {
+                write_profile(&mut text, &profile_start(*device, number), config);
             }
-            for (part, recorded) in &config.macros {
-                let _ = writeln!(text, "{start}.macro.{} = {recorded}", part.0);
-            }
-            let shortcuts: Vec<&str> = config
-                .shortcuts
-                .iter()
-                .map(|&shortcut| shortcut_key(shortcut))
-                .collect();
-            let _ = writeln!(text, "{start}.shortcuts = {}", shortcuts.join(" "));
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -360,21 +328,62 @@ impl Preferences {
         &self.oled
     }
 
-    /// Returns whether and how MyGearPanel controls `device` (default: not).
+    /// Returns whether and how MyGearPanel controls `device` (default: not),
+    /// from the profile in force.
     #[must_use]
     pub fn control_config(&self, device: DeviceKey) -> ControlConfig {
+        self.control
+            .get(&device)
+            .map_or_else(ControlConfig::default, ControlProfiles::current)
+    }
+
+    /// Saves whether and how MyGearPanel controls `device`, in the profile in
+    /// force.
+    pub fn set_control_config(&mut self, device: DeviceKey, config: ControlConfig) {
+        self.control.entry(device).or_default().set_current(config);
+    }
+
+    /// Returns for every keyboard with stored choices those in force.
+    #[must_use]
+    pub fn control_configs(&self) -> BTreeMap<DeviceKey, ControlConfig> {
+        let all = self.control.iter();
+        all.map(|(&device, profiles)| (device, profiles.current()))
+            .collect()
+    }
+
+    /// Returns the profiles of `device`.
+    #[must_use]
+    pub fn control_profiles(&self, device: DeviceKey) -> ControlProfiles {
         self.control.get(&device).cloned().unwrap_or_default()
     }
 
-    /// Saves whether and how MyGearPanel controls `device`.
-    pub fn set_control_config(&mut self, device: DeviceKey, config: ControlConfig) {
-        self.control.insert(device, config);
+    /// Saves the profiles of `device`.
+    pub fn set_control_profiles(&mut self, device: DeviceKey, profiles: ControlProfiles) {
+        self.control.insert(device, profiles);
     }
 
-    /// Returns every stored choice of how a keyboard is controlled.
-    #[must_use]
-    pub const fn control_configs(&self) -> &BTreeMap<DeviceKey, ControlConfig> {
-        &self.control
+    /// Deletes the profile in force of `device`, with the kept lines that are
+    /// about it: one may be a damaged macro, which is what the user typed.
+    /// Those of the profiles after it get their new numbers. Returns `false`
+    /// if it is the only profile.
+    pub fn delete_control_profile(&mut self, device: DeviceKey) -> bool {
+        let mut profiles = self.control_profiles(device);
+        let deleted = profiles.active() + 1;
+        if !profiles.delete() {
+            return false;
+        }
+        self.control.insert(device, profiles);
+        self.unknown_lines.retain_mut(|line| {
+            let Some((number, entry)) = split_profile_line(line, device) else {
+                return true;
+            };
+            if number > deleted {
+                let start = profile_start(device, number - 1);
+                *line = format!("{start}.{entry}");
+            }
+            number != deleted
+        });
+        true
     }
 
     /// Whether `device` gets a widget on the taskbar (on unless switched
@@ -391,6 +400,31 @@ impl Preferences {
         } else {
             self.hidden_widgets.insert(device);
         }
+    }
+}
+
+/// What the lines read so far say of one keyboard.
+#[derive(Debug, Clone, Default)]
+struct ReadProfiles {
+    enabled: bool,
+    /// The number of the profile in force.
+    chosen: Option<usize>,
+    /// The profiles by their number, from 1.
+    profiles: BTreeMap<usize, ControlConfig>,
+}
+
+impl ReadProfiles {
+    /// Returns the profiles without the gaps that a line removed by hand
+    /// leaves. A chosen one that is not there gives way to the last one.
+    fn finish(mut self) -> ControlProfiles {
+        self.profiles.entry(1).or_default();
+        let chosen = self.chosen.unwrap_or(1);
+        let active = self.profiles.keys().position(|&number| number == chosen);
+        ControlProfiles::new(
+            self.enabled,
+            active.unwrap_or(usize::MAX),
+            self.profiles.into_values().collect(),
+        )
     }
 }
 
@@ -426,6 +460,115 @@ pub fn spawn_saver(
 fn is_damaged(line: &str) -> bool {
     line.split_once('=')
         .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
+}
+
+/// Applies one `control.<vid:pid>.<field> = <value>` entry; `None` if it is
+/// not understood.
+fn apply_control(
+    control: &mut BTreeMap<DeviceKey, ReadProfiles>,
+    rest: &str,
+    value: &str,
+) -> Option<()> {
+    let (device, field) = rest.split_once('.')?;
+    let device = device.parse::<DeviceKey>().ok()?;
+    // An entry that is not understood must not leave a profile behind.
+    let mut read = control.get(&device).cloned().unwrap_or_default();
+    match field {
+        "enabled" => read.enabled = parse_bool(value)?,
+        "profile" => read.chosen = Some(value.parse().ok()?),
+        _ => {
+            let (number, field) = field
+                .split_once('.')
+                .and_then(|(profile, field)| Some((parse_profile_number(profile)?, field)))
+                .unwrap_or((1, field));
+            apply_profile(read.profiles.entry(number).or_default(), field, value)?;
+        }
+    }
+    control.insert(device, read);
+    Some(())
+}
+
+/// Applies one field of a profile; `None` if it is not understood.
+fn apply_profile(config: &mut ControlConfig, field: &str, value: &str) -> Option<()> {
+    match field {
+        "color" => config.color = parse_color(value)?,
+        "colors" => config.colors = parse_part_colors(value),
+        "wheel" => config.wheel = value.parse().ok()?,
+        "keys" => config.keys = parse_keys(value),
+        "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
+        _ => {
+            let part = field.strip_prefix("macro.")?.parse().ok()?;
+            config.macros.insert(PartId(part), value.parse().ok()?);
+        }
+    }
+    Some(())
+}
+
+/// Reads the number of a profile after the first: `p2`.
+fn parse_profile_number(text: &str) -> Option<usize> {
+    let number = text.strip_prefix('p')?.parse().ok()?;
+    (2..=MAX_PROFILES).contains(&number).then_some(number)
+}
+
+/// Returns what the lines of a profile of `device` start with; the first one
+/// has no number.
+fn profile_start(device: DeviceKey, number: usize) -> String {
+    if number == 1 {
+        format!("{CONTROL_PREFIX}{device}")
+    } else {
+        format!("{CONTROL_PREFIX}{device}.p{number}")
+    }
+}
+
+/// Returns the number of the profile of `device` that `line` is about, and
+/// the line without its start. `None` for a line of another device or of no
+/// profile.
+fn split_profile_line(line: &str, device: DeviceKey) -> Option<(usize, &str)> {
+    let (of, entry) = line.trim().strip_prefix(CONTROL_PREFIX)?.split_once('.')?;
+    if of.parse() != Ok(device) {
+        return None;
+    }
+    let field = entry.split_once('=')?.0.trim();
+    match field.split_once('.') {
+        None => (!["enabled", "profile"].contains(&field)).then_some((1, entry)),
+        Some(("macro", _)) => Some((1, entry)),
+        Some((profile, _)) => {
+            let (_, entry) = entry.split_once('.')?;
+            Some((parse_profile_number(profile)?, entry))
+        }
+    }
+}
+
+/// Writes the choices of one profile to `text`, a line each after `start`.
+fn write_profile(text: &mut String, start: &str, config: &ControlConfig) {
+    // Writing to a `String` cannot fail.
+    let _ = writeln!(text, "{start}.color = {}", config.color);
+    if !config.colors.is_empty() {
+        let colors: Vec<String> = config
+            .colors
+            .iter()
+            .map(|(part, color)| format!("{}:{color}", part.0))
+            .collect();
+        let _ = writeln!(text, "{start}.colors = {}", colors.join(" "));
+    }
+    let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
+    if !config.keys.is_empty() {
+        let keys: Vec<String> = config
+            .keys
+            .iter()
+            .map(|(part, action)| format!("{}:{action}", part.0))
+            .collect();
+        let _ = writeln!(text, "{start}.keys = {}", keys.join(" "));
+    }
+    for (part, recorded) in &config.macros {
+        let _ = writeln!(text, "{start}.macro.{} = {recorded}", part.0);
+    }
+    let shortcuts: Vec<&str> = config
+        .shortcuts
+        .iter()
+        .map(|&shortcut| shortcut_key(shortcut))
+        .collect();
+    let _ = writeln!(text, "{start}.shortcuts = {}", shortcuts.join(" "));
 }
 
 /// Reads what keys do: `131:nothing 132:key:ctrl+43`. An entry it does not
@@ -570,6 +713,166 @@ mod tests {
             "{text}"
         );
         assert_eq!(Preferences::parse(&text).control_config(keyboard), config);
+    }
+
+    /// Returns the preferences read from `lines` about the keyboard.
+    fn read_control(lines: &[&str]) -> Preferences {
+        let lines = lines
+            .iter()
+            .map(|line| format!("control.1b1c:1b7d.{line}\n"));
+        Preferences::parse(&lines.collect::<String>())
+    }
+
+    /// Returns the color of each profile, and the index of the one in force.
+    fn colors_of(preferences: &Preferences) -> (Vec<String>, usize) {
+        let profiles = preferences.control_profiles(DeviceKey::new(0x1B1C, 0x1B7D));
+        let colors = profiles.all().iter().map(|one| one.color.to_string());
+        (colors.collect(), profiles.active())
+    }
+
+    #[test]
+    fn control_preferences_without_profiles_are_read_and_written_as_before() {
+        let text = "close_to_tray = true\nstart_with_windows = true\n\
+                    control.1b1c:1b7d.enabled = true\n\
+                    control.1b1c:1b7d.color = #01abff\n\
+                    control.1b1c:1b7d.colors = 4:#ff0000\n\
+                    control.1b1c:1b7d.wheel = zoom\n\
+                    control.1b1c:1b7d.keys = 57:key:ctrl+43 132:macro\n\
+                    control.1b1c:1b7d.macro.132 = once quick 43+0 43-0\n\
+                    control.1b1c:1b7d.shortcuts = win alt_tab\n";
+
+        let preferences = Preferences::parse(text);
+
+        assert_eq!(preferences.to_text(), text);
+        assert_eq!(colors_of(&preferences), (vec!["#01abff".to_owned()], 0));
+        assert!(
+            preferences
+                .control_config(DeviceKey::new(0x1B1C, 0x1B7D))
+                .enabled
+        );
+    }
+
+    #[test]
+    fn control_preferences_round_trip_with_profiles() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let mut profiles = ControlProfiles::default();
+        for red in 1..=3 {
+            profiles.set_current(ControlConfig {
+                enabled: true,
+                color: RgbColor::new(red, 0, 0),
+                macros: [(PartId(131), "once quick 43+0 43-0".parse().unwrap())].into(),
+                ..ControlConfig::default()
+            });
+            if red < 3 {
+                profiles.add();
+            }
+        }
+        profiles.choose(1);
+        let mut preferences = Preferences::default();
+        preferences.set_control_profiles(keyboard, profiles.clone());
+
+        let text = preferences.to_text();
+
+        for line in [
+            "control.1b1c:1b7d.profile = 2\n",
+            "control.1b1c:1b7d.color = #010000\n",
+            "control.1b1c:1b7d.p2.color = #020000\n",
+            "control.1b1c:1b7d.p3.macro.131 = once quick 43+0 43-0\n",
+        ] {
+            assert!(text.contains(line), "{line} in {text}");
+        }
+        assert_eq!(text.matches(".enabled = ").count(), 1, "{text}");
+        assert_eq!(
+            Preferences::parse(&text).control_profiles(keyboard),
+            profiles
+        );
+    }
+
+    #[test]
+    fn control_preferences_close_a_gap_between_profiles() {
+        let read = |lines: &[&str]| colors_of(&read_control(lines));
+        let of = |colors: &[&str]| -> Vec<String> {
+            colors.iter().map(|&color| color.to_owned()).collect()
+        };
+        let (one, three) = ("color = #010000", "p3.color = #030000");
+        let both = of(&["#010000", "#030000"]);
+
+        assert_eq!(read(&[three, one]), (both.clone(), 0));
+        // The number is the one in the file.
+        assert_eq!(read(&[one, "profile = 3", three]), (both.clone(), 1));
+        for number in ["0", "2", "9"] {
+            let profile = format!("profile = {number}");
+            assert_eq!(read(&[&profile, one, three]), (both.clone(), 1), "{number}");
+        }
+        assert_eq!(read(&[one, "profile = 4"]), (of(&["#010000"]), 0));
+    }
+
+    #[test]
+    fn control_preferences_keep_profile_lines_they_do_not_understand() {
+        for line in [
+            "p2.wheel = warp",
+            "p2.enabled = true",
+            "p1.color = #010000",
+            "p6.color = #010000",
+            "px.color = #010000",
+            "profile = two",
+        ] {
+            let preferences = read_control(&[line]);
+
+            assert_eq!(colors_of(&preferences).0.len(), 1, "{line}");
+            assert!(preferences.to_text().contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn deleted_profile_takes_its_kept_lines_with_it() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        // Damaged macros, a field of a newer version and lines of no profile.
+        let of_none = "control.1b1c:1b7d.enabled = maybe\n\
+                       control.1b1c:1b7d.profile = two\n\
+                       control.1b1c:1b7d.p6.effect = rain\n\
+                       control.1b1c:1b7e.macro.131 = once quick 44+0\n\
+                       control.1b1c:1b7e.p2.macro.131 = once quick 45+0\n\
+                       effect = rain\n";
+        let text = |lines: &[&str]| {
+            let lines = lines
+                .iter()
+                .map(|line| format!("control.1b1c:1b7d.{line}\n"));
+            lines.collect::<String>()
+        };
+        let kept = text(&[
+            "macro.131 = once quick 41+0",
+            "p2.macro.131 = once quick 42+0",
+            "p3.macro.131 = once quick 43+0",
+            "p3.effect = rain",
+        ]);
+        let known = text(&["p2.color = #020000", "p3.color = #030000"]);
+        let kept_after = |index| {
+            let mut preferences = Preferences::parse(&format!("{known}{of_none}{kept}"));
+            let mut profiles = preferences.control_profiles(keyboard);
+            profiles.choose(index);
+            preferences.set_control_profiles(keyboard, profiles);
+            assert!(preferences.delete_control_profile(keyboard));
+            assert_eq!(preferences.control_profiles(keyboard).all().len(), 2);
+            preferences.unknown_lines.join("\n") + "\n"
+        };
+
+        let (a, b) = ("macro.131 = once quick 41+0", "macro.131 = once quick 42+0");
+        let (c, effect) = ("p2.macro.131 = once quick 43+0", "p2.effect = rain");
+        assert_eq!(kept_after(0), of_none.to_owned() + &text(&[b, c, effect]));
+        assert_eq!(kept_after(1), of_none.to_owned() + &text(&[a, c, effect]));
+        let second = format!("p2.{b}");
+        assert_eq!(kept_after(2), of_none.to_owned() + &text(&[a, &second]));
+    }
+
+    #[test]
+    fn the_only_profile_and_its_kept_lines_stay() {
+        let mut preferences = read_control(&["macro.131 = once quick 41+0"]);
+        let before = preferences.clone();
+
+        assert!(!preferences.delete_control_profile(DeviceKey::new(0x1B1C, 0x1B7D)));
+
+        assert_eq!(preferences, before);
     }
 
     #[test]

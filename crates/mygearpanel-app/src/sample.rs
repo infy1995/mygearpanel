@@ -18,6 +18,7 @@ use crate::control::ControlChange;
 use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
+use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
@@ -181,6 +182,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     let red = ControlChange::Paint(group.parts(layout), RgbColor::new(0xE8, 0x3B, 0x3B));
     let mut steps = vec![
         Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::Profile(key, ProfileMsg::Add),
         Msg::Drawing(DrawingMsg::PickGroup(group)),
         Msg::ChangeControl(key, red),
         Msg::ChangeControl(key, ControlChange::Key(caps_lock, Some(copy))),

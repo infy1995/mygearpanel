@@ -205,8 +205,14 @@ pub(crate) const PL: Strings = Strings {
                          MyGearPanel. Profile i makra zapisane w klawiaturze nie działają, dopóki \
                          nie przełączysz z powrotem. MyGearPanel dostaje wtedy informację o każdym \
                          naciśniętym klawiszu. Nie wysyła jej ani nie zapisuje, poza makrami, które \
-                         nagrasz. Niektóre gry nie pozwalają na programy, które same naciskają \
-                         klawisze.",
+                         nagrasz. Profile na tej stronie, najwyżej 5, są zapisane w MyGearPanel, a \
+                         nie w klawiaturze. Każdy ma własne kolory, klawisze i pokrętło. Przycisk \
+                         profilu włącza następny. Niektóre gry nie pozwalają na programy, które \
+                         same naciskają klawisze.",
+    profile: "Profil",
+    add: "Dodaj",
+    delete: "Usuń",
+    ask_delete_profile,
     keys: "Klawisze",
     wheel_key_brightness: "Jasność klawiszy",
     wheel_volume: "Głośność",
@@ -242,6 +248,7 @@ pub(crate) const PL: Strings = Strings {
     next_track: "Następny utwór",
     brighter_keys: "Jaśniejsze klawisze",
     dimmer_keys: "Ciemniejsze klawisze",
+    next_profile: "Następny profil",
     shortcut_lock: "Blokada skrótów",
     shortcut_lock_hint: "Przycisk z kłódką wyłącza te skróty, żeby przypadkowe naciśnięcie nie wyrzuciło Cię z gry. Gdy są zablokowane, przycisk świeci na czerwono. Naciśnij go jeszcze raz, aby odblokować.",
     windows_key: "Klawisz Windows",
@@ -276,6 +283,10 @@ pub(crate) const PL: Strings = Strings {
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
 };
+
+fn ask_delete_profile(number: usize) -> String {
+    format!("Usunąć profil {number}?")
+}
 
 fn parts_selected(count: usize) -> String {
     format!("Zaznaczone: {count}")

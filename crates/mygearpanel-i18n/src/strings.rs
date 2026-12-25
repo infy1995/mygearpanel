@@ -479,8 +479,19 @@ pub struct Strings {
     /// MyGearPanel controls the keyboard: "MyGearPanel".
     pub controlled_by_app: &'static str,
     /// Explanation of the card "Controlled by": what MyGearPanel does with the
-    /// keyboard, what stops working meanwhile and what it hears.
+    /// keyboard, what stops working meanwhile, what it hears, whose the profiles
+    /// are and what the profile button does.
     pub controlled_by_hint: &'static str,
+    /// Name before the buttons with the numbers of the profiles of a keyboard,
+    /// 1 to 5: "Profile".
+    pub profile: &'static str,
+    /// Button after the profiles that adds one: "Add".
+    pub add: &'static str,
+    /// Button that deletes the chosen profile, and the answer to
+    /// `ask_delete_profile`: "Delete".
+    pub delete: &'static str,
+    /// Question after the numbers of the profiles: "Delete profile 2?".
+    pub ask_delete_profile: fn(usize) -> String,
     /// Tab with the G keys and the wheel of a keyboard: "Keys".
     pub keys: &'static str,
     /// Wheel function: the brightness of the keyboard. "Key brightness".
@@ -554,6 +565,8 @@ pub struct Strings {
     pub brighter_keys: &'static str,
     /// Key function: dimmer lights of the keyboard.
     pub dimmer_keys: &'static str,
+    /// Key function: the next profile of the keyboard.
+    pub next_profile: &'static str,
     /// The lock of Windows shortcuts, a card and a key function.
     pub shortcut_lock: &'static str,
     /// Explanation of the lock of shortcuts.

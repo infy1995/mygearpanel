@@ -177,6 +177,9 @@ pub enum Command {
     SetOled(DeviceKey, OledConfig),
     /// Change whether and how MyGearPanel controls a keyboard.
     SetControl(DeviceKey, ControlConfig),
+    /// Control a keyboard by another profile. Unlike after a changed choice,
+    /// every key that a button holds is let go and a recording ends.
+    SwitchProfile(DeviceKey, ControlConfig),
     /// Record the macro of a key of a keyboard that MyGearPanel controls. Every
     /// recording ends with one [`Msg::MacroRecorded`], whatever ended it.
     StartRecording(DeviceKey, PartId),
@@ -1229,6 +1232,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     slot.controlled.forgive();
                     slot.controlled.refresh();
                 }
+                return;
+            }
+            Command::SwitchProfile(key, config) => {
+                self.switch_profile(key);
+                self.queue(Command::SetControl(key, config));
                 return;
             }
             Command::StartRecording(key, part) => {
@@ -2516,6 +2524,7 @@ mod tests {
     use crate::key_actions::KeyAction;
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
+    use crate::profiles::ProfileMsg;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -8076,6 +8085,7 @@ mod tests {
     const G1: PartId = PartId(131);
     const G2: PartId = PartId(132);
     const CAPS_LOCK: PartId = PartId(57);
+    const PROFILE: PartId = PartId(128);
     /// Ctrl + C with the pauses of a slow hand.
     const COPY: &str = "recorded a2+0 43+100 43-50 a2-20";
 
@@ -8116,6 +8126,19 @@ mod tests {
         harness.take_outputs();
     }
 
+    /// Returns the keys that are down after `outputs`.
+    fn keys_down(outputs: &[Output]) -> Vec<u16> {
+        let mut down = Vec::new();
+        for output in outputs {
+            match *output {
+                Output::KeyDown(code) => down.push(code),
+                Output::KeyUp(code) => down.retain(|&held| held != code),
+                Output::Scroll(_) | Output::ScrollSideways(_) => {}
+            }
+        }
+        down
+    }
+
     /// Takes the macros whose recording ended, as text.
     fn take_recorded(harness: &Harness) -> Vec<String> {
         let messages = harness.take_messages().into_iter();
@@ -8128,6 +8151,116 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn profile_key_tells_the_app_and_changes_nothing_itself() {
+        let dir = TempDir::new("profile-key");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Volume);
+        // The window is closed to the tray.
+        harness.show(Shown::Nothing);
+        harness.take_messages();
+        let next = |harness: &Harness| {
+            let messages = harness.take_messages().into_iter();
+            messages
+                .filter(|msg| *msg == Msg::Profile(KEPT_KEY, ProfileMsg::Next))
+                .count()
+        };
+        let press = |part| [InputEvent::Down(part), InputEvent::Up(part)];
+
+        play(
+            &mut harness,
+            &state,
+            &press(PROFILE),
+            Duration::from_secs(2),
+        );
+        assert_eq!(next(&harness), 1);
+        // Held, it does not go on to the one after that.
+        let down = [InputEvent::Down(PROFILE)];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        harness.turn_at(Duration::from_secs(5));
+        assert_eq!(next(&harness), 1);
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(take_control_calls(&state), [""; 0]);
+
+        // The button gets other work, and another key this one.
+        let mut config = with_key(CAPS_LOCK, "next_profile");
+        config.keys.insert(PROFILE, KeyAction::Nothing);
+        harness.send_control(config);
+        play(
+            &mut harness,
+            &state,
+            &press(PROFILE),
+            Duration::from_secs(6),
+        );
+        assert_eq!(next(&harness), 0);
+        let caps_lock = press(CAPS_LOCK);
+        play(&mut harness, &state, &caps_lock, Duration::from_secs(7));
+        assert_eq!(next(&harness), 1);
+    }
+
+    #[test]
+    fn profile_switch_lets_go_of_every_key_and_stops_the_macros() {
+        let dir = TempDir::new("profile-switch");
+        let endless = "until_pressed quick 41+0 41-0";
+        let (mut harness, state) = macro_harness(&dir, &[(G1, endless)]);
+        // Both profiles say the same, so no key changes its work.
+        let mut config = with_macros(&[(G1, endless)]);
+        config
+            .keys
+            .insert(CAPS_LOCK, "key:ctrl+43".parse().unwrap());
+        harness.send_control(config.clone());
+        harness.turn_at(Duration::from_secs(3));
+        harness.take_outputs();
+        let down = [InputEvent::Down(CAPS_LOCK), InputEvent::Down(G1)];
+        play(&mut harness, &state, &down, Duration::from_secs(4));
+        let mut outputs = harness.take_outputs();
+        assert!(outputs.contains(&Output::KeyDown(0x43)));
+
+        let command = Command::SwitchProfile(KEPT_KEY, config);
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_millis(4001));
+
+        outputs.extend(harness.take_outputs());
+        assert_eq!(keys_down(&outputs), [0; 0]);
+        // Nothing repeats, and the late releases do nothing.
+        harness.turn_at(Duration::from_secs(6));
+        let up = [InputEvent::Up(CAPS_LOCK), InputEvent::Up(G1)];
+        play(&mut harness, &state, &up, Duration::from_secs(7));
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn profile_switch_drops_the_wheel_steps_of_the_last_profile() {
+        let dir = TempDir::new("profile-wheel");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::KeyBrightness);
+        let turned = [InputEvent::Wheel(-2)];
+        play(&mut harness, &state, &turned, Duration::from_secs(2));
+
+        let config = with_macros(&[]);
+        assert_eq!(config.wheel, WheelAction::Volume);
+        let command = Command::SwitchProfile(KEPT_KEY, config);
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_millis(2010));
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(state.lock().unwrap().applied, []);
+    }
+
+    #[test]
+    fn profile_switch_ends_a_recording_and_the_keys_come_back() {
+        let dir = TempDir::new("profile-recording");
+        let (mut harness, state) = macro_harness(&dir, &[(G1, "once quick")]);
+        start_recording(&mut harness);
+        harness.take_messages();
+
+        let command = Command::SwitchProfile(KEPT_KEY, with_key(CAPS_LOCK, "mute"));
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(take_recorded(&harness).len(), 1);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![CAPS_LOCK]));
     }
 
     /// Something that ends the control or the look at the page.

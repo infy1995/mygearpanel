@@ -14,6 +14,7 @@ use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::preferences::Preferences;
+use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
 use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
@@ -249,6 +250,17 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
             ),
         ),
         (
+            "keyboard-profiles-all",
+            keyboard(corsair_keyboard(), profile_steps(Vec::new())),
+        ),
+        (
+            "keyboard-profile-delete",
+            keyboard(
+                corsair_keyboard(),
+                profile_steps(vec![ProfileMsg::AskDelete(true)]),
+            ),
+        ),
+        (
             "keyboard-key-colors-help",
             keyboard(
                 corsair_keyboard(),
@@ -408,6 +420,17 @@ fn pick_key(id: u8) -> Msg {
     let mut keys = corsair_keyboard().layout.into_iter().flat_map(key_parts);
     let index = keys.position(|key| key.id == PartId(id));
     Msg::Keys(KeysMsg::Pick(MapPick::Part(index.unwrap())))
+}
+
+/// Returns the steps to a keyboard with as many profiles as it can have, and
+/// then `msgs`.
+fn profile_steps(msgs: Vec<ProfileMsg>) -> Vec<Msg> {
+    let key = corsair_keyboard().key;
+    let add = std::iter::repeat_n(ProfileMsg::Add, MAX_PROFILES - 1);
+    let msgs = add.chain(msgs).map(|msg| Msg::Profile(key, msg));
+    std::iter::once(Msg::ChangeControl(key, ControlChange::Enabled(true)))
+        .chain(msgs)
+        .collect()
 }
 
 /// The first G key.

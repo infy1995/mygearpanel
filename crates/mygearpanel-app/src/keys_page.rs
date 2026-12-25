@@ -183,7 +183,8 @@ fn macro_keys(recorded: &Macro, layout: &KeyboardLayout) -> String {
     names.join(" · ")
 }
 
-/// Returns the actions to choose from. The names do not fit in one row.
+/// Returns the actions to choose from. The names do not fit in one row, and
+/// the rows are split so that they fit the smallest window.
 fn action_choices(
     view: &DeviceView,
     part: Option<PartId>,
@@ -223,9 +224,10 @@ fn action_choices(
             own == action,
         )
     }));
-    let (first, others) = options.split_at(5);
-    let rows = std::iter::once(first)
-        .chain(others.chunks(4))
+    let (first, others) = options.split_at(6);
+    let (second, third) = others.split_at(4);
+    let rows = [first, second, third]
+        .into_iter()
         .map(|options| {
             let selected = options.iter().position(|&(_, _, is_current)| is_current);
             let selected = selected.filter(|_| part.is_some());
@@ -367,6 +369,7 @@ const fn function_name(function: KeyFunction, strings: &Strings) -> &'static str
         KeyFunction::NextTrack => strings.next_track,
         KeyFunction::BrighterKeys => strings.brighter_keys,
         KeyFunction::DimmerKeys => strings.dimmer_keys,
+        KeyFunction::NextProfile => strings.next_profile,
     }
 }
 

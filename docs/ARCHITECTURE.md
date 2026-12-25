@@ -246,8 +246,14 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   G keys, the keys the user changed (`key_actions.rs`; the keyboard stops typing
   these itself) and the wheel into input for Windows
   (`mygearpanel_win::send_input`) and gives the keyboard a sign of life every 50
-  seconds while it is in control. Other timers run only for a moment after the
-  user did something: the steps of the wheel are gathered for 30 ms after a turn
+  seconds while it is in control. The worker knows only the choices in force. The
+  app owns the profiles (`ControlProfiles` in `profiles.rs`): a key for the next
+  profile is only reported (`Msg::Profile`), and the app switches, saves and sends
+  the new choices back (`Command::SwitchProfile`), also while the window is closed
+  to the tray. The worker then lets go of every key that a button holds, stops the
+  macros, forgets the wheel steps gathered so far and ends a recording, which the
+  app throws away. Other timers run only for a moment after the user did
+  something: the steps of the wheel are gathered for 30 ms after a turn
   (`WheelFilter`; 100 ms for the brightness), and a changed key repeats while it
   is held. A macro (`macros.rs`) is recorded in the worker: meanwhile the keyboard
   types nothing at all, and the app hears only that it ended and what was

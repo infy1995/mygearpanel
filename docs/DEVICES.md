@@ -77,7 +77,11 @@ That is off until you choose it on the page of the keyboard. MyGearPanel then
 receives every key press from the keyboard; it does not store, log or send them.
 The exception is a macro that you record: its keys are saved as text in
 `%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and
-macros stored in the keyboard rest meanwhile. Effects are not supported yet.
+macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
+profiles of its own, each with its colors, keys, macros, wheel function and
+shortcuts to lock. You choose one on the page or go to the next one with the
+profile button, and that function can be given to any other key that can be
+changed. Effects are not supported yet.
 
 ## Untested
 

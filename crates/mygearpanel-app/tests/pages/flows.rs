@@ -17,7 +17,9 @@ use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OledInterval, OledMetric};
 use mygearpanel_app::preferences::Preferences;
+use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
 use mygearpanel_app::sample::{SampleState, devices_in};
+use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
@@ -1262,6 +1264,237 @@ fn keyboard_macro_recording_ends_on_another_tab() {
     app.click(strings.lighting);
 
     assert_eq!(app.effects(), [Effect::StopRecording]);
+}
+
+/// Returns the app on the page of a keyboard that it controls, with `count`
+/// profiles. The first one is in force; the lights of the others have another
+/// color.
+fn app_with_profiles(count: usize) -> (TestApp, DeviceKey) {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    for number in 1..count {
+        app.worker(Msg::Profile(key, ProfileMsg::Add));
+        let color = RgbColor::new(u8::try_from(number).unwrap(), 0, 0);
+        app.worker(Msg::ChangeControl(key, ControlChange::Color(color)));
+    }
+    app.worker(Msg::Profile(key, ProfileMsg::Choose(0)));
+    app.effects();
+    (app, key)
+}
+
+/// Returns the red part of the colors of the profiles, and the index of the
+/// one in force.
+fn profiles_of(app: &TestApp, key: DeviceKey) -> (Vec<u8>, usize) {
+    let profiles = app.model().preferences.control_profiles(key);
+    let reds = profiles.all().iter().map(|one| one.color.r).collect();
+    (reds, profiles.active())
+}
+
+/// Returns the effect of a switch to the choices in force now.
+fn switched(app: &TestApp, key: DeviceKey) -> Effect {
+    Effect::SwitchProfile(key, app.model().preferences.control_config(key))
+}
+
+#[test]
+fn keyboard_profiles_are_added_chosen_and_deleted() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let (add, delete) = (strings.add, strings.delete);
+    let choose = |index| Msg::Profile(key, ProfileMsg::Choose(index));
+    let can_choose = |app: &TestApp, index| {
+        let root = app.program.root();
+        let mut ids = root.clickable_ids().into_iter();
+        ids.any(|id| root.message(id) == Some(&choose(index)))
+    };
+    // The keyboard is in control: there is nothing to choose.
+    for name in [strings.profile, "1", add, delete] {
+        assert!(app.shows(name), "{name}");
+        assert_eq!(app.clickables(name), [], "{name}");
+    }
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    assert_eq!(app.clickables(delete), [], "the only one stays");
+    app.effects();
+
+    app.click(add);
+    assert_eq!(app.effects(), [switched(&app, key)]);
+    let color = ControlChange::Color(RgbColor::new(255, 0, 0));
+    app.worker(Msg::ChangeControl(key, color));
+    app.effects();
+    assert_eq!(profiles_of(&app, key), (vec![0, 255], 1));
+    app.focus(|msg| *msg == choose(0));
+    app.key(Key::Activate);
+    assert_eq!(profiles_of(&app, key).1, 0);
+    assert_eq!(app.effects(), [switched(&app, key)]);
+    app.key(Key::Activate);
+    assert_eq!(app.effects(), [], "it is in force already");
+
+    for _ in 2..MAX_PROFILES {
+        app.click(add);
+    }
+    assert_eq!(profiles_of(&app, key), (vec![0, 255, 0, 0, 0], 4));
+    assert_eq!(app.clickables(add), []);
+
+    app.focus(|msg| *msg == choose(1));
+    app.key(Key::Activate);
+    app.effects();
+    app.click(delete);
+    assert!(app.shows("Delete profile 2?"));
+    assert_eq!(app.effects(), []);
+    app.click(strings.cancel);
+    assert_eq!(profiles_of(&app, key).0.len(), 5);
+    app.click(delete);
+    app.click(delete);
+
+    assert_eq!(profiles_of(&app, key), (vec![0, 0, 0, 0], 1));
+    assert_eq!(app.effects(), [switched(&app, key)]);
+    assert!(can_choose(&app, 3) && !can_choose(&app, 4));
+
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    assert!(!can_choose(&app, 0));
+    for name in [add, delete] {
+        assert_eq!(app.clickables(name), [], "{name}");
+    }
+}
+
+#[test]
+fn keyboard_profile_question_moves_nothing_and_a_held_enter_does_not_answer() {
+    let (mut app, key) = app_with_profiles(2);
+    // Every text below the card with the profiles, and its place.
+    let below = |app: &TestApp| {
+        let painted = app.painted();
+        let texts = painted.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } => Some((text.clone(), *rect)),
+            _ => None,
+        });
+        let all: Vec<_> = texts.collect();
+        let tab = all
+            .iter()
+            .position(|(text, _)| text == app.strings().lighting);
+        all[tab.unwrap()..].to_vec()
+    };
+    let before = below(&app);
+
+    app.focus(|msg| *msg == Msg::Profile(key, ProfileMsg::AskDelete(true)));
+    app.key(Key::Activate);
+    assert!(app.shows("Delete profile 1?"));
+    assert_eq!(below(&app), before);
+    app.key(Key::Activate);
+
+    assert!(app.shows("Delete profile 1?"));
+    assert_eq!(profiles_of(&app, key).0.len(), 2);
+    app.focus(|msg| *msg == Msg::Profile(key, ProfileMsg::Delete));
+    app.key(Key::Activate);
+    assert_eq!(profiles_of(&app, key), (vec![1], 0));
+}
+
+#[test]
+fn keyboard_profile_question_goes_with_what_it_was_about() {
+    let gone = || devices_in(SampleState::Several);
+    let mut unplugged = devices_in(SampleState::Keyboard);
+    unplugged[0].connection = None;
+    let key = unplugged[0].key;
+    let ways = [
+        vec![Msg::SelectTab(1)],
+        vec![Msg::ShowPage(Page::Settings), Msg::ShowPage(Page::Main)],
+        vec![Msg::WindowVisible(false), Msg::WindowVisible(true)],
+        vec![Msg::Profile(key, ProfileMsg::Next)],
+        vec![Msg::Profile(key, ProfileMsg::Choose(1))],
+        vec![
+            Msg::ChangeControl(key, ControlChange::Enabled(false)),
+            Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        ],
+        vec![
+            Msg::DevicesChanged(unplugged),
+            Msg::DevicesChanged(devices_in(SampleState::Keyboard)),
+        ],
+        vec![
+            Msg::DevicesChanged(gone()),
+            Msg::SelectDevice(0),
+            Msg::SelectDevice(1),
+        ],
+    ];
+    for msgs in ways {
+        let (mut app, _) = app_with_profiles(2);
+        app.click(app.strings().delete);
+        assert!(app.shows("Delete profile 1?"));
+
+        for msg in msgs.clone() {
+            app.worker(msg);
+        }
+
+        assert_eq!(app.model().asks_delete_profile, None, "{msgs:?}");
+    }
+}
+
+#[test]
+fn keyboard_profile_key_goes_round_and_drops_what_was_picked() {
+    let (mut app, key) = app_with_profiles(2);
+    let next = || Msg::Profile(key, ProfileMsg::Next);
+    app.click("W");
+    let paint = ControlChange::Paint(
+        app.model().selection.parts().clone(),
+        RgbColor::new(0, 255, 0),
+    );
+    app.worker(Msg::ChangeControl(key, paint));
+    assert!(app.model().selection.can_undo());
+    app.effects();
+
+    // The window is closed to the tray.
+    app.worker(Msg::WindowVisible(false));
+    app.worker(next());
+    assert_eq!(profiles_of(&app, key).1, 1);
+    assert_eq!(app.effects(), [switched(&app, key)]);
+    assert_eq!(app.model().selection, Selection::default());
+    let config = app.model().preferences.control_config(key);
+    assert!(
+        config.colors.is_empty(),
+        "the color is of the other profile"
+    );
+    app.worker(next());
+    assert_eq!(profiles_of(&app, key).1, 0);
+
+    // With one profile it does nothing, and also not when the keyboard is in
+    // control again by the time the key is heard.
+    let (mut app, key) = app_with_profiles(1);
+    app.click("W");
+    app.worker(next());
+    assert_eq!(app.effects(), []);
+    assert!(!app.model().selection.parts().is_empty());
+    let (mut app, _) = app_with_profiles(2);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.effects();
+    app.worker(next());
+    assert_eq!((app.effects(), profiles_of(&app, key).1), (vec![], 0));
+}
+
+#[test]
+fn keyboard_profile_switch_drops_the_macro_being_recorded() {
+    let (mut app, key) = app_with_macro();
+    let caps_lock = PartId(57);
+    let recorded = || Msg::MacroRecorded(key, caps_lock, "once quick 43+0 43-0".parse().unwrap());
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.key(Key::Activate);
+    app.click(app.strings().add);
+    app.effects();
+
+    app.worker(recorded());
+
+    assert_eq!(app.effects(), []);
+    assert_eq!(app.model().recording, None);
+    assert_eq!(app.model().key_editor.part(), None);
+    let profiles = app.model().preferences.control_profiles(key);
+    assert!(profiles.all().iter().all(|one| one.macros.is_empty()));
+    // The next one is kept.
+    app.click("Caps");
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.key(Key::Activate);
+    app.worker(recorded());
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.macros.len(), 1);
 }
 
 #[test]

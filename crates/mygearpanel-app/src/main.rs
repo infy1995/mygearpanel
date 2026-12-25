@@ -173,7 +173,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut worker = None;
     let mut shown = Shown::default();
     let initial_oled = model.preferences.oled_configs().clone();
-    let initial_control = model.preferences.control_configs().clone();
+    let initial_control = model.preferences.control_configs();
     let result = mygearpanel_win::run_app(
         &config,
         model,
@@ -409,6 +409,12 @@ fn handle_effect(
             save_preferences(preferences_sender, model);
             if let Some(commands) = commands {
                 let _ = commands.send(Command::SetControl(device, control));
+            }
+        }
+        Effect::SwitchProfile(device, control) => {
+            save_preferences(preferences_sender, model);
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::SwitchProfile(device, control));
             }
         }
         Effect::StartRecording(device, part) => {
