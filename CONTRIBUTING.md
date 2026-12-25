@@ -443,6 +443,12 @@ Every protocol fact used by a driver is written down in
 project). See [docs/protocols/README.md](docs/protocols/README.md) for the
 template.
 
+A fact may come from three places: the USB traffic of a device we own, the
+answers of that device, and public sources (documentation, other open source
+projects). Never take one from the vendor application itself: do not
+decompile it, and do not use its log files, configuration or other files.
+Recording the USB traffic while the vendor application runs is fine.
+
 ## Licensing and other projects
 
 MyGearPanel is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
