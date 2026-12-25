@@ -260,7 +260,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   recorded (`Msg::MacroRecorded`), whether by the user, after a minute, or because
   the page was left, the window lost the focus or the control was lost. A macro is
   played with a timer that ends with it; all keys that are down are counted together, so it does not let go of
-  one that another button holds. A key-up that Windows does not take, as on a
+  one that another button holds. A moving lighting effect (`effects.rs`, pure: the
+  layout, the user's colors, the time since its start and the last pressed keys
+  give a `LightFrame` and when the next one is due) has a timer while it moves:
+  5 to 20 pictures a second, sent one at a time and after everything else in a
+  turn, and never an unchanged one. A slow keyboard gets as much time between two
+  pictures as it needed for one. "Static" has no timer, "Key glow" only until the
+  last key has faded; for it the driver also reports the keys that type
+  (`ComputerControl::watch_typing`, `InputEvent::Typed`), which do nothing else.
+  The sign of life goes on as usual during an effect. A control that fails is
+  tried twice more, then the user is told; the failures are forgotten after a sign
+  of life, ten seconds of answered pictures or a new choice of the user. A key-up that Windows does not take, as on a
   locked desktop, is sent again after the unlock and before the next output. The
   worker gives the control back when the user switches it off, on lock and sleep
   and at the exit; after a crash the keyboard takes it back itself. The events of

@@ -225,6 +225,23 @@ still to be done by hand.
     nothing moves; "Cancel", another tab and closing the window to the tray close
     it; "Delete" removes the profile. Restart MyGearPanel: the same profile is
     chosen.
+30. **Lighting effects of the Corsair K100 RGB.** With MyGearPanel in control,
+    choose "Breathing", "Color cycle" and "Wave" on the tab "Lighting", each at
+    every speed: they move evenly and never flash. The wave goes in the chosen
+    direction, also with two colors, and "Include edge, logo and wheel" brings
+    these lights in and out. Nothing on the page moves, and a color picked on
+    the drawing meanwhile is there again with "Static". Choose "Key glow" and
+    type quickly in an editor: each key lights up and fades, no letter is
+    missing or typed twice, and modifiers and Fn light up too (note keys that do
+    not). G keys, changed keys, a macro and the wheel (brightness) work without a
+    noticeable delay during a fast wave. Press the padlock button: it is red in
+    every effect. Record a macro during "Key glow": the keys glow but do
+    not type, and after "Stop" they do both. Change speed, direction and color
+    of each effect: it goes on without a flash. Give two profiles different
+    effects and press the profile button: the other effect starts at once. Lock the desktop, let the computer sleep, unplug the keyboard, start
+    iCUE, each in turn: afterwards the effect is back. Note the processor load of
+    MyGearPanel in Task Manager with a fast wave, and with "Static" that it is
+    0 %. Restart MyGearPanel: the effect is still chosen. The log names no key.
 
 ## Results
 
@@ -264,3 +281,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 27 Keys and shortcut lock of the Corsair K100 RGB | not yet run |
 | 28 Macros of the Corsair K100 RGB | not yet run |
 | 29 Profiles of the Corsair K100 RGB | not yet run |
+| 30 Lighting effects of the Corsair K100 RGB | not yet run |

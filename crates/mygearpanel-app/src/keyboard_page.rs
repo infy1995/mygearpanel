@@ -19,6 +19,7 @@ use mygearpanel_ui::{Align, Color, Element, Length, Rect, Size, Space, TextRole}
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
+use crate::effects::{Direction, EffectKind, LightEffect, Speed, WaveColors};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, ProfileMsg};
@@ -476,12 +477,20 @@ fn controlled_lighting_card(
             .child(group_row(enabled, strings))
             .child(selection_row(selection, is_mixed, enabled, strings));
     }
-    card = card.child(preset_swatches(selected, enabled, &on_color, strings));
+    card = card.child(preset_swatches(
+        strings.lighting_presets,
+        selected,
+        enabled,
+        &on_color,
+    ));
     if brightness(view).is_some() {
         card = card.child(brightness_control(key, shown, connected, strings));
     }
     for channel in channel_controls(current, enabled, &on_color, strings) {
         card = card.child(channel);
+    }
+    for row in effect_rows(view, control, enabled, strings) {
+        card = card.child(row);
     }
     with_help(card, HelpTopic::KeyColors, strings.key_colors_hint, help).into()
 }
@@ -527,7 +536,12 @@ fn lighting_card(
     let on_color = move |color| Msg::ApplySetting(key, Setting::Lighting(Lighting::Static(color)));
     if caps.static_color {
         let selected = is_static.then_some(state.color);
-        card = card.child(preset_swatches(selected, color_enabled, on_color, strings));
+        card = card.child(preset_swatches(
+            strings.lighting_presets,
+            selected,
+            color_enabled,
+            on_color,
+        ));
     }
     if caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness) {
         card = card.child(brightness_control(
@@ -545,13 +559,118 @@ fn lighting_card(
     Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
 
-/// Returns the preset [`ColorSwatch`] row under its caption, with the swatch
+/// Returns the rows with the lighting effects and the options of the chosen
+/// one. What it does not have keeps its place and cannot be used.
+fn effect_rows(
+    view: &DeviceView,
+    control: &ControlConfig,
+    enabled: bool,
+    strings: &Strings,
+) -> [Element<Msg>; 6] {
+    let key = view.key;
+    let effect = control.effect;
+    let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
+    let kinds = EffectKind::ALL.map(|kind| {
+        let msg = change(LightEffect { kind, ..effect });
+        (effect_name(kind, strings).to_owned(), msg)
+    });
+    let kind = EffectKind::ALL.iter().position(|&kind| kind == effect.kind);
+    let speeds = Speed::ALL.map(|speed| {
+        let name = match speed {
+            Speed::Slow => strings.speed_slow,
+            Speed::Normal => strings.speed_normal,
+            Speed::Fast => strings.speed_fast,
+        };
+        (name.to_owned(), change(LightEffect { speed, ..effect }))
+    });
+    let speed = Speed::ALL.iter().position(|&speed| speed == effect.speed);
+    let directions = Direction::ALL.map(|direction| {
+        let name = match direction {
+            Direction::Right => strings.direction_right,
+            Direction::Left => strings.direction_left,
+            Direction::Up => strings.direction_up,
+            Direction::Down => strings.direction_down,
+        };
+        let msg = change(LightEffect {
+            direction,
+            ..effect
+        });
+        (name.to_owned(), msg)
+    });
+    let mut all = Direction::ALL.iter();
+    let direction = all.position(|&direction| direction == effect.direction);
+    let waves = WaveColors::ALL.map(|wave| {
+        let name = match wave {
+            WaveColors::Rainbow => strings.wave_rainbow,
+            WaveColors::Two => strings.wave_two_colors,
+        };
+        (name.to_owned(), change(LightEffect { wave, ..effect }))
+    });
+    let wave = WaveColors::ALL.iter().position(|&wave| wave == effect.wave);
+    let is_moving = enabled && effect.kind != EffectKind::Static;
+    let is_wave = enabled && effect.kind == EffectKind::Wave;
+    let swatches = |caption, at: usize| {
+        let is_used = enabled && at < effect.color_count();
+        preset_swatches(caption, Some(effect.colors[at]), is_used, move |color| {
+            let mut colors = effect.colors;
+            colors[at] = color;
+            change(LightEffect { colors, ..effect })
+        })
+    };
+    let includes_all = Switch::new(strings.effect_all, control.effect_all);
+    let includes_all = if is_moving {
+        let msg = ControlChange::EffectAll(!control.effect_all);
+        includes_all.on_toggle(Msg::ChangeControl(key, msg))
+    } else {
+        includes_all
+    };
+    [
+        choices_row(strings.effect, kinds, kind, enabled),
+        Element::row(vec![
+            choices_row(strings.effect_speed, speeds, speed, is_moving),
+            choices_row(strings.effect_colors, waves, wave, is_wave),
+        ])
+        .spacing(Space::L),
+        choices_row(strings.effect_direction, directions, direction, is_wave),
+        swatches(strings.effect_color, 0),
+        swatches(strings.effect_second_color, 1),
+        includes_all.into(),
+    ]
+}
+
+const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
+    match kind {
+        EffectKind::Static => strings.effect_static,
+        EffectKind::Breathing => strings.effect_breathing,
+        EffectKind::ColorCycle => strings.effect_color_cycle,
+        EffectKind::Wave => strings.effect_wave,
+        EffectKind::KeyGlow => strings.effect_key_glow,
+    }
+}
+
+/// Returns the buttons with `options` under their caption.
+fn choices_row(
+    caption: &str,
+    options: impl IntoIterator<Item = (String, Msg)>,
+    selected: Option<usize>,
+    enabled: bool,
+) -> Element<Msg> {
+    let choices = Choices::new(options, selected.unwrap_or(usize::MAX)).enabled(enabled);
+    Element::column(vec![
+        Label::new(caption).role(TextRole::Caption).into(),
+        choices.into(),
+    ])
+    .spacing(Space::Xs)
+    .key(caption)
+}
+
+/// Returns the preset [`ColorSwatch`] row under its `caption`, with the swatch
 /// of the color `selected` chosen.
 fn preset_swatches(
+    caption: &str,
     selected: Option<RgbColor>,
     enabled: bool,
     on_color: impl Fn(RgbColor) -> Msg,
-    strings: &Strings,
 ) -> Element<Msg> {
     let swatches: Vec<Element<Msg>> = LIGHTING_PRESETS
         .into_iter()
@@ -567,12 +686,11 @@ fn preset_swatches(
         })
         .collect();
     Element::column(vec![
-        Label::new(strings.lighting_presets)
-            .role(TextRole::Caption)
-            .into(),
+        Label::new(caption).role(TextRole::Caption).into(),
         Element::row(swatches).spacing(Space::S),
     ])
     .spacing(Space::Xs)
+    .key(caption)
 }
 
 /// Returns the sliders for the red, green and blue part of `color`.

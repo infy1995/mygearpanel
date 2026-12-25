@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use mygearpanel_core::{
     Battery, BrightnessControl, Capabilities, ComputerControl, Connection, Device, DeviceEvent,
     DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame, LightingCapabilities, PartId,
-    PollingRate, Result, Setting, SettingKind, Shortcut, Transport, WaitHandle,
+    PartKind, PollingRate, Result, Setting, SettingKind, Shortcut, Transport, WaitHandle,
 };
 
-use crate::events::{EVENT_LEN, KeyboardEvent, decode_event};
+use crate::events::{BUTTONS, EVENT_LEN, KeyboardEvent, decode_event};
 use crate::keys::{encode_close_keys, encode_open_keys, encode_taken_keys};
 use crate::lighting::{encode_close_lighting, encode_frame, encode_open_lighting};
 use crate::models::Model;
@@ -80,6 +80,9 @@ pub struct CorsairKeyboard<T: Transport> {
     has_company: bool,
     /// The keys kept from typing.
     taken: Vec<PartId>,
+    /// The keys whose presses are told although they type; none unless asked
+    /// for.
+    watched: Vec<PartId>,
     /// Whether the keyboard may have keys that do not type. Only a reply
     /// says that it has none any more.
     may_have_silent_keys: bool,
@@ -89,7 +92,8 @@ pub struct CorsairKeyboard<T: Transport> {
     /// The buttons that are down.
     down: Vec<PartId>,
     /// The last report of the keys while the computer is in control. It holds
-    /// what the user types and is only asked about keys that are taken.
+    /// what the user types and is only asked about keys that are taken or
+    /// watched.
     last_keys: Option<[u8; EVENT_LEN]>,
     /// Whether that report tells what is down now.
     last_keys_age: ReportAge,
@@ -131,6 +135,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             control: Control::NotTaken,
             has_company: false,
             taken: Vec::new(),
+            watched: Vec::new(),
             may_have_silent_keys: false,
             shortcuts_before: None,
             down: Vec::new(),
@@ -282,6 +287,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             self.control = Control::Borrowed;
         }
         self.taken.clear();
+        self.watched.clear();
         self.down.clear();
         self.last_keys = None;
         self.taken_while_down.clear();
@@ -320,6 +326,8 @@ impl<T: Transport> CorsairKeyboard<T> {
         }
         match decode_event(report, &self.taken) {
             Some(KeyboardEvent::Down(down)) => {
+                // Another key may have caused the report.
+                let held = self.held_keys(&self.watched);
                 self.last_keys = report.try_into().ok();
                 self.last_keys_age = ReportAge::Fresh;
                 let before = std::mem::replace(&mut self.down, down);
@@ -327,6 +335,9 @@ impl<T: Transport> CorsairKeyboard<T> {
                 let pressed = self.down.iter().filter(|part| !before.contains(part));
                 self.inputs.extend(released.copied().map(InputEvent::Up));
                 self.inputs.extend(pressed.copied().map(InputEvent::Down));
+                let mut typed = self.held_keys(&self.watched);
+                typed.retain(|part| !held.contains(part) && !self.down.contains(part));
+                self.inputs.extend(typed.into_iter().map(InputEvent::Typed));
             }
             Some(KeyboardEvent::Wheel(steps)) => self.inputs.push_back(InputEvent::Wheel(steps)),
             None => {}
@@ -580,6 +591,21 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
             self.taken = keys.to_vec();
         }
         result.map(|()| std::mem::take(&mut self.taken_while_down))
+    }
+
+    /// Sends nothing: the events hold every key that is down, whether it types
+    /// or not.
+    fn watch_typing(&mut self, is_on: bool) {
+        self.watched.clear();
+        if is_on {
+            let keys = self.layout.parts().filter(|part| {
+                matches!(part.kind, PartKind::Key | PartKind::Fixed) && !BUTTONS.contains(&part.id)
+            });
+            self.watched.extend(keys.map(|part| part.id));
+        } else {
+            self.inputs
+                .retain(|input| !matches!(input, InputEvent::Typed(_)));
+        }
     }
 
     fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()> {

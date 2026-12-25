@@ -13,6 +13,7 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
+use mygearpanel_app::effects::{EffectKind, LightEffect};
 use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OledInterval, OledMetric};
@@ -192,6 +193,13 @@ impl TestApp {
             .rect()
             .center();
         self.click_at(at);
+    }
+
+    /// Returns whether an element sends `msg` when it is clicked.
+    fn can_send(&self, msg: &Msg) -> bool {
+        let root = self.program.root();
+        let mut ids = root.clickable_ids().into_iter();
+        ids.any(|id| root.message(id) == Some(msg))
     }
 
     /// Presses Tab until the element that sends a message `matches` has the
@@ -1006,6 +1014,85 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     // The same color again is nothing to send.
     app.key(Key::Activate);
     assert_eq!(app.effects(), []);
+}
+
+#[test]
+fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+    let names = [
+        strings.effect_static,
+        strings.effect_breathing,
+        strings.effect_color_cycle,
+        strings.effect_wave,
+        strings.effect_key_glow,
+    ];
+    let glow = LightEffect {
+        kind: EffectKind::KeyGlow,
+        ..LightEffect::default()
+    };
+    let glow = Msg::ChangeControl(key, ControlChange::Effect(glow));
+    assert!(!app.can_send(&glow), "the keyboard is in control");
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+    let of = |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
+    let all = Msg::ChangeControl(key, ControlChange::EffectAll(true));
+    // The effects are at the end of the page.
+    let scroll = |app: &mut TestApp, notches| {
+        app.event(InputEvent::PointerMoved(Point::new(700.0, 400.0)));
+        app.event(InputEvent::Wheel { notches });
+    };
+    scroll(&mut app, -100.0);
+    let places = |app: &TestApp| names.map(|name| app.clickables(name)[0].1);
+    let before = places(&app);
+
+    // Which options each effect has: speed, direction, colors, the edge.
+    for (kind, name, options) in [
+        (EffectKind::Breathing, names[1], [true, false, false, true]),
+        (EffectKind::ColorCycle, names[2], [true, false, false, true]),
+        (EffectKind::KeyGlow, names[4], [true, false, false, true]),
+        (EffectKind::Wave, names[3], [true, true, true, true]),
+    ] {
+        app.click(name);
+        assert_eq!(config(&app).effect.kind, kind);
+        assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+        let usable = [
+            strings.speed_fast,
+            strings.direction_up,
+            strings.wave_two_colors,
+        ]
+        .map(|option| !app.clickables(option).is_empty());
+        assert_eq!(usable, options[..3], "{kind:?}");
+        assert_eq!(app.can_send(&all), options[3], "{kind:?}");
+        assert_eq!(places(&app), before, "{kind:?}");
+    }
+
+    app.click(strings.speed_fast);
+    app.click(strings.direction_up);
+    app.click(strings.wave_two_colors);
+    let mut effect = config(&app).effect;
+    effect.colors[1] = RgbColor::new(255, 0, 0);
+    app.focus(|msg| *msg == of(effect));
+    app.key(Key::Activate);
+    app.focus(|msg| *msg == all);
+    app.key(Key::Activate);
+    let chosen = config(&app);
+    let text = chosen.effect.to_string();
+    assert_eq!(text, "wave two #9933ff #ff0000 up 3");
+    assert!(chosen.effect_all);
+
+    // The drawing still colors keys, and the options outlive another effect.
+    scroll(&mut app, 100.0);
+    app.click("W");
+    scroll(&mut app, -100.0);
+    app.click(strings.effect_static);
+    assert_eq!(app.clickables(strings.speed_fast), []);
+    app.click(strings.effect_wave);
+    assert_eq!(config(&app).effect.to_string(), text);
+    assert_eq!(app.model().selection.parts().len(), 1);
 }
 
 #[test]

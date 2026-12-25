@@ -11,8 +11,12 @@
 //! The timers are that sign of life
 //! ([`ComputerControl::keep_alive_every`]) and, for a moment after the user did
 //! something, the gathering of wheel steps and the repeat of a held key. A macro
-//! has a timer while it plays, and a recording ends by itself. After a failure it
+//! has a timer while it plays, and a recording ends by itself. A lighting effect
+//! has one while it moves; the user's own colors need none. After a failure it
 //! waits to try again. No key and no button is written to the log.
+//!
+//! The pictures of an effect are sent last in a turn and one at a time, and what
+//! the user did during a request is looked at before the next one.
 //!
 //! While a macro is recorded all keys that type are taken from the keyboard, so
 //! nothing is typed into Windows, and no key does its other work.
@@ -31,6 +35,7 @@ use super::{
     is_link_error, outcome,
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
+use crate::effects::{EffectKind, LightEffect, Picture, Press};
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
@@ -48,6 +53,19 @@ const HELD_KEY_STEPS: i32 = 2;
 
 /// How long a macro is recorded at most: until then no key types.
 pub(super) const MAX_RECORDING: Duration = Duration::from_secs(60);
+
+/// How long a moving effect waits after a picture without an answer.
+const LATE_PICTURE_PAUSE: Duration = Duration::from_secs(1);
+
+/// Shortest pause between two pictures.
+const PICTURE_PAUSE: Duration = Duration::from_millis(50);
+
+/// How long the keyboard must answer the pictures of a moving effect until
+/// the failures before are forgotten.
+const PROVED_AFTER: Duration = Duration::from_secs(10);
+
+/// Most pressed keys that an effect remembers.
+const MAX_PRESSES: usize = 64;
 
 /// The control over one keyboard.
 #[derive(Debug, Default)]
@@ -67,6 +85,9 @@ pub(super) struct Controlled {
 struct Session {
     /// What the lights show.
     shown: Option<LightFrame>,
+    effect: PlayingEffect,
+    /// What the keyboard was last asked to do with the keys that type.
+    typing: Typing,
     /// The keys the keyboard was last asked not to type.
     taken: Option<Vec<PartId>>,
     /// The shortcuts that do not work.
@@ -92,6 +113,98 @@ struct Session {
     recording: Option<Recording>,
 }
 
+/// Whether the keyboard reports the keys that type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Typing {
+    /// It does not.
+    Private,
+    /// It does, for an effect that follows them.
+    Reported,
+}
+
+/// The effect that the lights show.
+struct PlayingEffect {
+    effect: LightEffect,
+    /// The time since its start was `passed` at `since`.
+    since: Instant,
+    passed: Duration,
+    /// The keys pressed last, as long as they show.
+    presses: Vec<Press>,
+    /// When the next picture is due; `None` while nothing moves.
+    next_at: Option<Instant>,
+    /// No picture is due before that, whatever happens.
+    not_before: Instant,
+    /// Whether the last picture got no answer.
+    is_late: bool,
+    /// The first and the last answered picture since one was not answered.
+    answered: Option<(Instant, Instant)>,
+}
+
+impl PlayingEffect {
+    const fn new(effect: LightEffect, now: Instant) -> Self {
+        Self {
+            effect,
+            since: now,
+            passed: Duration::ZERO,
+            presses: Vec::new(),
+            next_at: None,
+            not_before: now,
+            is_late: false,
+            answered: None,
+        }
+    }
+
+    /// Returns the time since the start.
+    fn elapsed(&self, now: Instant) -> Duration {
+        self.passed + now.saturating_duration_since(self.since)
+    }
+
+    /// Follows the user's choice. An effect of another kind starts now; the
+    /// same one goes on with its new options.
+    fn follow(&mut self, effect: LightEffect, now: Instant) {
+        if effect == self.effect {
+            return;
+        }
+        if effect.kind == self.effect.kind {
+            let elapsed = self.elapsed(now);
+            self.passed = effect.continue_from(&self.effect, elapsed, &mut self.presses);
+        } else {
+            self.passed = Duration::ZERO;
+            self.presses.clear();
+        }
+        self.since = now;
+        self.effect = effect;
+    }
+
+    /// Remembers that the keyboard took a picture at `now`. The next one is not
+    /// due before `rested`.
+    fn answered(&mut self, now: Instant, rested: Instant) {
+        self.is_late = false;
+        self.answered = Some((self.answered.map_or(now, |(first, _)| first), now));
+        self.not_before = rested.max(now + PICTURE_PAUSE);
+        self.next_at = self.next_at.map(|at| at.max(self.not_before));
+    }
+
+    /// Tells whether the keyboard has answered pictures for a while.
+    fn has_proved(&self) -> bool {
+        self.answered
+            .is_some_and(|(first, last)| last.saturating_duration_since(first) >= PROVED_AFTER)
+    }
+
+    /// Lets an effect that follows the keys show that `part` was pressed.
+    fn press(&mut self, part: PartId, now: Instant) {
+        if !self.effect.kind.follows_keys() {
+            return;
+        }
+        if self.presses.len() == MAX_PRESSES {
+            self.presses.remove(0);
+        }
+        let at = self.elapsed(now);
+        self.presses.push(Press { part, at });
+        self.next_at.get_or_insert(now.max(self.not_before));
+    }
+}
+
 /// A macro being recorded.
 struct Recording {
     /// The key it is for.
@@ -110,15 +223,17 @@ struct Repeat {
 }
 
 impl Session {
-    fn new(keep_alive_at: Instant) -> Self {
+    fn new(now: Instant, keep_alive_every: Duration) -> Self {
         Self {
             shown: None,
+            effect: PlayingEffect::new(LightEffect::default(), now),
+            typing: Typing::Private,
             taken: None,
             locked: None,
             has_noted_keys: false,
             has_noted_lock: false,
             is_current: false,
-            keep_alive_at,
+            keep_alive_at: now + keep_alive_every,
             wheel: WheelFilter::default(),
             held: Vec::new(),
             repeat: None,
@@ -135,12 +250,38 @@ impl Session {
             Some(self.keep_alive_at),
             self.wheel.due(),
             repeat,
+            self.effect.next_at,
             recording.and_then(|recording| recording.ends_at),
         ]
         .into_iter()
         .flatten()
         .chain(self.players.iter().map(|(_, player)| player.due()))
         .min()
+    }
+
+    /// Returns what the lights show now by the choices in `config`, and plans
+    /// the next picture.
+    fn next_picture(
+        &mut self,
+        layout: &KeyboardLayout,
+        config: &ControlConfig,
+        now: Instant,
+    ) -> LightFrame {
+        let playing = &mut self.effect;
+        playing.follow(config.effect, now);
+        let elapsed = playing.elapsed(now);
+        let effect = playing.effect;
+        playing
+            .presses
+            .retain(|&press| effect.shows(press, elapsed));
+        let is_locked = self
+            .locked
+            .as_ref()
+            .is_some_and(|locked| !locked.is_empty());
+        let Picture { frame, next_in } =
+            config.picture(layout, is_locked, elapsed, &playing.presses);
+        playing.next_at = next_in.map(|time| now + time);
+        frame
     }
 
     /// Tells whether `press` makes a locked shortcut, together with the keys
@@ -333,7 +474,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             let has_session = self.slots[index].controlled.session.is_some();
             match (self.wants_control(index), has_session) {
-                (false, true) => self.stop_control(index),
+                (false, true) => {
+                    self.stop_control(index);
+                }
                 // Without the device a retry would never come true.
                 (false, false) => self.slots[index].controlled.forgive(),
                 (true, false) => {
@@ -374,7 +517,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         });
         match started {
             Ok(every) => {
-                self.slots[index].controlled.session = Some(Session::new(self.now + every));
+                self.slots[index].controlled.session = Some(Session::new(self.now, every));
                 self.serve_control(index);
             }
             Err(error) => self.control_failed(index, &error),
@@ -405,7 +548,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }?;
                 Ok((is_ours, control.keep_alive_every()))
             })?;
-            if !is_ours {
+            if is_ours {
+                slot.controlled.forgive();
+            } else {
                 // The driver forgets the buttons that were down.
                 self.release_keys(index);
                 self.end_recording(index);
@@ -416,6 +561,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 session.keep_alive_at = now + every;
                 if !is_ours {
                     session.shown = None;
+                    session.typing = Typing::Private;
                     session.taken = None;
                     session.locked = None;
                     session.is_current = false;
@@ -425,7 +571,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.end_long_recording(index);
         self.follow_choices(index)?;
         let slot = &mut self.slots[index];
-        slot.controlled.forgive();
+        // With the user's own colors nothing more is asked of the keyboard.
+        // A moving effect must first go well for a while: otherwise one whose
+        // pictures fail would be tried again without end.
+        let has_proved = |session: &Session| {
+            session.effect.effect.kind == EffectKind::Static || session.effect.has_proved()
+        };
+        if slot.controlled.session.as_ref().is_some_and(has_proved) {
+            slot.controlled.forgive();
+        }
         let turned = slot
             .controlled
             .session
@@ -440,7 +594,53 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.repeat_held(index);
         self.play_macros(index);
-        Ok(())
+        self.show_effect(index)
+    }
+
+    /// Shows the next picture of a moving effect, once that is due.
+    fn show_effect(&mut self, index: usize) -> Result<()> {
+        let now = self.now;
+        let slot = &mut self.slots[index];
+        let (Some(layout), Some(session), Some(config)) = (
+            slot.layout,
+            slot.controlled.session.as_mut(),
+            self.control_configs.get(&slot.key),
+        ) else {
+            return Ok(());
+        };
+        if session.effect.next_at.is_none_or(|at| now < at) {
+            return Ok(());
+        }
+        let frame = session.next_picture(layout, config, now);
+        if session.shown.as_ref() == Some(&frame) {
+            return Ok(());
+        }
+        self.events_waiting = true;
+        let asked = Instant::now();
+        let result = with_control(slot, |control| control.show(&frame));
+        // A slow keyboard gets as much time for everything else.
+        let rested = now + asked.elapsed() * 2;
+        let Some(session) = slot.controlled.session.as_mut() else {
+            return Ok(());
+        };
+        let playing = &mut session.effect;
+        match result {
+            Ok(()) => {
+                playing.answered(now, rested);
+                session.shown = Some(frame);
+                Ok(())
+            }
+            // The keys come first, then it is tried once more.
+            Err(Error::Timeout) if !playing.is_late => {
+                playing.is_late = true;
+                playing.answered = None;
+                playing.not_before = rested + LATE_PICTURE_PAUSE;
+                playing.next_at = Some(playing.not_before);
+                session.shown = None;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Takes the keys, locks the shortcuts and shows the colors the user
@@ -463,18 +663,46 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let ups = session.stop_changed_macros(layout, &config);
             self.send_to_windows(&ups);
         }
-        let is_locked = self.follow_lock(index, layout, &config)?;
-        let frame = config.frame(layout, is_locked);
-        let session = self.slots[index].controlled.session.as_ref();
+        self.follow_lock(index, layout, &config)?;
+        self.follow_typing(index, &config)?;
+        let now = self.now;
+        let Some(session) = self.slots[index].controlled.session.as_mut() else {
+            return Ok(());
+        };
+        let frame = session.next_picture(layout, &config, now);
         // A keyboard that took the control back refuses the keys too. Then it
         // also refuses the colors, and the control is taken again.
-        if !has_keys || session.is_some_and(|session| session.shown.as_ref() != Some(&frame)) {
+        let is_new = !has_keys || session.shown.as_ref() != Some(&frame);
+        if is_new {
             self.events_waiting = true;
             self.ask_twice(index, |control| control.show(&frame))?;
         }
         if let Some(session) = self.slots[index].controlled.session.as_mut() {
             session.shown = Some(frame);
+            if is_new {
+                session.effect.answered(now, now);
+            }
             session.is_current = true;
+        }
+        Ok(())
+    }
+
+    /// Lets the keyboard report the keys that type while the effect of `config`
+    /// follows them.
+    fn follow_typing(&mut self, index: usize, config: &ControlConfig) -> Result<()> {
+        let slot = &mut self.slots[index];
+        let wanted = if config.effect.kind.follows_keys() {
+            Typing::Reported
+        } else {
+            Typing::Private
+        };
+        let session = slot.controlled.session.as_mut();
+        if let Some(session) = session.filter(|session| session.typing != wanted) {
+            session.typing = wanted;
+            with_control(slot, |control| {
+                control.watch_typing(wanted == Typing::Reported);
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -537,14 +765,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         Ok(refusal.is_none())
     }
 
-    /// Locks the shortcuts of `config` if the user wants them locked. Returns
-    /// whether some are locked now; everything else works without the lock.
+    /// Locks the shortcuts of `config` if the user wants them locked.
+    /// Everything else works without the lock.
     fn follow_lock(
         &mut self,
         index: usize,
         layout: &KeyboardLayout,
         config: &ControlConfig,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let controlled = &mut self.slots[index].controlled;
         controlled.is_locked &= config.has_lock(layout) && !config.shortcuts.is_empty();
         let wanted: Vec<Shortcut> = if controlled.is_locked {
@@ -555,7 +783,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let session = controlled.session.as_ref();
         let before = session.and_then(|session| session.locked.clone());
         if before.as_ref() == Some(&wanted) {
-            return Ok(!wanted.is_empty());
+            return Ok(());
         }
         self.events_waiting = true;
         let refusal = match self.ask_twice(index, |control| control.lock_shortcuts(&wanted)) {
@@ -570,10 +798,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         } else {
             wanted
         };
-        let is_locked = !locked.is_empty();
         let controlled = &mut self.slots[index].controlled;
         if refusal.is_some() {
-            controlled.is_locked = is_locked;
+            controlled.is_locked = !locked.is_empty();
         }
         if let Some(session) = controlled.session.as_mut() {
             session.locked = Some(locked);
@@ -584,7 +811,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.log.note(|| format!("lock shortcuts: {error}"));
             }
         }
-        Ok(is_locked)
+        Ok(())
     }
 
     /// Runs `action` on the control, once more if no answer came.
@@ -737,7 +964,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let (part, is_down) = match input {
             InputEvent::Down(part) => (part, true),
             InputEvent::Up(part) => (part, false),
-            InputEvent::Wheel(_) => return,
+            // Only the lights follow a key that types.
+            InputEvent::Wheel(_) | InputEvent::Typed(_) => return,
         };
         let session = self.slots[index].controlled.session.as_mut();
         let recording = session.and_then(|session| session.recording.as_mut());
@@ -771,30 +999,36 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.send_to_windows(&[]);
     }
 
-    /// Gives the control back and lets go of the keys that are held.
-    pub(super) fn stop_control(&mut self, index: usize) {
+    /// Gives the control back and lets go of the keys that are held. Returns
+    /// whether the keyboard answered.
+    pub(super) fn stop_control(&mut self, index: usize) -> bool {
         self.end_recording(index);
         self.release_keys(index);
         let slot = &mut self.slots[index];
         if slot.controlled.session.take().is_none() || slot.device.is_none() {
-            return;
+            return false;
         }
         let stopped = with_control(slot, |control| control.stop());
         self.log
             .note(|| format!("stop control: {}", outcome(&stopped)));
+        stopped.is_ok()
     }
 
     /// Ends the control after `error`. The user hears of it once nothing is
     /// tried any more.
     fn control_failed(&mut self, index: usize, error: &Error) {
-        self.stop_control(index);
+        let session = self.slots[index].controlled.session.as_ref();
+        let is_late = session.is_some_and(|session| session.effect.is_late);
+        let is_answering = self.stop_control(index);
+        // It leaves out pictures, but the link is there.
+        let only_pictures = is_late && is_answering && matches!(error, Error::Timeout);
         let key = self.slots[index].key;
         let controlled = &mut self.slots[index].controlled;
         let delay = RETRY_AFTER.get(controlled.failures);
         controlled.failures += 1;
         controlled.retry_at = delay.map(|&delay| self.now + delay);
         let is_last = delay.is_none();
-        if is_link_error(error) {
+        if is_link_error(error) && !only_pictures {
             self.lose_link(index, error);
         } else if is_last {
             self.report(Msg::ApplyFailed(DeviceFailure {
@@ -808,14 +1042,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Does what the user wants from a button or the wheel, or records it.
     pub(super) fn take_input(&mut self, index: usize, input: InputEvent) {
-        if self.slots[index].controlled.is_recording() {
-            self.record(index, input);
-            return;
-        }
         let slot = &mut self.slots[index];
         let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return;
         };
+        if let InputEvent::Down(part) | InputEvent::Typed(part) = input {
+            session.effect.press(part, self.now);
+        }
+        if session.recording.is_some() {
+            self.record(index, input);
+            return;
+        }
         match input {
             InputEvent::Down(part) => {
                 let action = self
@@ -870,6 +1107,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .map_or_else(WheelAction::default, |config| config.wheel);
                 session.wheel.add(steps, self.now, action.gather());
             }
+            // The keyboard types it; only the lights follow.
+            InputEvent::Typed(_) => {}
         }
     }
 

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
+use crate::effects::{LightEffect, Picture, Press, Scene};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 use crate::macros::{Macro, PlayMode};
 
@@ -156,6 +157,11 @@ pub struct ControlConfig {
     pub color: RgbColor,
     /// Parts of the keyboard with a color of their own.
     pub colors: BTreeMap<PartId, RgbColor>,
+    /// What the lights do with these colors.
+    pub effect: LightEffect,
+    /// Whether the effect includes the edge, the logo and the wheel; otherwise
+    /// they keep their own colors.
+    pub effect_all: bool,
     /// What the wheel does.
     pub wheel: WheelAction,
     /// Keys that do something else than usual.
@@ -173,6 +179,8 @@ impl Default for ControlConfig {
             enabled: false,
             color: DEFAULT_COLOR,
             colors: BTreeMap::new(),
+            effect: LightEffect::default(),
+            effect_all: false,
             wheel: WheelAction::default(),
             keys: BTreeMap::new(),
             macros: BTreeMap::new(),
@@ -190,6 +198,10 @@ pub enum ControlChange {
     Color(RgbColor),
     /// A color for these parts only.
     Paint(BTreeSet<PartId>, RgbColor),
+    /// What the lights do, with every option.
+    Effect(LightEffect),
+    /// Whether the effect includes the edge, the logo and the wheel.
+    EffectAll(bool),
     /// What the wheel does.
     Wheel(WheelAction),
     /// What a key does; `None` is its usual work.
@@ -224,6 +236,8 @@ impl ControlConfig {
                     }
                 }
             }
+            ControlChange::Effect(effect) => self.effect = effect,
+            ControlChange::EffectAll(includes_all) => self.effect_all = includes_all,
             ControlChange::Wheel(wheel) => self.wheel = wheel,
             ControlChange::Key(part, Some(action)) => {
                 self.keys.insert(part, action);
@@ -281,10 +295,10 @@ impl ControlConfig {
             .collect()
     }
 
-    /// Returns the picture the lights of a keyboard with `layout` show, with
-    /// its shortcuts locked or not.
+    /// Returns the colors the user chose for the lights of a keyboard with
+    /// `layout`.
     #[must_use]
-    pub fn frame(&self, layout: &KeyboardLayout, is_locked: bool) -> LightFrame {
+    pub fn frame(&self, layout: &KeyboardLayout) -> LightFrame {
         let mut frame = LightFrame::filled(self.color);
         for part in layout.parts() {
             for light in 0..part.lights {
@@ -294,10 +308,31 @@ impl ControlConfig {
                 );
             }
         }
-        if let Some(button) = layout.lock_button.filter(|_| is_locked) {
-            frame.set(button, LOCKED_COLOR);
-        }
         frame
+    }
+
+    /// Returns what the lights of a keyboard with `layout` show `elapsed`
+    /// after the start of the effect, with its shortcuts locked or not and
+    /// after the last `presses` of keys.
+    #[must_use]
+    pub fn picture(
+        &self,
+        layout: &KeyboardLayout,
+        is_locked: bool,
+        elapsed: Duration,
+        presses: &[Press],
+    ) -> Picture {
+        let scene = Scene {
+            layout,
+            effect: self.effect,
+            includes_all: self.effect_all,
+        };
+        let mut picture = scene.picture(&self.frame(layout), elapsed, presses);
+        // It says what works, so no effect may hide it.
+        if let Some(button) = layout.lock_button.filter(|_| is_locked) {
+            picture.frame.set(button, LOCKED_COLOR);
+        }
+        picture
     }
 }
 
@@ -342,6 +377,7 @@ pub fn typing_keys(layout: &KeyboardLayout) -> impl Iterator<Item = PartId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::EffectKind;
 
     /// One movement of a worn wheel: milliseconds and steps.
     const WORN_TURN: [(u64, i32); 26] = [
@@ -412,13 +448,13 @@ mod tests {
         let ring = PartId(182);
 
         let painted = ControlConfig::default().with(ControlChange::Paint([ring].into(), red));
-        let frame = painted.frame(layout, false);
+        let frame = painted.frame(layout);
         assert_eq!(frame.color(ring), red);
         assert_eq!(frame.color(PartId(189)), red);
         assert_eq!(frame.color(PartId(190)), DEFAULT_COLOR);
 
         let one_color = painted.with(ControlChange::Color(green));
-        assert_eq!(one_color.frame(layout, false), LightFrame::filled(green));
+        assert_eq!(one_color.frame(layout), LightFrame::filled(green));
     }
 
     #[test]
@@ -520,14 +556,26 @@ mod tests {
     }
 
     #[test]
-    fn control_config_shows_the_lock_on_its_button() {
+    fn control_config_shows_the_lock_on_its_button_in_every_effect() {
         let layout = &mygearpanel_devices::K100_LAYOUT;
-        let config = ControlConfig::default();
+        let lock = PartId(114);
+        for kind in EffectKind::ALL {
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            let config = ControlConfig::default()
+                .with(ControlChange::Effect(effect))
+                .with(ControlChange::EffectAll(true));
+            let at = Duration::from_millis(1000);
+            let presses = [Press { part: lock, at }];
+            let color = |is_locked| {
+                let picture = config.picture(layout, is_locked, at, &presses);
+                picture.frame.color(lock)
+            };
 
-        assert_eq!(config.frame(layout, true).color(PartId(114)), LOCKED_COLOR);
-        assert_eq!(
-            config.frame(layout, false).color(PartId(114)),
-            DEFAULT_COLOR
-        );
+            assert_eq!(color(true), LOCKED_COLOR, "{kind:?}");
+            assert_ne!(color(false), LOCKED_COLOR, "{kind:?}");
+        }
     }
 }

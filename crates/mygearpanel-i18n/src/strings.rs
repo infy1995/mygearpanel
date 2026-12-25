@@ -579,7 +579,8 @@ pub struct Strings {
     pub group_arrows: &'static str,
     /// Button that picks the lights around a keyboard: "Edge".
     pub group_edge: &'static str,
-    /// Explains how to color single keys on the drawing of a keyboard.
+    /// Explains how to color single keys on the drawing of a keyboard, and what
+    /// the lighting effects do with these colors.
     pub key_colors_hint: &'static str,
     /// What a color is for while no key is picked: "Whole keyboard".
     pub whole_keyboard: &'static str,
@@ -587,6 +588,48 @@ pub struct Strings {
     pub parts_selected: fn(usize) -> String,
     /// The keys the color is for have not all the same one: "several colors".
     pub several_colors: &'static str,
+    /// Name of the buttons with the lighting effects: "Effect".
+    pub effect: &'static str,
+    /// Lighting effect: the chosen colors do not move.
+    pub effect_static: &'static str,
+    /// Lighting effect: the chosen colors get darker and brighter.
+    pub effect_breathing: &'static str,
+    /// Lighting effect: one color for all keys that keeps changing.
+    pub effect_color_cycle: &'static str,
+    /// Lighting effect: colors that move over the keyboard.
+    pub effect_wave: &'static str,
+    /// Lighting effect: a pressed key lights up and fades.
+    pub effect_key_glow: &'static str,
+    /// Name of the speeds of a lighting effect: "Speed".
+    pub effect_speed: &'static str,
+    /// Speed of an effect: "Slow".
+    pub speed_slow: &'static str,
+    /// Speed of an effect between slow and fast.
+    pub speed_normal: &'static str,
+    /// Speed of an effect: "Fast".
+    pub speed_fast: &'static str,
+    /// Name of the directions of a wave: "Direction".
+    pub effect_direction: &'static str,
+    /// A wave goes to the right.
+    pub direction_right: &'static str,
+    /// A wave goes to the left.
+    pub direction_left: &'static str,
+    /// A wave goes away from the user.
+    pub direction_up: &'static str,
+    /// A wave comes towards the user.
+    pub direction_down: &'static str,
+    /// Name of the choice between a rainbow and two colors.
+    pub effect_colors: &'static str,
+    /// A wave with all colors: "Rainbow".
+    pub wave_rainbow: &'static str,
+    /// A wave of two colors that the user picks.
+    pub wave_two_colors: &'static str,
+    /// Caption of the color of a glow and the first one of a wave.
+    pub effect_color: &'static str,
+    /// Caption of the second color of a wave.
+    pub effect_second_color: &'static str,
+    /// Switch: the edge, the logo and the wheel take part in the effect.
+    pub effect_all: &'static str,
     /// The profile button on the drawing of a keyboard: "Profile".
     pub part_profile: &'static str,
     /// The light around the wheel on the drawing: "Ring".

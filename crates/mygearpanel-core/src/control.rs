@@ -30,6 +30,9 @@ pub enum InputEvent {
     Up(PartId),
     /// The wheel turned by this many steps; positive is clockwise.
     Wheel(i32),
+    /// This key went down and types by itself. It is only told after
+    /// [`ComputerControl::watch_typing`] and must cause nothing in Windows.
+    Typed(PartId),
 }
 
 impl fmt::Debug for InputEvent {
@@ -141,7 +144,7 @@ pub trait ComputerControl {
 
     /// Keeps `keys` from typing, until the next call or [`Self::stop`]. They
     /// are reported as [`InputEvent`]s instead, like the extra buttons. All
-    /// other keys type and are not reported. A key that is held during the
+    /// other keys type and are not reported, except by [`Self::watch_typing`]. A key that is held during the
     /// call is reported from its next press on.
     ///
     /// Returns which of `keys` typed until now and are down, or may be down
@@ -155,6 +158,15 @@ pub trait ComputerControl {
     /// not in control or the device refuses it; the same keys type as before
     /// then. Returns a transport error if talking to the device fails.
     fn take_keys(&mut self, keys: &[PartId]) -> Result<Vec<PartId>>;
+
+    /// Reports, while `is_on`, also the presses of the keys that type
+    /// ([`InputEvent::Typed`]), until [`Self::stop`]. They still type, and
+    /// [`Self::take_keys`] works as before. A key that is held during the call
+    /// is reported from its next press on.
+    ///
+    /// It is off until this is called, because these presses tell what the
+    /// user types.
+    fn watch_typing(&mut self, is_on: bool);
 
     /// Keeps `shortcuts` from working, and no others, until the next call or
     /// [`Self::stop`]. That brings back the shortcuts the device had for its
@@ -176,9 +188,9 @@ mod tests {
 
     #[test]
     fn input_event_debug_does_not_name_the_part() {
-        let text = format!("{:?}", InputEvent::Down(PartId(4)));
-
-        assert_eq!(text, "InputEvent");
+        for event in [InputEvent::Down(PartId(4)), InputEvent::Typed(PartId(4))] {
+            assert_eq!(format!("{event:?}"), "InputEvent");
+        }
     }
 
     #[test]

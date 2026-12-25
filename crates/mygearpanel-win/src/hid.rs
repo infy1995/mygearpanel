@@ -802,10 +802,10 @@ fn interface_id(path: &str) -> String {
     parts.join("#")
 }
 
-/// Returns `timeout` in whole milliseconds, capped below `INFINITE` so a
-/// wait always ends.
+/// Returns `timeout` in whole milliseconds, rounded up so a wait does not end
+/// before its time, and capped below `INFINITE` so it always ends.
 pub(crate) fn timeout_millis(timeout: Duration) -> u32 {
-    u32::try_from(timeout.as_millis())
+    u32::try_from(timeout.as_nanos().div_ceil(1_000_000))
         .unwrap_or(u32::MAX - 1)
         .min(u32::MAX - 1)
 }
@@ -905,6 +905,15 @@ mod tests {
         let millis = timeout_millis(Duration::MAX);
 
         assert_eq!(millis, u32::MAX - 1);
+    }
+
+    /// Rounded down, a wait would end before its time, and its caller would
+    /// ask again and again until then.
+    #[test]
+    fn timeout_millis_never_ends_too_early() {
+        for (micros, millis) in [(0, 0), (1, 1), (999, 1), (1000, 1), (49_001, 50)] {
+            assert_eq!(timeout_millis(Duration::from_micros(micros)), millis);
+        }
     }
 
     // Paths in the form `mygearpanel-cli hid list` shows; the instance IDs are

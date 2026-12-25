@@ -134,6 +134,7 @@ pub fn states(language: Language) -> Vec<State> {
     .into_iter()
     .chain(keyboard_states(language))
     .chain(controlled_keyboard_states(language))
+    .chain(effect_states(language))
     .chain(macro_states(language))
     .chain(headset_states(language))
     .chain(settings_states(language))
@@ -223,6 +224,19 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
         ),
     ]
+}
+
+/// Returns the states of a keyboard with a moving lighting effect, by name.
+fn effect_states(language: Language) -> [(&'static str, Model); 2] {
+    [
+        ("keyboard-effect-wave", "wave two right 2"),
+        ("keyboard-effect-glow", "glow 3"),
+    ]
+    .map(|(name, effect)| {
+        let devices = Msg::DevicesChanged(vec![corsair_keyboard()]);
+        let msgs = std::iter::once(devices).chain(effect_steps(effect));
+        (name, model(Page::Main, language, msgs))
+    })
 }
 
 /// Returns the states of a keyboard that MyGearPanel can control, by name.
@@ -420,6 +434,14 @@ fn pick_key(id: u8) -> Msg {
     let mut keys = corsair_keyboard().layout.into_iter().flat_map(key_parts);
     let index = keys.position(|key| key.id == PartId(id));
     Msg::Keys(KeysMsg::Pick(MapPick::Part(index.unwrap())))
+}
+
+/// Returns the steps to a keyboard whose lights show `effect`.
+fn effect_steps(effect: &str) -> Vec<Msg> {
+    let effect = ControlChange::Effect(effect.parse().unwrap());
+    [ControlChange::Enabled(true), effect]
+        .map(|change| Msg::ChangeControl(corsair_keyboard().key, change))
+        .into()
 }
 
 /// Returns the steps to a keyboard with as many profiles as it can have, and

@@ -950,3 +950,98 @@ fn find_keyboards_notes_a_keyboard_that_cannot_be_opened() {
     assert!(found.is_empty());
     assert_eq!(notes, ["probe of 1B7D: open failed: timed out"]);
 }
+
+/// Returns everything the user did since the last call.
+fn inputs_of(driver: &mut impl Device) -> Vec<InputEvent> {
+    let mut inputs = Vec::new();
+    while let Ok(Some(DeviceEvent::Input(input))) = driver.poll_event(Duration::ZERO) {
+        inputs.push(input);
+    }
+    inputs
+}
+
+// docs/protocols/corsair.md, "Events": one bit for every key that is down,
+// also for those the keyboard types itself.
+#[test]
+fn watch_typing_reports_presses_of_keys_that_still_type() {
+    let (a, caps_lock, g1) = (PartId(4), PartId(57), PartId(131));
+    let none = [0x00, 0x00, 0x02];
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[caps_lock]).unwrap();
+    keyboard.report_event(&only_down(a.0));
+    assert!(inputs_of(&mut driver).is_empty(), "not asked for");
+    let requests = keyboard.commands().len();
+
+    driver.watch_typing(true);
+    // It is held since before, and comes again with another key.
+    let mut two = only_down(a.0);
+    two[3 + 40 / 8] |= 1 << (40 % 8);
+    keyboard.report_event(&two);
+    keyboard.report_event(&none);
+    keyboard.report_event(&only_down(a.0));
+    keyboard.report_event(&only_down(caps_lock.0));
+    keyboard.report_event(&only_down(g1.0));
+    // The volume roller is no key of the drawing.
+    keyboard.report_event(&only_down(103));
+    let inputs = inputs_of(&mut driver);
+
+    let expected = [
+        InputEvent::Typed(PartId(40)),
+        InputEvent::Typed(a),
+        InputEvent::Down(caps_lock),
+        InputEvent::Up(caps_lock),
+        InputEvent::Down(g1),
+        InputEvent::Up(g1),
+    ];
+    assert!(inputs == expected, "{} inputs", inputs.len());
+    assert_eq!(keyboard.commands().len(), requests, "nothing is sent");
+    assert_eq!(keyboard.0.borrow().silent, [57], "all others still type");
+}
+
+#[test]
+fn watch_typing_ends_when_it_is_switched_off_or_the_control_goes_back() {
+    let none = [0x00, 0x00, 0x02];
+    for is_stopped in [false, true] {
+        let keyboard = FakeKeyboard::new(7, 1000);
+        let mut driver = keyboard.driver();
+        driver.start().unwrap();
+        driver.watch_typing(true);
+        keyboard.report_event(&only_down(4));
+        // The event arrives before the reply and nobody collects it.
+        driver.read(SettingKind::Brightness).unwrap();
+
+        if is_stopped {
+            driver.stop().unwrap();
+            driver.start().unwrap();
+        } else {
+            driver.watch_typing(false);
+        }
+        keyboard.report_event(&none);
+        keyboard.report_event(&only_down(4));
+
+        assert!(inputs_of(&mut driver).is_empty(), "{is_stopped}");
+    }
+}
+
+#[test]
+fn key_that_types_again_while_it_is_held_is_no_press() {
+    let a = PartId(4);
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    // As during the recording of a macro.
+    driver.take_keys(&[a]).unwrap();
+    keyboard.report_event(&only_down(a.0));
+    assert_eq!(inputs_of(&mut driver), [InputEvent::Down(a)]);
+
+    driver.take_keys(&[]).unwrap();
+    driver.watch_typing(true);
+    inputs_of(&mut driver);
+    keyboard.report_event(&only_down(a.0));
+
+    let inputs = inputs_of(&mut driver);
+    assert!(!inputs.contains(&InputEvent::Typed(a)));
+    assert_eq!(keyboard.0.borrow().silent, [0; 0]);
+}

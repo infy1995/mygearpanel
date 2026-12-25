@@ -31,6 +31,7 @@ use mygearpanel_core::{PartId, RgbColor, Shortcut};
 
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::effects::{LightEffect, parse_color};
 use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, MAX_PROFILES};
@@ -493,6 +494,8 @@ fn apply_profile(config: &mut ControlConfig, field: &str, value: &str) -> Option
     match field {
         "color" => config.color = parse_color(value)?,
         "colors" => config.colors = parse_part_colors(value),
+        "effect" => config.effect = value.parse().ok()?,
+        "effect_all" => config.effect_all = parse_bool(value)?,
         "wheel" => config.wheel = value.parse().ok()?,
         "keys" => config.keys = parse_keys(value),
         "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
@@ -550,6 +553,12 @@ fn write_profile(text: &mut String, start: &str, config: &ControlConfig) {
             .map(|(part, color)| format!("{}:{color}", part.0))
             .collect();
         let _ = writeln!(text, "{start}.colors = {}", colors.join(" "));
+    }
+    if config.effect != LightEffect::default() {
+        let _ = writeln!(text, "{start}.effect = {}", config.effect);
+    }
+    if config.effect_all {
+        let _ = writeln!(text, "{start}.effect_all = true");
     }
     let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
     if !config.keys.is_empty() {
@@ -612,16 +621,6 @@ fn parse_part_colors(text: &str) -> BTreeMap<PartId, RgbColor> {
         .collect()
 }
 
-/// Reads a color as [`RgbColor`] writes it: `#00ccff`.
-fn parse_color(text: &str) -> Option<RgbColor> {
-    let digits = text.strip_prefix('#')?;
-    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-    Some(RgbColor::new(r, g, b))
-}
-
 fn parse_bool(text: &str) -> Option<bool> {
     match text {
         "true" => Some(true),
@@ -636,6 +635,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+    use crate::effects::EffectKind;
 
     const MOUSE: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
     const HEADSET: DeviceKey = DeviceKey::new(0x1038, 0x12e0);
@@ -682,6 +682,8 @@ mod tests {
             enabled: true,
             color: RgbColor::new(0x01, 0xAB, 0xFF),
             colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
+            effect: "wave two #ff0000 #0000ff up 3".parse().unwrap(),
+            effect_all: true,
             wheel: crate::control::WheelAction::Zoom,
             keys: [
                 (PartId(57), "key:ctrl+43".parse().unwrap()),
@@ -876,6 +878,36 @@ mod tests {
     }
 
     #[test]
+    fn control_preferences_keep_the_effect_of_each_profile() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let lines = [
+            "control.1b1c:1b7d.effect = wave rainbow right 2\n",
+            "control.1b1c:1b7d.effect_all = true\n",
+            "control.1b1c:1b7d.p2.effect = glow #ff0000 3\n",
+        ];
+
+        let preferences = Preferences::parse(&lines.concat());
+
+        let profiles = preferences.control_profiles(keyboard);
+        let effects = profiles.all().iter();
+        let effects: Vec<_> = effects
+            .map(|one| (one.effect.kind, one.effect_all))
+            .collect();
+        assert_eq!(
+            effects,
+            [(EffectKind::Wave, true), (EffectKind::KeyGlow, false)]
+        );
+        let text = preferences.to_text();
+        assert!(lines.iter().all(|line| text.contains(line)), "{text}");
+        assert_eq!(Preferences::parse(&text), preferences);
+        assert!(
+            !Preferences::parse("control.1b1c:1b7d.enabled = true\n")
+                .to_text()
+                .contains("effect")
+        );
+    }
+
+    #[test]
     fn control_preferences_leave_out_a_damaged_macro_only() {
         let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
         let text = "control.1b1c:1b7d.keys = 131:macro 132:macro\n\
@@ -896,6 +928,8 @@ mod tests {
         for line in [
             "control.1b1c:1b7d.wheel = warp\n",
             "control.1b1c:1b7d.color = #+12345\n",
+            "control.1b1c:1b7d.effect = wave sideways\n",
+            "control.1b1c:1b7d.effect_all = maybe\n",
             "control.1b1c:1b7d.color = 01abff\n",
             "control.1b1c:1b7d.enabled = maybe\n",
         ] {

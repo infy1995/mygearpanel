@@ -48,11 +48,11 @@ pub enum KeyboardEvent {
     Wheel(i32),
 }
 /// Returns what `report` says, or `None` if it is of no use to MyGearPanel.
-/// Of the keys that type only `taken` are told, those kept from typing.
+/// Of the keys that type only those in `keys` are told.
 // [0] report id 0x00  [2] 0x02 keys, 0x05 wheel
 // keys: [3..] one bit per key  wheel: [5..9] signed steps (little endian)
 #[must_use]
-pub fn decode_event(report: &[u8], taken: &[PartId]) -> Option<KeyboardEvent> {
+pub fn decode_event(report: &[u8], keys: &[PartId]) -> Option<KeyboardEvent> {
     let report: &[u8; EVENT_LEN] = report.try_into().ok()?;
     if report[0] != 0x00 {
         return None;
@@ -66,7 +66,7 @@ pub fn decode_event(report: &[u8], taken: &[PartId]) -> Option<KeyboardEvent> {
             Some(KeyboardEvent::Down(
                 BUTTONS
                     .iter()
-                    .chain(taken)
+                    .chain(keys)
                     .copied()
                     .filter(is_down)
                     .collect(),

@@ -7,6 +7,7 @@
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
 //!   losing what a damaged one held,
 //! - [`devices`]: the device worker that keeps saved settings applied,
+//! - [`effects`]: the moving lighting effects of a keyboard,
 //! - [`gallery`]: the `--gallery` page showing every widget,
 //! - [`control`]: what MyGearPanel does with a keyboard it controls,
 //! - [`key_actions`]: what a key does instead of its own work,
@@ -44,6 +45,7 @@ pub mod autostart;
 pub mod control;
 pub mod data_file;
 pub mod devices;
+pub mod effects;
 pub mod gallery;
 mod headset_page;
 pub mod key_actions;

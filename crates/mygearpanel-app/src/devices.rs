@@ -7153,6 +7153,18 @@ mod tests {
         down: Vec<PartId>,
         /// The keys that do not type, once told.
         taken: Option<Vec<PartId>>,
+        /// Whether it reports the keys that type.
+        is_watched: bool,
+        /// How long it needs for a picture.
+        show_time: Duration,
+        /// How every `show` fails but the first one after a start.
+        moving_error: Option<fn() -> Error>,
+        /// How often the control was taken or tried to be.
+        starts: usize,
+        /// Whether a picture was shown since the start.
+        has_shown: bool,
+        /// Errors of the next `show` calls; success after them.
+        show_errors: VecDeque<Error>,
         /// The shortcuts that do not work, once told.
         locked: Option<Vec<Shortcut>>,
         /// Whether it knows no lock.
@@ -7283,23 +7295,38 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.control.push("start");
             state.control_lost = false;
+            state.has_shown = false;
+            state.starts += 1;
             state.start_errors.pop_front().map_or(Ok(()), Err)
         }
 
         fn stop(&mut self) -> mygearpanel_core::Result<()> {
-            self.state.lock().unwrap().control.push("stop");
+            let mut state = self.state.lock().unwrap();
+            state.control.push("stop");
+            state.is_watched = false;
             Ok(())
         }
 
         fn keep_alive(&mut self) -> mygearpanel_core::Result<bool> {
             let mut state = self.state.lock().unwrap();
             state.control.push("alive");
+            state.is_watched &= !state.control_lost;
             Ok(!state.control_lost)
         }
 
         fn show(&mut self, frame: &LightFrame) -> mygearpanel_core::Result<()> {
             let mut state = self.state.lock().unwrap();
             state.control.push("show");
+            thread::sleep(state.show_time);
+            if let Some(error) = state.show_errors.pop_front() {
+                return Err(error);
+            }
+            let has_shown = mem::replace(&mut state.has_shown, true);
+            if let Some(error) = state.moving_error
+                && has_shown
+            {
+                return Err(error());
+            }
             state.frame = Some(frame.clone());
             Ok(())
         }
@@ -7314,6 +7341,10 @@ mod tests {
             let before = state.taken.replace(keys.to_vec()).unwrap_or_default();
             let is_new = |key: &&PartId| keys.contains(key) && !before.contains(key);
             Ok(state.down.iter().filter(is_new).copied().collect())
+        }
+
+        fn watch_typing(&mut self, is_on: bool) {
+            self.state.lock().unwrap().is_watched = is_on;
         }
 
         fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> mygearpanel_core::Result<()> {
@@ -8033,6 +8064,16 @@ mod tests {
         assert_eq!(harness.take_outputs(), []);
     }
 
+    /// Returns how often the user heard that the control was not taken.
+    fn control_reports(harness: &Harness) -> usize {
+        let messages = harness.messages.lock().unwrap();
+        let is_report = |msg: &&Msg| {
+            matches!(msg, Msg::ApplyFailed(failure)
+                if failure.action == FailedAction::TakeControl)
+        };
+        messages.iter().filter(is_report).count()
+    }
+
     #[test]
     fn control_that_fails_is_retried_twice_and_then_reported_once() {
         let dir = TempDir::new("control-fails");
@@ -8041,20 +8082,15 @@ mod tests {
             message: "refused".to_owned(),
         };
         state.lock().unwrap().start_errors = (0..3).map(|_| refused()).collect();
-        let reports = |harness: &Harness| {
-            let messages = harness.messages.lock().unwrap();
-            let is_report = |msg: &&Msg| matches!(msg, Msg::ApplyFailed(failure) if failure.action == FailedAction::TakeControl);
-            messages.iter().filter(is_report).count()
-        };
 
         harness.set_control(true, WheelAction::Nothing);
         harness.turn_at(Duration::from_secs(1));
         harness.turn_at(Duration::from_secs(2));
-        assert_eq!(reports(&harness), 0);
+        assert_eq!(control_reports(&harness), 0);
         harness.turn_at(Duration::from_secs(7));
         harness.turn_at(Duration::from_secs(60));
         assert_eq!(take_control_calls(&state), ["start"; 3]);
-        assert_eq!(reports(&harness), 1);
+        assert_eq!(control_reports(&harness), 1);
         assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
         harness.set_control(true, WheelAction::Nothing);
         harness.turn_at(Duration::from_secs(61));
@@ -8782,6 +8818,505 @@ mod tests {
 
         assert_eq!(take_recorded(&harness).len(), 1);
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    const A: PartId = PartId(4);
+
+    /// Returns choices that keep the control, with the effect `text`.
+    fn with_effect(text: &str) -> ControlConfig {
+        ControlConfig {
+            enabled: true,
+            effect: text.parse().unwrap(),
+            wheel: WheelAction::Nothing,
+            ..ControlConfig::default()
+        }
+    }
+
+    /// Starts a worker whose keyboard shows the effect `text` since two
+    /// seconds after its start.
+    fn effect_harness(dir: &TempDir, text: &str) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = controlled_harness(dir, WheelAction::Nothing);
+        harness.send_control(with_effect(text));
+        harness.turn_at(Duration::from_secs(2));
+        take_control_calls(&state);
+        (harness, state)
+    }
+
+    /// Runs the worker from `from` to `to` in milliseconds as its timers wake
+    /// it. Returns how many pictures the keyboard got.
+    fn run_timers(harness: &mut Harness, state: &Mutex<KeptState>, from: u64, to: u64) -> usize {
+        take_control_calls(state);
+        let end = harness.start + Duration::from_millis(to);
+        harness.turn_at(Duration::from_millis(from));
+        while let Some(at) = harness.worker.slots[0]
+            .controlled
+            .wakes_at()
+            .filter(|&at| at < end)
+        {
+            harness.turn_at(at - harness.start);
+        }
+        let calls = take_control_calls(state);
+        calls.into_iter().filter(|&call| call == "show").count()
+    }
+
+    fn color_of_a(state: &Mutex<KeptState>) -> RgbColor {
+        state.lock().unwrap().frame.as_ref().unwrap().color(A)
+    }
+
+    #[test]
+    fn moving_effect_sends_at_most_20_pictures_a_second() {
+        for (effect, most) in [
+            ("static", 0),
+            ("breathing 3", 10),
+            ("cycle 1", 5),
+            ("wave rainbow right 3", 20),
+            ("glow 3", 0),
+        ] {
+            let dir = TempDir::new("effect-rate");
+            let (mut harness, state) = effect_harness(&dir, effect);
+
+            let shown = run_timers(&mut harness, &state, 2001, 7001);
+
+            assert!(shown <= 5 * most, "{effect}: {shown}");
+            assert!(shown >= 5 * most * 4 / 5, "{effect}: {shown}");
+            assert!(state.lock().unwrap().taken.iter().all(Vec::is_empty));
+        }
+    }
+
+    #[test]
+    fn effect_without_movement_has_no_timer() {
+        for effect in ["static", "glow 2"] {
+            let dir = TempDir::new("effect-still");
+            let (mut harness, _state) = effect_harness(&dir, effect);
+            harness.turn_at(Duration::from_millis(2010));
+
+            assert_eq!(
+                harness.worker.slots[0].controlled.wakes_at(),
+                Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE),
+                "{effect}: only the sign of life"
+            );
+        }
+    }
+
+    #[test]
+    fn late_turn_skips_pictures() {
+        let dir = TempDir::new("effect-late");
+        let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+
+        harness.turn_at(Duration::from_secs(12));
+        harness.turn_at(Duration::from_secs(12));
+
+        assert_eq!(take_control_calls(&state), ["show"]);
+    }
+
+    #[test]
+    fn slow_keyboard_gets_time_between_two_pictures() {
+        let dir = TempDir::new("effect-slow");
+        let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+        state.lock().unwrap().show_time = Duration::from_millis(60);
+
+        harness.turn_at(Duration::from_secs(3));
+
+        assert!(harness.worker.events_waiting, "the keys come first");
+        let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+        assert!(next >= harness.start + Duration::from_millis(3120));
+    }
+
+    #[test]
+    fn picture_without_an_answer_is_tried_once_more_after_the_keys() {
+        let dir = TempDir::new("effect-timeout");
+        let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+        state.lock().unwrap().show_errors = [Error::Timeout].into();
+
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(take_control_calls(&state), ["show"], "not at once");
+        let press = [InputEvent::Down(PartId(131)), InputEvent::Up(PartId(131))];
+        play(&mut harness, &state, &press, Duration::from_millis(3100));
+        assert_eq!(harness.take_outputs().len(), 2);
+        assert_eq!(take_control_calls(&state), [""; 0]);
+        assert!(run_timers(&mut harness, &state, 3200, 6000) > 10);
+
+        state.lock().unwrap().show_errors = [Error::Timeout, Error::Timeout].into();
+        harness.turn_at(Duration::from_secs(7));
+        harness.turn_at(Duration::from_secs(9));
+
+        assert_eq!(take_control_calls(&state), ["show", "show", "stop"]);
+    }
+
+    #[test]
+    fn keyboard_whose_moving_pictures_fail_is_given_up_with_one_message() {
+        let no_reply: fn() -> Error = || Error::Timeout;
+        let refused: fn() -> Error = || Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        for (error, name) in [(no_reply, "no-reply"), (refused, "refused")] {
+            let dir = TempDir::new(&format!("effect-{name}"));
+            let (mut harness, state) = kept_harness(&dir, false);
+            state.lock().unwrap().moving_error = Some(error);
+            harness.send_control(with_effect("wave rainbow right 3"));
+
+            run_timers(&mut harness, &state, 1000, 300_000);
+
+            let starts = state.lock().unwrap().starts;
+            assert_eq!(starts, 3, "{name}");
+            assert_eq!(control_reports(&harness), 1, "{name}");
+            assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+
+            // The user tries another one.
+            state.lock().unwrap().moving_error = None;
+            harness.send_control(with_effect("wave rainbow right 2"));
+            assert!(run_timers(&mut harness, &state, 301_000, 302_000) > 10);
+        }
+    }
+
+    #[test]
+    fn failures_are_forgotten_after_ten_good_seconds_or_a_sign_of_life() {
+        for (effect, good_until, starts) in [
+            ("wave rainbow right 3", 5_000, 3),
+            ("wave rainbow right 3", 14_000, 4),
+            ("glow 2", 40_000, 3),
+            ("glow 2", 54_000, 4),
+        ] {
+            let dir = TempDir::new("effect-forgiven");
+            let (mut harness, state) = kept_harness(&dir, false);
+            let refused = || Error::Protocol {
+                message: "refused".to_owned(),
+            };
+            state.lock().unwrap().start_errors = [refused()].into();
+            harness.send_control(with_effect(effect));
+            run_timers(&mut harness, &state, 1000, good_until);
+
+            state.lock().unwrap().moving_error = Some(refused);
+            for second in 0..30 {
+                let from = good_until + second * 1000;
+                state.lock().unwrap().inputs.push_back(InputEvent::Typed(A));
+                run_timers(&mut harness, &state, from, from + 1000);
+            }
+
+            let state = state.lock().unwrap();
+            assert_eq!(state.starts, starts, "{effect} until {good_until}");
+        }
+    }
+
+    #[test]
+    fn sign_of_life_comes_on_time_during_a_fast_wave() {
+        let dir = TempDir::new("effect-alive");
+        let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+        let due = Duration::from_secs(1) + SIGN_OF_LIFE;
+        let mut alive_at = Vec::new();
+        let mut at = Duration::from_millis(2001);
+
+        while at < due * 2 {
+            harness.turn_at(at);
+            if take_control_calls(&state).contains(&"alive") {
+                alive_at.push(at);
+            }
+            let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+            at = next - harness.start;
+        }
+
+        assert_eq!(alive_at, [due, due + SIGN_OF_LIFE]);
+    }
+
+    /// Returns the largest difference of one key's color between two pictures.
+    fn jump(one: &LightFrame, other: &LightFrame) -> u8 {
+        let parts = mygearpanel_devices::K100_LAYOUT.parts();
+        let difference = |part: &mygearpanel_core::KeyboardPart| {
+            let (a, b) = (one.color(part.id), other.color(part.id));
+            let channels = [(a.r, b.r), (a.g, b.g), (a.b, b.b)];
+            channels.map(|(a, b)| a.abs_diff(b)).into_iter().max()
+        };
+        parts.filter_map(difference).max().unwrap()
+    }
+
+    #[test]
+    fn changed_option_or_profile_of_the_same_kind_goes_on_without_a_jump() {
+        for (before, after, step) in [
+            ("breathing 2", "breathing 3", 12),
+            ("breathing 1", "breathing 1 left #112233", 12),
+            ("breathing 3", "breathing 1", 12),
+            ("cycle 1", "cycle 3", 20),
+            ("wave rainbow right 2", "wave rainbow right 1", 30),
+            ("wave rainbow right 1", "wave rainbow right 3", 30),
+        ] {
+            for is_profile in [false, true] {
+                let dir = TempDir::new("effect-continues");
+                let (mut harness, state) = effect_harness(&dir, before);
+                // In the middle of a breath, when it is darkest.
+                run_timers(&mut harness, &state, 2001, 4500);
+                harness.turn_at(Duration::from_millis(4500));
+                let last = state.lock().unwrap().frame.clone().unwrap();
+
+                let config = with_effect(after);
+                harness
+                    .commands
+                    .send(if is_profile {
+                        Command::SwitchProfile(KEPT_KEY, config)
+                    } else {
+                        Command::SetControl(KEPT_KEY, config)
+                    })
+                    .unwrap();
+                harness.turn_at(Duration::from_millis(4501));
+                let first = state.lock().unwrap().frame.clone().unwrap();
+
+                let jump = jump(&last, &first);
+                assert!(jump <= step, "{before} to {after}: {jump}");
+            }
+        }
+    }
+
+    #[test]
+    fn glow_goes_on_at_another_speed() {
+        let dir = TempDir::new("glow-speed");
+        let (mut harness, state) = effect_harness(&dir, "glow #ff0000 3");
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_secs(3),
+        );
+        harness.turn_at(Duration::from_millis(3200));
+        let last = state.lock().unwrap().frame.clone().unwrap();
+
+        harness.send_control(with_effect("glow #ff0000 1"));
+        harness.turn_at(Duration::from_millis(3201));
+
+        let first = state.lock().unwrap().frame.clone().unwrap();
+        assert!(jump(&last, &first) <= 3);
+        // Half of the slow time is left.
+        run_timers(&mut harness, &state, 3202, 3900);
+        assert_ne!(color_of_a(&state), ControlConfig::default().color);
+        run_timers(&mut harness, &state, 3901, 4100);
+        assert_eq!(color_of_a(&state), ControlConfig::default().color);
+    }
+
+    #[test]
+    fn press_after_the_glow_ended_waits_for_the_pause() {
+        let dir = TempDir::new("glow-pause");
+        let (mut harness, state) = effect_harness(&dir, "glow 3");
+        let typed = [InputEvent::Typed(A)];
+        play(&mut harness, &state, &typed, Duration::from_secs(3));
+        // The last picture of the glow; the keyboard was slow.
+        state.lock().unwrap().show_time = Duration::from_millis(60);
+        harness.turn_at(Duration::from_millis(3500));
+        state.lock().unwrap().show_time = Duration::ZERO;
+        take_control_calls(&state);
+
+        play(&mut harness, &state, &typed, Duration::from_millis(3510));
+
+        assert_eq!(take_control_calls(&state), [""; 0]);
+        let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+        let pause = next - (harness.start + Duration::from_millis(3500));
+        assert!(pause >= Duration::from_millis(120), "{pause:?}");
+        harness.turn_at(next - harness.start);
+        assert_eq!(take_control_calls(&state), ["show"]);
+    }
+
+    #[test]
+    fn moving_effect_stops_with_every_way_out() {
+        for way in WayOut::ALL {
+            let dir = TempDir::new("effect-way-out");
+            let (mut harness, state) = effect_harness(&dir, "wave rainbow right 3");
+
+            way.take(&mut harness, &state);
+
+            if way == WayOut::ControlLost {
+                assert!(run_timers(&mut harness, &state, 51_100, 52_100) > 10);
+                continue;
+            }
+            take_control_calls(&state);
+            let session_is_over = harness.worker.slots[0].controlled.wakes_at().is_none();
+            assert!(session_is_over, "{way:?}");
+            if way != WayOut::Exit {
+                harness.turn_at(Duration::from_secs(60));
+                assert!(!take_control_calls(&state).contains(&"show"), "{way:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn key_glow_shows_a_typed_key_and_nothing_else_happens() {
+        let dir = TempDir::new("glow-typed");
+        let (mut harness, state) = effect_harness(&dir, "glow #ff0000 3");
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+        harness.take_messages();
+        let own = color_of_a(&state);
+        assert!(state.lock().unwrap().is_watched);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]), "all keys type");
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_secs(3),
+        );
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        let shown = run_timers(&mut harness, &state, 3001, 4000);
+        assert!((6..=8).contains(&shown), "{shown}");
+        assert_eq!(color_of_a(&state), own);
+
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(harness.take_messages(), []);
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life), "the timer ended");
+    }
+
+    #[test]
+    fn typed_key_with_an_action_of_its_own_does_not_do_it() {
+        // The event came just before the user changed the key.
+        let dir = TempDir::new("glow-action");
+        let (mut harness, state) = effect_harness(&dir, "glow 2");
+        let mut config = with_effect("glow 2");
+        config.keys.insert(A, "mute".parse().unwrap());
+        harness.send_control(config);
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_secs(3),
+        );
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn key_glow_also_shows_g_keys_and_changed_keys_that_work() {
+        let dir = TempDir::new("glow-g-key");
+        let (mut harness, state) = effect_harness(&dir, "glow #ff0000 2");
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Down(G1)],
+            Duration::from_secs(3),
+        );
+
+        let frame = state.lock().unwrap().frame.clone().unwrap();
+        assert_eq!(frame.color(G1), RgbColor::new(255, 0, 0));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0x7C)]);
+    }
+
+    #[test]
+    fn only_key_glow_listens_to_typing() {
+        let dir = TempDir::new("glow-only");
+        let (mut harness, state) = effect_harness(&dir, "glow 2");
+        let mut second = 3;
+        let mut is_watched_with = |config| {
+            harness.send_control(config);
+            harness.turn_at(Duration::from_secs(second));
+            second += 1;
+            state.lock().unwrap().is_watched
+        };
+
+        for text in ["static", "breathing 2", "cycle 2", "wave"] {
+            assert!(!is_watched_with(with_effect(text)), "{text}");
+            assert!(is_watched_with(with_effect("glow 2")), "{text}");
+        }
+    }
+
+    #[test]
+    fn key_glow_listens_again_when_the_control_was_lost() {
+        let dir = TempDir::new("glow-lost");
+        let (mut harness, state) = effect_harness(&dir, "glow 2");
+
+        WayOut::ControlLost.take(&mut harness, &state);
+
+        assert!(state.lock().unwrap().is_watched);
+    }
+
+    #[test]
+    fn recording_and_glow_do_not_disturb_each_other() {
+        let dir = TempDir::new("glow-recording");
+        let (mut harness, state) = effect_harness(&dir, "glow #ff0000 2");
+        let mut config = with_effect("glow #ff0000 2");
+        config.keys.insert(CAPS_LOCK, "mute".parse().unwrap());
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.send_control(config);
+        harness.turn_at(Duration::from_millis(2500));
+        let before = state.lock().unwrap().taken.clone();
+        assert_eq!(before, Some(vec![CAPS_LOCK]));
+        let own = color_of_a(&state);
+
+        start_recording(&mut harness);
+        // The first one was on its way when the recording started.
+        let typed = [
+            InputEvent::Typed(PartId(5)),
+            InputEvent::Down(A),
+            InputEvent::Up(A),
+        ];
+        play(&mut harness, &state, &typed, Duration::from_secs(4));
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        assert_eq!(harness.take_outputs(), []);
+        run_timers(&mut harness, &state, 4001, 4900);
+        assert_eq!(color_of_a(&state), own);
+        harness.take_messages();
+        harness.commands.send(Command::StopRecording).unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        let recorded = take_recorded(&harness);
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].contains("41+") && !recorded[0].contains("42+"));
+        assert_eq!(state.lock().unwrap().taken, before);
+        assert!(state.lock().unwrap().is_watched);
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_secs(6),
+        );
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn profile_switch_starts_the_effect_of_the_next_profile_at_once() {
+        let dir = TempDir::new("effect-profile");
+        let (mut harness, state) = effect_harness(&dir, "static");
+
+        let command = Command::SwitchProfile(KEPT_KEY, with_effect("cycle 3"));
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(8));
+
+        // The cycle starts with red.
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        assert!(run_timers(&mut harness, &state, 8001, 9001) > 5);
+        let command = Command::SwitchProfile(KEPT_KEY, with_effect("static"));
+        harness.commands.send(command).unwrap();
+        assert_eq!(run_timers(&mut harness, &state, 9100, 12_000), 1);
+        assert_eq!(color_of_a(&state), ControlConfig::default().color);
+    }
+
+    #[test]
+    fn lock_and_wheel_work_during_an_effect() {
+        let dir = TempDir::new("effect-lock");
+        let (mut harness, state) = effect_harness(&dir, "static");
+        let config = ControlConfig {
+            effect_all: true,
+            wheel: WheelAction::KeyBrightness,
+            ..with_effect("wave two #000000 #0000ff right 3")
+        };
+        harness.send_control(config);
+        play(&mut harness, &state, &LOCK_PRESS, Duration::from_secs(3));
+        for millis in (3000..5000).step_by(50) {
+            harness.turn_at(Duration::from_millis(millis));
+            let frame = state.lock().unwrap().frame.clone().unwrap();
+            let is_red = frame.color(PartId(114)) == RgbColor::new(255, 0, 0);
+            assert!(is_red || millis == 3000, "{millis}");
+        }
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Wheel(-1)],
+            Duration::from_secs(5),
+        );
+        run_timers(&mut harness, &state, 5001, 5500);
+        assert_eq!(state.lock().unwrap().applied, [brightness(87)]);
     }
 
     #[test]
