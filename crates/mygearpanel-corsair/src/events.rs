@@ -3,8 +3,10 @@
 //!
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/corsair.md`. The reports contain every key the user
-//! presses. Only the buttons in [`Button`] leave this module, so no other key
+//! presses. Only the [`BUTTONS`] leave this module, so no other key
 //! can end up in a log.
+
+use mygearpanel_core::PartId;
 
 use crate::protocol::REPORT_LEN;
 
@@ -21,43 +23,29 @@ const KEYS_AT: usize = 3;
 // The two collections must never be mixed up.
 const _: () = assert!(EVENT_LEN != REPORT_LEN);
 
-/// A button that types nothing by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Button {
-    /// The G key with this number, 1 to 6.
-    G(u8),
-    /// The middle of the control wheel.
-    Wheel,
-    /// The profile button, left of the wheel.
-    Profile,
-    /// The shortcut lock, right of the wheel.
-    ShortcutLock,
-}
-
-impl Button {
-    /// Every button with the number of its bit.
-    const ALL: [(Self, usize); 9] = [
-        (Self::ShortcutLock, 114),
-        (Self::Profile, 128),
-        (Self::G(1), 131),
-        (Self::G(2), 132),
-        (Self::G(3), 133),
-        (Self::G(4), 134),
-        (Self::G(5), 135),
-        (Self::G(6), 136),
-        (Self::Wheel, 137),
-    ];
-}
+/// The buttons that type nothing by themselves: shortcut lock, profile, G1 to
+/// G6 and the middle of the wheel. No other key is reported.
+pub const BUTTONS: [PartId; 9] = [
+    PartId(114),
+    PartId(128),
+    PartId(131),
+    PartId(132),
+    PartId(133),
+    PartId(134),
+    PartId(135),
+    PartId(136),
+    PartId(137),
+];
 
 /// What a report of the events collection says.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum KeyboardEvent {
-    /// These buttons are down now, and no others.
-    Down(Vec<Button>),
+    /// These of the [`BUTTONS`] are down now, and no others.
+    Down(Vec<PartId>),
     /// The control wheel turned by this many steps; positive is clockwise.
     Wheel(i32),
 }
-
 /// Returns what `report` says, or `None` if it is of no use to MyGearPanel.
 // [0] report id 0x00  [2] 0x02 keys, 0x05 wheel
 // keys: [3..] one bit per key  wheel: [5..9] signed steps (little endian)
@@ -69,12 +57,13 @@ pub fn decode_event(report: &[u8]) -> Option<KeyboardEvent> {
     }
     match report[2] {
         KEYS => {
-            let is_down = |bit: usize| report[KEYS_AT + bit / 8] & (1 << (bit % 8)) != 0;
-            let down = Button::ALL
-                .into_iter()
-                .filter(|&(_, bit)| is_down(bit))
-                .map(|(button, _)| button);
-            Some(KeyboardEvent::Down(down.collect()))
+            let is_down = |part: &PartId| {
+                let bit = usize::from(part.0);
+                report[KEYS_AT + bit / 8] & (1 << (bit % 8)) != 0
+            };
+            Some(KeyboardEvent::Down(
+                BUTTONS.into_iter().filter(is_down).collect(),
+            ))
         }
         WHEEL => {
             let steps = i32::from_le_bytes([report[5], report[6], report[7], report[8]]);
@@ -107,8 +96,8 @@ mod tests {
         let none = [0x00, 0x00, 0x02];
 
         let down = |bytes: &[u8]| decode_event(&report(bytes));
-        assert_eq!(down(&first), Some(KeyboardEvent::Down(vec![Button::G(1)])));
-        assert_eq!(down(&last), Some(KeyboardEvent::Down(vec![Button::G(6)])));
+        assert_eq!(down(&first), Some(KeyboardEvent::Down(vec![PartId(131)])));
+        assert_eq!(down(&last), Some(KeyboardEvent::Down(vec![PartId(136)])));
         assert_eq!(down(&none), Some(KeyboardEvent::Down(Vec::new())));
     }
 
@@ -121,7 +110,7 @@ mod tests {
 
         assert_eq!(
             decode_event(&report(&lock)),
-            Some(KeyboardEvent::Down(vec![Button::ShortcutLock]))
+            Some(KeyboardEvent::Down(vec![PartId(114)]))
         );
     }
 

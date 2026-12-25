@@ -16,6 +16,8 @@ pub(crate) const TARGET_KEYBOARD: u8 = 0x08;
 const COMMAND_WRITE: u8 = 0x01;
 /// Command that reads a property.
 const COMMAND_READ: u8 = 0x02;
+/// Command that tells the keyboard the computer is still there.
+const COMMAND_KEEP_ALIVE: u8 = 0x12;
 /// Status of a request that worked.
 const STATUS_OK: u8 = 0x00;
 /// Brightness steps of the keyboard in one percent.
@@ -96,6 +98,17 @@ pub fn encode_set_controller(controller: Controller) -> [u8; REPORT_LEN] {
     encode_write_property(Property::Controller, number)
 }
 
+/// Builds the request that keeps the control with the computer. Without any
+/// request the keyboard takes it back after about a minute.
+// [0] report id 0x00  [1] target 0x08  [2] command 0x12
+#[must_use]
+pub fn encode_keep_alive() -> [u8; REPORT_LEN] {
+    let mut report = [0; REPORT_LEN];
+    report[1] = TARGET_KEYBOARD;
+    report[2] = COMMAND_KEEP_ALIVE;
+    report
+}
+
 /// Builds the request that sets the polling rate.
 ///
 /// The keyboard leaves the USB bus after it and comes back.
@@ -155,17 +168,16 @@ pub fn decode_property(report: &[u8]) -> Result<[u8; 4]> {
     Ok([report[4], report[5], report[6], report[7]])
 }
 
-/// Checks that the keyboard accepted a write request.
+/// Checks that `report` says the keyboard accepted `request`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Protocol`] if `report` has the wrong length or report ID,
 /// answers another command or carries an error status.
-// [0] report id 0x00  [2] command 0x01  [3] status
-pub fn decode_written(report: &[u8]) -> Result<()> {
-    check_reply(report, COMMAND_WRITE)
+// [0] report id 0x00  [2] command  [3] status
+pub fn decode_accepted(request: &[u8; REPORT_LEN], report: &[u8]) -> Result<()> {
+    check_reply(report, request[2])
 }
-
 /// Checks that `report` is the reply to a `command` that worked.
 fn check_reply(report: &[u8], command: u8) -> Result<()> {
     if report.len() != REPORT_LEN {
@@ -290,6 +302,15 @@ mod tests {
     }
 
     #[test]
+    fn encode_keep_alive_matches_capture() {
+        // capture: docs/protocols/captures/corsair-k100-rgb.md, Keep alive
+        let report = encode_keep_alive();
+
+        assert_eq!(report[..3], [0x00, 0x08, 0x12]);
+        assert!(report[3..].iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
     fn decode_property_returns_value_bytes() {
         let value = decode_property(&report(FIRMWARE_REPLY)).unwrap();
 
@@ -401,15 +422,16 @@ mod tests {
     }
 
     #[test]
-    fn decode_written_accepts_only_a_write_that_worked() {
+    fn decode_accepted_takes_only_a_good_reply_to_the_request() {
+        let request = encode_set_controller(Controller::Computer);
         let mut accepted = [0; REPORT_LEN];
         accepted[2] = 0x01;
         let mut failed = accepted;
         failed[3] = 0x03;
 
-        assert!(decode_written(&accepted).is_ok());
-        assert!(decode_written(&failed).is_err());
-        assert!(decode_written(&report(RATE_REPLY)).is_err());
+        assert!(decode_accepted(&request, &accepted).is_ok());
+        assert!(decode_accepted(&request, &failed).is_err());
+        assert!(decode_accepted(&request, &report(RATE_REPLY)).is_err());
     }
 
     #[test]

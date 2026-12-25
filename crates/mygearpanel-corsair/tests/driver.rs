@@ -6,11 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Brightness, BrightnessControl, Connection, Device, DeviceEvent, Dpi, Error, PollingRate,
-    Result, Setting, SettingKind, Transport,
+    Brightness, BrightnessControl, ComputerControl, Connection, Device, DeviceEvent, Dpi, Error,
+    InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Transport,
 };
 use mygearpanel_corsair::{
-    CorsairKeyboard, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
+    CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
+    is_events_collection,
 };
 
 const READ: u8 = 0x02;
@@ -18,6 +19,10 @@ const WRITE: u8 = 0x01;
 const RATE: u8 = 0x01;
 const BRIGHTNESS: u8 = 0x02;
 const CONTROLLER: u8 = 0x03;
+const CLOSE: u8 = 0x05;
+const FRAME: u8 = 0x06;
+const OPEN: u8 = 0x0D;
+const KEEP_ALIVE: u8 = 0x12;
 
 /// What the keyboard does wrong.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +58,8 @@ struct Keyboard {
     brightness: u16,
     /// 1: the keyboard itself, 2: the computer.
     controller: u8,
+    /// Whether the lights are open for writing.
+    is_open: bool,
     fault: Fault,
     written: Vec<Vec<u8>>,
     replies: VecDeque<Vec<u8>>,
@@ -92,6 +99,19 @@ impl FakeKeyboard {
         writes
     }
 
+    /// Returns the commands of all requests so far.
+    fn commands(&self) -> Vec<u8> {
+        let keyboard = self.0.borrow();
+        keyboard.written.iter().map(|report| report[2]).collect()
+    }
+
+    /// Makes the events collection report `bytes`.
+    fn report_event(&self, bytes: &[u8]) {
+        let mut report = vec![0; EVENT_LEN];
+        report[..bytes.len()].copy_from_slice(bytes);
+        self.0.borrow_mut().replies.push_back(report);
+    }
+
     /// Returns the start of every write request so far.
     fn writes(&self) -> Vec<Vec<u8>> {
         let keyboard = self.0.borrow();
@@ -129,6 +149,17 @@ impl Transport for FakeKeyboard {
                 keyboard.controller = report[5];
                 reply(WRITE, 0, 0)
             }
+            (_, KEEP_ALIVE, _) => reply(KEEP_ALIVE, 0, 0),
+            (_, OPEN, _) => {
+                let works = keyboard.controller == 2 && !keyboard.is_open;
+                keyboard.is_open |= works;
+                reply(OPEN, if works { 0 } else { 0x03 }, 0)
+            }
+            (_, CLOSE, _) => {
+                keyboard.is_open = false;
+                reply(CLOSE, 0, 0)
+            }
+            (_, FRAME, _) => reply(FRAME, if keyboard.is_open { 0 } else { 0x03 }, 0),
             // What the real keyboard answers while it controls itself.
             (fault, WRITE, _) if fault == Fault::Refuses || keyboard.controller == 1 => {
                 reply(WRITE, 0x03, 0)
@@ -472,8 +503,137 @@ fn poll_event_ignores_an_own_late_reply() {
     assert_eq!(event, None);
 }
 
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Start and end of
+// computer control
 #[test]
-fn only_the_control_collection_is_used() {
+fn start_takes_the_control_until_stop() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+
+    driver.start().unwrap();
+    driver.start().unwrap();
+    let between = keyboard.controller();
+    driver.stop().unwrap();
+    driver.stop().unwrap();
+
+    assert_eq!(between, 2);
+    assert_eq!(keyboard.controller(), 1);
+    assert_eq!(keyboard.commands(), [WRITE, OPEN, WRITE]);
+}
+
+#[test]
+fn start_closes_lights_another_run_left_open() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.0.borrow_mut().is_open = true;
+    let mut driver = keyboard.driver();
+
+    driver.start().unwrap();
+
+    assert_eq!(keyboard.commands(), [WRITE, OPEN, CLOSE, OPEN]);
+}
+
+#[test]
+fn start_that_fails_gives_the_control_back() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.set_fault(Fault::LateOnce);
+    let mut driver = keyboard.driver();
+
+    let started = driver.start();
+
+    assert!(matches!(started, Err(Error::Timeout)));
+    assert_eq!(keyboard.controller(), 1);
+}
+
+#[test]
+fn change_of_a_setting_does_not_end_the_control() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+
+    driver.apply(percent(44).unwrap()).unwrap();
+
+    assert_eq!(keyboard.0.borrow().brightness, 440);
+    assert_eq!(keyboard.controller(), 2);
+}
+
+#[test]
+fn show_sends_the_frame_only_with_the_control() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    let red = LightFrame::filled(RgbColor::new(0xFF, 0x00, 0x00));
+
+    let before = driver.show(&red);
+    driver.start().unwrap();
+    driver.show(&red).unwrap();
+
+    assert!(matches!(before, Err(Error::Protocol { .. })));
+    assert_eq!(keyboard.commands(), [WRITE, OPEN, FRAME]);
+}
+
+#[test]
+fn keep_alive_notices_that_the_keyboard_took_the_control_back() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+
+    let first = driver.keep_alive().unwrap();
+    keyboard.0.borrow_mut().controller = 1;
+    let second = driver.keep_alive().unwrap();
+    driver.start().unwrap();
+
+    assert!(first);
+    assert!(!second);
+    assert_eq!(keyboard.controller(), 2);
+}
+
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Events
+#[test]
+fn poll_event_reports_g_keys_and_the_wheel_while_in_control() {
+    let mut g1 = [0; 20];
+    g1[2] = 0x02;
+    g1[19] = 0x08;
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+
+    keyboard.report_event(&g1);
+    // A key that types comes with the same key still down.
+    let mut typed = g1;
+    typed[3] = 0x10;
+    keyboard.report_event(&typed);
+    keyboard.report_event(&[0x00, 0x00, 0x05, 0x60, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]);
+    keyboard.report_event(&[0x00, 0x00, 0x02]);
+    // Events that arrive before a reply are kept.
+    driver.read(SettingKind::Brightness).unwrap();
+
+    let events: Vec<_> =
+        std::iter::from_fn(|| driver.poll_event(Duration::ZERO).unwrap()).collect();
+    let input = |event| DeviceEvent::Input(event);
+    assert_eq!(
+        events,
+        [
+            input(InputEvent::Down(PartId(131))),
+            input(InputEvent::Wheel(-1)),
+            input(InputEvent::Up(PartId(131))),
+        ]
+    );
+}
+
+#[test]
+fn poll_event_reports_no_buttons_without_the_control() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.report_event(&[0x00, 0x00, 0x05, 0x60, 0x00, 0x01]);
+
+    let event = keyboard.driver().poll_event(Duration::ZERO).unwrap();
+
+    assert_eq!(event, None);
+}
+
+#[test]
+fn control_and_events_collections_are_told_apart() {
+    assert!(is_events_collection(0x1B1C, 0xFF42, 0x0002));
+    assert!(!is_events_collection(0x1B1C, 0xFF42, 0x0001));
+    assert!(!is_events_collection(0x1B1C, 0x0001, 0x0006));
     assert!(is_control_collection(0x1B1C, 0xFF42, 0x0001));
     assert!(!is_control_collection(0x1B1C, 0xFF42, 0x0002));
     assert!(!is_control_collection(0x1B1C, 0x0001, 0x0006));

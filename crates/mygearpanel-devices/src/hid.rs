@@ -6,6 +6,7 @@ use mygearpanel_core::{Device, Error};
 use mygearpanel_corsair::{
     VENDOR_ID as CORSAIR_VENDOR_ID, find_keyboards_noting as find_corsair_keyboards_noting,
     is_control_collection as is_corsair_control_collection,
+    is_events_collection as is_corsair_events_collection,
 };
 use mygearpanel_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection};
 use mygearpanel_steelseries::{
@@ -161,8 +162,29 @@ pub(crate) fn corsair_devices(
             collection.usage,
         )
     }) {
+        // It lies on another interface. Two keyboards of one model are one
+        // device for the app, so the first is as good as the other.
+        let events: Vec<&str> = collections
+            .iter()
+            .filter(|other| {
+                other.product_id == collection.product_id
+                    && is_corsair_events_collection(other.vendor_id, other.usage_page, other.usage)
+            })
+            .map(|other| other.path.as_str())
+            .take(1)
+            .collect();
         let open = || {
-            HidTransport::open(&collection.path)
+            // Windows brings the interfaces of a keyboard one by one. Without
+            // this one its keys would stay dead; the next arrival finds both.
+            if events.is_empty() {
+                let missing = "its events interface is not there yet";
+                return Err(open_failure(
+                    CORSAIR_VENDOR_ID,
+                    collection.product_id,
+                    &missing,
+                ));
+            }
+            HidInterfaceTransport::open(&collection.path, &events)
                 .map_err(|error| open_failure(CORSAIR_VENDOR_ID, collection.product_id, &error))
         };
         let keyboards = find_corsair_keyboards_noting(

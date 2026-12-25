@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use crate::{Battery, Capabilities, Result, Setting, SettingKind, WaitHandle};
+use crate::{
+    Battery, Capabilities, ComputerControl, InputEvent, KeyboardLayout, Result, Setting,
+    SettingKind, WaitHandle,
+};
 
 /// What sort of peripheral a device is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,6 +49,9 @@ pub enum DeviceEvent {
     Disconnected,
     /// The battery state changed.
     Battery(Battery),
+    /// The user pressed a button or turned the wheel of a device the computer
+    /// controls ([`Device::computer_control`]).
+    Input(InputEvent),
     /// The device answered a request that this program did not send, so
     /// another program talks to it.
     OtherProgram,
@@ -178,6 +184,18 @@ pub trait Device {
     /// is `false`.
     fn keeps_settings(&self) -> bool {
         false
+    }
+
+    /// Returns the layout of a keyboard that has a
+    /// [`Self::computer_control`]. The default is `None`.
+    fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+        None
+    }
+
+    /// Returns the control over the lights and extra buttons of the device, or
+    /// `None` if a program cannot take it. The default has none.
+    fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
+        None
     }
 
     /// Tells whether the device never reports on its own, so that the caller

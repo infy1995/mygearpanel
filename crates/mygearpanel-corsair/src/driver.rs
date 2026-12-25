@@ -1,17 +1,22 @@
 //! [`CorsairKeyboard`]: the [`Device`] driver for Corsair keyboards.
 
+use std::collections::VecDeque;
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error,
-    LightingCapabilities, PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
+    Battery, BrightnessControl, Capabilities, ComputerControl, Connection, Device, DeviceEvent,
+    DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame, LightingCapabilities, PartId,
+    PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
 };
 
+use crate::events::{EVENT_LEN, KeyboardEvent, decode_event};
+use crate::lighting::{encode_close_lighting, encode_frame, encode_open_lighting};
 use crate::models::Model;
 use crate::protocol::{
-    Controller, Property, REPORT_LEN, decode_brightness, decode_controller, decode_polling_rate,
-    decode_property, decode_written, encode_read_property, encode_set_brightness,
-    encode_set_controller, encode_set_polling_rate, is_reply_to,
+    Controller, Property, REPORT_LEN, decode_accepted, decode_brightness, decode_controller,
+    decode_polling_rate, decode_property, encode_keep_alive, encode_read_property,
+    encode_set_brightness, encode_set_controller, encode_set_polling_rate, is_reply_to,
 };
 
 /// Longest wait for a reply. The recorded keyboard answered within 31 ms.
@@ -21,21 +26,51 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 /// never runs out of them.
 const MAX_STALE_REPORTS: u32 = 100;
 
+/// How often the keyboard must hear from the computer. It took the control
+/// back after about 60 s of silence and kept it away with 50 s.
+const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(50);
+
 /// The settings the driver can change.
 const SUPPORTED: [SettingKind; 2] = [SettingKind::PollingRate, SettingKind::Brightness];
 
+/// What the driver did with the control over the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    /// It did not take it, or gave it back.
+    NotTaken,
+    /// It took it for one change of a setting and has not given it back yet.
+    Borrowed,
+    /// It keeps it until [`ComputerControl::stop`].
+    Kept,
+}
+
 /// A connected Corsair keyboard.
-#[derive(Debug)]
 pub struct CorsairKeyboard<T: Transport> {
     transport: T,
     info: DeviceInfo,
+    layout: &'static KeyboardLayout,
     /// Whether the reply to the last request is still on its way. A reply does
     /// not name its property, so it could pass for the next answer.
     is_reply_missing: bool,
-    /// Whether the driver took the control and has not given it back.
-    has_control: bool,
+    /// Whether the driver took the control.
+    control: Control,
     /// Whether a reply to another program was seen.
     has_company: bool,
+    /// The buttons that are down.
+    down: Vec<PartId>,
+    /// What the user did and nobody collected yet, oldest first.
+    inputs: VecDeque<InputEvent>,
+}
+
+/// Without the keys that are down, the events and the transport, which may
+/// hold them too.
+impl<T: Transport> fmt::Debug for CorsairKeyboard<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CorsairKeyboard")
+            .field("info", &self.info)
+            .field("control", &self.control)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<T: Transport> CorsairKeyboard<T> {
@@ -51,9 +86,12 @@ impl<T: Transport> CorsairKeyboard<T> {
                 name: model.name.to_owned(),
                 kind: model.kind,
             },
+            layout: model.layout,
             is_reply_missing: false,
-            has_control: false,
+            control: Control::NotTaken,
             has_company: false,
+            down: Vec::new(),
+            inputs: VecDeque::new(),
         }
     }
 
@@ -74,7 +112,7 @@ impl<T: Transport> CorsairKeyboard<T> {
         let result = self.with_control(|keyboard| {
             keyboard.send(&request)?;
             is_sent = true;
-            decode_written(&keyboard.receive(&request)?)
+            decode_accepted(&request, &keyboard.receive(&request)?)
         });
         match result {
             // It took the rate and left, at the latest before it could get
@@ -97,13 +135,14 @@ impl<T: Transport> CorsairKeyboard<T> {
     /// talking to the keyboard keeps it. Otherwise it was left behind, for
     /// example by a change whose last reply was lost, and is given back too.
     fn with_control(&mut self, change: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        if !self.has_control {
+        if self.control == Control::NotTaken {
             let controller = decode_controller(self.property(Property::Controller)?)?;
             // Set first: a request whose reply is lost may have worked.
-            self.has_control = controller == Controller::Keyboard || !self.has_company;
+            if controller == Controller::Keyboard || !self.has_company {
+                self.control = Control::Borrowed;
+            }
             if controller == Controller::Keyboard
-                && let Err(error) =
-                    self.write_property(&encode_set_controller(Controller::Computer))
+                && let Err(error) = self.request(&encode_set_controller(Controller::Computer))
             {
                 // The first error tells more than a second one.
                 let _ = self.give_control_back();
@@ -115,21 +154,56 @@ impl<T: Transport> CorsairKeyboard<T> {
         changed.and(given_back)
     }
 
-    /// Lets the keyboard control itself again, if the driver took the control.
+    /// Lets the keyboard control itself again, if the driver took the control
+    /// for one change only.
     fn give_control_back(&mut self) -> Result<()> {
-        if self.has_control {
-            let result = self.write_property(&encode_set_controller(Controller::Keyboard));
+        if self.control == Control::Borrowed {
+            let result = self.request(&encode_set_controller(Controller::Keyboard));
             // A keyboard that left the bus comes back controlling itself.
-            self.has_control = !matches!(result, Ok(()) | Err(Error::Disconnected));
+            if matches!(result, Ok(()) | Err(Error::Disconnected)) {
+                self.control = Control::NotTaken;
+            }
             result?;
         }
         Ok(())
     }
 
-    /// Sends a write request and checks that the keyboard accepted it.
-    fn write_property(&mut self, request: &[u8; REPORT_LEN]) -> Result<()> {
+    /// Sends a request and checks that the keyboard accepted it.
+    fn request(&mut self, request: &[u8; REPORT_LEN]) -> Result<()> {
         self.send(request)?;
-        decode_written(&self.receive(request)?)
+        decode_accepted(request, &self.receive(request)?)
+    }
+
+    /// Opens the lights. A program that ended without closing them may have
+    /// left them open; they are then closed first.
+    fn open_lighting(&mut self) -> Result<()> {
+        match self.request(&encode_open_lighting()) {
+            Err(Error::Protocol { .. }) => {
+                // Only the second try counts.
+                let _ = self.request(&encode_close_lighting());
+                self.request(&encode_open_lighting())
+            }
+            result => result,
+        }
+    }
+
+    /// Keeps what a report of the events collection says for
+    /// [`Device::poll_event`]. Without the control the report is of no use.
+    fn take_input(&mut self, report: &[u8]) {
+        if self.control != Control::Kept {
+            return;
+        }
+        match decode_event(report) {
+            Some(KeyboardEvent::Down(down)) => {
+                let before = std::mem::replace(&mut self.down, down);
+                let released = before.iter().filter(|part| !self.down.contains(part));
+                let pressed = self.down.iter().filter(|part| !before.contains(part));
+                self.inputs.extend(released.copied().map(InputEvent::Up));
+                self.inputs.extend(pressed.copied().map(InputEvent::Down));
+            }
+            Some(KeyboardEvent::Wheel(steps)) => self.inputs.push_back(InputEvent::Wheel(steps)),
+            None => {}
+        }
     }
 
     /// Returns the value bytes of `property`.
@@ -148,7 +222,9 @@ impl<T: Transport> CorsairKeyboard<T> {
             Duration::ZERO
         };
         for _ in 0..MAX_STALE_REPORTS {
-            match self.transport.read(&mut [0; REPORT_LEN], wait) {
+            let mut buf = [0; REPORT_LEN];
+            match self.transport.read(&mut buf, wait) {
+                Ok(EVENT_LEN) => self.take_input(&buf[..EVENT_LEN]),
                 Ok(_) => {
                     // At most one of them is our own late reply.
                     self.has_company |= !std::mem::take(&mut self.is_reply_missing);
@@ -181,6 +257,10 @@ impl<T: Transport> CorsairKeyboard<T> {
                 }
             };
             let report = buf.get(..len).unwrap_or_default();
+            if len == EVENT_LEN {
+                self.take_input(report);
+                continue;
+            }
             if is_reply_to(request, report) {
                 return Ok(report.to_vec());
             }
@@ -203,7 +283,7 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
             Setting::PollingRate(rate) => self.set_polling_rate(rate),
             Setting::Brightness(brightness) => {
                 let request = encode_set_brightness(brightness);
-                self.with_control(|keyboard| keyboard.write_property(&request))
+                self.with_control(|keyboard| keyboard.request(&request))
             }
             Setting::Dpi(_)
             | Setting::DpiXy { .. }
@@ -249,20 +329,27 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
     }
 
     /// The control collection only sends replies, also those to other
-    /// programs.
+    /// programs. The events collection sends what the user does while the
+    /// computer is in control.
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
-        match self.transport.read(&mut [0; REPORT_LEN], timeout) {
-            // Our own late reply.
-            Ok(_) if self.is_reply_missing => {
-                self.is_reply_missing = false;
-                Ok(None)
+        let deadline = Instant::now() + timeout;
+        let mut buf = [0; REPORT_LEN];
+        loop {
+            if let Some(input) = self.inputs.pop_front() {
+                return Ok(Some(DeviceEvent::Input(input)));
             }
-            Ok(_) => {
-                self.has_company = true;
-                Ok(Some(DeviceEvent::OtherProgram))
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.transport.read(&mut buf, remaining) {
+                Ok(EVENT_LEN) => self.take_input(&buf[..EVENT_LEN]),
+                // Our own late reply.
+                Ok(_) if self.is_reply_missing => self.is_reply_missing = false,
+                Ok(_) => {
+                    self.has_company = true;
+                    return Ok(Some(DeviceEvent::OtherProgram));
+                }
+                Err(Error::Timeout) => return Ok(None),
+                Err(error) => return Err(error),
             }
-            Err(Error::Timeout) => Ok(None),
-            Err(error) => Err(error),
         }
     }
 
@@ -272,6 +359,69 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
 
     fn keeps_settings(&self) -> bool {
         true
+    }
+
+    fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+        Some(self.layout)
+    }
+
+    fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
+        Some(self)
+    }
+}
+
+impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
+    fn keep_alive_every(&self) -> Duration {
+        KEEP_ALIVE_EVERY
+    }
+
+    fn start(&mut self) -> Result<()> {
+        if self.control == Control::Kept {
+            return Ok(());
+        }
+        // Set first: a request whose reply is lost may have worked.
+        self.control = Control::Borrowed;
+        let started = self
+            .request(&encode_set_controller(Controller::Computer))
+            .and_then(|()| self.open_lighting());
+        if started.is_ok() {
+            self.control = Control::Kept;
+        } else {
+            // The first error tells more than a second one.
+            let _ = self.give_control_back();
+        }
+        started
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        if self.control == Control::Kept {
+            self.control = Control::Borrowed;
+        }
+        self.down.clear();
+        self.inputs.clear();
+        self.give_control_back()
+    }
+
+    fn keep_alive(&mut self) -> Result<bool> {
+        if self.control != Control::Kept {
+            return Ok(false);
+        }
+        self.request(&encode_keep_alive())?;
+        let controller = decode_controller(self.property(Property::Controller)?)?;
+        if controller == Controller::Keyboard {
+            self.control = Control::NotTaken;
+            self.stop()?;
+        }
+        Ok(self.control == Control::Kept)
+    }
+
+    fn show(&mut self, frame: &LightFrame) -> Result<()> {
+        if self.control != Control::Kept {
+            return Err(Error::Protocol {
+                message: "the keyboard controls itself".to_owned(),
+            });
+        }
+        self.request(&encode_frame(frame))
     }
 }
 

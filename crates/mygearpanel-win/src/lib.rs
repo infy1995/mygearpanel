@@ -25,6 +25,7 @@
 //! - tells when a HID device of one vendor arrives (`DeviceArrivals`),
 //! - sleeps until a HID report arrives or another thread sets a
 //!   `WakeEvent` (`wait_for_any`),
+//! - sends keys and scrolling as if the user had made them (`send_input`),
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
 //!   running copy's window to the front (`show_running_window`).
 //!
@@ -80,6 +81,8 @@ mod tooltip;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod user_input;
+#[cfg(windows)]
 mod wake;
 #[cfg(windows)]
 mod window;
@@ -104,6 +107,8 @@ pub use process::{FoundProcess, ProcessWatch, any_process_running, is_process_ru
 pub use screenshot::render_to_png;
 #[cfg(windows)]
 pub use telemetry::{SystemTelemetry, TelemetryRequest, TelemetrySample};
+#[cfg(windows)]
+pub use user_input::{UserInput, send_input};
 #[cfg(windows)]
 pub use wake::{WakeEvent, wait_for_any};
 #[cfg(windows)]

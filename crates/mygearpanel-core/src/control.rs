@@ -1,0 +1,151 @@
+//! Control by the computer: a device whose lights and extra buttons a program
+//! runs, for as long as the program does.
+
+use std::fmt;
+use std::time::Duration;
+
+use crate::{Result, RgbColor};
+
+/// How many parts a [`LightFrame`] has room for.
+const PART_COUNT: usize = 256;
+
+/// A key, button or light of a device.
+///
+/// Keys that type have the number of their HID usage on the keyboard page
+/// (`4` is A). The driver chooses the numbers of all other parts and never
+/// changes them, because they are saved with the user's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PartId(pub u8);
+
+/// What the user did with a button or wheel of a device the computer
+/// controls.
+///
+/// It must never reach a log or a file: together these events tell what the
+/// user types. [`fmt::Debug`] therefore leaves the part out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InputEvent {
+    /// This button went down.
+    Down(PartId),
+    /// This button went up.
+    Up(PartId),
+    /// The wheel turned by this many steps; positive is clockwise.
+    Wheel(i32),
+}
+
+impl fmt::Debug for InputEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("InputEvent")
+    }
+}
+
+/// One color for each light of a device.
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::{LightFrame, PartId, RgbColor};
+///
+/// let blue = RgbColor::new(0, 0, 255);
+/// let red = RgbColor::new(255, 0, 0);
+/// let mut frame = LightFrame::filled(blue);
+/// frame.set(PartId(4), red);
+///
+/// assert_eq!(frame.color(PartId(4)), red);
+/// assert_eq!(frame.color(PartId(5)), blue);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LightFrame([RgbColor; PART_COUNT]);
+
+impl LightFrame {
+    /// Returns a frame with `color` on every light.
+    #[must_use]
+    pub const fn filled(color: RgbColor) -> Self {
+        Self([color; PART_COUNT])
+    }
+
+    /// Returns the color of `part`.
+    #[must_use]
+    pub fn color(&self, part: PartId) -> RgbColor {
+        self.0[usize::from(part.0)]
+    }
+
+    /// Changes the color of `part`.
+    pub fn set(&mut self, part: PartId, color: RgbColor) {
+        self.0[usize::from(part.0)] = color;
+    }
+}
+
+/// What a keyboard that the computer can control has besides its keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    /// The keys without a meaning of their own (G keys), in their order.
+    pub macro_keys: &'static [PartId],
+    /// Whether it has a control wheel.
+    pub has_wheel: bool,
+}
+
+/// The part of a driver that runs a device from the computer
+/// ([`Device::computer_control`](crate::Device::computer_control)).
+///
+/// While the computer is in control the device does nothing with its extra
+/// buttons itself. It reports them as
+/// [`DeviceEvent::Input`](crate::DeviceEvent::Input).
+pub trait ComputerControl {
+    /// Returns how often [`Self::keep_alive`] must be called at least while
+    /// the computer is in control.
+    fn keep_alive_every(&self) -> Duration;
+
+    /// Takes the control; does nothing if the computer has it already.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if the device did not hand it over.
+    fn start(&mut self) -> Result<()>;
+
+    /// Gives the control back to the device; does nothing if the device has
+    /// it already.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn stop(&mut self) -> Result<()>;
+
+    /// Tells the device that the computer is still there. Returns whether the
+    /// computer is still in control; if not, [`Self::start`] takes it again.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn keep_alive(&mut self) -> Result<bool>;
+
+    /// Shows `frame` on the lights until the next one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
+    /// not in control, or a transport/protocol error if talking to the device
+    /// fails.
+    fn show(&mut self, frame: &LightFrame) -> Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_event_debug_does_not_name_the_part() {
+        let text = format!("{:?}", InputEvent::Down(PartId(4)));
+
+        assert_eq!(text, "InputEvent");
+    }
+
+    #[test]
+    fn light_frame_set_changes_one_part_only() {
+        let mut frame = LightFrame::filled(RgbColor::new(1, 2, 3));
+
+        frame.set(PartId(255), RgbColor::new(9, 9, 9));
+
+        assert_eq!(frame.color(PartId(255)), RgbColor::new(9, 9, 9));
+        assert_eq!(frame.color(PartId(254)), RgbColor::new(1, 2, 3));
+    }
+}

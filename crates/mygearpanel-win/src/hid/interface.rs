@@ -2,6 +2,7 @@
 //! top-level collections at once.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use mygearpanel_core::WaitHandle;
@@ -26,7 +27,6 @@ use crate::Error;
 /// read takes the reports that already arrived on any collection; when
 /// none has, it waits for the first collection's event and takes what
 /// arrived then. Reads that are still pending stay so for the next read.
-#[derive(Debug)]
 pub struct HidInterfaceTransport {
     // The main collection: reports of no other collection's length go here.
     written: HidTransport,
@@ -34,6 +34,16 @@ pub struct HidInterfaceTransport {
     others: Vec<HidTransport>,
     // Reports read but not yet returned, oldest first.
     received: VecDeque<Vec<u8>>,
+}
+
+/// Without the reports: those of a keyboard tell what is typed.
+impl fmt::Debug for HidInterfaceTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HidInterfaceTransport")
+            .field("collections", &self.collections().count())
+            .field("received", &self.received.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl HidInterfaceTransport {
