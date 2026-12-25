@@ -4,9 +4,9 @@
 
 The USB HID protocol of newer Corsair keyboards and mice, which other
 projects call "Bragi". These notes cover the K100 RGB only. Our knowledge
-comes from public projects, from what the keyboard tells Windows about itself
-and from one [recording](captures/corsair-k100-rgb.md) of the vendor app at
-work [C]. MyGearPanel itself has not sent anything to the keyboard yet.
+comes from public projects, from what the keyboard tells Windows about itself,
+from one [recording](captures/corsair-k100-rgb.md) of the vendor app at work
+[C] and from a test of our own requests on the keyboard [T].
 
 ## Device IDs
 
@@ -96,7 +96,15 @@ Notes:
 
 - After a change of the polling rate the keyboard leaves the USB bus and comes
   back within a few seconds [C].
-- Reading `0x03` and `0x13` also works while the keyboard controls itself [C].
+- Reading `0x03` and `0x13` also works while the keyboard controls itself [C],
+  and so does reading `0x01` and `0x02` [T].
+- While the keyboard controls itself it refuses to change `0x01` and `0x02`
+  with status `0x03`. Set `0x03` to `2`, make the change, then set it back to
+  `1` [T].
+- The keyboard keeps the brightness and the polling rate when the control goes
+  back to it and when it is unplugged [T].
+- After a change of the polling rate it comes back controlling itself, in
+  about a second [T].
 - The vendor app writes every brightness to `0x6D` as well [C], [S4]. What that
   property does alone is open.
 - While the computer is in control, the lock button only sends an event. The
@@ -196,8 +204,6 @@ Source: [S2], [S4], [C]
 
 Never send these to a device before our own recording explains them.
 
-- Does the keyboard accept brightness and polling rate while it controls
-  itself? Does it keep them when unplugged?
 - What happens without the keep alive, and when the program that took
   control ends without giving it back?
 - The vendor app also writes `0x09`, `0x0A`, `0x38` and `0x39` when it takes
@@ -217,6 +223,8 @@ from it.
   name and HID capabilities, read on 2026-12-24 without sending it anything.
 - [C] Our recording of 2026-12-25:
   [captures/corsair-k100-rgb.md](captures/corsair-k100-rgb.md).
+- [T] Our test of 2026-12-25 on the owner's keyboard with the vendor app
+  closed: brightness 50 % and 92 %, polling rate 1000 and 8000 Hz.
 - [S2] ckb-next, the daemon's Bragi files, and its issues
   [#1037](https://github.com/ckb-next/ckb-next/issues/1037) and
   [#1340](https://github.com/ckb-next/ckb-next/issues/1340):
