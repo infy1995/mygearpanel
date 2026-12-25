@@ -10,6 +10,10 @@
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
 # GitHub's runners and `rustup toolchain install` without arguments installs
 # the toolchain that file names.
+#
+# Only runs on main save the build cache; pull requests read it. A copy for
+# every pull request would exceed the 10 GB GitHub keeps for a repository, and
+# it would then drop the caches of main.
 name: CI
 
 on:
@@ -45,6 +49,8 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: fmt
         run: cargo fmt --all --check
@@ -73,6 +79,8 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -149,6 +157,8 @@ jobs:
           "RUSTUP_TOOLCHAIN=$msrv" >> $env:GITHUB_ENV
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: check
         run: cargo check --workspace --all-targets --locked
@@ -169,6 +179,8 @@ jobs:
 
       # Caches the installed cargo-deny binary (~/.cargo/bin) between runs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-deny
         run: cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
