@@ -1053,7 +1053,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .chain(
                 self.slots
                     .iter()
-                    .map(|slot| slot.ask.and_then(NextQuestion::wakes_at)),
+                    .map(|slot| slot.next_question().and_then(NextQuestion::wakes_at)),
             )
             .flatten()
             .min()
@@ -6754,6 +6754,12 @@ mod tests {
         assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
         assert_eq!(take_calls(&state), Vec::<String>::new());
         assert!(harness.worker.slots[0].device.is_none());
+
+        // The question that was planned must not keep the worker awake.
+        let waits = wait_timeouts(&harness).len();
+        harness.turn_at(ASK_BATTERY_EVERY + Duration::from_secs(1));
+        assert!(wait_timeouts(&harness).len() > waits);
+        assert_ne!(wait_timeouts(&harness).last(), Some(&Some(Duration::ZERO)));
     }
 
     #[test]
