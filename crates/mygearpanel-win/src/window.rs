@@ -792,6 +792,26 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
     }
 
+    /// Takes the mouse press away that window message `msg` ends.
+    fn cancel(&mut self, hwnd: HWND, msg: u32) {
+        if let Some(event) = cancel_event(msg) {
+            self.input(hwnd, event);
+        }
+        if msg == WM_KILLFOCUS {
+            self.tell_focus_lost();
+        }
+    }
+
+    /// Tells the app that the window lost the keyboard focus, if it asked.
+    fn tell_focus_lost(&mut self) {
+        let state = self.shell_host.current.as_ref();
+        if !self.hooks.closed.get()
+            && let Some(event) = state.and_then(|state| state.on_focus_lost.clone())
+        {
+            self.dispatch(event);
+        }
+    }
+
     /// Hands what the shell should show for the current model to the shell
     /// host, unless the window is closed for good.
     fn update_shell(&mut self) {
@@ -926,9 +946,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 Some(LRESULT(0))
             }
             _ if cancel_event(msg).is_some() => {
-                if let Some(event) = cancel_event(msg) {
-                    self.input(hwnd, event);
-                }
+                self.cancel(hwnd, msg);
                 // The default handling still runs (it releases the capture).
                 None
             }

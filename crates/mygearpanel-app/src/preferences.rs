@@ -16,7 +16,7 @@
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -55,7 +55,7 @@ const CONTROL_PREFIX: &str = "control.";
 /// assert!(!preferences.show_on_taskbar(mouse));
 /// assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Preferences {
     /// Closing the window keeps the app running in the background.
     pub close_to_tray: bool,
@@ -69,6 +69,29 @@ pub struct Preferences {
     control: BTreeMap<DeviceKey, ControlConfig>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
+}
+
+/// Without the lines that were not understood: one may be a macro, which is
+/// what the user typed.
+impl fmt::Debug for Preferences {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            close_to_tray,
+            start_with_windows,
+            hidden_widgets,
+            oled,
+            control,
+            unknown_lines,
+        } = self;
+        f.debug_struct("Preferences")
+            .field("close_to_tray", close_to_tray)
+            .field("start_with_windows", start_with_windows)
+            .field("hidden_widgets", hidden_widgets)
+            .field("oled", oled)
+            .field("control", control)
+            .field("unknown_lines", &unknown_lines.len())
+            .finish()
+    }
 }
 
 impl Default for Preferences {
@@ -246,7 +269,10 @@ impl Preferences {
             "wheel" => config.wheel = value.parse().ok()?,
             "keys" => config.keys = parse_keys(value),
             "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
-            _ => return None,
+            _ => {
+                let part = field.strip_prefix("macro.")?.parse().ok()?;
+                config.macros.insert(PartId(part), value.parse().ok()?);
+            }
         }
         self.set_control_config(device, config);
         Some(())
@@ -299,6 +325,9 @@ impl Preferences {
                     .map(|(part, action)| format!("{}:{action}", part.0))
                     .collect();
                 let _ = writeln!(text, "{start}.keys = {}", keys.join(" "));
+            }
+            for (part, recorded) in &config.macros {
+                let _ = writeln!(text, "{start}.macro.{} = {recorded}", part.0);
             }
             let shortcuts: Vec<&str> = config
                 .shortcuts
@@ -514,6 +543,15 @@ mod tests {
             keys: [
                 (PartId(57), "key:ctrl+43".parse().unwrap()),
                 (PartId(131), KeyAction::Nothing),
+                (PartId(132), KeyAction::Macro),
+            ]
+            .into(),
+            macros: [
+                (PartId(131), "while_held quick".parse().unwrap()),
+                (
+                    PartId(132),
+                    "once recorded a2+0 43+100 43-50 a2-20".parse().unwrap(),
+                ),
             ]
             .into(),
             shortcuts: BTreeSet::new(),
@@ -527,7 +565,26 @@ mod tests {
             text.contains("control.1b1c:1b7d.color = #01abff\n"),
             "{text}"
         );
+        assert!(
+            text.contains("control.1b1c:1b7d.macro.132 = once recorded a2+0 43+100 43-50 a2-20\n"),
+            "{text}"
+        );
         assert_eq!(Preferences::parse(&text).control_config(keyboard), config);
+    }
+
+    #[test]
+    fn control_preferences_leave_out_a_damaged_macro_only() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let text = "control.1b1c:1b7d.keys = 131:macro 132:macro\n\
+                    control.1b1c:1b7d.macro.131 = once quick 43+0\n\
+                    control.1b1c:1b7d.macro.300 = once quick\n\
+                    control.1b1c:1b7d.macro.132 = once quick 43+0 43-0\n";
+
+        let config = Preferences::parse(text).control_config(keyboard);
+
+        assert_eq!(config.keys.len(), 2);
+        let kept: Vec<PartId> = config.macros.into_keys().collect();
+        assert_eq!(kept, [PartId(132)]);
     }
 
     #[test]
@@ -544,6 +601,17 @@ mod tests {
             assert_eq!(parsed.control_config(keyboard), ControlConfig::default());
             assert!(parsed.to_text().contains(line), "{line}");
         }
+    }
+
+    #[test]
+    fn preferences_debug_output_shows_no_line_that_is_not_understood() {
+        // The keys of a damaged macro are what the user typed.
+        let line = "control.1b1c:1b7d.macro.131 = once quick 43+0";
+
+        let text = format!("{:?}", Preferences::parse(line));
+
+        assert!(!text.contains("43+0"), "{text}");
+        assert!(text.contains("unknown_lines: 1"), "{text}");
     }
 
     #[test]

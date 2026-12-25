@@ -811,6 +811,58 @@ fn key_taken_while_it_is_down_counts_from_its_next_press() {
     }
 }
 
+/// A, and Caps Lock.
+const TWO_KEYS: [PartId; 2] = [PartId(4), PartId(57)];
+
+#[test]
+fn take_keys_tells_which_new_keys_are_down() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    keyboard.report_event(&only_down(57));
+
+    assert_eq!(driver.take_keys(&TWO_KEYS).unwrap(), [PartId(57)]);
+    // It is taken already.
+    assert_eq!(driver.take_keys(&[PartId(57)]).unwrap(), []);
+    keyboard.report_event(&[0x00, 0x00, 0x02]);
+    assert_eq!(driver.take_keys(&TWO_KEYS).unwrap(), []);
+}
+
+#[test]
+fn take_keys_tells_all_keys_until_the_keyboard_reported_some() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    assert_eq!(driver.take_keys(&TWO_KEYS).unwrap(), TWO_KEYS);
+
+    // What was down before the control was lost says nothing about now.
+    keyboard.report_event(&[0x00, 0x00, 0x02]);
+    assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
+    keyboard.0.borrow_mut().controller = 1;
+    assert!(!driver.keep_alive().unwrap());
+    driver.start().unwrap();
+
+    assert_eq!(driver.take_keys(&TWO_KEYS).unwrap(), TWO_KEYS);
+}
+
+#[test]
+fn take_keys_tells_the_keys_that_are_down_after_a_late_reply_too() {
+    for answered in 0..3 {
+        let keyboard = FakeKeyboard::new(7, 1000);
+        let mut driver = keyboard.driver();
+        driver.start().unwrap();
+        keyboard.report_event(&only_down(57));
+        assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
+        keyboard.set_fault(Fault::LateAfter(answered));
+
+        let first = driver.take_keys(&TWO_KEYS);
+        let second = driver.take_keys(&TWO_KEYS);
+
+        assert!(matches!(first, Err(Error::Timeout)), "{answered}");
+        assert_eq!(second.unwrap(), [PartId(57)], "{answered}");
+    }
+}
+
 #[test]
 fn keys_the_keyboard_does_not_hand_over_are_not_reported() {
     let keyboard = FakeKeyboard::new(7, 1000);

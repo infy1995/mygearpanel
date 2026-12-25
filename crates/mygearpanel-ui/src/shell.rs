@@ -68,6 +68,8 @@ pub struct ShellState<Msg> {
     pub on_window_visible: Option<Msg>,
     /// Sent when the window is hidden or minimized.
     pub on_window_hidden: Option<Msg>,
+    /// Sent when the window loses the keyboard focus.
+    pub on_focus_lost: Option<Msg>,
     /// Menu shared by the tray icon and the widgets.
     pub menu: Vec<MenuItem<Msg>>,
 }

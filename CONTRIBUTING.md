@@ -26,9 +26,9 @@ conflict, lightness wins or the owner decides.
   shown, if that sends the device nothing. Do neither while the device is
   absent, the session is locked, the computer sleeps or the vendor application
   runs. The only other timers are the refresh of an OLED display that the user
-  turned on, and the sign of life for a keyboard that the user gave to
-  MyGearPanel (every 50 seconds; without it the keyboard takes the control
-  back).
+  turned on, a macro while it plays, and the sign of life for a keyboard that the
+  user gave to MyGearPanel (every 50 seconds; without it the keyboard takes the
+  control back).
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no

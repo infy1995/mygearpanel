@@ -199,6 +199,20 @@ still to be done by hand.
     after two minutes; after the next start and quit it works in any case. Do
     the same with the shortcuts locked: note whether the Windows key works after
     two minutes; after the next start and quit it works, and the lock is off.
+28. **Macros of the Corsair K100 RGB.** With MyGearPanel in control, open the tab
+    "Keys", pick G1, choose "Macro" and click "Record". Type a word with a
+    capital letter and press the Windows key and Alt + Tab: nothing is typed
+    anywhere and no window changes. Turn the wheel: nothing happens. Click
+    "Stop": the line under the drawing names the keys, and all keys type again.
+    Press G1 in an editor: the word appears. Try the three ways to play it and
+    the recorded pauses. While a macro plays until it is pressed again, lock the
+    desktop, unplug the keyboard, start iCUE and quit MyGearPanel, each in turn:
+    no key stays pressed. Start a recording with Enter: Enter is not stuck. End
+    recordings by closing the window, by opening another tab, by clicking another
+    program and by waiting a minute: the keyboard types again each time. Hold a
+    letter while a recording ends: note whether it types once, and that it does
+    not repeat after you let go. End MyGearPanel in Task Manager while recording
+    and note when the keys type again. The log names no key.
 
 ## Results
 
@@ -236,3 +250,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 25 Explanations | owner, 2026-12-25: OK |
 | 26 Corsair K100 RGB controlled by MyGearPanel | not yet run |
 | 27 Keys and shortcut lock of the Corsair K100 RGB | not yet run |
+| 28 Macros of the Corsair K100 RGB | not yet run |

@@ -204,8 +204,9 @@ pub(crate) const PL: Strings = Strings {
     controlled_by_hint: "Kolory, klawisze G i pokrętło działają tylko wtedy, gdy klawiaturą steruje \
                          MyGearPanel. Profile i makra zapisane w klawiaturze nie działają, dopóki \
                          nie przełączysz z powrotem. MyGearPanel dostaje wtedy informację o każdym \
-                         naciśniętym klawiszu, ale jej nie zapisuje ani nie wysyła. Niektóre gry \
-                         nie pozwalają na programy, które same naciskają klawisze.",
+                         naciśniętym klawiszu. Nie wysyła jej ani nie zapisuje, poza makrami, które \
+                         nagrasz. Niektóre gry nie pozwalają na programy, które same naciskają \
+                         klawisze.",
     keys: "Klawisze",
     wheel_key_brightness: "Jasność klawiszy",
     wheel_volume: "Głośność",
@@ -215,7 +216,7 @@ pub(crate) const PL: Strings = Strings {
     wheel_zoom: "Powiększenie",
     wheel_nothing: "Nic",
     g_keys: "Klawisze G",
-    keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić; kropka oznacza zmienione klawisze. G1–G6 działają jak klawisze F13–F18, dopóki ich nie zmienisz: zwykłe klawiatury ich nie mają, więc nadają się na skróty w innych programach. Programy uruchomione jako administrator nie dostają ani klawiszy G, ani zmienionych klawiszy.",
+    keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić; kropka oznacza zmienione klawisze. G1–G6 działają jak klawisze F13–F18, dopóki ich nie zmienisz: zwykłe klawiatury ich nie mają, więc nadają się na skróty w innych programach. Programy uruchomione jako administrator nie dostają ani klawiszy G, ani zmienionych klawiszy. Makro wciska nagrane klawisze. Są one zapisane jako tekst w pliku ustawień, więc nie nagrywaj haseł. Niektóre gry zabraniają makr.",
     pick_a_key: "Kliknij klawisz na rysunku, aby zmienić, co robi.",
     choose_key_hint: "Teraz kliknij na rysunku klawisz, który ma być wciskany.",
     key_cannot_be_chosen: "Tego klawisza nie można wybrać. Kliknij inny.",
@@ -223,6 +224,15 @@ pub(crate) const PL: Strings = Strings {
     key_as_usual: "działa jak zwykle",
     key_default: "Domyślnie",
     key_or_shortcut: "Klawisz lub skrót",
+    key_macro: "Makro",
+    macro_is_empty: "nic jeszcze nie nagrano",
+    record: "Nagraj",
+    stop_recording: "Zakończ",
+    recording_hint: "Nagrywanie: naciskaj klawisze, a potem kliknij myszą „Zakończ”.",
+    macro_once: "Raz",
+    macro_while_held: "Gdy trzymasz klawisz",
+    macro_until_pressed: "Do ponownego naciśnięcia",
+    macro_pauses: "Zachowaj nagrane przerwy",
     choose_key: "Wybierz klawisz",
     cancel: "Anuluj",
     volume_up: "Głośniej",

@@ -12,6 +12,7 @@
 //! - [`key_actions`]: what a key does instead of its own work,
 //! - [`key_editor`]: which key the user changes on the drawing,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
+//! - [`macros`]: keys recorded once and played with one key,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
@@ -49,6 +50,7 @@ pub mod key_editor;
 pub mod keyboard_page;
 mod keys_page;
 pub mod low_battery;
+pub mod macros;
 pub mod mouse_page;
 pub mod oled;
 pub mod options;

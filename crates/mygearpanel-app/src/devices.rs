@@ -58,7 +58,7 @@ use std::{fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, KeyboardLayout,
-    Lighting, Setting, SettingKind, WaitHandle,
+    Lighting, PartId, Setting, SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 
@@ -177,6 +177,11 @@ pub enum Command {
     SetOled(DeviceKey, OledConfig),
     /// Change whether and how MyGearPanel controls a keyboard.
     SetControl(DeviceKey, ControlConfig),
+    /// Record the macro of a key of a keyboard that MyGearPanel controls. Every
+    /// recording ends with one [`Msg::MacroRecorded`], whatever ended it.
+    StartRecording(DeviceKey, PartId),
+    /// End the recording, if there is one.
+    StopRecording,
     /// Pause (`true`) or resume (`false`) OLED updates while the desktop is
     /// locked or the computer is asleep; resuming also re-applies saved
     /// settings to connected devices with lighting.
@@ -1226,6 +1231,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 return;
             }
+            Command::StartRecording(key, part) => {
+                self.start_recording(key, part);
+                return;
+            }
+            Command::StopRecording => {
+                self.stop_recording();
+                return;
+            }
             Command::SetSessionPaused(paused) => {
                 if self.session_paused != paused {
                     self.session_paused = paused;
@@ -1263,6 +1276,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::SetShown(shown) => {
                 self.set_shown(shown);
+                self.stop_hidden_recording();
                 return;
             }
             Command::WindowShown => {
@@ -1765,6 +1779,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         let has_battery = slot.battery.is_some();
         let index = if let Some(index) = index {
+            self.end_recording(index);
             self.release_keys(index);
             self.slots[index] = slot;
             index
@@ -2498,6 +2513,8 @@ mod tests {
 
     use super::*;
     use crate::control::{WHEEL_GATHER, WheelAction};
+    use crate::key_actions::KeyAction;
+    use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
@@ -7123,6 +7140,8 @@ mod tests {
         control_lost: bool,
         /// What the user does with the keys and the wheel.
         inputs: VecDeque<InputEvent>,
+        /// The typing keys that are down.
+        down: Vec<PartId>,
         /// The keys that do not type, once told.
         taken: Option<Vec<PartId>>,
         /// The shortcuts that do not work, once told.
@@ -7276,15 +7295,16 @@ mod tests {
             Ok(())
         }
 
-        fn take_keys(&mut self, keys: &[PartId]) -> mygearpanel_core::Result<()> {
+        fn take_keys(&mut self, keys: &[PartId]) -> mygearpanel_core::Result<Vec<PartId>> {
             let mut state = self.state.lock().unwrap();
             if state.refuses_keys {
                 return Err(Error::Protocol {
                     message: "no such resource".to_owned(),
                 });
             }
-            state.taken = Some(keys.to_vec());
-            Ok(())
+            let before = state.taken.replace(keys.to_vec()).unwrap_or_default();
+            let is_new = |key: &&PartId| keys.contains(key) && !before.contains(key);
+            Ok(state.down.iter().filter(is_new).copied().collect())
         }
 
         fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> mygearpanel_core::Result<()> {
@@ -7579,10 +7599,11 @@ mod tests {
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
         assert_eq!(state.lock().unwrap().taken, Some(vec![]));
         let caps_lock = PartId(57);
+        state.lock().unwrap().down = vec![PartId(4), caps_lock];
         harness.send_control(with_key(caps_lock, "key:ctrl+43"));
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(state.lock().unwrap().taken, Some(vec![caps_lock]));
-        // Windows would not hear its release if it was held just now.
+        // It is held just now, and Windows would not hear its release.
         assert_eq!(harness.take_outputs(), [Output::KeyUp(0x14)]);
 
         let (down, up) = ([InputEvent::Down(caps_lock)], [InputEvent::Up(caps_lock)]);
@@ -7917,6 +7938,7 @@ mod tests {
         {
             let mut state = state.lock().unwrap();
             state.control_lost = true;
+            state.down = vec![caps_lock];
             state.taken = None;
             state.locked = None;
         }
@@ -8048,6 +8070,584 @@ mod tests {
         play(&mut harness, &state, &inputs, Duration::from_secs(2));
         harness.turn_at(Duration::from_secs(3));
 
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    const G1: PartId = PartId(131);
+    const G2: PartId = PartId(132);
+    const CAPS_LOCK: PartId = PartId(57);
+    /// Ctrl + C with the pauses of a slow hand.
+    const COPY: &str = "recorded a2+0 43+100 43-50 a2-20";
+
+    /// Returns choices that keep the control, where the `keys` play macros.
+    fn with_macros(keys: &[(PartId, &str)]) -> ControlConfig {
+        ControlConfig {
+            enabled: true,
+            wheel: WheelAction::Volume,
+            keys: keys
+                .iter()
+                .map(|&(part, _)| (part, KeyAction::Macro))
+                .collect(),
+            macros: keys
+                .iter()
+                .map(|&(part, text)| (part, text.parse().unwrap()))
+                .collect(),
+            ..ControlConfig::default()
+        }
+    }
+
+    /// Starts a worker whose `keys` play macros, two seconds after its start.
+    fn macro_harness(dir: &TempDir, keys: &[(PartId, &str)]) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = controlled_harness(dir, WheelAction::Volume);
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.send_control(with_macros(keys));
+        harness.turn_at(Duration::from_secs(2));
+        harness.take_outputs();
+        harness.take_messages();
+        take_control_calls(&state);
+        (harness, state)
+    }
+
+    /// Starts recording the macro of G1 at three seconds.
+    fn start_recording(harness: &mut Harness) {
+        let command = Command::StartRecording(KEPT_KEY, G1);
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        harness.take_outputs();
+    }
+
+    /// Takes the macros whose recording ended, as text.
+    fn take_recorded(harness: &Harness) -> Vec<String> {
+        let messages = harness.take_messages().into_iter();
+        messages
+            .filter_map(|msg| match msg {
+                Msg::MacroRecorded(key, part, recorded) => {
+                    assert_eq!((key, part), (KEPT_KEY, G1));
+                    Some(recorded.to_string())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Something that ends the control or the look at the page.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum WayOut {
+        SwitchedOff,
+        DesktopLocked,
+        KeyboardGone,
+        VendorAppStarted,
+        ControlLost,
+        Exit,
+    }
+
+    impl WayOut {
+        const ALL: [Self; 6] = [
+            Self::SwitchedOff,
+            Self::DesktopLocked,
+            Self::KeyboardGone,
+            Self::VendorAppStarted,
+            Self::ControlLost,
+            Self::Exit,
+        ];
+
+        /// Takes this way at 51 seconds, when the sign of life is due.
+        fn take(self, harness: &mut Harness, state: &Mutex<KeptState>) {
+            match self {
+                Self::SwitchedOff => harness.set_control(false, WheelAction::Nothing),
+                Self::DesktopLocked => {
+                    let command = Command::SetSessionPaused(true);
+                    harness.commands.send(command).unwrap();
+                }
+                Self::KeyboardGone => state.lock().unwrap().gone = true,
+                Self::VendorAppStarted => {
+                    harness.icue().store(true, Ordering::SeqCst);
+                    harness.commands.send(Command::WindowShown).unwrap();
+                }
+                Self::ControlLost => state.lock().unwrap().control_lost = true,
+                Self::Exit => {
+                    harness.worker.finish();
+                    return;
+                }
+            }
+            harness.turn_at(Duration::from_secs(1) + SIGN_OF_LIFE);
+        }
+    }
+
+    #[test]
+    fn recording_takes_every_key_and_types_nothing() {
+        let dir = TempDir::new("macro-record");
+        let mut keys = with_macros(&[(CAPS_LOCK, "once quick 41+0 41-0")]);
+        keys.keys.insert(G2, "mute".parse().unwrap());
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        harness.send_control(keys);
+        harness.turn_at(Duration::from_millis(2500));
+        start_recording(&mut harness);
+        let taken = state.lock().unwrap().taken.clone().unwrap();
+        assert!(taken.contains(&PartId(4)) && taken.contains(&PartId(111)));
+        assert!(!taken.contains(&PartId(122)), "Fn works in the keyboard");
+
+        // Ctrl + C, around a changed key, a function and the wheel.
+        for (millis, input) in [
+            (3100, InputEvent::Down(PartId(105))),
+            (3150, InputEvent::Down(G2)),
+            (3160, InputEvent::Up(G2)),
+            (3170, InputEvent::Wheel(1)),
+            (3200, InputEvent::Down(CAPS_LOCK)),
+            (3230, InputEvent::Up(CAPS_LOCK)),
+            (3240, InputEvent::Up(PartId(105))),
+        ] {
+            play(
+                &mut harness,
+                &state,
+                &[input],
+                Duration::from_millis(millis),
+            );
+        }
+        harness.turn_at(Duration::from_secs(4));
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(take_recorded(&harness), [""; 0]);
+        harness.commands.send(Command::StopRecording).unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(
+            take_recorded(&harness),
+            ["once quick a2+0 14+100 14-30 a2-10"]
+        );
+        assert_eq!(state.lock().unwrap().taken, Some(vec![CAPS_LOCK]));
+        // The keys do their work again.
+        let caps_lock = [InputEvent::Down(CAPS_LOCK), InputEvent::Up(CAPS_LOCK)];
+        play(&mut harness, &state, &caps_lock, Duration::from_secs(6));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0x41)]);
+    }
+
+    #[test]
+    fn recording_lets_go_of_the_keys_held_at_its_start() {
+        let dir = TempDir::new("macro-record-held");
+        let (mut harness, state) = macro_harness(&dir, &[(G1, "until_pressed recorded 41+0 41-9")]);
+        let down = [InputEvent::Down(G1), InputEvent::Down(G2)];
+        play(&mut harness, &state, &down, Duration::from_millis(2500));
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0x41), Output::KeyDown(0x7D)]
+        );
+
+        // Enter started the recording and is still down.
+        state.lock().unwrap().down = vec![PartId(40)];
+        let command = Command::StartRecording(KEPT_KEY, G1);
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [
+                Output::KeyUp(0x7D),
+                Output::KeyUp(0x41),
+                Output::KeyUp(0x0D)
+            ]
+        );
+        harness.turn_at(Duration::from_secs(4));
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn recording_ends_with_every_way_out_and_the_keys_come_back() {
+        for way in WayOut::ALL {
+            let dir = TempDir::new(&format!("macro-record-{way:?}"));
+            let (mut harness, state) = macro_harness(&dir, &[(CAPS_LOCK, "once quick")]);
+            start_recording(&mut harness);
+            let typed = [InputEvent::Down(PartId(4))];
+            play(&mut harness, &state, &typed, Duration::from_secs(4));
+
+            way.take(&mut harness, &state);
+
+            assert_eq!(take_recorded(&harness), ["once quick 41+0 41-0"], "{way:?}");
+            let state = state.lock().unwrap();
+            match way {
+                WayOut::ControlLost => {
+                    assert_eq!(state.taken, Some(vec![CAPS_LOCK]));
+                }
+                WayOut::KeyboardGone | WayOut::VendorAppStarted => {}
+                _ => assert_eq!(state.control.last(), Some(&"stop"), "{way:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn recording_ends_when_the_keyboard_is_found_anew_at_once() {
+        let dir = TempDir::new("macro-record-replugged");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        start_recording(&mut harness);
+        // The next turn finds it lost and looks for it again.
+        harness.signal_arrival();
+        harness.turn_at(Duration::from_millis(3500));
+        state.lock().unwrap().gone = true;
+        let again = Arc::new(Mutex::new(KeptState::default()));
+        harness.will_find(vec![kept_keyboard(&again)]);
+
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+        assert_eq!(again.lock().unwrap().taken, Some(vec![]));
+    }
+
+    #[test]
+    fn recording_ends_when_its_page_is_not_shown() {
+        let other = Shown::Device(KEY);
+        for (at, shown) in [Shown::Nothing, Shown::Window, other]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = TempDir::new(&format!("macro-record-shown-{at}"));
+            let (mut harness, state) = macro_harness(&dir, &[]);
+            start_recording(&mut harness);
+
+            harness.show(shown);
+            harness.turn_at(Duration::from_secs(4));
+
+            assert_eq!(take_recorded(&harness), ["once quick"]);
+            assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+        }
+    }
+
+    #[test]
+    fn recording_ends_by_itself_after_a_minute() {
+        let dir = TempDir::new("macro-record-long");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        start_recording(&mut harness);
+        let started = Duration::from_secs(3);
+
+        harness.turn_at(started + SIGN_OF_LIFE);
+        assert_eq!(take_recorded(&harness), [""; 0]);
+        let ends_at = started + controlled::MAX_RECORDING;
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + ends_at)
+        );
+        harness.turn_at(ends_at);
+
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+        assert!(harness.worker.slots[0].controlled.wakes_at() > Some(harness.start + ends_at));
+    }
+
+    #[test]
+    fn recording_ends_when_the_macro_is_full() {
+        let dir = TempDir::new("macro-record-full");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        start_recording(&mut harness);
+        let press = [InputEvent::Down(PartId(4)), InputEvent::Up(PartId(4))];
+
+        for turn in 0..=u64::try_from(MAX_STEPS / 10).unwrap() {
+            let at = Duration::from_millis(3000 + turn);
+            play(&mut harness, &state, &press.repeat(5), at);
+        }
+
+        let recorded = take_recorded(&harness);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].split(' ').count(), 2 + MAX_STEPS);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+    }
+
+    #[test]
+    fn recording_that_cannot_start_ends_at_once() {
+        let dir = TempDir::new("macro-record-not");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        state.lock().unwrap().refuses_keys = true;
+        start_recording(&mut harness);
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+
+        harness.set_control(false, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(4));
+        let command = Command::StartRecording(KEPT_KEY, G1);
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+    }
+
+    #[test]
+    fn macro_once_plays_to_the_end_without_its_key() {
+        let dir = TempDir::new("macro-once");
+        let copy = format!("once {COPY}");
+        let (mut harness, state) = macro_harness(&dir, &[(G1, &copy)]);
+        let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+
+        play(&mut harness, &state, &press, Duration::from_secs(3));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0xA2)]);
+        // Pressed again meanwhile it does nothing.
+        play(&mut harness, &state, &press, Duration::from_millis(3050));
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + Duration::from_millis(3100))
+        );
+        for millis in [3100, 3150, 3170] {
+            harness.turn_at(Duration::from_millis(millis));
+        }
+
+        assert_eq!(
+            harness.take_outputs(),
+            [
+                Output::KeyDown(0x43),
+                Output::KeyUp(0x43),
+                Output::KeyUp(0xA2)
+            ]
+        );
+        // The timer ends with it.
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE)
+        );
+        play(&mut harness, &state, &press, Duration::from_secs(4));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0xA2)]);
+    }
+
+    #[test]
+    fn macro_that_repeats_stops_at_the_release_or_the_second_press() {
+        let (down, up) = (InputEvent::Down(G1), InputEvent::Up(G1));
+        for (mode, start, stop) in [
+            ("while_held", vec![down], vec![up]),
+            ("until_pressed", vec![down, up], vec![down, up]),
+        ] {
+            let dir = TempDir::new(&format!("macro-{mode}"));
+            let (mut harness, state) = macro_harness(&dir, &[(G1, &format!("{mode} {COPY}"))]);
+
+            play(&mut harness, &state, &start, Duration::from_secs(3));
+            for millis in [3100, 3150, 3170, 3180, 3280] {
+                harness.turn_at(Duration::from_millis(millis));
+            }
+            assert_eq!(
+                harness.take_outputs()[4..],
+                [Output::KeyDown(0xA2), Output::KeyDown(0x43)],
+                "{mode} starts over"
+            );
+            play(&mut harness, &state, &stop, Duration::from_millis(3290));
+
+            assert_eq!(
+                harness.take_outputs(),
+                [Output::KeyUp(0x43), Output::KeyUp(0xA2)],
+                "{mode}"
+            );
+            harness.turn_at(Duration::from_secs(4));
+            assert_eq!(harness.take_outputs(), [], "{mode}");
+        }
+    }
+
+    #[test]
+    fn macros_play_at_once_and_share_their_keys() {
+        let dir = TempDir::new("macro-shared");
+        let (mut harness, state) = macro_harness(
+            &dir,
+            &[
+                (G1, "once recorded a2+0 a2-100"),
+                (G2, "while_held recorded a2+0 41+10 41-900 a2-0"),
+            ],
+        );
+
+        let both = [InputEvent::Down(G1), InputEvent::Down(G2)];
+        play(&mut harness, &state, &both, Duration::from_secs(3));
+        harness.turn_at(Duration::from_millis(3010));
+        harness.take_outputs();
+        harness.turn_at(Duration::from_millis(3100));
+        assert_eq!(harness.take_outputs(), [], "the other one holds Ctrl");
+        let up = [InputEvent::Up(G2)];
+        play(&mut harness, &state, &up, Duration::from_millis(3200));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyUp(0x41), Output::KeyUp(0xA2)]
+        );
+    }
+
+    #[test]
+    fn macro_leaves_a_key_down_that_a_button_holds() {
+        let dir = TempDir::new("macro-button");
+        let (mut harness, state) = macro_harness(&dir, &[(G1, "once recorded 7d+0 7d-100")]);
+
+        // G2 is F14 until it is changed.
+        let both = [InputEvent::Down(G2), InputEvent::Down(G1)];
+        play(&mut harness, &state, &both, Duration::from_secs(3));
+        harness.take_outputs();
+        harness.turn_at(Duration::from_millis(3100));
+        assert_eq!(harness.take_outputs(), []);
+        let up = [InputEvent::Up(G2)];
+        play(&mut harness, &state, &up, Duration::from_millis(3200));
+
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7D)]);
+    }
+
+    #[test]
+    fn key_with_other_work_lets_go_of_its_macro_first() {
+        for action in ["key:43", "mute", "nothing"] {
+            let dir = TempDir::new(&format!("macro-new-work-{}", action.replace(':', "-")));
+            let slow = "once recorded a2+0 41+9000 41-0 a2-0";
+            let (mut harness, state) = macro_harness(&dir, &[(G1, slow)]);
+            let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+            play(&mut harness, &state, &press, Duration::from_secs(3));
+            assert_eq!(harness.take_outputs(), [Output::KeyDown(0xA2)]);
+
+            // The new work and the next press come in one turn.
+            harness.send_control(with_key(G1, action));
+            play(&mut harness, &state, &press, Duration::from_secs(4));
+            harness.turn_at(Duration::from_secs(5));
+
+            let outputs = harness.take_outputs();
+            assert_eq!(outputs[0], Output::KeyUp(0xA2), "{action}");
+            let downs = |out: &&Output| matches!(out, Output::KeyDown(_));
+            let ups = outputs.len() - outputs.iter().filter(downs).count();
+            assert_eq!(ups, outputs.iter().filter(downs).count() + 1, "{action}");
+        }
+    }
+
+    #[test]
+    fn macro_lets_go_with_every_way_out() {
+        for way in WayOut::ALL {
+            let dir = TempDir::new(&format!("macro-out-{way:?}"));
+            let endless = "until_pressed recorded a2+0 43+0 43-10000 a2-0";
+            let (mut harness, state) = macro_harness(&dir, &[(G1, endless)]);
+            let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+            play(&mut harness, &state, &press, Duration::from_millis(50_900));
+            harness.turn_at(Duration::from_millis(50_910));
+            assert_eq!(harness.take_outputs().len(), 2);
+
+            way.take(&mut harness, &state);
+
+            assert_eq!(
+                harness.take_outputs(),
+                [Output::KeyUp(0x43), Output::KeyUp(0xA2)],
+                "{way:?}"
+            );
+            harness.turn_at(Duration::from_secs(70));
+            assert_eq!(harness.take_outputs(), [], "{way:?}");
+        }
+    }
+
+    #[test]
+    fn macro_stops_only_when_it_is_changed_itself() {
+        let endless = "until_pressed recorded 43+0 43-10000";
+        let same = with_macros(&[(G1, endless)]);
+        let mut other_color = same.clone();
+        other_color.color = RgbColor::new(255, 0, 0);
+        let mut other_work = same.clone();
+        other_work.keys.insert(G1, KeyAction::Nothing);
+        let other_mode = with_macros(&[(G1, "once recorded 43+0 43-10000")]);
+        let mut other_key = same.clone();
+        other_key.keys.insert(CAPS_LOCK, KeyAction::Nothing);
+        for (name, config, stops) in [
+            ("key", other_key, false),
+            ("color", other_color, false),
+            ("work", other_work, true),
+            ("mode", other_mode, true),
+        ] {
+            let dir = TempDir::new(&format!("macro-changed-{name}"));
+            let (mut harness, state) = macro_harness(&dir, &[(G1, endless)]);
+            let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+            play(&mut harness, &state, &press, Duration::from_secs(3));
+            harness.take_outputs();
+
+            harness.send_control(config);
+            harness.turn_at(Duration::from_secs(4));
+
+            let expected = if stops {
+                vec![Output::KeyUp(0x43)]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(harness.take_outputs(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn macro_makes_no_locked_shortcut() {
+        let dir = TempDir::new("macro-locked");
+        let mut config = with_macros(&[
+            (G1, "once recorded a4+0 09+0 09-0 a4-0"),
+            (G2, "once recorded 5b+0 44+0 44-0 5b-0"),
+        ]);
+        config.shortcuts = [Shortcut::AltTab, Shortcut::WindowsKey].into();
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        harness.send_control(config);
+        press_lock(&mut harness, &state);
+        harness.take_outputs();
+
+        let down = [InputEvent::Down(G1), InputEvent::Down(G2)];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        for pause in [10, 20, 30] {
+            harness.turn_at(Duration::from_millis(3000 + pause));
+        }
+
+        assert_eq!(
+            harness.take_outputs(),
+            [
+                Output::KeyDown(0xA4),
+                Output::KeyDown(0x44),
+                Output::KeyUp(0x44),
+                Output::KeyUp(0xA4),
+            ]
+        );
+    }
+
+    #[test]
+    fn held_key_makes_no_locked_shortcut_with_a_macro() {
+        let dir = TempDir::new("macro-locked-repeat");
+        let mut config = with_macros(&[(G1, "until_pressed recorded 41+0 41-900 a4+0 a4-9000")]);
+        config.keys.insert(G2, "key:09".parse().unwrap());
+        config.shortcuts = [Shortcut::AltTab].into();
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        harness.send_control(config);
+        press_lock(&mut harness, &state);
+        harness.take_outputs();
+
+        // Tab repeats from 3.5 seconds on, Alt goes down at 3.91 seconds.
+        let down = [InputEvent::Down(G1), InputEvent::Down(G2)];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        harness.turn_at(Duration::from_millis(3500));
+        assert_eq!(harness.take_outputs().last(), Some(&Output::KeyDown(0x09)));
+        harness.turn_at(Duration::from_millis(3900));
+        harness.turn_at(Duration::from_millis(3910));
+        assert_eq!(harness.take_outputs().last(), Some(&Output::KeyDown(0xA4)));
+        harness.turn_at(Duration::from_millis(4000));
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn macro_key_up_that_windows_did_not_take_is_sent_after_the_unlock() {
+        let dir = TempDir::new("macro-unsent");
+        let endless = "until_pressed recorded 43+0 43-10000";
+        let (mut harness, state) = macro_harness(&dir, &[(G1, endless)]);
+        let down = [InputEvent::Down(G1)];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        harness.take_outputs();
+
+        for (second, paused) in [(4, true), (5, false)] {
+            let command = Command::SetSessionPaused(paused);
+            harness.commands.send(command).unwrap();
+            harness.worker.environment.refuses_output = paused;
+            harness.turn_at(Duration::from_secs(second));
+        }
+
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x43)]);
+    }
+
+    #[test]
+    fn log_never_tells_of_a_macro() {
+        let dir = TempDir::new("macro-log");
+        let (mut harness, state) = macro_harness(&dir, &[(G1, &format!("once {COPY}"))]);
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+
+        let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+        play(&mut harness, &state, &press, Duration::from_millis(2500));
+        start_recording(&mut harness);
+        let typed = [InputEvent::Down(PartId(4)), InputEvent::Up(PartId(4))];
+        play(&mut harness, &state, &typed, Duration::from_secs(4));
+        harness.commands.send(Command::StopRecording).unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(take_recorded(&harness).len(), 1);
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
     }
 

@@ -7,7 +7,7 @@
 
 use mygearpanel_core::{
     Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
-    MicPreset, RgbColor, Setting, SettingKind,
+    MicPreset, PartId, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
@@ -29,6 +29,7 @@ use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page;
 use crate::keys_page;
 use crate::low_battery::LowBatteryWatch;
+use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::preferences::Preferences;
@@ -209,6 +210,9 @@ pub struct Model {
     pub selection: Selection,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
+    /// The key whose macro is being recorded. Only the device worker knows
+    /// when that ends, so this stays until it says so.
+    pub recording: Option<(DeviceKey, PartId)>,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -355,10 +359,15 @@ pub enum Msg {
     Drawing(DrawingMsg),
     /// Picked a key to change on the drawing of the selected keyboard.
     Keys(KeysMsg),
+    /// The recording of the macro of this key ended, for whatever reason. The
+    /// macro is empty if no key was pressed.
+    MacroRecorded(DeviceKey, PartId, Macro),
     /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
     SessionPaused(bool),
     /// The window came on the screen (`true`), or was hidden or minimized.
     WindowVisible(bool),
+    /// The window lost the keyboard focus while a macro was recorded.
+    FocusLost,
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -383,6 +392,14 @@ pub enum Effect {
     /// [`Command::SetControl`](crate::devices::Command::SetControl) to the
     /// device worker.
     UpdateControl(DeviceKey, ControlConfig),
+    /// Send
+    /// [`Command::StartRecording`](crate::devices::Command::StartRecording) to
+    /// the device worker.
+    StartRecording(DeviceKey, PartId),
+    /// Send
+    /// [`Command::StopRecording`](crate::devices::Command::StopRecording) to the
+    /// device worker.
+    StopRecording,
     /// Tell the device worker whether the session is locked or asleep.
     SetSessionPaused(bool),
     /// Show the window (also when it is hidden) and bring it to the front.
@@ -465,10 +482,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             select_device(model, index);
             Effect::None
         }
-        Msg::SelectTab(index) => {
-            select_tab(model, index);
-            Effect::None
-        }
+        Msg::SelectTab(index) => select_tab(model, index),
         Msg::ToggleHelp(topic) => toggle_help(model, topic),
         Msg::Gallery(msg) => {
             gallery::update(&mut model.gallery, msg);
@@ -537,7 +551,11 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Drawing(msg) => change_drawing(model, &msg),
         Msg::Keys(msg) => change_keys(model, &msg),
+        Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
+        // What is typed elsewhere must not be recorded.
+        Msg::FocusLost if model.recording.is_some() => Effect::StopRecording,
+        Msg::FocusLost => Effect::None,
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
             model.open_help = None;
@@ -578,13 +596,21 @@ fn select_device(model: &mut Model, index: usize) {
     }
 }
 
-/// Shows the tab at `index` of the selected device.
-fn select_tab(model: &mut Model, index: usize) {
-    if index < selected_device_tab_count(model) {
-        model.selected_tab = index;
-        model.open_help = None;
-        model.key_editor.choose(false);
+/// Shows the tab at `index` of the selected device. A recording ends when its
+/// tab is left or the window loses the focus ([`Msg::FocusLost`]); the device
+/// worker sees itself when the page is left or the window hidden.
+fn select_tab(model: &mut Model, index: usize) -> Effect {
+    if index >= selected_device_tab_count(model) {
+        return Effect::None;
     }
+    let is_left = model.selected_tab != index;
+    model.selected_tab = index;
+    model.open_help = None;
+    model.key_editor.choose(false);
+    if is_left && model.recording.is_some() {
+        return Effect::StopRecording;
+    }
+    Effect::None
 }
 
 /// Returns what the user sees, for the device worker.
@@ -642,6 +668,8 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         on_session_resumed: Some(Msg::SessionPaused(false)),
         on_window_visible: Some(Msg::WindowVisible(true)),
         on_window_hidden: Some(Msg::WindowVisible(false)),
+        // Nobody else needs it, so nothing happens on the other changes.
+        on_focus_lost: model.recording.map(|_| Msg::FocusLost),
         menu: vec![
             MenuItem {
                 label: strings.tray_open.to_owned(),
@@ -1126,6 +1154,19 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.key_editor.choose(*is_choosing);
             return Effect::None;
         }
+        KeysMsg::Record => {
+            let config = model.preferences.control_config(device);
+            let part = model.key_editor.part().filter(|&part| {
+                config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro)
+            });
+            // One at a time: the end of a recording is still to come.
+            let (Some(part), None) = (part, model.recording) else {
+                return Effect::None;
+            };
+            model.recording = Some((device, part));
+            return Effect::StartRecording(device, part);
+        }
+        KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
     let Some((part, code)) = model.key_editor.pick(layout, pick) else {
@@ -1139,6 +1180,16 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     };
     let change = ControlChange::Key(part, Some(KeyAction::Press(press)));
     change_control(model, device, &change)
+}
+
+/// Keeps the macro `recorded` for `part` of `device`, unless no key was
+/// pressed.
+fn macro_recorded(model: &mut Model, device: DeviceKey, part: PartId, recorded: Macro) -> Effect {
+    model.recording.take_if(|asked| *asked == (device, part));
+    if recorded.is_empty() {
+        return Effect::None;
+    }
+    change_control(model, device, &ControlChange::MacroKeys(part, recorded))
 }
 
 /// Shows one slider per axis, or one for both; going back to one slider
@@ -1425,7 +1476,12 @@ fn tab_content(
         }
         DeviceTab::Keys => {
             let control = control.unwrap_or_default();
-            keys_page::keys_tab(view, &control, &model.key_editor, keyboard, strings)
+            let keys = keys_page::KeysState {
+                control: &control,
+                editor: &model.key_editor,
+                is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
+            };
+            keys_page::keys_tab(view, keys, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
             keyboard_page::device_tab(view, keyboard, strings)

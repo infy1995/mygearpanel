@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
+use crate::macros::{Macro, PlayMode};
 
 /// How long the steps of the wheel are gathered before they count.
 ///
@@ -159,6 +160,9 @@ pub struct ControlConfig {
     pub wheel: WheelAction,
     /// Keys that do something else than usual.
     pub keys: BTreeMap<PartId, KeyAction>,
+    /// The macros recorded for keys, also for those that do something else
+    /// now.
+    pub macros: BTreeMap<PartId, Macro>,
     /// The shortcuts that the lock keeps from working.
     pub shortcuts: BTreeSet<Shortcut>,
 }
@@ -171,6 +175,7 @@ impl Default for ControlConfig {
             colors: BTreeMap::new(),
             wheel: WheelAction::default(),
             keys: BTreeMap::new(),
+            macros: BTreeMap::new(),
             shortcuts: [Shortcut::WindowsKey].into(),
         }
     }
@@ -189,6 +194,12 @@ pub enum ControlChange {
     Wheel(WheelAction),
     /// What a key does; `None` is its usual work.
     Key(PartId, Option<KeyAction>),
+    /// The keys just recorded for the macro of a key.
+    MacroKeys(PartId, Macro),
+    /// How long the macro of a key plays.
+    MacroMode(PartId, PlayMode),
+    /// Whether the macro of a key keeps its recorded pauses.
+    MacroPauses(PartId, bool),
     /// Whether the lock keeps a shortcut from working.
     Shortcut(Shortcut, bool),
 }
@@ -219,6 +230,15 @@ impl ControlConfig {
             }
             ControlChange::Key(part, None) => {
                 self.keys.remove(&part);
+            }
+            ControlChange::MacroKeys(part, recorded) => {
+                self.macros.entry(part).or_default().replace_keys(recorded);
+            }
+            ControlChange::MacroMode(part, mode) => {
+                self.macros.entry(part).or_default().mode = mode;
+            }
+            ControlChange::MacroPauses(part, has_pauses) => {
+                self.macros.entry(part).or_default().has_pauses = has_pauses;
             }
             ControlChange::Shortcut(shortcut, true) => {
                 self.shortcuts.insert(shortcut);
@@ -256,9 +276,7 @@ impl ControlConfig {
     /// that never did are not among them.
     #[must_use]
     pub fn taken_keys(&self, layout: &KeyboardLayout) -> Vec<PartId> {
-        key_parts(layout)
-            .filter(|part| part.kind == PartKind::Key && !layout.is_silent(part.id))
-            .map(|part| part.id)
+        typing_keys(layout)
             .filter(|part| self.keys.contains_key(part))
             .collect()
     }
@@ -312,6 +330,13 @@ impl WheelFilter {
         self.due = None;
         Some(std::mem::take(&mut self.steps)).filter(|&steps| steps != 0)
     }
+}
+
+/// Returns the keys of `layout` that type.
+pub fn typing_keys(layout: &KeyboardLayout) -> impl Iterator<Item = PartId> {
+    key_parts(layout)
+        .filter(move |part| part.kind == PartKind::Key && !layout.is_silent(part.id))
+        .map(|part| part.id)
 }
 
 #[cfg(test)]
@@ -455,6 +480,25 @@ mod tests {
             usual.action_of(layout, PartId(131)),
             default_action(layout, PartId(131))
         );
+    }
+
+    #[test]
+    fn control_config_keeps_the_macro_of_a_key_with_other_work() {
+        let g1 = PartId(131);
+        let recorded: Macro = "once quick 43+0 43-85".parse().unwrap();
+        let config = ControlConfig::default()
+            .with(ControlChange::MacroMode(g1, PlayMode::WhileHeld))
+            .with(ControlChange::MacroPauses(g1, true))
+            .with(ControlChange::MacroKeys(g1, recorded))
+            .with(ControlChange::Key(g1, Some(KeyAction::Macro)))
+            .with(ControlChange::Key(g1, None));
+
+        assert_eq!(
+            config.macros[&g1].to_string(),
+            "while_held recorded 43+0 43-85"
+        );
+        let text = format!("{config:?}");
+        assert!(!text.contains("67") && !text.contains("85"), "{text}");
     }
 
     #[test]

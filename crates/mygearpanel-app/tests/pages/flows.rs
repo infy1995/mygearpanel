@@ -13,9 +13,12 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
+use mygearpanel_app::key_editor::KeysMsg;
+use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OledInterval, OledMetric};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
+use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
     Brightness, Dpi, LiftOff, Lighting, PartId, PollingRate, RgbColor, Setting, SettingKind,
@@ -1147,6 +1150,118 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.click("Fn");
     assert!(app.shows(strings.key_is_fixed));
     assert_eq!(app.clickables(strings.volume_up), []);
+}
+
+/// Returns the app on the tab "Keys" of the keyboard, where Caps Lock plays a
+/// macro that is not recorded yet.
+fn app_with_macro() -> (TestApp, DeviceKey) {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.click(app.strings().keys);
+    app.click("Caps");
+    app.click(app.strings().key_macro);
+    app.effects();
+    (app, key)
+}
+
+#[test]
+fn keyboard_macro_is_recorded_and_plays_as_chosen() {
+    let (mut app, key) = app_with_macro();
+    let strings = app.strings();
+    let caps_lock = PartId(57);
+    let text = |app: &TestApp| {
+        let config = app.model().preferences.control_config(key);
+        config.macros.get(&caps_lock).map(ToString::to_string)
+    };
+    assert!(app.shows("Caps: Macro (nothing recorded yet)"));
+
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.click(strings.record);
+    assert_eq!(app.effects(), [Effect::StartRecording(key, caps_lock)]);
+    assert!(app.shows(strings.recording_hint));
+    // Nothing else can be chosen meanwhile.
+    for name in [strings.volume_up, strings.macro_while_held, "V"] {
+        assert_eq!(app.clickables(name), [], "{name}");
+    }
+    app.click(strings.stop_recording);
+    assert_eq!(app.effects(), [Effect::StopRecording]);
+    // It ends when the worker says so.
+    assert!(app.shows(strings.recording_hint));
+    let recorded = "once quick a2+0 43+100 43-50 a2-20";
+    app.worker(Msg::MacroRecorded(
+        key,
+        caps_lock,
+        recorded.parse().unwrap(),
+    ));
+
+    assert!(app.shows("Caps: Macro (Ctrl · C)"));
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config)]);
+    app.click(strings.macro_while_held);
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::MacroPauses(caps_lock, true)));
+    app.key(Key::Activate);
+    let expected = "while_held recorded a2+0 43+100 43-50 a2-20";
+    assert_eq!(text(&app).as_deref(), Some(expected));
+
+    // Other work for the key keeps the recording.
+    app.click(strings.volume_up);
+    assert_eq!(app.clickables(strings.record), []);
+    assert_eq!(app.clickables(strings.macro_while_held), []);
+    app.click(strings.key_macro);
+    assert!(app.shows("Caps: Macro (Ctrl · C)"));
+    assert_eq!(text(&app).as_deref(), Some(expected));
+}
+
+#[test]
+fn keyboard_macro_stays_when_nothing_is_recorded() {
+    let (mut app, key) = app_with_macro();
+    let strings = app.strings();
+    let caps_lock = PartId(57);
+    let recorded = "once quick 43+0 43-50".parse().unwrap();
+    app.worker(Msg::MacroRecorded(key, caps_lock, recorded));
+    app.effects();
+
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.key(Key::Activate);
+    app.worker(Msg::MacroRecorded(key, caps_lock, Macro::default()));
+
+    assert!(app.shows("Caps: Macro (C)"));
+    assert_eq!(app.clickables(strings.record).len(), 1);
+    assert_eq!(app.effects(), [Effect::StartRecording(key, caps_lock)]);
+}
+
+#[test]
+fn keyboard_macro_recording_ends_when_the_window_loses_the_focus() {
+    let (mut app, key) = app_with_macro();
+    let on_focus_lost = |app: &TestApp| app::shell_state(app.model()).on_focus_lost;
+    assert_eq!(on_focus_lost(&app), None, "only a recording cares");
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.key(Key::Activate);
+    app.effects();
+
+    app.worker(on_focus_lost(&app).unwrap());
+
+    assert_eq!(app.effects(), [Effect::StopRecording]);
+    app.worker(Msg::MacroRecorded(key, PartId(57), Macro::default()));
+    assert_eq!(on_focus_lost(&app), None);
+}
+
+#[test]
+fn keyboard_macro_recording_ends_on_another_tab() {
+    let (mut app, _) = app_with_macro();
+    let strings = app.strings();
+    app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
+    app.key(Key::Activate);
+    app.effects();
+
+    // The same tab again is no way out.
+    app.click(strings.keys);
+    assert_eq!(app.effects(), []);
+    app.click(strings.lighting);
+
+    assert_eq!(app.effects(), [Effect::StopRecording]);
 }
 
 #[test]

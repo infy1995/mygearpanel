@@ -10,8 +10,9 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
-use mygearpanel_app::key_actions::key_parts;
+use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::KeysMsg;
+use mygearpanel_app::macros::Macro;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
@@ -132,6 +133,7 @@ pub fn states(language: Language) -> Vec<State> {
     .into_iter()
     .chain(keyboard_states(language))
     .chain(controlled_keyboard_states(language))
+    .chain(macro_states(language))
     .chain(headset_states(language))
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
@@ -313,6 +315,37 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
     ]
 }
 
+/// Returns the states of the macro of a key, by name.
+fn macro_states(language: Language) -> Vec<(&'static str, Model)> {
+    let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        (
+            "keyboard-macro-empty",
+            keyboard(corsair_keyboard(), macro_steps(Vec::new())),
+        ),
+        (
+            "keyboard-macro-recording",
+            keyboard(
+                corsair_keyboard(),
+                macro_steps(vec![Msg::Keys(KeysMsg::Record)]),
+            ),
+        ),
+        (
+            "keyboard-macro-recorded",
+            keyboard(
+                corsair_keyboard(),
+                macro_steps(vec![
+                    Msg::Keys(KeysMsg::Record),
+                    Msg::MacroRecorded(corsair_keyboard().key, G1, long_macro()),
+                ]),
+            ),
+        ),
+    ]
+}
+
 /// Returns the states of the headset page, by name: every tab, with the
 /// headset on and off.
 fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
@@ -375,6 +408,33 @@ fn pick_key(id: u8) -> Msg {
     let mut keys = corsair_keyboard().layout.into_iter().flat_map(key_parts);
     let index = keys.position(|key| key.id == PartId(id));
     Msg::Keys(KeysMsg::Pick(MapPick::Part(index.unwrap())))
+}
+
+/// The first G key.
+const G1: PartId = PartId(131);
+
+/// Returns the steps to the page of G1, which plays a macro, and then `steps`.
+fn macro_steps(steps: Vec<Msg>) -> Vec<Msg> {
+    let key = corsair_keyboard().key;
+    let plays = ControlChange::Key(G1, Some(KeyAction::Macro));
+    let mut all = vec![
+        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::SelectTab(1),
+        pick_key(G1.0),
+        Msg::ChangeControl(key, plays),
+    ];
+    all.extend(steps);
+    all
+}
+
+/// Returns a macro of more and longer names than the page shows: Backspace,
+/// the number pad and more, one after the other.
+fn long_macro() -> Macro {
+    let codes = ["08", "a0", "5b", "6b", "14", "2e", "61", "62", "63"];
+    let steps = codes.map(|code| format!("{code}+0 {code}-50"));
+    format!("until_pressed recorded {}", steps.join(" "))
+        .parse()
+        .unwrap()
 }
 
 /// Returns the sample keyboard that keeps its settings itself.

@@ -411,6 +411,16 @@ fn handle_effect(
                 let _ = commands.send(Command::SetControl(device, control));
             }
         }
+        Effect::StartRecording(device, part) => {
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::StartRecording(device, part));
+            }
+        }
+        Effect::StopRecording => {
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::StopRecording);
+            }
+        }
         Effect::SetSessionPaused(paused) => {
             if let Some(commands) = commands {
                 let _ = commands.send(Command::SetSessionPaused(paused));

@@ -246,6 +246,8 @@ pub enum KeyAction {
     Press(KeyPress),
     /// A function.
     Function(KeyFunction),
+    /// The macro recorded for the key (`ControlConfig::macros`).
+    Macro,
 }
 
 impl KeyAction {
@@ -260,17 +262,18 @@ impl KeyAction {
             Self::Function(KeyFunction::BrighterKeys | KeyFunction::DimmerKeys) => {
                 Some(BRIGHTNESS_REPEAT_EVERY)
             }
-            Self::Nothing | Self::Function(_) => None,
+            Self::Nothing | Self::Function(_) | Self::Macro => None,
         }
     }
 }
 
-/// As in `app.txt`: `nothing`, `mute`, `key:ctrl+shift+43`; the last part is
+/// As in `app.txt`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the last part is
 /// a virtual-key code in hexadecimal.
 impl fmt::Display for KeyAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Nothing => f.write_str("nothing"),
+            Self::Macro => f.write_str("macro"),
             Self::Function(function) => f.write_str(function.as_key()),
             Self::Press(press) => {
                 f.write_str("key:")?;
@@ -291,6 +294,9 @@ impl FromStr for KeyAction {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text == "nothing" {
             return Ok(Self::Nothing);
+        }
+        if text == "macro" {
+            return Ok(Self::Macro);
         }
         let Some(keys) = text.strip_prefix("key:") else {
             return KeyFunction::ALL
@@ -409,7 +415,7 @@ pub fn code_of(part: PartId) -> Option<u16> {
 }
 
 /// Tells whether `code` is a key that can be chosen.
-fn is_key(code: u16) -> bool {
+pub(crate) fn is_key(code: u16) -> bool {
     (F13..=F24).contains(&code) || (0..=u8::MAX).any(|part| code_of(PartId(part)) == Some(code))
 }
 
@@ -447,7 +453,11 @@ mod tests {
             .toggled(Modifier::Win)
             .toggled(Modifier::Ctrl);
         assert_eq!(KeyAction::Press(shortcut).to_string(), "key:ctrl+win+43");
-        let mut actions = vec![KeyAction::Nothing, KeyAction::Press(shortcut)];
+        let mut actions = vec![
+            KeyAction::Nothing,
+            KeyAction::Macro,
+            KeyAction::Press(shortcut),
+        ];
         actions.extend(KeyFunction::ALL.map(KeyAction::Function));
         for action in actions {
             assert_eq!(action.to_string().parse(), Ok(action));

@@ -10,8 +10,12 @@
 //!
 //! The timers are that sign of life
 //! ([`ComputerControl::keep_alive_every`]) and, for a moment after the user did
-//! something, the gathering of wheel steps and the repeat of a held key. After
-//! a failure it waits to try again. No key and no button is written to the log.
+//! something, the gathering of wheel steps and the repeat of a held key. A macro
+//! has a timer while it plays, and a recording ends by itself. After a failure it
+//! waits to try again. No key and no button is written to the log.
+//!
+//! While a macro is recorded all keys that type are taken from the keyboard, so
+//! nothing is typed into Windows, and no key does its other work.
 
 use std::fmt;
 use std::mem;
@@ -23,11 +27,13 @@ use mygearpanel_core::{
 };
 
 use super::{
-    Command, DeviceFailure, Environment, FailedAction, FailureReason, Msg, Slot, Worker,
+    Command, DeviceFailure, Environment, FailedAction, FailureReason, Msg, Shown, Slot, Worker,
     is_link_error, outcome,
 };
-use crate::control::{ControlConfig, Output, WheelAction, WheelFilter};
-use crate::key_actions::{KeyAction, KeyFunction, REPEAT_AFTER, code_of};
+use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
+use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
+use crate::macros::{Macro, PlayMode, Player, Recorder};
+use crate::settings_store::DeviceKey;
 
 /// How long after a failure the control is tried again: once after each of
 /// them, then not until something changes.
@@ -38,6 +44,9 @@ const BRIGHTNESS_STEP: i32 = 5;
 
 /// How many of these steps a held key makes each time it repeats.
 const HELD_KEY_STEPS: i32 = 2;
+
+/// How long a macro is recorded at most: until then no key types.
+pub(super) const MAX_RECORDING: Duration = Duration::from_secs(60);
 
 /// The control over one keyboard.
 #[derive(Debug, Default)]
@@ -71,11 +80,24 @@ struct Session {
     /// When the keyboard must hear from the computer.
     keep_alive_at: Instant,
     wheel: WheelFilter,
-    /// The buttons that hold keys of Windows down, with their virtual-key
-    /// codes in the order they went down.
+    /// The buttons that hold keys of Windows down, themselves or with their
+    /// macro, with the virtual-key codes in the order they went down.
     held: Vec<(PartId, Vec<u16>)>,
     /// What the button pressed last does again while it is held.
     repeat: Option<Repeat>,
+    /// The macros being played, with their buttons.
+    players: Vec<(PartId, Player)>,
+    /// The macro being recorded.
+    recording: Option<Recording>,
+}
+
+/// A macro being recorded.
+struct Recording {
+    /// The key it is for.
+    part: PartId,
+    recorder: Recorder,
+    /// When it ends by itself; `None` until the keyboard stopped typing.
+    ends_at: Option<Instant>,
 }
 
 /// An action that repeats while a button is held.
@@ -99,21 +121,129 @@ impl Session {
             wheel: WheelFilter::default(),
             held: Vec::new(),
             repeat: None,
+            players: Vec::new(),
+            recording: None,
         }
     }
 
-    /// Returns what lets go of the keys `part` holds, last one first. A key
-    /// that another button holds too stays down.
+    /// Returns when something is due.
+    fn wakes_at(&self) -> Option<Instant> {
+        let repeat = self.repeat.as_ref().map(|repeat| repeat.at);
+        let recording = self.recording.as_ref();
+        [
+            Some(self.keep_alive_at),
+            self.wheel.due(),
+            repeat,
+            recording.and_then(|recording| recording.ends_at),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.players.iter().map(|(_, player)| player.due()))
+        .min()
+    }
+
+    /// Tells whether `press` makes a locked shortcut, together with the keys
+    /// that are held.
+    fn is_locked(&self, press: KeyPress) -> bool {
+        let held = self.held.iter().flat_map(|(_, codes)| codes);
+        let held: Vec<u16> = held.copied().collect();
+        press.is_locked(&held, self.locked.as_deref().unwrap_or_default())
+    }
+
+    /// Tells whether a button or a macro holds the key with this virtual-key
+    /// code.
+    fn holds(&self, code: u16) -> bool {
+        self.held.iter().any(|(_, codes)| codes.contains(&code))
+    }
+
+    /// Stops the macro of `part` and returns what lets go of the keys `part`
+    /// holds, last one first. A key that another button holds too stays down.
     fn release(&mut self, part: PartId) -> Vec<Output> {
-        let Some(at) = self.held.iter().position(|(held, _)| *held == part) else {
-            return Vec::new();
-        };
-        let (_, codes) = self.held.swap_remove(at);
+        self.players.retain(|(playing, _)| *playing != part);
+        let mut codes: Vec<u16> = Vec::new();
+        for (_, held) in self.held.extract_if(.., |(held, _)| *held == part) {
+            for code in held {
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
+            }
+        }
         codes
             .into_iter()
             .rev()
-            .filter(|code| !self.held.iter().any(|(_, others)| others.contains(code)))
+            .filter(|&code| !self.holds(code))
             .map(Output::KeyUp)
+            .collect()
+    }
+
+    /// Returns how the macro of `part` plays, if it does.
+    fn plays(&self, part: PartId) -> Option<PlayMode> {
+        let mut players = self.players.iter();
+        let (_, player) = players.find(|(playing, _)| *playing == part)?;
+        Some(player.played().mode)
+    }
+
+    /// Returns what the macros send now.
+    fn play(&mut self, now: Instant) -> Vec<Output> {
+        let mut players = mem::take(&mut self.players);
+        let mut outputs = Vec::new();
+        for (part, player) in &mut players {
+            for step in player.play(now) {
+                outputs.extend(self.play_step(*part, step));
+            }
+        }
+        players.retain(|(_, player)| !player.is_over());
+        self.players = players;
+        outputs
+    }
+
+    /// Returns `step` of the macro of `part` if Windows shall get it: no key
+    /// that makes a locked shortcut, and no release of a key that another
+    /// button still holds.
+    fn play_step(&mut self, part: PartId, step: Output) -> Option<Output> {
+        match step {
+            Output::KeyDown(code) => {
+                if self.is_locked(KeyPress::new(code)) {
+                    return None;
+                }
+                match self.held.iter_mut().find(|(held, _)| *held == part) {
+                    Some((_, codes)) => codes.push(code),
+                    None => self.held.push((part, vec![code])),
+                }
+            }
+            Output::KeyUp(code) => {
+                let at = self.held.iter().position(|(held, _)| *held == part)?;
+                let codes = &mut self.held[at].1;
+                let code_at = codes.iter().position(|&held| held == code)?;
+                codes.remove(code_at);
+                if codes.is_empty() {
+                    self.held.swap_remove(at);
+                }
+                if self.holds(code) {
+                    return None;
+                }
+            }
+            Output::Scroll(_) | Output::ScrollSideways(_) => {}
+        }
+        Some(step)
+    }
+
+    /// Stops the macros that are not those of `config` any more. Returns what
+    /// lets go of their keys.
+    fn stop_changed_macros(
+        &mut self,
+        layout: &KeyboardLayout,
+        config: &ControlConfig,
+    ) -> Vec<Output> {
+        let is_changed = |(part, player): &(PartId, Player)| {
+            let is_macro = config.action_of(layout, *part) == Some(KeyAction::Macro);
+            let changed = !is_macro || config.macros.get(part) != Some(player.played());
+            changed.then_some(*part)
+        };
+        let changed: Vec<PartId> = self.players.iter().filter_map(is_changed).collect();
+        changed
+            .into_iter()
+            .flat_map(|part| self.release(part))
             .collect()
     }
 }
@@ -130,13 +260,9 @@ impl fmt::Debug for Session {
 impl Controlled {
     /// Returns when the worker has something to do for the keyboard.
     pub(super) fn wakes_at(&self) -> Option<Instant> {
-        self.session.as_ref().map_or(self.retry_at, |session| {
-            let repeat = session.repeat.as_ref().map(|repeat| repeat.at);
-            [Some(session.keep_alive_at), session.wheel.due(), repeat]
-                .into_iter()
-                .flatten()
-                .min()
-        })
+        self.session
+            .as_ref()
+            .map_or(self.retry_at, Session::wakes_at)
     }
 
     /// Returns what stays when the same keyboard is found again.
@@ -151,6 +277,17 @@ impl Controlled {
     #[cfg(test)]
     pub(super) const fn is_locked(&self) -> bool {
         self.is_locked
+    }
+
+    /// Tells whether a macro is being recorded.
+    const fn is_recording(&self) -> bool {
+        matches!(
+            &self.session,
+            Some(Session {
+                recording: Some(_),
+                ..
+            })
+        )
     }
 
     /// Allows it again after failures.
@@ -270,6 +407,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if !is_ours {
                 // The driver forgets the buttons that were down.
                 self.release_keys(index);
+                self.end_recording(index);
                 with_control(&mut self.slots[index], |control| control.start())?;
             }
             let slot = &mut self.slots[index];
@@ -283,6 +421,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
         }
+        self.end_long_recording(index);
         self.follow_choices(index)?;
         let slot = &mut self.slots[index];
         slot.controlled.forgive();
@@ -299,6 +438,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.turn_wheel(index, action, steps);
         }
         self.repeat_held(index);
+        self.play_macros(index);
         Ok(())
     }
 
@@ -317,7 +457,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return Ok(());
         }
         let config = config.clone();
-        let has_keys = self.follow_keys(index, config.taken_keys(layout))?;
+        let has_keys = self.follow_keys_of(index, layout, &config)?;
+        if let Some(session) = self.slots[index].controlled.session.as_mut() {
+            let ups = session.stop_changed_macros(layout, &config);
+            self.send_to_windows(&ups);
+        }
         let is_locked = self.follow_lock(index, layout, &config)?;
         let frame = config.frame(layout, is_locked);
         let session = self.slots[index].controlled.session.as_ref();
@@ -334,6 +478,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         Ok(())
     }
 
+    /// Keeps the keys from typing that `config` changes, or all of them for a
+    /// recording. Returns `false` if the keyboard refused it just now.
+    fn follow_keys_of(
+        &mut self,
+        index: usize,
+        layout: &KeyboardLayout,
+        config: &ControlConfig,
+    ) -> Result<bool> {
+        if self.slots[index].controlled.is_recording() {
+            if self.follow_keys(index, typing_keys(layout).collect())? {
+                let session = self.slots[index].controlled.session.as_mut();
+                if let Some(recording) = session.and_then(|session| session.recording.as_mut()) {
+                    recording.ends_at.get_or_insert(self.now + MAX_RECORDING);
+                }
+                return Ok(true);
+            }
+            // It would type everything into Windows.
+            self.end_recording(index);
+        }
+        self.follow_keys(index, config.taken_keys(layout))
+    }
+
     /// Keeps `keys` from typing, and no others. Returns `false` if the
     /// keyboard refused it just now; everything else works without it.
     fn follow_keys(&mut self, index: usize, keys: Vec<PartId>) -> Result<bool> {
@@ -344,26 +510,21 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         // What the user did while a reply was awaited lies in the driver.
         self.events_waiting = true;
-        // The release of a key that types again would not be heard.
-        self.release_keys(index);
-        let refusal = match self.ask_twice(index, |control| control.take_keys(&keys)) {
-            Err(error @ Error::Protocol { .. }) => Some(error),
-            result => {
-                result?;
+        let before = before.unwrap_or_default();
+        let typing_again = before.iter().filter(|key| !keys.contains(key));
+        self.release_parts(index, typing_again);
+        let result = self.ask_twice(index, |control| control.take_keys(&keys));
+        let refusal = match result {
+            Ok(down) => {
+                // Windows does not hear the release of a key that is held.
+                let codes = down.into_iter().filter_map(code_of);
+                let ups: Vec<Output> = codes.map(Output::KeyUp).collect();
+                self.send_to_windows(&ups);
                 None
             }
+            Err(error @ Error::Protocol { .. }) => Some(error),
+            Err(error) => return Err(error),
         };
-        if refusal.is_none() {
-            // Windows does not hear the release of a key that was held.
-            let before = before.unwrap_or_default();
-            let ups: Vec<Output> = keys
-                .iter()
-                .filter(|key| !before.contains(key))
-                .filter_map(|&key| code_of(key))
-                .map(Output::KeyUp)
-                .collect();
-            self.send_to_windows(&ups);
-        }
         if let Some(session) = self.slots[index].controlled.session.as_mut() {
             session.taken = Some(keys);
             if let Some(error) = &refusal
@@ -426,11 +587,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Runs `action` on the control, once more if no answer came.
-    fn ask_twice(
+    fn ask_twice<R>(
         &mut self,
         index: usize,
-        action: impl Fn(&mut dyn ComputerControl) -> Result<()>,
-    ) -> Result<()> {
+        action: impl Fn(&mut dyn ComputerControl) -> Result<R>,
+    ) -> Result<R> {
         with_control(&mut self.slots[index], |control| match action(control) {
             Err(Error::Timeout) => action(control),
             result => result,
@@ -440,23 +601,136 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Does again what a held button does, once that is due.
     fn repeat_held(&mut self, index: usize) {
         let now = self.now;
-        let session = self.slots[index].controlled.session.as_mut();
-        let Some(repeat) = session.and_then(|session| session.repeat.as_mut()) else {
+        let Some(session) = self.slots[index].controlled.session.as_mut() else {
             return;
         };
-        if now < repeat.at {
+        let Some(repeat) = session.repeat.as_mut().filter(|repeat| now >= repeat.at) else {
             return;
-        }
+        };
         repeat.at = now + repeat.every;
         let action = repeat.action;
         match action {
+            // A macro may hold the other key of a locked shortcut by now.
+            KeyAction::Press(press) if session.is_locked(press) => {}
             KeyAction::Press(press) => {
                 // Only the key itself, as a real keyboard does it.
                 let last = press.codes().last().map(|&code| Output::KeyDown(code));
                 self.send_to_windows(last.as_slice());
             }
             KeyAction::Function(function) => self.do_function(index, function, HELD_KEY_STEPS),
-            KeyAction::Nothing => {}
+            KeyAction::Nothing | KeyAction::Macro => {}
+        }
+    }
+
+    /// Sends the keys of the macros that are due.
+    fn play_macros(&mut self, index: usize) {
+        if let Some(session) = self.slots[index].controlled.session.as_mut() {
+            let outputs = session.play(self.now);
+            self.send_to_windows(&outputs);
+        }
+    }
+
+    /// Starts the macro of `part`, whose key went down, or stops one that
+    /// plays until then.
+    fn press_macro(&mut self, index: usize, part: PartId) {
+        let slot = &mut self.slots[index];
+        let Some(session) = slot.controlled.session.as_mut() else {
+            return;
+        };
+        match session.plays(part) {
+            Some(PlayMode::UntilPressed) => {
+                let ups = session.release(part);
+                self.send_to_windows(&ups);
+            }
+            Some(PlayMode::Once | PlayMode::WhileHeld) => {}
+            None => {
+                let config = self.control_configs.get(&slot.key);
+                let recorded = config.and_then(|config| config.macros.get(&part));
+                if let Some(recorded) = recorded.filter(|recorded| !recorded.is_empty()) {
+                    let player = Player::new(recorded.clone(), self.now);
+                    session.players.push((part, player));
+                    self.play_macros(index);
+                }
+            }
+        }
+    }
+
+    /// Starts recording the macro of `part` of the keyboard `key`. If that is
+    /// not possible, the app hears at once that it ended.
+    pub(super) fn start_recording(&mut self, key: DeviceKey, part: PartId) {
+        self.stop_recording();
+        let index = self.slots.iter().position(|slot| slot.key == key);
+        if let Some(index) = index.filter(|&index| self.slots[index].controlled.session.is_some()) {
+            // Their releases are recorded and do nothing.
+            self.release_keys(index);
+            let controlled = &mut self.slots[index].controlled;
+            if let Some(session) = controlled.session.as_mut() {
+                session.recording = Some(Recording {
+                    part,
+                    recorder: Recorder::default(),
+                    ends_at: None,
+                });
+            }
+            // The next turn takes the keys from the keyboard.
+            controlled.refresh();
+        } else {
+            self.report(Msg::MacroRecorded(key, part, Macro::default()));
+        }
+    }
+
+    /// Ends the recording, if there is one.
+    pub(super) fn stop_recording(&mut self) {
+        for index in 0..self.slots.len() {
+            self.end_recording(index);
+        }
+    }
+
+    /// Ends the recording on a keyboard whose page is not shown any more.
+    pub(super) fn stop_hidden_recording(&mut self) {
+        for index in 0..self.slots.len() {
+            if self.shown != Shown::Device(self.slots[index].key) {
+                self.end_recording(index);
+            }
+        }
+    }
+
+    /// Ends a recording that the user forgot.
+    fn end_long_recording(&mut self, index: usize) {
+        let session = self.slots[index].controlled.session.as_ref();
+        let recording = session.and_then(|session| session.recording.as_ref());
+        let ends_at = recording.and_then(|recording| recording.ends_at);
+        if ends_at.is_some_and(|at| self.now >= at) {
+            self.end_recording(index);
+        }
+    }
+
+    /// Ends the recording and gives the app what was recorded. The next turn
+    /// lets the usual keys type again.
+    pub(super) fn end_recording(&mut self, index: usize) {
+        let slot = &mut self.slots[index];
+        let session = slot.controlled.session.as_mut();
+        if let Some(recording) = session.and_then(|session| session.recording.take()) {
+            slot.controlled.refresh();
+            let recorded = recording.recorder.finish();
+            let msg = Msg::MacroRecorded(slot.key, recording.part, recorded);
+            self.report(msg);
+        }
+    }
+
+    /// Records what the user does with a key; what is no key of Windows is
+    /// left out.
+    fn record(&mut self, index: usize, input: InputEvent) {
+        let (part, is_down) = match input {
+            InputEvent::Down(part) => (part, true),
+            InputEvent::Up(part) => (part, false),
+            InputEvent::Wheel(_) => return,
+        };
+        let session = self.slots[index].controlled.session.as_mut();
+        let recording = session.and_then(|session| session.recording.as_mut());
+        if let (Some(code), Some(recording)) = (code_of(part), recording)
+            && !recording.recorder.add(code, is_down, self.now)
+        {
+            self.end_recording(index);
         }
     }
 
@@ -485,6 +759,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Gives the control back and lets go of the keys that are held.
     pub(super) fn stop_control(&mut self, index: usize) {
+        self.end_recording(index);
         self.release_keys(index);
         let slot = &mut self.slots[index];
         if slot.controlled.session.take().is_none() || slot.device.is_none() {
@@ -517,8 +792,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Does what the user wants from a button or the wheel.
+    /// Does what the user wants from a button or the wheel, or records it.
     pub(super) fn take_input(&mut self, index: usize, input: InputEvent) {
+        if self.slots[index].controlled.is_recording() {
+            self.record(index, input);
+            return;
+        }
         let slot = &mut self.slots[index];
         let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return;
@@ -532,12 +811,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let Some(action) = action else {
                     return;
                 };
-                if let KeyAction::Press(press) = action {
-                    let held = session.held.iter().flat_map(|(_, codes)| codes);
-                    let held: Vec<u16> = held.copied().collect();
-                    if press.is_locked(&held, session.locked.as_deref().unwrap_or_default()) {
-                        return;
-                    }
+                if action != KeyAction::Macro {
+                    // Its macro still plays if the key got other work just now.
+                    let ups = session.release(part);
+                    self.send_to_windows(&ups);
+                }
+                let Some(session) = self.slots[index].controlled.session.as_mut() else {
+                    return;
+                };
+                if matches!(action, KeyAction::Press(press) if session.is_locked(press)) {
+                    return;
                 }
                 session.repeat = action.repeats_every().map(|every| Repeat {
                     part,
@@ -555,12 +838,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         self.send_to_windows(&downs);
                     }
                     KeyAction::Function(function) => self.do_function(index, function, 1),
+                    KeyAction::Macro => self.press_macro(index, part),
                 }
             }
             InputEvent::Up(part) => {
                 session.repeat.take_if(|repeat| repeat.part == part);
-                let ups = session.release(part);
-                self.send_to_windows(&ups);
+                // The other macros go on without their key.
+                if matches!(session.plays(part), None | Some(PlayMode::WhileHeld)) {
+                    let ups = session.release(part);
+                    self.send_to_windows(&ups);
+                }
             }
             InputEvent::Wheel(steps) => {
                 let action = self
@@ -572,12 +859,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Lets go of every key a button holds: its release will not be heard.
+    /// Stops what `parts` do and lets go of the keys they hold: their release
+    /// will not be heard, because they type again.
+    fn release_parts<'a>(&mut self, index: usize, parts: impl Iterator<Item = &'a PartId>) {
+        let Some(session) = self.slots[index].controlled.session.as_mut() else {
+            return;
+        };
+        let mut ups = Vec::new();
+        for &part in parts {
+            session.repeat.take_if(|repeat| repeat.part == part);
+            ups.extend(session.release(part));
+        }
+        self.send_to_windows(&ups);
+    }
+
+    /// Stops the macros and lets go of every key a button holds: its release
+    /// will not be heard.
     pub(super) fn release_keys(&mut self, index: usize) {
         let Some(session) = self.slots[index].controlled.session.as_mut() else {
             return;
         };
         session.repeat = None;
+        session.players.clear();
         let mut ups = Vec::new();
         while let Some(part) = session.held.last().map(|(part, _)| *part) {
             ups.extend(session.release(part));

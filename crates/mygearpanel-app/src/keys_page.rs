@@ -11,30 +11,40 @@ use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
 use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page::{TabState, button_when, map_part, part_label, tab_section, wheel_card};
+use crate::macros::{Macro, PlayMode};
 use crate::setting_rows::with_help;
+
+/// Most keys of a macro that the page names.
+const NAMED_KEYS: usize = 8;
+
+/// What the tab shows of the keys.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeysState<'a> {
+    /// The choices of the user.
+    pub control: &'a ControlConfig,
+    /// The key being changed.
+    pub editor: &'a KeyEditor,
+    /// Whether a macro is being recorded.
+    pub is_recording: bool,
+}
 
 /// Returns the tab with the keys and the control wheel. They can be changed
 /// only while MyGearPanel controls the keyboard.
 pub(crate) fn keys_tab(
     view: &DeviceView,
-    control: &ControlConfig,
-    editor: &KeyEditor,
+    keys: KeysState<'_>,
     state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
+    let control = keys.control;
     let enabled = view.connection.is_some() && control.enabled;
     let mut cards = Vec::new();
     if let Some(layout) = view.layout {
         // Without the control the drawing shows no key being changed.
         let nothing = KeyEditor::default();
-        let editor = if enabled { editor } else { &nothing };
-        cards.push(keys_card(
-            view,
-            layout,
-            (control, editor),
-            state.help,
-            strings,
-        ));
+        let editor = if enabled { keys.editor } else { &nothing };
+        let keys = KeysState { editor, ..keys };
+        cards.push(keys_card(view, layout, keys, state.help, strings));
         if layout.has_wheel {
             cards.push(wheel_card(view, control.wheel, enabled, strings));
         }
@@ -46,21 +56,31 @@ pub(crate) fn keys_tab(
 }
 
 /// Returns the card with the drawing and what the key picked on it does.
-/// Everything stays in its place while no key is picked.
+/// Everything stays in its place while no key is picked. During a recording
+/// only its end can be chosen.
 fn keys_card(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
-    (control, editor): (&ControlConfig, &KeyEditor),
+    keys: KeysState<'_>,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let enabled = view.connection.is_some() && control.enabled;
+    let KeysState {
+        control,
+        editor,
+        is_recording,
+    } = keys;
+    let enabled = view.connection.is_some() && control.enabled && !is_recording;
     // Fn can be picked to read why it cannot be changed.
     let is_fixed = key_parts(layout)
         .any(|part| editor.part() == Some(part.id) && part.kind == PartKind::Fixed);
     let part = editor.part().filter(|_| !is_fixed);
     let own = part.and_then(|part| control.keys.get(&part).copied());
-    let status = if editor.has_missed() {
+    let changeable = part.filter(|_| !is_recording);
+    let recorded = part.filter(|_| own == Some(KeyAction::Macro));
+    let status = if is_recording {
+        strings.recording_hint.to_owned()
+    } else if editor.has_missed() {
         strings.key_cannot_be_chosen.to_owned()
     } else if editor.is_choosing() {
         strings.choose_key_hint.to_owned()
@@ -75,8 +95,21 @@ fn keys_card(
         .title(strings.keys)
         .child(keys_map(layout, control, editor, enabled, strings))
         .child(Label::new(status))
-        .child(action_choices(view, part, own, strings))
-        .child(press_row(view, part, own, editor.is_choosing(), strings));
+        .child(action_choices(view, part, own, !is_recording, strings))
+        .child(press_row(
+            view,
+            changeable,
+            own,
+            editor.is_choosing(),
+            strings,
+        ))
+        .child(macro_row(view, control, recorded, is_recording, strings))
+        .child(pauses_switch(
+            view,
+            control,
+            recorded.and(changeable),
+            strings,
+        ));
     with_help(card, HelpTopic::Keys, strings.keys_hint, help).into()
 }
 
@@ -122,10 +155,32 @@ fn key_status(
         Some(KeyAction::Press(press)) => press.name(layout),
         Some(KeyAction::Function(function)) => function_name(function, strings).to_owned(),
         Some(KeyAction::Nothing) => strings.wheel_nothing.to_owned(),
+        Some(KeyAction::Macro) => {
+            let keys = control.macros.get(&part);
+            let keys = keys.map_or_else(String::new, |recorded| macro_keys(recorded, layout));
+            let keys = if keys.is_empty() {
+                strings.macro_is_empty
+            } else {
+                &keys
+            };
+            format!("{} ({keys})", strings.key_macro)
+        }
         None if layout.is_silent(part) => strings.wheel_nothing.to_owned(),
         None => strings.key_as_usual.to_owned(),
     };
     format!("{name}: {action}")
+}
+
+/// Returns the names of the first keys of `recorded`, e.g. `Ctrl · C`.
+fn macro_keys(recorded: &Macro, layout: &KeyboardLayout) -> String {
+    let mut pressed = recorded
+        .pressed()
+        .map(|code| KeyPress::new(code).name(layout));
+    let mut names: Vec<String> = pressed.by_ref().take(NAMED_KEYS).collect();
+    if pressed.next().is_some() {
+        names.push("...".to_owned());
+    }
+    names.join(" · ")
 }
 
 /// Returns the actions to choose from. The names do not fit in one row.
@@ -133,6 +188,7 @@ fn action_choices(
     view: &DeviceView,
     part: Option<PartId>,
     own: Option<KeyAction>,
+    enabled: bool,
     strings: &Strings,
 ) -> Element<Msg> {
     let key = view.key;
@@ -153,6 +209,11 @@ fn action_choices(
             Msg::Keys(KeysMsg::Choose(true)),
             matches!(own, Some(KeyAction::Press(_))),
         ),
+        (
+            strings.key_macro,
+            change(Some(KeyAction::Macro)),
+            own == Some(KeyAction::Macro),
+        ),
     ];
     options.extend(KeyFunction::ALL.map(|function| {
         let action = Some(KeyAction::Function(function));
@@ -162,8 +223,9 @@ fn action_choices(
             own == action,
         )
     }));
-    let rows = options
-        .chunks(4)
+    let (first, others) = options.split_at(5);
+    let rows = std::iter::once(first)
+        .chain(others.chunks(4))
         .map(|options| {
             let selected = options.iter().position(|&(_, _, is_current)| is_current);
             let selected = selected.filter(|_| part.is_some());
@@ -171,7 +233,7 @@ fn action_choices(
                 .iter()
                 .map(|(name, msg, _)| ((*name).to_owned(), msg.clone()));
             Choices::new(names, selected.unwrap_or(options.len()))
-                .enabled(part.is_some())
+                .enabled(part.is_some() && enabled)
                 .into()
         })
         .collect();
@@ -229,6 +291,69 @@ fn modifier_button(
             ControlChange::Key(part, Some(action)),
         ))
         .into()
+}
+
+/// Returns the row that records the macro of `part` and chooses how long it
+/// plays. `None` if the key has other work.
+fn macro_row(
+    view: &DeviceView,
+    control: &ControlConfig,
+    part: Option<PartId>,
+    is_recording: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let key = view.key;
+    let options = PlayMode::ALL.map(|mode| {
+        let name = match mode {
+            PlayMode::Once => strings.macro_once,
+            PlayMode::WhileHeld => strings.macro_while_held,
+            PlayMode::UntilPressed => strings.macro_until_pressed,
+        };
+        // Disabled choices send nothing.
+        let change = ControlChange::MacroMode(part.unwrap_or(PartId(0)), mode);
+        (name.to_owned(), Msg::ChangeControl(key, change))
+    });
+    let current = part.map(|part| {
+        control
+            .macros
+            .get(&part)
+            .map_or_default(|played| played.mode)
+    });
+    let selected = PlayMode::ALL.iter().position(|&mode| Some(mode) == current);
+    let modes = Choices::new(options, selected.unwrap_or(PlayMode::ALL.len()))
+        .enabled(part.is_some() && !is_recording);
+    let record = if is_recording {
+        button_when(
+            true,
+            strings.stop_recording,
+            Msg::Keys(KeysMsg::StopRecording),
+        )
+    } else {
+        button_when(part.is_some(), strings.record, Msg::Keys(KeysMsg::Record))
+    };
+    Element::row(vec![modes.into(), Element::spacer(), record])
+        .spacing(Space::S)
+        .align(Align::Center)
+}
+
+/// Returns the switch for the recorded pauses in the macro of `part`,
+/// disabled without one.
+fn pauses_switch(
+    view: &DeviceView,
+    control: &ControlConfig,
+    part: Option<PartId>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let played = part.and_then(|part| control.macros.get(&part));
+    let is_on = played.is_some_and(|played| played.has_pauses);
+    let switch = Switch::new(strings.macro_pauses, is_on);
+    if let Some(part) = part {
+        let change = ControlChange::MacroPauses(part, !is_on);
+        switch.on_toggle(Msg::ChangeControl(view.key, change))
+    } else {
+        switch
+    }
+    .into()
 }
 
 const fn function_name(function: KeyFunction, strings: &Strings) -> &'static str {

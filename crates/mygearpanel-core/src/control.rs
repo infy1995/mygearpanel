@@ -144,12 +144,17 @@ pub trait ComputerControl {
     /// other keys type and are not reported. A key that is held during the
     /// call is reported from its next press on.
     ///
+    /// Returns which of `keys` typed until now and are down, or may be down
+    /// because the device has not told yet: Windows got their press and will
+    /// not hear their release. After a call without an answer the next one
+    /// returns them too.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
     /// not in control or the device refuses it; the same keys type as before
     /// then. Returns a transport error if talking to the device fails.
-    fn take_keys(&mut self, keys: &[PartId]) -> Result<()>;
+    fn take_keys(&mut self, keys: &[PartId]) -> Result<Vec<PartId>>;
 
     /// Keeps `shortcuts` from working, and no others, until the next call or
     /// [`Self::stop`]. That brings back the shortcuts the device had for its

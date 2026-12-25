@@ -249,12 +249,18 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   seconds while it is in control. Other timers run only for a moment after the
   user did something: the steps of the wheel are gathered for 30 ms after a turn
   (`WheelFilter`; 100 ms for the brightness), and a changed key repeats while it
-  is held. A key-up that Windows does not take, as on a locked desktop, is sent
-  again after the unlock and before the next output. The worker gives the control
-  back when the user switches it off, on lock and sleep and at the exit; after a
-  crash the keyboard takes it back itself. The events of such a keyboard contain every key press. They stay
-  in the driver and the worker, are never logged, and their `Debug` output does
-  not show the key.
+  is held. A macro (`macros.rs`) is recorded in the worker: meanwhile the keyboard
+  types nothing at all, and the app hears only that it ended and what was
+  recorded (`Msg::MacroRecorded`), whether by the user, after a minute, or because
+  the page was left, the window lost the focus or the control was lost. A macro is
+  played with a timer that ends with it; all keys that are down are counted together, so it does not let go of
+  one that another button holds. A key-up that Windows does not take, as on a
+  locked desktop, is sent again after the unlock and before the next output. The
+  worker gives the control back when the user switches it off, on lock and sleep
+  and at the exit; after a crash the keyboard takes it back itself. The events of
+  such a keyboard contain every key press. They stay in the driver and the worker,
+  except for a recorded macro, are never logged, and their `Debug` output does not
+  show the key. A macro does not show its keys there either.
   The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
   iCUE, up to 25 a second. If iCUE runs as administrator or for another user,

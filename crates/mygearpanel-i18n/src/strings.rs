@@ -516,6 +516,26 @@ pub struct Strings {
     pub key_default: &'static str,
     /// Choice that makes a key press another one or a shortcut.
     pub key_or_shortcut: &'static str,
+    /// Choice that makes a key press the keys recorded for it: "Macro".
+    pub key_macro: &'static str,
+    /// What stands for the keys of a macro without any: "nothing recorded yet".
+    pub macro_is_empty: &'static str,
+    /// Button that starts recording a macro: "Record".
+    pub record: &'static str,
+    /// Button that ends the recording: "Stop". [`Self::recording_hint`] names
+    /// it.
+    pub stop_recording: &'static str,
+    /// Shown while a macro is recorded: how to end it. The keys do not work
+    /// meanwhile.
+    pub recording_hint: &'static str,
+    /// How long a macro plays: "Once".
+    pub macro_once: &'static str,
+    /// How long a macro plays: while its key is held.
+    pub macro_while_held: &'static str,
+    /// How long a macro plays: until its key is pressed again.
+    pub macro_until_pressed: &'static str,
+    /// Switch: the macro keeps the pauses between its keys as recorded.
+    pub macro_pauses: &'static str,
     /// Button that chooses the key of a shortcut on the drawing.
     pub choose_key: &'static str,
     /// Button that gives up what was started: "Cancel".

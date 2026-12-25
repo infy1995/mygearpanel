@@ -12,6 +12,10 @@ pub enum KeysMsg {
     Pick(MapPick),
     /// Starts (`true`) or gives up choosing the key to press.
     Choose(bool),
+    /// Starts recording the macro of the key being changed.
+    Record,
+    /// Ends the recording.
+    StopRecording,
 }
 
 /// The key being changed.

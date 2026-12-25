@@ -57,6 +57,15 @@ enum Control {
     Kept,
 }
 
+/// When the last report of the keys came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReportAge {
+    /// Before the driver took the control, or never.
+    Old,
+    /// Since the driver took the control.
+    Fresh,
+}
+
 /// A connected Corsair keyboard.
 pub struct CorsairKeyboard<T: Transport> {
     transport: T,
@@ -82,6 +91,11 @@ pub struct CorsairKeyboard<T: Transport> {
     /// The last report of the keys while the computer is in control. It holds
     /// what the user types and is only asked about keys that are taken.
     last_keys: Option<[u8; EVENT_LEN]>,
+    /// Whether that report tells what is down now.
+    last_keys_age: ReportAge,
+    /// The keys that were down, or may have been, when they stopped typing,
+    /// until [`ComputerControl::take_keys`] could tell.
+    taken_while_down: Vec<PartId>,
     /// When the control must be back, while it goes back.
     stop_by: Option<Instant>,
     /// What the user did and nobody collected yet, oldest first.
@@ -121,6 +135,8 @@ impl<T: Transport> CorsairKeyboard<T> {
             shortcuts_before: None,
             down: Vec::new(),
             last_keys: None,
+            last_keys_age: ReportAge::Old,
+            taken_while_down: Vec::new(),
             stop_by: None,
             inputs: VecDeque::new(),
         }
@@ -268,6 +284,7 @@ impl<T: Transport> CorsairKeyboard<T> {
         self.taken.clear();
         self.down.clear();
         self.last_keys = None;
+        self.taken_while_down.clear();
         self.inputs.clear();
         let given_back = self.try_twice(Self::give_control_back);
         given_back.and(restored)
@@ -304,6 +321,7 @@ impl<T: Transport> CorsairKeyboard<T> {
         match decode_event(report, &self.taken) {
             Some(KeyboardEvent::Down(down)) => {
                 self.last_keys = report.try_into().ok();
+                self.last_keys_age = ReportAge::Fresh;
                 let before = std::mem::replace(&mut self.down, down);
                 let released = before.iter().filter(|part| !self.down.contains(part));
                 let pressed = self.down.iter().filter(|part| !before.contains(part));
@@ -504,6 +522,7 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
             .and_then(|()| self.open_with(&encode_open_lighting(), &encode_close_lighting()));
         if started.is_ok() {
             self.control = Control::Kept;
+            self.last_keys_age = ReportAge::Old;
         } else {
             // The first error tells more than a second one.
             let _ = self.give_control_back();
@@ -543,18 +562,24 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
         self.request(&encode_frame(frame))
     }
 
-    fn take_keys(&mut self, keys: &[PartId]) -> Result<()> {
+    fn take_keys(&mut self, keys: &[PartId]) -> Result<Vec<PartId>> {
         self.check_control()?;
         let result = self.write_taken_keys(keys);
         if !matches!(result, Err(Error::Protocol { .. })) {
             let is_new = |key: &&PartId| !self.taken.contains(key);
             let new: Vec<PartId> = keys.iter().filter(is_new).copied().collect();
             // Windows got the press of a key that is held already.
-            self.down.extend(self.held_keys(&new));
+            let held = self.held_keys(&new);
+            self.down.extend(&held);
+            let may_be_down = match self.last_keys_age {
+                ReportAge::Fresh => held,
+                ReportAge::Old => new,
+            };
+            self.taken_while_down.extend(may_be_down);
             // Also without a reply: the request may have worked.
             self.taken = keys.to_vec();
         }
-        result
+        result.map(|()| std::mem::take(&mut self.taken_while_down))
     }
 
     fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()> {

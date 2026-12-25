@@ -199,8 +199,9 @@ pub(crate) const EN: Strings = Strings {
     controlled_by_app: "MyGearPanel",
     controlled_by_hint: "Colors, the G keys and the wheel work only while MyGearPanel controls the \
                          keyboard. The profiles and macros stored in the keyboard stop until you \
-                         switch back. MyGearPanel then receives every key press; it does not store \
-                         or send them. Some games do not allow programs that press keys for you.",
+                         switch back. MyGearPanel then receives every key press; it does not send \
+                         or store them, except for macros that you record. Some games do not \
+                         allow programs that press keys for you.",
     keys: "Keys",
     wheel_key_brightness: "Key brightness",
     wheel_volume: "Volume",
@@ -210,7 +211,7 @@ pub(crate) const EN: Strings = Strings {
     wheel_zoom: "Zoom",
     wheel_nothing: "Nothing",
     g_keys: "G keys",
-    keys_hint: "Click a key on the drawing and choose what it does; a dot marks the keys you changed. G1 to G6 work as the keys F13 to F18 until you change them: no ordinary keyboard has these, so they are free for shortcuts in other programs. Programs that run as administrator receive neither the G keys nor the keys you changed.",
+    keys_hint: "Click a key on the drawing and choose what it does; a dot marks the keys you changed. G1 to G6 work as the keys F13 to F18 until you change them: no ordinary keyboard has these, so they are free for shortcuts in other programs. Programs that run as administrator receive neither the G keys nor the keys you changed. A macro presses the keys you recorded. They are saved as text in the settings file, so do not record passwords. Some games forbid macros.",
     pick_a_key: "Click a key on the drawing to change what it does.",
     choose_key_hint: "Now click the key that should be pressed.",
     key_cannot_be_chosen: "This key cannot be chosen. Click another one.",
@@ -218,6 +219,15 @@ pub(crate) const EN: Strings = Strings {
     key_as_usual: "as usual",
     key_default: "Default",
     key_or_shortcut: "Key or shortcut",
+    key_macro: "Macro",
+    macro_is_empty: "nothing recorded yet",
+    record: "Record",
+    stop_recording: "Stop",
+    recording_hint: "Recording: press the keys, then click Stop with the mouse.",
+    macro_once: "Once",
+    macro_while_held: "While held",
+    macro_until_pressed: "Until pressed again",
+    macro_pauses: "Keep the recorded pauses",
     choose_key: "Choose key",
     cancel: "Cancel",
     volume_up: "Louder",
