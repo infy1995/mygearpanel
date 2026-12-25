@@ -1,21 +1,25 @@
-//! Reading properties of the keyboard: building requests, parsing replies.
+//! Properties of the keyboard: building requests, parsing replies.
 //!
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/corsair.md`.
 
 use std::fmt;
 
-use mygearpanel_core::{Error, PollingRate, Result};
+use mygearpanel_core::{Brightness, Error, PollingRate, Result, SettingKind};
 
 /// Length of a report of the control collection, with the report ID.
 pub const REPORT_LEN: usize = 1025;
 
 /// First byte of every request to the keyboard itself.
 const TARGET_KEYBOARD: u8 = 0x08;
+/// Command that writes a property.
+const COMMAND_WRITE: u8 = 0x01;
 /// Command that reads a property.
 const COMMAND_READ: u8 = 0x02;
 /// Status of a request that worked.
 const STATUS_OK: u8 = 0x00;
+/// Brightness steps of the keyboard in one percent.
+const STEPS_PER_PERCENT: u16 = 10;
 
 /// A property MyGearPanel may read.
 ///
@@ -25,6 +29,10 @@ const STATUS_OK: u8 = 0x00;
 pub enum Property {
     /// Report rate of the keyboard.
     PollingRate,
+    /// Brightness of all lights.
+    Brightness,
+    /// Who controls the keyboard.
+    Controller,
     /// Version of the firmware.
     FirmwareVersion,
 }
@@ -34,6 +42,8 @@ impl Property {
     const fn id(self) -> u8 {
         match self {
             Self::PollingRate => 0x01,
+            Self::Brightness => 0x02,
+            Self::Controller => 0x03,
             Self::FirmwareVersion => 0x13,
         }
     }
@@ -67,6 +77,69 @@ pub fn encode_read_property(property: Property) -> [u8; REPORT_LEN] {
     report
 }
 
+/// Who controls the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Controller {
+    /// The keyboard itself; it then refuses changes of its settings.
+    Keyboard,
+    /// A program on the computer.
+    Computer,
+}
+
+/// Builds the request that hands the control of the keyboard to `controller`.
+#[must_use]
+pub fn encode_set_controller(controller: Controller) -> [u8; REPORT_LEN] {
+    let number = match controller {
+        Controller::Keyboard => 1,
+        Controller::Computer => 2,
+    };
+    encode_write_property(Property::Controller, number)
+}
+
+/// Builds the request that sets the polling rate.
+///
+/// The keyboard leaves the USB bus after it and comes back.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidValue`] if the protocol has no number for `rate`.
+pub fn encode_set_polling_rate(rate: PollingRate) -> Result<[u8; REPORT_LEN]> {
+    let number = (1..=u16::MAX)
+        .zip(PollingRate::ALL)
+        .find_map(|(number, known)| (known == rate).then_some(number))
+        .ok_or_else(|| Error::InvalidValue {
+            setting: SettingKind::PollingRate,
+            reason: format!("the keyboard has no rate of {} Hz", rate.as_hz()),
+        })?;
+    Ok(encode_write_property(Property::PollingRate, number))
+}
+
+/// Builds the request that sets the brightness of all lights.
+#[must_use]
+pub fn encode_set_brightness(brightness: Brightness) -> [u8; REPORT_LEN] {
+    let steps = u16::from(brightness.get()) * STEPS_PER_PERCENT;
+    encode_write_property(Property::Brightness, steps)
+}
+
+/// Builds the request that writes `value` to `property`. Private, so only the
+/// properties with a function of their own can be written.
+// [0] report id 0x00  [1] target 0x08  [2] command 0x01  [3] property
+// [4] 0x00  [5..7] value (little endian)
+fn encode_write_property(property: Property, value: u16) -> [u8; REPORT_LEN] {
+    let mut report = [0; REPORT_LEN];
+    report[1] = TARGET_KEYBOARD;
+    report[2] = COMMAND_WRITE;
+    report[3] = property.id();
+    report[5..7].copy_from_slice(&value.to_le_bytes());
+    report
+}
+
+/// Tells whether `report` answers the same command as `request`.
+#[must_use]
+pub fn is_reply_to(request: &[u8; REPORT_LEN], report: &[u8]) -> bool {
+    report.first() == Some(&0x00) && report.get(2) == Some(&request[2])
+}
+
 /// Returns the four value bytes in the reply to a read request.
 ///
 /// The reply does not name the property, so the caller has to know which
@@ -78,6 +151,23 @@ pub fn encode_read_property(property: Property) -> [u8; REPORT_LEN] {
 /// answers another command or carries an error status.
 // [0] report id 0x00  [2] command 0x02  [3] status  [4..8] value
 pub fn decode_property(report: &[u8]) -> Result<[u8; 4]> {
+    check_reply(report, COMMAND_READ)?;
+    Ok([report[4], report[5], report[6], report[7]])
+}
+
+/// Checks that the keyboard accepted a write request.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if `report` has the wrong length or report ID,
+/// answers another command or carries an error status.
+// [0] report id 0x00  [2] command 0x01  [3] status
+pub fn decode_written(report: &[u8]) -> Result<()> {
+    check_reply(report, COMMAND_WRITE)
+}
+
+/// Checks that `report` is the reply to a `command` that worked.
+fn check_reply(report: &[u8], command: u8) -> Result<()> {
     if report.len() != REPORT_LEN {
         return Err(protocol_error(format!(
             "reply has {} bytes instead of {REPORT_LEN}",
@@ -90,19 +180,19 @@ pub fn decode_property(report: &[u8]) -> Result<[u8; 4]> {
             report[0]
         )));
     }
-    if report[2] != COMMAND_READ {
+    if report[2] != command {
         return Err(protocol_error(format!(
-            "reply answers command {:#04x}, not a read",
+            "reply answers command {:#04x}, not {command:#04x}",
             report[2]
         )));
     }
     if report[3] != STATUS_OK {
         return Err(protocol_error(format!(
-            "reading failed with status {:#04x}",
+            "command {command:#04x} failed with status {:#04x}",
             report[3]
         )));
     }
-    Ok([report[4], report[5], report[6], report[7]])
+    Ok(())
 }
 
 /// Returns the polling rate in the value of [`Property::PollingRate`].
@@ -119,6 +209,39 @@ pub fn decode_polling_rate(value: [u8; 4]) -> Result<PollingRate> {
         .and_then(|index| PollingRate::ALL.get(index))
         .copied()
         .ok_or_else(|| protocol_error(format!("unknown polling rate {number}")))
+}
+
+/// Returns the brightness in the value of [`Property::Brightness`], rounded
+/// to whole percent.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the value is above full brightness.
+// [0..4] 0 to 1000 (little endian)
+pub fn decode_brightness(value: [u8; 4]) -> Result<Brightness> {
+    let steps = u32::from_le_bytes(value);
+    let per_percent = u32::from(STEPS_PER_PERCENT);
+    if steps > u32::from(Brightness::MAX) * per_percent {
+        return Err(protocol_error(format!("unknown brightness {steps}")));
+    }
+    u8::try_from((steps + per_percent / 2) / per_percent)
+        .ok()
+        .and_then(|percent| Brightness::new(percent).ok())
+        .ok_or_else(|| protocol_error(format!("unknown brightness {steps}")))
+}
+
+/// Returns who has the control in the value of [`Property::Controller`].
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the number is not a known one.
+// [0..4] 1 the keyboard, 2 the computer (little endian)
+pub fn decode_controller(value: [u8; 4]) -> Result<Controller> {
+    match u32::from_le_bytes(value) {
+        1 => Ok(Controller::Keyboard),
+        2 => Ok(Controller::Computer),
+        number => Err(protocol_error(format!("unknown controller {number}"))),
+    }
 }
 
 /// Returns the version in the value of [`Property::FirmwareVersion`].
@@ -232,6 +355,61 @@ mod tests {
 
             assert!(matches!(result, Err(Error::Protocol { .. })));
         }
+    }
+
+    #[test]
+    fn every_polling_rate_is_read_back_as_it_was_set() {
+        for rate in PollingRate::ALL {
+            let request = encode_set_polling_rate(rate).unwrap();
+
+            let value = [request[5], request[6], 0, 0];
+
+            assert_eq!(decode_polling_rate(value).unwrap(), rate);
+        }
+    }
+
+    #[test]
+    fn decode_controller_unknown_number_is_rejected() {
+        let result = decode_controller([3, 0, 0, 0]);
+
+        assert!(matches!(result, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn decode_brightness_rounds_to_whole_percent() {
+        for (steps, percent) in [
+            (0_u32, 0),
+            (4, 0),
+            (5, 1),
+            (920, 92),
+            (996, 100),
+            (1000, 100),
+        ] {
+            let brightness = decode_brightness(steps.to_le_bytes()).unwrap();
+
+            assert_eq!(brightness.get(), percent);
+        }
+    }
+
+    #[test]
+    fn decode_brightness_above_full_is_rejected() {
+        for steps in [1001_u32, u32::MAX] {
+            let result = decode_brightness(steps.to_le_bytes());
+
+            assert!(matches!(result, Err(Error::Protocol { .. })));
+        }
+    }
+
+    #[test]
+    fn decode_written_accepts_only_a_write_that_worked() {
+        let mut accepted = [0; REPORT_LEN];
+        accepted[2] = 0x01;
+        let mut failed = accepted;
+        failed[3] = 0x03;
+
+        assert!(decode_written(&accepted).is_ok());
+        assert!(decode_written(&failed).is_err());
+        assert!(decode_written(&report(RATE_REPLY)).is_err());
     }
 
     #[test]

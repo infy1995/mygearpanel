@@ -1,0 +1,50 @@
+//! The Corsair keyboards MyGearPanel knows.
+
+use mygearpanel_core::DeviceKind;
+
+/// USB vendor ID of Corsair.
+pub const VENDOR_ID: u16 = 0x1B1C;
+
+/// Usage page of the vendor HID collections.
+const VENDOR_USAGE_PAGE: u16 = 0xFF42;
+
+/// Usage of the vendor collection that takes requests and sends the replies.
+const CONTROL_USAGE: u16 = 0x0001;
+
+/// Executable names of the iCUE processes that control the keyboard.
+pub const VENDOR_APP_PROCESSES: &[&str] = &["iCUE.exe"];
+
+/// Every known Corsair model.
+pub const MODELS: &[Model] = &[Model {
+    name: "K100 RGB",
+    product_id: 0x1B7D,
+    kind: DeviceKind::Keyboard,
+}];
+
+/// One known Corsair model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    /// Name shown to the user.
+    pub name: &'static str,
+    /// USB product ID.
+    pub product_id: u16,
+    /// What sort of peripheral this is.
+    pub kind: DeviceKind,
+}
+
+/// Tells whether a HID collection is the control collection of a Corsair
+/// keyboard. The events collection next to it reports every key the user
+/// presses, so the driver never opens it.
+#[must_use]
+pub fn is_control_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
+    vendor_id == VENDOR_ID && usage_page == VENDOR_USAGE_PAGE && usage == CONTROL_USAGE
+}
+
+/// Returns the known Corsair model for `product_id`, or `None`.
+#[must_use]
+pub fn model_for(product_id: u16) -> Option<Model> {
+    MODELS
+        .iter()
+        .copied()
+        .find(|model| model.product_id == product_id)
+}

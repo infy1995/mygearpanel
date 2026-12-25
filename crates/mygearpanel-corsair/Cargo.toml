@@ -1,6 +1,6 @@
 [package]
 name = "mygearpanel-corsair"
-description = "Protocol of the Corsair K100 RGB keyboard."
+description = "Driver for the Corsair K100 RGB keyboard."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

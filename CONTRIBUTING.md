@@ -75,7 +75,7 @@ crates/
                         the only crate that knows every driver
   mygearpanel-cli/      the `mygearpanel-cli` binary (documented in docs/CLI.md)
   mygearpanel-<vendor>/ one driver crate per vendor protocol
-                        (`mygearpanel-corsair`: K100 RGB replies, sends nothing
+                        (`mygearpanel-corsair`: K100 RGB, not used by the app
                         yet; `mygearpanel-logitech`: HID++ 2.0;
                         `mygearpanel-steelseries`: Apex OLED and RGB lighting;
                         `mygearpanel-turtlebeach`: Stealth Pro II headset)
