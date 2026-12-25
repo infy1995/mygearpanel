@@ -21,9 +21,12 @@ conflict, lightness wins or the owner decides.
 - **Ask on a timer only a device that never reports on its own.** Its protocol
   notes must show that with a measurement. Ask at most twice a second while
   its page is visible, and at most once a minute otherwise, only for a value
-  shown elsewhere (the battery). Never ask while the device is absent, the
-  session is locked, the computer sleeps or the vendor application runs. The
-  only other timer is the refresh of an OLED display that the user turned on.
+  shown elsewhere (the battery). Where its receiver keeps the changes until
+  they are fetched, they may be fetched twice a second while the window is
+  shown, if that sends the device nothing. Do neither while the device is
+  absent, the session is locked, the computer sleeps or the vendor application
+  runs. The only other timer is the refresh of an OLED display that the user
+  turned on.
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no
