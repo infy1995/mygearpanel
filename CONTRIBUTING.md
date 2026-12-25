@@ -16,8 +16,14 @@ cost next to nothing while nobody uses it. When a feature and lightness
 conflict, lightness wins or the owner decides.
 
 - **Idle means asleep.** Wait for an event (a device report, a Windows
-  notification, a command); never poll on a timer. A delay or a retry is fine
-  when an event started it and it ends by itself after a few steps.
+  notification, a command). A delay or a retry is fine when an event started
+  it and it ends by itself after a few steps.
+- **Ask on a timer only a device that never reports on its own.** Its protocol
+  notes must show that with a measurement. Ask at most twice a second while
+  its page is visible, and at most once a minute otherwise, only for a value
+  shown elsewhere (the battery). Never ask while the device is absent, the
+  session is locked, the computer sleeps or the vendor application runs. The
+  only other timer is the refresh of an OLED display that the user turned on.
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no
