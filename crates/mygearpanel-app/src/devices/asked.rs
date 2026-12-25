@@ -6,6 +6,8 @@
 //! the computer wakes up, and when the vendor application stops. In between
 //! only the battery is read, which also tells whether the device is on: the
 //! less of the app the user sees ([`Shown`]), the more rarely. While the
+//! window is shown, the changes the device reported are collected more often,
+//! without a question ([`Device::take_changes`]). While the
 //! session is locked, the computer sleeps or the vendor application runs
 //! nothing is asked and nothing wakes the worker (CONTRIBUTING.md, "Stay
 //! light").
@@ -29,6 +31,11 @@ pub const ASK_WHILE_WINDOW_SHOWN_EVERY: Duration = Duration::from_mins(1);
 /// that is off holds up the changes of the others for a quarter of a second
 /// each time, so not more often.
 pub const ASK_SHOWN_DEVICE_EVERY: Duration = Duration::from_secs(3);
+
+/// How often the changes that a connected device reported are collected while
+/// the window is shown: its sidebar also tells whether a microphone is muted.
+/// The device is not asked for anything then.
+pub const COLLECT_CHANGES_EVERY: Duration = Duration::from_millis(500);
 
 /// What the user sees of the app; a device that must be asked is asked the
 /// more often, the more of it is seen.
@@ -58,6 +65,11 @@ pub(super) struct NextQuestion {
     question: Question,
     /// When it is asked; `None` until something allows it again.
     due: Option<Instant>,
+    /// When the changes the device reported are collected; `None` while the
+    /// window is hidden. Counts only while a question is due.
+    collect: Option<Instant>,
+    /// When it answered the last question.
+    asked: Option<Instant>,
 }
 
 impl NextQuestion {
@@ -66,12 +78,19 @@ impl NextQuestion {
         Self {
             question: Question::Everything,
             due: Some(due),
+            collect: None,
+            asked: None,
         }
     }
 
-    /// Returns when the question is asked.
-    pub(super) const fn due(self) -> Option<Instant> {
+    fn is_question_due(self, now: Instant) -> bool {
+        self.due.is_some_and(|due| now >= due)
+    }
+
+    /// Returns when the worker has something to do for the device.
+    pub(super) fn wakes_at(self) -> Option<Instant> {
         self.due
+            .map(|due| self.collect.map_or(due, |collect| due.min(collect)))
     }
 }
 
@@ -102,7 +121,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 NextQuestion::everything(self.now)
             } else {
                 NextQuestion {
-                    due: Some(self.next_ask(index)),
+                    // One that is due in this turn is still asked.
+                    due: next
+                        .due
+                        .filter(|due| *due <= self.now)
+                        .or_else(|| Some(self.next_ask(index))),
+                    collect: self.next_collect().filter(|_| slot.connected),
                     ..next
                 }
             };
@@ -128,40 +152,43 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Asks the devices whose question is due.
+    /// Asks the devices whose question is due, and collects the changes that
+    /// the others reported.
     pub(super) fn ask_devices(&mut self, vendor_apps_checked: bool) {
         let now = self.now;
-        let is_due = |slot: &super::Slot| {
-            slot.device.is_some()
-                && slot
-                    .ask
-                    .and_then(NextQuestion::due)
-                    .is_some_and(|due| now >= due)
+        let has_question = |slot: &super::Slot| {
+            slot.next_question()
+                .is_some_and(|next| next.is_question_due(now))
         };
-        if !self.slots.iter().any(is_due) {
-            return;
-        }
-        // The vendor application would lose its answers to us, so look for it
-        // before every question; nothing tells when it starts.
-        if !vendor_apps_checked {
-            self.check_vendor_apps(now);
-        }
-        // An answer can take seconds, and the app waits only a moment for
-        // this thread when it exits.
-        if self.save_due.is_some() {
-            self.save_now();
+        if self.slots.iter().any(has_question) {
+            // The vendor application would lose its answers to us, so look
+            // for it before every question; nothing tells when it starts.
+            if !vendor_apps_checked {
+                self.check_vendor_apps(now);
+            }
+            // An answer can take seconds, and the app waits only a moment for
+            // this thread when it exits.
+            if self.save_due.is_some() {
+                self.save_now();
+            }
         }
         for index in 0..self.slots.len() {
-            if !is_due(&self.slots[index]) {
+            let Some(next) = self.slots[index].next_question() else {
+                continue;
+            };
+            let is_question = next.is_question_due(now);
+            if !is_question && next.wakes_at().is_none_or(|at| now < at) {
                 continue;
             }
             if self.session_paused || self.is_vendor_app_running(index) {
-                if let Some(next) = self.slots[index].ask.as_mut() {
-                    next.due = None;
-                }
-                continue;
+                self.slots[index].ask = Some(NextQuestion { due: None, ..next });
+            } else if is_question {
+                self.ask(index);
+            } else {
+                // Without looking for the vendor application: that costs 200
+                // times as much. The device tells when that is needed.
+                self.collect_changes(index);
             }
-            self.ask(index);
         }
     }
 
@@ -217,9 +244,43 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .any(|(app, _)| app.vendor_id() == vendor_id)
     }
 
+    /// Returns when the changes the devices reported are collected next.
+    fn next_collect(&self) -> Option<Instant> {
+        (self.shown != Shown::Nothing).then(|| self.now + COLLECT_CHANGES_EVERY)
+    }
+
+    /// Takes the changes the device in slot `index` reported.
+    fn collect_changes(&mut self, index: usize) {
+        let collect = self.next_collect();
+        let slot = &mut self.slots[index];
+        let (Some(next), Some(device)) = (slot.ask.as_mut(), slot.device.as_mut()) else {
+            return;
+        };
+        next.collect = collect;
+        match device.take_changes() {
+            Ok(is_outdated) => {
+                if is_outdated {
+                    // Perhaps the vendor application has just started. It is
+                    // looked for before the question, and until then nothing
+                    // more is taken from it. Not more often than on the page
+                    // of the device, should another program ask all the time.
+                    let soonest = next.asked.map(|at| at + ASK_SHOWN_DEVICE_EVERY);
+                    let due = soonest.map_or(self.now, |at| at.max(self.now));
+                    *next = NextQuestion::everything(due);
+                }
+                self.read_kept_settings(index);
+                self.publish();
+            }
+            // Not as expected: keep what is known.
+            Err(Error::Protocol { .. }) => {}
+            Err(error) => self.lose_link(index, &error),
+        }
+    }
+
     /// Asks the device in slot `index` what is due.
     fn ask(&mut self, index: usize) {
         let ask_again = self.next_ask(index);
+        let collect = self.next_collect();
         let slot = &mut self.slots[index];
         let (Some(next), Some(device)) = (slot.ask, slot.device.as_mut()) else {
             return;
@@ -238,6 +299,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 slot.ask = Some(NextQuestion {
                     question: Question::Battery,
                     due: Some(ask_again),
+                    collect,
+                    asked: Some(self.now),
                 });
                 slot.connected = true;
                 slot.lost_since = None;
@@ -253,6 +316,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Err(Error::Protocol { .. }) => {
                 slot.ask = Some(NextQuestion {
                     due: Some(ask_again),
+                    collect,
                     ..next
                 });
             }

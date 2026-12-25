@@ -11,7 +11,8 @@ use mygearpanel_core::{
 use crate::models::Model;
 use crate::protocol::{
     INPUT_REPORT_ID, INPUT_REPORT_LEN, Message, OUTPUT_REPORT_LEN, decode_frame,
-    decode_input_report, encode_read, encode_write, frame_start_after,
+    decode_input_report, encode_read, encode_write, frame_start_after, is_answer,
+    is_just_switched_on, message_start,
 };
 use crate::records::{
     KEY_BATTERY, KEY_CHARGING, Record, address, decode_value, decode_values, encode_value,
@@ -58,6 +59,8 @@ pub struct TurtleBeachHeadset<T: Transport> {
     refreshed: bool,
     /// Whether the last request got no answer.
     silent: bool,
+    /// Whether [`Device::take_changes`] tells to read the values again.
+    outdated: bool,
 }
 
 /// A request that waits for its answer.
@@ -85,6 +88,7 @@ impl<T: Transport> TurtleBeachHeadset<T> {
             values: BTreeMap::new(),
             refreshed: false,
             silent: false,
+            outdated: false,
         }
     }
 
@@ -151,12 +155,20 @@ impl<T: Transport> TurtleBeachHeadset<T> {
     /// Takes the reports that waited in the transmitter, so an answer is not
     /// joined to the rest of a frame whose end was lost.
     fn take_waiting_reports(&mut self) -> Result<()> {
+        self.empty_transmitter()?;
+        // The change in it is lost.
+        self.outdated |= !self.received.is_empty();
+        self.received.clear();
+        Ok(())
+    }
+
+    /// Takes over the values in all the reports that wait.
+    fn empty_transmitter(&mut self) -> Result<()> {
         for _ in 0..MAX_WAITING_REPORTS {
             if self.ask()?.is_none() {
                 break;
             }
         }
-        self.received.clear();
         Ok(())
     }
 
@@ -167,6 +179,8 @@ impl<T: Transport> TurtleBeachHeadset<T> {
         report[0] = INPUT_REPORT_ID;
         let len = self.transport.ask_input_report(&mut report)?;
         let payload = decode_input_report(&report[..len])?;
+        // Changes made before it was switched off may be missing.
+        self.outdated |= is_just_switched_on(&report[..len]);
         if payload.is_empty() {
             return Ok(None);
         }
@@ -183,9 +197,15 @@ impl<T: Transport> TurtleBeachHeadset<T> {
                 Err(_) => {
                     let next = frame_start_after(&self.received);
                     self.received.drain(..next);
+                    self.outdated = true;
                 }
             }
         }
+        self.outdated |= messages
+            .iter()
+            .map(|message| (message.first, &message.token[..]))
+            .chain(message_start(&self.received))
+            .any(|(first, token)| is_foreign_answer(first, token));
         for message in &messages {
             self.values.extend(decode_values(&message.payload));
         }
@@ -235,6 +255,9 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
                 reason: "the headset chooses this value itself".to_owned(),
             });
         };
+        // Before the new value: a notification that still waits holds an
+        // older one.
+        self.take_waiting_reports()?;
         let id = self.take_id();
         let request = Request {
             id,
@@ -319,11 +342,19 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
     }
 
     fn refresh(&mut self) -> Result<()> {
+        self.outdated = false;
         for records in Record::ALL.chunks(READS_AT_ONCE) {
             self.fetch(records)?;
         }
         self.refreshed = true;
         Ok(())
+    }
+
+    /// Empties the transmitter, which keeps the notifications until somebody
+    /// asks for them. The rest of a frame may come with a later call.
+    fn take_changes(&mut self) -> Result<bool> {
+        self.empty_transmitter()?;
+        Ok(std::mem::take(&mut self.outdated))
     }
 
     /// Never returns an event: the headset has to be asked. It only finds
@@ -335,6 +366,13 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
     fn wait_handles(&self) -> Vec<WaitHandle> {
         self.transport.wait_handles()
     }
+}
+
+/// Tells whether a message answers a request of another program: every token
+/// of this one starts with [`TOKEN_BASE`]. A reset has no token.
+fn is_foreign_answer(first: u8, token: &[u8]) -> bool {
+    let own = TOKEN_BASE.to_le_bytes();
+    is_answer(first) && !token.is_empty() && !token.ends_with(&own[5..])
 }
 
 /// Returns the ID of the first request.

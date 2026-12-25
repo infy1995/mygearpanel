@@ -173,7 +173,7 @@ Observed but not understood. Never send these to a device.
 - A frame that starts with `05 5D` instead of `05 5B` comes when the headset is
   switched on.
 - Whether the subscriptions to changes survive switching the headset off. The
-  driver reads everything again.
+  driver reads everything again when a report has the flag `80`.
 - Whether a session needs a first message. The vendor application starts with
   a frame that has `07 1c` in place of `02 99` and the single byte `00`, and
   the headset answers with the same bytes.

@@ -198,6 +198,20 @@ pub trait Device {
         Ok(())
     }
 
+    /// Takes over the changes that a device which
+    /// [must be asked](Self::must_be_asked) has reported since the last
+    /// request, without sending it anything; [`Self::read`] then returns the
+    /// new values. Returns whether everything should be read again: changes may
+    /// have been missed, or another program uses the device and would miss
+    /// its answers. The default does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport error if the link of the device is gone.
+    fn take_changes(&mut self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Tells whether the device holds its link open but is not connected to
     /// a mouse yet (a mouse that is paired and asleep). The caller must not
     /// talk to such a device, and [`DeviceEvent::Connected`] from it means

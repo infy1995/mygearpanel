@@ -241,12 +241,18 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   rounds the gains of its equalizers), so the page shows the asked value only
   until `Msg::SettingTaken`, and then what the device has. One that never
   reports on its own (`Device::must_be_asked`, the same headset) is asked by
-  the worker (`devices/asked.rs`): for everything when it is found, when the window is
-  shown or its page opened, after unlocking or waking the computer and when
-  its vendor app stopped; for the battery, which also tells whether it is
-  on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),
+  the worker (`devices/asked.rs`): for everything when it is found, when the
+  window is shown or its page opened, after unlocking or waking the computer
+  and when its vendor app stopped; for the battery, which also tells whether it
+  is on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),
   every minute on the other pages (`ASK_WHILE_WINDOW_SHOWN_EVERY`) and every
   5 minutes while the window is hidden or minimized (`ASK_BATTERY_EVERY`).
+  Its transmitter keeps its changes until they are fetched. While the window
+  is shown and it is on, the worker does so twice a second
+  (`COLLECT_CHANGES_EVERY`, `Device::take_changes`), which sends nothing to it.
+  When it finds an answer to another program, a gap or a headset that was just
+  switched on, it takes nothing more until it has looked for the vendor app and
+  read everything again, at most every 3 seconds.
   The window tells the app when it comes on the screen or leaves it, and
   `app::shown` tells the worker what the user sees (`Command::SetShown`).
   While the session is locked, the computer sleeps or the vendor app runs it

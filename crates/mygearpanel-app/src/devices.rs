@@ -72,7 +72,10 @@ use crate::wake::{CommandInbox, Wake};
 mod asked;
 
 use asked::NextQuestion;
-pub use asked::{ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, Shown};
+pub use asked::{
+    ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, COLLECT_CHANGES_EVERY,
+    Shown,
+};
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -654,6 +657,11 @@ impl Slot {
         self.device.is_some() && (self.connected || self.ask.is_some())
     }
 
+    /// Returns the next question; `None` while there is no handle to ask it.
+    fn next_question(&self) -> Option<NextQuestion> {
+        self.ask.filter(|_| self.device.is_some())
+    }
+
     /// Returns when the device is forgotten, or `None` while it has a
     /// handle.
     fn forget_at(&self) -> Option<Instant> {
@@ -1045,7 +1053,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .chain(
                 self.slots
                     .iter()
-                    .map(|slot| slot.ask.and_then(NextQuestion::due)),
+                    .map(|slot| slot.ask.and_then(NextQuestion::wakes_at)),
             )
             .flatten()
             .min()
@@ -6234,6 +6242,10 @@ mod tests {
         unplugged: bool,
         battery: u8,
         monitoring: u8,
+        /// How often its changes were collected.
+        collected: u32,
+        /// Whether it should be read again then.
+        outdated: bool,
         /// Runs during every question.
         during_call: Option<Box<dyn FnMut() + Send>>,
     }
@@ -6332,6 +6344,15 @@ mod tests {
 
         fn refresh(&mut self) -> mygearpanel_core::Result<()> {
             self.call("refresh").map(|_| ())
+        }
+
+        fn take_changes(&mut self) -> mygearpanel_core::Result<bool> {
+            let mut state = self.state.lock().unwrap();
+            state.collected += 1;
+            if state.unplugged {
+                return Err(Error::Disconnected);
+            }
+            Ok(state.outdated)
         }
 
         fn poll_event(
@@ -6566,6 +6587,124 @@ mod tests {
             harness.turn_at(at);
             assert_eq!(take_calls(&state), ["battery"], "{shown:?}");
         }
+    }
+
+    #[test]
+    fn headset_change_appears_on_its_page_without_a_question() {
+        let dir = TempDir::new("headset-change");
+        let (mut harness, state) = headset_harness(&dir);
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at(Duration::from_secs(1));
+        take_calls(&state);
+        state.lock().unwrap().monitoring = 30;
+        let checks = harness.g_hub_checks();
+
+        harness.turn_at(Duration::from_secs(1) + COLLECT_CHANGES_EVERY);
+
+        // Looking for the vendor app costs much more than collecting.
+        assert_eq!(harness.g_hub_checks(), checks);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.settings, [monitoring(30)]);
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert_eq!(
+            wait_timeouts(&harness).last(),
+            Some(&Some(COLLECT_CHANGES_EVERY))
+        );
+    }
+
+    #[test]
+    fn headset_that_answers_another_program_is_left_alone() {
+        let dir = TempDir::new("headset-shared");
+        let (mut harness, state) = headset_harness(&dir);
+        harness.show(Shown::Device(KEY));
+        let asked = Duration::from_secs(1);
+        harness.turn_at(asked);
+        take_calls(&state);
+        harness.swarm.store(true, Ordering::SeqCst);
+        state.lock().unwrap().outdated = true;
+
+        // Nothing more is taken from the other program until it is looked for.
+        for halves in 1..=6 {
+            harness.turn_at(asked + COLLECT_CHANGES_EVERY * halves);
+        }
+
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.connection, None);
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert_eq!(state.lock().unwrap().collected, 1);
+    }
+
+    #[test]
+    fn headset_with_missed_values_is_read_again_but_not_all_the_time() {
+        let dir = TempDir::new("headset-read-again");
+        let (mut harness, state) = headset_harness(&dir);
+        harness.show(Shown::Device(KEY));
+        harness.turn_at(Duration::from_secs(1));
+        take_calls(&state);
+        state.lock().unwrap().outdated = true;
+
+        for halves in 1..=12 {
+            harness.turn_at(Duration::from_secs(1) + COLLECT_CHANGES_EVERY * halves);
+        }
+
+        assert_eq!(
+            take_calls(&state),
+            ["battery", "refresh", "battery", "refresh"]
+        );
+    }
+
+    #[test]
+    fn headset_is_read_when_the_window_opens_on_another_page_in_the_same_turn() {
+        let dir = TempDir::new("headset-shown-twice");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        harness.show(Shown::Window);
+        harness.show(Shown::Device(KEY));
+        harness.turn_at(Duration::from_secs(1));
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+    }
+
+    #[test]
+    fn headset_changes_are_collected_only_while_the_window_is_shown_and_it_is_on() {
+        let dir = TempDir::new("headset-collect");
+        let (mut harness, state) = headset_harness(&dir);
+        let mut at = Duration::from_secs(1);
+        let mut collected = |harness: &mut Harness| {
+            harness.turn_at(at);
+            state.lock().unwrap().collected = 0;
+            for _ in 0..4 {
+                at += COLLECT_CHANGES_EVERY;
+                harness.turn_at(at);
+            }
+            state.lock().unwrap().collected
+        };
+
+        for (shown, times) in [
+            (Shown::Device(HEADSET_KEY), 4),
+            (Shown::Device(KEY), 4),
+            (Shown::Window, 4),
+            (Shown::Nothing, 0),
+            (Shown::Window, 4),
+        ] {
+            harness.show(shown);
+            assert_eq!(collected(&mut harness), times, "{shown:?}");
+        }
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness
+            .commands
+            .send(Command::SetSessionPaused(true))
+            .unwrap();
+        assert_eq!(collected(&mut harness), 0, "locked");
+        harness
+            .commands
+            .send(Command::SetSessionPaused(false))
+            .unwrap();
+        state.lock().unwrap().off = true;
+        assert_eq!(collected(&mut harness), 0, "switched off");
+        harness.show(Shown::Device(KEY));
+        assert_eq!(collected(&mut harness), 0, "switched off, another page");
     }
 
     #[test]

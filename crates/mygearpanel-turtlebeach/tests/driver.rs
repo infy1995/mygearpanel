@@ -395,6 +395,135 @@ mod tests {
     }
 
     #[test]
+    fn take_changes_follows_notifications_and_sends_nothing() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.take_requests();
+        link.notify("Mic", r#""600":"1""#);
+        // The end of this one has not arrived yet.
+        link.notify("SAF", r#""700":"1","710":"40","720":"1","730":"2""#);
+        let rest = link.0.borrow_mut().reports.pop_back().unwrap();
+
+        assert!(!headset.take_changes().unwrap());
+        assert_eq!(
+            read(&mut headset, HeadsetSettingKind::MicMuted),
+            HeadsetSetting::MicMuted(true)
+        );
+        link.0.borrow_mut().reports.push_back(rest);
+        headset.take_changes().unwrap();
+
+        assert_eq!(
+            read(&mut headset, HeadsetSettingKind::NoiseGate),
+            HeadsetSetting::NoiseGate(true)
+        );
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn take_changes_notices_an_answer_to_another_program() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        assert!(!headset.take_changes().unwrap());
+
+        let answer = r#"{"OR":"Btn","KVP":{"b20":"0"}}"#;
+        link.0
+            .borrow_mut()
+            .queue(0x68, 0x45, &[0, 9, 1, 2, 3, 4, 5, 6, 7, 8], answer);
+
+        assert!(headset.take_changes().unwrap());
+        assert!(!headset.take_changes().unwrap());
+    }
+
+    /// The answer to a request of another program, which takes several
+    /// reports.
+    fn answer_to_another_program(link: &Link) {
+        let content = link.0.borrow().records["SAF"].clone();
+        let ids = [0, 9, 1, 2, 3, 4, 5, 6, 7, 8];
+        link.0.borrow_mut().queue(0x68, 0x45, &ids, &content);
+        assert!(link.0.borrow().reports.len() > 1);
+    }
+
+    #[test]
+    fn take_changes_with_only_the_start_of_a_foreign_answer_wants_a_new_read() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        assert!(!headset.take_changes().unwrap());
+
+        answer_to_another_program(&link);
+        link.0.borrow_mut().reports.truncate(1);
+
+        assert!(headset.take_changes().unwrap());
+        assert!(!headset.take_changes().unwrap());
+    }
+
+    #[test]
+    fn take_changes_without_the_start_of_an_answer_wants_a_new_read() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+
+        answer_to_another_program(&link);
+        link.0.borrow_mut().reports.pop_front();
+
+        assert!(headset.take_changes().unwrap());
+        assert!(!headset.take_changes().unwrap());
+    }
+
+    #[test]
+    fn take_changes_does_not_mind_a_late_answer_to_the_driver() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+
+        let mut ids = vec![0, 9];
+        ids.extend_from_slice(&0x4D47_5000_0053_4146_u64.to_le_bytes());
+        let content = link.0.borrow().records["SAF"].clone();
+        link.0.borrow_mut().queue(0x68, 0x45, &ids, &content);
+        let rest = link.0.borrow_mut().reports.split_off(1);
+
+        assert!(!headset.take_changes().unwrap());
+        link.0.borrow_mut().reports.extend(rest);
+        assert!(!headset.take_changes().unwrap());
+    }
+
+    #[test]
+    fn take_changes_after_switching_on_wants_a_new_read() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        assert!(!headset.take_changes().unwrap());
+
+        link.0.borrow_mut().switched_on = true;
+        assert!(headset.take_changes().unwrap());
+
+        headset.battery().unwrap();
+        headset.refresh().unwrap();
+        assert!(!headset.take_changes().unwrap());
+    }
+
+    #[test]
+    fn apply_twice_keeps_the_second_value_when_the_first_notification_is_late() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        for (percent, values) in [(30, r#""620":"30""#), (60, r#""620":"60""#)] {
+            link.0.borrow_mut().notification =
+                Some(format!(r#"{{"UP":"Mic","KVP":{{{values}}}}}"#));
+            let setting = HeadsetSetting::MicMonitoring(level(percent));
+
+            headset.apply(Setting::Headset(setting)).unwrap();
+
+            assert_eq!(
+                read(&mut headset, HeadsetSettingKind::MicMonitoring),
+                setting
+            );
+        }
+    }
+
+    #[test]
     fn apply_writes_one_value_and_remembers_it() {
         let link = Link::new();
         let mut headset = link.driver();

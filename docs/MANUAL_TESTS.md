@@ -143,13 +143,14 @@ still to be done by hand.
     a click. Change one setting on each tab (Sound,
     Microphone, Controls, Device) and put it back: the headset follows, and
     after hiding and showing the window the page shows the same values. Drag
-    a band of each equalizer: the value follows the mouse, and after the release
-    the preset is "Custom"; choose a preset: all bands move to it. Mute
-    the microphone by moving it with the Microphone tab open: within a few
-    seconds a badge beside the title and an icon in the device list say so, and
-    both go away when it is unmuted. Turn
-    the wheel or press the button, then hide and show the window: the page
-    shows what changed.
+    a band of each equalizer: the value follows the mouse, and after the
+    release the preset is "Custom"; choose a preset: all bands move to it.
+    Mute the microphone by moving it with the Microphone tab open: within a
+    second a badge beside the title and an icon in the device list say so, and
+    both go away when it is unmuted. The icon does the same while the page of
+    a mouse is open. Turn the wheel or press the button: the page follows
+    within a second. Unplug the transmitter with the window open: the CPU use
+    in Task Manager stays near zero.
 
 ## Results
 

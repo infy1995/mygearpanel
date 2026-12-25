@@ -52,7 +52,7 @@ impl Message {
     /// ID of the request it answers. Other messages count their own IDs.
     #[must_use]
     pub const fn is_answer(&self) -> bool {
-        self.first & 0x20 != 0
+        is_answer(self.first)
     }
 
     /// Tells whether the request was carried out (code class 2).
@@ -96,6 +96,12 @@ pub fn encode_write(id: u16, token: u64, key: u16, value: i16) -> [u8; OUTPUT_RE
     message.push(PAYLOAD_MARKER);
     message.extend_from_slice(format!("{{\"0x{key:x}\":\"{value}\"}}").as_bytes());
     encode_report(&message)
+}
+
+/// Tells whether the headset was switched on and the computer has sent
+/// nothing since; see [`decode_input_report`] for the bytes.
+pub fn is_just_switched_on(report: &[u8]) -> bool {
+    report.get(2) == Some(&0x80)
 }
 
 /// Returns the piece of a frame that one input report carries.
@@ -143,6 +149,18 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Option<Frame>> {
     Ok(Some(Frame { message, len }))
 }
 
+/// Returns the first byte and the token of the message in a frame whose end
+/// has not arrived yet; `None` if even they have not, or if it carries none.
+pub fn message_start(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let message = bytes
+        .get(FRAME_HEADER_LEN..)?
+        .strip_prefix(&MESSAGE_START)?;
+    let [first, _, _, _, rest @ ..] = message else {
+        return None;
+    };
+    Some((*first, rest.get(..usize::from(first & 0x0F))?))
+}
+
 /// Returns the position of the next possible frame in `bytes`, whose first
 /// byte is skipped; all of them if there is none.
 pub fn frame_start_after(bytes: &[u8]) -> usize {
@@ -153,6 +171,12 @@ pub fn frame_start_after(bytes: &[u8]) -> usize {
             rest[..len] == INPUT_FRAME_START[..len]
         })
         .unwrap_or(bytes.len())
+}
+
+/// Tells whether a message with this first byte is an answer
+/// ([`Message::is_answer`]).
+pub const fn is_answer(first: u8) -> bool {
+    first & 0x20 != 0
 }
 
 /// Builds the part every request starts with.
