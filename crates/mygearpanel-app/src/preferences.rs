@@ -832,10 +832,10 @@ mod tests {
         // Damaged macros, a field of a newer version and lines of no profile.
         let of_none = "control.1b1c:1b7d.enabled = maybe\n\
                        control.1b1c:1b7d.profile = two\n\
-                       control.1b1c:1b7d.p6.effect = rain\n\
+                       control.1b1c:1b7d.p6.effect = snow\n\
                        control.1b1c:1b7e.macro.131 = once quick 44+0\n\
                        control.1b1c:1b7e.p2.macro.131 = once quick 45+0\n\
-                       effect = rain\n";
+                       effect = snow\n";
         let text = |lines: &[&str]| {
             let lines = lines
                 .iter()
@@ -846,7 +846,7 @@ mod tests {
             "macro.131 = once quick 41+0",
             "p2.macro.131 = once quick 42+0",
             "p3.macro.131 = once quick 43+0",
-            "p3.effect = rain",
+            "p3.effect = snow",
         ]);
         let known = text(&["p2.color = #020000", "p3.color = #030000"]);
         let kept_after = |index| {
@@ -860,7 +860,7 @@ mod tests {
         };
 
         let (a, b) = ("macro.131 = once quick 41+0", "macro.131 = once quick 42+0");
-        let (c, effect) = ("p2.macro.131 = once quick 43+0", "p2.effect = rain");
+        let (c, effect) = ("p2.macro.131 = once quick 43+0", "p2.effect = snow");
         assert_eq!(kept_after(0), of_none.to_owned() + &text(&[b, c, effect]));
         assert_eq!(kept_after(1), of_none.to_owned() + &text(&[a, c, effect]));
         let second = format!("p2.{b}");
@@ -884,6 +884,8 @@ mod tests {
             "control.1b1c:1b7d.effect = wave rainbow right 2\n",
             "control.1b1c:1b7d.effect_all = true\n",
             "control.1b1c:1b7d.p2.effect = glow #ff0000 3\n",
+            "control.1b1c:1b7d.p3.effect = rain #ff0000 #0000ff 1\n",
+            "control.1b1c:1b7d.p4.effect = spiral rainbow 2\n",
         ];
 
         let preferences = Preferences::parse(&lines.concat());
@@ -895,7 +897,12 @@ mod tests {
             .collect();
         assert_eq!(
             effects,
-            [(EffectKind::Wave, true), (EffectKind::KeyGlow, false)]
+            [
+                (EffectKind::Wave, true),
+                (EffectKind::KeyGlow, false),
+                (EffectKind::Rain, false),
+                (EffectKind::Spiral, false),
+            ]
         );
         let text = preferences.to_text();
         assert!(lines.iter().all(|line| text.contains(line)), "{text}");

@@ -570,11 +570,21 @@ fn effect_rows(
     let key = view.key;
     let effect = control.effect;
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
-    let kinds = EffectKind::ALL.map(|kind| {
-        let msg = change(LightEffect { kind, ..effect });
-        (effect_name(kind, strings).to_owned(), msg)
+    // One row would be too wide for the smallest window.
+    let half = EffectKind::ALL.len().div_ceil(2);
+    let kinds = EffectKind::ALL.chunks(half).map(|kinds| {
+        let options = kinds.iter().map(|&kind| {
+            let msg = change(LightEffect { kind, ..effect });
+            (effect_name(kind, strings).to_owned(), msg)
+        });
+        let chosen = kinds.iter().position(|&kind| kind == effect.kind);
+        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
+        choices.enabled(enabled).into()
     });
-    let kind = EffectKind::ALL.iter().position(|&kind| kind == effect.kind);
+    let kinds = Element::column(vec![
+        Label::new(strings.effect).role(TextRole::Caption).into(),
+        Element::column(kinds.collect()).spacing(Space::S),
+    ]);
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {
             Speed::Slow => strings.speed_slow,
@@ -609,6 +619,7 @@ fn effect_rows(
     let wave = WaveColors::ALL.iter().position(|&wave| wave == effect.wave);
     let is_moving = enabled && effect.kind != EffectKind::Static;
     let is_wave = enabled && effect.kind == EffectKind::Wave;
+    let has_rainbow = enabled && effect.kind.has_rainbow();
     let swatches = |caption, at: usize| {
         let is_used = enabled && at < effect.color_count();
         preset_swatches(caption, Some(effect.colors[at]), is_used, move |color| {
@@ -625,10 +636,10 @@ fn effect_rows(
         includes_all
     };
     [
-        choices_row(strings.effect, kinds, kind, enabled),
+        kinds.spacing(Space::Xs).key(strings.effect),
         Element::row(vec![
             choices_row(strings.effect_speed, speeds, speed, is_moving),
-            choices_row(strings.effect_colors, waves, wave, is_wave),
+            choices_row(strings.effect_colors, waves, wave, has_rainbow),
         ])
         .spacing(Space::L),
         choices_row(strings.effect_direction, directions, direction, is_wave),
@@ -645,6 +656,11 @@ const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
         EffectKind::ColorCycle => strings.effect_color_cycle,
         EffectKind::Wave => strings.effect_wave,
         EffectKind::KeyGlow => strings.effect_key_glow,
+        EffectKind::Ripple => strings.effect_ripple,
+        EffectKind::Rain => strings.effect_rain,
+        EffectKind::Sweep => strings.effect_sweep,
+        EffectKind::Spiral => strings.effect_spiral,
+        EffectKind::Twinkle => strings.effect_twinkle,
     }
 }
 

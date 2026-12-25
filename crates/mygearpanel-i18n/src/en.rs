@@ -253,8 +253,8 @@ pub(crate) const EN: Strings = Strings {
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
         keyboard and replaces the colors of single keys. \
-        Breathing and Key glow start from these colors. Color cycle and Wave cover them, but \
-        the drawing still shows them and you can change them.",
+        Color cycle, Wave and Spiral cover these colors, but the drawing still shows them and you \
+        can change them. All other effects start from them.",
     whole_keyboard: "Whole keyboard",
     parts_selected,
     several_colors: "several colors",
@@ -264,6 +264,11 @@ pub(crate) const EN: Strings = Strings {
     effect_color_cycle: "Color cycle",
     effect_wave: "Wave",
     effect_key_glow: "Key glow",
+    effect_ripple: "Ripple",
+    effect_rain: "Rain",
+    effect_sweep: "Sweep",
+    effect_spiral: "Spiral",
+    effect_twinkle: "Twinkle",
     effect_speed: "Speed",
     speed_slow: "Slow",
     speed_normal: "Normal",

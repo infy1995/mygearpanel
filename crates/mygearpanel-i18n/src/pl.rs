@@ -258,8 +258,8 @@ pub(crate) const PL: Strings = Strings {
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
-        Oddychanie i Poświata klawiszy korzystają z tych kolorów. Zmiana kolorów i Fala je \
-        zasłaniają, ale rysunek nadal je pokazuje i możesz je zmieniać.",
+        Zmiana kolorów, Fala i Spirala zasłaniają te kolory, ale rysunek nadal je pokazuje \
+        i możesz je zmieniać. Pozostałe efekty z nich korzystają.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
     several_colors: "różne kolory",
@@ -269,6 +269,11 @@ pub(crate) const PL: Strings = Strings {
     effect_color_cycle: "Zmiana kolorów",
     effect_wave: "Fala",
     effect_key_glow: "Poświata klawiszy",
+    effect_ripple: "Kręgi",
+    effect_rain: "Deszcz",
+    effect_sweep: "Przelot",
+    effect_spiral: "Spirala",
+    effect_twinkle: "Migotanie",
     effect_speed: "Szybkość",
     speed_slow: "Wolno",
     speed_normal: "Średnio",

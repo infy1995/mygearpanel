@@ -81,9 +81,10 @@ macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
 profiles of its own, each with its colors, effect, keys, macros, wheel function and
 shortcuts to lock. You choose one on the page or go to the next one with the
 profile button, and that function can be given to any other key that can be
-changed. The colors can stay as they are, breathe, or give way to a color cycle
-or a wave, and pressed keys can glow. For the glow MyGearPanel remembers a pressed
-key until it has faded, for about 1.5 seconds at most.
+changed. The colors can stay as they are, breathe, or give way to a color cycle,
+a wave or a spiral. Rain, a sweeping line or twinkling keys can go over them, and
+pressed keys can glow or send out a ring. For these two MyGearPanel remembers a
+pressed key until its light has faded, for about 2 seconds at most.
 
 ## Untested
 

@@ -8873,6 +8873,11 @@ mod tests {
             ("cycle 1", 5),
             ("wave rainbow right 3", 20),
             ("glow 3", 0),
+            ("ripple 3", 0),
+            ("rain 3", 20),
+            ("sweep 3", 20),
+            ("spiral 3", 20),
+            ("twinkle 3", 10),
         ] {
             let dir = TempDir::new("effect-rate");
             let (mut harness, state) = effect_harness(&dir, effect);
@@ -8887,7 +8892,7 @@ mod tests {
 
     #[test]
     fn effect_without_movement_has_no_timer() {
-        for effect in ["static", "glow 2"] {
+        for effect in ["static", "glow 2", "ripple 2"] {
             let dir = TempDir::new("effect-still");
             let (mut harness, _state) = effect_harness(&dir, effect);
             harness.turn_at(Duration::from_millis(2010));
@@ -9061,6 +9066,12 @@ mod tests {
             ("cycle 1", "cycle 3", 20),
             ("wave rainbow right 2", "wave rainbow right 1", 30),
             ("wave rainbow right 1", "wave rainbow right 3", 30),
+            ("rain 1", "rain 3", 64),
+            ("rain 3", "rain 1", 64),
+            ("sweep 3", "sweep 1", 64),
+            ("spiral 1", "spiral 3", 40),
+            ("twinkle 3", "twinkle 2", 64),
+            ("twinkle 1", "twinkle 3", 64),
         ] {
             for is_profile in [false, true] {
                 let dir = TempDir::new("effect-continues");
@@ -9189,6 +9200,32 @@ mod tests {
     }
 
     #[test]
+    fn ripple_shows_a_typed_key_and_its_timer_ends() {
+        let dir = TempDir::new("ripple-typed");
+        let (mut harness, state) = effect_harness(&dir, "ripple #ff0000 3");
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+        harness.take_messages();
+        let own = state.lock().unwrap().frame.clone();
+        assert!(state.lock().unwrap().is_watched);
+
+        let typed = [InputEvent::Typed(A)];
+        play(&mut harness, &state, &typed, Duration::from_secs(3));
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        let shown = run_timers(&mut harness, &state, 3001, 5000);
+
+        assert!((15..=18).contains(&shown), "{shown}");
+        assert_eq!(state.lock().unwrap().frame, own);
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life), "the timer ended");
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(harness.take_messages(), []);
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    #[test]
     fn typed_key_with_an_action_of_its_own_does_not_do_it() {
         // The event came just before the user changed the key.
         let dir = TempDir::new("glow-action");
@@ -9225,7 +9262,7 @@ mod tests {
     }
 
     #[test]
-    fn only_key_glow_listens_to_typing() {
+    fn only_key_glow_and_ripple_listen_to_typing() {
         let dir = TempDir::new("glow-only");
         let (mut harness, state) = effect_harness(&dir, "glow 2");
         let mut second = 3;
@@ -9236,9 +9273,20 @@ mod tests {
             state.lock().unwrap().is_watched
         };
 
-        for text in ["static", "breathing 2", "cycle 2", "wave"] {
+        for text in [
+            "static",
+            "breathing 2",
+            "cycle 2",
+            "wave",
+            "rain",
+            "sweep",
+            "spiral",
+            "twinkle",
+        ] {
             assert!(!is_watched_with(with_effect(text)), "{text}");
             assert!(is_watched_with(with_effect("glow 2")), "{text}");
+            assert!(!is_watched_with(with_effect(text)), "{text}");
+            assert!(is_watched_with(with_effect("ripple 2")), "{text}");
         }
     }
 

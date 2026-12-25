@@ -227,10 +227,12 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
 }
 
 /// Returns the states of a keyboard with a moving lighting effect, by name.
-fn effect_states(language: Language) -> [(&'static str, Model); 2] {
+fn effect_states(language: Language) -> [(&'static str, Model); 4] {
     [
         ("keyboard-effect-wave", "wave two right 2"),
         ("keyboard-effect-glow", "glow 3"),
+        ("keyboard-effect-spiral", "spiral rainbow 1"),
+        ("keyboard-effect-twinkle", "twinkle #ff0000 #0000ff 2"),
     ]
     .map(|(name, effect)| {
         let devices = Msg::DevicesChanged(vec![corsair_keyboard()]);

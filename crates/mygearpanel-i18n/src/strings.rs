@@ -600,6 +600,16 @@ pub struct Strings {
     pub effect_wave: &'static str,
     /// Lighting effect: a pressed key lights up and fades.
     pub effect_key_glow: &'static str,
+    /// Lighting effect: a ring grows from each pressed key.
+    pub effect_ripple: &'static str,
+    /// Lighting effect: drops of color fall over the keyboard.
+    pub effect_rain: &'static str,
+    /// Lighting effect: a line goes over the keyboard, there and back.
+    pub effect_sweep: &'static str,
+    /// Lighting effect: colors that turn around the middle of the keyboard.
+    pub effect_spiral: &'static str,
+    /// Lighting effect: single keys softly light up and fade.
+    pub effect_twinkle: &'static str,
     /// Name of the speeds of a lighting effect: "Speed".
     pub effect_speed: &'static str,
     /// Speed of an effect: "Slow".
@@ -620,13 +630,13 @@ pub struct Strings {
     pub direction_down: &'static str,
     /// Name of the choice between a rainbow and two colors.
     pub effect_colors: &'static str,
-    /// A wave with all colors: "Rainbow".
+    /// A wave or a spiral with all colors: "Rainbow".
     pub wave_rainbow: &'static str,
-    /// A wave of two colors that the user picks.
+    /// A wave or a spiral of two colors that the user picks.
     pub wave_two_colors: &'static str,
-    /// Caption of the color of a glow and the first one of a wave.
+    /// Caption of the color of an effect with one, and the first of two.
     pub effect_color: &'static str,
-    /// Caption of the second color of a wave.
+    /// Caption of the second color of an effect with two.
     pub effect_second_color: &'static str,
     /// Switch: the edge, the logo and the wheel take part in the effect.
     pub effect_all: &'static str,

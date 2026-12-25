@@ -238,10 +238,22 @@ still to be done by hand.
     every effect. Record a macro during "Key glow": the keys glow but do
     not type, and after "Stop" they do both. Change speed, direction and color
     of each effect: it goes on without a flash. Give two profiles different
-    effects and press the profile button: the other effect starts at once. Lock the desktop, let the computer sleep, unplug the keyboard, start
-    iCUE, each in turn: afterwards the effect is back. Note the processor load of
-    MyGearPanel in Task Manager with a fast wave, and with "Static" that it is
-    0 %. Restart MyGearPanel: the effect is still chosen. The log names no key.
+    effects and press the profile button: the other effect starts at once. Lock
+    the desktop, let the computer sleep, unplug the keyboard, start iCUE, each in
+    turn: afterwards the effect is back. Note the processor load of MyGearPanel
+    in Task Manager with a fast wave, and with "Static" that it is 0 %. Restart MyGearPanel: the effect is still chosen. The log names no key.
+31. **More lighting effects of the Corsair K100 RGB.** As in check 30, choose
+    "Ripple", "Rain", "Sweep", "Spiral" and "Twinkle", each at every speed. Type
+    quickly with "Ripple": a ring grows from every key, nothing is missing or
+    typed twice, and the lights are still two seconds after the last key. The
+    drops of "Rain" fall towards you in both colors, the line of "Sweep" goes to
+    the right and back, "Spiral" turns around the middle of the keyboard, with
+    the rainbow and with two colors, and with "Twinkle" single keys softly light
+    up. The whole keyboard never flashes, and with "Rain" and "Twinkle" no
+    single key does. "Ripple", "Rain", "Sweep" and "Twinkle" go over your own
+    colors. Change the speed and the colors of each: it goes on without a jump. "Include edge, logo and
+    wheel" works with each. Note the processor load of MyGearPanel in Task
+    Manager with a fast rain and while you type quickly with "Ripple".
 
 ## Results
 
@@ -282,3 +294,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 28 Macros of the Corsair K100 RGB | not yet run |
 | 29 Profiles of the Corsair K100 RGB | not yet run |
 | 30 Lighting effects of the Corsair K100 RGB | not yet run |
+| 31 More lighting effects of the Corsair K100 RGB | not yet run |

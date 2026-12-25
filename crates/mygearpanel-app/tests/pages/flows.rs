@@ -1029,6 +1029,11 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         strings.effect_color_cycle,
         strings.effect_wave,
         strings.effect_key_glow,
+        strings.effect_ripple,
+        strings.effect_rain,
+        strings.effect_sweep,
+        strings.effect_spiral,
+        strings.effect_twinkle,
     ];
     let glow = LightEffect {
         kind: EffectKind::KeyGlow,
@@ -1054,6 +1059,11 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         (EffectKind::Breathing, names[1], [true, false, false, true]),
         (EffectKind::ColorCycle, names[2], [true, false, false, true]),
         (EffectKind::KeyGlow, names[4], [true, false, false, true]),
+        (EffectKind::Ripple, names[5], [true, false, false, true]),
+        (EffectKind::Rain, names[6], [true, false, false, true]),
+        (EffectKind::Sweep, names[7], [true, false, false, true]),
+        (EffectKind::Spiral, names[8], [true, false, true, true]),
+        (EffectKind::Twinkle, names[9], [true, false, false, true]),
         (EffectKind::Wave, names[3], [true, true, true, true]),
     ] {
         app.click(name);
