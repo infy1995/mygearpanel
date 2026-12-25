@@ -140,6 +140,9 @@ Source: [S1], the battery and charging also [S2].
 - Moving a band makes the preset 0 (custom) and clears its name (`12c0`,
   `13c0`); choosing a preset sets the bands. Everything that changed arrives
   in one notification.
+- The headset rounds the gain of a band to the nearest 5 (0.5 dB): `4` and `6`
+  came back as `5`, `14` as `15`, `-11` as `-10` [S3]. The bands of a preset
+  can lie between the steps, e.g. -11.
 - `610` follows the microphone level of Windows. The vendor application first
   sets that level (USB audio request SET_CUR), the headset reports the new
   `610`, and only then the application writes `0x610` with the same value.
@@ -172,8 +175,6 @@ Observed but not understood. Never send these to a device.
   the headset answers with the same bytes.
 - What `500` does while the vendor application is not running. It was 0 then,
   and 1 in the capture.
-- The rounding step of the bands. The presets also hold values such as 35 and
-  -11.
 - `290` goes from 3 to 5 while the charging cable is connected.
 - The records `CEC`, `CG1` to `CG5` and `CM1` to `CM5`: the last ten hold a
   name and ten bands each, all empty here, so probably saved presets.
@@ -201,5 +202,6 @@ from it.
 - [S3] Own test with the vendor application closed, 2026-12-25: reads of `GSI`,
   `Mic` and `SAF`, first waiting for reports for 45 s, then asking for them at
   intervals from 0 to 100 ms and after pauses of 0.5 to 5 s; one write of
-  `0x610`; reads of one to eight records at once; and a read of `GSI` every 4 s
-  while the headset was switched off and on.
+  `0x610`; writes of `0x1240` with 21 gains from -52 to 51, each read back;
+  reads of one to eight records at once; and a read of `GSI` every 4 s while
+  the headset was switched off and on.
