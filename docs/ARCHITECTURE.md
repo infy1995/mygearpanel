@@ -41,7 +41,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
   devices every frontend shows. The only crate that knows every driver: it
   lists the HID interfaces (through `mygearpanel-win`), opens a transport to
   each one a driver claims and asks that driver which devices answer
-  behind it (Logitech: `mygearpanel_logitech::find_mice`). A device that is
+  behind it (Logitech: `mygearpanel_logitech::find_mice`). A headset is
+  listed without asking it, also when it is switched off. A mouse that is
   asleep is left out (only `connected_devices_noting`, for the app's worker,
   returns it, as a waiting device); a mouse on cable and receiver is listed
   once, on the cable. On other systems the list is empty.
@@ -211,12 +212,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   when dropped), the exit of a running vendor app, the arrival of a device of
   any supported vendor (`Environment::arrival_handle`,
   `mygearpanel_win::DeviceArrivals`) or the deadline of the settings file, a
-  retry or a lost device (forgotten after 10 minutes, `FORGET_AFTER`); it has
-  no poll period, so with nothing to save, retry or forget it sleeps without a
-  time limit. Vendor apps are looked for in one process snapshot
+  retry, a lost device (forgotten after 10 minutes, `FORGET_AFTER`), an OLED
+  display that is on or a device that must be asked; with none of these it
+  sleeps without a time limit. Vendor apps are looked for in one process snapshot
   (`Environment::watch_vendor_apps`, using each driver crate's
   `VENDOR_APP_PROCESSES`) at start, on every rescan, on
-  `DeviceEvent::Connected` and on `Command::WindowShown` (the UI sends it when
+  `DeviceEvent::Connected`, before every question or change for a device that
+  must be asked and on `Command::WindowShown` (the UI sends it when
   it shows its window, also when a second copy of the app brought it up);
   while a vendor app runs, the worker holds its process open
   (`mygearpanel_win::ProcessWatch`) and waits on it with the devices. The worker
@@ -231,6 +233,16 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   stays out of `%LOCALAPPDATA%\MyGearPanel`, the
   install folder: any file there makes the installer say that MyGearPanel is
   already installed.
+  Some devices are the other way round. One that stores its settings itself
+  (`Device::keeps_settings`, the Turtle Beach headset) is read on connect and
+  nothing of it is saved. One that never reports on its own
+  (`Device::must_be_asked`, the same headset) is asked by the worker
+  (`devices/asked.rs`): for everything when it is found, when the window is
+  shown, after unlocking or waking the computer and when its vendor app
+  stopped; for the battery every 5 minutes (`ASK_BATTERY_EVERY`). While the
+  session is locked, the computer sleeps or the vendor app runs it is not
+  asked, and no timer runs for it. Without an answer it is listed as not
+  connected, but its handle stays, because that belongs to the transmitter.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
   nothing else (`Device::is_waiting`). The worker lists it as disconnected and

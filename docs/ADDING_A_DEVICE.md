@@ -152,6 +152,10 @@ settings and limits. No per-model code elsewhere. Then regenerate the
 table in [DEVICES.md](DEVICES.md) (the way is written there); a test fails
 while it is out of date.
 
+A device that stores its settings itself says so with `Device::keeps_settings`,
+and one that never reports on its own with `Device::must_be_asked`; the notes
+must show the latter with a measurement (CONTRIBUTING.md, "Stay light").
+
 A second vendor needs more than its rows:
 
 - its own DEVICES.md drift test, like

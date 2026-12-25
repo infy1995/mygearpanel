@@ -26,6 +26,7 @@ mod battery;
 mod capabilities;
 mod device;
 mod error;
+mod headset;
 mod setting;
 mod transport;
 
@@ -35,6 +36,10 @@ pub use capabilities::{
 };
 pub use device::{Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
 pub use error::{Error, Result};
+pub use headset::{
+    AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
+    HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
+};
 pub use setting::{
     Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
 };

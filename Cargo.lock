@@ -553,6 +553,7 @@ dependencies = [
  "mygearpanel-core",
  "mygearpanel-logitech",
  "mygearpanel-steelseries",
+ "mygearpanel-turtlebeach",
  "mygearpanel-win",
 ]
 
@@ -579,6 +580,7 @@ name = "mygearpanel-turtlebeach"
 version = "0.1.0-rc.2"
 dependencies = [
  "mygearpanel-core",
+ "serde_json",
 ]
 
 [[package]]

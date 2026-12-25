@@ -8,10 +8,13 @@ use mygearpanel_core::{Error, Result};
 /// Length of a report to the headset, including the report ID.
 pub const OUTPUT_REPORT_LEN: usize = 62;
 
+/// Length of a report from the headset, including the report ID.
+pub const INPUT_REPORT_LEN: usize = 62;
+
 /// Report ID of reports to the headset.
 const OUTPUT_REPORT_ID: u8 = 0x06;
 /// Report ID of reports from the headset.
-const INPUT_REPORT_ID: u8 = 0x07;
+pub const INPUT_REPORT_ID: u8 = 0x07;
 /// First bytes of a frame to the headset.
 const OUTPUT_FRAME_START: [u8; 2] = [0x05, 0x5A];
 /// First bytes of a frame from the headset.
@@ -32,6 +35,8 @@ const PAYLOAD_MARKER: u8 = 0xFF;
 /// One message from the headset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// Version, type and token length.
+    pub first: u8,
     /// Kind of message, e.g. `0x45` for an answer with content.
     pub code: u8,
     /// Number that pairs an acknowledgement with its request.
@@ -40,6 +45,21 @@ pub struct Message {
     pub token: Vec<u8>,
     /// Content, empty if the message has none.
     pub payload: Vec<u8>,
+}
+
+impl Message {
+    /// Tells whether this is an acknowledgement or a reset, whose ID is the
+    /// ID of the request it answers. Other messages count their own IDs.
+    #[must_use]
+    pub const fn is_answer(&self) -> bool {
+        self.first & 0x20 != 0
+    }
+
+    /// Tells whether the request was carried out (code class 2).
+    #[must_use]
+    pub const fn is_success(&self) -> bool {
+        self.code >> 5 == 2
+    }
 }
 
 /// One complete frame at the start of the received bytes.
@@ -84,9 +104,11 @@ pub fn encode_write(id: u16, token: u64, key: u16, value: i16) -> [u8; OUTPUT_RE
 ///
 /// Returns [`Error::Protocol`] if the report has another ID or is shorter
 /// than it says.
-// [0] report ID 0x07  [1] payload length  [2] 0x00  [3..] payload
+// [0] report ID 0x07  [1] payload length
+// [2] 0x00, or 0x80 from the moment the headset is switched on until the
+// computer sends something  [3..] payload
 pub fn decode_input_report(report: &[u8]) -> Result<&[u8]> {
-    let [INPUT_REPORT_ID, len, 0x00, rest @ ..] = report else {
+    let [INPUT_REPORT_ID, len, 0x00 | 0x80, rest @ ..] = report else {
         return Err(protocol_error("unexpected input report"));
     };
     rest.get(..usize::from(*len))
@@ -119,6 +141,18 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Option<Frame>> {
         .map(decode_message)
         .transpose()?;
     Ok(Some(Frame { message, len }))
+}
+
+/// Returns the position of the next possible frame in `bytes`, whose first
+/// byte is skipped; all of them if there is none.
+pub fn frame_start_after(bytes: &[u8]) -> usize {
+    (1..bytes.len())
+        .find(|start| {
+            let rest = &bytes[*start..];
+            let len = rest.len().min(INPUT_FRAME_START.len());
+            rest[..len] == INPUT_FRAME_START[..len]
+        })
+        .unwrap_or(bytes.len())
 }
 
 /// Builds the part every request starts with.
@@ -171,6 +205,7 @@ fn decode_message(bytes: &[u8]) -> Result<Message> {
         .split_at_checked(usize::from(first & 0x0F))
         .ok_or_else(|| protocol_error("message ends inside its token"))?;
     Ok(Message {
+        first: *first,
         code: *code,
         id: u16::from_be_bytes([*id_high, *id_low]),
         token: token.to_vec(),
@@ -295,6 +330,13 @@ mod tests {
     }
 
     #[test]
+    fn decode_input_report_after_switching_on_is_accepted() {
+        // docs/protocols/turtle-beach.md, "Report format"
+        assert_eq!(decode_input_report(&[0x07, 0, 0x80, 5]).unwrap(), b"");
+        assert_eq!(decode_input_report(&[0x07, 1, 0x80, 5]).unwrap(), [5]);
+    }
+
+    #[test]
     fn decode_input_report_with_wrong_id_or_length_is_error() {
         assert!(decode_input_report(&[0x06, 1, 0, 0xAA]).is_err());
         assert!(decode_input_report(&[0x07, 5, 0, 0xAA]).is_err());
@@ -311,6 +353,8 @@ mod tests {
 
         assert_eq!(first.len, len);
         let message = first.message.unwrap();
+        assert!(message.is_answer());
+        assert!(message.is_success());
         assert_eq!(message.code, 0x45);
         assert_eq!(message.id, 0x7E2D);
         assert_eq!(message.token, 0x1E_u64.to_le_bytes());
@@ -334,6 +378,8 @@ mod tests {
             .message
             .unwrap();
 
+        assert!(reset.is_answer());
+        assert!(!reset.is_success());
         assert_eq!(reset.token, b"");
         assert_eq!(reset.payload, b"");
     }
@@ -363,6 +409,14 @@ mod tests {
 
         assert_eq!(skipped.message, None);
         assert_eq!(skipped.len, 7);
+    }
+
+    #[test]
+    fn frame_start_after_finds_the_next_frame() {
+        assert_eq!(frame_start_after(&[0x05, 0x5B, 0x31, 0x05, 0x5B, 0]), 3);
+        assert_eq!(frame_start_after(&[0x31, 0x05]), 1);
+        assert_eq!(frame_start_after(&[0x05, 0x31]), 2);
+        assert_eq!(frame_start_after(&[]), 0);
     }
 
     #[test]

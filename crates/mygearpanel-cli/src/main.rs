@@ -11,10 +11,10 @@ use std::fmt;
 use std::process::ExitCode;
 
 use mygearpanel_core::{
-    Battery, Brightness, Connection, Device, Dpi, LiftOff, Lighting, PollingRate, RgbColor,
-    Setting, SettingKind,
+    Battery, Brightness, Connection, Device, DeviceKind, Dpi, LiftOff, Lighting, PollingRate,
+    RgbColor, Setting, SettingKind,
 };
-use mygearpanel_devices::connected_devices;
+use mygearpanel_devices::connected_devices_except;
 
 #[cfg(windows)]
 mod hid_cmd;
@@ -117,6 +117,18 @@ enum SetRequest {
 
 /// The devices a command works on.
 type Devices = Vec<Box<dyn Device + Send>>;
+
+/// Returns the connected devices, without a headset whose vendor application
+/// runs: that one would lose its answers to us.
+fn connected_devices() -> Devices {
+    #[cfg(windows)]
+    let skipped =
+        mygearpanel_win::any_process_running(mygearpanel_devices::TURTLE_BEACH_APP_PROCESSES)
+            .then_some(mygearpanel_devices::TURTLE_BEACH_VENDOR_ID);
+    #[cfg(not(windows))]
+    let skipped: Option<u16> = None;
+    connected_devices_except(&|vendor_id, _| Some(vendor_id) == skipped)
+}
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1), connected_devices) {
@@ -315,7 +327,12 @@ fn list(devices: &mut Devices) -> String {
 fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
     match query {
         Query::Battery => {
-            for device in devices.iter_mut() {
+            // A headset is found also when it is off, and its level would pass
+            // for the one of a mouse that is asleep; `list` names the device.
+            let devices = devices
+                .iter_mut()
+                .filter(|device| device.info().kind != DeviceKind::Headset);
+            for device in devices {
                 if let Some(battery) = device.battery()? {
                     return Ok(format_battery(battery));
                 }
@@ -401,6 +418,8 @@ fn format_setting(setting: Setting) -> String {
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.to_string(),
+        // No command reads or changes a headset setting yet.
+        Setting::Headset(setting) => format!("{setting:?}"),
     }
 }
 
@@ -430,12 +449,16 @@ mod tests {
 
     impl FakeMouse {
         fn boxed() -> Box<dyn Device + Send> {
+            Self::of_kind(DeviceKind::Mouse)
+        }
+
+        fn of_kind(kind: DeviceKind) -> Box<dyn Device + Send> {
             Box::new(Self {
                 info: DeviceInfo {
                     vendor_id: 0x046d,
                     product_id: 0x40a9,
                     name: "Test Mouse".to_owned(),
-                    kind: DeviceKind::Mouse,
+                    kind,
                 },
                 dpi: Dpi::new(800).unwrap(),
                 battery: Some(Battery::new(80, true).unwrap()),
@@ -957,6 +980,18 @@ mod tests {
         let output = run(["get", "battery"], one_mouse);
 
         assert_eq!(output, Ok("80%, charging".to_owned()));
+    }
+
+    #[test]
+    fn run_get_battery_leaves_a_headset_out() {
+        let headset = || vec![FakeMouse::of_kind(DeviceKind::Headset)];
+
+        let output = run(["get", "battery"], headset);
+
+        assert_eq!(
+            output,
+            Err(CliError::Failed("no supported device found".to_owned()))
+        );
     }
 
     #[test]

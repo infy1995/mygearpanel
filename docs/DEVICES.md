@@ -37,6 +37,21 @@ Change lighting and brightness in the app or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)); OLED live stats are set in the app. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
+### Turtle Beach
+
+<!-- devices:turtle-beach:start -->
+| Model | Kind | Connections | Settings |
+| ----- | ---- | ----------- | -------- |
+| Stealth Pro II | headset | USB transmitter (USB `10F5:2287`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
+<!-- devices:turtle-beach:end -->
+
+The app shows the headset and its battery; a page for its settings comes next.
+The protocol behind them: [protocols/turtle-beach.md](protocols/turtle-beach.md).
+
+The headset stores its settings itself, so MyGearPanel reads them and saves
+nothing. While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone:
+only one of the two programs can get its answers.
+
 ## Untested
 
 Any other Logitech mouse that speaks HID++ 2.0 and has the features
@@ -52,5 +67,5 @@ features.
 Other SteelSeries keyboards, also other Apex models such as the TKL or Gen 3,
 are not supported yet: MyGearPanel does not list them.
 
-Headsets are not supported yet. To add a device, see
+Other headsets are not supported yet. To add a device, see
 [ADDING_A_DEVICE.md](ADDING_A_DEVICE.md).

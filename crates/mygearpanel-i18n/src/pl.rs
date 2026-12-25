@@ -36,6 +36,9 @@ pub(crate) const PL: Strings = Strings {
                     nadpisać te wartości.",
     steelseries_gg_running: "SteelSeries GG jest uruchomiony. MyGearPanel nadal działa, ale \
                              SteelSeries GG może nadpisywać podświetlenie i ekran OLED.",
+    turtle_beach_swarm_running: "Turtle Beach Swarm II jest uruchomiony. Ze słuchawkami może \
+                                 rozmawiać tylko jeden program, więc zamknij go, żeby używać \
+                                 MyGearPanel.",
     dismiss: "Zamknij",
     setting_dpi: "czułość",
     setting_dpi_xy: "czułość X/Y",

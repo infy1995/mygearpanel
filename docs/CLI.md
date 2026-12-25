@@ -24,8 +24,13 @@ not found: move it and run the command again. When a known model is
 connected by cable and through its receiver, it is listed once, on the
 cable; an unknown model may be listed twice.
 
+A headset is found as long as its transmitter is plugged in; when it is
+switched off, `list` shows `battery unknown`. While Turtle Beach Swarm II runs,
+its headset is left out, because only one program can get its answers.
+
 `get` and `set` work on the first device in `list` that supports the
-requested setting (or has a battery, for `get battery`). The live stats on a
+requested setting (or has a battery, for `get battery`; the battery of a
+headset is only in `list`). The live stats on a
 keyboard's OLED display are set only in the app.
 
 ### `mygearpanel-cli list`
@@ -177,7 +182,7 @@ Errors go to stderr, starting with `error:`.
 | ------- | --- | ---------- |
 | `no supported device found` | no device is connected, or the mouse is asleep or off | move or switch on the mouse, check the cable or receiver |
 | `device not connected` | the mouse went to sleep or out of range during the command, or its cable was unplugged | wake the mouse and run the command again |
-| `timed out` | the device did not answer within one second | run it again; check the connection |
+| `timed out` | the device did not answer in time, at most one second | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
 | `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
 | `setting not supported by this device: ...` | the device cannot change this setting | - |

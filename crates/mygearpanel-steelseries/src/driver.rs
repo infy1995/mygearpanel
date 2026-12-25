@@ -121,7 +121,8 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             Setting::Dpi(_)
             | Setting::DpiXy { .. }
             | Setting::PollingRate(_)
-            | Setting::LiftOff(_) => Err(Error::UnsupportedSetting(kind)),
+            | Setting::LiftOff(_)
+            | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
     }
 

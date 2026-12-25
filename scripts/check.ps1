@@ -25,7 +25,7 @@ $steps = [ordered]@{
     doc    = { cargo doc --workspace --no-deps --locked -q }
     # Markdown links and docs/DEVICES.md (already part of `test`; named here so
     # a broken link is easy to spot).
-    docs   = { cargo test --locked -q -p mygearpanel-core --test markdown_links -p mygearpanel-logitech --test devices_doc -p mygearpanel-steelseries --test devices_doc }
+    docs   = { cargo test --locked -q -p mygearpanel-core --test markdown_links -p mygearpanel-logitech --test devices_doc -p mygearpanel-steelseries --test devices_doc -p mygearpanel-turtlebeach --test devices_doc }
 }
 
 foreach ($name in $steps.Keys) {

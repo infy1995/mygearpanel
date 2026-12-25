@@ -16,6 +16,9 @@
 //! mode may give the host-mode values rather than those of its active onboard
 //! profile (`docs/protocols/logitech.md`, "Decisions").
 //!
+//! A headset that keeps its settings itself is read instead, and one that
+//! never reports on its own is asked, see the `asked` module.
+//!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
 //! saved once the device took it; only at the exit it is saved first.
@@ -66,6 +69,11 @@ use crate::settings_store::{DeviceKey, SettingsStore};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
 use crate::wake::{CommandInbox, Wake};
 
+mod asked;
+
+pub use asked::ASK_BATTERY_EVERY;
+use asked::NextQuestion;
+
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
 pub const RETRY_DELAYS: [Duration; 3] = [
@@ -104,6 +112,8 @@ pub enum VendorApp {
     LogitechGHub,
     /// SteelSeries GG (`0x1038`).
     SteelSeriesGg,
+    /// Turtle Beach Swarm II (`0x10F5`).
+    TurtleBeachSwarm,
 }
 
 impl VendorApp {
@@ -113,6 +123,7 @@ impl VendorApp {
         match self {
             Self::LogitechGHub => 0x046D,
             Self::SteelSeriesGg => 0x1038,
+            Self::TurtleBeachSwarm => 0x10F5,
         }
     }
 }
@@ -399,7 +410,7 @@ impl Environment for SystemEnvironment {
     fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)> {
         // Old watches close first so exited processes are not held open.
         self.vendor_apps.clear();
-        let groups: [(&[&str], VendorApp); 2] = [
+        let groups: [(&[&str], VendorApp); 3] = [
             (
                 mygearpanel_devices::LOGITECH_APP_PROCESSES,
                 VendorApp::LogitechGHub,
@@ -407,6 +418,10 @@ impl Environment for SystemEnvironment {
             (
                 mygearpanel_devices::STEELSERIES_APP_PROCESSES,
                 VendorApp::SteelSeriesGg,
+            ),
+            (
+                mygearpanel_devices::TURTLE_BEACH_APP_PROCESSES,
+                VendorApp::TurtleBeachSwarm,
             ),
         ];
         let process_lists: Vec<&[&str]> = groups.iter().map(|(names, _)| *names).collect();
@@ -605,6 +620,12 @@ struct Slot {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     battery: Option<Battery>,
+    /// The current values of a device that keeps its settings itself;
+    /// `None`: its settings are saved here.
+    kept: Option<Vec<Setting>>,
+    /// The next question for a device that must be asked; `None`: it reports
+    /// on its own.
+    ask: Option<NextQuestion>,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
     oled_last_frame: Option<[u8; OLED_BITMAP_LEN]>,
     /// Whether MyGearPanel is currently showing a picture on this device's OLED.
@@ -625,6 +646,12 @@ struct Slot {
 }
 
 impl Slot {
+    /// Tells whether opening the device again would bring nothing: it is
+    /// connected, or it must be asked and its transmitter is open.
+    fn is_held(&self) -> bool {
+        self.device.is_some() && (self.connected || self.ask.is_some())
+    }
+
     /// Returns when the device is forgotten, or `None` while it has a
     /// handle.
     fn forget_at(&self) -> Option<Instant> {
@@ -898,8 +925,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if check(setting, &slot.capabilities, &slot.supported).is_err() {
                 continue;
             }
-            self.remember(index, setting, slot.connection);
-            self.schedule_save();
+            if slot.kept.is_none() {
+                self.remember(index, setting, slot.connection);
+                self.schedule_save();
+            }
             if connected {
                 unsent.push((index, setting));
             }
@@ -956,6 +985,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some_and(|due| now >= due) {
             self.save_now();
         }
+        self.ask_devices(vendor_apps_checked);
         self.refresh_oleds(now);
         if self.stopped {
             // The UI may have sent a last change while the worker was busy.
@@ -1007,6 +1037,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .into_iter()
             .chain(self.slots.iter().map(Slot::forget_at))
             .chain(self.slots.iter().map(|slot| slot.oled_next_due))
+            .chain(
+                self.slots
+                    .iter()
+                    .map(|slot| slot.ask.and_then(NextQuestion::due)),
+            )
             .flatten()
             .min()
     }
@@ -1051,7 +1086,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         }
                         self.last_telemetry = WorkerTelemetrySample::default();
                         self.environment.release_telemetry();
+                        self.stop_asking();
                     } else {
+                        self.ask_everything();
                         for index in 0..self.slots.len() {
                             if self.slots[index].capabilities.oled.is_some() {
                                 self.slots[index].oled_last_frame = None;
@@ -1070,12 +1107,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
+                self.ask_everything();
                 // Someone looks at the list: a device that is not connected
                 // is looked for again, also one that has a handle (asleep,
                 // or awake after its retries ran out), or when the last scan
                 // failed while another device is connected.
                 if self.slots.is_empty()
-                    || self.slots.iter().any(|slot| !slot.connected)
+                    || self.slots.iter().any(|slot| !slot.is_held())
                     || self.retries.failed
                 {
                     self.retries.refill();
@@ -1121,15 +1159,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .note(|| format!("apply {setting:?}: {}", outcome(&result)));
         match result {
             Ok(()) => {
-                let connection = self.slots[index].connection;
-                self.remember(index, setting, connection);
-                self.schedule_save();
+                if self.slots[index].kept.is_some() {
+                    self.read_kept_settings(index);
+                } else {
+                    let connection = self.slots[index].connection;
+                    self.remember(index, setting, connection);
+                    self.schedule_save();
+                }
                 self.publish();
             }
             Err(error) => {
                 self.report(failure(FailureReason::from_error(&error)));
-                if is_link_error(&error) {
-                    self.drop_handle(index);
+                // Nothing was sent to a device that must be asked and does
+                // not answer now: its handle is fine.
+                let slot = &self.slots[index];
+                let unsent = slot.ask.is_some() && !slot.connected;
+                if is_link_error(&error) && !unsent {
+                    self.lose_link(index, &error);
                 }
             }
         }
@@ -1138,8 +1184,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Checks `setting` against what the device reported, then sends it;
     /// a timeout is tried once more.
     fn send_to_device(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
-        let slot = &mut self.slots[index];
+        let slot = &self.slots[index];
         check(setting, &slot.capabilities, &slot.supported)?;
+        // Its vendor application would lose its answers to us.
+        if slot.connected && slot.ask.is_some() {
+            self.check_vendor_apps(self.now);
+        }
+        let slot = &mut self.slots[index];
         let device = match slot.device.as_mut() {
             Some(device) if slot.connected => device,
             _ => return Err(Error::Disconnected),
@@ -1161,7 +1212,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
-            | Setting::Brightness(_) => None,
+            | Setting::Brightness(_)
+            | Setting::Headset(_) => None,
         }
         .filter(|other| slot.supported.contains(&other.kind()));
         for setting in std::iter::once(setting).chain(mirrored) {
@@ -1307,6 +1359,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.log
             .note(|| format!("vendor apps running: {running:?}"));
         self.report(Msg::VendorAppsRunning(running.clone()));
+        for &app in &running {
+            if !was_running.contains(&app) {
+                self.vendor_app_changed(app, true);
+            }
+        }
+        for &app in &was_running {
+            if !running.contains(&app) {
+                self.vendor_app_changed(app, false);
+            }
+        }
         let gg_stopped = was_running.contains(&VendorApp::SteelSeriesGg)
             && !running.contains(&VendorApp::SteelSeriesGg);
         if gg_stopped {
@@ -1363,7 +1425,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let live: Vec<DeviceKey> = self
             .slots
             .iter()
-            .filter(|slot| slot.connected && slot.device.is_some())
+            .filter(|slot| slot.is_held())
             .map(|slot| slot.key)
             .collect();
         let skip = |vendor_id, product_id| live.contains(&DeviceKey::new(vendor_id, product_id));
@@ -1430,13 +1492,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             // A second handle to a device already in use.
             return;
         }
-        let waiting = device.is_waiting();
+        let ask = device
+            .must_be_asked()
+            .then(|| NextQuestion::everything(self.now));
+        let waiting = device.is_waiting() || ask.is_some();
         if waiting && let Some(index) = index {
             // Still asleep: only the handle changes, the device keeps what
             // it told when it was awake.
             let slot = &mut self.slots[index];
             slot.device = Some(device);
             slot.lost_since = None;
+            slot.ask = ask;
             self.events_waiting = true;
             return;
         }
@@ -1465,6 +1531,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     Err(_) => index.and_then(|index| self.slots[index].battery),
                 }
             },
+            kept: device.keeps_settings().then(Vec::new),
+            ask,
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -1528,6 +1596,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Sends the saved settings to a device that just connected; a setting
     /// with no saved value is read from the device and saved instead.
     fn sync(&mut self, index: usize) {
+        if self.slots[index].kept.is_some() {
+            self.read_kept_settings(index);
+            return;
+        }
         let slot = &self.slots[index];
         let (key, connection) = (slot.key, slot.connection);
         let mut changed = false;
@@ -1738,14 +1810,25 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.render_due_oled_slots(due_slots, now);
     }
 
+    /// Returns the battery level an OLED display shows, in percent. A headset
+    /// shows its own only when no mouse is known: the display does not say
+    /// whose level it is.
+    fn oled_battery(&self) -> Option<u8> {
+        let has_mouse = self
+            .slots
+            .iter()
+            .any(|slot| slot.info.kind == mygearpanel_core::DeviceKind::Mouse);
+        self.slots
+            .iter()
+            .filter(|slot| !has_mouse || slot.info.kind != mygearpanel_core::DeviceKind::Headset)
+            .find(|slot| slot.connected && slot.battery.is_some())
+            .and_then(|slot| slot.battery.map(|battery| battery.percent))
+    }
+
     /// Renders and sends updated OLED frames for each due slot, dropping any
     /// keyboard handle whose write fails with a link error.
     fn render_due_oled_slots(&mut self, due_slots: Vec<(usize, bool)>, now: Instant) {
-        let battery_percent = self
-            .slots
-            .iter()
-            .find(|slot| slot.connected && slot.battery.is_some())
-            .and_then(|slot| slot.battery.map(|b| b.percent));
+        let battery_percent = self.oled_battery();
         let snapshot = OledSnapshot {
             gpu_temp_c: self.last_telemetry.gpu_temp_c,
             cpu_load_percent: self.last_telemetry.cpu_load_percent,
@@ -1823,13 +1906,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 last_connection: slot.connection,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
-                settings: slot
-                    .supported
-                    .iter()
-                    .filter_map(|&kind| {
-                        self.store.get(slot.key, kind, scope(kind, slot.connection))
-                    })
-                    .collect(),
+                settings: slot.kept.clone().unwrap_or_else(|| {
+                    slot.supported
+                        .iter()
+                        .filter_map(|&kind| {
+                            self.store.get(slot.key, kind, scope(kind, slot.connection))
+                        })
+                        .collect()
+                }),
                 battery: slot.battery,
             })
             .collect();
@@ -2079,7 +2163,8 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         | SettingKind::DpiXy
         | SettingKind::LiftOff
         | SettingKind::Lighting
-        | SettingKind::Brightness => None,
+        | SettingKind::Brightness
+        | SettingKind::Headset(_) => None,
     }
 }
 
@@ -2106,7 +2191,7 @@ fn check(
                 reason: format!("{rate} is not offered on this connection"),
             });
         }
-        Setting::LiftOff(_) => return Ok(()),
+        Setting::LiftOff(_) | Setting::Headset(_) => return Ok(()),
         Setting::Lighting(lighting) => {
             let Some(caps) = capabilities.lighting else {
                 return Err(Error::UnsupportedSetting(kind));
@@ -2158,7 +2243,10 @@ mod tests {
     use std::sync::mpsc::{self, Sender};
     use std::sync::{Arc, Mutex};
 
-    use mygearpanel_core::{DeviceKind, Dpi, DpiRange, DpiSegment, LiftOff, PollingRate};
+    use mygearpanel_core::{
+        DeviceKind, Dpi, DpiRange, DpiSegment, HeadsetSetting, HeadsetSettingKind, Level, LiftOff,
+        PollingRate,
+    };
 
     use super::*;
     use crate::preferences::Preferences;
@@ -2541,6 +2629,8 @@ mod tests {
         /// Whether SteelSeries GG runs; `watch_vendor_apps` then returns
         /// [`STEELSERIES_GG_HANDLE`].
         steelseries_gg: Arc<AtomicBool>,
+        /// Whether the fake Turtle Beach Swarm II runs.
+        swarm: Arc<AtomicBool>,
         /// How often G HUB was looked for.
         g_hub_checks: Arc<AtomicUsize>,
         /// Handles that are signalled: a `wait` on one of them returns its
@@ -2618,6 +2708,9 @@ mod tests {
             if self.steelseries_gg.load(Ordering::SeqCst) {
                 watches.push((VendorApp::SteelSeriesGg, STEELSERIES_GG_HANDLE));
             }
+            if self.swarm.load(Ordering::SeqCst) {
+                watches.push((VendorApp::TurtleBeachSwarm, SWARM_HANDLE));
+            }
             watches
         }
 
@@ -2690,6 +2783,7 @@ mod tests {
         found: Found,
         g_hub: Arc<AtomicBool>,
         steelseries_gg: Arc<AtomicBool>,
+        swarm: Arc<AtomicBool>,
         g_hub_checks: Arc<AtomicUsize>,
         signalled: Arc<Mutex<Vec<WaitHandle>>>,
         scans: Arc<AtomicUsize>,
@@ -2716,6 +2810,7 @@ mod tests {
             let found = Arc::clone(&environment.found);
             let g_hub = Arc::clone(&environment.g_hub);
             let steelseries_gg = Arc::clone(&environment.steelseries_gg);
+            let swarm = Arc::clone(&environment.swarm);
             let g_hub_checks = Arc::clone(&environment.g_hub_checks);
             let signalled = Arc::clone(&environment.signalled);
             let scans = Arc::clone(&environment.scans);
@@ -2739,6 +2834,7 @@ mod tests {
                 found,
                 g_hub,
                 steelseries_gg,
+                swarm,
                 g_hub_checks,
                 signalled,
                 scans,
@@ -6106,5 +6202,399 @@ mod tests {
             .unwrap();
         fresh.turn_at(Duration::from_secs(2));
         assert!(fresh_applied.lock().unwrap().is_empty());
+    }
+
+    /// Device key of the simulated headset.
+    const HEADSET_KEY: DeviceKey = DeviceKey::new(0x10F5, 0x2287);
+
+    /// The handle the fake Swarm II watch returns.
+    const SWARM_HANDLE: WaitHandle = WaitHandle(103);
+
+    /// What a [`FakeHeadset`] is and was asked, shared with the test.
+    #[derive(Default)]
+    struct HeadsetState {
+        /// Every question and every change, oldest first.
+        calls: Vec<String>,
+        /// Whether it is switched off.
+        off: bool,
+        /// Whether its transmitter was unplugged.
+        unplugged: bool,
+        battery: u8,
+        monitoring: u8,
+        /// Runs during every question.
+        during_call: Option<Box<dyn FnMut() + Send>>,
+    }
+
+    /// A headset that keeps its settings and must be asked.
+    struct FakeHeadset {
+        info: DeviceInfo,
+        state: Arc<Mutex<HeadsetState>>,
+    }
+
+    impl FakeHeadset {
+        fn boxed() -> (Box<dyn Device + Send>, Arc<Mutex<HeadsetState>>) {
+            let state = Arc::new(Mutex::new(HeadsetState {
+                battery: 90,
+                ..HeadsetState::default()
+            }));
+            let headset = Self {
+                info: DeviceInfo {
+                    vendor_id: 0x10F5,
+                    product_id: 0x2287,
+                    name: "Stealth Pro II".to_owned(),
+                    kind: DeviceKind::Headset,
+                },
+                state: Arc::clone(&state),
+            };
+            (Box::new(headset), state)
+        }
+
+        fn call(
+            &self,
+            name: &str,
+        ) -> mygearpanel_core::Result<std::sync::MutexGuard<'_, HeadsetState>> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push(name.to_owned());
+            if let Some(during_call) = state.during_call.as_mut() {
+                during_call();
+            }
+            if state.off {
+                return Err(Error::Timeout);
+            }
+            Ok(state)
+        }
+    }
+
+    impl Device for FakeHeadset {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            const KINDS: [SettingKind; 1] =
+                [SettingKind::Headset(HeadsetSettingKind::MicMonitoring)];
+            &KINDS
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let mut state = self.call("apply")?;
+            if let Setting::Headset(HeadsetSetting::MicMonitoring(level)) = setting {
+                state.monitoring = level.get();
+            }
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: true,
+                oled: None,
+                lighting: None,
+            })
+        }
+
+        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Ok(Some(monitoring(self.state.lock().unwrap().monitoring)))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            let state = self.call("battery")?;
+            Battery::new(state.battery, false).map(Some)
+        }
+
+        fn keeps_settings(&self) -> bool {
+            true
+        }
+
+        fn must_be_asked(&self) -> bool {
+            true
+        }
+
+        fn refresh(&mut self) -> mygearpanel_core::Result<()> {
+            self.call("refresh").map(|_| ())
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            if self.state.lock().unwrap().unplugged {
+                return Err(Error::Disconnected);
+            }
+            Ok(None)
+        }
+    }
+
+    fn monitoring(percent: u8) -> Setting {
+        Setting::Headset(HeadsetSetting::MicMonitoring(Level::new(percent).unwrap()))
+    }
+
+    fn take_calls(state: &Arc<Mutex<HeadsetState>>) -> Vec<String> {
+        mem::take(&mut state.lock().unwrap().calls)
+    }
+
+    /// Starts a worker with a headset and runs its first turn, at 0.
+    fn headset_harness(dir: &TempDir) -> (Harness, Arc<Mutex<HeadsetState>>) {
+        let (headset, state) = FakeHeadset::boxed();
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![headset]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    #[test]
+    fn headset_is_read_on_connect_and_nothing_is_sent_or_saved() {
+        let dir = TempDir::new("headset-connect");
+        let (mut harness, state) = headset_harness(&dir);
+
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+        assert_eq!(view.connection, Some(Connection::Wireless));
+        assert_eq!(view.battery.map(|battery| battery.percent), Some(90));
+        assert_eq!(view.settings, [monitoring(0)]);
+        harness.worker.finish();
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    #[test]
+    fn headset_in_between_is_asked_only_for_the_battery() {
+        let dir = TempDir::new("headset-battery");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+        state.lock().unwrap().battery = 89;
+
+        harness.turn_at(
+            ASK_BATTERY_EVERY
+                .checked_sub(Duration::from_secs(1))
+                .unwrap(),
+        );
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        let timeout = harness
+            .worker
+            .environment
+            .waits
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .timeout;
+        assert_eq!(timeout, Some(Duration::from_secs(1)));
+        harness.turn_at(ASK_BATTERY_EVERY);
+
+        assert_eq!(take_calls(&state), ["battery"]);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.battery.map(|battery| battery.percent), Some(89));
+    }
+
+    #[test]
+    fn headset_is_read_again_when_the_window_is_shown() {
+        let dir = TempDir::new("headset-window");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+        state.lock().unwrap().monitoring = 30;
+
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.settings, [monitoring(30)]);
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn headset_is_left_alone_while_the_session_is_locked() {
+        let dir = TempDir::new("headset-locked");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        harness
+            .commands
+            .send(Command::SetSessionPaused(true))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(5));
+        harness.turn_at(ASK_BATTERY_EVERY * 3);
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        let timeout = harness
+            .worker
+            .environment
+            .waits
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .timeout;
+        assert_eq!(timeout, None, "nothing wakes the worker");
+        harness
+            .commands
+            .send(Command::SetSessionPaused(false))
+            .unwrap();
+        harness.turn_at(ASK_BATTERY_EVERY * 3);
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+    }
+
+    #[test]
+    fn headset_is_left_alone_while_its_vendor_app_runs() {
+        let dir = TempDir::new("headset-vendor-app");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        // Nothing tells that it started: the next question finds out.
+        harness.swarm.store(true, Ordering::SeqCst);
+        harness.turn_at(ASK_BATTERY_EVERY);
+        harness.turn_at(ASK_BATTERY_EVERY * 3);
+        harness
+            .commands
+            .send(Command::Apply(HEADSET_KEY, monitoring(30)))
+            .unwrap();
+        harness.turn_at(ASK_BATTERY_EVERY * 3);
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+
+        harness.swarm.store(false, Ordering::SeqCst);
+        *harness.signalled.lock().unwrap() = vec![SWARM_HANDLE];
+        harness.turn_at(ASK_BATTERY_EVERY * 4);
+        harness.turn_at(ASK_BATTERY_EVERY * 4);
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+    }
+
+    #[test]
+    fn headset_found_while_its_vendor_app_runs_is_listed_but_not_asked() {
+        let dir = TempDir::new("headset-vendor-app-first");
+        let (headset, state) = FakeHeadset::boxed();
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![headset]);
+        harness.swarm.store(true, Ordering::SeqCst);
+
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+    }
+
+    #[test]
+    fn headset_switched_off_is_not_connected_until_it_answers() {
+        let dir = TempDir::new("headset-off");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        state.lock().unwrap().off = true;
+        harness.turn_at(ASK_BATTERY_EVERY);
+        // Asked twice, as one answer can get lost.
+        assert_eq!(take_calls(&state), ["battery", "battery"]);
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+        harness.turn_at(ASK_BATTERY_EVERY * 2);
+        assert_eq!(take_calls(&state), ["battery"]);
+        state.lock().unwrap().off = false;
+        harness.turn_at(ASK_BATTERY_EVERY * 3);
+
+        assert_eq!(take_calls(&state), ["battery", "refresh"]);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 1, "no rescans");
+    }
+
+    #[test]
+    fn headset_whose_transmitter_is_unplugged_is_looked_for_again() {
+        let dir = TempDir::new("headset-unplugged");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        state.lock().unwrap().unplugged = true;
+        harness.turn_at(Duration::from_secs(30));
+
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert!(harness.worker.slots[0].device.is_none());
+    }
+
+    #[test]
+    fn headset_gets_no_change_while_its_vendor_app_runs() {
+        let dir = TempDir::new("headset-apply-vendor-app");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        harness.swarm.store(true, Ordering::SeqCst);
+        harness
+            .commands
+            .send(Command::Apply(HEADSET_KEY, monitoring(30)))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(take_calls(&state), Vec::<String>::new());
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+    }
+
+    #[test]
+    fn change_of_a_mouse_is_on_disk_before_a_headset_is_asked() {
+        let dir = TempDir::new("headset-save-first");
+        let (mouse, _script) =
+            ScriptedDevice::boxed(Connection::Wireless, &[Setting::Dpi(dpi(800))]);
+        let (headset, state) = FakeHeadset::boxed();
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![mouse, headset]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        harness.turn_at(SAVE_DELAY);
+        let path = harness.path.clone();
+        let on_disk = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&on_disk);
+        state.lock().unwrap().during_call = Some(Box::new(move || {
+            let store = SettingsStore::load(&path).content;
+            *seen.lock().unwrap() = store.get(KEY, SettingKind::Dpi, None);
+        }));
+
+        harness.apply(Setting::Dpi(dpi(1600)));
+        harness.turn_at(ASK_BATTERY_EVERY);
+
+        assert_eq!(*on_disk.lock().unwrap(), Some(Setting::Dpi(dpi(1600))));
+    }
+
+    #[test]
+    fn oled_battery_is_of_the_mouse_also_while_it_sleeps() {
+        let dir = TempDir::new("headset-oled-battery");
+        let (mouse, _script) = ScriptedDevice::boxed(Connection::Wireless, &[]);
+        let (mut harness, _state) = headset_harness(&dir);
+        assert_eq!(harness.worker.oled_battery(), Some(90), "only a headset");
+
+        harness.will_find(vec![mouse]);
+        harness.device_arrives_at(Duration::from_secs(5));
+        assert_eq!(harness.worker.oled_battery(), Some(80));
+        harness.worker.mark_disconnected(1);
+
+        assert_eq!(harness.worker.oled_battery(), None);
+    }
+
+    #[test]
+    fn headset_takes_a_change_that_is_shown_but_not_saved() {
+        let dir = TempDir::new("headset-apply");
+        let (mut harness, state) = headset_harness(&dir);
+        take_calls(&state);
+
+        harness
+            .commands
+            .send(Command::Apply(HEADSET_KEY, monitoring(30)))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(5));
+        harness.worker.finish();
+
+        assert_eq!(take_calls(&state), ["apply"]);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.settings, [monitoring(30)]);
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
     }
 }

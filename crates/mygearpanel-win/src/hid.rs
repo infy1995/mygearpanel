@@ -33,7 +33,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile,
 };
 use windows::Win32::System::IO::{
-    CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+    CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
 };
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
 use windows::core::{GUID, HRESULT, PCWSTR};
@@ -45,9 +45,13 @@ mod interface;
 
 pub use interface::HidInterfaceTransport;
 
-/// How long a write may take before it is given up.
+/// Asks a HID device for an input report (`IOCTL_HID_GET_INPUT_REPORT` of
+/// `hidclass.h`, which the `windows` crate does not have).
+const IOCTL_HID_GET_INPUT_REPORT: u32 = 0x000B_01A2;
+
+/// How long a write or a question may take before it is given up.
 ///
-/// A write normally finishes at once; it only hangs when the device stops
+/// Both normally finish at once; they only hang when the device stops
 /// answering on the bus.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -119,7 +123,7 @@ pub struct HidTransport {
     handle: OwnedHandle,
     // Signalled when the pending read finishes; reset when the next starts.
     read_event: OwnedHandle,
-    // Signalled when a write finishes.
+    // Signalled when a write or a question for a report finishes.
     write_event: OwnedHandle,
     input_report_length: usize,
     output_report_length: usize,
@@ -294,12 +298,12 @@ impl HidTransport {
         }
     }
 
-    /// Waits for the write that `started` began on `overlapped`, at most
-    /// [`WRITE_TIMEOUT`]; returns the bytes it wrote.
+    /// Waits for the operation that `started` began on `overlapped`, at most
+    /// [`WRITE_TIMEOUT`]; returns the bytes it moved.
     ///
-    /// On timeout the write is cancelled, and this returns only once
-    /// Windows no longer uses `overlapped` or the write's buffer.
-    fn finish_write(
+    /// On timeout the operation is cancelled, and this returns only once
+    /// Windows no longer uses `overlapped` or the buffer.
+    fn finish(
         &self,
         started: windows::core::Result<()>,
         overlapped: &mut OVERLAPPED,
@@ -311,8 +315,8 @@ impl HidTransport {
         }
         let handle = raw(&self.handle);
         let mut transferred = 0_u32;
-        // SAFETY: `overlapped` is the structure the write was started with
-        // and outlives this call; `transferred` is a live local.
+        // SAFETY: `overlapped` is the structure the operation was started
+        // with and outlives this call; `transferred` is a live local.
         let waited = unsafe {
             GetOverlappedResultEx(
                 handle,
@@ -332,7 +336,7 @@ impl HidTransport {
             cancel_and_wait(handle, &raw mut *overlapped),
             classify_wait_error(error.code()),
         ) {
-            // The write finished just before the cancel.
+            // It finished just before the cancel.
             (Ok(transferred), _) => Ok(transferred),
             (Err(_), WaitFailure::TimedOut) => Err(mygearpanel_core::Error::Timeout),
             (Err(_), WaitFailure::Failed) => Err(transport_error(&error)),
@@ -348,7 +352,7 @@ impl mygearpanel_core::Transport for HidTransport {
             ..OVERLAPPED::default()
         };
         // SAFETY: `report` and `overlapped` stay alive and untouched until
-        // `finish_write` returns, which waits until Windows is done with
+        // `finish` returns, which waits until Windows is done with
         // both.
         let started = unsafe {
             WriteFile(
@@ -358,7 +362,7 @@ impl mygearpanel_core::Transport for HidTransport {
                 Some(&raw mut overlapped),
             )
         };
-        let written = self.finish_write(started, &mut overlapped)?;
+        let written = self.finish(started, &mut overlapped)?;
         if written == report.len() {
             Ok(())
         } else {
@@ -394,6 +398,47 @@ impl mygearpanel_core::Transport for HidTransport {
         // Windows only reads whole input reports, so the pending read has a
         // buffer of the declared length; copy what fits.
         let report = self.collect(timeout)?;
+        let copied = report.len().min(buf.len());
+        buf[..copied].copy_from_slice(&report[..copied]);
+        Ok(copied)
+    }
+
+    fn ask_input_report(&mut self, buf: &mut [u8]) -> mygearpanel_core::Result<usize> {
+        // Windows takes only a buffer of at least the declared length, with
+        // the report ID in its first byte.
+        let mut report = vec![0; self.input_report_length];
+        let (Some(id), Some(wanted)) = (report.first_mut(), buf.first()) else {
+            return Err(mygearpanel_core::Error::Transport {
+                message: "device has no input reports".to_owned(),
+            });
+        };
+        *id = *wanted;
+        let length =
+            u32::try_from(report.len()).map_err(|_| mygearpanel_core::Error::Transport {
+                message: format!("input report of {} bytes is too large", report.len()),
+            })?;
+        let mut overlapped = OVERLAPPED {
+            hEvent: raw(&self.write_event),
+            ..OVERLAPPED::default()
+        };
+        // Not `HidD_GetInputReport`: it has no `OVERLAPPED`, so on a handle
+        // with a pending read it could return before Windows is done with
+        // the buffer.
+        // SAFETY: `report` and `overlapped` stay alive and untouched until
+        // `finish` returns, which waits until Windows is done with both.
+        let started = unsafe {
+            DeviceIoControl(
+                raw(&self.handle),
+                IOCTL_HID_GET_INPUT_REPORT,
+                None,
+                0,
+                Some(report.as_mut_ptr().cast::<c_void>()),
+                length,
+                None,
+                Some(&raw mut overlapped),
+            )
+        };
+        self.finish(started, &mut overlapped)?;
         let copied = report.len().min(buf.len());
         buf[..copied].copy_from_slice(&report[..copied]);
         Ok(copied)

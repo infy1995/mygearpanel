@@ -28,6 +28,9 @@ publish = false
 [workspace.dependencies]
 # Derive macro for library error enums (see CONTRIBUTING.md, "Errors").
 thiserror = "2"
+# Reads the JSON answers of Turtle Beach headsets. The standard library has no
+# JSON parser; velopack brings this one into the app anyway.
+serde_json = "1.0.157"
 # Bindings to the Windows API, used only by mygearpanel-win (the one crate
 # with `unsafe`): Win32 windowing, Direct2D for drawing, DirectWrite for
 # text, DWM for the dark title bar and Mica, WIC for PNG screenshots,

@@ -5,8 +5,15 @@
 
 #![forbid(unsafe_code)]
 
+mod discovery;
+mod driver;
+mod models;
 mod protocol;
+mod records;
 
-pub use protocol::{
-    Frame, Message, OUTPUT_REPORT_LEN, decode_frame, decode_input_report, encode_read, encode_write,
+pub use discovery::find_headsets_noting;
+pub use driver::TurtleBeachHeadset;
+pub use models::{
+    CONTROL_USAGE, CONTROL_USAGE_PAGE, MODELS, Model, VENDOR_APP_PROCESSES, VENDOR_ID,
+    is_control_collection, model_for,
 };

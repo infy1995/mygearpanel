@@ -179,6 +179,7 @@ mod tests {
                 strings.connection_cable,
                 strings.g_hub_running,
                 strings.steelseries_gg_running,
+                strings.turtle_beach_swarm_running,
                 strings.dismiss,
                 strings.failure_take_control,
                 strings.reason_not_connected,

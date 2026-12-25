@@ -18,8 +18,9 @@ We have not seen one yet.
 Vendor application process names observed on Windows (Swarm II):
 `Turtle Beach Swarm II.exe`, `Turtle Beach Device Service.exe`,
 `Turtle Beach Swarm II Session Monitor.exe`,
-`Turtle Beach Global System Media Control.exe`. Which of them talk to the
-headset is not known.
+`Turtle Beach Global System Media Control.exe`. The session monitor keeps
+running after Swarm II is closed and takes no reports [S3]; which of the others
+talk to the headset is not known.
 
 ## Report format
 
@@ -29,7 +30,7 @@ carries JSON.
 | Direction | Report | Layout |
 | --------- | ------ | ------ |
 | to the headset | output report `0x06`, 62 bytes, padded with `00` | `06 <length A> 05 5A <length B> 02 99 <CoAP message>` |
-| from the headset | input report `0x07`, 62 bytes | `07 <payload length> 00 <payload>` |
+| from the headset | input report `0x07`, 62 bytes | `07 <payload length> <flag> <payload>` |
 
 - Lengths A and B are 16 bits, little endian. B counts the bytes from
   `02 99` to the end of the message; A is B + 4.
@@ -37,6 +38,8 @@ carries JSON.
   `05 5B <length B> 02 99 <CoAP message>`. A frame can span several reports,
   and a report can hold the end of one frame and the start of the next, so
   join the payloads and cut them by length B.
+- The flag is `00`. From the moment the headset is switched on until the
+  computer sends something it is `80`, also in empty reports.
 - Frames with other bytes in place of `02 99` exist (see "Open questions").
   Skip them by their length.
 - **The headset never sends a report on its own.** Ask for each one with
@@ -44,12 +47,20 @@ carries JSON.
   reports until somebody asks: an answer was still complete after 5 s. So
   after a request, ask about every 10 ms until the answer is complete (0.15 to
   0.2 s, 15 to 16 requests), and never in between.
+- **A headset that is switched off answers nothing.** The transmitter still
+  takes the requests. After switching on it answers the next request within
+  0.4 s.
 - When nobody asks for a long time, the oldest reports are lost, and the stream
   can start in the middle of a frame. Look for the next `05 5B`.
 - **Only one program should read at a time.** A report is handed out once, so
   two readers would take parts of each other's answers.
 
-Source: [S1]; the output frame also [S2]; how reports are fetched [S3].
+- Send at most a few requests before their answers came: with two or four
+  reads at once every answer arrived (15 of 15 rounds of all 8 records), with
+  eight one was missing in 3 of 15 rounds.
+
+Source: [S1]; the output frame also [S2]; how reports are fetched, and the
+headset switched off and on, [S3].
 
 ### Messages
 
@@ -132,6 +143,7 @@ Source: [S1], the battery and charging also [S2].
 - `610` follows the microphone level of Windows. The vendor application first
   sets that level (USB audio request SET_CUR), the headset reports the new
   `610`, and only then the application writes `0x610` with the same value.
+  Writing `0x610` alone works too: 100 to 70 was confirmed and read back [S3].
 - `401` and `402` are only for writing. They are read as the second and third
   value of `control` in record `TX1`:
   `{"OR":"TX1","KVP":{"400":{"info":[...],"control":["0","51","100"]}}}`.
@@ -150,12 +162,16 @@ holds the name of the headset (`220`). Never log or commit their raw text.
 
 Observed but not understood. Never send these to a device.
 
-- What a refused write and a sleeping or switched-off headset answer.
+- What a refused write answers, and a headset that is asleep.
+- A frame that starts with `05 5D` instead of `05 5B` comes when the headset is
+  switched on.
+- Whether the subscriptions to changes survive switching the headset off. The
+  driver reads everything again.
 - Whether a session needs a first message. The vendor application starts with
   a frame that has `07 1c` in place of `02 99` and the single byte `00`, and
   the headset answers with the same bytes.
-- Whether writing `0x610` alone changes the microphone sensitivity.
-- Whether `500` changes anything while the vendor application is not running.
+- What `500` does while the vendor application is not running. It was 0 then,
+  and 1 in the capture.
 - The rounding step of the bands. The presets also hold values such as 35 and
   -11.
 - `290` goes from 3 to 5 while the charging cable is connected.
@@ -184,4 +200,6 @@ from it.
   the read request, `240` and `250`. Confirmed by [S1].
 - [S3] Own test with the vendor application closed, 2026-12-25: reads of `GSI`,
   `Mic` and `SAF`, first waiting for reports for 45 s, then asking for them at
-  intervals from 0 to 100 ms and after pauses of 0.5 to 5 s.
+  intervals from 0 to 100 ms and after pauses of 0.5 to 5 s; one write of
+  `0x610`; reads of one to eight records at once; and a read of `GSI` every 4 s
+  while the headset was switched off and on.

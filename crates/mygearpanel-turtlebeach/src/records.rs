@@ -1,0 +1,379 @@
+//! Where the headset keeps each setting, and what its values mean.
+//!
+//! See `docs/protocols/turtle-beach.md`, "Settings".
+
+use mygearpanel_core::{
+    AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
+    HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
+};
+use serde_json::Value;
+
+/// Key of the battery level in percent.
+pub(crate) const KEY_BATTERY: u16 = 0x240;
+/// Key that tells whether the charging cable is connected.
+pub(crate) const KEY_CHARGING: u16 = 0x250;
+/// Key of the charging hub, whose value is a list.
+const KEY_HUB: &str = "400";
+/// Keys that write the brightness of the lights of the charging hub.
+const KEYS_HUB_LIGHT: [u16; 2] = [0x401, 0x402];
+/// Keys of the equalizer presets.
+pub(crate) const KEY_GAME_PRESET: u16 = 0x1210;
+pub(crate) const KEY_MIC_PRESET: u16 = 0x1310;
+
+/// Settings without a parameter, in the order they are read.
+const PLAIN_KINDS: [HeadsetSettingKind; 15] = [
+    HeadsetSettingKind::AutoShutOff,
+    HeadsetSettingKind::WakeOnMotion,
+    HeadsetSettingKind::MicSensitivity,
+    HeadsetSettingKind::MicMonitoring,
+    HeadsetSettingKind::NoiseGate,
+    HeadsetSettingKind::NoiseGateLevel,
+    HeadsetSettingKind::HearingBoost,
+    HeadsetSettingKind::HearingBoostMode,
+    HeadsetSettingKind::HearingBoostLevel,
+    HeadsetSettingKind::NoiseCancellation,
+    HeadsetSettingKind::NoiseCancellationBalance,
+    HeadsetSettingKind::Wheel,
+    HeadsetSettingKind::Button,
+    HeadsetSettingKind::GamePreset,
+    HeadsetSettingKind::MicPreset,
+];
+
+/// Values of [`HeadsetSetting::AutoShutOff`], by their number.
+const AUTO_SHUT_OFF: &[AutoShutOff] = &[
+    AutoShutOff::Never,
+    AutoShutOff::After5Minutes,
+    AutoShutOff::After10Minutes,
+    AutoShutOff::After20Minutes,
+    AutoShutOff::After30Minutes,
+];
+/// Values of [`HeadsetSetting::HearingBoostMode`], by their number.
+const HEARING_BOOST_MODES: &[HearingBoostMode] = &[
+    HearingBoostMode::Legacy,
+    HearingBoostMode::Footsteps,
+    HearingBoostMode::Gunshots,
+];
+/// Values of [`HeadsetSetting::Wheel`], by their number, counted from 1.
+const WHEEL_FUNCTIONS: &[WheelFunction] = &[
+    WheelFunction::MicMonitoring,
+    WheelFunction::GameChatMix,
+    WheelFunction::Bass,
+    WheelFunction::Treble,
+    WheelFunction::NoiseGate,
+];
+/// Values of [`HeadsetSetting::Button`], by their number.
+const BUTTON_FUNCTIONS: &[ButtonFunction] = &[
+    ButtonFunction::NoiseCancellation,
+    ButtonFunction::NextPreset,
+    ButtonFunction::NoiseGate,
+];
+/// Values of [`HeadsetSetting::GamePreset`], by their number.
+const GAME_PRESETS: &[GamePreset] = &[
+    GamePreset::Custom,
+    GamePreset::Signature,
+    GamePreset::Bass,
+    GamePreset::BassAndTreble,
+    GamePreset::Vocal,
+];
+/// Values of [`HeadsetSetting::MicPreset`], by their number.
+const MIC_PRESETS: &[MicPreset] = &[
+    MicPreset::Custom,
+    MicPreset::Signature,
+    MicPreset::Full,
+    MicPreset::Clarity,
+    MicPreset::Smooth,
+];
+
+/// A group of values that the headset sends together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Record {
+    Status,
+    Mic,
+    Sound,
+    Wheel,
+    Button,
+    GameEqualizer,
+    MicEqualizer,
+    Hub,
+}
+
+impl Record {
+    /// Every record with a setting.
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Status,
+        Self::Mic,
+        Self::Sound,
+        Self::Wheel,
+        Self::Button,
+        Self::GameEqualizer,
+        Self::MicEqualizer,
+        Self::Hub,
+    ];
+
+    /// Returns the name that a read request carries.
+    pub(crate) const fn name(self) -> [u8; 3] {
+        *match self {
+            Self::Status => b"GSI",
+            Self::Mic => b"Mic",
+            Self::Sound => b"SAF",
+            Self::Wheel => b"Enc",
+            Self::Button => b"Btn",
+            Self::GameEqualizer => b"AQG",
+            Self::MicEqualizer => b"AQM",
+            Self::Hub => b"TX1",
+        }
+    }
+}
+
+/// Returns every setting of the headset, in the order it is read.
+pub(crate) fn setting_kinds() -> impl Iterator<Item = HeadsetSettingKind> {
+    let bands = [Equalizer::Game, Equalizer::Mic]
+        .into_iter()
+        .flat_map(|equalizer| {
+            Band::all().map(move |band| HeadsetSettingKind::EqualizerBand(equalizer, band))
+        });
+    let lights = [HubLight::First, HubLight::Second].map(HeadsetSettingKind::HubLight);
+    PLAIN_KINDS.into_iter().chain(bands).chain(lights)
+}
+
+/// Returns the record and the key of a setting.
+pub(crate) fn address(kind: HeadsetSettingKind) -> (Record, u16) {
+    match kind {
+        HeadsetSettingKind::AutoShutOff => (Record::Status, 0x280),
+        HeadsetSettingKind::WakeOnMotion => (Record::Status, 0x2E0),
+        HeadsetSettingKind::MicSensitivity => (Record::Mic, 0x610),
+        HeadsetSettingKind::MicMonitoring => (Record::Mic, 0x620),
+        HeadsetSettingKind::NoiseGate => (Record::Sound, 0x700),
+        HeadsetSettingKind::NoiseGateLevel => (Record::Sound, 0x710),
+        HeadsetSettingKind::HearingBoost => (Record::Sound, 0x720),
+        HeadsetSettingKind::HearingBoostMode => (Record::Sound, 0x730),
+        HeadsetSettingKind::HearingBoostLevel => (Record::Sound, 0x740),
+        HeadsetSettingKind::NoiseCancellation => (Record::Sound, 0x750),
+        HeadsetSettingKind::NoiseCancellationBalance => (Record::Sound, 0x760),
+        HeadsetSettingKind::Wheel => (Record::Wheel, 0xA20),
+        HeadsetSettingKind::Button => (Record::Button, 0xB20),
+        HeadsetSettingKind::GamePreset => (Record::GameEqualizer, KEY_GAME_PRESET),
+        HeadsetSettingKind::MicPreset => (Record::MicEqualizer, KEY_MIC_PRESET),
+        HeadsetSettingKind::EqualizerBand(Equalizer::Game, band) => {
+            (Record::GameEqualizer, band_key(KEY_GAME_PRESET, band))
+        }
+        HeadsetSettingKind::EqualizerBand(Equalizer::Mic, band) => {
+            (Record::MicEqualizer, band_key(KEY_MIC_PRESET, band))
+        }
+        HeadsetSettingKind::HubLight(HubLight::First) => (Record::Hub, KEYS_HUB_LIGHT[0]),
+        HeadsetSettingKind::HubLight(HubLight::Second) => (Record::Hub, KEYS_HUB_LIGHT[1]),
+    }
+}
+
+/// Returns the key of a band: they follow the preset in steps of 0x10.
+fn band_key(preset: u16, band: Band) -> u16 {
+    preset + 0x10 * (u16::from(band.index()) + 1)
+}
+
+/// Returns the number that stands for the value of `setting`, or `None` if
+/// the headset cannot be told that value.
+pub(crate) fn encode_value(setting: HeadsetSetting) -> Option<i16> {
+    match setting {
+        HeadsetSetting::WakeOnMotion(on)
+        | HeadsetSetting::NoiseGate(on)
+        | HeadsetSetting::HearingBoost(on)
+        | HeadsetSetting::NoiseCancellation(on) => Some(i16::from(on)),
+        HeadsetSetting::MicSensitivity(level)
+        | HeadsetSetting::MicMonitoring(level)
+        | HeadsetSetting::NoiseGateLevel(level)
+        | HeadsetSetting::HearingBoostLevel(level)
+        | HeadsetSetting::NoiseCancellationBalance(level)
+        | HeadsetSetting::HubLight { level, .. } => Some(i16::from(level.get())),
+        HeadsetSetting::EqualizerBand { gain, .. } => Some(i16::from(gain.get())),
+        HeadsetSetting::AutoShutOff(value) => number_of(AUTO_SHUT_OFF, &value),
+        HeadsetSetting::HearingBoostMode(value) => number_of(HEARING_BOOST_MODES, &value),
+        HeadsetSetting::Wheel(value) => number_of(WHEEL_FUNCTIONS, &value).map(|number| number + 1),
+        HeadsetSetting::Button(value) => number_of(BUTTON_FUNCTIONS, &value),
+        // The headset chooses "custom" itself when a band is changed.
+        HeadsetSetting::GamePreset(GamePreset::Custom)
+        | HeadsetSetting::MicPreset(MicPreset::Custom) => None,
+        HeadsetSetting::GamePreset(value) => number_of(GAME_PRESETS, &value),
+        HeadsetSetting::MicPreset(value) => number_of(MIC_PRESETS, &value),
+    }
+}
+
+/// Returns the setting of `kind` with the value that `number` stands for, or
+/// `None` if the number is unknown.
+pub(crate) fn decode_value(kind: HeadsetSettingKind, number: i16) -> Option<HeadsetSetting> {
+    let on = || match number {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let level = || u8::try_from(number).ok().and_then(Level::new);
+    Some(match kind {
+        HeadsetSettingKind::AutoShutOff => {
+            HeadsetSetting::AutoShutOff(value_of(AUTO_SHUT_OFF, number)?)
+        }
+        HeadsetSettingKind::WakeOnMotion => HeadsetSetting::WakeOnMotion(on()?),
+        HeadsetSettingKind::MicSensitivity => HeadsetSetting::MicSensitivity(level()?),
+        HeadsetSettingKind::MicMonitoring => HeadsetSetting::MicMonitoring(level()?),
+        HeadsetSettingKind::NoiseGate => HeadsetSetting::NoiseGate(on()?),
+        HeadsetSettingKind::NoiseGateLevel => HeadsetSetting::NoiseGateLevel(level()?),
+        HeadsetSettingKind::HearingBoost => HeadsetSetting::HearingBoost(on()?),
+        HeadsetSettingKind::HearingBoostMode => {
+            HeadsetSetting::HearingBoostMode(value_of(HEARING_BOOST_MODES, number)?)
+        }
+        HeadsetSettingKind::HearingBoostLevel => HeadsetSetting::HearingBoostLevel(level()?),
+        HeadsetSettingKind::NoiseCancellation => HeadsetSetting::NoiseCancellation(on()?),
+        HeadsetSettingKind::NoiseCancellationBalance => {
+            HeadsetSetting::NoiseCancellationBalance(level()?)
+        }
+        HeadsetSettingKind::Wheel => {
+            HeadsetSetting::Wheel(value_of(WHEEL_FUNCTIONS, number.checked_sub(1)?)?)
+        }
+        HeadsetSettingKind::Button => HeadsetSetting::Button(value_of(BUTTON_FUNCTIONS, number)?),
+        HeadsetSettingKind::GamePreset => {
+            HeadsetSetting::GamePreset(value_of(GAME_PRESETS, number)?)
+        }
+        HeadsetSettingKind::MicPreset => HeadsetSetting::MicPreset(value_of(MIC_PRESETS, number)?),
+        HeadsetSettingKind::EqualizerBand(equalizer, band) => HeadsetSetting::EqualizerBand {
+            equalizer,
+            band,
+            gain: i8::try_from(number).ok().and_then(Gain::new)?,
+        },
+        HeadsetSettingKind::HubLight(light) => HeadsetSetting::HubLight {
+            light,
+            level: level()?,
+        },
+    })
+}
+
+/// Returns the position of `value` in a list of values.
+fn number_of<V: PartialEq>(values: &[V], value: &V) -> Option<i16> {
+    let position = values.iter().position(|known| known == value)?;
+    i16::try_from(position).ok()
+}
+
+/// Returns the value at position `number` of a list of values.
+fn value_of<V: Copy>(values: &[V], number: i16) -> Option<V> {
+    values.get(usize::try_from(number).ok()?).copied()
+}
+
+/// Returns the numbers in the content of an answer or a notification, by
+/// their key; empty if the content is broken.
+///
+/// Texts are left out: the headset uses them for names, also its own.
+// {"OR":"Mic","KVP":{"600":"0","610":"100"}}, or "UP" with changed keys only
+pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
+    let Ok(content) = serde_json::from_slice::<Value>(content) else {
+        return Vec::new();
+    };
+    let Some(pairs) = content.get("KVP").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut values: Vec<(u16, i16)> = pairs
+        .iter()
+        .filter_map(|(key, value)| Some((u16::from_str_radix(key, 16).ok()?, number_in(value)?)))
+        .collect();
+    // "400":{"info":[...],"control":["0","51","100"]}: the lights are the
+    // second and the third value.
+    if let Some(control) = pairs.get(KEY_HUB).and_then(|hub| hub.get("control")) {
+        for (position, key) in (1..).zip(KEYS_HUB_LIGHT) {
+            values.extend(control.get(position).and_then(number_in).map(|n| (key, n)));
+        }
+    }
+    values
+}
+
+/// Returns the number in a text value.
+fn number_in(value: &Value) -> Option<i16> {
+    value.as_str()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_kinds_have_different_keys() {
+        let mut keys: Vec<u16> = setting_kinds().map(|kind| address(kind).1).collect();
+        keys.sort_unstable();
+        let count = keys.len();
+        keys.dedup();
+
+        assert_eq!(count, 37);
+        assert_eq!(keys.len(), count);
+    }
+
+    #[test]
+    fn band_keys_match_the_notes() {
+        let keys: Vec<u16> = Band::all()
+            .map(|band| address(HeadsetSettingKind::EqualizerBand(Equalizer::Mic, band)).1)
+            .collect();
+
+        assert_eq!(
+            keys,
+            [
+                0x1320, 0x1330, 0x1340, 0x1350, 0x1360, 0x1370, 0x1380, 0x1390, 0x13A0, 0x13B0
+            ]
+        );
+    }
+
+    #[test]
+    fn values_encoded_and_decoded_are_unchanged() {
+        for kind in setting_kinds() {
+            for number in -100..=110 {
+                let Some(setting) = decode_value(kind, number) else {
+                    continue;
+                };
+                let is_custom = matches!(
+                    setting,
+                    HeadsetSetting::GamePreset(GamePreset::Custom)
+                        | HeadsetSetting::MicPreset(MicPreset::Custom)
+                );
+
+                assert_eq!(setting.kind(), kind);
+                assert_eq!(
+                    encode_value(setting),
+                    (!is_custom).then_some(number),
+                    "{setting:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decode_value_of_unknown_number_is_none() {
+        assert_eq!(decode_value(HeadsetSettingKind::Wheel, 0), None);
+        assert_eq!(decode_value(HeadsetSettingKind::Wheel, 6), None);
+        assert_eq!(decode_value(HeadsetSettingKind::AutoShutOff, 5), None);
+        assert_eq!(decode_value(HeadsetSettingKind::NoiseGate, 2), None);
+        assert_eq!(decode_value(HeadsetSettingKind::MicMonitoring, -1), None);
+        assert_eq!(decode_value(HeadsetSettingKind::Wheel, i16::MIN), None);
+    }
+
+    #[test]
+    fn decode_values_leaves_out_texts() {
+        // capture: docs/protocols/captures/turtle-beach-stealth-pro-ii.md, Writes and notifications
+        let content = br#"{"UP":"AQG","KVP":{"1210":"0","1220":"50","12c0":""}}"#;
+
+        assert_eq!(decode_values(content), [(0x1210, 0), (0x1220, 50)]);
+    }
+
+    #[test]
+    fn decode_values_reads_the_hub_lights_from_the_list() {
+        // docs/protocols/turtle-beach.md, "Settings", with made-up `info`.
+        let content = br#"{"OR":"TX1","KVP":{"400":{"info":["7"],"control":["0","51","100"]}}}"#;
+
+        assert_eq!(decode_values(content), [(0x401, 51), (0x402, 100)]);
+    }
+
+    #[test]
+    fn decode_values_of_broken_content_is_empty() {
+        for content in [
+            &b""[..],
+            b"{",
+            b"[]",
+            b"{\"OR\":\"Mic\"}",
+            b"{\"KVP\":\"1\"}",
+        ] {
+            assert_eq!(decode_values(content), [], "{content:?}");
+        }
+    }
+}

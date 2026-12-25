@@ -187,8 +187,12 @@ impl SettingsStore {
     }
 
     /// Remembers `setting` for `device`, replacing an earlier value of the
-    /// same kind and connection.
+    /// same kind and connection. A headset keeps its settings itself, so
+    /// they are not remembered.
     pub fn set(&mut self, device: DeviceKey, setting: Setting, connection: Option<Connection>) {
+        if matches!(setting, Setting::Headset(_)) {
+            return;
+        }
         let key = entry_key(device, setting.kind(), connection);
         self.entries.insert(key, setting);
     }
@@ -219,6 +223,7 @@ const fn kind_name(kind: SettingKind) -> &'static str {
         SettingKind::LiftOff => "lift_off",
         SettingKind::Lighting => "lighting",
         SettingKind::Brightness => "brightness",
+        SettingKind::Headset(_) => "headset",
     }
 }
 
@@ -249,6 +254,8 @@ fn value_text(setting: Setting) -> String {
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.get().to_string(),
+        // Never in the store, see `SettingsStore::set`.
+        Setting::Headset(_) => String::new(),
     }
 }
 
@@ -350,6 +357,7 @@ fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
                 .map(Setting::Brightness)
                 .map_err(|err| err.to_string())
         }
+        SettingKind::Headset(_) => Err("headset settings are not saved".to_owned()),
     }
 }
 

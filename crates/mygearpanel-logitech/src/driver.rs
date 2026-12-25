@@ -520,7 +520,9 @@ impl<T: Transport> Device for LogitechMouse<T> {
             }
             Setting::PollingRate(rate) => self.set_rate(rate),
             Setting::LiftOff(lift_off) => self.set_lift_off(lift_off),
-            Setting::Lighting(_) | Setting::Brightness(_) => Err(Error::UnsupportedSetting(kind)),
+            Setting::Lighting(_) | Setting::Brightness(_) | Setting::Headset(_) => {
+                Err(Error::UnsupportedSetting(kind))
+            }
         }
     }
 
@@ -557,7 +559,9 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::LiftOff => Ok(Some(Setting::LiftOff(decode_lift_off(
                 &self.read_dpi()?.params,
             )?))),
-            SettingKind::Lighting | SettingKind::Brightness => Err(Error::UnsupportedSetting(kind)),
+            SettingKind::Lighting | SettingKind::Brightness | SettingKind::Headset(_) => {
+                Err(Error::UnsupportedSetting(kind))
+            }
         }
     }
 

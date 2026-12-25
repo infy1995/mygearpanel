@@ -35,6 +35,8 @@ pub(crate) const EN: Strings = Strings {
                     these values.",
     steelseries_gg_running: "SteelSeries GG is running. MyGearPanel still works, but \
                              SteelSeries GG may overwrite lighting and the OLED display.",
+    turtle_beach_swarm_running: "Turtle Beach Swarm II is running. Only one program can talk to \
+                                 the headset, so close it to use MyGearPanel.",
     dismiss: "Dismiss",
     setting_dpi: "sensitivity",
     setting_dpi_xy: "X/Y sensitivity",

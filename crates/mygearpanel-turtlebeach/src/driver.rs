@@ -1,0 +1,345 @@
+//! [`TurtleBeachHeadset`]: the [`Device`] driver for Turtle Beach headsets.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use mygearpanel_core::{
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result, Setting,
+    SettingKind, Transport, WaitHandle,
+};
+
+use crate::models::Model;
+use crate::protocol::{
+    INPUT_REPORT_ID, INPUT_REPORT_LEN, Message, OUTPUT_REPORT_LEN, decode_frame,
+    decode_input_report, encode_read, encode_write, frame_start_after,
+};
+use crate::records::{
+    KEY_BATTERY, KEY_CHARGING, Record, address, decode_value, decode_values, encode_value,
+    setting_kinds,
+};
+
+/// Pause before the headset is asked again for an answer that is not ready.
+const ASK_INTERVAL: Duration = Duration::from_millis(10);
+
+/// How many times the headset is asked for the next answer before the request
+/// counts as not answered: about half a second, because Windows makes a pause
+/// longer than [`ASK_INTERVAL`]. An answer takes up to 0.24 s.
+const ASKS_PER_ANSWER: u32 = 32;
+
+/// The same while the headset is silent, so one that is switched off keeps
+/// the caller only for a moment. The battery is answered within 0.16 s.
+const ASKS_WHILE_SILENT: u32 = 16;
+
+/// How many records are read at once. In a test two and four were always
+/// answered, but of eight one was sometimes left out (turtle-beach.md, [S3]).
+const READS_AT_ONCE: usize = 2;
+
+/// Most reports taken before a request; it only stops a headset that never
+/// runs out of them.
+const MAX_WAITING_REPORTS: u32 = 1000;
+
+/// Start of every token, so the vendor application does not take a
+/// notification for this program for one of its own.
+const TOKEN_BASE: u64 = 0x4D47_5000_0000_0000;
+
+/// A Turtle Beach headset behind its USB transmitter.
+#[derive(Debug)]
+pub struct TurtleBeachHeadset<T: Transport> {
+    transport: T,
+    info: DeviceInfo,
+    supported: Vec<SettingKind>,
+    /// ID of the next request.
+    next_id: u16,
+    /// Received bytes that are not a whole frame yet.
+    received: Vec<u8>,
+    /// The last known numbers, by their key.
+    values: BTreeMap<u16, i16>,
+    /// Whether every record was read, so a missing value does not exist.
+    refreshed: bool,
+    /// Whether the last request got no answer.
+    silent: bool,
+}
+
+/// A request that waits for its answer.
+struct Request {
+    id: u16,
+    report: [u8; OUTPUT_REPORT_LEN],
+}
+
+impl<T: Transport> TurtleBeachHeadset<T> {
+    /// Wraps an already opened transport for a known Turtle Beach `model`;
+    /// sends nothing.
+    #[must_use]
+    pub fn new(transport: T, model: &Model) -> Self {
+        Self {
+            transport,
+            info: DeviceInfo {
+                vendor_id: crate::VENDOR_ID,
+                product_id: model.product_id,
+                name: model.name.to_owned(),
+                kind: model.kind,
+            },
+            supported: setting_kinds().map(SettingKind::Headset).collect(),
+            next_id: first_id(),
+            received: Vec::new(),
+            values: BTreeMap::new(),
+            refreshed: false,
+            silent: false,
+        }
+    }
+
+    /// Reads `records` in one go. A record that the headset refuses is left
+    /// out.
+    fn fetch(&mut self, records: &[Record]) -> Result<()> {
+        let requests: Vec<Request> = records
+            .iter()
+            .map(|record| {
+                let name = record.name();
+                let id = self.take_id();
+                // The same token every time, so reading again replaces the
+                // subscription to the changes instead of adding one.
+                let token =
+                    TOKEN_BASE | u64::from(u32::from_be_bytes([0, name[0], name[1], name[2]]));
+                Request {
+                    id,
+                    report: encode_read(id, token, name),
+                }
+            })
+            .collect();
+        self.exchange(&requests).map(|_| ())
+    }
+
+    /// Sends `requests` and waits until every one is answered. Returns
+    /// whether the headset accepted all of them.
+    fn exchange(&mut self, requests: &[Request]) -> Result<bool> {
+        self.take_waiting_reports()?;
+        for request in requests {
+            self.transport.write(&request.report)?;
+        }
+        let mut waiting: Vec<u16> = requests.iter().map(|request| request.id).collect();
+        let mut accepted = true;
+        let mut asks = 0;
+        while !waiting.is_empty() {
+            let limit = if self.silent {
+                ASKS_WHILE_SILENT
+            } else {
+                ASKS_PER_ANSWER
+            };
+            if asks == limit {
+                self.silent = true;
+                return Err(Error::Timeout);
+            }
+            asks += 1;
+            let Some(messages) = self.ask()? else {
+                self.pause()?;
+                continue;
+            };
+            for message in messages {
+                if message.is_answer()
+                    && let Some(position) = waiting.iter().position(|id| *id == message.id)
+                {
+                    waiting.swap_remove(position);
+                    accepted &= message.is_success();
+                    asks = 0;
+                    self.silent = false;
+                }
+            }
+        }
+        Ok(accepted)
+    }
+
+    /// Takes the reports that waited in the transmitter, so an answer is not
+    /// joined to the rest of a frame whose end was lost.
+    fn take_waiting_reports(&mut self) -> Result<()> {
+        for _ in 0..MAX_WAITING_REPORTS {
+            if self.ask()?.is_none() {
+                break;
+            }
+        }
+        self.received.clear();
+        Ok(())
+    }
+
+    /// Asks for one report and takes over the values in the messages it
+    /// completes. Returns `None` if the headset had nothing.
+    fn ask(&mut self) -> Result<Option<Vec<Message>>> {
+        let mut report = [0; INPUT_REPORT_LEN];
+        report[0] = INPUT_REPORT_ID;
+        let len = self.transport.ask_input_report(&mut report)?;
+        let payload = decode_input_report(&report[..len])?;
+        if payload.is_empty() {
+            return Ok(None);
+        }
+        self.received.extend_from_slice(payload);
+        let mut messages = Vec::new();
+        loop {
+            match decode_frame(&self.received) {
+                Ok(Some(frame)) => {
+                    self.received.drain(..frame.len);
+                    messages.extend(frame.message);
+                }
+                Ok(None) => break,
+                // Reports were lost: go on with the next frame.
+                Err(_) => {
+                    let next = frame_start_after(&self.received);
+                    self.received.drain(..next);
+                }
+            }
+        }
+        for message in &messages {
+            self.values.extend(decode_values(&message.payload));
+        }
+        Ok(Some(messages))
+    }
+
+    /// Waits a moment, unless the transmitter is unplugged.
+    fn pause(&mut self) -> Result<()> {
+        self.check_link(ASK_INTERVAL)
+    }
+
+    /// Waits up to `timeout` for a report, which this headset never sends on
+    /// its own; the wait only fails when the transmitter is gone.
+    fn check_link(&mut self, timeout: Duration) -> Result<()> {
+        match self.transport.read(&mut [0; INPUT_REPORT_LEN], timeout) {
+            Ok(_) | Err(Error::Timeout) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Returns the ID for the next request.
+    fn take_id(&mut self) -> u16 {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        id
+    }
+}
+
+impl<T: Transport> Device for TurtleBeachHeadset<T> {
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+
+    fn supported_settings(&self) -> &[SettingKind] {
+        &self.supported
+    }
+
+    fn apply(&mut self, setting: Setting) -> Result<()> {
+        let kind = setting.kind();
+        let Setting::Headset(setting) = setting else {
+            return Err(Error::UnsupportedSetting(kind));
+        };
+        let (_, key) = address(setting.kind());
+        let Some(value) = encode_value(setting) else {
+            return Err(Error::InvalidValue {
+                setting: kind,
+                reason: "the headset chooses this value itself".to_owned(),
+            });
+        };
+        let id = self.take_id();
+        let request = Request {
+            id,
+            report: encode_write(id, TOKEN_BASE | u64::from(key), key, value),
+        };
+        // Taken over before the answer: a notification right behind it holds
+        // the value the headset really took.
+        let old = self.values.insert(key, value);
+        let result = match self.exchange(&[request]) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Protocol {
+                message: format!("the headset refused to change the {kind}"),
+            }),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            match old {
+                Some(old) => self.values.insert(key, old),
+                None => self.values.remove(&key),
+            };
+        }
+        result
+    }
+
+    fn connection(&self) -> Connection {
+        Connection::Wireless
+    }
+
+    fn capabilities(&mut self) -> Result<Capabilities> {
+        Ok(Capabilities {
+            dpi: None,
+            polling_rates: Vec::new(),
+            lift_off: false,
+            dpi_xy: false,
+            battery: true,
+            oled: None,
+            lighting: None,
+        })
+    }
+
+    /// Returns the last known value; before the first
+    /// [`refresh`](Device::refresh) it reads the record of the setting.
+    fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>> {
+        let SettingKind::Headset(kind) = kind else {
+            return Err(Error::UnsupportedSetting(kind));
+        };
+        let (record, key) = address(kind);
+        if !self.refreshed && !self.values.contains_key(&key) {
+            self.fetch(&[record])?;
+        }
+        Ok(self
+            .values
+            .get(&key)
+            .and_then(|value| decode_value(kind, *value))
+            .map(Setting::Headset))
+    }
+
+    fn battery(&mut self) -> Result<Option<Battery>> {
+        self.fetch(&[Record::Status])?;
+        let percent = self
+            .values
+            .get(&KEY_BATTERY)
+            .and_then(|percent| u8::try_from(*percent).ok())
+            .ok_or_else(|| Error::Protocol {
+                message: "the headset did not send its battery level".to_owned(),
+            })?;
+        let charging = self.values.get(&KEY_CHARGING) == Some(&1);
+        Battery::new(percent, charging).map(Some)
+    }
+
+    fn keeps_settings(&self) -> bool {
+        true
+    }
+
+    fn must_be_asked(&self) -> bool {
+        true
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        for records in Record::ALL.chunks(READS_AT_ONCE) {
+            self.fetch(records)?;
+        }
+        self.refreshed = true;
+        Ok(())
+    }
+
+    /// Never returns an event: the headset has to be asked. It only finds
+    /// out that the transmitter was unplugged.
+    fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
+        self.check_link(timeout).map(|()| None)
+    }
+
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        self.transport.wait_handles()
+    }
+}
+
+/// Returns the ID of the first request.
+///
+/// Taken from the clock: the headset may ignore a request whose ID it saw a
+/// moment ago, before this program was started again (RFC 7252, 4.5).
+fn first_id() -> u16 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let [low, high, ..] = millis.to_le_bytes();
+    u16::from_le_bytes([low, high])
+}

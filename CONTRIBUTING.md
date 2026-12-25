@@ -74,7 +74,7 @@ crates/
   mygearpanel-<vendor>/ one driver crate per vendor protocol
                         (`mygearpanel-logitech`: HID++ 2.0;
                         `mygearpanel-steelseries`: Apex OLED and RGB lighting;
-                        `mygearpanel-turtlebeach`: headset messages, no driver yet)
+                        `mygearpanel-turtlebeach`: Stealth Pro II headset)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 assets/licenses/        license texts of crates that ship none
 assets/screenshots/     the screenshot in README.md

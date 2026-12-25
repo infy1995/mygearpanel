@@ -14,6 +14,7 @@ mygearpanel-core = { path = "../mygearpanel-core" }
 [target.'cfg(windows)'.dependencies]
 mygearpanel-logitech = { path = "../mygearpanel-logitech" }
 mygearpanel-steelseries = { path = "../mygearpanel-steelseries" }
+mygearpanel-turtlebeach = { path = "../mygearpanel-turtlebeach" }
 mygearpanel-win = { path = "../mygearpanel-win" }
 
 [lints]

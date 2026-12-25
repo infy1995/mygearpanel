@@ -19,17 +19,28 @@ pub use mygearpanel_steelseries::VENDOR_APP_PROCESSES as STEELSERIES_APP_PROCESS
 /// The USB vendor ID of SteelSeries.
 #[cfg(windows)]
 pub use mygearpanel_steelseries::VENDOR_ID as STEELSERIES_VENDOR_ID;
+/// Executable names of the Turtle Beach Swarm II processes.
+#[cfg(windows)]
+pub use mygearpanel_turtlebeach::VENDOR_APP_PROCESSES as TURTLE_BEACH_APP_PROCESSES;
+/// The USB vendor ID of Turtle Beach.
+#[cfg(windows)]
+pub use mygearpanel_turtlebeach::VENDOR_ID as TURTLE_BEACH_VENDOR_ID;
 
 /// Every USB vendor ID whose devices MyGearPanel discovers.
 #[cfg(windows)]
-pub const SUPPORTED_VENDOR_IDS: &[u16] = &[LOGITECH_VENDOR_ID, STEELSERIES_VENDOR_ID];
+pub const SUPPORTED_VENDOR_IDS: &[u16] = &[
+    LOGITECH_VENDOR_ID,
+    STEELSERIES_VENDOR_ID,
+    TURTLE_BEACH_VENDOR_ID,
+];
 
 #[cfg(windows)]
 mod hid;
 
 /// Returns every supported device that is connected and answers.
 ///
-/// A device that is asleep, out of range or does not answer is left out.
+/// A device that is asleep, out of range or does not answer is left out,
+/// except a headset: its transmitter is found, and nothing is sent to it.
 /// When the same model is reachable over a cable and through a receiver,
 /// only the cable is listed (a design decision: it is the direct link). On
 /// systems other than Windows the list is empty.
@@ -106,6 +117,7 @@ fn found_devices(
 ) -> Vec<Box<dyn Device + Send>> {
     let mut devices = hid::logitech_devices(skip, note, unsupported);
     devices.extend(hid::steelseries_devices(skip, note));
+    devices.extend(hid::turtle_beach_devices(skip, note));
     devices
 }
 

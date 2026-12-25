@@ -77,7 +77,8 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
             Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
-            | Setting::Brightness(_) => {}
+            | Setting::Brightness(_)
+            | Setting::Headset(_) => {}
         }
     }
     plain
@@ -133,7 +134,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         Some(SettingKind::LiftOff) => strings.setting_lift_off,
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
-        None => strings.setting_all,
+        Some(SettingKind::Headset(_)) | None => strings.setting_all,
     };
     let action = match failure.action {
         FailedAction::Apply => (strings.failure_apply)(setting),

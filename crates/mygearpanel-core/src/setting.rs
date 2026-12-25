@@ -6,7 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Error, Result};
+use crate::{Error, HeadsetSetting, HeadsetSettingKind, Result};
 
 /// Mouse sensitivity in dots per inch, guaranteed to be within
 /// [`Dpi::MIN`]..=[`Dpi::MAX`].
@@ -355,6 +355,8 @@ pub enum Setting {
     Lighting(Lighting),
     /// Lighting brightness.
     Brightness(Brightness),
+    /// A setting of a headset.
+    Headset(HeadsetSetting),
 }
 
 impl Setting {
@@ -368,6 +370,7 @@ impl Setting {
             Self::LiftOff(_) => SettingKind::LiftOff,
             Self::Lighting(_) => SettingKind::Lighting,
             Self::Brightness(_) => SettingKind::Brightness,
+            Self::Headset(setting) => SettingKind::Headset(setting.kind()),
         }
     }
 }
@@ -388,6 +391,8 @@ pub enum SettingKind {
     Lighting,
     /// See [`Setting::Brightness`].
     Brightness,
+    /// See [`Setting::Headset`].
+    Headset(HeadsetSettingKind),
 }
 
 impl fmt::Display for SettingKind {
@@ -399,6 +404,7 @@ impl fmt::Display for SettingKind {
             Self::LiftOff => "lift-off distance",
             Self::Lighting => "lighting",
             Self::Brightness => "brightness",
+            Self::Headset(kind) => return kind.fmt(f),
         };
         f.write_str(name)
     }

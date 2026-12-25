@@ -88,6 +88,10 @@ pub struct Strings {
     /// name): "SteelSeries GG is running. MyGearPanel still works, but
     /// SteelSeries GG may overwrite lighting and the OLED display."
     pub steelseries_gg_running: &'static str,
+    /// Warning while Turtle Beach Swarm II runs (keep the product name):
+    /// "Turtle Beach Swarm II is running. Only one program can talk to the
+    /// headset, so close it to use MyGearPanel."
+    pub turtle_beach_swarm_running: &'static str,
     /// Button that hides a message about a failure: "Dismiss".
     pub dismiss: &'static str,
     /// A setting, as named in failure messages: "sensitivity".

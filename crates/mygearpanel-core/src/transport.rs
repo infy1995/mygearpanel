@@ -52,6 +52,24 @@ pub trait Transport {
     /// reading fails for another reason.
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize>;
 
+    /// Asks the device for an input report and copies it into `buf`, whose
+    /// first byte names the report ID.
+    ///
+    /// Only for a device that keeps its reports until it is asked; every
+    /// other device sends them on its own ([`Self::read`]). Returns the number
+    /// of bytes written into `buf`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Disconnected`](crate::Error::Disconnected) if the
+    /// device is gone and [`Error::Transport`](crate::Error::Transport) if
+    /// asking is not supported or fails for another reason.
+    fn ask_input_report(&mut self, _buf: &mut [u8]) -> Result<usize> {
+        Err(crate::Error::Transport {
+            message: "asking for input reports is not supported".to_owned(),
+        })
+    }
+
     /// Returns the handles that become signalled when a report is ready to
     /// be read, one per input channel of the device, so a caller can sleep
     /// until the device speaks. The default has none: such a transport can

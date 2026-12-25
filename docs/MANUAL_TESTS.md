@@ -132,6 +132,13 @@ still to be done by hand.
     color active: the static color stays or is restored on wake. Switch back to
     "Onboard": the keyboard immediately returns to its onboard lighting
     profile, and restarting MyGearPanel leaves onboard lighting untouched.
+23. **Turtle Beach headset.** With the headset switched on and Swarm II closed,
+    start MyGearPanel: the headset is listed with its battery, and its settings
+    stay as they were. Switch it off: within 5 minutes, or at once when the
+    window is shown again, it is listed as not connected; switch it on and show
+    the window: it is back. Start Swarm II and show the window: a banner says
+    that it runs, and Swarm II shows every setting. Quit Swarm II: the headset
+    is connected again without a click.
 
 ## Results
 

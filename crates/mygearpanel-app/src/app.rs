@@ -654,7 +654,9 @@ fn frame(header: Vec<Element<Msg>>, sections: Vec<Element<Msg>>) -> Element<Msg>
 
 /// Replaces the device list with `views`; the selection follows the device
 /// that was selected (and keeps its tab) to its new place, or goes to the
-/// first device and its first tab when that device is gone.
+/// first device that is no headset, and its first tab, when that device is
+/// gone. A headset that was the only device, switched off, gives way too: it
+/// is listed as long as its transmitter is plugged in.
 ///
 /// Returns a notification when devices just ran low on battery: one for
 /// all of them, naming each with its level.
@@ -662,6 +664,11 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     let selected = model
         .device_views
         .get(model.selected_device)
+        .filter(|view| {
+            view.info.kind != DeviceKind::Headset
+                || view.connection.is_some()
+                || model.device_views.len() > 1
+        })
         .map(|view| view.key);
     model.searching = false;
     model.devices = views
@@ -671,7 +678,10 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     if let Some(index) = selected.and_then(|key| views.iter().position(|view| view.key == key)) {
         model.selected_device = index;
     } else {
-        model.selected_device = 0;
+        model.selected_device = views
+            .iter()
+            .position(|view| view.info.kind != DeviceKind::Headset)
+            .unwrap_or(0);
         model.selected_tab = 0;
     }
     // A request is done once the device reports its value; a device
@@ -777,7 +787,8 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
         Setting::PollingRate(_)
         | Setting::LiftOff(_)
         | Setting::Lighting(_)
-        | Setting::Brightness(_) => {
+        | Setting::Brightness(_)
+        | Setting::Headset(_) => {
             return Effect::ApplySetting(device, setting);
         }
     };
@@ -812,8 +823,11 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_brightness.retain(|&(key, _)| key != device);
             model.pending_brightness.push((device, brightness));
         }
-        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
-        }
+        Setting::Dpi(_)
+        | Setting::DpiXy { .. }
+        | Setting::PollingRate(_)
+        | Setting::LiftOff(_)
+        | Setting::Headset(_) => {}
     }
     Effect::ApplySetting(device, setting)
 }
@@ -923,10 +937,15 @@ fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effe
 fn has_general_settings(view: &DeviceView) -> bool {
     match view.info.kind {
         DeviceKind::Mouse => true,
-        DeviceKind::Keyboard | DeviceKind::Headset => view
-            .supported
-            .iter()
-            .any(|kind| !matches!(kind, SettingKind::Lighting | SettingKind::Brightness)),
+        DeviceKind::Keyboard | DeviceKind::Headset => view.supported.iter().any(|kind| {
+            matches!(
+                kind,
+                SettingKind::Dpi
+                    | SettingKind::DpiXy
+                    | SettingKind::PollingRate
+                    | SettingKind::LiftOff
+            )
+        }),
     }
 }
 
@@ -1043,16 +1062,26 @@ fn main_page(model: &Model) -> Element<Msg> {
     for &app in &model.running_vendor_apps {
         let show = match app {
             VendorApp::LogitechGHub => {
-                selected.is_none_or(|view| view.info.vendor_id == app.vendor_id())
+                let is_logitech = |view: &DeviceView| view.info.vendor_id == app.vendor_id();
+                // A headset is listed also when G HUB keeps the mouse away.
+                selected.is_none_or(|view| {
+                    is_logitech(view)
+                        || (view.info.kind == DeviceKind::Headset
+                            && !model.device_views.iter().any(is_logitech))
+                })
             }
             VendorApp::SteelSeriesGg => selected.is_some_and(|view| {
                 view.info.vendor_id == app.vendor_id() && view.info.kind == DeviceKind::Keyboard
             }),
+            VendorApp::TurtleBeachSwarm => {
+                selected.is_some_and(|view| view.info.vendor_id == app.vendor_id())
+            }
         };
         if show {
             let text = match app {
                 VendorApp::LogitechGHub => strings.g_hub_running,
                 VendorApp::SteelSeriesGg => strings.steelseries_gg_running,
+                VendorApp::TurtleBeachSwarm => strings.turtle_beach_swarm_running,
             };
             sections.push(Banner::warning(text).into());
         }
@@ -2095,6 +2124,50 @@ mod tests {
         let shown = texts(&model);
 
         assert!(!shown.contains(&gg_warning), "{shown:?}");
+    }
+
+    #[test]
+    fn view_of_headset_has_no_mouse_settings_and_warns_about_swarm() {
+        let mut headset = mouse(None);
+        headset.key = DeviceKey::new(0x10F5, 0x2287);
+        headset.info.vendor_id = 0x10F5;
+        headset.info.kind = DeviceKind::Headset;
+        headset.supported = vec![SettingKind::Headset(
+            mygearpanel_core::HeadsetSettingKind::MicMonitoring,
+        )];
+        assert_eq!(device_tabs(&headset), []);
+        let mut model = model_with(headset);
+        update(
+            &mut model,
+            Msg::VendorAppsRunning(vec![VendorApp::TurtleBeachSwarm]),
+        );
+        let warning = model.strings().turtle_beach_swarm_running.to_owned();
+
+        assert!(texts(&model).contains(&warning));
+        // No mouse is listed that could show it.
+        update(
+            &mut model,
+            Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub]),
+        );
+        let g_hub = model.strings().g_hub_running.to_owned();
+        assert!(texts(&model).contains(&g_hub));
+    }
+
+    #[test]
+    fn mouse_is_selected_before_a_headset_that_is_off() {
+        let mut headset = mouse(None);
+        headset.key = DeviceKey::new(0x10F5, 0x2287);
+        headset.info.kind = DeviceKind::Headset;
+        let mut model = model_with(headset.clone());
+
+        let views = vec![headset, mouse(None)];
+        update(&mut model, Msg::DevicesChanged(views.clone()));
+        assert_eq!(model.selected_device, 1);
+
+        // Picked by the user, it stays.
+        update(&mut model, Msg::SelectDevice(0));
+        update(&mut model, Msg::DevicesChanged(views));
+        assert_eq!(model.selected_device, 0);
     }
 
     #[test]

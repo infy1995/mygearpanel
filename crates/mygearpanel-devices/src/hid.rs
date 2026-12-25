@@ -7,6 +7,9 @@ use mygearpanel_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection
 use mygearpanel_steelseries::{
     VENDOR_ID as STEELSERIES_VENDOR_ID, find_keyboards_noting, is_oled_collection,
 };
+use mygearpanel_turtlebeach::{
+    VENDOR_ID as TURTLE_BEACH_VENDOR_ID, find_headsets_noting, is_control_collection,
+};
 use mygearpanel_win::{HidInterfaceTransport, HidTransport, hid_devices};
 
 /// Returns the Logitech HID++ mice behind every Logitech interface, except
@@ -94,6 +97,43 @@ pub(crate) fn steelseries_devices(
         );
         for keyboard in keyboards {
             devices.push(Box::new(keyboard));
+        }
+    }
+    devices
+}
+
+/// Returns the Turtle Beach headsets behind every matching vendor collection,
+/// except those `skip` names (vendor and product ID); `note` gets a line for
+/// every transmitter that cannot be opened. Nothing is sent to a headset, so
+/// one that is switched off is returned too.
+pub(crate) fn turtle_beach_devices(
+    skip: &dyn Fn(u16, u16) -> bool,
+    note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
+    let Ok(collections) = hid_devices() else {
+        return Vec::new();
+    };
+    let mut devices: Vec<Box<dyn Device + Send>> = Vec::new();
+    for collection in collections.iter().filter(|collection| {
+        is_control_collection(
+            collection.vendor_id,
+            collection.usage_page,
+            collection.usage,
+        )
+    }) {
+        let open = || {
+            HidTransport::open(&collection.path).map_err(|error| {
+                open_failure(TURTLE_BEACH_VENDOR_ID, collection.product_id, &error)
+            })
+        };
+        let headsets = find_headsets_noting(
+            collection.product_id,
+            open,
+            |product_id| skip(TURTLE_BEACH_VENDOR_ID, product_id),
+            &mut *note,
+        );
+        for headset in headsets {
+            devices.push(Box::new(headset));
         }
     }
     devices

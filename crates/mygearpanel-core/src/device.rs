@@ -169,6 +169,35 @@ pub trait Device {
         })
     }
 
+    /// Tells whether the device stores its settings itself and may be used
+    /// with several computers. The caller then reads them on connect, sends
+    /// a value only when the user changes it and saves nothing. The default
+    /// is `false`.
+    fn keeps_settings(&self) -> bool {
+        false
+    }
+
+    /// Tells whether the device never reports on its own, so that the caller
+    /// must call [`Self::refresh`] or [`Self::battery`] to learn its state,
+    /// also to learn whether it is connected. Finding such a device sends
+    /// nothing to it. The default is `false`.
+    fn must_be_asked(&self) -> bool {
+        false
+    }
+
+    /// Reads all settings of the device again; [`Self::read`] then returns
+    /// the new values. The default does nothing, for a device that reports
+    /// its changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Timeout`](crate::Error::Timeout) if the device is
+    /// switched off or out of range, and a transport error if its link is
+    /// gone.
+    fn refresh(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Tells whether the device holds its link open but is not connected to
     /// a mouse yet (a mouse that is paired and asleep). The caller must not
     /// talk to such a device, and [`DeviceEvent::Connected`] from it means
