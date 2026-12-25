@@ -34,7 +34,7 @@ Answer to a read of `3DT`:
 < 68 45 fb d6 0a 00 00 00 00 00 00 00 61 03 62 32 1f 21 01 ff 7b 22 4f 52 22 3a 22 33 44 54 22 2c 22 4b 56 50 22 3a 7b 22 35 30 30 22 3a 22 31 22 2c 22 35 31 30 22 3a 22 30 22 2c 22 35 32 30 22 3a 22 30 22 2c 22 35 33 30 22 3a 22 30 22 7d 7d
 ```
 
-Notification, microphone muted with the button:
+Notification, microphone muted by moving it:
 
 ```text
 < 58 45 00 3b 0b 00 00 00 00 00 00 00 61 03 62 32 ef 21 01 ff 7b 22 55 50 22 3a 22 4d 69 63 22 2c 22 4b 56 50 22 3a 7b 22 36 30 30 22 3a 22 31 22 7d 7d

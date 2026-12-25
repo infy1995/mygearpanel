@@ -46,7 +46,11 @@ carries JSON.
   GET_REPORT; an empty one has payload length 0. The transmitter keeps the
   reports until somebody asks: an answer was still complete after 5 s. So
   after a request, ask about every 10 ms until the answer is complete (0.15 to
-  0.2 s, 15 to 16 requests), and never in between.
+  0.2 s, 15 to 16 requests).
+- A change notification waits in the transmitter in the same way. It is there
+  soon after the change (the microphone was muted within 1 to 2 s of a signal
+  to the person, with their reaction), and one GET_REPORT without a request
+  picks it up [S3].
 - **A headset that is switched off answers nothing.** The transmitter still
   takes the requests. After switching on it answers the next request within
   0.4 s.
@@ -109,7 +113,7 @@ Read only.
 | ------ | --- | ------- | ------ |
 | `GSI` | `240` | battery | 0 to 100 % |
 | `GSI` | `250` | charging cable connected | 0, 1 |
-| `Mic` | `600` | microphone muted with the button on the headset | 0, 1 |
+| `Mic` | `600` | microphone muted by moving it on the headset | 0, 1 |
 
 Source: [S1], the battery and charging also [S2].
 
