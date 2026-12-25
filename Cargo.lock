@@ -558,6 +558,7 @@ name = "mygearpanel-devices"
 version = "0.1.0-rc.2"
 dependencies = [
  "mygearpanel-core",
+ "mygearpanel-corsair",
  "mygearpanel-logitech",
  "mygearpanel-steelseries",
  "mygearpanel-turtlebeach",

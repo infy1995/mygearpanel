@@ -99,7 +99,7 @@ pub use instance::{SingleInstance, show_running_window};
 #[cfg(windows)]
 pub use locale::user_language;
 #[cfg(windows)]
-pub use process::{ProcessWatch, any_process_running, is_process_running};
+pub use process::{FoundProcess, ProcessWatch, any_process_running, is_process_running};
 #[cfg(windows)]
 pub use screenshot::render_to_png;
 #[cfg(windows)]

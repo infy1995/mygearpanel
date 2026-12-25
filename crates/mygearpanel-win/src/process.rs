@@ -5,7 +5,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::Duration;
 
 use mygearpanel_core::WaitHandle;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{E_ACCESSDENIED, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -39,6 +39,16 @@ pub struct ProcessWatch {
     process: OwnedHandle,
 }
 
+/// A running process found by [`ProcessWatch::find_groups`].
+#[derive(Debug)]
+pub enum FoundProcess {
+    /// It can be waited for.
+    Watched(ProcessWatch),
+    /// Windows does not let this program wait for it: it belongs to another
+    /// user or a higher integrity level.
+    Protected,
+}
+
 impl ProcessWatch {
     /// Finds a process with any of the executable names `exe_names`,
     /// ignoring case, and opens it for waiting. A process that cannot be
@@ -50,33 +60,38 @@ impl ProcessWatch {
     /// processes.
     #[must_use]
     pub fn find(exe_names: &[&str]) -> Option<Self> {
-        find_process(exe_names, Self::open)
+        find_process(exe_names, |id| match Self::open(id)? {
+            FoundProcess::Watched(watch) => Some(watch),
+            FoundProcess::Protected => None,
+        })
     }
 
     /// Finds at most one running process per group in `groups`, ignoring case,
     /// from a single Windows process snapshot.
     ///
     /// The returned vector has the same length as `groups`; entry `i` is
-    /// `Some` if a running, openable process matched any executable name in
-    /// `groups[i]`.
+    /// `Some` if a running process matched any executable name in `groups[i]`,
+    /// preferably one that can be waited for.
     #[must_use]
-    pub fn find_groups(groups: &[&[&str]]) -> Vec<Option<Self>> {
-        let mut results: Vec<Option<Self>> = (0..groups.len()).map(|_| None).collect();
+    pub fn find_groups(groups: &[&[&str]]) -> Vec<Option<FoundProcess>> {
+        let is_watched =
+            |slot: &Option<FoundProcess>| matches!(slot, Some(FoundProcess::Watched(_)));
+        let mut results: Vec<Option<FoundProcess>> = (0..groups.len()).map(|_| None).collect();
         if groups.is_empty() {
             return results;
         }
         for_each_process(|entry| {
             for (slot, names) in results.iter_mut().zip(groups.iter()) {
-                if slot.is_none()
+                if !is_watched(slot)
                     && names
                         .iter()
                         .any(|name| exe_name_matches(&entry.szExeFile, name))
-                    && let Some(watch) = Self::open(entry.th32ProcessID)
+                    && let Some(found) = Self::open(entry.th32ProcessID)
                 {
-                    *slot = Some(watch);
+                    *slot = Some(found);
                 }
             }
-            if results.iter().all(Option::is_some) {
+            if results.iter().all(is_watched) {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -86,16 +101,20 @@ impl ProcessWatch {
     }
 
     /// Opens the process with the ID `process_id` for waiting; `None` if it
-    /// cannot be opened or has already exited (another handle may keep an
-    /// exited process open).
-    fn open(process_id: u32) -> Option<Self> {
+    /// is gone or has already exited (another handle may keep an exited
+    /// process open).
+    fn open(process_id: u32) -> Option<FoundProcess> {
         // SAFETY: plain call; the handle may only wait for the process.
-        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }.ok()?;
+        let process = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) } {
+            Ok(process) => process,
+            Err(error) if error.code() == E_ACCESSDENIED => return Some(FoundProcess::Protected),
+            Err(_) => return None,
+        };
         // SAFETY: `process` is a new, valid handle that nothing else owns.
         let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
         let watch = Self { process };
         let exited = crate::wait_for_any(&[watch.wait_handle()], Some(Duration::ZERO));
-        matches!(exited, Ok(None)).then_some(watch)
+        matches!(exited, Ok(None)).then_some(FoundProcess::Watched(watch))
     }
 
     /// Returns the handle to pass to [`crate::wait_for_any`]: it is
@@ -213,7 +232,9 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let watch = ProcessWatch::open(child.id()).expect("ping runs");
+        let Some(FoundProcess::Watched(watch)) = ProcessWatch::open(child.id()) else {
+            panic!("ping runs");
+        };
         let running = crate::wait_for_any(&[watch.wait_handle()], Some(Duration::ZERO));
         assert_eq!(running.unwrap(), None);
 

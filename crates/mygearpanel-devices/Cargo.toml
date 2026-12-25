@@ -12,6 +12,7 @@ mygearpanel-core = { path = "../mygearpanel-core" }
 
 # Devices are found through the Windows HID API; elsewhere the list is empty.
 [target.'cfg(windows)'.dependencies]
+mygearpanel-corsair = { path = "../mygearpanel-corsair" }
 mygearpanel-logitech = { path = "../mygearpanel-logitech" }
 mygearpanel-steelseries = { path = "../mygearpanel-steelseries" }
 mygearpanel-turtlebeach = { path = "../mygearpanel-turtlebeach" }

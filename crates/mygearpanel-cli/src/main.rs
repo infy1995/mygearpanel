@@ -118,16 +118,27 @@ enum SetRequest {
 /// The devices a command works on.
 type Devices = Vec<Box<dyn Device + Send>>;
 
-/// Returns the connected devices, without a headset whose vendor application
-/// runs: that one would lose its answers to us.
+/// Returns the connected devices, without a headset or a Corsair keyboard
+/// whose vendor application runs: that one would lose its answers to us.
 fn connected_devices() -> Devices {
     #[cfg(windows)]
-    let skipped =
-        mygearpanel_win::any_process_running(mygearpanel_devices::TURTLE_BEACH_APP_PROCESSES)
-            .then_some(mygearpanel_devices::TURTLE_BEACH_VENDOR_ID);
+    let skipped: Vec<u16> = [
+        (
+            mygearpanel_devices::TURTLE_BEACH_APP_PROCESSES,
+            mygearpanel_devices::TURTLE_BEACH_VENDOR_ID,
+        ),
+        (
+            mygearpanel_devices::CORSAIR_APP_PROCESSES,
+            mygearpanel_devices::CORSAIR_VENDOR_ID,
+        ),
+    ]
+    .into_iter()
+    .filter(|(processes, _)| mygearpanel_win::any_process_running(processes))
+    .map(|(_, vendor_id)| vendor_id)
+    .collect();
     #[cfg(not(windows))]
-    let skipped: Option<u16> = None;
-    connected_devices_except(&|vendor_id, _| Some(vendor_id) == skipped)
+    let skipped: Vec<u16> = Vec::new();
+    connected_devices_except(&|vendor_id, _| skipped.contains(&vendor_id))
 }
 
 fn main() -> ExitCode {
@@ -390,7 +401,8 @@ fn set(request: SetRequest, devices: &mut Devices) -> Result<String, CliError> {
     }
 }
 
-/// Returns the first device that supports `kind`.
+/// Returns the first device that supports `kind`; for the brightness rather
+/// one with a brightness of its own, which can be read and set alone.
 fn device_for_setting(
     devices: &mut Devices,
     kind: SettingKind,
@@ -402,9 +414,20 @@ fn device_for_setting(
     {
         return Err(CliError::Failed("no supported device found".to_owned()));
     }
-    devices
-        .iter_mut()
-        .find(|device| device.supported_settings().contains(&kind))
+    let independent = devices.iter_mut().position(|device| {
+        kind == SettingKind::Brightness
+            && device.supported_settings().contains(&kind)
+            && device
+                .capabilities()
+                .is_ok_and(|caps| caps.lighting.is_some_and(|l| l.brightness.is_independent()))
+    });
+    independent
+        .or_else(|| {
+            devices
+                .iter()
+                .position(|device| device.supported_settings().contains(&kind))
+        })
+        .and_then(|index| devices.get_mut(index))
         .map(AsMut::as_mut)
         .ok_or_else(|| mygearpanel_core::Error::UnsupportedSetting(kind).into())
 }
@@ -966,6 +989,20 @@ mod tests {
             *log.lock().unwrap(),
             vec![Setting::Brightness(Brightness::new(80).unwrap())]
         );
+    }
+
+    #[test]
+    fn run_set_brightness_prefers_a_keyboard_with_a_brightness_of_its_own() {
+        let (software, software_log) = WriteOnlyKeyboard::pair(false);
+        let (hardware, hardware_log) = WriteOnlyKeyboard::pair(true);
+
+        let output = run(["set", "brightness", "80"], || {
+            software().into_iter().chain(hardware()).collect()
+        });
+
+        assert_eq!(output, Ok("brightness set to 80%".to_owned()));
+        assert!(software_log.lock().unwrap().is_empty());
+        assert_eq!(hardware_log.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -219,8 +219,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   sleeps without a time limit. Vendor apps are looked for in one process snapshot
   (`Environment::watch_vendor_apps`, using each driver crate's
   `VENDOR_APP_PROCESSES`) at start, on every rescan, on
-  `DeviceEvent::Connected`, before every question or change for a device that
-  must be asked and on `Command::WindowShown` (the UI sends it when
+  `DeviceEvent::Connected`, on `DeviceEvent::OtherProgram` (at most every 5
+  seconds), before every question or change for a device that must be asked or
+  keeps its settings and on `Command::WindowShown` (the UI sends it when
   it shows its window, also when a second copy of the app brought it up);
   while a vendor app runs, the worker holds its process open
   (`mygearpanel_win::ProcessWatch`) and waits on it with the devices. The worker
@@ -236,8 +237,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   install folder: any file there makes the installer say that MyGearPanel is
   already installed.
   Some devices are the other way round. One that stores its settings itself
-  (`Device::keeps_settings`, the Turtle Beach headset) is read on connect and
-  nothing of it is saved. It may take another value than the one sent (it
+  (`Device::keeps_settings`, the Turtle Beach headset and the Corsair keyboard)
+  is read on connect, when the window is shown or its page opened, after a
+  change and when the session is unlocked; nothing of it is saved.
+  The Corsair keyboard is closed while iCUE runs
+  (`VendorApp::needs_device_alone`): every open handle would get the replies to
+  iCUE, up to 25 a second. If iCUE runs as administrator or for another user,
+  nothing tells when it exits; it is then looked for when the window is shown. The headset may take another value than the one sent (it
   rounds the gains of its equalizers), so the page shows the asked value only
   until `Msg::SettingTaken`, and then what the device has. One that never
   reports on its own (`Device::must_be_asked`, the same headset) is asked by

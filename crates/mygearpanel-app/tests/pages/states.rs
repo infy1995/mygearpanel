@@ -161,6 +161,27 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
             keyboard(disconnected_keyboard(), Vec::new()),
         ),
         (
+            "keyboard-brightness",
+            keyboard(corsair_keyboard(), Vec::new()),
+        ),
+        (
+            "keyboard-device",
+            keyboard(corsair_keyboard(), vec![Msg::SelectTab(1)]),
+        ),
+        (
+            "keyboard-icue",
+            keyboard(
+                DeviceView {
+                    connection: None,
+                    ..corsair_keyboard()
+                },
+                vec![
+                    Msg::SelectTab(1),
+                    Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
+                ],
+            ),
+        ),
+        (
             "keyboard-oled-not-connected",
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
         ),
@@ -214,6 +235,11 @@ pub fn mouse() -> DeviceView {
     sample_mouse()
 }
 
+/// Returns the sample keyboard that keeps its settings itself.
+fn corsair_keyboard() -> DeviceView {
+    devices_in(SampleState::Keyboard).remove(0)
+}
+
 /// Returns a sample wired SteelSeries Apex Pro keyboard.
 pub fn steelseries_keyboard() -> DeviceView {
     DeviceView {
@@ -226,6 +252,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         },
         connection: Some(Connection::Wired),
         last_connection: Connection::Wired,
+        keeps_settings: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

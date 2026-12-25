@@ -52,6 +52,23 @@ The headset stores its settings itself, so MyGearPanel reads them and saves
 nothing. While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone:
 only one of the two programs can get its answers.
 
+### Corsair
+
+<!-- devices:corsair:start -->
+| Model | Kind | Connections | Settings |
+| ----- | ---- | ----------- | -------- |
+| K100 RGB | keyboard | cable (USB `1B1C:1B7D`) | polling rate, brightness |
+<!-- devices:corsair:end -->
+
+The app has a page with both settings; the `mygearpanel-cli` command
+([CLI.md](CLI.md)) changes them too. The protocol behind them:
+[protocols/corsair.md](protocols/corsair.md).
+
+The keyboard stores its settings itself, so MyGearPanel reads them and saves
+nothing. While Corsair iCUE runs, MyGearPanel leaves the keyboard alone: only one
+of the two programs can control it. Colors, effects, the wheel and the G keys
+are not supported yet.
+
 ## Untested
 
 Any other Logitech mouse that speaks HID++ 2.0 and has the features

@@ -11,10 +11,14 @@
 //! session is locked, the computer sleeps or the vendor application runs
 //! nothing is asked and nothing wakes the worker (CONTRIBUTING.md, "Stay
 //! light").
+//!
+//! Also here: devices that keep their settings themselves, whose values are
+//! read again at the same moments, and those that are closed while their
+//! vendor application runs ([`VendorApp::needs_device_alone`]).
 
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{Battery, Device, Error};
+use mygearpanel_core::{Battery, Device, Error, Setting};
 
 use super::{Environment, Msg, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
@@ -113,6 +117,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
+            // It can be changed on the device, which does not tell.
+            if slot.ask.is_none()
+                && slot.kept.is_some()
+                && (before == Shown::Nothing || shown == Shown::Device(slot.key))
+            {
+                self.kept_due.push(slot.key);
+            }
             // Without a due question nothing may be asked now.
             let Some(next) = slot.ask.filter(|next| next.due.is_some()) else {
                 continue;
@@ -195,6 +206,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Takes devices that must be asked away from the worker while `app` of
     /// their vendor runs, and reads them again once it stopped.
     pub(super) fn vendor_app_changed(&mut self, app: VendorApp, running: bool) {
+        if app.needs_device_alone() {
+            self.leave_alone(app, running);
+        }
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             if slot.ask.is_none() || slot.info.vendor_id != app.vendor_id() {
@@ -211,6 +225,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Closes the devices of the vendor application `app` while it runs,
+    /// and looks for them again once it stopped.
+    fn leave_alone(&mut self, app: VendorApp, running: bool) {
+        for index in 0..self.slots.len() {
+            let slot = &mut self.slots[index];
+            if slot.info.vendor_id != app.vendor_id() {
+                continue;
+            }
+            slot.closed_for = running.then_some(app);
+            slot.lost_since = Some(self.now);
+            if running {
+                slot.device = None;
+                self.mark_disconnected(index);
+            } else {
+                self.retries.refill();
+                self.rescan_due = true;
+            }
+        }
+    }
+
     /// Handles a device that stopped answering: one that must be asked keeps
     /// its handle, which belongs to the transmitter and not to the device,
     /// unless the transmitter itself is gone.
@@ -223,18 +257,57 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Takes the values a device that keeps its settings has now.
-    pub(super) fn read_kept_settings(&mut self, index: usize) {
+    /// Takes the values a device that keeps its settings has now. A value
+    /// that cannot be read stays as it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if the device does not answer; the rest is not read
+    /// then, because every question would wait as long again.
+    pub(super) fn read_kept_settings(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         let slot = &mut self.slots[index];
         if let Some(device) = slot.device.as_mut()
             && let Some(kept) = slot.kept.as_mut()
         {
-            *kept = slot
-                .supported
-                .iter()
-                .filter_map(|kind| device.read(*kind).ok().flatten())
-                .collect();
+            for &kind in &slot.supported {
+                let setting = match device.read(kind) {
+                    Ok(setting) => setting,
+                    Err(error) if super::is_link_error(&error) => return Err(error),
+                    Err(_) => continue,
+                };
+                kept.retain(|old| old.kind() != kind);
+                kept.extend(setting);
+            }
         }
+        Ok(())
+    }
+
+    /// Remembers a value that a device which keeps its settings has taken.
+    pub(super) fn keep(&mut self, index: usize, setting: Setting) {
+        if let Some(kept) = self.slots[index].kept.as_mut() {
+            kept.retain(|old| old.kind() != setting.kind());
+            kept.push(setting);
+        }
+    }
+
+    /// Reads the values that are wanted again: the user looks at them, or the
+    /// session was unlocked.
+    pub(super) fn read_due_settings(&mut self, vendor_apps_checked: bool) {
+        let due = std::mem::take(&mut self.kept_due);
+        if due.is_empty() {
+            return;
+        }
+        if !vendor_apps_checked {
+            self.check_vendor_apps(self.now);
+        }
+        for index in 0..self.slots.len() {
+            if due.contains(&self.slots[index].key)
+                && let Err(error) = self.read_kept_settings(index)
+            {
+                self.lose_link(index, &error);
+            }
+        }
+        self.publish();
     }
 
     fn is_vendor_app_running(&self, index: usize) -> bool {
@@ -268,7 +341,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     let due = soonest.map_or(self.now, |at| at.max(self.now));
                     *next = NextQuestion::everything(due);
                 }
-                self.read_kept_settings(index);
+                let _ = self.read_kept_settings(index);
                 self.publish();
             }
             // Not as expected: keep what is known.
@@ -309,7 +382,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 if changed {
                     self.mark_battery_oleds_dirty();
                 }
-                self.read_kept_settings(index);
+                let _ = self.read_kept_settings(index);
                 self.publish();
             }
             // It answers, but not as expected: keep what is known.

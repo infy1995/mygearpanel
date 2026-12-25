@@ -491,6 +491,9 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     model
         .pending_headset
         .retain(|&(key, asked)| key != device || Setting::Headset(asked) != setting);
+    model
+        .pending_brightness
+        .retain(|&(key, asked)| key != device || Setting::Brightness(asked) != setting);
     Effect::None
 }
 
@@ -1009,7 +1012,9 @@ fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effe
 fn has_general_settings(view: &DeviceView) -> bool {
     match view.info.kind {
         DeviceKind::Mouse => true,
-        DeviceKind::Keyboard | DeviceKind::Headset => view.supported.iter().any(|kind| {
+        // On its tab "Device".
+        DeviceKind::Keyboard => false,
+        DeviceKind::Headset => view.supported.iter().any(|kind| {
             matches!(
                 kind,
                 SettingKind::Dpi
@@ -1032,6 +1037,9 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if view.capabilities.oled.is_some() {
         tabs.push(DeviceTab::Oled);
     }
+    if keyboard_page::has_device_tab(view) {
+        tabs.push(DeviceTab::Device);
+    }
     tabs.extend(headset_page::tabs(view));
     tabs
 }
@@ -1050,12 +1058,33 @@ fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
     Some(Tabs::new(tabs.iter().cloned(), selected).into())
 }
 
+/// Returns whether the vendor application of `view` runs.
+fn has_running_app(model: &Model, view: &DeviceView) -> bool {
+    model
+        .running_vendor_apps
+        .iter()
+        .any(|app| app.vendor_id() == view.info.vendor_id)
+}
+
+/// Returns whether the worker leaves `view` alone because its vendor
+/// application runs. It may work all the same, so "not connected" would be
+/// wrong.
+fn is_in_use(model: &Model, view: &DeviceView) -> bool {
+    view.keeps_settings && view.connection.is_none() && has_running_app(model, view)
+}
+
 fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<String> {
     let strings = model.strings();
     // Without a report of the worker (a screenshot), the IDs.
     model.device_views.get(index).map_or_else(
         || Some(device.ids.clone()),
-        |view| mouse_page::status(view, strings),
+        |view| {
+            if is_in_use(model, view) {
+                Some(strings.in_use.to_owned())
+            } else {
+                mouse_page::status(view, strings)
+            }
+        },
     )
 }
 
@@ -1155,7 +1184,7 @@ fn main_page(model: &Model) -> Element<Msg> {
             VendorApp::SteelSeriesGg => selected.is_some_and(|view| {
                 view.info.vendor_id == app.vendor_id() && view.info.kind == DeviceKind::Keyboard
             }),
-            VendorApp::TurtleBeachSwarm => {
+            VendorApp::TurtleBeachSwarm | VendorApp::CorsairIcue => {
                 selected.is_some_and(|view| view.info.vendor_id == app.vendor_id())
             }
         };
@@ -1164,6 +1193,7 @@ fn main_page(model: &Model) -> Element<Msg> {
                 VendorApp::LogitechGHub => strings.g_hub_running,
                 VendorApp::SteelSeriesGg => strings.steelseries_gg_running,
                 VendorApp::TurtleBeachSwarm => strings.turtle_beach_swarm_running,
+                VendorApp::CorsairIcue => strings.icue_running,
             };
             sections.push(Banner::warning(text).into());
         }
@@ -1206,7 +1236,13 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     ];
     let line = model.device_views.get(model.selected_device).map_or_else(
         || device.ids.clone(),
-        |view| mouse_page::header_line(view, strings),
+        |view| {
+            if is_in_use(model, view) {
+                strings.in_use.to_owned()
+            } else {
+                mouse_page::header_line(view, strings)
+            }
+        },
     );
     header.push(Label::new(line).role(TextRole::Caption).into());
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
@@ -1233,6 +1269,8 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         }
         let mut cards = Vec::new();
         let active = tabs.get(model.selected_tab).copied();
+        // The banner about its application says what to do.
+        let app_runs = has_running_app(model, view);
         if let Some(active) = active {
             cards.push(match active {
                 DeviceTab::Settings => {
@@ -1242,7 +1280,10 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                 }
                 DeviceTab::Lighting => {
                     let lighting = shown_lighting(model, view);
-                    keyboard_page::lighting_tab(view, lighting, strings)
+                    keyboard_page::lighting_tab(view, lighting, app_runs, strings)
+                }
+                DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
+                    keyboard_page::device_tab(view, app_runs, strings)
                 }
                 DeviceTab::Oled => {
                     let oled = model.preferences.oled_config(view.key);
@@ -1259,11 +1300,6 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                         .map(|&(_, setting)| setting)
                         .collect();
                     let settings = headset_page::shown_settings(view, &asked);
-                    // The banner about its application says what to do.
-                    let app_runs = model
-                        .running_vendor_apps
-                        .iter()
-                        .any(|app| app.vendor_id() == view.info.vendor_id);
                     let notice =
                         (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
                     headset_page::tab(active, view, settings, notice, strings)
@@ -1886,6 +1922,7 @@ mod tests {
             },
             connection: None,
             last_connection: mygearpanel_core::Connection::Wireless,
+            keeps_settings: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -1999,6 +2036,7 @@ mod tests {
             },
             connection,
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
+            keeps_settings: false,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -2111,6 +2149,7 @@ mod tests {
             },
             connection,
             last_connection: mygearpanel_core::Connection::Wired,
+            keeps_settings: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2189,6 +2228,7 @@ mod tests {
             },
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
+            keeps_settings: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2262,6 +2302,75 @@ mod tests {
         );
         let g_hub = model.strings().g_hub_running.to_owned();
         assert!(texts(&model).contains(&g_hub));
+    }
+
+    #[test]
+    fn view_of_keyboard_that_keeps_its_settings_says_so() {
+        let keyboard = crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        assert_eq!(
+            device_tabs(&keyboard),
+            [DeviceTab::Lighting, DeviceTab::Device]
+        );
+        let mut model = model_with(keyboard);
+        let strings = model.strings();
+
+        let lighting = texts(&model);
+        update(&mut model, Msg::SelectTab(1));
+        let device = texts(&model);
+
+        let brightness = format!("{} (%)", strings.lighting_brightness);
+        assert!(lighting.contains(&brightness), "{lighting:?}");
+        // It has no color that could be chosen.
+        assert!(!lighting.contains(&strings.lighting_static.to_owned()));
+        assert!(device.contains(&"8000".to_owned()), "{device:?}");
+        assert!(device.contains(&strings.high_rate_hint.to_owned()));
+        for shown in [lighting, device] {
+            assert!(shown.contains(&strings.values_kept_by_keyboard.to_owned()));
+        }
+    }
+
+    #[test]
+    fn view_of_keyboard_while_icue_runs_shows_only_the_banner_about_it() {
+        let mut keyboard =
+            crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        keyboard.connection = None;
+        let mut model = model_with(keyboard);
+        let strings = model.strings();
+        let unplugged = texts(&model);
+
+        update(
+            &mut model,
+            Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
+        );
+        let running = texts(&model);
+
+        assert!(unplugged.contains(&strings.not_connected.to_owned()));
+        assert!(running.contains(&strings.in_use.to_owned()));
+        assert!(!running.contains(&strings.not_connected.to_owned()));
+        assert!(unplugged.contains(&strings.connect_keyboard.to_owned()));
+        assert!(running.contains(&strings.icue_running.to_owned()));
+        assert!(!running.contains(&strings.connect_keyboard.to_owned()));
+    }
+
+    #[test]
+    fn taken_brightness_is_no_longer_shown_as_asked() {
+        let keyboard = crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        let key = keyboard.key;
+        let mut model = model_with(keyboard);
+        let brightness = Brightness::new(50).unwrap();
+
+        update(
+            &mut model,
+            Msg::ApplySetting(key, Setting::Brightness(brightness)),
+        );
+        let asked = model.pending_brightness.clone();
+        update(
+            &mut model,
+            Msg::SettingTaken(key, Setting::Brightness(brightness)),
+        );
+
+        assert_eq!(asked, [(key, brightness)]);
+        assert_eq!(model.pending_brightness, []);
     }
 
     /// Returns a model with the sample headset, showing the tab `tab`.
@@ -3217,6 +3326,7 @@ mod tests {
             },
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
+            keeps_settings: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -3246,7 +3356,7 @@ mod tests {
         keyboard.supported.push(SettingKind::PollingRate);
         assert_eq!(
             device_tabs(&keyboard),
-            vec![DeviceTab::Settings, DeviceTab::Lighting, DeviceTab::Oled]
+            vec![DeviceTab::Lighting, DeviceTab::Oled, DeviceTab::Device]
         );
 
         keyboard.supported.clear();
@@ -3266,6 +3376,7 @@ mod tests {
             },
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
+            keeps_settings: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

@@ -3,13 +3,14 @@
 //! Composes `mygearpanel_ui` widgets only; every text comes from `Strings`.
 //! When the keyboard is not connected, controls stay visible and disabled.
 
-use mygearpanel_core::{Brightness, Lighting, RgbColor, Setting, SettingKind};
+use mygearpanel_core::{Brightness, DeviceKind, Lighting, RgbColor, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Card, Choices, ColorSwatch, Label, NumberField, Slider, Switch};
 use mygearpanel_ui::{Color, Element, Space, TextRole};
 
 use crate::app::Msg;
 use crate::devices::DeviceView;
+use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
 use crate::setting_rows::{device_page, muted, percent_row, slider_row};
 
@@ -55,35 +56,83 @@ pub(crate) fn brightness(view: &DeviceView) -> Option<Brightness> {
     })
 }
 
-/// Returns whether `view` supports keyboard RGB lighting controls.
+/// Returns whether `view` supports keyboard lighting controls.
 pub(crate) fn has_lighting(view: &DeviceView) -> bool {
-    view.capabilities.lighting.is_some() && view.supported.contains(&SettingKind::Lighting)
+    view.capabilities.lighting.is_some_and(|caps| {
+        view.supported.contains(&SettingKind::Lighting)
+            || (caps.brightness.is_independent()
+                && view.supported.contains(&SettingKind::Brightness))
+    })
+}
+
+/// Returns whether the keyboard `view` has settings of the device itself.
+pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
+    view.info.kind == DeviceKind::Keyboard && view.supported.contains(&SettingKind::PollingRate)
 }
 
 /// Returns the lighting tab content of `view`, with the not-connected note
-/// when the keyboard is offline.
+/// when the keyboard is offline. `app_runs`: its vendor application runs.
 pub(crate) fn lighting_tab(
     view: &DeviceView,
     lighting_state: LightingState,
+    app_runs: bool,
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.connection.is_some();
-    let card = lighting_card(view, lighting_state, enabled, strings)
-        .unwrap_or_else(|| Element::column(Vec::new()));
-    tab_section(card, enabled, strings)
+    let card = if view.supported.contains(&SettingKind::Lighting) {
+        lighting_card(view, lighting_state, enabled, strings)
+    } else {
+        brightness_card(view, lighting_state.brightness, enabled, strings)
+    };
+    tab_section(view, card, app_runs, strings)
+}
+
+/// Returns the tab with the settings of the device itself. `app_runs`: its
+/// vendor application runs.
+pub(crate) fn device_tab(view: &DeviceView, app_runs: bool, strings: &Strings) -> Element<Msg> {
+    let card = polling_rate_card(view, view.connection.is_some(), strings);
+    tab_section(view, card, app_runs, strings)
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
 /// the keyboard is offline.
 pub(crate) fn oled_tab(view: &DeviceView, config: &OledConfig, strings: &Strings) -> Element<Msg> {
-    let enabled = view.connection.is_some();
-    tab_section(oled_card(view, config, enabled, strings), enabled, strings)
+    let card = oled_card(view, config, view.connection.is_some(), strings);
+    tab_section(view, Some(card), false, strings)
 }
 
-/// Returns the page with the one card of a keyboard tab.
-fn tab_section(card: Element<Msg>, enabled: bool, strings: &Strings) -> Element<Msg> {
-    let notice = (!enabled).then_some(strings.not_connected_hint);
-    device_page(vec![card], None, notice)
+/// Returns the page with the one card of a keyboard tab. While the vendor
+/// application of a keyboard that keeps its settings runs, the banner about
+/// it says why the card is disabled.
+fn tab_section(
+    view: &DeviceView,
+    card: Option<Element<Msg>>,
+    app_runs: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let is_connected = view.connection.is_some();
+    let (note, notice) = if view.keeps_settings {
+        let notice = (!is_connected && !app_runs).then_some(strings.connect_keyboard);
+        // Nothing to note before its values were read.
+        let note = card.is_some().then_some(strings.values_kept_by_keyboard);
+        (note, notice)
+    } else {
+        (None, (!is_connected).then_some(strings.not_connected_hint))
+    };
+    device_page(card.into_iter().collect(), note, notice)
+}
+
+/// Returns the card of a keyboard whose lights only have a brightness, once
+/// that is known.
+fn brightness_card(
+    view: &DeviceView,
+    shown: Brightness,
+    enabled: bool,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
+    brightness(view)?;
+    let control = brightness_control(view.key, shown, enabled, strings);
+    Some(Card::new().title(strings.lighting).child(control).into())
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.

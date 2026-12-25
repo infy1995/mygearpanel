@@ -7,6 +7,12 @@
 #![forbid(unsafe_code)]
 
 use mygearpanel_core::{Connection, Device};
+/// Executable names of Corsair iCUE processes.
+#[cfg(windows)]
+pub use mygearpanel_corsair::VENDOR_APP_PROCESSES as CORSAIR_APP_PROCESSES;
+/// The USB vendor ID of Corsair.
+#[cfg(windows)]
+pub use mygearpanel_corsair::VENDOR_ID as CORSAIR_VENDOR_ID;
 /// Executable names of Logitech G HUB processes.
 #[cfg(windows)]
 pub use mygearpanel_logitech::VENDOR_APP_PROCESSES as LOGITECH_APP_PROCESSES;
@@ -32,6 +38,7 @@ pub const SUPPORTED_VENDOR_IDS: &[u16] = &[
     LOGITECH_VENDOR_ID,
     STEELSERIES_VENDOR_ID,
     TURTLE_BEACH_VENDOR_ID,
+    CORSAIR_VENDOR_ID,
 ];
 
 #[cfg(windows)]
@@ -118,6 +125,7 @@ fn found_devices(
     let mut devices = hid::logitech_devices(skip, note, unsupported);
     devices.extend(hid::steelseries_devices(skip, note));
     devices.extend(hid::turtle_beach_devices(skip, note));
+    devices.extend(hid::corsair_devices(skip, note));
     devices
 }
 

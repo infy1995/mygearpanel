@@ -1,7 +1,7 @@
 //! Driver for the Corsair K100 RGB keyboard (polling rate and brightness).
 //!
 //! The protocol facts it relies on are written down, with sources, in
-//! `docs/protocols/corsair.md`. No program uses the driver yet.
+//! `docs/protocols/corsair.md`.
 
 #![forbid(unsafe_code)]
 

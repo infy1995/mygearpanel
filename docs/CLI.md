@@ -26,7 +26,8 @@ cable; an unknown model may be listed twice.
 
 A headset is found as long as its transmitter is plugged in; when it is
 switched off, `list` shows `battery unknown`. While Turtle Beach Swarm II runs,
-its headset is left out, because only one program can get its answers.
+its headset is left out, because only one program can get its answers. The same
+goes for a Corsair keyboard while Corsair iCUE runs.
 
 `get` and `set` work on the first device in `list` that supports the
 requested setting (or has a battery, for `get battery`; the battery of a
@@ -96,7 +97,9 @@ lighting set to #00aaff at 80%
 lighting set to onboard
 ```
 
-No supported device has separate hardware brightness today. On the Gen 1
+`brightness` works on a keyboard with separate hardware brightness (the K100
+RGB). With several devices, `get` and `set brightness` use such a keyboard if
+there is one; every other setting uses the first device that has it. On the Gen 1
 Apex Pro, where brightness scales static RGB colors in software,
 `mygearpanel-cli set brightness 80` exits with code 1 and asks you to pass color
 and brightness together with `mygearpanel-cli set lighting rrggbb <percent>`.

@@ -9,10 +9,13 @@
 
 use std::rc::Rc;
 
-use mygearpanel_core::{Connection, Dpi, DpiRange, LiftOff, Setting, SettingKind};
+use mygearpanel_core::{
+    Connection, DeviceKind, Dpi, DpiRange, LiftOff, PollingRate, Setting, SettingKind,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
+use mygearpanel_ui::theme::Glyph;
+use mygearpanel_ui::widget::{Badge, Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
@@ -24,6 +27,9 @@ const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
 
 /// Digits the DPI field has room for (44 000).
 const DPI_DIGITS: usize = 5;
+
+/// From this polling rate on, the computer has noticeably more to do.
+const HIGH_RATE_HZ: u32 = 2000;
 
 /// The lift-off distances, in the order shown.
 const LIFT_OFFS: [LiftOff; 3] = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
@@ -286,12 +292,18 @@ fn lift_off_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Option<
 }
 
 /// Returns the polling rate card with the rates the device reported for the
-/// connection it uses, named under them.
-fn polling_rate_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Option<Element<Msg>> {
+/// connection it uses, named under them, or a note about a change. A hint
+/// tells what high rates cost, and a badge that one of them is chosen.
+pub(crate) fn polling_rate_card(
+    view: &DeviceView,
+    enabled: bool,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
     let rates = &view.capabilities.polling_rates;
     if rates.is_empty() || !view.supported.contains(&SettingKind::PollingRate) {
         return None;
     }
+    let is_high = |rate: PollingRate| rate.as_hz() >= HIGH_RATE_HZ;
     let current = view.settings.iter().find_map(|setting| match setting {
         Setting::PollingRate(rate) => Some(*rate),
         _ => None,
@@ -307,15 +319,26 @@ fn polling_rate_card(view: &DeviceView, enabled: bool, strings: &Strings) -> Opt
             Msg::ApplySetting(key, Setting::PollingRate(rate)),
         )
     });
-    let card = Card::new()
-        .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
-        .child(Choices::new(options, selected).enabled(enabled));
+    let mut card = Card::new().title(format!("{} ({})", strings.polling_rate, strings.unit_hz));
+    if current.is_some_and(is_high) {
+        card = card.badge(Badge::new(Glyph::WARNING, strings.high_load));
+    }
+    card = card.child(Choices::new(options, selected).enabled(enabled));
     // While not connected, the rates are those of the last connection.
     let connection = match view.last_connection {
+        // It has only a cable, and a change interrupts typing.
+        _ if view.info.kind == DeviceKind::Keyboard => strings.keyboard_rate_hint,
         Connection::Wireless => strings.rates_wireless,
         Connection::Wired => strings.rates_wired,
     };
-    Some(card.child(muted(connection)).into())
+    card = card.child(muted(connection));
+    if view.capabilities.battery && view.last_connection == Connection::Wireless {
+        card = card.child(muted(strings.polling_rate_hint));
+    }
+    if rates.iter().copied().any(is_high) {
+        card = card.child(muted(strings.high_rate_hint));
+    }
+    Some(card.into())
 }
 
 #[cfg(test)]

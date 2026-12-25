@@ -46,6 +46,9 @@ pub enum DeviceEvent {
     Disconnected,
     /// The battery state changed.
     Battery(Battery),
+    /// The device answered a request that this program did not send, so
+    /// another program talks to it.
+    OtherProgram,
 }
 
 /// A driver for one connected device.

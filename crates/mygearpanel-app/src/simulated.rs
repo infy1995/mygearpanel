@@ -308,7 +308,7 @@ impl Environment for SimulatedEnvironment {
         found
     }
 
-    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)> {
+    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
         Vec::new()
     }
 

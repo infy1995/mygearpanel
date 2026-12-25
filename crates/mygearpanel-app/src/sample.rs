@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 
 use mygearpanel_core::{
-    AutoShutOff, Band, Battery, ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind,
-    Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting, HearingBoostMode,
-    HubLight, Level, LiftOff, MicPreset, PollingRate, Setting, SettingKind, WheelFunction,
+    AutoShutOff, Band, Battery, Brightness, BrightnessControl, ButtonFunction, Capabilities,
+    Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset,
+    HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, LightingCapabilities, MicPreset,
+    PollingRate, Setting, SettingKind, WheelFunction,
 };
 
 use crate::devices::DeviceView;
@@ -35,11 +36,13 @@ pub enum SampleState {
     Headset,
     /// The same headset, switched off.
     HeadsetOff,
+    /// A keyboard that keeps its settings itself.
+    Keyboard,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -47,6 +50,7 @@ impl SampleState {
         Self::Several,
         Self::Headset,
         Self::HeadsetOff,
+        Self::Keyboard,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -60,6 +64,7 @@ impl SampleState {
             Self::Several => "several",
             Self::Headset => "headset",
             Self::HeadsetOff => "headset-off",
+            Self::Keyboard => "keyboard",
         }
     }
 
@@ -91,6 +96,7 @@ pub fn sample_mouse() -> DeviceView {
         },
         connection: Some(Connection::Wireless),
         last_connection: Connection::Wireless,
+        keeps_settings: false,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -136,6 +142,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             headset.connection = None;
             return vec![headset];
         }
+        SampleState::Keyboard => return vec![keyboard_with_settings()],
     }
     vec![mouse]
 }
@@ -151,12 +158,29 @@ pub fn folder() -> PathBuf {
 /// A wired keyboard without a battery and without settings.
 fn keyboard() -> DeviceView {
     other_device(
-        0x1b7c,
+        0x1b7d,
         "K100 RGB",
         DeviceKind::Keyboard,
         Connection::Wired,
         false,
     )
+}
+
+/// A keyboard that keeps its polling rate and brightness itself.
+fn keyboard_with_settings() -> DeviceView {
+    let mut view = keyboard();
+    view.keeps_settings = true;
+    view.capabilities.polling_rates = PollingRate::ALL.to_vec();
+    view.capabilities.lighting = Some(LightingCapabilities {
+        static_color: false,
+        onboard: false,
+        brightness: BrightnessControl::Independent,
+    });
+    view.supported = vec![SettingKind::PollingRate, SettingKind::Brightness];
+    view.settings = std::iter::once(Setting::PollingRate(PollingRate::Hz8000))
+        .chain(Brightness::new(75).ok().map(Setting::Brightness))
+        .collect();
+    view
 }
 
 /// A wireless headset with 62 % and without settings.
@@ -175,6 +199,7 @@ fn headset() -> DeviceView {
 /// A headset that keeps its settings itself, with one value for each.
 fn headset_with_settings() -> DeviceView {
     let mut view = headset();
+    view.keeps_settings = true;
     view.key = DeviceKey::new(0x10f5, 0x2287);
     view.info.vendor_id = 0x10f5;
     view.info.product_id = 0x2287;
@@ -249,6 +274,7 @@ fn other_device(
         },
         connection: Some(connection),
         last_connection: connection,
+        keeps_settings: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

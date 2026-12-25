@@ -228,10 +228,16 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
     }
 
     /// The control collection only sends replies, also those to other
-    /// programs; reading it still tells when the keyboard is gone.
+    /// programs.
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         match self.transport.read(&mut [0; REPORT_LEN], timeout) {
-            Ok(_) | Err(Error::Timeout) => Ok(None),
+            // Our own late reply.
+            Ok(_) if self.is_reply_missing => {
+                self.is_reply_missing = false;
+                Ok(None)
+            }
+            Ok(_) => Ok(Some(DeviceEvent::OtherProgram)),
+            Err(Error::Timeout) => Ok(None),
             Err(error) => Err(error),
         }
     }

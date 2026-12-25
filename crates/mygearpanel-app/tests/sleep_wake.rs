@@ -105,7 +105,9 @@ impl Environment for OneMouse {
         self.0.take().into_iter().collect()
     }
 
-    fn watch_vendor_apps(&mut self) -> Vec<(mygearpanel_app::devices::VendorApp, WaitHandle)> {
+    fn watch_vendor_apps(
+        &mut self,
+    ) -> Vec<(mygearpanel_app::devices::VendorApp, Option<WaitHandle>)> {
         Vec::new()
     }
 

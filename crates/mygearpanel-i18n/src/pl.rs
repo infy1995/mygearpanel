@@ -18,6 +18,7 @@ pub(crate) const PL: Strings = Strings {
 
     searching_devices: "Szukanie urządzeń...",
     not_connected: "Brak połączenia",
+    in_use: "Używane przez inny program",
     not_connected_hint: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem. Te wartości \
                          zostaną ustawione, gdy znów się połączy.",
     battery_level,
@@ -25,6 +26,14 @@ pub(crate) const PL: Strings = Strings {
     battery_last,
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
     values_kept_by_headset: "Te ustawienia są zapisane w słuchawkach i działają też bez MyGearPanel.",
+    connect_keyboard: "Klawiatura nie jest podłączona. Po zmianie częstotliwości za chwilę \
+                       wróci sama.",
+    values_kept_by_keyboard: "Te ustawienia są zapisane w klawiaturze i działają też bez MyGearPanel.",
+    keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę i w tym czasie nie \
+                         pisze.",
+    high_rate_hint: "Od 2000 Hz wzwyż procesor ma więcej pracy i niektóre gry mogą się \
+                     przycinać. Jeśli tak się dzieje, wybierz 1000 Hz.",
+    high_load: "Większe obciążenie",
     sound: "Dźwięk",
     microphone: "Mikrofon",
     controls: "Sterowanie",
@@ -96,6 +105,9 @@ pub(crate) const PL: Strings = Strings {
     turtle_beach_swarm_running: "Turtle Beach Swarm II jest uruchomiony. Ze słuchawkami może \
                                  rozmawiać tylko jeden program, więc zamknij go, żeby używać \
                                  MyGearPanel.",
+    icue_running: "Corsair iCUE jest uruchomiony. Klawiaturą może sterować tylko jeden \
+                   program. Zakończ iCUE całkowicie, także przez ikonę przy zegarze: samo \
+                   zamknięcie okna nie wystarczy.",
     dismiss: "Zamknij",
     setting_dpi: "czułość",
     setting_dpi_xy: "czułość X/Y",

@@ -44,6 +44,9 @@ pub struct Strings {
     /// Detail of a device that is asleep, off or out of range, in the sidebar
     /// and under its title: "Not connected".
     pub not_connected: &'static str,
+    /// The same place, for a device that is left alone while the application
+    /// of its vendor runs: "In use by another program".
+    pub in_use: &'static str,
     /// Note above the settings of a device that is not connected: "The
     /// device is asleep, off or out of range. These values are applied when
     /// it connects again."
@@ -63,6 +66,24 @@ pub struct Strings {
     /// Note below the settings of a headset:
     /// "These settings are stored in the headset and also work without MyGearPanel."
     pub values_kept_by_headset: &'static str,
+    /// Shown on the page of a keyboard that is not connected:
+    /// "The keyboard is not connected. After a change of the polling rate it
+    /// comes back by itself in a moment."
+    pub connect_keyboard: &'static str,
+    /// Note below the settings of a keyboard that keeps them itself:
+    /// "These settings are stored in the keyboard and also work without MyGearPanel."
+    pub values_kept_by_keyboard: &'static str,
+    /// Note below the polling rates of a keyboard:
+    /// "After a change the keyboard disconnects for about a second and does
+    /// not type during that time."
+    pub keyboard_rate_hint: &'static str,
+    /// Warning below the polling rates of a device that has high ones: "At
+    /// 2000 Hz and above the processor has more work, and some games may
+    /// stutter. If that happens, choose 1000 Hz."
+    pub high_rate_hint: &'static str,
+    /// Badge beside the title of the polling rates while a high one is
+    /// chosen: "Higher load".
+    pub high_load: &'static str,
     /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
     /// Tab and card with the settings of the microphone: "Microphone".
@@ -228,6 +249,11 @@ pub struct Strings {
     /// "Turtle Beach Swarm II is running. Only one program can talk to the
     /// headset, so close it to use MyGearPanel."
     pub turtle_beach_swarm_running: &'static str,
+    /// Warning while Corsair iCUE runs (keep the product name): "Corsair iCUE
+    /// is running. Only one program can control the keyboard. Quit iCUE
+    /// completely, also from its icon near the clock: closing its window is
+    /// not enough."
+    pub icue_running: &'static str,
     /// Button that hides a message about a failure: "Dismiss".
     pub dismiss: &'static str,
     /// A setting, as named in failure messages: "sensitivity".

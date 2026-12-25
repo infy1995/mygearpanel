@@ -17,6 +17,7 @@ pub(crate) const EN: Strings = Strings {
 
     searching_devices: "Searching for devices...",
     not_connected: "Not connected",
+    in_use: "In use by another program",
     not_connected_hint: "The device is asleep, off or out of range. These values are applied \
                          when it connects again.",
     battery_level,
@@ -24,6 +25,14 @@ pub(crate) const EN: Strings = Strings {
     battery_last,
     turn_on_headset: "Turn on the headset to change its settings.",
     values_kept_by_headset: "These settings are stored in the headset and also work without MyGearPanel.",
+    connect_keyboard: "The keyboard is not connected. After a change of the polling rate it \
+                       comes back by itself in a moment.",
+    values_kept_by_keyboard: "These settings are stored in the keyboard and also work without MyGearPanel.",
+    keyboard_rate_hint: "After a change the keyboard disconnects for about a second and does not \
+                         type during that time.",
+    high_rate_hint: "At 2000 Hz and above the processor has more work, and some games may \
+                     stutter. If that happens, choose 1000 Hz.",
+    high_load: "Higher load",
     sound: "Sound",
     microphone: "Microphone",
     controls: "Controls",
@@ -94,6 +103,9 @@ pub(crate) const EN: Strings = Strings {
                              SteelSeries GG may overwrite lighting and the OLED display.",
     turtle_beach_swarm_running: "Turtle Beach Swarm II is running. Only one program can talk to \
                                  the headset, so close it to use MyGearPanel.",
+    icue_running: "Corsair iCUE is running. Only one program can control the keyboard. \
+                   Quit iCUE completely, also from its icon near the clock: closing its \
+                   window is not enough.",
     dismiss: "Dismiss",
     setting_dpi: "sensitivity",
     setting_dpi_xy: "X/Y sensitivity",

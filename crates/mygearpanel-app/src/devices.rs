@@ -117,6 +117,8 @@ pub enum VendorApp {
     SteelSeriesGg,
     /// Turtle Beach Swarm II (`0x10F5`).
     TurtleBeachSwarm,
+    /// Corsair iCUE (`0x1B1C`).
+    CorsairIcue,
 }
 
 impl VendorApp {
@@ -127,9 +129,21 @@ impl VendorApp {
             Self::LogitechGHub => 0x046D,
             Self::SteelSeriesGg => 0x1038,
             Self::TurtleBeachSwarm => 0x10F5,
+            Self::CorsairIcue => 0x1B1C,
         }
     }
+
+    /// Tells whether the devices of this application are closed while it
+    /// runs. iCUE sends up to 25 requests a second, and every open handle gets
+    /// the replies, which do not name the program that asked.
+    const fn needs_device_alone(self) -> bool {
+        matches!(self, Self::CorsairIcue)
+    }
 }
+
+/// How long after another program was noticed at a device the vendor
+/// applications are not looked for again because of it.
+const OTHER_PROGRAM_PAUSE: Duration = Duration::from_secs(5);
 
 /// Size of the diagnostic log past which it is renamed to its old file
 /// and started anew, so both together stay near twice this.
@@ -218,6 +232,8 @@ pub struct DeviceView {
     /// The connection it was last found on, also while it is not connected
     /// (the polling rates belong to it).
     pub last_connection: Connection,
+    /// Whether it stores its settings itself.
+    pub keeps_settings: bool,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -316,8 +332,10 @@ pub trait Environment {
     /// Looks for supported vendor applications in one process snapshot. For
     /// each running app, returns its [`VendorApp`] and a handle that becomes
     /// signalled once it exits; the handles stay valid until the next call,
-    /// which drops them.
-    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)>;
+    /// which drops them. There is no handle for an app that Windows does not
+    /// let this program wait for; such an app is returned only if its devices
+    /// are closed while it runs.
+    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)>;
 
     /// Returns a handle that is signalled when a device of a supported
     /// vendor arrived; it stays valid as long as the environment lives.
@@ -363,7 +381,7 @@ pub struct SystemEnvironment {
     wake: Arc<Wake>,
     /// The running vendor app processes, held open while they run.
     #[cfg(windows)]
-    vendor_apps: Vec<(VendorApp, mygearpanel_win::ProcessWatch)>,
+    vendor_apps: Vec<(VendorApp, mygearpanel_win::FoundProcess)>,
     /// Signals when a HID device of a supported vendor arrives; `None` if it
     /// could not be started.
     #[cfg(windows)]
@@ -412,10 +430,16 @@ impl Environment for SystemEnvironment {
     }
 
     #[cfg(windows)]
-    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)> {
+    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
+        use mygearpanel_win::FoundProcess;
+
         // Old watches close first so exited processes are not held open.
         self.vendor_apps.clear();
-        let groups: [(&[&str], VendorApp); 3] = [
+        let groups: [(&[&str], VendorApp); 4] = [
+            (
+                mygearpanel_devices::CORSAIR_APP_PROCESSES,
+                VendorApp::CorsairIcue,
+            ),
             (
                 mygearpanel_devices::LOGITECH_APP_PROCESSES,
                 VendorApp::LogitechGHub,
@@ -431,20 +455,25 @@ impl Environment for SystemEnvironment {
         ];
         let process_lists: Vec<&[&str]> = groups.iter().map(|(names, _)| *names).collect();
         let found = mygearpanel_win::ProcessWatch::find_groups(&process_lists);
-        for ((_, app), watch) in groups.into_iter().zip(found) {
-            if let Some(watch) = watch {
-                self.vendor_apps.push((app, watch));
+        for ((_, app), process) in groups.into_iter().zip(found) {
+            if let Some(process) = process
+                && (matches!(process, FoundProcess::Watched(_)) || app.needs_device_alone())
+            {
+                self.vendor_apps.push((app, process));
             }
         }
         self.vendor_apps
             .iter()
-            .map(|(app, watch)| (*app, watch.wait_handle()))
+            .map(|(app, process)| match process {
+                FoundProcess::Watched(watch) => (*app, Some(watch.wait_handle())),
+                FoundProcess::Protected => (*app, None),
+            })
             .collect()
     }
 
     /// Vendor apps are watched only on Windows.
     #[cfg(not(windows))]
-    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)> {
+    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
         Vec::new()
     }
 
@@ -631,6 +660,9 @@ struct Slot {
     /// The next question for a device that must be asked; `None`: it reports
     /// on its own.
     ask: Option<NextQuestion>,
+    /// The running vendor application it is closed for
+    /// ([`VendorApp::needs_device_alone`]).
+    closed_for: Option<VendorApp>,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
     oled_last_frame: Option<[u8; OLED_BITMAP_LEN]>,
     /// Whether MyGearPanel is currently showing a picture on this device's OLED.
@@ -652,9 +684,10 @@ struct Slot {
 
 impl Slot {
     /// Tells whether opening the device again would bring nothing: it is
-    /// connected, or it must be asked and its transmitter is open.
+    /// connected, it must be asked and its transmitter is open, or it is closed
+    /// for its vendor application.
     fn is_held(&self) -> bool {
-        self.device.is_some() && (self.connected || self.ask.is_some())
+        self.closed_for.is_some() || self.device.is_some() && (self.connected || self.ask.is_some())
     }
 
     /// Returns the next question; `None` while there is no handle to ask it.
@@ -663,10 +696,11 @@ impl Slot {
     }
 
     /// Returns when the device is forgotten, or `None` while it has a
-    /// handle.
+    /// handle or is closed for its vendor application.
     fn forget_at(&self) -> Option<Instant> {
         match self.device {
             Some(_) => None,
+            None if self.closed_for.is_some() => None,
             None => self.lost_since.map(|since| since + FORGET_AFTER),
         }
     }
@@ -789,7 +823,12 @@ pub struct Worker<E, S> {
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
-    vendor_app_watches: Vec<(VendorApp, WaitHandle)>,
+    vendor_app_watches: Vec<(VendorApp, Option<WaitHandle>)>,
+    /// When a device last made the worker look for the program that talks to
+    /// it.
+    other_program_seen: Option<Instant>,
+    /// Devices whose values, which they keep, are read again in this turn.
+    kept_due: Vec<DeviceKey>,
     /// Whether vendor apps are looked for in this turn: one exited, a device
     /// connected or the window was shown.
     vendor_app_check_due: bool,
@@ -849,6 +888,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             pending: Vec::new(),
             published: None,
             vendor_app_watches: Vec::new(),
+            other_program_seen: None,
+            kept_due: Vec::new(),
             vendor_app_check_due: false,
             rescan_due: false,
             arrival_seen: false,
@@ -982,6 +1023,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if vendor_apps_checked {
             self.check_vendor_apps(now);
         }
+        self.read_due_settings(vendor_apps_checked);
         self.forget_lost(now);
         if self.retries.due.is_some_and(|due| now >= due) {
             self.rescan_due = true;
@@ -1017,9 +1059,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             handles.len() - 1
         });
         let vendor_app_start = handles.len();
-        for &(_, watch) in &self.vendor_app_watches {
-            handles.push(watch);
-        }
+        handles.extend(
+            self.vendor_app_watches
+                .iter()
+                .filter_map(|&(_, watch)| watch),
+        );
         let vendor_app_end = handles.len();
         let timeout = if self.events_waiting || self.rescan_due {
             Some(Duration::ZERO)
@@ -1108,7 +1152,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                                 self.slots[index].oled_cpu_warmup = true;
                                 self.slots[index].oled_dirty = OledDirty::Full;
                             }
-                            if self.slots[index].connected
+                            if self.slots[index].kept.is_some() {
+                                // Its vendor application is looked for first.
+                                self.kept_due.push(self.slots[index].key);
+                            } else if self.slots[index].connected
                                 && self.slots[index].capabilities.lighting.is_some()
                             {
                                 self.sync(index);
@@ -1177,7 +1224,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(()) => {
                 let keeps = self.slots[index].kept.is_some();
                 if keeps {
-                    self.read_kept_settings(index);
+                    self.keep(index, setting);
+                    // A keyboard leaves the bus after a change of its polling
+                    // rate, and Windows tells when it is back.
+                    let _ = self.read_kept_settings(index);
                 } else {
                     let connection = self.slots[index].connection;
                     self.remember(index, setting, connection);
@@ -1193,9 +1243,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // Nothing was sent to a device that must be asked and does
                 // not answer now: its handle is fine.
                 let slot = &self.slots[index];
-                let unsent = slot.ask.is_some() && !slot.connected;
+                let unsent = slot.closed_for.is_some() || (slot.ask.is_some() && !slot.connected);
                 if is_link_error(&error) && !unsent {
                     self.lose_link(index, &error);
+                } else if !unsent && slot.kept.is_some() {
+                    // It may have taken the value all the same.
+                    let _ = self.read_kept_settings(index);
+                    self.publish();
                 }
             }
         }
@@ -1207,7 +1261,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let slot = &self.slots[index];
         check(setting, &slot.capabilities, &slot.supported)?;
         // Its vendor application would lose its answers to us.
-        if slot.connected && slot.ask.is_some() {
+        if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
             self.check_vendor_apps(self.now);
         }
         let slot = &mut self.slots[index];
@@ -1275,11 +1329,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for note in notes {
             self.log.note(|| format!("{name}: received {note}"));
         }
-        if !matches!(event, Ok(None)) {
+        // Another program can cause many of these in a second.
+        if !matches!(event, Ok(None | Some(DeviceEvent::OtherProgram))) {
             self.log.note(|| format!("{name}: event {event:?}"));
         }
         match event {
             Ok(None) => return false,
+            Ok(Some(DeviceEvent::OtherProgram)) => {
+                let is_pause_over = self.other_program_seen.is_none_or(|seen| {
+                    self.now.saturating_duration_since(seen) >= OTHER_PROGRAM_PAUSE
+                });
+                if is_pause_over {
+                    self.other_program_seen = Some(self.now);
+                    self.vendor_app_check_due = true;
+                    self.log
+                        .note(|| format!("{name}: another program talks to it"));
+                }
+            }
             Ok(Some(DeviceEvent::Connected)) => {
                 // A vendor app may have been started while the mouse slept.
                 self.vendor_app_check_due = true;
@@ -1474,7 +1540,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         // One rescan is one attempt, however many devices failed in it, and
         // never an immediate loop: its failure takes the next delay.
-        let failed = self.retries.failed || self.slots.iter().any(|slot| slot.device.is_none());
+        let failed = self.retries.failed
+            || self
+                .slots
+                .iter()
+                .any(|slot| slot.device.is_none() && slot.closed_for.is_none());
         self.publish();
         if failed {
             self.retry_later();
@@ -1535,10 +1605,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         };
         let has_oled = capabilities.oled.is_some();
+        let closed_for = self
+            .vendor_app_watches
+            .iter()
+            .map(|&(app, _)| app)
+            .find(|app| app.needs_device_alone() && app.vendor_id() == info.vendor_id);
+        let waiting = waiting || closed_for.is_some();
         let slot = Slot {
             key,
             connected: !waiting,
-            lost_since: None,
+            lost_since: closed_for.map(|_| self.now),
             connection: device.connection(),
             capabilities,
             supported: device.supported_settings().to_vec(),
@@ -1551,8 +1627,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     Err(_) => index.and_then(|index| self.slots[index].battery),
                 }
             },
-            kept: device.keeps_settings().then(Vec::new),
+            // The last values stay in case it cannot be read now.
+            kept: device.keeps_settings().then(|| {
+                index
+                    .and_then(|index| self.slots[index].kept.clone())
+                    .unwrap_or_default()
+            }),
             ask,
+            closed_for,
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -1565,7 +1647,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 OledDirty::None
             },
             info,
-            device: Some(device),
+            device: closed_for.is_none().then_some(device),
         };
         let has_battery = slot.battery.is_some();
         let index = if let Some(index) = index {
@@ -1617,7 +1699,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// with no saved value is read from the device and saved instead.
     fn sync(&mut self, index: usize) {
         if self.slots[index].kept.is_some() {
-            self.read_kept_settings(index);
+            if let Err(error) = self.read_kept_settings(index) {
+                let name = &self.slots[index].info.name;
+                self.log.note(|| format!("read {name}: {error}"));
+                self.lose_link(index, &error);
+            }
             return;
         }
         let slot = &self.slots[index];
@@ -1925,6 +2011,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 info: slot.info.clone(),
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
+                keeps_settings: slot.kept.is_some(),
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot.kept.clone().unwrap_or_else(|| {
@@ -2652,6 +2739,10 @@ mod tests {
         steelseries_gg: Arc<AtomicBool>,
         /// Whether the fake Turtle Beach Swarm II runs.
         swarm: Arc<AtomicBool>,
+        /// Whether the fake Corsair iCUE runs.
+        icue: Arc<AtomicBool>,
+        /// Whether nothing can wait for iCUE to exit.
+        icue_protected: Arc<AtomicBool>,
         /// How often G HUB was looked for.
         g_hub_checks: Arc<AtomicUsize>,
         /// Handles that are signalled: a `wait` on one of them returns its
@@ -2720,17 +2811,24 @@ mod tests {
                 .collect()
         }
 
-        fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, WaitHandle)> {
+        fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
             self.g_hub_checks.fetch_add(1, Ordering::SeqCst);
             let mut watches = Vec::new();
             if self.g_hub.load(Ordering::SeqCst) {
-                watches.push((VendorApp::LogitechGHub, G_HUB_HANDLE));
+                watches.push((VendorApp::LogitechGHub, Some(G_HUB_HANDLE)));
             }
             if self.steelseries_gg.load(Ordering::SeqCst) {
-                watches.push((VendorApp::SteelSeriesGg, STEELSERIES_GG_HANDLE));
+                watches.push((VendorApp::SteelSeriesGg, Some(STEELSERIES_GG_HANDLE)));
             }
             if self.swarm.load(Ordering::SeqCst) {
-                watches.push((VendorApp::TurtleBeachSwarm, SWARM_HANDLE));
+                watches.push((VendorApp::TurtleBeachSwarm, Some(SWARM_HANDLE)));
+            }
+            if self.icue.load(Ordering::SeqCst) {
+                let is_protected = self.icue_protected.load(Ordering::SeqCst);
+                watches.push((
+                    VendorApp::CorsairIcue,
+                    (!is_protected).then_some(ICUE_HANDLE),
+                ));
             }
             watches
         }
@@ -6839,5 +6937,369 @@ mod tests {
         let view = harness.last_view_for(HEADSET_KEY).unwrap();
         assert_eq!(view.settings, [monitoring(30)]);
         assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    /// Device key of the fake keyboard that keeps its settings.
+    const KEPT_KEY: DeviceKey = DeviceKey::new(0x1B1C, 0x1B7D);
+
+    /// The handle the fake iCUE watch returns.
+    const ICUE_HANDLE: WaitHandle = WaitHandle(103);
+
+    #[derive(Default)]
+    struct KeptState {
+        brightness: u8,
+        rate: Option<PollingRate>,
+        /// Whether it left the bus.
+        gone: bool,
+        /// How many reads get no answer.
+        silent_reads: u32,
+        /// How many replies to another program wait.
+        foreign: u32,
+        applied: Vec<Setting>,
+        reads: u32,
+    }
+
+    /// A keyboard that keeps its settings and is left alone while iCUE runs.
+    struct FakeKeptKeyboard {
+        info: DeviceInfo,
+        state: Arc<Mutex<KeptState>>,
+    }
+
+    fn kept_keyboard(state: &Arc<Mutex<KeptState>>) -> Box<dyn Device + Send> {
+        Box::new(FakeKeptKeyboard {
+            info: DeviceInfo {
+                vendor_id: 0x1B1C,
+                product_id: 0x1B7D,
+                name: "K100 RGB".to_owned(),
+                kind: DeviceKind::Keyboard,
+            },
+            state: Arc::clone(state),
+        })
+    }
+
+    impl Device for FakeKeptKeyboard {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[SettingKind::PollingRate, SettingKind::Brightness]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.applied.push(setting);
+            match setting {
+                Setting::Brightness(brightness) => state.brightness = brightness.get(),
+                // Like the real one, it leaves the bus.
+                Setting::PollingRate(rate) => {
+                    state.rate = Some(rate);
+                    state.gone = true;
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wired
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: PollingRate::ALL.to_vec(),
+                lift_off: false,
+                dpi_xy: false,
+                battery: false,
+                oled: None,
+                lighting: Some(mygearpanel_core::LightingCapabilities {
+                    static_color: false,
+                    onboard: false,
+                    brightness: mygearpanel_core::BrightnessControl::Independent,
+                }),
+            })
+        }
+
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            let mut state = self.state.lock().unwrap();
+            state.reads += 1;
+            if state.gone {
+                return Err(Error::Disconnected);
+            }
+            if state.silent_reads > 0 {
+                state.silent_reads -= 1;
+                return Err(Error::Timeout);
+            }
+            Ok(match kind {
+                SettingKind::PollingRate => state.rate.map(Setting::PollingRate),
+                _ => Some(brightness(state.brightness)),
+            })
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            let mut state = self.state.lock().unwrap();
+            if state.gone {
+                return Err(Error::Disconnected);
+            }
+            if state.foreign > 0 {
+                state.foreign -= 1;
+                return Ok(Some(DeviceEvent::OtherProgram));
+            }
+            Ok(None)
+        }
+
+        fn keeps_settings(&self) -> bool {
+            true
+        }
+    }
+
+    fn brightness(percent: u8) -> Setting {
+        Setting::Brightness(mygearpanel_core::Brightness::new(percent).unwrap())
+    }
+
+    /// Starts a worker with the keyboard, while iCUE runs or not, and runs
+    /// its first turn, at 0.
+    fn kept_harness(dir: &TempDir, icue: bool) -> (Harness, Arc<Mutex<KeptState>>) {
+        let state = Arc::new(Mutex::new(KeptState {
+            brightness: 92,
+            rate: Some(PollingRate::Hz8000),
+            ..KeptState::default()
+        }));
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.icue().store(icue, Ordering::SeqCst);
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    impl Harness {
+        fn icue(&self) -> &AtomicBool {
+            &self.worker.environment.icue
+        }
+
+        fn kept_view(&self) -> DeviceView {
+            self.last_view_for(KEPT_KEY).unwrap()
+        }
+
+        fn apply_to_kept(&self, setting: Setting) {
+            self.commands
+                .send(Command::Apply(KEPT_KEY, setting))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn kept_keyboard_is_read_on_connect_and_nothing_is_sent() {
+        let dir = TempDir::new("kept-connect");
+        let (mut harness, state) = kept_harness(&dir, false);
+
+        let view = harness.kept_view();
+
+        assert!(view.keeps_settings);
+        assert_eq!(view.connection, Some(Connection::Wired));
+        assert_eq!(
+            view.settings,
+            [Setting::PollingRate(PollingRate::Hz8000), brightness(92)]
+        );
+        assert_eq!(state.lock().unwrap().applied, []);
+        harness.worker.finish();
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    #[test]
+    fn kept_keyboard_shows_its_new_rate_while_it_is_off_the_bus() {
+        let dir = TempDir::new("kept-rate");
+        let (mut harness, state) = kept_harness(&dir, false);
+
+        harness.apply_to_kept(Setting::PollingRate(PollingRate::Hz1000));
+        harness.turn_at(Duration::from_secs(1));
+        let away = harness.kept_view();
+        state.lock().unwrap().gone = false;
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.device_arrives_at(Duration::from_secs(2));
+        let back = harness.kept_view();
+
+        let settings = |view: &DeviceView| {
+            let mut settings = view.settings.clone();
+            settings.sort_by_key(|setting| setting.kind() == SettingKind::Brightness);
+            settings
+        };
+        let expected = [Setting::PollingRate(PollingRate::Hz1000), brightness(92)];
+        assert_eq!(away.connection, None);
+        assert_eq!(settings(&away), expected);
+        assert_eq!(back.connection, Some(Connection::Wired));
+        assert_eq!(settings(&back), expected);
+        assert_eq!(
+            state.lock().unwrap().applied,
+            [Setting::PollingRate(PollingRate::Hz1000)],
+            "sent once, not again after the reconnect"
+        );
+    }
+
+    #[test]
+    fn kept_keyboard_gets_nothing_once_icue_runs() {
+        let dir = TempDir::new("kept-gate");
+        let (mut harness, state) = kept_harness(&dir, false);
+        harness.icue().store(true, Ordering::SeqCst);
+
+        harness.apply_to_kept(brightness(50));
+        harness.turn_at(Duration::from_secs(1));
+
+        assert_eq!(state.lock().unwrap().applied, []);
+        assert_eq!(harness.kept_view().connection, None);
+        assert!(harness.worker.slots[0].device.is_none(), "handle closed");
+        assert!(
+            harness
+                .take_messages()
+                .iter()
+                .any(|msg| matches!(msg, Msg::ApplyFailed(_)))
+        );
+    }
+
+    #[test]
+    fn kept_keyboard_is_closed_when_another_program_is_noticed() {
+        let dir = TempDir::new("kept-noticed");
+        let (mut harness, state) = kept_harness(&dir, false);
+        harness.icue().store(true, Ordering::SeqCst);
+        state.lock().unwrap().foreign = 1;
+
+        harness.turn_at(Duration::from_secs(1));
+
+        assert!(harness.worker.slots[0].device.is_none());
+        assert!(
+            harness
+                .take_messages()
+                .contains(&Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]))
+        );
+    }
+
+    #[test]
+    fn unknown_program_at_a_kept_keyboard_does_not_cause_many_checks() {
+        let dir = TempDir::new("kept-unknown");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let before = harness.g_hub_checks();
+
+        for turn in 0..4 {
+            state.lock().unwrap().foreign = 3;
+            harness.turn_at(Duration::from_secs(1) + Duration::from_millis(turn * 40));
+        }
+
+        assert_eq!(harness.g_hub_checks(), before + 1);
+        assert_eq!(harness.kept_view().connection, Some(Connection::Wired));
+    }
+
+    #[test]
+    fn kept_keyboard_is_listed_but_not_read_while_icue_runs() {
+        let dir = TempDir::new("kept-icue");
+        let (mut harness, state) = kept_harness(&dir, true);
+        let view = harness.kept_view();
+        let scans = harness.scans.load(Ordering::SeqCst);
+
+        // Neither forgotten nor looked for.
+        harness.turn_at(FORGET_AFTER * 2);
+
+        assert_eq!(view.connection, None);
+        assert_eq!(state.lock().unwrap().reads, 0);
+        assert_eq!(harness.scans.load(Ordering::SeqCst), scans);
+        assert_eq!(harness.kept_view().connection, None);
+    }
+
+    #[test]
+    fn kept_keyboard_comes_back_when_icue_exits() {
+        let dir = TempDir::new("kept-exit");
+        let (mut harness, state) = kept_harness(&dir, true);
+        harness.icue().store(false, Ordering::SeqCst);
+        *harness.signalled.lock().unwrap() = vec![ICUE_HANDLE];
+        harness.will_find(vec![kept_keyboard(&state)]);
+
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(1));
+
+        let view = harness.kept_view();
+        assert_eq!(view.connection, Some(Connection::Wired));
+        assert!(view.settings.contains(&brightness(92)));
+    }
+
+    #[test]
+    fn kept_keyboard_comes_back_when_a_protected_icue_is_gone() {
+        let dir = TempDir::new("kept-protected");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let protected = &harness.worker.environment.icue_protected;
+        protected.store(true, Ordering::SeqCst);
+        harness.icue().store(true, Ordering::SeqCst);
+        state.lock().unwrap().foreign = 1;
+        harness.turn_at(Duration::from_secs(1));
+        let closed = harness.worker.slots[0].device.is_none();
+
+        // Nothing tells that it exited, so the next look at the window does.
+        harness.icue().store(false, Ordering::SeqCst);
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_secs(20));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert!(closed);
+        assert_eq!(harness.kept_view().connection, Some(Connection::Wired));
+    }
+
+    #[test]
+    fn kept_keyboard_is_not_read_after_an_unlock_while_icue_runs() {
+        let dir = TempDir::new("kept-unlock");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let pause = |paused| Command::SetSessionPaused(paused);
+        harness.commands.send(pause(true)).unwrap();
+        harness.turn_at(Duration::from_secs(1));
+        let reads = state.lock().unwrap().reads;
+        harness.icue().store(true, Ordering::SeqCst);
+
+        harness.commands.send(pause(false)).unwrap();
+        harness.turn_at(Duration::from_secs(2));
+
+        assert_eq!(state.lock().unwrap().reads, reads);
+        assert!(harness.worker.slots[0].device.is_none());
+    }
+
+    #[test]
+    fn kept_keyboard_that_is_silent_at_first_is_connected_again() {
+        let dir = TempDir::new("kept-silent");
+        let state = Arc::new(Mutex::new(KeptState {
+            brightness: 92,
+            silent_reads: 1,
+            ..KeptState::default()
+        }));
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.worker.start(harness.start);
+        harness.will_find(vec![kept_keyboard(&state)]);
+
+        harness.turn_at(Duration::from_secs(60));
+        harness.turn_at(Duration::from_secs(60));
+
+        let view = harness.kept_view();
+        assert_eq!(view.connection, Some(Connection::Wired));
+        assert!(view.settings.contains(&brightness(92)));
+    }
+
+    #[test]
+    fn kept_keyboard_is_read_again_when_its_page_is_opened() {
+        let dir = TempDir::new("kept-page");
+        let (mut harness, state) = kept_harness(&dir, false);
+        harness.show(Shown::Window);
+        harness.turn_at(Duration::from_secs(1));
+        state.lock().unwrap().brightness = 33;
+
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.turn_at(Duration::from_secs(2));
+
+        assert!(harness.kept_view().settings.contains(&brightness(33)));
     }
 }

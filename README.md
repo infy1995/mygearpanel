@@ -47,9 +47,10 @@ build yourself: [docs/CLI.md](docs/CLI.md).
 2. The installer is not code-signed yet, so Windows SmartScreen may show
    "Windows protected your PC". Check that the file comes from the page
    above, then choose "More info" → "Run anyway".
-3. Quit the vendor's app (Logitech G HUB, SteelSeries GG) completely, not
-   only its window: it keeps running in the background and may overwrite your
-   settings or the keyboard's display. Also stop it from starting with Windows.
+3. Quit the vendor's app (Logitech G HUB, SteelSeries GG, Corsair iCUE)
+   completely, not only its window: it keeps running in the background and may
+   overwrite your settings or the keyboard's display. Also stop it from starting
+   with Windows.
 
 To update, open Settings and click "Check for updates". When there is a newer
 version, click "Update and restart": MyGearPanel downloads it, installs it and

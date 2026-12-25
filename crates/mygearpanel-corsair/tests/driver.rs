@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Brightness, BrightnessControl, Connection, Device, Dpi, Error, PollingRate, Result, Setting,
-    SettingKind, Transport,
+    Brightness, BrightnessControl, Connection, Device, DeviceEvent, Dpi, Error, PollingRate,
+    Result, Setting, SettingKind, Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -401,11 +401,26 @@ fn settings_the_keyboard_lacks_are_rejected_before_sending() {
 }
 
 #[test]
-fn poll_event_ignores_replies_to_other_programs() {
+fn poll_event_reports_replies_to_other_programs() {
     let keyboard = FakeKeyboard::new(7, 1000);
     keyboard.0.borrow_mut().replies.push_back(reply(READ, 0, 7));
+    let mut driver = keyboard.driver();
 
-    let event = keyboard.driver().poll_event(Duration::ZERO).unwrap();
+    let first = driver.poll_event(Duration::ZERO).unwrap();
+    let second = driver.poll_event(Duration::ZERO).unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::OtherProgram));
+    assert_eq!(second, None);
+}
+
+#[test]
+fn poll_event_ignores_an_own_late_reply() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    keyboard.set_fault(Fault::LateOnce);
+    let mut driver = keyboard.driver();
+    assert!(driver.read(SettingKind::Brightness).is_err());
+
+    let event = driver.poll_event(Duration::ZERO).unwrap();
 
     assert_eq!(event, None);
 }

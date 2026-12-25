@@ -3,6 +3,10 @@
 use std::fmt::Display;
 
 use mygearpanel_core::{Device, Error};
+use mygearpanel_corsair::{
+    VENDOR_ID as CORSAIR_VENDOR_ID, find_keyboards_noting as find_corsair_keyboards_noting,
+    is_control_collection as is_corsair_control_collection,
+};
 use mygearpanel_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection};
 use mygearpanel_steelseries::{
     VENDOR_ID as STEELSERIES_VENDOR_ID, find_keyboards_noting, is_oled_collection,
@@ -134,6 +138,41 @@ pub(crate) fn turtle_beach_devices(
         );
         for headset in headsets {
             devices.push(Box::new(headset));
+        }
+    }
+    devices
+}
+
+/// Returns the Corsair keyboards behind every matching vendor collection,
+/// except those `skip` names (vendor and product ID); `note` gets a line for
+/// every keyboard that cannot be opened. Nothing is sent to a keyboard.
+pub(crate) fn corsair_devices(
+    skip: &dyn Fn(u16, u16) -> bool,
+    note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
+    let Ok(collections) = hid_devices() else {
+        return Vec::new();
+    };
+    let mut devices: Vec<Box<dyn Device + Send>> = Vec::new();
+    for collection in collections.iter().filter(|collection| {
+        is_corsair_control_collection(
+            collection.vendor_id,
+            collection.usage_page,
+            collection.usage,
+        )
+    }) {
+        let open = || {
+            HidTransport::open(&collection.path)
+                .map_err(|error| open_failure(CORSAIR_VENDOR_ID, collection.product_id, &error))
+        };
+        let keyboards = find_corsair_keyboards_noting(
+            collection.product_id,
+            open,
+            |product_id| skip(CORSAIR_VENDOR_ID, product_id),
+            &mut *note,
+        );
+        for keyboard in keyboards {
+            devices.push(Box::new(keyboard));
         }
     }
     devices
