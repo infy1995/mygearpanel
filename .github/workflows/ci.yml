@@ -2,14 +2,18 @@
 # branches are left out: their pull request already runs the same checks.
 #
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
-# Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints
-# and tests everything, including mygearpanel-win, on the platform we ship for,
-# builds the release executables, checks the size budget and renders
+# Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints,
+# tests and documents everything, including mygearpanel-win, on the platform we
+# ship for, builds the release executables, checks the size budget and renders
 # screenshots. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
 # GitHub's runners and `rustup toolchain install` without arguments installs
 # the toolchain that file names.
+#
+# Only runs on main save the build cache; pull requests read it. A copy for
+# every pull request would exceed the 10 GB GitHub keeps for a repository, and
+# it would then drop the caches of main.
 name: CI
 
 on:
@@ -45,6 +49,8 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: fmt
         run: cargo fmt --all --check
@@ -73,12 +79,21 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: test
         run: cargo test --workspace --locked
+
+      # On Linux mygearpanel-win is an empty crate, so only this step checks
+      # its docs.
+      - name: doc
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
       - name: build release executables
         run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli
@@ -149,6 +164,8 @@ jobs:
           "RUSTUP_TOOLCHAIN=$msrv" >> $env:GITHUB_ENV
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: check
         run: cargo check --workspace --all-targets --locked
@@ -169,6 +186,8 @@ jobs:
 
       # Caches the installed cargo-deny binary (~/.cargo/bin) between runs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-deny
         run: cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
