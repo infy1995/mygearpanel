@@ -15,7 +15,7 @@ Start with the row that matches what you want to do.
 | write protocol notes or a capture file | [protocols/README.md](protocols/README.md) |
 | learn how Logitech HID++ 2.0 works | [protocols/logitech.md](protocols/logitech.md) |
 | learn how the Corsair K100 RGB keyboard is read and controlled | [protocols/corsair.md](protocols/corsair.md) |
-| learn how the SteelSeries Apex OLED display works | [protocols/steelseries.md](protocols/steelseries.md) |
+| learn how SteelSeries Apex keyboards and Arctis Nova 7 headsets work | [protocols/steelseries.md](protocols/steelseries.md) |
 | learn how the settings of a Turtle Beach headset are read and changed | [protocols/turtle-beach.md](protocols/turtle-beach.md) |
 | use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
 | look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
