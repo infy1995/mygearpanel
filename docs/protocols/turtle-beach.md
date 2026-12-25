@@ -39,10 +39,17 @@ carries JSON.
   join the payloads and cut them by length B.
 - Frames with other bytes in place of `02 99` exist (see "Open questions").
   Skip them by their length.
+- **The headset never sends a report on its own.** Ask for each one with
+  GET_REPORT; an empty one has payload length 0. The transmitter keeps the
+  reports until somebody asks: an answer was still complete after 5 s. So
+  after a request, ask about every 10 ms until the answer is complete (0.15 to
+  0.2 s, 15 to 16 requests), and never in between.
+- When nobody asks for a long time, the oldest reports are lost, and the stream
+  can start in the middle of a frame. Look for the next `05 5B`.
 - **Only one program should read at a time.** A report is handed out once, so
   two readers would take parts of each other's answers.
 
-Source: [S1]; the output frame also [S2].
+Source: [S1]; the output frame also [S2]; how reports are fetched [S3].
 
 ### Messages
 
@@ -143,9 +150,6 @@ holds the name of the headset (`220`). Never log or commit their raw text.
 
 Observed but not understood. Never send these to a device.
 
-- Whether input reports arrive without asking. The vendor application asks
-  for them all the time (GET_REPORT, about 2,700 times a second). The driver
-  must not do that (CONTRIBUTING.md, "Stay light").
 - What a refused write and a sleeping or switched-off headset answer.
 - Whether a session needs a first message. The vendor application starts with
   a frame that has `07 1c` in place of `02 99` and the single byte `00`, and
@@ -178,3 +182,6 @@ from it.
   [captures/turtle-beach-stealth-pro-ii.md](captures/turtle-beach-stealth-pro-ii.md).
 - [S2] BatteryHub, <https://github.com/ferloom/Wireless-Device-Battery-Monitor>:
   the read request, `240` and `250`. Confirmed by [S1].
+- [S3] Own test with the vendor application closed, 2026-12-25: reads of `GSI`,
+  `Mic` and `SAF`, first waiting for reports for 45 s, then asking for them at
+  intervals from 0 to 100 ms and after pauses of 0.5 to 5 s.
