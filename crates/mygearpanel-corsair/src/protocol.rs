@@ -138,17 +138,20 @@ const fn protocol_error(message: String) -> Error {
     Error::Protocol { message }
 }
 
-// The replies here are built from docs/protocols/corsair.md; captured ones
-// replace them once the keyboard was recorded.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Returns a successful reply to a read request with `value`.
-    fn reply(value: [u8; 4]) -> [u8; REPORT_LEN] {
+    // capture: docs/protocols/captures/corsair-k100-rgb.md, Start and end of
+    // computer control
+    const FIRMWARE_REPLY: [u8; 8] = [0x00, 0x00, 0x02, 0x00, 0x00, 0x20, 0x06, 0x01];
+    const RATE_REPLY: [u8; 8] = [0x00, 0x00, 0x02, 0x00, 0x07, 0x00, 0x00, 0x00];
+    const UNSUPPORTED_REPLY: [u8; 8] = [0x00, 0x00, 0x02, 0x05, 0x2D, 0x3E, 0x01, 0x00];
+
+    /// Returns a whole report that starts with `bytes`.
+    fn report(bytes: [u8; 8]) -> [u8; REPORT_LEN] {
         let mut report = [0; REPORT_LEN];
-        report[2] = 0x02;
-        report[4..8].copy_from_slice(&value);
+        report[..8].copy_from_slice(&bytes);
         report
     }
 
@@ -165,9 +168,9 @@ mod tests {
 
     #[test]
     fn decode_property_returns_value_bytes() {
-        let value = decode_property(&reply([1, 2, 3, 4])).unwrap();
+        let value = decode_property(&report(FIRMWARE_REPLY)).unwrap();
 
-        assert_eq!(value, [1, 2, 3, 4]);
+        assert_eq!(value, [0x00, 0x20, 0x06, 0x01]);
     }
 
     #[test]
@@ -180,15 +183,29 @@ mod tests {
     }
 
     #[test]
+    fn decode_property_that_the_keyboard_lacks_is_rejected() {
+        let result = decode_property(&report(UNSUPPORTED_REPLY));
+
+        assert!(matches!(result, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
     fn decode_property_with_other_id_command_or_status_is_rejected() {
         for (offset, byte) in [(0, 0x01), (2, 0x01), (2, 0x12), (3, 0x01), (3, 0x05)] {
-            let mut report = reply([4, 0, 0, 0]);
+            let mut report = report(RATE_REPLY);
             report[offset] = byte;
 
             let result = decode_property(&report);
 
             assert!(matches!(result, Err(Error::Protocol { .. })));
         }
+    }
+
+    #[test]
+    fn decode_polling_rate_reads_captured_reply() {
+        let value = decode_property(&report(RATE_REPLY)).unwrap();
+
+        assert_eq!(decode_polling_rate(value).unwrap().as_hz(), 8000);
     }
 
     #[test]
@@ -219,8 +236,8 @@ mod tests {
 
     #[test]
     fn decode_firmware_version_reads_three_parts() {
-        let version = decode_firmware_version([1, 2, 0x2C, 0x01]);
+        let version = decode_firmware_version([0x00, 0x20, 0x06, 0x01]);
 
-        assert_eq!(version.to_string(), "1.2.300");
+        assert_eq!(version.to_string(), "0.32.262");
     }
 }
