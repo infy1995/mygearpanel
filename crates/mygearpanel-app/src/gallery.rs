@@ -10,10 +10,10 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, NavItem,
-    ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, MapPart,
+    NavItem, PartMap, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs,
 };
-use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Space, TextRole};
+use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{Msg, page};
 use crate::mouse_page;
@@ -183,6 +183,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("Equalizer", equalizers(gallery, strings)),
             section("ColorSwatch", color_swatches(gallery)),
+            section("PartMap", part_maps()),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
     )
@@ -395,6 +396,28 @@ fn color_swatches(gallery: &Gallery) -> Element<Msg> {
         .collect();
     items.push(ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0])).into());
     Element::row(items).spacing(Space::S)
+}
+
+/// Returns a small map with a picked and a marked part, and a disabled one.
+fn part_maps() -> Element<Msg> {
+    let parts = || {
+        let light = Some(Color::from_hex(SWATCH_COLORS[0]));
+        vec![
+            MapPart::new(Rect::new(0.0, 0.0, 95.0, 90.0), "Q").light(light),
+            MapPart::new(Rect::new(100.0, 0.0, 95.0, 90.0), "W")
+                .light(light)
+                .selected(true),
+            MapPart::new(Rect::new(200.0, 0.0, 95.0, 90.0), "E")
+                .light(light)
+                .marked(true),
+            MapPart::strip(Rect::new(0.0, 100.0, 295.0, 20.0)).light(light),
+        ]
+    };
+    let size = Size::new(1000.0, 120.0);
+    equal_row(vec![
+        PartMap::new(size, parts()).into(),
+        PartMap::new(size, parts()).enabled(false).into(),
+    ])
 }
 
 fn status_and_buttons(strings: &Strings) -> Element<Msg> {

@@ -8,11 +8,14 @@ use std::path::PathBuf;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, Brightness, BrightnessControl, ButtonFunction, Capabilities,
     Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset,
-    HeadsetSetting, HearingBoostMode, HubLight, KeyboardLayout, Level, LiftOff,
-    LightingCapabilities, MicPreset, PartId, PollingRate, Setting, SettingKind, WheelFunction,
+    HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, LightingCapabilities, MicPreset,
+    PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
 };
 
+use crate::app::Msg;
+use crate::control::ControlChange;
 use crate::devices::DeviceView;
+use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
 /// Name of the sample mouse.
@@ -38,11 +41,14 @@ pub enum SampleState {
     HeadsetOff,
     /// A keyboard that keeps its settings itself.
     Keyboard,
+    /// The same keyboard, controlled by MyGearPanel, with W, A, S and D
+    /// picked and red.
+    KeyboardControlled,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -51,6 +57,7 @@ impl SampleState {
         Self::Headset,
         Self::HeadsetOff,
         Self::Keyboard,
+        Self::KeyboardControlled,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -65,6 +72,7 @@ impl SampleState {
             Self::Headset => "headset",
             Self::HeadsetOff => "headset-off",
             Self::Keyboard => "keyboard",
+            Self::KeyboardControlled => "keyboard-controlled",
         }
     }
 
@@ -144,9 +152,31 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             headset.connection = None;
             return vec![headset];
         }
-        SampleState::Keyboard => return vec![keyboard_with_settings()],
+        SampleState::Keyboard | SampleState::KeyboardControlled => {
+            return vec![keyboard_with_settings()];
+        }
     }
     vec![mouse]
+}
+
+/// Returns what the user did before the page looks like `state`, after the
+/// devices of [`devices_in`] were found.
+#[must_use]
+pub fn steps_in(state: SampleState) -> Vec<Msg> {
+    if state != SampleState::KeyboardControlled {
+        return Vec::new();
+    }
+    let key = keyboard_with_settings().key;
+    let group = PartGroup::Wasd;
+    let red = ControlChange::Paint(
+        group.parts(&mygearpanel_devices::K100_LAYOUT),
+        RgbColor::new(0xE8, 0x3B, 0x3B),
+    );
+    vec![
+        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::Drawing(DrawingMsg::PickGroup(group)),
+        Msg::ChangeControl(key, red),
+    ]
 }
 
 /// Returns the folder for the files of the app run with simulated mice
@@ -168,24 +198,11 @@ fn keyboard() -> DeviceView {
     )
 }
 
-/// Six G keys and a wheel.
-const SAMPLE_LAYOUT: KeyboardLayout = KeyboardLayout {
-    macro_keys: &[
-        PartId(131),
-        PartId(132),
-        PartId(133),
-        PartId(134),
-        PartId(135),
-        PartId(136),
-    ],
-    has_wheel: true,
-};
-
 /// A keyboard that keeps its polling rate and brightness itself.
 fn keyboard_with_settings() -> DeviceView {
     let mut view = keyboard();
     view.keeps_settings = true;
-    view.layout = Some(&SAMPLE_LAYOUT);
+    view.layout = Some(&mygearpanel_devices::K100_LAYOUT);
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,

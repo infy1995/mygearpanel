@@ -75,15 +75,6 @@ impl LightFrame {
     }
 }
 
-/// What a keyboard that the computer can control has besides its keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyboardLayout {
-    /// The keys without a meaning of their own (G keys), in their order.
-    pub macro_keys: &'static [PartId],
-    /// Whether it has a control wheel.
-    pub has_wheel: bool,
-}
-
 /// The part of a driver that runs a device from the computer
 /// ([`Device::computer_control`](crate::Device::computer_control)).
 ///

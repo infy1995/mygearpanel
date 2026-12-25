@@ -1,0 +1,99 @@
+//! What a keyboard looks like: where its keys and lights are.
+
+use crate::control::PartId;
+
+/// A place on a drawing of a keyboard, in hundredths of the width of a letter
+/// key, from the top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// Distance from the left.
+    pub x: u16,
+    /// Distance from the top.
+    pub y: u16,
+    /// Width.
+    pub width: u16,
+    /// Height.
+    pub height: u16,
+}
+
+/// What kind of part a [`KeyboardPart`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartKind {
+    /// A key or a button.
+    Key,
+    /// A light that is no key, such as a logo.
+    Light,
+    /// A piece of the light around the keyboard.
+    Edge,
+}
+
+/// What a part is called when nothing that everybody knows is printed on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartName {
+    /// The button that changes the profile.
+    Profile,
+    /// The control wheel.
+    Wheel,
+    /// The light around the control wheel.
+    WheelRing,
+    /// The button that locks shortcuts of Windows.
+    Lock,
+    /// The logo.
+    Logo,
+    /// The button that mutes the sound.
+    Mute,
+    /// The button that stops the music.
+    Stop,
+    /// The button for the previous track.
+    Previous,
+    /// The button that starts and pauses the music.
+    Play,
+    /// The button for the next track.
+    Next,
+}
+
+/// The text on a part of a drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartLabel {
+    /// What is printed on it, the same in every language; empty for a part
+    /// without a label.
+    Printed(&'static str),
+    /// What it is; the app has the word for it.
+    Named(PartName),
+}
+
+/// One part of a keyboard that can have a color of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardPart {
+    /// Which part it is.
+    pub id: PartId,
+    /// How many lights it has, numbered from `id` on.
+    pub lights: u8,
+    /// Whether it is a key.
+    pub kind: PartKind,
+    /// The text on it.
+    pub label: PartLabel,
+    /// Where it is.
+    pub place: Place,
+}
+
+/// A keyboard that the computer can control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    /// Width and height of the drawing, in the unit of [`Place`].
+    pub size: (u16, u16),
+    /// Every part, row by row. The rows are kept apart so a driver can put a
+    /// keyboard together from rows that others share.
+    pub rows: &'static [&'static [KeyboardPart]],
+    /// The keys without a meaning of their own (G keys), in their order.
+    pub macro_keys: &'static [PartId],
+    /// Whether it has a control wheel.
+    pub has_wheel: bool,
+}
+
+impl KeyboardLayout {
+    /// Returns every part, row by row.
+    pub fn parts(&self) -> impl Iterator<Item = &'static KeyboardPart> + use<> {
+        self.rows.iter().copied().flatten()
+    }
+}

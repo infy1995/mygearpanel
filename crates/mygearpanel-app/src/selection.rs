@@ -1,0 +1,356 @@
+//! Which parts of a keyboard the user picked on its drawing, and the colors
+//! that can be taken back.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
+use mygearpanel_ui::widget::MapPick;
+
+use crate::control::{ControlChange, ControlConfig};
+
+/// How many color changes can be taken back.
+const UNDO_LIMIT: usize = 50;
+
+/// Most that one key press moves a color slider.
+const SMALL_STEP: u8 = 26;
+
+/// Something the user did on the drawing of the selected keyboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawingMsg {
+    /// Picked or dropped parts.
+    Pick(MapPick),
+    /// Picked the parts of a group.
+    PickGroup(PartGroup),
+    /// Took back the last color change.
+    UndoColor,
+}
+
+/// Parts that are often picked together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartGroup {
+    /// W, A, S and D.
+    Wasd,
+    /// The letters A to Z.
+    Letters,
+    /// The arrow keys.
+    Arrows,
+    /// The G keys.
+    GKeys,
+    /// The lights on the edge.
+    Edge,
+}
+
+impl PartGroup {
+    /// Every group in the order of the page.
+    pub const ALL: [Self; 5] = [
+        Self::Wasd,
+        Self::Letters,
+        Self::Arrows,
+        Self::GKeys,
+        Self::Edge,
+    ];
+
+    /// Returns the parts of `layout` in the group.
+    #[must_use]
+    pub fn parts(self, layout: &KeyboardLayout) -> BTreeSet<PartId> {
+        layout
+            .parts()
+            .filter(|part| match self {
+                Self::Wasd => matches!(part.id.0, 4 | 7 | 22 | 26),
+                Self::Letters => matches!(part.id.0, 4..=29),
+                Self::Arrows => matches!(part.id.0, 79..=82),
+                Self::GKeys => layout.macro_keys.contains(&part.id),
+                Self::Edge => part.kind == PartKind::Edge,
+            })
+            .map(|part| part.id)
+            .collect()
+    }
+}
+
+/// The colors of a keyboard before a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Colors {
+    base: RgbColor,
+    own: BTreeMap<PartId, RgbColor>,
+}
+
+/// What the user picked on the drawing of the selected keyboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    parts: BTreeSet<PartId>,
+    cursor: Option<usize>,
+    undo: Vec<Colors>,
+    /// What the last change colored, `None` for the whole keyboard, and with
+    /// which color.
+    last: Option<(Option<BTreeSet<PartId>>, RgbColor)>,
+}
+
+impl Selection {
+    /// Returns the parts picked; none means the whole keyboard.
+    #[must_use]
+    pub const fn parts(&self) -> &BTreeSet<PartId> {
+        &self.parts
+    }
+
+    /// Returns where the arrow keys are on the drawing.
+    #[must_use]
+    pub const fn cursor(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    /// Returns whether a color change can be taken back.
+    #[must_use]
+    pub const fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Follows the user on the drawing of `layout`.
+    pub fn pick(&mut self, layout: &KeyboardLayout, pick: &MapPick) {
+        let id = |index: usize| layout.parts().nth(index).map(|part| part.id);
+        match pick {
+            MapPick::Part(index) => {
+                self.cursor = Some(*index);
+                if let Some(part) = id(*index)
+                    && !self.parts.remove(&part)
+                {
+                    self.parts.insert(part);
+                }
+            }
+            MapPick::Frame { start, parts } => {
+                // A frame that starts on a picked part drops what it touches.
+                let start = start.and_then(id);
+                let drops = start.is_some_and(|part| self.parts.contains(&part));
+                for part in parts.iter().copied().filter_map(id) {
+                    if drops {
+                        self.parts.remove(&part);
+                    } else {
+                        self.parts.insert(part);
+                    }
+                }
+            }
+            MapPick::Cursor(index) => self.cursor = Some(*index),
+            MapPick::Clear => self.parts.clear(),
+        }
+    }
+
+    /// Picks `group` and nothing else.
+    pub fn pick_group(&mut self, layout: &KeyboardLayout, group: PartGroup) {
+        self.parts = group.parts(layout);
+    }
+
+    /// Remembers the colors of `config` before `change`.
+    ///
+    /// A key held on a color slider makes many small changes; they are taken
+    /// back together.
+    pub fn remember(&mut self, config: &ControlConfig, change: &ControlChange) {
+        let now = match change {
+            ControlChange::Color(color) => (None, *color),
+            ControlChange::Paint(parts, color) => (Some(parts.clone()), *color),
+            ControlChange::Enabled(_) | ControlChange::Wheel(_) => return,
+        };
+        let goes_on = self
+            .last
+            .as_ref()
+            .is_some_and(|(parts, color)| *parts == now.0 && is_small_step(*color, now.1));
+        self.last = Some(now);
+        if goes_on {
+            return;
+        }
+        if self.undo.len() == UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.undo.push(Colors {
+            base: config.color,
+            own: config.colors.clone(),
+        });
+    }
+
+    /// Returns `config` with the colors before the last change, if there was
+    /// one.
+    pub fn undo(&mut self, config: &ControlConfig) -> Option<ControlConfig> {
+        let colors = self.undo.pop()?;
+        self.last = None;
+        Some(ControlConfig {
+            color: colors.base,
+            colors: colors.own,
+            ..config.clone()
+        })
+    }
+}
+
+/// Tells whether one color slider moved a little between two colors.
+fn is_small_step(from: RgbColor, to: RgbColor) -> bool {
+    let steps = [
+        from.r.abs_diff(to.r),
+        from.g.abs_diff(to.g),
+        from.b.abs_diff(to.b),
+    ];
+    steps.iter().filter(|&&step| step > 0).count() == 1
+        && steps.iter().all(|&step| step <= SMALL_STEP)
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_devices::K100_LAYOUT as LAYOUT;
+    use mygearpanel_ui::widget::{MapPart, PartMap};
+    use mygearpanel_ui::{Pick, Rect, Size};
+
+    use super::*;
+
+    fn index_of(id: u8) -> usize {
+        LAYOUT.parts().position(|part| part.id.0 == id).unwrap()
+    }
+
+    fn picked(selection: &Selection) -> Vec<u8> {
+        selection.parts().iter().map(|part| part.0).collect()
+    }
+
+    #[test]
+    fn selection_click_picks_and_drops_a_part() {
+        let mut selection = Selection::default();
+        let a = MapPick::Part(index_of(4));
+
+        selection.pick(&LAYOUT, &a);
+        assert_eq!(picked(&selection), [4]);
+        selection.pick(&LAYOUT, &a);
+
+        assert_eq!(picked(&selection), [0; 0]);
+        assert_eq!(selection.cursor(), Some(index_of(4)));
+    }
+
+    #[test]
+    fn selection_frame_adds_or_drops_by_where_it_starts() {
+        let mut selection = Selection::default();
+        let frame = |ids: &[u8]| MapPick::Frame {
+            start: Some(index_of(ids[0])),
+            parts: ids.iter().map(|&id| index_of(id)).collect(),
+        };
+
+        selection.pick(&LAYOUT, &frame(&[4, 22, 7]));
+        assert_eq!(picked(&selection), [4, 7, 22]);
+        selection.pick(&LAYOUT, &frame(&[22, 7, 9]));
+
+        assert_eq!(picked(&selection), [4]);
+    }
+
+    #[test]
+    fn part_groups_of_the_k100_are_complete() {
+        let counts = PartGroup::ALL.map(|group| group.parts(&LAYOUT).len());
+
+        assert_eq!(counts, [4, 26, 4, 6, 44]);
+    }
+
+    #[test]
+    fn selection_takes_a_held_slider_key_back_at_once() {
+        let mut selection = Selection::default();
+        let start = ControlConfig::default();
+        let mut config = start.clone();
+        for red in 1..=60 {
+            let change = ControlChange::Color(RgbColor {
+                r: red,
+                ..start.color
+            });
+            selection.remember(&config, &change);
+            config = config.with(change);
+        }
+
+        let back = selection.undo(&config).unwrap();
+
+        assert_eq!(back, start);
+        assert!(!selection.can_undo());
+    }
+
+    #[test]
+    fn selection_forgets_the_oldest_change_past_the_limit() {
+        let mut selection = Selection::default();
+        let config = ControlConfig::default();
+        for turn in 0..=UNDO_LIMIT {
+            let level = if turn % 2 == 0 { 0 } else { 255 };
+            let color = RgbColor::new(level, level, level);
+            selection.remember(&config, &ControlChange::Color(color));
+        }
+
+        let steps = std::iter::from_fn(|| selection.undo(&config)).count();
+
+        assert_eq!(steps, UNDO_LIMIT);
+    }
+
+    /// Returns where an arrow key goes from part `id`.
+    fn arrow(id: u8, right: i8, down: i8) -> Option<u8> {
+        let parts = LAYOUT.parts().map(|part| {
+            let place = part.place;
+            MapPart::new(
+                Rect::new(
+                    f32::from(place.x),
+                    f32::from(place.y),
+                    f32::from(place.width),
+                    f32::from(place.height),
+                ),
+                "",
+            )
+        });
+        let map = PartMap::new(Size::new(2465.0, 800.0), parts.collect())
+            .cursor(Some(index_of(id)))
+            .on_pick(Some);
+        match map.pick(map.clickable_ids()[0], Pick::Move(right, down)) {
+            Some(MapPick::Cursor(index)) => LAYOUT.parts().nth(index).map(|part| part.id.0),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn arrow_keys_follow_the_rows_of_the_k100() {
+        // Left Alt, Space, right Alt.
+        assert_eq!(arrow(107, 1, 0), Some(44));
+        assert_eq!(arrow(44, 1, 0), Some(111));
+        assert_eq!(arrow(111, -1, 0), Some(44));
+        // S to a key of the row below, F5 to the digits.
+        assert!(matches!(arrow(22, 0, 1), Some(27 | 29)));
+        assert!(matches!(arrow(62, 0, 1), Some(30..=39 | 45 | 46)));
+        // Below Space there is nothing.
+        assert_eq!(arrow(44, 0, 1), None);
+    }
+
+    #[test]
+    fn arrow_keys_reach_every_part_of_the_k100() {
+        let mut reached = BTreeSet::from([41]);
+        let mut open = vec![41];
+        while let Some(id) = open.pop() {
+            for (right, down) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(next) = arrow(id, right, down)
+                    && reached.insert(next)
+                {
+                    open.push(next);
+                }
+            }
+        }
+
+        let all: BTreeSet<u8> = LAYOUT.parts().map(|part| part.id.0).collect();
+        assert_eq!(
+            all.difference(&reached).count(),
+            0,
+            "{:?}",
+            all.difference(&reached)
+        );
+    }
+
+    #[test]
+    fn selection_undo_goes_back_step_by_step_and_keeps_the_rest() {
+        let mut selection = Selection::default();
+        let red = RgbColor::new(255, 0, 0);
+        let first = ControlConfig::default();
+        let second = ControlConfig {
+            enabled: true,
+            color: red,
+            ..first.clone()
+        };
+        selection.remember(&first, &ControlChange::Color(red));
+
+        let back = selection.undo(&second).unwrap();
+
+        assert_eq!(back.color, first.color);
+        assert!(back.enabled, "only the colors go back");
+        assert!(!selection.can_undo());
+        assert_eq!(selection.undo(&back), None);
+    }
+}

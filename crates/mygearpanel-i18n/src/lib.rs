@@ -188,6 +188,48 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_keyboard_texts() {
+        let texts = |strings: &Strings| {
+            [
+                strings.controlled_by,
+                strings.controlled_by_keyboard,
+                strings.controlled_by_hint,
+                strings.keys,
+                strings.wheel_key_brightness,
+                strings.wheel_volume,
+                strings.wheel_tracks,
+                strings.wheel_scroll,
+                strings.wheel_scroll_sideways,
+                strings.wheel_zoom,
+                strings.wheel_nothing,
+                strings.g_keys,
+                strings.g_keys_hint,
+                strings.group_letters,
+                strings.group_arrows,
+                strings.group_edge,
+                strings.key_colors_hint,
+                strings.whole_keyboard,
+                strings.several_colors,
+                strings.part_profile,
+                strings.part_wheel_ring,
+                strings.part_lock,
+                strings.part_mute,
+                strings.part_previous,
+                strings.part_play,
+                strings.part_next,
+                strings.deselect,
+                strings.undo,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+    }
+    #[test]
     fn strings_pl_and_en_have_mouse_texts() {
         let texts = |strings: &Strings| {
             [
@@ -213,19 +255,6 @@ mod tests {
                 strings.connect_keyboard,
                 strings.keyboard_restarts,
                 strings.values_kept_by_keyboard,
-                strings.controlled_by,
-                strings.controlled_by_keyboard,
-                strings.controlled_by_hint,
-                strings.keys,
-                strings.wheel_key_brightness,
-                strings.wheel_volume,
-                strings.wheel_tracks,
-                strings.wheel_scroll,
-                strings.wheel_scroll_sideways,
-                strings.wheel_zoom,
-                strings.wheel_nothing,
-                strings.g_keys,
-                strings.g_keys_hint,
                 strings.keyboard_rate_hint,
                 strings.high_rate_hint,
                 strings.in_use,

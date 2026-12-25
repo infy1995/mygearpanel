@@ -47,6 +47,9 @@ pub(super) struct Controlled {
 struct Session {
     /// What the lights show.
     shown: Option<LightFrame>,
+    /// Whether that is what the user chose last. It saves building the frame
+    /// on every turn of the worker, which each key press causes.
+    is_current: bool,
     /// When the keyboard must hear from the computer.
     keep_alive_at: Instant,
     wheel: WheelFilter,
@@ -76,6 +79,13 @@ impl Controlled {
     pub(super) fn forgive(&mut self) {
         self.failures = 0;
         self.retry_at = None;
+    }
+
+    /// Makes the lights follow choices of the user that changed.
+    pub(super) const fn refresh(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.is_current = false;
+        }
     }
 
     fn may_start(&self, now: Instant) -> bool {
@@ -150,6 +160,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(every) => {
                 self.slots[index].controlled.session = Some(Session {
                     shown: None,
+                    is_current: false,
                     keep_alive_at: self.now + every,
                     wheel: WheelFilter::default(),
                     held: Vec::new(),
@@ -172,11 +183,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn try_serve(&mut self, index: usize) -> Result<()> {
         let now = self.now;
         let slot = &mut self.slots[index];
-        let config = self
-            .control_configs
-            .get(&slot.key)
-            .cloned()
-            .unwrap_or_default();
         let is_due = |session: &Session| now >= session.keep_alive_at;
         if slot.controlled.session.as_ref().is_some_and(is_due) {
             // What the user did while a reply was awaited lies in the driver
@@ -199,22 +205,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 session.keep_alive_at = now + every;
                 if !is_ours {
                     session.shown = None;
+                    session.is_current = false;
                 }
             }
         }
+        self.show_lights(index)?;
         let slot = &mut self.slots[index];
-        let frame = config.frame();
-        let is_shown = |session: &Session| session.shown.as_ref() == Some(&frame);
-        if !slot.controlled.session.as_ref().is_some_and(is_shown) {
-            self.events_waiting = true;
-            with_control(slot, |control| match control.show(&frame) {
-                Err(Error::Timeout) => control.show(&frame),
-                result => result,
-            })?;
-            if let Some(session) = slot.controlled.session.as_mut() {
-                session.shown = Some(frame);
-            }
-        }
         slot.controlled.forgive();
         let turned = slot
             .controlled
@@ -222,7 +218,39 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .as_mut()
             .and_then(|session| session.wheel.take(now));
         if let Some(steps) = turned {
-            self.turn_wheel(index, config.wheel, steps);
+            let action = self
+                .control_configs
+                .get(&slot.key)
+                .map_or_else(WheelAction::default, |config| config.wheel);
+            self.turn_wheel(index, action, steps);
+        }
+        Ok(())
+    }
+
+    /// Shows the colors the user chose, if they changed.
+    fn show_lights(&mut self, index: usize) -> Result<()> {
+        let slot = &mut self.slots[index];
+        let (Some(layout), Some(session), Some(config)) = (
+            slot.layout,
+            slot.controlled.session.as_mut(),
+            self.control_configs.get(&slot.key),
+        ) else {
+            return Ok(());
+        };
+        if session.is_current {
+            return Ok(());
+        }
+        let frame = config.frame(layout);
+        if session.shown.as_ref() != Some(&frame) {
+            self.events_waiting = true;
+            with_control(slot, |control| match control.show(&frame) {
+                Err(Error::Timeout) => control.show(&frame),
+                result => result,
+            })?;
+        }
+        if let Some(session) = slot.controlled.session.as_mut() {
+            session.shown = Some(frame);
+            session.is_current = true;
         }
         Ok(())
     }

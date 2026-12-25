@@ -29,6 +29,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::preferences::Preferences;
+use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
@@ -201,6 +202,8 @@ pub struct Model {
     pub selected_tab: usize,
     /// The explanation that is open on the page of the selected device.
     pub open_help: Option<HelpTopic>,
+    /// The parts picked on the drawing of the selected keyboard.
+    pub selection: Selection,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -343,6 +346,8 @@ pub enum Msg {
     ToggleOledMetric(DeviceKey, OledMetric),
     /// The user changed whether or how MyGearPanel controls a keyboard.
     ChangeControl(DeviceKey, ControlChange),
+    /// The user did something on the drawing of the selected keyboard.
+    Drawing(DrawingMsg),
     /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
     SessionPaused(bool),
     /// The window came on the screen (`true`), or was hidden or minimized.
@@ -412,6 +417,8 @@ pub enum HelpTopic {
     Control,
     /// The G keys of a keyboard.
     GKeys,
+    /// Picking keys on the drawing of a keyboard.
+    KeyColors,
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -518,7 +525,8 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::ToggleOledMetric(device, metric) => {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
-        Msg::ChangeControl(device, change) => change_control(model, device, change),
+        Msg::ChangeControl(device, change) => change_control(model, device, &change),
+        Msg::Drawing(msg) => change_drawing(model, &msg),
         Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
         Msg::WindowVisible(visible) => {
             model.window_visible = visible;
@@ -553,6 +561,7 @@ fn select_device(model: &mut Model, index: usize) {
         if model.selected_device != index {
             model.selected_device = index;
             model.selected_tab = 0;
+            model.selection = Selection::default();
             model.open_help = None;
         }
     }
@@ -796,6 +805,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             .unwrap_or(0);
         model.selected_tab = 0;
         model.open_help = None;
+        model.selection = Selection::default();
     }
     // A request is done once the device reports its value; a device
     // that went away or is not connected shows what it has.
@@ -1051,14 +1061,38 @@ fn update_oled(
 
 /// Applies `change` to how `device` is controlled; saves and notifies the
 /// worker if that changed something.
-fn change_control(model: &mut Model, device: DeviceKey, change: ControlChange) -> Effect {
+fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) -> Effect {
     let before = model.preferences.control_config(device);
-    let config = before.clone().with(change);
+    let config = before.clone().with(change.clone());
     if config == before {
         return Effect::None;
     }
+    model.selection.remember(&before, change);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
+}
+
+/// Changes which parts of the selected keyboard are picked, or takes back
+/// its last color change.
+fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
+    let Some(view) = model.device_views.get(model.selected_device) else {
+        return Effect::None;
+    };
+    let (device, Some(layout)) = (view.key, view.layout) else {
+        return Effect::None;
+    };
+    match msg {
+        DrawingMsg::Pick(pick) => model.selection.pick(layout, pick),
+        DrawingMsg::PickGroup(group) => model.selection.pick_group(layout, *group),
+        DrawingMsg::UndoColor => {
+            let config = model.preferences.control_config(device);
+            if let Some(config) = model.selection.undo(&config) {
+                model.preferences.set_control_config(device, config.clone());
+                return Effect::UpdateControl(device, config);
+            }
+        }
+    }
+    Effect::None
 }
 
 /// Shows one slider per axis, or one for both; going back to one slider
@@ -1313,6 +1347,62 @@ fn main_page(model: &Model) -> Element<Msg> {
     shell(model, sections)
 }
 
+/// Returns what the tab `active` of `view` shows.
+fn tab_content(
+    model: &Model,
+    view: &DeviceView,
+    control: Option<ControlConfig>,
+    active: DeviceTab,
+) -> Element<Msg> {
+    let strings = model.strings();
+    // The banner about its application says what to do.
+    let app_runs = has_running_app(model, view);
+    let keyboard = keyboard_page::TabState {
+        app_runs,
+        help: model.open_help,
+    };
+    match active {
+        DeviceTab::Settings => {
+            let separate = model.separate_xy.contains(&view.key);
+            let dpi = shown_dpi_xy(model, view);
+            mouse_page::settings(view, dpi, separate, model.open_help, strings)
+        }
+        DeviceTab::Lighting => {
+            let lighting = shown_lighting(model, view);
+            keyboard_page::lighting_tab(
+                view,
+                lighting,
+                control.as_ref().map(|control| (control, &model.selection)),
+                keyboard,
+                strings,
+            )
+        }
+        DeviceTab::Keys => {
+            let control = control.unwrap_or_default();
+            keyboard_page::keys_tab(view, &control, keyboard, strings)
+        }
+        DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
+            keyboard_page::device_tab(view, keyboard, strings)
+        }
+        DeviceTab::Oled => {
+            let oled = model.preferences.oled_config(view.key);
+            keyboard_page::oled_tab(view, &oled, keyboard, strings)
+        }
+        DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
+            let asked: Vec<HeadsetSetting> = model
+                .pending_headset
+                .iter()
+                .filter(|(key, _)| *key == view.key)
+                .map(|&(_, setting)| setting)
+                .collect();
+            let settings = headset_page::shown_settings(view, &asked);
+            let notice =
+                (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
+            headset_page::tab(active, view, settings, notice, model.open_help, strings)
+        }
+    }
+}
+
 /// Returns the part of the main page about `device`, the selected one.
 fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
@@ -1354,53 +1444,11 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
             sections.push(bar);
         }
-        let mut cards = Vec::new();
         let active = tabs.get(model.selected_tab).copied();
-        // The banner about its application says what to do.
-        let app_runs = has_running_app(model, view);
-        if let Some(active) = active {
-            let keyboard = keyboard_page::TabState {
-                app_runs,
-                help: model.open_help,
-            };
-            cards.push(match active {
-                DeviceTab::Settings => {
-                    let separate = model.separate_xy.contains(&view.key);
-                    let dpi = shown_dpi_xy(model, view);
-                    mouse_page::settings(view, dpi, separate, model.open_help, strings)
-                }
-                DeviceTab::Lighting => {
-                    let lighting = shown_lighting(model, view);
-                    keyboard_page::lighting_tab(view, lighting, control.as_ref(), keyboard, strings)
-                }
-                DeviceTab::Keys => {
-                    let control = control.unwrap_or_default();
-                    keyboard_page::keys_tab(view, &control, keyboard, strings)
-                }
-                DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
-                    keyboard_page::device_tab(view, keyboard, strings)
-                }
-                DeviceTab::Oled => {
-                    let oled = model.preferences.oled_config(view.key);
-                    keyboard_page::oled_tab(view, &oled, keyboard, strings)
-                }
-                DeviceTab::Sound
-                | DeviceTab::Microphone
-                | DeviceTab::Controls
-                | DeviceTab::Device => {
-                    let asked: Vec<HeadsetSetting> = model
-                        .pending_headset
-                        .iter()
-                        .filter(|(key, _)| *key == view.key)
-                        .map(|&(_, setting)| setting)
-                        .collect();
-                    let settings = headset_page::shown_settings(view, &asked);
-                    let notice =
-                        (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
-                    headset_page::tab(active, view, settings, notice, model.open_help, strings)
-                }
-            });
-        }
+        let mut cards: Vec<_> = active
+            .map(|active| tab_content(model, view, control, active))
+            .into_iter()
+            .collect();
         // Not a setting of the device, so it comes after them; it can be
         // changed while the device is not connected. With a tab for the
         // device it is only there.

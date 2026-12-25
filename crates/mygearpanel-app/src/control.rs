@@ -4,10 +4,11 @@
 //! Pure rules and the user's choices; the device worker talks to the
 //! keyboard and to Windows.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{LightFrame, RgbColor};
+use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, RgbColor};
 
 /// How long the steps of the wheel are gathered before they count.
 ///
@@ -148,8 +149,10 @@ impl FromStr for WheelAction {
 pub struct ControlConfig {
     /// Whether MyGearPanel controls the keyboard while it runs.
     pub enabled: bool,
-    /// Color of all lights.
+    /// Color of the lights without one of their own.
     pub color: RgbColor,
+    /// Parts of the keyboard with a color of their own.
+    pub colors: BTreeMap<PartId, RgbColor>,
     /// What the wheel does.
     pub wheel: WheelAction,
 }
@@ -159,18 +162,21 @@ impl Default for ControlConfig {
         Self {
             enabled: false,
             color: DEFAULT_COLOR,
+            colors: BTreeMap::new(),
             wheel: WheelAction::default(),
         }
     }
 }
 
 /// One choice of the user in a [`ControlConfig`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlChange {
     /// Whether MyGearPanel controls the keyboard.
     Enabled(bool),
-    /// The color of the lights.
+    /// One color for the whole keyboard.
     Color(RgbColor),
+    /// A color for these parts only.
+    Paint(BTreeSet<PartId>, RgbColor),
     /// What the wheel does.
     Wheel(WheelAction),
 }
@@ -178,19 +184,47 @@ pub enum ControlChange {
 impl ControlConfig {
     /// Returns the choices with `change` made.
     #[must_use]
-    pub const fn with(mut self, change: ControlChange) -> Self {
+    pub fn with(mut self, change: ControlChange) -> Self {
         match change {
             ControlChange::Enabled(enabled) => self.enabled = enabled,
-            ControlChange::Color(color) => self.color = color,
+            ControlChange::Color(color) => {
+                self.color = color;
+                self.colors.clear();
+            }
+            ControlChange::Paint(parts, color) => {
+                // The color of the others is no color of its own.
+                for part in parts {
+                    if color == self.color {
+                        self.colors.remove(&part);
+                    } else {
+                        self.colors.insert(part, color);
+                    }
+                }
+            }
             ControlChange::Wheel(wheel) => self.wheel = wheel,
         }
         self
     }
 
-    /// Returns the picture the lights show.
+    /// Returns the color of `part`.
     #[must_use]
-    pub const fn frame(&self) -> LightFrame {
-        LightFrame::filled(self.color)
+    pub fn color_of(&self, part: PartId) -> RgbColor {
+        self.colors.get(&part).copied().unwrap_or(self.color)
+    }
+
+    /// Returns the picture the lights of a keyboard with `layout` show.
+    #[must_use]
+    pub fn frame(&self, layout: &KeyboardLayout) -> LightFrame {
+        let mut frame = LightFrame::filled(self.color);
+        for part in layout.parts() {
+            for light in 0..part.lights {
+                frame.set(
+                    PartId(part.id.0.saturating_add(light)),
+                    self.color_of(part.id),
+                );
+            }
+        }
+        frame
     }
 }
 
@@ -296,6 +330,23 @@ mod tests {
         assert_eq!(filter.take(start + Duration::from_millis(29)), None);
         assert_eq!(filter.take(start + WHEEL_GATHER), Some(2));
         assert_eq!(filter.due(), None);
+    }
+
+    #[test]
+    fn control_config_paints_parts_and_a_color_for_all_replaces_them() {
+        let (red, green) = (RgbColor::new(255, 0, 0), RgbColor::new(0, 255, 0));
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        // The ring of the wheel: lights 182 to 189.
+        let ring = PartId(182);
+
+        let painted = ControlConfig::default().with(ControlChange::Paint([ring].into(), red));
+        let frame = painted.frame(layout);
+        assert_eq!(frame.color(ring), red);
+        assert_eq!(frame.color(PartId(189)), red);
+        assert_eq!(frame.color(PartId(190)), DEFAULT_COLOR);
+
+        let one_color = painted.with(ControlChange::Color(green));
+        assert_eq!(one_color.frame(layout), LightFrame::filled(green));
     }
 
     #[test]

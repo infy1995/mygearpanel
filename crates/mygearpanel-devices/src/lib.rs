@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 use mygearpanel_core::{Connection, Device};
+/// The drawing of the Corsair K100 RGB, for the sample devices.
+pub use mygearpanel_corsair::K100_LAYOUT;
 /// Executable names of Corsair iCUE processes.
 #[cfg(windows)]
 pub use mygearpanel_corsair::VENDOR_APP_PROCESSES as CORSAIR_APP_PROCESSES;

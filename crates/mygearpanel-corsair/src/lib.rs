@@ -9,6 +9,7 @@
 mod discovery;
 mod driver;
 mod events;
+mod layout;
 mod lighting;
 mod models;
 mod protocol;
@@ -16,6 +17,7 @@ mod protocol;
 pub use discovery::find_keyboards_noting;
 pub use driver::CorsairKeyboard;
 pub use events::{BUTTONS, EVENT_LEN, KeyboardEvent, decode_event};
+pub use layout::K100_LAYOUT;
 pub use lighting::{encode_close_lighting, encode_frame, encode_open_lighting};
 pub use models::{
     MODELS, Model, VENDOR_APP_PROCESSES, VENDOR_ID, is_control_collection, is_events_collection,

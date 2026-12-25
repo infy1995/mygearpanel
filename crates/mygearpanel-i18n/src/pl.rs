@@ -219,6 +219,26 @@ pub(crate) const PL: Strings = Strings {
     g_keys_hint: "Zwykłe klawiatury nie mają klawiszy od F13 wzwyż, więc możesz ich użyć jako \
                   skrótów w innych programach. Programy uruchomione jako administrator ich nie \
                   dostają.",
+    group_letters: "Litery",
+    group_arrows: "Strzałki",
+    group_edge: "Krawędź",
+    key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
+        kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
+        klawiatury i zastępuje kolory pojedynczych klawiszy.",
+    whole_keyboard: "Cała klawiatura",
+    parts_selected,
+    several_colors: "różne kolory",
+    part_profile: "Profil",
+    part_wheel_ring: "Obwódka",
+    part_lock: "Blokada",
+    part_logo: "Logo",
+    part_mute: "Wycisz",
+    part_stop: "Stop",
+    part_previous: "Wstecz",
+    part_play: "Graj",
+    part_next: "Dalej",
+    deselect: "Odznacz",
+    undo: "Cofnij",
     lighting: "Podświetlenie",
     lighting_onboard: "Wbudowane",
     lighting_static: "Stały kolor",
@@ -233,6 +253,10 @@ pub(crate) const PL: Strings = Strings {
 
 fn g_keys_send(count: usize) -> String {
     format!("G1–G{count} działają jak klawisze F13–F{}.", 12 + count)
+}
+
+fn parts_selected(count: usize) -> String {
+    format!("Zaznaczone: {count}")
 }
 
 fn tray_more(count: usize) -> String {

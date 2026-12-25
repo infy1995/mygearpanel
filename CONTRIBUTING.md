@@ -158,6 +158,7 @@ crates/mygearpanel-<vendor>/
     protocol.rs     pure functions that build and parse reports
                     (or protocol.rs + protocol/ when it grows)
     models.rs       const table of supported models
+    layout.rs       only keyboards the app draws: where their keys are
     driver.rs       the `Device` impl, generic over `T: Transport`
     discovery.rs    which devices answer behind one interface, generic over
                     `T: Transport` (called by mygearpanel-devices)

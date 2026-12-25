@@ -213,6 +213,26 @@ pub(crate) const EN: Strings = Strings {
     g_keys_send,
     g_keys_hint: "No ordinary keyboard has the keys F13 and up, so you can use them as shortcuts \
                   in other programs. Programs that run as administrator do not receive them.",
+    group_letters: "Letters",
+    group_arrows: "Arrows",
+    group_edge: "Edge",
+    key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
+        Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
+        keyboard and replaces the colors of single keys.",
+    whole_keyboard: "Whole keyboard",
+    parts_selected,
+    several_colors: "several colors",
+    part_profile: "Profile",
+    part_wheel_ring: "Ring",
+    part_lock: "Lock",
+    part_logo: "Logo",
+    part_mute: "Mute",
+    part_stop: "Stop",
+    part_previous: "Prev",
+    part_play: "Play",
+    part_next: "Next",
+    deselect: "Deselect",
+    undo: "Undo",
     lighting: "Lighting",
     lighting_onboard: "Onboard",
     lighting_static: "Static color",
@@ -227,6 +247,10 @@ pub(crate) const EN: Strings = Strings {
 
 fn g_keys_send(count: usize) -> String {
     format!("G1 to G{count} work as the keys F13 to F{}.", 12 + count)
+}
+
+fn parts_selected(count: usize) -> String {
+    format!("Selected: {count}")
 }
 
 fn tray_more(count: usize) -> String {

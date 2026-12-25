@@ -171,7 +171,9 @@ still to be done by hand.
 26. **Corsair K100 RGB controlled by MyGearPanel.** With iCUE closed, open the
     page of the keyboard and choose "Controlled by: MyGearPanel": within a
     second all lights take the chosen color, and the keyboard keeps typing. Pick
-    another color and drag the color sliders: the lights follow. On the tab
+    another color and drag the color sliders: the lights follow. Pick each row of
+    keys, the edge, the logo and the ring of the wheel on the drawing and color
+    them: exactly these light up. "Undo" brings the last colors back. On the tab
     "Keys" try every function of the wheel in a browser with a long page and
     music in the background. Press G1 to G6 in a program that shows key names:
     F13 to F18, each released when you let go. Leave the keyboard for three

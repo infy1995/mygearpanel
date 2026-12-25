@@ -1211,6 +1211,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.control_configs.insert(key, config);
                 if let Some(slot) = self.slots.iter_mut().find(|slot| slot.key == key) {
                     slot.controlled.forgive();
+                    slot.controlled.refresh();
                 }
                 return;
             }
@@ -7105,6 +7106,8 @@ mod tests {
     const SIGN_OF_LIFE: Duration = Duration::from_secs(50);
 
     const FAKE_LAYOUT: KeyboardLayout = KeyboardLayout {
+        size: (100, 100),
+        rows: &[],
         macro_keys: &[PartId(131), PartId(132)],
         has_wheel: true,
     };
@@ -7375,6 +7378,7 @@ mod tests {
             enabled: true,
             color: red,
             wheel: WheelAction::Nothing,
+            ..ControlConfig::default()
         };
         harness
             .commands

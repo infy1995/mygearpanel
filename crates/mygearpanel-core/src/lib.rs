@@ -29,6 +29,7 @@ mod control;
 mod device;
 mod error;
 mod headset;
+mod keyboard;
 mod setting;
 mod transport;
 
@@ -36,13 +37,14 @@ pub use battery::Battery;
 pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, LightingCapabilities, OledSpec,
 };
-pub use control::{ComputerControl, InputEvent, KeyboardLayout, LightFrame, PartId};
+pub use control::{ComputerControl, InputEvent, LightFrame, PartId};
 pub use device::{Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
 pub use error::{Error, Result};
 pub use headset::{
     AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
     HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
 };
+pub use keyboard::{KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place};
 pub use setting::{
     Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
 };

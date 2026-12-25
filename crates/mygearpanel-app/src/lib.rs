@@ -14,6 +14,7 @@
 //! - [`options`]: command line options,
 //! - [`preferences`]: the app's own options (close to tray, taskbar widgets),
 //! - [`sample`]: sample devices in named states, for screenshots and tests,
+//! - [`selection`]: the parts picked on the drawing of a keyboard,
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`simulated`]: simulated mice for the device worker, driven by typed
 //!   commands,
@@ -48,6 +49,7 @@ pub mod oled;
 pub mod options;
 pub mod preferences;
 pub mod sample;
+pub mod selection;
 mod setting_rows;
 pub mod settings_store;
 pub mod simulated;

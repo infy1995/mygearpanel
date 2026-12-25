@@ -19,7 +19,8 @@
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
-//!   `several`, `headset`, `headset-off`) instead of the connected devices;
+//!   `several`, `headset`, `headset-off`, `keyboard`,
+//!   `keyboard-controlled`) instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,
@@ -255,6 +256,9 @@ fn render_screenshot(
             &mut model,
             app::Msg::DevicesChanged(sample::devices_in(state)),
         );
+        for step in sample::steps_in(state) {
+            app::update(&mut model, step);
+        }
         app::update(&mut model, app::Msg::SelectTab(options.tab));
     } else if options.page == app::Page::Main {
         model.devices = connected_devices()

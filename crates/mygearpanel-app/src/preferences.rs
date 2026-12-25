@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 
-use mygearpanel_core::RgbColor;
+use mygearpanel_core::{PartId, RgbColor};
 
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
@@ -241,6 +241,7 @@ impl Preferences {
         match field {
             "enabled" => config.enabled = parse_bool(value)?,
             "color" => config.color = parse_color(value)?,
+            "colors" => config.colors = parse_part_colors(value),
             "wheel" => config.wheel = value.parse().ok()?,
             _ => return None,
         }
@@ -279,6 +280,14 @@ impl Preferences {
             let start = format!("{CONTROL_PREFIX}{device}");
             let _ = writeln!(text, "{start}.enabled = {}", config.enabled);
             let _ = writeln!(text, "{start}.color = {}", config.color);
+            if !config.colors.is_empty() {
+                let colors: Vec<String> = config
+                    .colors
+                    .iter()
+                    .map(|(part, color)| format!("{}:{color}", part.0))
+                    .collect();
+                let _ = writeln!(text, "{start}.colors = {}", colors.join(" "));
+            }
             let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
         }
         for line in &self.unknown_lines {
@@ -373,6 +382,17 @@ fn is_damaged(line: &str) -> bool {
         .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
 }
 
+/// Reads the colors of parts: `4:#ff0000 5:#00ff00`. An entry it does not
+/// understand is left out, so the others are not lost with it.
+fn parse_part_colors(text: &str) -> BTreeMap<PartId, RgbColor> {
+    text.split_whitespace()
+        .filter_map(|entry| {
+            let (part, color) = entry.split_once(':')?;
+            Some((PartId(part.parse().ok()?), parse_color(color)?))
+        })
+        .collect()
+}
+
 /// Reads a color as [`RgbColor`] writes it: `#00ccff`.
 fn parse_color(text: &str) -> Option<RgbColor> {
     let digits = text.strip_prefix('#')?;
@@ -442,6 +462,7 @@ mod tests {
         let config = ControlConfig {
             enabled: true,
             color: RgbColor::new(0x01, 0xAB, 0xFF),
+            colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
             wheel: crate::control::WheelAction::Zoom,
         };
         let mut preferences = Preferences::default();

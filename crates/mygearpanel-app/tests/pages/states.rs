@@ -11,7 +11,7 @@ use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
 use mygearpanel_app::preferences::Preferences;
-use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse};
+use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
@@ -234,6 +234,20 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
                     corsair_keyboard().key,
                     ControlChange::Enabled(true),
                 )],
+            ),
+        ),
+        (
+            "keyboard-key-colors",
+            keyboard(
+                corsair_keyboard(),
+                steps_in(SampleState::KeyboardControlled),
+            ),
+        ),
+        (
+            "keyboard-key-colors-help",
+            keyboard(
+                corsair_keyboard(),
+                vec![Msg::ToggleHelp(HelpTopic::KeyColors)],
             ),
         ),
         (

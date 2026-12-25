@@ -504,6 +504,42 @@ pub struct Strings {
     pub g_keys_send: fn(usize) -> String,
     /// Explanation of the G keys: what the keys F13 and up are good for.
     pub g_keys_hint: &'static str,
+    /// Button that picks the letters of a keyboard: "Letters".
+    pub group_letters: &'static str,
+    /// Button that picks the arrow keys: "Arrows".
+    pub group_arrows: &'static str,
+    /// Button that picks the lights around a keyboard: "Edge".
+    pub group_edge: &'static str,
+    /// Explains how to color single keys on the drawing of a keyboard.
+    pub key_colors_hint: &'static str,
+    /// What a color is for while no key is picked: "Whole keyboard".
+    pub whole_keyboard: &'static str,
+    /// How many keys and lights are picked: "Selected: 4".
+    pub parts_selected: fn(usize) -> String,
+    /// The keys the color is for have not all the same one: "several colors".
+    pub several_colors: &'static str,
+    /// The profile button on the drawing of a keyboard: "Profile".
+    pub part_profile: &'static str,
+    /// The light around the wheel on the drawing: "Ring".
+    pub part_wheel_ring: &'static str,
+    /// The shortcut lock button on the drawing: "Lock".
+    pub part_lock: &'static str,
+    /// The logo on the drawing: "Logo".
+    pub part_logo: &'static str,
+    /// The mute button on the drawing: "Mute".
+    pub part_mute: &'static str,
+    /// The stop button on the drawing: "Stop".
+    pub part_stop: &'static str,
+    /// The button for the previous track on the drawing: "Prev".
+    pub part_previous: &'static str,
+    /// The play button on the drawing: "Play".
+    pub part_play: &'static str,
+    /// The button for the next track on the drawing: "Next".
+    pub part_next: &'static str,
+    /// Button that drops the selection: "Deselect".
+    pub deselect: &'static str,
+    /// Button that takes back the last color: "Undo".
+    pub undo: &'static str,
     /// Title of the lighting card on a keyboard page: "Lighting".
     pub lighting: &'static str,
     /// Lighting mode that leaves the keyboard's own profile untouched:

@@ -1001,6 +1001,116 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
 }
 
 #[test]
+fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+    let picked = |app: &TestApp| -> Vec<u8> {
+        let parts = app.model().selection.parts();
+        parts.iter().map(|part| part.0).collect()
+    };
+    let red = RgbColor::new(255, 0, 0);
+    let (a, s, d, w) = (4, 22, 7, 26);
+
+    // The keyboard is in control: its keys cannot be picked.
+    assert_eq!(app.clickables("W"), []);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+
+    // One click, and a frame from A to D.
+    app.click("W");
+    assert_eq!(picked(&app), [w]);
+    let (from, to) = (app.clickables("A")[0].1, app.clickables("D")[0].1);
+    app.event(InputEvent::PointerPressed(from));
+    app.event(InputEvent::PointerMoved(to));
+    assert_eq!(picked(&app), [w], "a frame picks on release");
+    app.event(InputEvent::PointerReleased(to));
+    assert_eq!(picked(&app), [a, d, s, w]);
+    assert!(app.shows(&(strings.parts_selected)(4)));
+    assert_eq!(app.effects(), [], "picking sends nothing");
+
+    let paint = ControlChange::Paint(app.model().selection.parts().clone(), red);
+    app.focus(|msg| *msg == Msg::ChangeControl(key, paint.clone()));
+    app.key(Key::Activate);
+    assert_eq!(config(&app).colors.len(), 4);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+
+    app.click(strings.undo);
+    assert!(config(&app).colors.is_empty());
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+    app.click(strings.deselect);
+    assert_eq!(picked(&app), [0; 0]);
+
+    // A frame that ends outside counts up to the edge; one that is
+    // cancelled picks nothing.
+    let (first, outside) = (app.clickables("G6")[0].1, Point::new(5000.0, 5000.0));
+    app.event(InputEvent::PointerPressed(first));
+    app.event(InputEvent::PointerReleased(outside));
+    assert!(picked(&app).contains(&136) && picked(&app).contains(&181));
+    app.click(strings.deselect);
+    for cancel in [
+        InputEvent::PointerCancelled,
+        InputEvent::FocusLost,
+        InputEvent::Key(Key::Escape),
+    ] {
+        let (from, to) = (app.clickables("A")[0].1, app.clickables("D")[0].1);
+        app.event(InputEvent::PointerPressed(from));
+        app.event(InputEvent::PointerMoved(to));
+        app.event(cancel);
+        app.event(InputEvent::PointerReleased(to));
+        assert_eq!(picked(&app), [0; 0]);
+    }
+
+    // The keyboard takes over while a frame is drawn.
+    let (from, to) = (app.clickables("A")[0].1, app.clickables("D")[0].1);
+    app.event(InputEvent::PointerPressed(from));
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.event(InputEvent::PointerReleased(to));
+    assert_eq!(picked(&app), [0; 0]);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+
+    // The same with the keyboard: right of W is E.
+    let map = app.clickables("W")[0].0;
+    app.click("W");
+    app.focus_element(map);
+    app.key(Key::Right);
+    app.key(Key::Space);
+    assert_eq!(picked(&app), [8, w]);
+    app.key(Key::Escape);
+    assert_eq!(picked(&app), [0; 0]);
+}
+
+#[test]
+fn keyboard_page_says_when_the_color_is_for_several_colors() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let whole = strings.whole_keyboard;
+    let mixed = format!("{whole} · {}", strings.several_colors);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    assert!(app.shows(whole));
+
+    app.click("W");
+    let paint = ControlChange::Paint(
+        app.model().selection.parts().clone(),
+        RgbColor::new(255, 0, 0),
+    );
+    app.worker(Msg::ChangeControl(key, paint));
+    assert!(app.shows(&(strings.parts_selected)(1)));
+    app.click(strings.deselect);
+    assert!(app.shows(&mixed));
+
+    // In its own control the keyboard shows neither colors nor a selection.
+    app.click("W");
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    assert!(app.shows(whole));
+}
+
+#[test]
 fn keyboard_oled_switch_toggles_by_mouse_and_keyboard() {
     let keyboard = steelseries_keyboard();
     let key = keyboard.key;

@@ -225,7 +225,7 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard)".to_owned())
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard, keyboard-controlled)".to_owned())
         );
     }
 
