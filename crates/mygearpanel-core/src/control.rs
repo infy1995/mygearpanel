@@ -147,8 +147,8 @@ pub trait ComputerControl {
 
     /// Keeps `keys` from typing, until the next call or [`Self::stop`]. They
     /// are reported as [`InputEvent`]s instead, like the extra buttons. All
-    /// other keys type and are not reported, except by [`Self::watch_typing`]. A key that is held during the
-    /// call is reported from its next press on.
+    /// other keys type and are not reported, except by [`Self::watch_typing`]. A
+    /// key that is held during the call is reported from its next press on.
     ///
     /// Returns which of `keys` typed until now and are down, or may be down
     /// because the device has not told yet: Windows got their press and will
@@ -161,6 +161,11 @@ pub trait ComputerControl {
     /// not in control or the device refuses it; the same keys type as before
     /// then. Returns a transport error if talking to the device fails.
     fn take_keys(&mut self, keys: &[PartId]) -> Result<Vec<PartId>>;
+
+    /// Tells whether some keys may not type now, also after [`Self::stop`]: it took
+    /// keys, or the reply to that was lost, and it did not take back all of them
+    /// since. It knows only what was done through this handle.
+    fn may_have_silent_keys(&self) -> bool;
 
     /// Reports, while `is_on`, also the presses of the keys that type
     /// ([`InputEvent::Typed`]), until [`Self::stop`]. They still type, and

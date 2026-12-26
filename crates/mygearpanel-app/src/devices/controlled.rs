@@ -101,6 +101,10 @@ pub(super) struct Controlled {
     /// Whether the user locked the shortcuts. It outlives a session: the
     /// lock is still on after a break.
     is_locked: bool,
+    /// Whether some keys may not type because an earlier session or handle could
+    /// not give them back. It is forgotten when the keyboard accepts a set of keys or
+    /// was without power.
+    pub(super) has_silent_keys: bool,
 }
 
 /// The time while the computer is in control.
@@ -110,8 +114,11 @@ struct Session {
     effect: PlayingEffect,
     /// What the keyboard was last asked to do with the keys that type.
     typing: Typing,
-    /// The keys the keyboard was last asked not to type.
+    /// The keys that the keyboard does not type; `None` until it took some.
     taken: Option<Vec<PartId>>,
+    /// The keys that it refused to take when it had none. It is not asked for the
+    /// same ones again.
+    refused: Option<Vec<PartId>>,
     /// The shortcuts that do not work.
     locked: Option<Vec<Shortcut>>,
     /// Whether Caps Lock is on; `None` while no indicator shows it.
@@ -319,6 +326,7 @@ impl Session {
             effect: PlayingEffect::new(LightEffect::default(), now),
             typing: Typing::Private,
             taken: None,
+            refused: None,
             locked: None,
             caps_lock: None,
             caps_lock_at: None,
@@ -522,6 +530,7 @@ impl Controlled {
         Self {
             is_possible,
             is_locked: self.is_locked,
+            has_silent_keys: self.has_silent_keys,
             ..Self::default()
         }
     }
@@ -728,6 +737,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     session.shown = None;
                     session.typing = Typing::Private;
                     session.taken = None;
+                    session.refused = None;
                     session.locked = None;
                     session.caps_lock = None;
                     session.is_current = false;
@@ -948,12 +958,24 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             // It would type everything into Windows.
             self.end_recording(index);
+            self.follow_keys(index, config.taken_keys(layout))?;
+            return Ok(false);
         }
-        self.follow_keys(index, config.taken_keys(layout))
+        let keys = config.taken_keys(layout);
+        let session = self.slots[index].controlled.session.as_ref();
+        if session.is_some_and(|session| session.refused.as_ref() == Some(&keys)) {
+            return Ok(true);
+        }
+        self.follow_keys(index, keys)
     }
 
     /// Keeps `keys` from typing, and no others. Returns `false` if the
     /// keyboard refused it just now; everything else works without it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal as an error if keys may not type now, so that the control
+    /// starts anew or, after the usual tries, ends and the user hears of it.
     fn follow_keys(&mut self, index: usize, keys: Vec<PartId>) -> Result<bool> {
         let session = self.slots[index].controlled.session.as_ref();
         let before = session.and_then(|session| session.taken.clone());
@@ -968,17 +990,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let result = self.ask_twice(index, |control| control.take_keys(&keys));
         let refusal = match result {
             Ok(down) => {
+                self.slots[index].controlled.has_silent_keys = false;
                 // Windows does not hear the release of a key that is held.
                 let codes = down.into_iter().filter_map(code_of);
                 let ups: Vec<Output> = codes.map(Output::KeyUp).collect();
                 self.send_to_windows(&ups);
                 None
             }
-            Err(error @ Error::Protocol { .. }) => Some(error),
+            Err(error @ Error::Protocol { .. }) if !self.slots[index].may_have_silent_keys() => {
+                Some(error)
+            }
             Err(error) => return Err(error),
         };
         if let Some(session) = self.slots[index].controlled.session.as_mut() {
-            session.taken = Some(keys);
+            if refusal.is_some() {
+                session.refused = Some(keys);
+                // Else the same choice later would not be asked for.
+                session.taken = None;
+            } else {
+                session.refused = None;
+                session.taken = Some(keys);
+            }
             if let Some(error) = &refusal
                 && !mem::replace(&mut session.has_noted_keys, true)
             {
@@ -1237,9 +1269,21 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if slot.controlled.session.take().is_none() || slot.device.is_none() {
             return false;
         }
+        let driver_knows = slot.driver_has_silent_keys();
         let stopped = with_control(slot, |control| control.stop());
-        self.log
-            .note(|| format!("stop control: {}", outcome(&stopped)));
+        if driver_knows {
+            // Else it did not even ask for them.
+            slot.controlled.has_silent_keys = slot.driver_has_silent_keys();
+        }
+        let is_silent = slot.controlled.has_silent_keys;
+        self.log.note(|| {
+            let keys = if is_silent {
+                ", some keys may not type"
+            } else {
+                ""
+            };
+            format!("stop control: {}{keys}", outcome(&stopped))
+        });
         stopped.err().is_none_or(|error| !is_link_error(&error))
     }
 

@@ -877,6 +877,56 @@ fn keys_the_keyboard_does_not_hand_over_are_not_reported() {
     assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
 }
 
+#[test]
+fn driver_knows_that_keys_may_be_silent_until_the_keyboard_took_none() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    // Refused when it had none: nothing is silent.
+    keyboard.set_fault(Fault::RefusesKeys);
+    assert!(driver.take_keys(&TWO_KEYS).is_err());
+    assert!(!driver.may_have_silent_keys());
+    keyboard.set_fault(Fault::None);
+    driver.take_keys(&TWO_KEYS).unwrap();
+    keyboard.set_fault(Fault::RefusesKeys);
+
+    let stopped = driver.stop();
+
+    assert!(matches!(stopped, Err(Error::Protocol { .. })));
+    assert_eq!(keyboard.controller(), 1);
+    assert_eq!(keyboard.0.borrow().silent, [4, 57]);
+    assert!(driver.may_have_silent_keys());
+    driver.start().unwrap();
+    assert!(driver.take_keys(&[]).is_err());
+    assert!(driver.may_have_silent_keys());
+    keyboard.set_fault(Fault::None);
+    driver.take_keys(&[]).unwrap();
+    assert!(!driver.may_have_silent_keys());
+}
+
+#[test]
+fn stop_forgets_the_keys_of_a_late_reply_and_a_refusal() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[PartId(57)]).unwrap();
+    // The keys are written, but the reply to that is lost.
+    keyboard.set_fault(Fault::LateAfter(1));
+    let first = driver.take_keys(&TWO_KEYS);
+    keyboard.set_fault(Fault::RefusesKeys);
+    let second = driver.take_keys(&TWO_KEYS);
+    keyboard.set_fault(Fault::None);
+
+    driver.stop().unwrap();
+    driver.start().unwrap();
+    keyboard.report_event(&only_down(57));
+
+    assert!(matches!(first, Err(Error::Timeout)));
+    assert!(matches!(second, Err(Error::Protocol { .. })));
+    assert_eq!(keyboard.0.borrow().silent, [0; 0]);
+    assert_eq!(driver.poll_event(Duration::ZERO).unwrap(), None);
+}
+
 // capture: docs/protocols/captures/corsair-k100-rgb.md, Shortcut lock
 #[test]
 fn stop_brings_back_the_shortcuts_of_the_lock_and_switches_it_off() {

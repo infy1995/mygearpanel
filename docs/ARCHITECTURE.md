@@ -266,7 +266,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   is held. A macro (`macros.rs`) is recorded in the worker: meanwhile the keyboard
   types nothing at all, and the app hears only that it ended and what was
   recorded (`Msg::MacroRecorded`), whether by the user, after a minute, or because
-  the page was left, the window lost the focus or the control was lost. A macro is
+  the page was left, the window lost the focus or the control was lost. If the keyboard
+  refuses a change of its keys while some do not type, or may not after a lost reply,
+  the control starts anew. If the refusal lasts, it ends after the usual tries and the
+  user is told: a keyboard that could not give its keys back
+  (`ComputerControl::may_have_silent_keys`) is not controlled without them, until it
+  accepts a set of keys or was unplugged. A macro is
   played with a timer that ends with it; all keys that are down are counted together, so it does not let go of
   one that another button holds. A moving lighting effect (`effects.rs`, pure: the
   layout, the user's colors, the time since its start and the last pressed keys

@@ -236,6 +236,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             slot.closed_for = running.then_some(app);
             slot.lost_since = Some(self.now);
             if running {
+                slot.note_silent_keys();
                 slot.device = None;
                 self.mark_disconnected(index);
             } else {
@@ -253,7 +254,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.slots[index].ask = Some(NextQuestion::everything(self.next_ask(index)));
             self.mark_disconnected(index);
         } else {
-            self.drop_handle(index);
+            self.lose_handle(index, error);
         }
     }
 

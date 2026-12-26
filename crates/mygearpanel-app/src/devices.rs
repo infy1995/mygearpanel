@@ -863,6 +863,24 @@ impl Slot {
         self.closed_for.is_some() || self.device.is_some() && (self.connected || self.ask.is_some())
     }
 
+    /// Tells whether some keys of a keyboard may not type.
+    fn may_have_silent_keys(&mut self) -> bool {
+        self.controlled.has_silent_keys || self.driver_has_silent_keys()
+    }
+
+    /// The same, as far as its open driver knows.
+    fn driver_has_silent_keys(&mut self) -> bool {
+        let device = self.device.as_mut();
+        device
+            .and_then(|device| device.computer_control())
+            .is_some_and(|control| control.may_have_silent_keys())
+    }
+
+    /// Remembers that for the time after its handle.
+    fn note_silent_keys(&mut self) {
+        self.controlled.has_silent_keys = self.may_have_silent_keys();
+    }
+
     /// Returns the next question; `None` while there is no handle to ask it.
     fn next_question(&self) -> Option<NextQuestion> {
         self.ask.filter(|_| self.device.is_some())
@@ -1684,7 +1702,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // only a rescan can bring the device back.
                 eprintln!("mygearpanel: {} lost: {error}", self.slots[index].info.name);
                 self.log.note(|| "handle dropped".to_owned());
-                self.drop_handle(index);
+                self.lose_handle(index, &error);
                 return false;
             }
         }
@@ -2090,12 +2108,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// ([`Self::retry_later`]) to look for it again.
     fn drop_handle(&mut self, index: usize) {
         let slot = &mut self.slots[index];
+        slot.note_silent_keys();
         slot.device = None;
         // Forgetting counts from now, even if the device was asleep long
         // before.
         slot.lost_since = Some(self.now);
         self.mark_disconnected(index);
         self.retry_later();
+    }
+
+    /// Drops the handle after `error`. A keyboard that was unplugged types all its
+    /// keys when it is back; one that restarts for a new polling rate may not.
+    fn lose_handle(&mut self, index: usize, error: &Error) {
+        let slot = &self.slots[index];
+        let restarts = self.restart.is_some_and(|restart| restart.key == slot.key);
+        let is_unplugged =
+            slot.device.is_some() && !restarts && matches!(error, Error::Disconnected);
+        self.drop_handle(index);
+        if is_unplugged {
+            self.slots[index].controlled.has_silent_keys = false;
+        }
     }
 
     fn mark_disconnected(&mut self, index: usize) {
@@ -7573,6 +7605,8 @@ mod tests {
         refuses_lock: bool,
         /// Whether it types every key itself.
         refuses_keys: bool,
+        /// How many of the next `take_keys` work without an answer.
+        late_keys: u32,
     }
 
     /// How often the fake keyboard must hear from the computer.
@@ -7707,7 +7741,17 @@ mod tests {
             state.control.push("stop");
             state.is_watched = false;
             state.watched_releases.clear();
-            state.stop_error.map_or(Ok(()), |error| Err(error()))
+            if let Some(error) = state.stop_error {
+                return Err(error());
+            }
+            // It keeps its table: nobody measured that the handover clears it.
+            if state.refuses_keys && state.taken.as_ref().is_some_and(|keys| !keys.is_empty()) {
+                return Err(Error::Protocol {
+                    message: "no such resource".to_owned(),
+                });
+            }
+            state.taken = None;
+            Ok(())
         }
 
         fn keep_alive(&mut self) -> mygearpanel_core::Result<bool> {
@@ -7736,6 +7780,11 @@ mod tests {
 
         fn take_keys(&mut self, keys: &[PartId]) -> mygearpanel_core::Result<Vec<PartId>> {
             let mut state = self.state.lock().unwrap();
+            if state.late_keys > 0 {
+                state.late_keys -= 1;
+                state.taken = Some(keys.to_vec());
+                return Err(Error::Timeout);
+            }
             if state.refuses_keys {
                 return Err(Error::Protocol {
                     message: "no such resource".to_owned(),
@@ -7744,6 +7793,11 @@ mod tests {
             let before = state.taken.replace(keys.to_vec()).unwrap_or_default();
             let is_new = |key: &&PartId| keys.contains(key) && !before.contains(key);
             Ok(state.down.iter().filter(is_new).copied().collect())
+        }
+
+        fn may_have_silent_keys(&self) -> bool {
+            let state = self.state.lock().unwrap();
+            state.taken.as_ref().is_some_and(|keys| !keys.is_empty())
         }
 
         fn watch_typing(&mut self, is_on: bool) {
@@ -8940,6 +8994,154 @@ mod tests {
         harness.turn_at(Duration::from_secs(5));
 
         assert_eq!(take_recorded(&harness), ["once quick"]);
+    }
+
+    /// Ends a recording at four seconds, while the keyboard refuses every change
+    /// of its keys, the first time perhaps without an answer.
+    fn refused_harness(dir: &TempDir, late_keys: u32) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = macro_harness(dir, &[(CAPS_LOCK, "once quick 41+0 41-0")]);
+        start_recording(&mut harness);
+        state.lock().unwrap().refuses_keys = true;
+        state.lock().unwrap().late_keys = late_keys;
+        take_control_calls(&state);
+        harness.take_messages();
+        harness.commands.send(Command::StopRecording).unwrap();
+        harness.turn_at(Duration::from_secs(4));
+        (harness, state)
+    }
+
+    /// Returns how often the user heard that the control is not possible.
+    fn control_failures(harness: &Harness) -> usize {
+        let failures = failures(&harness.take_messages()).into_iter();
+        failures
+            .filter(|failure| failure.action == FailedAction::TakeControl)
+            .count()
+    }
+
+    #[test]
+    fn keys_that_do_not_come_back_end_the_control_after_the_usual_tries() {
+        for late_keys in [0, 1] {
+            let dir = TempDir::new(&format!("keys-refused-{late_keys}"));
+            let (mut harness, state) = refused_harness(&dir, late_keys);
+            assert_eq!(take_control_calls(&state), ["stop"], "{late_keys}");
+            assert_eq!(control_failures(&harness), 0, "{late_keys}");
+
+            for second in 5..60 {
+                harness.turn_at(Duration::from_secs(second));
+            }
+
+            let tries = ["start", "stop", "start", "stop"];
+            assert_eq!(take_control_calls(&state), tries, "{late_keys}");
+            assert_eq!(control_failures(&harness), 1, "{late_keys}");
+            assert_eq!(harness.take_outputs(), [], "{late_keys}");
+            // Without power it forgets the keys, so a refusal does no harm.
+            state.lock().unwrap().gone = true;
+            harness.turn_at(Duration::from_secs(61));
+            state.lock().unwrap().gone = false;
+            state.lock().unwrap().taken = None;
+            harness.will_find(vec![kept_keyboard(&state)]);
+            harness.device_arrives_at(Duration::from_secs(80));
+            harness.turn_at(Duration::from_secs(81));
+            assert_eq!(take_control_calls(&state), ["start", "show"], "{late_keys}");
+        }
+    }
+
+    #[test]
+    fn keys_come_back_when_the_keyboard_refuses_them_only_for_a_moment() {
+        let dir = TempDir::new("keys-refused-once");
+        let (mut harness, state) = refused_harness(&dir, 0);
+        state.lock().unwrap().refuses_keys = false;
+
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(state.lock().unwrap().taken, Some(vec![CAPS_LOCK]));
+        assert_eq!(take_control_calls(&state), ["stop", "start", "show"]);
+        // All keys are known again, so it may refuse a later recording.
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(6));
+        state.lock().unwrap().refuses_keys = true;
+        harness.send_control(with_key(CAPS_LOCK, "mute"));
+        harness.turn_at(Duration::from_secs(7));
+        assert!(!take_control_calls(&state).contains(&"stop"));
+    }
+
+    #[test]
+    fn keys_that_may_be_silent_are_remembered_for_a_new_handle() {
+        let dir = TempDir::new("keys-refused-handle");
+        // Two lost replies: the handle is closed, but nothing was unplugged.
+        let (mut harness, state) = refused_harness(&dir, 2);
+        assert!(harness.worker.slots[0].device.is_none());
+        // A change meanwhile finds no keyboard, which is no unplugging either.
+        harness.apply_to_kept(brightness(50));
+        harness.will_find(vec![kept_keyboard(&state)]);
+        take_control_calls(&state);
+
+        for second in 5..60 {
+            harness.turn_at(Duration::from_secs(second));
+        }
+
+        let calls = take_control_calls(&state);
+        assert!(calls.contains(&"start"), "{calls:?}");
+        assert!(!calls.contains(&"show"), "{calls:?}");
+        assert_eq!(control_failures(&harness), 1);
+    }
+
+    #[test]
+    fn log_does_not_claim_that_silent_keys_came_back() {
+        for is_exit in [false, true] {
+            let dir = TempDir::new(&format!("keys-refused-log-{is_exit}"));
+            let (mut harness, state) = macro_harness(&dir, &[(CAPS_LOCK, "once quick 41+0 41-0")]);
+            let log = dir.0.join("log.txt");
+            harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+            state.lock().unwrap().refuses_keys = true;
+
+            if is_exit {
+                harness.worker.finish();
+            } else {
+                harness.set_control(false, WheelAction::Nothing);
+                harness.turn_at(Duration::from_secs(3));
+            }
+
+            let text = fs::read_to_string(&log).unwrap();
+            assert!(text.contains("stop control: failed"), "{text}");
+            assert!(text.contains("some keys may not type"), "{text}");
+        }
+    }
+
+    #[test]
+    fn recording_ends_when_the_keyboard_refuses_its_keys() {
+        // With a key taken before, or with a first try that may have worked.
+        let macros = [(CAPS_LOCK, "once quick 41+0 41-0")];
+        for (keys, late_keys) in [(&macros[..], 0), (&macros[..], 1), (&[], 1)] {
+            let dir = TempDir::new(&format!("macro-record-start-{}-{late_keys}", keys.len()));
+            let (mut harness, state) = macro_harness(&dir, keys);
+            state.lock().unwrap().refuses_keys = true;
+            state.lock().unwrap().late_keys = late_keys;
+
+            start_recording(&mut harness);
+
+            assert_eq!(take_recorded(&harness), ["once quick"]);
+            assert_eq!(take_control_calls(&state), ["stop"]);
+            state.lock().unwrap().refuses_keys = false;
+            harness.turn_at(Duration::from_secs(4));
+            let taken: Vec<PartId> = keys.iter().map(|&(part, _)| part).collect();
+            assert_eq!(state.lock().unwrap().taken, Some(taken));
+            assert_eq!(take_recorded(&harness), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn every_recording_asks_a_keyboard_that_refused_its_keys_again() {
+        let dir = TempDir::new("macro-record-again");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        state.lock().unwrap().refuses_keys = true;
+        start_recording(&mut harness);
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+
+        start_recording(&mut harness);
+
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+        assert!(!take_control_calls(&state).contains(&"stop"));
     }
 
     #[test]

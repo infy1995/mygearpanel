@@ -253,12 +253,13 @@ impl<T: Transport> CorsairKeyboard<T> {
     /// Lets the keyboard type every key itself except `keys`. After
     /// [`Error::Protocol`] it types the same keys as before.
     fn write_taken_keys(&mut self, keys: &[PartId]) -> Result<()> {
-        // Set first: a request whose reply is lost may have worked.
-        self.may_have_silent_keys |= !keys.is_empty();
         self.open_with(&encode_open_keys(), &encode_close_keys())?;
         let written = self.request(&encode_taken_keys(keys));
-        if written.is_ok() && keys.is_empty() {
-            self.may_have_silent_keys = false;
+        match &written {
+            Ok(()) => self.may_have_silent_keys = !keys.is_empty(),
+            Err(Error::Protocol { .. }) => {}
+            // It may have worked.
+            Err(_) => self.may_have_silent_keys |= !keys.is_empty(),
         }
         let closed = match self.request(&encode_close_keys()) {
             // The keys are written; the next change closes them first.
@@ -601,6 +602,10 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
             self.taken = keys.to_vec();
         }
         result.map(|()| std::mem::take(&mut self.taken_while_down))
+    }
+
+    fn may_have_silent_keys(&self) -> bool {
+        self.may_have_silent_keys
     }
 
     /// Sends nothing: the events hold every key that is down, whether it types
