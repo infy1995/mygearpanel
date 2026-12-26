@@ -14,8 +14,9 @@ use mygearpanel_core::{
 use mygearpanel_ui::widget::MapPick;
 
 use crate::app::{HelpTopic, Msg};
+use crate::battery_history::{PowerState, Reading};
 use crate::control::ControlChange;
-use crate::devices::DeviceView;
+use crate::devices::{BatteryPast, DeviceView};
 use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
@@ -273,9 +274,70 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         }
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
-        _ => return Vec::new(),
+        _ => {
+            let devices = devices_in(state);
+            return devices.iter().find_map(battery_past).into_iter().collect();
+        }
     }
     steps
+}
+
+/// Returns ten days of the battery of `view`, up to its level now: in use every
+/// afternoon and evening, and charged when it was nearly empty.
+fn battery_past(view: &DeviceView) -> Option<Msg> {
+    const HOUR: u64 = 3600;
+    /// 2026-12-29, a Tuesday, 20:00.
+    const NOW: u64 = 20_816 * 24 * HOUR + 20 * HOUR;
+
+    let battery = view.battery?;
+    let rate = view.settings.iter().find_map(|setting| match setting {
+        Setting::PollingRate(rate) => Some(*rate),
+        _ => None,
+    });
+    let mut readings = Vec::new();
+    let mut time = NOW;
+    let mut percent = battery.percent;
+    let mut is_charge = battery.charging;
+    let power = |is_charge| {
+        if is_charge {
+            PowerState::Charging
+        } else {
+            PowerState::Battery
+        }
+    };
+    let mut power_after = power(is_charge);
+    // From now back, so the last level is that of the device.
+    while time > NOW - 240 * HOUR {
+        let hour = time / HOUR % 24;
+        let drain = if hour.is_multiple_of(3) { 3 } else { 2 };
+        is_charge |= percent + drain > 100;
+        let (passed, used, before) = if is_charge {
+            (HOUR / 2, HOUR / 2, percent - 20)
+        } else if hour > 15 {
+            (HOUR, HOUR, percent + drain)
+        } else {
+            ((hour + 1) * HOUR, 0, percent)
+        };
+        readings.push(Reading {
+            time,
+            percent,
+            power: power_after,
+            used: Some(used),
+            rate,
+        });
+        time -= passed;
+        percent = before;
+        power_after = power(is_charge);
+        is_charge &= percent > 30;
+    }
+    readings.reverse();
+    // One that is not connected was measured last some hours ago.
+    let since = if view.connection.is_some() { 0 } else { 14 };
+    Some(Msg::BatteryPast(BatteryPast {
+        device: view.key,
+        now: NOW + since * HOUR,
+        readings,
+    }))
 }
 
 /// Returns the steps to live stats on the screen of the keyboard with one color.

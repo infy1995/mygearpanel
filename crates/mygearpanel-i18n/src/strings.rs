@@ -440,6 +440,59 @@ pub struct Strings {
     pub low_battery_level_hint: &'static str,
     /// The line in the chart of a battery where it gets low: "Low".
     pub battery_low: &'static str,
+    /// Title of the card with how long a battery lasts: "Time left".
+    pub time_left: &'static str,
+    /// How long a battery lasts, in hours: "About 66 h of use"; 0 is less than
+    /// one.
+    pub hours_of_use: fn(u32) -> String,
+    /// In place of the hours while the battery charges: "Charging".
+    pub battery_charges: &'static str,
+    /// Below it, with the hours: "Full in about 2 hours".
+    pub full_in: fn(u32) -> String,
+    /// In place of the hours when the battery is full: "Fully charged".
+    pub battery_full: &'static str,
+    /// Below it: "It is on the cable".
+    pub battery_full_hint: &'static str,
+    /// In place of a value that is not known yet: "Not enough data yet".
+    pub not_enough_data: &'static str,
+    /// Below it: when it will be known.
+    pub not_enough_data_hint: &'static str,
+    /// Below hours that others measured: "Estimate for this model".
+    pub model_estimate: &'static str,
+    /// Below or beside hours that follow from the own use: "Measured here".
+    pub measured_here: &'static str,
+    /// The chart shows the last "24 hours".
+    pub last_day: &'static str,
+    /// The chart shows the last "7 days".
+    pub last_week: &'static str,
+    /// The chart shows the last "30 days".
+    pub last_month: &'static str,
+    /// In the chart, in place of the level: "not measured".
+    pub not_measured: &'static str,
+    /// Name of the day of the last charge: "Last charge".
+    pub last_charge: &'static str,
+    /// The day of the last charge (today, a weekday or a date) and the level
+    /// then: "Tuesday, to 100%".
+    pub charged_to: fn(&str, u8) -> String,
+    /// In its place while no charge was seen: "None seen yet".
+    pub no_charge_yet: &'static str,
+    /// "Today".
+    pub today: &'static str,
+    /// "Yesterday".
+    pub yesterday: &'static str,
+    /// The days of the week from Monday on: "Monday".
+    pub weekday_names: [&'static str; 7],
+    /// The months after the number of a day, short, from January on: "Jan".
+    pub months: [&'static str; 12],
+    /// Name of how fast a battery drains: "Drain in use".
+    pub drain_rate: &'static str,
+    /// How fast a battery drains, in tenths of a percent: "1.1% per hour".
+    pub percent_per_hour: fn(u32) -> String,
+    /// Title of the card that compares the polling rates: "How long a full
+    /// battery lasts".
+    pub full_battery_lasts: &'static str,
+    /// Hours beside a bar: "95 h".
+    pub short_hours: fn(u32) -> String,
     /// The right end of a chart over time: "Now".
     pub now: &'static str,
     /// The days of the week below a chart, short, from Monday on: "Mon".

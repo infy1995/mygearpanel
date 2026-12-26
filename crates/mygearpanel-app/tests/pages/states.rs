@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 
 use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
+use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -142,9 +143,60 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(effect_help_states(language))
     .chain(macro_states(language))
     .chain(headset_states(language))
+    .chain(battery_states(language))
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
     .collect()
+}
+
+/// Returns the states of the Battery tab, by name.
+fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
+    let battery_tab = |state, tab, range| {
+        let mut msgs = vec![Msg::DevicesChanged(devices_in(state))];
+        msgs.extend(steps_in(state));
+        msgs.push(Msg::SelectTab(tab));
+        msgs.push(Msg::ShowBatteryRange(range));
+        model(Page::Main, language, msgs)
+    };
+    let (day, week, month) = (BatteryRange::Day, BatteryRange::Week, BatteryRange::Month);
+    vec![
+        (
+            "battery-mouse",
+            battery_tab(SampleState::Connected, 1, week),
+        ),
+        (
+            "battery-mouse-day",
+            battery_tab(SampleState::Connected, 1, day),
+        ),
+        (
+            "battery-mouse-month",
+            battery_tab(SampleState::Connected, 1, month),
+        ),
+        (
+            "battery-mouse-low",
+            battery_tab(SampleState::LowBattery, 1, week),
+        ),
+        (
+            "battery-mouse-charging",
+            battery_tab(SampleState::Charging, 1, week),
+        ),
+        (
+            "battery-mouse-off",
+            battery_tab(SampleState::NotConnected, 1, week),
+        ),
+        (
+            "battery-headset",
+            battery_tab(SampleState::Headset, 3, week),
+        ),
+        (
+            "battery-mouse-new",
+            model(
+                Page::Main,
+                language,
+                [Msg::DevicesChanged(vec![mouse()]), Msg::SelectTab(1)],
+            ),
+        ),
+    ]
 }
 
 /// Returns the states of the keyboard page, by name.

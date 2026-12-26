@@ -183,6 +183,41 @@ pub(crate) const PL: Strings = Strings {
     low_battery_level_hint: "Przy tym poziomie pojawia się powiadomienie, a bateria na pasku \
                              zadań robi się czerwona.",
     battery_low: "Niski",
+    time_left: "Pozostały czas",
+    hours_of_use,
+    battery_charges: "Ładuje się",
+    full_in,
+    battery_full: "Naładowana",
+    battery_full_hint: "Podłączona do kabla",
+    not_enough_data: "Za mało danych",
+    not_enough_data_hint: "Pokaże się po kilku godzinach używania",
+    model_estimate: "Szacunek dla tego modelu",
+    measured_here: "Zmierzone u Ciebie",
+    last_day: "24 godziny",
+    last_week: "7 dni",
+    last_month: "30 dni",
+    not_measured: "brak pomiaru",
+    last_charge: "Ostatnie ładowanie",
+    charged_to,
+    no_charge_yet: "Jeszcze nie było",
+    today: "Dzisiaj",
+    yesterday: "Wczoraj",
+    weekday_names: [
+        "Poniedziałek",
+        "Wtorek",
+        "Środa",
+        "Czwartek",
+        "Piątek",
+        "Sobota",
+        "Niedziela",
+    ],
+    months: [
+        "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
+    ],
+    drain_rate: "Tempo rozładowania",
+    percent_per_hour,
+    full_battery_lasts: "Na ile starcza pełna bateria",
+    short_hours,
     now: "Teraz",
     weekdays: ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
     background: "Praca w tle",
@@ -444,6 +479,29 @@ fn report_interval(ms: f64) -> String {
     // Polish writes a decimal comma: 0,5 ms.
     let ms = ms.to_string().replace('.', ",");
     format!("Raport co {ms} ms")
+}
+
+fn hours_of_use(hours: u32) -> String {
+    match hours {
+        0 => "Mniej niż 1 h używania".to_owned(),
+        _ => format!("Ok. {hours} h używania"),
+    }
+}
+
+fn full_in(hours: u32) -> String {
+    format!("Pełna za ok. {}", self::hours(hours))
+}
+
+fn charged_to(day: &str, percent: u8) -> String {
+    format!("{day}, do {percent}%")
+}
+
+fn percent_per_hour(tenths: u32) -> String {
+    format!("{}% na godz.", crate::decimal(tenths, ','))
+}
+
+fn short_hours(hours: u32) -> String {
+    format!("{hours} h")
 }
 
 fn battery_time_left(hours: u32) -> String {

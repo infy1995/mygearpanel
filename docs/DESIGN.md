@@ -167,7 +167,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **The Battery tab** of every device with a battery holds all about it, also
   what the app does with the level (when it is low, the taskbar). It works the
   same while the device is not connected. It stands last, only before the
-  "Device" tab.
+  "Device" tab. Its first card always has the same lines (a large text, a note, the
+  chart, two facts), so nothing moves when the battery starts to charge or the
+  device goes away. A number that was not measured on this computer says so.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`

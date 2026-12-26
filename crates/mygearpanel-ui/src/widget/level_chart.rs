@@ -208,7 +208,7 @@ impl LevelChart {
         {
             let middle = x_of(first.along.midpoint(last.along), plot);
             let half = BOLT_SIZE / 2.0;
-            let left = (middle - half).clamp(plot.x, plot.right() - BOLT_SIZE);
+            let left = (middle - half).min(plot.right() - BOLT_SIZE).max(plot.x);
             let bolt = Rect::new(left, plot.bottom() - BOLT_SIZE - 4.0, BOLT_SIZE, BOLT_SIZE);
             canvas.icon(Glyph::CHARGING, bolt, BOLT_SIZE, colors.success);
         }

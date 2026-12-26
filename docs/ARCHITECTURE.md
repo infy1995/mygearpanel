@@ -159,7 +159,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     battery (time, device, percent, power, seconds in use since the line before,
     polling rate), only appended while the app runs and shortened at the start.
     From these lines it works out how fast a battery drains and charges, and when
-    it was charged last.
+    it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
+    until enough was measured the page takes the hours that a test or the maker gives
+    (`rated_battery_hours` in `mygearpanel-devices`) and says so.
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -401,7 +403,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   connected and while the computer sleeps; the measurement of a headset that must be
   asked ends when it is off or the session is locked, because nobody knows what it does
   then. While the tab "Battery" is in view (`Command::SetBatteryInView`) the page gets
-  the readings of its device (`Msg::BatteryPast`), again only when there is a new one.
+  the readings of its device (`Msg::BatteryPast`), again when there is a new one, and in a turn that runs
+  anyway when the last time was more than a minute ago.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and

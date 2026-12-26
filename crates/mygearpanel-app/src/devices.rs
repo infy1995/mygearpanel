@@ -66,6 +66,7 @@ use mygearpanel_ui::shell::SessionState;
 
 use crate::app::Msg;
 use crate::battery_history::BatteryHistory;
+use crate::calendar::{Date, SECONDS_PER_DAY};
 use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::effects::LightsPicture;
@@ -468,6 +469,12 @@ pub trait Environment {
         unix_time()
     }
 
+    /// Returns a clock that stands still while the computer sleeps; `None` if
+    /// there is none.
+    fn awake_time(&self) -> Option<Duration> {
+        awake_time()
+    }
+
     /// Returns what the clock on the wall shows at `unix`, also in seconds since
     /// 1970.
     fn local_time(&self, unix: u64) -> u64 {
@@ -714,6 +721,18 @@ fn unix_time() -> u64 {
 #[cfg(windows)]
 fn local_time(unix: u64) -> u64 {
     mygearpanel_win::local_time(unix)
+}
+
+/// Returns how long the computer has been awake since it started.
+#[cfg(windows)]
+fn awake_time() -> Option<Duration> {
+    mygearpanel_win::awake_time()
+}
+
+/// This clock is read only on Windows.
+#[cfg(not(windows))]
+const fn awake_time() -> Option<Duration> {
+    None
 }
 
 /// Local clocks are read only on Windows.
@@ -1435,9 +1454,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Follows whether the desktop is locked or the computer asleep.
     fn follow_session(&mut self, state: SessionState) {
-        if state == SessionState::Asleep {
-            self.note_sleep();
-        }
         if self.session_state == SessionState::Locked {
             // What was pressed on the locked desktop must do nothing after it.
             self.poll_events();
@@ -2704,29 +2720,8 @@ fn spawn_worker<E: Environment>(
 ///
 /// UTC, so a log from any time zone reads the same; no OS call is needed.
 fn utc_text(unix: u64) -> String {
-    const SECONDS_PER_DAY: u64 = 86_400;
-    const DAYS_PER_400_YEARS: u64 = 146_097;
-    // Days from 0000-03-01 to 1970-01-01. Counting years from March puts
-    // the leap day at the end of a year, which keeps the month sums simple.
-    const DAYS_TO_EPOCH: u64 = 719_468;
-
+    let Date { year, month, day } = Date::of(unix);
     let time = unix % SECONDS_PER_DAY;
-    let days = unix / SECONDS_PER_DAY + DAYS_TO_EPOCH;
-    let era = days / DAYS_PER_400_YEARS;
-    let day_of_era = days % DAYS_PER_400_YEARS;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524
-        - day_of_era / (DAYS_PER_400_YEARS - 1))
-        / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    // Months from March: 0 is March, 11 is February.
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
-    let month = if month_from_march < 10 {
-        month_from_march + 3
-    } else {
-        month_from_march - 9
-    };
-    let year = era * 400 + year_of_era + u64::from(month <= 2);
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
         time / 3600,
@@ -3321,6 +3316,8 @@ mod tests {
         turn_time: Duration,
         /// The time in seconds since 1970.
         unix: u64,
+        /// For how many of them the computer slept.
+        slept: u64,
     }
 
     impl Environment for FakeEnvironment {
@@ -3447,6 +3444,10 @@ mod tests {
 
         fn unix_time(&self) -> u64 {
             self.unix
+        }
+
+        fn awake_time(&self) -> Option<Duration> {
+            Some(Duration::from_secs(self.unix - self.slept))
         }
 
         /// The clock on the wall is two hours ahead.
@@ -12016,13 +12017,24 @@ mod tests {
             })
         }
 
+        /// Returns whether the last report has a level from that moment.
+        fn is_measured(&self) -> bool {
+            let past = self.battery_past().unwrap();
+            past.readings
+                .last()
+                .is_some_and(|last| last.time == past.now)
+        }
+
         /// Returns the readings of `device` so far, as they are in the file.
         fn readings(&mut self, device: DeviceKey) -> Vec<String> {
             self.worker.set_battery_in_view(Some(device));
             self.worker.environment.unix = u64::from(u32::MAX);
             self.worker.report_battery();
             let past = self.battery_past().unwrap();
-            let readings = past.readings.iter();
+            let readings = past
+                .readings
+                .iter()
+                .filter(|reading| reading.time != past.now);
             readings
                 .map(|reading| format!("{} {reading}", reading.time - 7200))
                 .collect()
@@ -12088,6 +12100,7 @@ mod tests {
         harness.session(SessionState::Asleep);
         harness.turn_at_second(1020);
         harness.session(SessionState::Active);
+        harness.worker.environment.slept = 7980;
         harness.turn_at_second(9000);
         tell(&script, level(79, false));
         harness.turn_at_second(9005);
@@ -12097,17 +12110,40 @@ mod tests {
     }
 
     #[test]
-    fn battery_use_is_not_known_when_the_sleep_is_noticed_afterwards() {
-        let dir = TempDir::new("battery-late-sleep");
-        let (mut harness, script) = battery_harness(&dir);
+    fn battery_use_leaves_out_a_sleep_that_is_noticed_afterwards() {
+        for news in [
+            &[SessionState::Asleep][..],
+            &[SessionState::Asleep, SessionState::Active],
+        ] {
+            let dir = TempDir::new("battery-late-sleep");
+            let (mut harness, script) = battery_harness(&dir);
 
-        harness.session(SessionState::Asleep);
-        harness.session(SessionState::Active);
+            harness.worker.environment.slept = 8900;
+            for &state in news {
+                harness.session(state);
+            }
+            harness.turn_at_second(9000);
+            harness.session(SessionState::Active);
+            tell(&script, level(79, false));
+            harness.turn_at_second(9000);
+
+            assert_eq!(harness.readings(KEY)[1], "9000 79 battery 100 8000");
+        }
+    }
+
+    #[test]
+    fn battery_use_of_a_charge_is_not_known_after_a_sleep() {
+        let dir = TempDir::new("battery-charge-sleep");
+        let (mut harness, script) = battery_harness(&dir);
+        tell(&script, level(80, true));
+        harness.turn_at_second(100);
+
+        harness.worker.environment.slept = 8000;
         harness.turn_at_second(9000);
-        tell(&script, level(79, false));
+        tell(&script, level(100, true));
         harness.turn_at_second(9005);
 
-        assert_eq!(harness.readings(KEY)[1], "9005 79 battery - 8000");
+        assert_eq!(harness.readings(KEY)[2], "9005 100 charging - 8000");
     }
 
     #[test]
@@ -12120,11 +12156,11 @@ mod tests {
         harness.turn_at_second(minutes(1));
         harness.worker.set_battery_in_view(Some(HEADSET_KEY));
         harness.turn_at_second(minutes(2));
-        assert!(!harness.battery_past().unwrap().is_measured);
+        assert!(!harness.is_measured());
         state.lock().unwrap().off = false;
         state.lock().unwrap().battery = 89;
         harness.turn_at_second(minutes(3));
-        assert!(harness.battery_past().unwrap().is_measured);
+        assert!(harness.is_measured());
         harness.session(SessionState::Locked);
         harness.turn_at_second(minutes(4));
         harness.session(SessionState::Active);
@@ -12177,7 +12213,7 @@ mod tests {
         harness.turn_at_second(0);
 
         assert_eq!(harness.readings(KEY), Vec::<String>::new());
-        assert!(!harness.battery_past().unwrap().is_measured);
+        assert!(!harness.is_measured());
     }
 
     #[test]
@@ -12193,15 +12229,21 @@ mod tests {
         harness.turn_at_second(200);
         let past = harness.battery_past().unwrap();
         assert_eq!((past.device, past.now), (KEY, 7400));
-        assert!(past.is_measured);
-        assert_eq!(past.readings.len(), 2);
+        assert!(harness.is_measured());
+        // The last one is from now.
+        assert_eq!(past.readings.len(), 3);
+        assert_eq!(past.readings[2].used, Some(100));
         harness.take_messages();
 
-        harness.turn_at_second(300);
+        harness.turn_at_second(230);
         assert_eq!(harness.battery_past(), None);
+        // The time on the page gets old, and this turn runs anyway.
+        harness.turn_at_second(300);
+        assert_eq!(harness.battery_past().unwrap().now, 7500);
+        harness.take_messages();
         tell(&script, level(78, false));
         harness.turn_at_second(400);
-        assert_eq!(harness.battery_past().unwrap().readings.len(), 3);
+        assert_eq!(harness.battery_past().unwrap().readings.len(), 4);
         harness.take_messages();
 
         let look = Command::SetBatteryInView(None);

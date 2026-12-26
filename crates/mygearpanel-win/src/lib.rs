@@ -16,7 +16,8 @@
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
 //!   the look can be checked without opening a window,
 //! - tells the language Windows is shown in (`user_language`) and what the
-//!   clock on the wall shows at a moment (`local_time`),
+//!   clock on the wall shows at a moment (`local_time`), and how long the
+//!   computer was awake (`awake_time`),
 //! - opens a folder in File Explorer (`open_folder`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `mygearpanel_core::Transport` over one collection (`HidTransport`) or
@@ -50,6 +51,8 @@
 mod arrivals;
 #[cfg(windows)]
 mod autostart;
+#[cfg(windows)]
+mod awake_time;
 #[cfg(windows)]
 mod canvas;
 #[cfg(windows)]
@@ -99,6 +102,8 @@ mod window;
 pub use arrivals::DeviceArrivals;
 #[cfg(windows)]
 pub use autostart::{autostart_registered, register_autostart, unregister_autostart};
+#[cfg(windows)]
+pub use awake_time::awake_time;
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]

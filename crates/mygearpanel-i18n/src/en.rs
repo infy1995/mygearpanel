@@ -180,6 +180,41 @@ pub(crate) const EN: Strings = Strings {
     low_battery_level_hint: "At this level you get a notification, and the battery on the \
                              taskbar turns red.",
     battery_low: "Low",
+    time_left: "Time left",
+    hours_of_use,
+    battery_charges: "Charging",
+    full_in,
+    battery_full: "Fully charged",
+    battery_full_hint: "It is on the cable",
+    not_enough_data: "Not enough data yet",
+    not_enough_data_hint: "It shows after a few hours of use",
+    model_estimate: "Estimate for this model",
+    measured_here: "Measured here",
+    last_day: "24 hours",
+    last_week: "7 days",
+    last_month: "30 days",
+    not_measured: "not measured",
+    last_charge: "Last charge",
+    charged_to,
+    no_charge_yet: "None seen yet",
+    today: "Today",
+    yesterday: "Yesterday",
+    weekday_names: [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ],
+    months: [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ],
+    drain_rate: "Drain in use",
+    percent_per_hour,
+    full_battery_lasts: "How long a full battery lasts",
+    short_hours,
     now: "Now",
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     background: "Background",
@@ -436,6 +471,29 @@ fn dpi_stage(stage: usize, count: usize) -> String {
 
 fn report_interval(ms: f64) -> String {
     format!("A report every {ms} ms")
+}
+
+fn hours_of_use(hours: u32) -> String {
+    match hours {
+        0 => "Less than 1 h of use".to_owned(),
+        _ => format!("About {hours} h of use"),
+    }
+}
+
+fn full_in(hours: u32) -> String {
+    format!("Full in about {}", self::hours(hours))
+}
+
+fn charged_to(day: &str, percent: u8) -> String {
+    format!("{day}, to {percent}%")
+}
+
+fn percent_per_hour(tenths: u32) -> String {
+    format!("{}% per hour", crate::decimal(tenths, '.'))
+}
+
+fn short_hours(hours: u32) -> String {
+    format!("{hours} h")
 }
 
 fn battery_time_left(hours: u32) -> String {

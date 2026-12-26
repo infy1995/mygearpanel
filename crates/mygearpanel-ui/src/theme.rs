@@ -418,6 +418,11 @@ pub struct Metrics {
     pub slider_thumb: f32,
     /// Height of the sliders of an equalizer.
     pub equalizer_height: f32,
+    /// Width of the names before bars that are compared, and of the values after
+    /// them.
+    pub bar_name_width: f32,
+    /// See `bar_name_width`.
+    pub bar_value_width: f32,
     /// Height of a chart, with the names below it.
     pub chart_height: f32,
     /// Thickness of ring gauges.
@@ -550,6 +555,8 @@ impl Theme {
                 progress_height: 6.0,
                 slider_thumb: 18.0,
                 equalizer_height: 136.0,
+                bar_name_width: 72.0,
+                bar_value_width: 44.0,
                 chart_height: 184.0,
                 ring_width: 6.0,
                 icon_size: 16.0,

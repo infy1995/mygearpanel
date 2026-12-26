@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::mem;
 use std::path::Path;
 
 use mygearpanel_core::PollingRate;
@@ -162,14 +163,21 @@ impl BatteryHistory {
         } = DataFile::read(path);
         let oldest = now.saturating_sub(KEEP_SECONDS);
         let is_old = |line: &str| parse_line(line).is_some_and(|(_, at)| at.time < oldest);
-        let is_long_kept =
-            |line: &str| parse_line(line).is_some_and(|(_, at)| at.time + KEEP_SLACK < oldest);
+        let is_long_kept = |line: &str| {
+            parse_line(line).is_some_and(|(_, at)| at.time.saturating_add(KEEP_SLACK) < oldest)
+        };
         // Every line that was read ends here, also an open one. After a line
         // that had an end comes an empty one.
         let mut is_line_open = !content.is_empty() && !content.ends_with("\n\n");
         let mut kept: Vec<&str> = content.lines().filter(|line| !line.is_empty()).collect();
         if content.len() > SIZE_LIMIT || kept.iter().any(|line| is_long_kept(line)) {
-            kept.retain(|line| !is_old(line));
+            // When all are too old, the clock is wrong rather than the lines.
+            if kept
+                .iter()
+                .any(|line| parse_line(line).is_some() && !is_old(line))
+            {
+                kept.retain(|line| !is_old(line));
+            }
             let mut size = 0;
             let newest = kept.iter().rev().take_while(|line| {
                 size += line.len() + 1;
@@ -217,18 +225,32 @@ impl BatteryHistory {
     /// Returns the readings of `device` until `now`, the oldest first.
     ///
     /// The clock of the computer can be set, so a reading from the future is
-    /// left out, and one that is older than those before it takes their place.
+    /// left out. When the time goes back, either the clock was wrong for a while,
+    /// then the later readings are from after those before it and it is left out;
+    /// or it was wrong until then, and the reading takes their place.
     #[must_use]
     pub fn of(&self, device: DeviceKey, now: u64) -> Vec<Reading> {
         let mut kept: Vec<Reading> = Vec::new();
-        for reading in self.readings.get(&device).into_iter().flatten() {
+        let all = self.readings.get(&device).map_or(&[][..], Vec::as_slice);
+        let is_past = |reading: &Reading| reading.time <= now.saturating_add(CLOCK_SLACK);
+        let mut is_after_gap = false;
+        for (index, reading) in all.iter().enumerate() {
             let mut reading = *reading;
-            if reading.time > now + CLOCK_SLACK {
+            if !is_past(&reading) {
+                is_after_gap = true;
                 continue;
             }
             let last = kept.last().map_or(0, |last| last.time);
-            if reading.time + CLOCK_SLACK < last {
+            if reading.time.saturating_add(CLOCK_SLACK) < last {
+                let mut later = all[index + 1..].iter();
+                if now >= last && later.any(|later| later.time >= last && is_past(later)) {
+                    is_after_gap = true;
+                    continue;
+                }
                 kept.retain(|other| other.time <= reading.time);
+                reading.used = None;
+            }
+            if mem::take(&mut is_after_gap) {
                 reading.used = None;
             }
             reading.time = reading.time.max(kept.last().map_or(0, |last| last.time));
@@ -321,7 +343,7 @@ fn newest_pace(steps: &[Pace]) -> Option<Pace> {
             break;
         }
         pace.points += step.points;
-        pace.seconds += step.seconds;
+        pace.seconds = pace.seconds.saturating_add(step.seconds);
         count += 1;
     }
     (pace.points >= ENOUGH_POINTS && count >= ENOUGH_STEPS && pace.seconds > 0).then_some(pace)
@@ -360,7 +382,7 @@ fn whole_steps(
             seconds: 0,
             is_whole: false,
         });
-        part.seconds += used;
+        part.seconds = part.seconds.saturating_add(used);
         part.is_whole &= before.rate == rate;
         let now = level(after.percent);
         if now < part.low {
@@ -570,6 +592,30 @@ mod tests {
         let kept = SIZE_LIMIT / 2 / line.len();
         assert_eq!(history.of(MOUSE, NOW).len(), kept);
         assert_eq!(file.text().len(), kept * line.len());
+    }
+
+    #[test]
+    fn one_reading_from_a_clock_in_the_past_does_not_hide_the_others() {
+        let mut history = BatteryHistory::default();
+        for (time, percent) in [(NOW, 80), (NOW + 600, 79), (5, 78), (NOW + 1200, 77)] {
+            let reading = on_battery(percent, Some(1));
+            history.add(MOUSE, Reading { time, ..reading });
+        }
+
+        let readings = history.of(MOUSE, NOW + 1200);
+
+        let known: Vec<_> = readings.iter().map(|at| (at.percent, at.used)).collect();
+        assert_eq!(known, [(80, Some(HOUR)), (79, Some(HOUR)), (77, None)]);
+    }
+
+    #[test]
+    fn load_keeps_everything_when_the_clock_is_far_ahead() {
+        let text = format!("{NOW} {MOUSE} 80 battery - 1000\n");
+        let file = TempFile::with("clock-ahead", &text);
+
+        let _ = BatteryHistory::load(&file.0, NOW + 1000 * SECONDS_PER_DAY);
+
+        assert_eq!(file.text(), text);
     }
 
     #[test]

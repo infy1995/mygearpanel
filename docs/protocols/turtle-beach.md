@@ -185,6 +185,12 @@ Observed but not understood. Never send these to a device.
 - Whether the computer can mute the microphone (`600`).
 - Whether a second transmitter speaks the same protocol.
 
+## Battery life
+
+Not part of the protocol: a full battery of the Stealth Pro II lasts about
+40 hours [S4]. The Battery tab estimates with it until enough was measured
+there.
+
 ## Decisions
 
 - We use only our own USB recordings, the answers of the headset and public
@@ -209,3 +215,6 @@ from it.
   `0x610`; writes of `0x1240` with 21 gains from -52 to 51, each read back;
   reads of one to eight records at once; and a read of `GSI` every 4 s while
   the headset was switched off and on.
+- [S4] Notebookcheck, news about the Stealth Pro II,
+  <https://www.notebookcheck.net/Turtle-Beach-unveils-the-Stealth-Pro-II-ANC-wireless-gaming-headset-with-longer-battery-life.1274874.0.html>,
+  read 2026-12-26: battery life of one pack.

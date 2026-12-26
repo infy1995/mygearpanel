@@ -19,7 +19,8 @@ use mygearpanel_ui::widget::{
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
-use crate::battery_page;
+use crate::battery_chart::BatteryRange;
+use crate::battery_page::{self, BatteryState};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::{
@@ -205,6 +206,8 @@ pub struct Model {
     pub oled_picture: Option<OledPicture>,
     /// The past of the battery whose tab is or was open last.
     pub battery_past: Option<BatteryPast>,
+    /// How far back the chart of a battery goes.
+    pub battery_range: BatteryRange,
     /// X and Y sensitivity asked of a device that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
@@ -382,6 +385,8 @@ pub enum Msg {
     /// The user chose the level in percent from which down the battery of a
     /// device is low.
     SetLowBattery(DeviceKey, u8),
+    /// The user chose how far back the chart of a battery goes.
+    ShowBatteryRange(BatteryRange),
     /// The user chose whether closing the window keeps the app running.
     SetCloseToTray(bool),
     /// The user switched "Start with Windows" on or off.
@@ -637,6 +642,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::OledChanged(picture) => show_oled(model, picture),
         Msg::BatteryPast(past) => show_battery_past(model, past),
+        Msg::ShowBatteryRange(range) => show_battery_range(model, range),
         Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
         Msg::IndicatorsChanged(device, states) => show_indicators(model, device, states),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
@@ -653,6 +659,11 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
 
 fn show_battery_past(model: &mut Model, past: BatteryPast) -> Effect {
     model.battery_past = Some(past);
+    Effect::None
+}
+
+fn show_battery_range(model: &mut Model, range: BatteryRange) -> Effect {
+    model.battery_range = range;
     Effect::None
 }
 
@@ -1870,7 +1881,14 @@ fn tab_content(
             keyboard_page::oled_tab(view, (&oled, picture), keyboard, strings)
         }
         DeviceTab::Battery => {
-            battery_page::battery_tab(view, &model.preferences, model.open_help, strings)
+            let past = model.battery_past.as_ref();
+            let state = BatteryState {
+                past: past.filter(|past| past.device == view.key),
+                range: model.battery_range,
+                preferences: &model.preferences,
+                help: model.open_help,
+            };
+            battery_page::battery_tab(view, state, strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
             let asked: Vec<HeadsetSetting> = model

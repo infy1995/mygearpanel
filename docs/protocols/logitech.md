@@ -552,6 +552,13 @@ Notes:
 - The list differs from Solaar's listing of the same model on older
   firmware: there `0x8061` was at `0x0B` and `0x80E0` was absent [S10].
 
+## Battery life
+
+Not part of the protocol: how long a full battery of the PRO X Superlight 2
+lasts, for the estimate on the Battery tab until enough was measured there.
+95 hours at 1000 Hz and 51 hours at 2000 Hz [S13]. We have no trustworthy
+number for 4000 and 8000 Hz, so there is none in the table.
+
 ## Decisions
 
 - **Host mode instead of profile writes.** In onboard mode the Superlight 2
@@ -712,3 +719,6 @@ from it.
   (root feature), read 2026-12-19. Official, but it covers only the root
   feature: none of 0x0001, 0x1004, 0x2202, 0x8061 or 0x8100 is described
   there. The repository has no license file, so we take facts only.
+- [S13] Tom's Hardware, review of the Logitech G Pro X Superlight 2,
+  <https://www.tomshardware.com/uk/reviews/logitech-g-pro-x-superlight-2>,
+  read 2026-12-26: battery life at 1000 and 2000 Hz.

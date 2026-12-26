@@ -21,6 +21,13 @@ use super::{Environment, Msg, Slot, Worker, scope};
 use crate::battery_history::{BatteryHistory, PowerState, Reading};
 use crate::settings_store::DeviceKey;
 
+/// How long a sleep may be without changing what is known of a charge.
+const SHORT_SLEEP: Duration = Duration::from_mins(1);
+
+/// How old the time on the page may get before a turn that runs anyway tells it
+/// anew.
+const REPORT_AGAIN_AFTER: Duration = Duration::from_mins(1);
+
 /// What the page about a battery shows of its past.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatteryPast {
@@ -29,10 +36,9 @@ pub struct BatteryPast {
     /// The time by the local clock, in seconds since 1970, when this was
     /// reported.
     pub now: u64,
-    /// Whether the battery is measured, so its last reading still holds.
-    pub is_measured: bool,
     /// The readings of the last months, the oldest first, with their times by
-    /// the local clock.
+    /// the local clock. While the battery is measured, the last one is from
+    /// `now`.
     pub readings: Vec<Reading>,
 }
 
@@ -43,12 +49,12 @@ pub(super) struct Batteries {
     meters: BTreeMap<DeviceKey, Meter>,
     /// The devices that told their level since the meters were read.
     fresh: BTreeSet<DeviceKey>,
-    /// Whether the computer went to sleep since then.
-    has_slept: bool,
     /// The device whose battery the page shows.
     in_view: Option<DeviceKey>,
     /// Whether the page does not know the newest yet.
     is_report_due: bool,
+    /// When it was told last.
+    reported_at: Option<Instant>,
 }
 
 impl Batteries {
@@ -69,15 +75,36 @@ struct Meter {
     /// Whether the device is in use, since `read_at`.
     is_in_use: bool,
     /// When the time was added up last.
-    read_at: Instant,
+    read_at: Clocks,
+}
+
+/// A moment by both clocks.
+#[derive(Debug, Clone, Copy)]
+struct Clocks {
+    /// This one goes on while the computer sleeps.
+    always: Instant,
+    /// This one stands still then; `None` if there is no such clock.
+    awake: Option<Duration>,
 }
 
 impl Meter {
     /// Adds up the time in use until `now`.
-    fn read(&mut self, now: Instant) {
-        if self.is_in_use {
-            let passed = now.saturating_duration_since(self.read_at);
-            self.used = self.used.map(|used| used + passed);
+    fn read(&mut self, now: Clocks) {
+        let passed = now.always.saturating_duration_since(self.read_at.always);
+        let awake = now.awake.zip(self.read_at.awake);
+        let awake = awake.map_or(passed, |(now, before)| {
+            now.saturating_sub(before).min(passed)
+        });
+        let used = if self.is_in_use {
+            awake
+        } else {
+            Duration::ZERO
+        };
+        self.used = self.used.map(|used_before| used_before + used);
+        // A cable goes on charging when nobody uses the device, and nobody knows
+        // for how long.
+        if self.power == PowerState::Charging && passed.saturating_sub(used) > SHORT_SLEEP {
+            self.used = None;
         }
         self.read_at = now;
     }
@@ -113,12 +140,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.batteries.history = history;
     }
 
-    /// Notes that the computer went to sleep: the worker may see that only
-    /// afterwards.
-    pub(super) fn note_sleep(&mut self) {
-        self.batteries.has_slept = true;
-    }
-
     /// Reports the past of the battery of `device` from now on.
     pub(super) fn set_battery_in_view(&mut self, device: Option<DeviceKey>) {
         self.batteries.in_view = device;
@@ -127,26 +148,32 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Writes down what changed about the batteries since the last turn.
     pub(super) fn follow_batteries(&mut self) {
-        let is_awake = self.session_state != SessionState::Asleep;
-        // It slept and woke up in one turn: nobody knows for how long.
-        let is_time_unknown = mem::take(&mut self.batteries.has_slept) && is_awake;
+        let now = self.clocks(self.now);
         for index in 0..self.slots.len() {
-            self.follow_battery(index, is_time_unknown);
+            self.follow_battery(index, now);
         }
         let mut forgotten: Vec<DeviceKey> = self.batteries.meters.keys().copied().collect();
         forgotten.retain(|key| self.slots.iter().all(|slot| slot.key != *key));
         for key in forgotten {
-            self.end_battery(key, self.now);
+            self.end_battery(key, now);
         }
     }
 
-    fn follow_battery(&mut self, index: usize, is_time_unknown: bool) {
+    /// Returns `now` by both clocks.
+    fn clocks(&self, now: Instant) -> Clocks {
+        Clocks {
+            always: now,
+            awake: self.environment.awake_time(),
+        }
+    }
+
+    fn follow_battery(&mut self, index: usize, now: Clocks) {
         let rate = self.polling_rate(index);
         let slot = &mut self.slots[index];
         let key = slot.key;
         let is_new = self.batteries.fresh.remove(&key);
         if !slot.can_be_measured(self.session_state) {
-            self.end_battery(key, self.now);
+            self.end_battery(key, now);
             return;
         }
         let is_in_use = slot.is_in_use(self.session_state);
@@ -172,21 +199,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     rate,
                     used: None,
                     is_in_use,
-                    read_at: self.now,
+                    read_at: now,
                 };
                 self.batteries.meters.insert(key, meter);
                 self.write_down(key);
                 return;
             }
         };
-        meter.read(self.now);
-        if is_time_unknown {
-            meter.used = None;
-        }
+        meter.read(now);
         meter.is_in_use = is_in_use;
-        let Some((percent, power)) = known else {
-            return;
-        };
+        // A level from before says nothing about the power now.
+        let known = known.filter(|_| is_new);
+        let (percent, power) = known.unwrap_or((meter.percent, meter.power));
         if (meter.percent, meter.power, meter.rate) != (percent, power, rate) {
             (meter.percent, meter.power, meter.rate) = (percent, power, rate);
             self.write_down(key);
@@ -220,7 +244,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Ends the measurement of `key` at `now`, if there is one.
-    fn end_battery(&mut self, key: DeviceKey, now: Instant) {
+    fn end_battery(&mut self, key: DeviceKey, now: Clocks) {
         let Some(meter) = self.batteries.meters.get_mut(&key) else {
             return;
         };
@@ -236,7 +260,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Ends every measurement, because the app does.
     pub(super) fn end_batteries(&mut self) {
         // The last turn may have waited for long.
-        let now = self.now + self.environment.time_since(self.now);
+        let now = self.clocks(self.now + self.environment.time_since(self.now));
         let keys: Vec<DeviceKey> = self.batteries.meters.keys().copied().collect();
         for key in keys {
             self.end_battery(key, now);
@@ -245,21 +269,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Tells the page what it does not know yet about the battery it shows.
     pub(super) fn report_battery(&mut self) {
-        if !mem::take(&mut self.batteries.is_report_due) {
+        let reported_at = self.batteries.reported_at;
+        let is_old = reported_at.is_none_or(|at| self.now >= at + REPORT_AGAIN_AFTER);
+        if !mem::take(&mut self.batteries.is_report_due) && !is_old {
             return;
         }
         let Some(device) = self.batteries.in_view else {
             return;
         };
+        self.batteries.reported_at = Some(self.now);
         let now = self.environment.unix_time();
         let mut readings = self.batteries.history.of(device, now);
+        let meter = self.batteries.meters.get(&device);
+        readings.extend(meter.map(|meter| meter.reading(now)));
+        // The local clock goes back when summer time ends; the chart must not.
+        let mut latest = 0;
         for reading in &mut readings {
-            reading.time = self.environment.local_time(reading.time);
+            latest = self.environment.local_time(reading.time).max(latest);
+            reading.time = latest;
         }
         self.report(Msg::BatteryPast(BatteryPast {
             device,
-            now: self.environment.local_time(now),
-            is_measured: self.batteries.meters.contains_key(&device),
+            now: self.environment.local_time(now).max(latest),
             readings,
         }));
     }

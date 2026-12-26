@@ -9,6 +9,7 @@ use std::time::Duration;
 use mygearpanel_app::app::{
     self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
+use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -22,7 +23,7 @@ use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OLED_BITMAP_LEN, OledInterval, OledMetric, OledPicture};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
-use mygearpanel_app::sample::{SampleState, devices_in};
+use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
 use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
@@ -626,12 +627,49 @@ fn close_to_tray_is_switched_by_keyboard() {
 }
 
 #[test]
+fn battery_chart_shows_another_time_and_the_level_under_the_mouse() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    for msg in steps_in(SampleState::Connected) {
+        app.worker(msg);
+    }
+    app.click(strings.battery);
+    assert!(app.shows(strings.weekdays[2]));
+    assert!(!app.shows("29 Dec"));
+
+    app.click(strings.last_month);
+    assert_eq!(app.model().battery_range, BatteryRange::Month);
+    assert_eq!(app.effects(), []);
+    assert!(!app.shows(strings.weekdays[2]));
+
+    let readout = |app: &TestApp| {
+        let painted = app.painted();
+        let texts = painted.texts();
+        let day = texts.iter().find(|text| text.starts_with("29 Dec "));
+        day.map(|text| (*text).to_owned())
+    };
+    assert_eq!(readout(&app), None);
+    // Above the name of the right end.
+    let painted = app.painted();
+    let end = painted.calls().iter().find_map(|call| match call {
+        DrawCall::Text { text, rect, .. } if text == strings.now => Some(*rect),
+        _ => None,
+    });
+    let end = end.expect("the right end has a name");
+    let at = Point::new(end.right() - 2.0, end.y - 60.0);
+    app.event(InputEvent::PointerMoved(at));
+    let text = readout(&app).expect("the time is shown");
+    assert!(text.ends_with('%'), "{text}");
+}
+
+#[test]
 fn taskbar_switch_on_the_device_page_is_saved() {
     let mut app = app_with_mouse();
     let key = mouse().key;
     let strings = app.strings();
     assert!(app.model().preferences.show_on_taskbar(key));
     app.click(strings.battery);
+    app.event(InputEvent::Wheel { notches: -100.0 });
 
     app.click(strings.show_on_taskbar);
     assert!(!app.model().preferences.show_on_taskbar(key));
