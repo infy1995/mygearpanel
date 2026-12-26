@@ -781,8 +781,7 @@ pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
         return None;
     };
     let view = model.device_views.get(model.selected_device)?;
-    let tab = device_tabs(view).get(model.selected_tab).copied();
-    (tab == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
+    (open_tab(model) == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
 }
 
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
@@ -791,8 +790,7 @@ fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
         return None;
     };
     let view = model.device_views.get(model.selected_device)?;
-    let tab = device_tabs(view).get(model.selected_tab).copied();
-    if tab != Some(DeviceTab::Lighting) || view.connection.is_none() {
+    if open_tab(model) != Some(DeviceTab::Lighting) || view.connection.is_none() {
         return None;
     }
     view.controlled_layout()?;
@@ -1023,6 +1021,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
                 || model.device_views.len() > 1
         })
         .map(|view| view.key);
+    let open_tab = open_tab(model);
     model.searching = false;
     model.devices = views
         .iter()
@@ -1086,8 +1085,17 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         .filter_map(|key| views.iter().find(|view| view.key == key))
         .filter_map(|view| Some(battery_line_plain(view, view.battery?.percent)))
         .collect();
+    let tabs = views.get(model.selected_device).map(device_tabs);
+    let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
-    if model.selected_tab >= selected_device_tab_count(model) {
+    // A device can get or lose a tab before the open one, so its place changes.
+    if let Some(open_tab) = open_tab.filter(|_| is_same_device) {
+        let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
+        if place.is_none() {
+            model.open_help = None;
+        }
+        model.selected_tab = place.unwrap_or(0);
+    } else if model.selected_tab >= selected_device_tab_count(model) {
         model.selected_tab = 0;
         model.open_help = None;
     }
@@ -1534,6 +1542,12 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     }
     tabs.extend(headset_page::tabs(view));
     tabs
+}
+
+/// Returns the tab that is open on the page of the selected device.
+fn open_tab(model: &Model) -> Option<DeviceTab> {
+    let view = model.device_views.get(model.selected_device)?;
+    device_tabs(view).get(model.selected_tab).copied()
 }
 
 fn selected_device_tab_count(model: &Model) -> usize {
@@ -3921,6 +3935,29 @@ mod tests {
         assert!(on_main[0] < 400.0, "{on_main:?}");
         assert_eq!(on_settings.len(), 1, "{on_settings:?}");
         assert!(on_settings[0] > 400.0, "{on_settings:?}");
+    }
+
+    #[test]
+    fn update_devices_changed_keeps_the_open_tab_when_one_before_it_appears_or_goes() {
+        let with_all = crate::sample::devices_in(crate::sample::SampleState::KeyboardOneColor);
+        let mut without_lighting = with_all.clone();
+        without_lighting[0].capabilities.lighting = None;
+        without_lighting[0].supported.clear();
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(without_lighting.clone()));
+        let oled = device_tabs(&without_lighting[0])
+            .iter()
+            .position(|&tab| tab == DeviceTab::Oled);
+        update(&mut model, Msg::SelectTab(oled.unwrap()));
+
+        update(&mut model, Msg::DevicesChanged(with_all.clone()));
+
+        assert_ne!(device_tabs(&with_all[0])[0], DeviceTab::Oled);
+        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
+
+        update(&mut model, Msg::DevicesChanged(without_lighting));
+
+        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
     }
 
     #[test]
