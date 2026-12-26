@@ -19,26 +19,49 @@
 //! and reports when it is back ([`Device::reports_waking`]) is asked nothing until
 //! then. It may also be awake and have missed its questions, so opening its page
 //! looks for it once.
+//!
+//! How often a device is asked is its own choice ([`Device::ask_schedule`]). One
+//! that reports everything else, but not its level, has such times too, and is
+//! asked for the level ([`Question::Level`]) by the same rules, but only while it
+//! is connected.
 
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{Battery, Device, Error, Setting};
+use mygearpanel_core::{AskSchedule, Battery, Device, Error, Setting};
 
 use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, Slot, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
 
 /// How often a device that must be asked is asked for its battery, or, while
-/// it does not answer, whether it is back.
-pub const ASK_BATTERY_EVERY: Duration = Duration::from_mins(5);
+/// it does not answer, whether it is back, unless it has
+/// [times of its own](Device::ask_schedule).
+pub const ASK_BATTERY_EVERY: Duration = AskSchedule::DEFAULT.hidden;
 
 /// [`ASK_BATTERY_EVERY`] while the window is shown: its sidebar tells
 /// whether the device is connected.
-pub const ASK_WHILE_WINDOW_SHOWN_EVERY: Duration = Duration::from_mins(1);
+pub const ASK_WHILE_WINDOW_SHOWN_EVERY: Duration = AskSchedule::DEFAULT.window;
 
-/// [`ASK_BATTERY_EVERY`] while the page of the device is shown. A device
-/// that is off holds up the changes of the others for a quarter of a second
-/// each time, so not more often.
-pub const ASK_SHOWN_DEVICE_EVERY: Duration = Duration::from_secs(3);
+/// [`ASK_BATTERY_EVERY`] while the page of the device is shown.
+pub const ASK_SHOWN_DEVICE_EVERY: Duration = AskSchedule::DEFAULT.page;
+
+/// How much too early a question may come at most when another device is asked
+/// anyway, so that both need one wakeup. Not for the device whose page is shown.
+const ASK_EARLIER_BY: Duration = Duration::from_secs(10);
+
+/// The part of its own pause by which a question may come too early at most, so that
+/// a device that is asked often is not asked much more often.
+const ASK_EARLIER_PART: u32 = 4;
+
+/// How long after a [`Question::Level`] without an answer the next one follows.
+const ASK_LEVEL_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
+/// How many of them in a row must stay without an answer until the device counts
+/// as asleep. Each holds up the other devices, so they are not asked at once.
+const ASK_LEVEL_TRIES: usize = 3;
+
+/// How often at most a device that is silent, but does not report when it is back, is
+/// asked for its level: every try can hold up the others for more than a second.
+const ASK_SILENT_EVERY: Duration = Duration::from_secs(20);
 
 /// How often the changes that a connected device reported are collected while
 /// the window is shown: its sidebar also tells whether a microphone is muted.
@@ -65,9 +88,11 @@ enum Question {
     Everything,
     /// Its battery.
     Battery,
+    /// Its battery, with one request: the device reports the rest.
+    Level,
 }
 
-/// The next question for a device that must be asked.
+/// The next question for a device that does not report everything.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct NextQuestion {
     question: Question,
@@ -78,16 +103,43 @@ pub(super) struct NextQuestion {
     collect: Option<Instant>,
     /// When it answered the last question.
     asked: Option<Instant>,
+    /// How many questions in a row had no answer, for [`Question::Level`].
+    misses: usize,
+    schedule: AskSchedule,
 }
 
 impl NextQuestion {
-    /// Asks for everything at `due`.
-    pub(super) const fn everything(due: Instant) -> Self {
-        Self {
-            question: Question::Everything,
-            due: Some(due),
+    /// Returns the first question for `device`, or `None` if it reports everything.
+    /// One that must be asked is asked at `now`. The level of another one was just
+    /// read, unless it is not connected, so it has no due question yet.
+    pub(super) fn first(device: &dyn Device, now: Instant) -> Option<Self> {
+        let must_be_asked = device.must_be_asked();
+        device.ask_schedule().map(|schedule| Self {
+            question: if must_be_asked {
+                Question::Everything
+            } else {
+                Question::Level
+            },
+            due: must_be_asked.then_some(now),
             collect: None,
             asked: None,
+            misses: 0,
+            schedule,
+        })
+    }
+
+    /// Asks at `due`, for everything unless the device reports the rest.
+    fn anew(self, due: Option<Instant>) -> Self {
+        Self {
+            question: match self.question {
+                Question::Level => Question::Level,
+                Question::Everything | Question::Battery => Question::Everything,
+            },
+            due,
+            collect: None,
+            asked: None,
+            misses: 0,
+            ..self
         }
     }
 
@@ -102,13 +154,78 @@ impl NextQuestion {
     }
 }
 
+impl Slot {
+    /// Tells whether the device never reports on its own.
+    pub(super) fn must_be_asked(&self) -> bool {
+        self.ask.is_some() && !self.is_asked_for_level()
+    }
+
+    /// Tells whether the device is open and asked by its schedule also while it does
+    /// not answer, because it does not report when it is back.
+    pub(super) fn is_asked_while_silent(&self) -> bool {
+        self.device.is_some() && self.ask.is_some() && !self.reports_waking()
+    }
+
+    /// Takes the questions without an answer as answered.
+    pub(super) fn forget_misses(&mut self) {
+        if let Some(next) = self.ask.as_mut() {
+            next.misses = 0;
+        }
+    }
+
+    /// Asks nothing until the level was read again, if the device is asked for that
+    /// only and reports when it is back.
+    pub(super) fn stop_asking_for_level(&mut self) {
+        if self.is_asked_for_level()
+            && !self.is_asked_while_silent()
+            && let Some(next) = self.ask.as_mut()
+        {
+            next.due = None;
+        }
+    }
+
+    /// Returns the time between two questions while the user sees `shown`.
+    fn ask_pause(&self, shown: Shown) -> Duration {
+        let schedule = self.ask.map_or(AskSchedule::DEFAULT, |next| next.schedule);
+        let pause = match shown {
+            Shown::Nothing => schedule.hidden,
+            Shown::Device(key) if key == self.key => schedule.page,
+            Shown::Window | Shown::Device(_) => schedule.window,
+        };
+        if !self.connected && self.is_asked_for_level() {
+            pause.max(ASK_SILENT_EVERY)
+        } else {
+            pause
+        }
+    }
+
+    /// Tells whether the device is asked for its level, but reports the rest.
+    pub(super) fn is_asked_for_level(&self) -> bool {
+        self.ask
+            .is_some_and(|next| next.question == Question::Level)
+    }
+}
+
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Plans to read everything of the devices that must be asked in this
-    /// turn.
+    /// turn. The level of the others is read with their settings, unless they do
+    /// not answer: those are asked once whether they are back.
     pub(super) fn ask_everything(&mut self) {
-        let now = self.now;
-        for next in self.slots.iter_mut().filter_map(|slot| slot.ask.as_mut()) {
-            *next = NextQuestion::everything(now);
+        for slot in &mut self.slots {
+            if slot.must_be_asked() || !slot.connected && slot.is_asked_while_silent() {
+                slot.ask = slot.ask.map(|next| next.anew(Some(self.now)));
+            }
+        }
+    }
+
+    /// Plans the next question for the level of the device in slot `index`, if it
+    /// is asked for that: it was read just now.
+    pub(super) fn plan_level(&mut self, index: usize) {
+        let due = self.next_ask(index);
+        let slot = &mut self.slots[index];
+        if slot.is_asked_for_level() {
+            slot.answered = self.now;
+            slot.ask = slot.ask.map(|next| next.anew(due));
         }
     }
 
@@ -128,7 +245,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
             // It can be changed on the device, which does not tell.
-            if slot.ask.is_none()
+            if !slot.must_be_asked()
                 && slot.kept.is_some()
                 && (before == Shown::Nothing || shown == Shown::Device(slot.key))
             {
@@ -139,15 +256,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 continue;
             };
             let next = if before == Shown::Nothing || shown == Shown::Device(slot.key) {
-                NextQuestion::everything(self.now)
+                next.anew(Some(self.now))
             } else {
                 NextQuestion {
-                    // One that is due in this turn is still asked.
+                    // One that is due in this turn is still asked. A question for
+                    // the level stays as planned, however often the page changes:
+                    // until then nothing tells that the device sleeps.
                     due: next
                         .due
-                        .filter(|due| *due <= self.now)
-                        .or_else(|| Some(self.next_ask(index))),
-                    collect: self.next_collect().filter(|_| slot.connected),
+                        .filter(|due| *due <= self.now || slot.is_asked_for_level())
+                        .or_else(|| self.next_ask(index)),
+                    collect: self
+                        .next_collect()
+                        .filter(|_| slot.connected && slot.must_be_asked()),
                     ..next
                 }
             };
@@ -162,14 +283,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Returns when the device in slot `index`, asked in this turn, is asked
-    /// again.
-    fn next_ask(&self, index: usize) -> Instant {
-        self.now
-            + match self.shown {
-                Shown::Nothing => ASK_BATTERY_EVERY,
-                Shown::Device(key) if key == self.slots[index].key => ASK_SHOWN_DEVICE_EVERY,
-                Shown::Window | Shown::Device(_) => ASK_WHILE_WINDOW_SHOWN_EVERY,
-            }
+    /// again; `None`: not before the session is unlocked, which plans it anew.
+    fn next_ask(&self, index: usize) -> Option<Instant> {
+        let is_active = self.session_state.is_active();
+        is_active.then(|| self.now + self.slots[index].ask_pause(self.shown))
     }
 
     /// Asks nothing until [`Self::ask_everything`] is called.
@@ -180,17 +297,31 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Asks the devices whose question is due, and collects the changes that
-    /// the others reported.
+    /// the others reported. A question that is due soon is asked with them.
     pub(super) fn ask_devices(&mut self, vendor_apps_checked: bool) {
         let now = self.now;
-        let has_question = |slot: &super::Slot| {
+        let shown = self.shown;
+        let is_due_by = |slot: &Slot, by: Instant| {
             slot.next_question()
-                .is_some_and(|next| next.is_question_due(now))
+                .is_some_and(|next| next.is_question_due(by))
         };
-        if self.slots.iter().any(has_question) {
+        let is_any_due = self.slots.iter().any(|slot| is_due_by(slot, now));
+        let has_question = |slot: &Slot| {
+            let may_come_early = is_any_due
+                && shown != Shown::Device(slot.key)
+                && slot.ask.is_some_and(|next| next.misses == 0);
+            let earlier_by = ASK_EARLIER_BY.min(slot.ask_pause(shown) / ASK_EARLIER_PART);
+            is_due_by(slot, now) || may_come_early && is_due_by(slot, now + earlier_by)
+        };
+        if is_any_due {
             // The vendor application would lose its answers to us, so look
-            // for it before every question; nothing tells when it starts.
-            if !vendor_apps_checked {
+            // for it before every question; nothing tells when it starts. That
+            // costs more than a question, so not for a vendor without one.
+            let needs_check = |slot: &Slot| {
+                let mut apps = VendorApp::ALL.iter();
+                has_question(slot) && apps.any(|app| app.vendor_id() == slot.info.vendor_id)
+            };
+            if !vendor_apps_checked && self.slots.iter().any(needs_check) {
                 self.check_vendor_apps(now);
             }
             // An answer can take seconds, and the app waits only a moment for
@@ -203,7 +334,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let Some(next) = self.slots[index].next_question() else {
                 continue;
             };
-            let is_question = next.is_question_due(now);
+            let is_question = has_question(&self.slots[index]);
             if !is_question && next.wakes_at().is_none_or(|at| now < at) {
                 continue;
             }
@@ -227,15 +358,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
-            if slot.ask.is_none() || slot.info.vendor_id != app.vendor_id() {
+            let Some(next) = slot.ask.filter(|_| slot.info.vendor_id == app.vendor_id()) else {
                 continue;
-            }
-            let mut next = NextQuestion::everything(self.now);
-            if running {
+            };
+            let mut next = next.anew(Some(self.now));
+            if running || slot.is_silent() && !slot.is_asked_while_silent() {
                 next.due = None;
             }
             slot.ask = Some(next);
-            if running && slot.connected {
+            if running && slot.connected && slot.must_be_asked() {
                 self.mark_disconnected(index);
             }
         }
@@ -262,18 +393,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Handles a device that stopped answering: one that must be asked keeps
-    /// its handle, which belongs to the transmitter and not to the device,
-    /// unless the transmitter itself is gone. So does one that reports when it
-    /// wakes up; nothing looks for it until then.
+    /// Handles a device that stopped answering. One with a schedule keeps its
+    /// handle, unless that broke, and is asked by it until it answers. So does one
+    /// that reports when it wakes up; it is asked nothing until then.
     pub(super) fn lose_link(&mut self, index: usize, error: &Error) {
         let slot = &self.slots[index];
-        let is_asked = slot.ask.is_some();
+        let is_asked = slot.is_asked_while_silent();
         if matches!(error, Error::Timeout) && (is_asked || slot.reports_waking()) {
-            if is_asked {
-                self.slots[index].ask = Some(NextQuestion::everything(self.next_ask(index)));
-            }
+            self.settle_use(index, false);
             self.mark_disconnected(index);
+            if is_asked {
+                let due = self.next_ask(index);
+                let slot = &mut self.slots[index];
+                slot.ask = slot.ask.map(|next| next.anew(due));
+            }
         } else {
             self.lose_handle(index, error);
         }
@@ -315,16 +448,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Reads the battery of a device that keeps its settings, unless it is one
-    /// that must be asked, which has its own times for that. A level that cannot
-    /// be read stays as it was.
+    /// Reads the battery of a device that keeps its settings and is asked for its
+    /// level only: one that must be asked has its own times for that, and every other
+    /// one reports it. A level that cannot be read stays as it was.
     ///
     /// # Errors
     ///
     /// Returns the error if the device does not answer.
     pub(super) fn read_kept_battery(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         let slot = &mut self.slots[index];
-        if slot.kept.is_none() || slot.ask.is_some() {
+        if slot.kept.is_none() || !slot.is_asked_for_level() {
             return Ok(());
         }
         let Some(device) = slot.device.as_mut() else {
@@ -335,6 +468,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Err(error) if super::is_link_error(&error) => return Err(error),
             Ok(None) | Err(_) => {}
         }
+        self.plan_level(index);
         Ok(())
     }
 
@@ -364,7 +498,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn shows_kept_values(&self, index: usize) -> bool {
         let slot = &self.slots[index];
         slot.kept.is_some()
-            && slot.ask.is_none()
+            && !slot.must_be_asked()
             && self.shown == Shown::Device(slot.key)
             && self.session_state.is_active()
     }
@@ -423,10 +557,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// up. This is no rescan: no other device is connected, and a failure plans no
     /// retry.
     fn look_for_silent(&mut self, keys: &[DeviceKey]) {
+        // Every other silent one is asked itself.
+        let is_wanted =
+            |slot: &&Slot| slot.is_silent() && slot.reports_waking() && keys.contains(&slot.key);
         let silent: Vec<DeviceKey> = self
             .slots
             .iter()
-            .filter(|slot: &&Slot| slot.is_silent() && keys.contains(&slot.key))
+            .filter(is_wanted)
             .map(|slot| slot.key)
             .collect();
         // A rescan in this turn finds them too.
@@ -493,9 +630,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     // looked for before the question, and until then nothing
                     // more is taken from it. Not more often than on the page
                     // of the device, should another program ask all the time.
-                    let soonest = next.asked.map(|at| at + ASK_SHOWN_DEVICE_EVERY);
+                    let soonest = next.asked.map(|at| at + next.schedule.page);
                     let due = soonest.map_or(self.now, |at| at.max(self.now));
-                    *next = NextQuestion::everything(due);
+                    *next = next.anew(Some(due));
                 }
                 let _ = self.read_kept_settings(index);
                 self.publish();
@@ -509,13 +646,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Asks the device in slot `index` what is due.
     fn ask(&mut self, index: usize) {
         let ask_again = self.next_ask(index);
-        let collect = self.next_collect();
         let slot = &mut self.slots[index];
+        let must_be_asked = slot.must_be_asked();
         let (Some(next), Some(device)) = (slot.ask, slot.device.as_mut()) else {
             return;
         };
         let mut result = answer(device.as_mut(), next.question);
-        if slot.connected && matches!(result, Err(Error::Timeout)) {
+        if must_be_asked && slot.connected && matches!(result, Err(Error::Timeout)) {
             result = answer(device.as_mut(), next.question);
         }
         let name = &slot.info.name;
@@ -523,13 +660,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let result = result.as_ref().map(|_| ()).map_err(ToString::to_string);
             format!("asked {name} for {:?}: {result:?}", next.question)
         });
+        if !must_be_asked {
+            self.take_level(index, result);
+            return;
+        }
+        let collect = self.next_collect();
+        let slot = &mut self.slots[index];
         match result {
             Ok(battery) => {
                 slot.ask = Some(NextQuestion {
                     question: Question::Battery,
-                    due: Some(ask_again),
+                    due: ask_again,
                     collect,
                     asked: Some(self.now),
+                    ..next
                 });
                 slot.connected = true;
                 slot.lost_since = None;
@@ -545,12 +689,60 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             // It answers, but not as expected: keep what is known.
             Err(Error::Protocol { .. }) => {
                 slot.ask = Some(NextQuestion {
-                    due: Some(ask_again),
+                    due: ask_again,
                     collect,
                     ..next
                 });
             }
             Err(error) => self.lose_link(index, &error),
+        }
+    }
+
+    /// Takes the answer to a [`Question::Level`]. Without one it is asked again a
+    /// little later; after [`ASK_LEVEL_TRIES`] the device stopped answering. One that
+    /// had stopped is connected again by its answer, and has one try at a time.
+    fn take_level(&mut self, index: usize, result: mygearpanel_core::Result<Option<Battery>>) {
+        // Events that came with the answer wake nobody.
+        self.events_waiting = true;
+        let ask_again = self.next_ask(index);
+        let slot = &mut self.slots[index];
+        let was_silent = !slot.connected;
+        match result {
+            Err(Error::Timeout) if was_silent => {
+                slot.ask = slot.ask.map(|next| next.anew(ask_again));
+                return;
+            }
+            Err(Error::Timeout)
+                if let Some(next) = slot.ask.as_mut()
+                    && next.misses + 1 < ASK_LEVEL_TRIES =>
+            {
+                next.misses += 1;
+                next.due = Some(self.now + ASK_LEVEL_AGAIN_AFTER);
+                return;
+            }
+            Err(error) if super::is_link_error(&error) => {
+                self.lose_link(index, &error);
+                return;
+            }
+            Ok(Some(battery)) if slot.battery == Some(battery) && !was_silent => {
+                self.batteries.note_level(slot.key);
+            }
+            Ok(Some(battery)) => {
+                self.take_battery(index, battery);
+                self.publish();
+            }
+            // It answers, but not as expected: keep what is known.
+            Ok(None) | Err(_) => {}
+        }
+        // First, because a silent device is asked less often.
+        self.slots[index].connected = true;
+        self.plan_level(index);
+        if was_silent {
+            self.slots[index].lost_since = None;
+            if self.take_control(index) {
+                self.sync(index);
+            }
+            self.publish();
         }
     }
 }
@@ -562,6 +754,9 @@ fn answer(
     device: &mut dyn Device,
     question: Question,
 ) -> mygearpanel_core::Result<Option<Battery>> {
+    if question == Question::Level {
+        return device.try_battery();
+    }
     let battery = device.battery()?;
     if question == Question::Everything {
         device.refresh()?;

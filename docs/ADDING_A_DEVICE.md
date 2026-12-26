@@ -172,11 +172,20 @@ while it is out of date.
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").
+All questions follow one schedule (`devices/asked.rs`), and a device only states its
+values in `Device::ask_schedule`: how often it is asked while the window is hidden, while
+it is shown and while the page of the device is shown. One that must be asked has the
+usual ones already. One that reports everything except its battery level returns some too
+(the Dark Project keyboard); its `Device::try_battery` then sends no request twice, and
+the notes must show that asking this often does not keep it awake.
 A device that answers nothing while it sleeps, but surely reports
 `DeviceEvent::Connected` every time it wakes up, says so with
 `Device::reports_waking`: after a request without an answer the worker asks it nothing
-until then, and looks for it only when its page is opened. Without that promise it is
-looked for again, as every device that stopped answering.
+until then, and looks for it once when the window is shown, its page opened or the
+session unlocked. Without that promise, one with a schedule keeps its handle and is asked by
+it until it answers, and one without is looked for again.
+If the driver sees a reply after it gave up a request, it reports `DeviceEvent::Heard`: the
+device is awake.
 
 If a change of the first kind can overwrite something that the user cannot easily
 set again, return it from `Device::backup` (and `true` from `Device::has_backup`): the

@@ -9,6 +9,10 @@
 //! device is not connected or the computer sleeps. Of a device that must be
 //! asked nobody knows what happens in such a time, so its measurement ends
 //! there and a new one starts later.
+//!
+//! A device that is asked for its battery only often falls asleep without telling.
+//! Of its time only what an answer or a report confirms is in use; the rest is
+//! left out, or the time is not known if that was long.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -23,6 +27,11 @@ use crate::settings_store::DeviceKey;
 
 /// How long a sleep may be without changing what is known of a charge.
 const SHORT_SLEEP: Duration = Duration::from_mins(1);
+
+/// How much time in use that nothing confirmed may be left out. It is more than
+/// passes until a device that is asked counts as asleep; when it was not asked for
+/// longer, too much would be missing.
+const LONGEST_LEFT_OUT: Duration = Duration::from_mins(2);
 
 /// How old the time on the page may get before a turn that runs anyway tells it
 /// anew.
@@ -72,6 +81,11 @@ struct Meter {
     rate: Option<PollingRate>,
     /// The time in use since then; `None` if a part of it is not known.
     used: Option<Duration>,
+    /// Whether the device may fall asleep without telling, so that its time counts
+    /// only once it is confirmed.
+    needs_proof: bool,
+    /// The time in use after `used` that is not confirmed yet.
+    unproven: Duration,
     /// Whether the device is in use, since `read_at`.
     is_in_use: bool,
     /// When the time was added up last.
@@ -100,13 +114,28 @@ impl Meter {
         } else {
             Duration::ZERO
         };
-        self.used = self.used.map(|used_before| used_before + used);
+        if self.needs_proof {
+            self.unproven += used;
+        } else {
+            self.used = self.used.map(|used_before| used_before + used);
+        }
         // A cable goes on charging when nobody uses the device, and nobody knows
         // for how long.
         if self.power == PowerState::Charging && passed.saturating_sub(used) > SHORT_SLEEP {
             self.used = None;
         }
         self.read_at = now;
+    }
+
+    /// Takes the time that is not confirmed yet as use if the device `was_awake`.
+    /// Otherwise it fell asleep at some moment of it.
+    fn settle(&mut self, was_awake: bool) {
+        let unproven = mem::take(&mut self.unproven);
+        if was_awake {
+            self.used = self.used.map(|used| used + unproven);
+        } else if unproven > LONGEST_LEFT_OUT {
+            self.used = None;
+        }
     }
 
     /// Returns what is written down at `time`.
@@ -123,9 +152,11 @@ impl Meter {
 
 impl Slot {
     /// Tells whether what drains the battery now can be told: a device that must
-    /// be asked is asked only while it is connected and `session` is active.
+    /// be asked is asked only while it is connected and `session` is active. One
+    /// that is asked for its battery only tells when it is connected again.
     fn can_be_measured(&self, session: SessionState) -> bool {
-        self.closed_for.is_none() && (self.ask.is_none() || self.connected && session.is_active())
+        let is_told = self.ask.is_none() || session.is_active();
+        self.closed_for.is_none() && is_told && (!self.must_be_asked() || self.connected)
     }
 
     fn is_in_use(&self, session: SessionState) -> bool {
@@ -167,6 +198,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Settles the time in use of the device in slot `index` until now, if it needs
+    /// a proof: whether it `was_awake` all the time since it was heard last.
+    pub(super) fn settle_use(&mut self, index: usize, was_awake: bool) {
+        let now = self.clocks(self.now);
+        let key = self.slots[index].key;
+        if let Some(meter) = self.batteries.meters.get_mut(&key)
+            && meter.needs_proof
+        {
+            meter.read(now);
+            meter.settle(was_awake);
+        }
+    }
+
     fn follow_battery(&mut self, index: usize, now: Clocks) {
         let rate = self.polling_rate(index);
         let slot = &mut self.slots[index];
@@ -198,6 +242,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     power,
                     rate,
                     used: None,
+                    needs_proof: slot.is_asked_for_level(),
+                    unproven: Duration::ZERO,
                     is_in_use,
                     read_at: now,
                 };
@@ -208,6 +254,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         meter.read(now);
         meter.is_in_use = is_in_use;
+        if is_new {
+            // It told every waking since the last time, so it did not sleep.
+            meter.settle(true);
+        }
         // A level from before says nothing about the power now.
         let known = known.filter(|_| is_new);
         let (percent, power) = known.unwrap_or((meter.percent, meter.power));
@@ -249,6 +299,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         };
         meter.read(now);
+        meter.settle(false);
         // The last line already says it all.
         if meter.used.is_some_and(|used| used.as_secs() > 0) {
             self.write_down(key);

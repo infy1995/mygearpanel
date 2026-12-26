@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result, Setting,
-    SettingKind, SleepTime, Transport, WaitHandle, backup_text,
+    AskSchedule, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result,
+    Setting, SettingKind, SleepTime, Transport, WaitHandle, backup_text,
 };
 
 use crate::models::{Link, Model, VENDOR_ID, model_for};
@@ -27,6 +27,15 @@ const TRIES: usize = 3;
 /// How many reports one [`Device::poll_event`] reads. More than the few late
 /// replies of our own can only be answers to another program.
 const MAX_IGNORED_REPORTS: usize = 64;
+/// How often it is asked for its battery. Its widget on the taskbar should soon
+/// show that it sleeps, and its page that it charges, which it does not report. It
+/// was measured to fall asleep all the same when it was asked every 5 to 7 seconds
+/// (sonix.md, "Report format"), so none may be shorter.
+const ASK_SCHEDULE: AskSchedule = AskSchedule {
+    hidden: Duration::from_mins(1),
+    window: Duration::from_secs(20),
+    page: Duration::from_secs(5),
+};
 /// How the error for a keyboard that is not in the table of models starts.
 const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 
@@ -177,6 +186,17 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         Ok(Some(decode_info(&contents)?.battery))
     }
 
+    /// It reports no level on the receiver or the cable (sonix.md, "Reports the
+    /// keyboard sends on its own").
+    fn ask_schedule(&self) -> Option<AskSchedule> {
+        Some(ASK_SCHEDULE)
+    }
+
+    fn try_battery(&mut self) -> Result<Option<Battery>> {
+        let contents = self.awake_channel()?.read_block(Block::Info, 1)?;
+        Ok(Some(decode_info(&contents)?.battery))
+    }
+
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         self.channel.poll_event(timeout)
     }
@@ -216,6 +236,19 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     }
 }
 
+/// What a reply that answers no request of ours says about the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    /// Nothing new: it answers.
+    NotNeeded,
+    /// That it is awake, although it missed a request or was reported asleep.
+    Wanted,
+    /// Nothing new: a reply was reported since then. If it misses all tries of a
+    /// request all the same, it only answers another program, so the next reply says
+    /// nothing either.
+    Given,
+}
+
 /// The transport together with what the keyboard said on its own.
 #[derive(Debug)]
 struct Channel<T: Transport> {
@@ -226,12 +259,14 @@ struct Channel<T: Transport> {
     /// Whether the keyboard was there, as far as it was reported. It may be
     /// asleep all the same.
     is_online: bool,
-    /// Whether it did not answer a request and nothing has been heard of it
+    /// Whether it did not answer [`TRIES`] tries and nothing has been heard of it
     /// since; [`Device::poll_event`] has not reported that yet.
     is_unanswered: bool,
     /// Whether it was reported as gone since the last request began, and not as
     /// awake after that.
     is_told_gone: bool,
+    /// Whether the next reply is reported as [`DeviceEvent::Heard`].
+    proof: Proof,
 }
 
 impl<T: Transport> Channel<T> {
@@ -243,6 +278,7 @@ impl<T: Transport> Channel<T> {
             is_online: false,
             is_unanswered: false,
             is_told_gone: false,
+            proof: Proof::NotNeeded,
         }
     }
 
@@ -276,6 +312,7 @@ impl<T: Transport> Channel<T> {
                 Err(Error::Timeout) => {}
                 Ok(data) => {
                     self.is_unanswered = false;
+                    self.proof = Proof::NotNeeded;
                     return Ok(data);
                 }
                 Err(error) => return Err(error),
@@ -283,10 +320,17 @@ impl<T: Transport> Channel<T> {
         }
         // Falling asleep is often not reported. On the cable nothing would tell
         // that the keyboard is back, so there only the caller gets the error. When
-        // it woke up meanwhile, the caller asks again after that event.
-        self.is_unanswered = self.link == Link::Receiver
-            && self.is_online
-            && !self.events.contains(&DeviceEvent::Connected);
+        // it woke up meanwhile, the caller asks again after that event. Fewer tries
+        // say too little: an awake keyboard misses one now and then.
+        let has_all_tries = tries == TRIES;
+        if has_all_tries {
+            let is_awake = |event| matches!(event, &DeviceEvent::Connected | &DeviceEvent::Heard);
+            self.is_unanswered =
+                self.link == Link::Receiver && self.is_online && !self.events.iter().any(is_awake);
+        }
+        if !has_all_tries || self.proof != Proof::Given {
+            self.proof = Proof::Wanted;
+        }
         Err(Error::Timeout)
     }
 
@@ -316,6 +360,7 @@ impl<T: Transport> Channel<T> {
             if let Some(data) = decode_reply(report).and_then(|reply| reply.data_for(request)) {
                 return Ok(data.to_vec());
             }
+            self.take_proof(report);
         }
     }
 
@@ -326,7 +371,7 @@ impl<T: Transport> Channel<T> {
         let mut buf = [0; MAX_REPORT_LEN];
         while Instant::now() < deadline {
             match self.receive(&mut buf, Duration::ZERO) {
-                Ok(_) => {}
+                Ok(report) => self.take_proof(report),
                 Err(Error::Timeout) => return Ok(()),
                 Err(error) => return Err(error),
             }
@@ -354,7 +399,7 @@ impl<T: Transport> Channel<T> {
             // announce it.
             let remaining = deadline.saturating_duration_since(Instant::now());
             match self.receive(&mut buf, remaining) {
-                Ok(_) => {}
+                Ok(report) => self.take_proof(report),
                 Err(Error::Timeout) => return Ok(None),
                 Err(error) => return Err(error),
             }
@@ -376,6 +421,17 @@ impl<T: Transport> Channel<T> {
         Ok(report)
     }
 
+    /// Keeps an event if `report`, which answers no request of ours any more, is a
+    /// reply and proves that the keyboard is awake.
+    fn take_proof(&mut self, report: &[u8]) {
+        if self.proof == Proof::Wanted && decode_reply(report).is_some() {
+            self.proof = Proof::Given;
+            self.is_unanswered = false;
+            self.is_online = true;
+            self.events.push_back(DeviceEvent::Heard);
+        }
+    }
+
     /// Keeps `status` as an event, if it is one.
     ///
     /// Moving the switch sends `Moved` on one collection and `Gone` on the other.
@@ -385,6 +441,12 @@ impl<T: Transport> Channel<T> {
     fn take_status(&mut self, status: Status) {
         self.is_unanswered = false;
         self.is_told_gone = status != Status::Awake;
+        // Replies and `Gone` come in order, on one collection. `Moved` comes on the
+        // other one, so a reply that is read after it may be older.
+        self.proof = match status {
+            Status::Gone => Proof::Wanted,
+            Status::Moved | Status::Awake => Proof::NotNeeded,
+        };
         let was_online = std::mem::replace(&mut self.is_online, status == Status::Awake);
         match status {
             // Also when the keyboard was asleep before: falling asleep is often

@@ -21,16 +21,21 @@ conflict, lightness wins or the owner decides.
 - **Ask on a timer only a device that never reports on its own.** Its protocol
   notes must show that with a measurement. Ask at most twice a second while
   its page is visible, and at most once a minute otherwise, only for a value
-  shown elsewhere (the battery). Where its receiver keeps the changes until
-  they are fetched, they may be fetched twice a second while the window is
-  shown, if that sends the device nothing. Do neither while the device is
-  absent, the session is locked, the computer sleeps or the vendor application
-  runs. The only other timers are the refresh of an OLED display that the user
-  turned on, a macro while it plays, a lighting effect that the user chose while it
-  moves (at most 20 pictures a second), the same effect on the drawing of the
-  keyboard while that is in view in the active window, and the sign of life for
-  a keyboard that the user gave to MyGearPanel (every 50 seconds; without it the
-  keyboard takes the control back).
+  shown elsewhere (the battery). A device that reports everything but its battery
+  level is asked for that alone: at most once a minute, every 20 seconds while
+  the window is shown, or every 5 seconds while its page is visible, and only if
+  the notes show that this does not keep it awake. Away from its page a question may
+  come up to a quarter of that time early, to share a wakeup with another device.
+  Where its receiver keeps the changes until they are fetched, they may be fetched twice
+  a second while the window is shown, if that sends the device nothing. Do none of this
+  while the device is absent or asleep (one that cannot report that it is back may be
+  asked on, with one try at a time), the session is locked, the computer sleeps or the
+  vendor application runs. The only other timers are the refresh of an OLED display that
+  the user turned on, a macro while it plays, a lighting effect that the user chose
+  while it moves (at most 20 pictures a second), the same effect on the drawing of the
+  keyboard while that is in view in the active window, and the sign of life for a
+  keyboard that the user gave to MyGearPanel (every 50 seconds; without it the keyboard
+  takes the control back).
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no

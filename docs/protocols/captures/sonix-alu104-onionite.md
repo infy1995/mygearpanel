@@ -161,7 +161,8 @@ nothing came:
 < 00 55 fc 04
 ```
 
-The same in two later runs, with the data: charging, asked every 20 seconds, 179 s after
+The same in two later runs, with the bytes behind it, which are only what was left of the
+last reply: charging, asked every 20 seconds, 179 s after
 the last key; and on the battery, asked once a minute, of which only the start and the
 bytes `25..27` were noted:
 

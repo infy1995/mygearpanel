@@ -53,7 +53,8 @@ last-packet mark may also stand on the first packet: such a read of the device i
 gets that one packet, and later reads of whole blocks work as before [C] [O]. The
 configurator waits 500 ms for a reply and tries three more times [S1]. A keyboard
 that sleeps does not answer, and a request does not wake it [O]. A read request
-every 20 seconds did not keep it from sleeping after its three minutes [O]. Two
+every 20 seconds did not keep it from sleeping after its three minutes, and one every 5 to 7
+seconds not after one minute, twice [O]. Two
 questions while it slept got no answer [O].
 
 Every program that has the collection open gets every reply. A reply must
@@ -182,7 +183,7 @@ that nothing came is [O]:
 | ------------ | ----------------- | ------------------ |
 | the keyboard wakes up or comes back to the receiver | `05 A6 FF 01`, once or twice | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
-| it falls asleep | - | `00 55 FC 04` in three of five runs, else - |
+| it falls asleep | - | `00 55 FC 04` in five of seven runs, else - |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
@@ -193,20 +194,20 @@ cable device also went away after about a second and came again a second later, 
 On the cable, moving the switch away removes the device; then `05 A6 FF 01` comes twice.
 
 A charging cable that is plugged in with the switch on 2.4 GHz gives no report on `FF60`,
-`FF59` or `FFFF:0001` and no device in Windows [O]. So charging can only be asked for there.
+`FF59`, `FFFF:0001` or the media, system control and `0001:000E` collections, and no device in
+Windows; it was plugged in and pulled out four times, and only the reads showed it [O]. So
+charging can only be asked for there.
 
-Falling asleep was reported in the moment in which the light went out, seen in two runs, once
-179 s after the last key with a sleep time of 3 minutes. In both, waking was reported
-at the key press. The keyboard was asked for something in all three runs with a report, every
-20 seconds or every minute. In one of the two runs without a report it was asked nothing; for
-the other this was not noted. So requests may matter, but that is not known. The owner once
-saw it sleep and wake without any report, but the time is not known, so it is not certain
-that a recording ran.
+Falling asleep was reported in the moment in which the light went out, once 179 s after the last
+key with a sleep time of 3 minutes, and waking at the key press. The keyboard was asked for
+something in all five runs with a report, every 5 seconds to every minute. In one of the two
+runs without a report it was asked nothing; for the other this was not noted. So requests may
+matter, but that is not known. The owner once saw it sleep and wake without any report,
+but the time is not known, so it is not certain that a recording ran.
 
-The report of falling asleep has data. In two runs the bytes at the offsets `16..18` of the
-device info were the place of the switch, the battery and charging: `02 28 01` (receiver,
-40 %, charging) and `02 29 00` (receiver, 41 %, not charging) [C]. The driver does not use
-them.
+**The report of falling asleep must not be decoded further.** The bytes behind `00 55 FC 04` are
+what was left of the last reply, or zeros [O]. Twice they looked like a device info with the
+battery [C], because that had been read last.
 
 ## Decisions
 
@@ -223,6 +224,12 @@ them.
   `05 A6 FE 02` at the same time (2 ms apart) the switch was moved: not asleep, but on
   another connection. Alone it means asleep. It does not come every time the keyboard
   falls asleep, so a request without an answer counts as asleep too.
+- **The battery is read every minute** while the keyboard is awake, every 20 seconds while the
+  window is shown and every 5 seconds while its page is shown: it does not report its level or
+  that it charges, and not always that it falls asleep. Asking every 5 to 7 seconds did not
+  keep it awake ("Report format" above), so never more often. One missed answer means
+  little, three in a row mean that it sleeps. The configurator is a web page, so nothing
+  tells when it is in use.
 - **A write happens once**, when the user lets go of a control, and never when nothing
   changed, because of the blinking.
 - **The app remembers the color** it has set and shows it as unknown otherwise. While it

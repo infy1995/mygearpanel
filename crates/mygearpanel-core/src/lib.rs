@@ -40,7 +40,7 @@ pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, LightingCapabilities, OledSpec,
 };
 pub use control::{ComputerControl, InputEvent, LightFrame, PartId, Shortcut};
-pub use device::{Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
+pub use device::{AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
 pub use error::{Error, Result};
 pub use headset::{
     AutoShutOff, Band, BluetoothCallAttenuation, ButtonFunction, Equalizer, Gain, GamePreset,

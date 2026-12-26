@@ -52,9 +52,35 @@ pub enum DeviceEvent {
     /// The user pressed a button or turned the wheel of a device the computer
     /// controls ([`Device::computer_control`]).
     Input(InputEvent),
+    /// The device answered after all, late or to another program, though it had
+    /// missed a request: it is awake. That is told once, not for every answer.
+    Heard,
     /// The device answered a request that this program did not send, so
     /// another program talks to it.
     OtherProgram,
+}
+
+/// How often a device is asked for its battery, by what the user sees of the app
+/// ([`Device::ask_schedule`]). The limits are in CONTRIBUTING.md, "Stay light".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskSchedule {
+    /// While the window is hidden.
+    pub hidden: Duration,
+    /// While the window is shown: its sidebar tells whether the device is there.
+    pub window: Duration,
+    /// While the page of the device is shown.
+    pub page: Duration,
+}
+
+impl AskSchedule {
+    /// The times for a device that never reports on its own and is not kept
+    /// awake by the questions. One that is off holds up the changes of the others
+    /// for a quarter of a second each time, so its page asks not more often.
+    pub const DEFAULT: Self = Self {
+        hidden: Duration::from_mins(5),
+        window: Duration::from_mins(1),
+        page: Duration::from_secs(3),
+    };
 }
 
 /// A driver for one connected device.
@@ -236,9 +262,36 @@ pub trait Device {
     /// report that it fell asleep. After a request without an answer the caller
     /// then keeps the device open and asks it nothing until that report. Only
     /// for a device that surely reports it, because nothing else brings it back.
-    /// The default is `false`: a device without an answer is looked for again.
+    /// The default is `false`: a device without an answer is asked again by its
+    /// [schedule](Self::ask_schedule), or looked for if it has none.
     fn reports_waking(&self) -> bool {
         false
+    }
+
+    /// Returns how often the device wants to be asked for its battery, or `None`
+    /// if it reports the level on its own. The answers also tell whether it is
+    /// there. The default has the usual times for a device that
+    /// [must be asked](Self::must_be_asked), and none for every other one.
+    ///
+    /// A device that has times, but need not be asked for the rest, is asked with
+    /// [`Self::try_battery`]. When it is silent it is asked on at these times,
+    /// unless it [reports waking](Self::reports_waking): then not until that.
+    fn ask_schedule(&self) -> Option<AskSchedule> {
+        self.must_be_asked().then_some(AskSchedule::DEFAULT)
+    }
+
+    /// Reads the battery like [`Self::battery`], but sends no request twice, so
+    /// that a device that sleeps holds up the caller as shortly as possible. A
+    /// timeout means little then: the caller decides after how many of them the
+    /// device counts as asleep, and the driver reports nothing because of one.
+    /// The default is [`Self::battery`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Timeout`](crate::Error::Timeout) if the answer did not
+    /// come, or another transport/protocol error if talking to the device fails.
+    fn try_battery(&mut self) -> Result<Option<Battery>> {
+        self.battery()
     }
 
     /// Reads all settings of the device again; [`Self::read`] then returns

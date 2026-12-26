@@ -924,6 +924,125 @@ fn a_request_without_an_answer_that_succeeds_later_reports_nothing() {
 }
 
 #[test]
+fn try_battery_sends_one_request_and_reports_nothing_without_an_answer() {
+    for (link, info) in [
+        (Link::Receiver, &RECEIVER_INFO[..]),
+        (Link::Cable, &CABLE_INFO),
+    ] {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_silence(1);
+
+        let missed = keyboard.try_battery();
+
+        assert!(matches!(missed, Err(Error::Timeout)));
+        assert_eq!(transport.requests(), [(READ_INFO, 0)]);
+        assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+        transport.push_block(link, READ_INFO, info);
+        assert!(keyboard.try_battery().unwrap().is_some());
+        assert_eq!(transport.requests(), [(READ_INFO, 0); 2]);
+        assert!(keyboard.ask_schedule().is_some());
+    }
+}
+
+#[test]
+fn reply_after_a_missed_request_reports_once_that_the_keyboard_is_awake() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_silence(1);
+        keyboard.try_battery().unwrap_err();
+        // Another program may read all the time.
+        for _ in 0..10 {
+            transport.push(&replies(link, READ_SETTINGS, &settings(3, 2))[0]);
+        }
+
+        let events = events(&mut keyboard, &transport).unwrap();
+
+        assert_eq!(events, [DeviceEvent::Heard]);
+    }
+}
+
+#[test]
+fn silent_keyboard_that_only_answers_others_is_reported_awake_once_until_it_answers() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let reply = &replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0];
+    let mut reported = Vec::new();
+    for _ in 0..2 {
+        transport.push_silence(3);
+        keyboard.battery().unwrap_err();
+        transport.push(reply);
+        reported.push(events(&mut keyboard, &transport).unwrap());
+    }
+    transport.push_block(Link::Receiver, READ_INFO, &RECEIVER_INFO);
+    keyboard.battery().unwrap();
+    transport.push_silence(1);
+    keyboard.try_battery().unwrap_err();
+    transport.push(reply);
+    reported.push(events(&mut keyboard, &transport).unwrap());
+
+    assert_eq!(
+        reported,
+        [
+            &[DeviceEvent::Disconnected, DeviceEvent::Heard][..],
+            &[DeviceEvent::Disconnected],
+            &[DeviceEvent::Heard],
+        ]
+    );
+}
+
+#[test]
+fn reply_to_an_old_request_before_the_next_one_reports_that_the_keyboard_is_awake() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(1);
+    keyboard.try_battery().unwrap_err();
+    transport.push(&replies(Link::Receiver, READ_INFO, &RECEIVER_INFO)[0]);
+    transport.push_silence(3);
+
+    keyboard.battery().unwrap_err();
+
+    let events = events(&mut keyboard, &transport).unwrap();
+    assert_eq!(events, [DeviceEvent::Heard]);
+}
+
+#[test]
+fn reply_after_falling_asleep_reports_awake_but_not_after_moving_the_switch() {
+    let reply = &replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0];
+    for (status, expected) in [
+        (GONE, &[DeviceEvent::Disconnected, DeviceEvent::Heard][..]),
+        // The two collections have no common order, so the reply may be older.
+        (MOVED, &[DeviceEvent::Disconnected]),
+    ] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        transport.push(&status);
+        transport.push(reply);
+
+        let events = events(&mut keyboard, &transport).unwrap();
+
+        assert_eq!(events, expected);
+    }
+}
+
+#[test]
+fn reply_to_another_program_reports_that_the_waiting_keyboard_is_awake() {
+    let (mut keyboard, transport) = waiting().unwrap();
+    transport.push(&replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0]);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, [DeviceEvent::Heard]);
+}
+
+#[test]
+fn battery_is_asked_for_more_often_the_more_of_it_is_seen() {
+    let (keyboard, _transport) = connected(Link::Receiver).unwrap();
+
+    let schedule = keyboard.ask_schedule().unwrap();
+
+    assert_eq!(schedule.hidden, Duration::from_mins(1));
+    assert_eq!(schedule.window, Duration::from_secs(20));
+    assert_eq!(schedule.page, Duration::from_secs(5));
+}
+
+#[test]
 fn a_request_without_an_answer_on_the_cable_reports_nothing() {
     // No report would ever say that it is back.
     let (mut keyboard, transport) = connected(Link::Cable).unwrap();

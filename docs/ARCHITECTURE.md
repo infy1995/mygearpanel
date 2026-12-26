@@ -220,7 +220,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   its language. It sends the saved settings again on every connect (start,
   `DeviceEvent::Connected`, a rescan that finds the device, G HUB closed) and
   lists the HID devices again when told to (a device of a supported vendor
-  arrived, a link went down within 5 s of that, a handle was lost or failed,
+  arrived, a link went down within 5 s of that, a keyboard that reports waking fell
+  silent and has not answered since an arrival, a handle was lost or failed,
   a waiting mouse woke up, the window was shown while there is no device, one
   is not connected and will not report when it wakes up, or the last scan failed),
   skipping connected devices before anything is sent to them. Only the cable of a
@@ -247,8 +248,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   any supported vendor (`Environment::arrival_handle`,
   `mygearpanel_win::DeviceArrivals`) or the deadline of the settings file, a
   retry, a lost device (forgotten after 10 minutes, `FORGET_AFTER`), an OLED
-  display that is on or a device that must be asked; with none of these it
-  sleeps without a time limit. Vendor apps are looked for in one process snapshot
+  display that is on or a device that must be asked, if only for its battery; with
+  none of these it sleeps without a time limit. Vendor apps are looked for in one process snapshot
   (`Environment::watch_vendor_apps`, using each driver crate's
   `VENDOR_APP_PROCESSES`) at start, on every rescan, on
   `DeviceEvent::Connected`, on `DeviceEvent::OtherProgram` (at most every 5
@@ -282,10 +283,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   request would hold up the other devices for seconds. Without an answer it is
   therefore listed as not connected, a change is not sent a second time, and it is
   asked nothing until it reports `DeviceEvent::Connected`, which reads it again, also
-  when it was not known to sleep. Its handle belongs to the receiver and stays, and
-  nothing looks for it. Only opening its page does so, once and without a retry, because
-  it may be awake and have missed the requests. One that was asleep when it was found is
-  looked for when it reports waking; if it misses that look, the retries after a failed
+  when it was not known to sleep. Its handle belongs to the receiver and stays. Because
+  that report may be lost, it is looked for once and without a retry when the window is
+  shown, its page opened or the session unlocked (also after the computer slept), and 5
+  seconds after it was found asleep (`LOOK_AGAIN_AFTER`), when it may only have missed its one
+  try. One that was asleep when it was found is
+  also looked for when it reports waking; if it misses that look, the retries after a failed
   rescan follow, and no more. A rescan for another reason still probes
   it, because it may be on its cable now. When the receiver is gone, the handle is dropped as usual.
   A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
@@ -413,6 +416,23 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   is not asked, and no timer runs for it. Without an answer it is listed as
   not connected, but its handle stays, because that belongs to the
   transmitter.
+  The times are those of the headset, and a device can have its own
+  (`Device::ask_schedule`). A question that would be due within 10 seconds, but
+  not more than a quarter of its own time, is asked together with one that is due, so
+  both share a wakeup; not for the device whose page is shown.
+  The Dark Project keyboard follows the same schedule, with one minute while the
+  window is hidden, 20 seconds while it is shown and 5 seconds while its page is.
+  It reports when it wakes up, but not its level and not always that it falls asleep,
+  so it is only asked for its level (`Question::Level`), and only while it is connected;
+  any other read of the battery starts that time anew. Each question is one request
+  (`Device::try_battery`). A miss is followed by another 5 seconds later, so the
+  other devices never wait for three at once, and three misses in a row mean that it
+  sleeps: on its receiver no timer runs then until it reports waking. On the cable, where
+  it reports nothing, its handle stays and it is asked on at the same times, but at most
+  every 20 seconds and once each, until it answers; the handle is dropped only when the
+  cable is pulled out. A reply that comes too late for its question, or that answers another program, proves that it is
+  awake (`DeviceEvent::Heard`, once until it answers a question again): it clears the misses and
+  connects a silent keyboard. The same times without questions apply as above.
   A mouse that the receiver reports as paired but asleep at start is a waiting
   slot: discovery hands the worker a device that holds the receiver handle and
   nothing else (`Device::is_waiting`). The worker lists it as disconnected and
@@ -431,7 +451,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   wakes up or asks a device for this. The time in use stands still while a mouse is not
   connected and while the computer sleeps; the measurement of a headset that must be
   asked ends when it is off or the session is locked, because nobody knows what it does
-  then. While the tab "Battery" is in view (`Command::SetBatteryInView`) the page gets
+  then. Of a keyboard that is only asked for its battery, use counts up to the last answer
+  or report: what came after that and before a missed answer or an unexpected waking is left
+  out, or, when it was more than two minutes, the use is not known. Its measurement ends
+  when the session is locked too. While the tab "Battery" is in view (`Command::SetBatteryInView`) the page gets
   the readings of its device (`Msg::BatteryPast`), again when there is a new one, and in a turn that runs
   anyway when the last time was more than a minute ago.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**

@@ -144,6 +144,13 @@ pub enum VendorApp {
 }
 
 impl VendorApp {
+    const ALL: [Self; 4] = [
+        Self::LogitechGHub,
+        Self::SteelSeriesGg,
+        Self::TurtleBeachSwarm,
+        Self::CorsairIcue,
+    ];
+
     /// Returns the USB vendor ID of the devices this application talks to.
     #[must_use]
     pub const fn vendor_id(self) -> u16 {
@@ -920,12 +927,14 @@ struct Slot {
     /// The current values of a device that keeps its settings itself;
     /// `None`: its settings are saved here.
     kept: Option<Vec<Setting>>,
-    /// The next question for a device that must be asked; `None`: it reports
-    /// on its own.
+    /// The next question for a device that must be asked, or for the level that a
+    /// device does not report; `None`: it reports everything.
     ask: Option<NextQuestion>,
     /// The running vendor application it is closed for
     /// ([`VendorApp::needs_device_alone`]).
     closed_for: Option<VendorApp>,
+    /// When it was found or last answered a question for its level.
+    answered: Instant,
     /// When it is looked for once more ([`LOOK_AGAIN_AFTER`]).
     look_at: Option<Instant>,
     /// What is known of another program that talks to it.
@@ -955,10 +964,12 @@ struct Slot {
 
 impl Slot {
     /// Tells whether opening the device again would bring nothing: it is
-    /// connected, it must be asked and its transmitter is open, or it is closed
+    /// connected, it is asked again and again until it answers, or it is closed
     /// for its vendor application.
     fn is_held(&self) -> bool {
-        self.closed_for.is_some() || self.device.is_some() && (self.connected || self.ask.is_some())
+        self.closed_for.is_some()
+            || self.device.is_some() && self.connected
+            || self.is_asked_while_silent()
     }
 
     /// Tells whether the open device only [waits](Device::is_waiting).
@@ -974,9 +985,11 @@ impl Slot {
         device.is_some_and(|device| device.reports_waking())
     }
 
-    /// Tells whether it is such a device and does not answer now.
+    /// Tells whether the device is open and does not answer now, but reports when it
+    /// is back or is asked for its level until then.
     fn is_silent(&self) -> bool {
-        !self.connected && self.reports_waking()
+        !self.connected
+            && (self.reports_waking() || self.device.is_some() && self.is_asked_for_level())
     }
 
     /// Tells whether some keys of a keyboard may not type.
@@ -1158,6 +1171,8 @@ pub struct Worker<E, S> {
     arrival_seen: bool,
     /// When a device last arrived; `None` once a link went down after it.
     last_arrival: Option<Instant>,
+    /// When a device last arrived, whatever happened since.
+    newest_arrival: Option<Instant>,
     /// The budget of rescans after failures, and the retry it planned.
     retries: Retries,
     /// When the settings file is written next; `None` while nothing
@@ -1239,6 +1254,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             rescan_due: false,
             arrival_seen: false,
             last_arrival: None,
+            newest_arrival: None,
             retries: Retries::default(),
             save_due: None,
             events_waiting: false,
@@ -1388,6 +1404,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.now = now;
         if mem::take(&mut self.arrival_seen) {
             self.last_arrival = Some(now);
+            self.newest_arrival = Some(now);
             self.retries.refill();
             self.rescan_due = true;
         }
@@ -1706,7 +1723,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // Nothing was sent to a device that must be asked or reports
                 // when it wakes up, and does not answer now: its handle is fine.
                 let slot = &self.slots[index];
-                let is_off = !slot.connected && slot.ask.is_some();
+                let is_off = !slot.connected && slot.must_be_asked();
                 let unsent = slot.closed_for.is_some() || is_off || slot.is_silent();
                 if is_link_error(&error) && !unsent {
                     self.lose_link(index, &error);
@@ -1831,30 +1848,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         match event {
             Ok(None) => return false,
             Ok(Some(DeviceEvent::Input(input))) => self.take_input(index, input),
-            Ok(Some(DeviceEvent::OtherProgram)) => {
-                self.plan_reading(index);
-                let heard = self.slots[index].company.heard.replace(self.now);
-                let is_known = heard.is_some_and(|heard| {
-                    self.now.saturating_duration_since(heard) < OTHER_PROGRAM_GONE
-                });
-                // Not every time: the program may never stop.
-                if !is_known {
-                    let name = &self.slots[index].info.name;
-                    self.log
-                        .note(|| format!("{name}: another program talks to it"));
-                }
-                let is_pause_over = self.other_program_seen.is_none_or(|seen| {
-                    self.now.saturating_duration_since(seen) >= OTHER_PROGRAM_PAUSE
-                });
-                if is_pause_over {
-                    self.other_program_seen = Some(self.now);
-                    self.vendor_app_check_due = true;
-                }
+            Ok(Some(DeviceEvent::OtherProgram)) => self.note_other_program(index),
+            Ok(Some(DeviceEvent::Heard)) if self.slots[index].connected => {
+                self.slots[index].forget_misses();
             }
-            Ok(Some(DeviceEvent::Connected)) => {
+            Ok(Some(awake @ (DeviceEvent::Connected | DeviceEvent::Heard))) => {
                 // A vendor app may have been started while the mouse slept.
                 self.vendor_app_check_due = true;
-                let refilled = self.retries.refill_for_connect(self.now);
+                // Another program can cause answers without end, so they give no
+                // fresh budget.
+                let refilled =
+                    awake == DeviceEvent::Connected && self.retries.refill_for_connect(self.now);
                 let slot = &mut self.slots[index];
                 if slot.is_waiting() {
                     if slot.reports_waking() && !self.retries.awaited.contains(&slot.key) {
@@ -1871,14 +1875,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     }
                     return true;
                 }
+                let slept = slot.connected;
                 slot.connected = true;
                 slot.lost_since = None;
+                if slept {
+                    // It did not tell, so the time until now is not all use.
+                    self.settle_use(index, false);
+                }
                 if self.take_control(index) {
                     self.sync(index);
                 }
-                // Others tell their level themselves.
                 if self.slots[index].connected
-                    && self.slots[index].reports_waking()
                     && let Err(error) = self.read_kept_battery(index)
                 {
                     self.lose_link(index, &error);
@@ -1891,6 +1898,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(Some(DeviceEvent::Disconnected)) => {
                 let key = self.slots[index].key;
                 self.retries.awaited.retain(|awaited| *awaited != key);
+                if self.slots[index].connected {
+                    self.settle_use(index, true);
+                }
                 self.mark_disconnected(index);
                 // A mouse that moves to its cable may arrive there before
                 // its receiver reports the link down; the rescan for the
@@ -1915,6 +1925,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         }
         true
+    }
+
+    /// Handles an answer to another program that talks to the device in slot `index`.
+    fn note_other_program(&mut self, index: usize) {
+        self.plan_reading(index);
+        let heard = self.slots[index].company.heard.replace(self.now);
+        let is_known = heard
+            .is_some_and(|heard| self.now.saturating_duration_since(heard) < OTHER_PROGRAM_GONE);
+        // Not every time: the program may never stop.
+        if !is_known {
+            let name = &self.slots[index].info.name;
+            self.log
+                .note(|| format!("{name}: another program talks to it"));
+        }
+        let is_pause_over = self
+            .other_program_seen
+            .is_none_or(|seen| self.now.saturating_duration_since(seen) >= OTHER_PROGRAM_PAUSE);
+        if is_pause_over {
+            self.other_program_seen = Some(self.now);
+            self.vendor_app_check_due = true;
+        }
     }
 
     /// Takes over the level that the device in slot `index` told just now.
@@ -2124,10 +2155,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Tells whether the device in slot `index` is already in use, though it was found
     /// on `found`. If it moved there, the report that it left its receiver is late or
-    /// lost.
-    fn is_second_handle(&self, index: usize, found: Connection) -> bool {
+    /// lost, so its use through that ends now.
+    fn is_second_handle(&mut self, index: usize, found: Connection) -> bool {
         let slot = &self.slots[index];
-        slot.connected && !moved(slot.connection, found)
+        let has_moved = slot.connected && moved(slot.connection, found);
+        if has_moved {
+            self.settle_use(index, false);
+        }
+        self.slots[index].connected && !has_moved
     }
 
     /// Takes over a found device and brings it to its saved settings.
@@ -2138,10 +2173,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if index.is_some_and(|index| self.is_second_handle(index, device.connection())) {
             return;
         }
-        let ask = device
-            .must_be_asked()
-            .then(|| NextQuestion::everything(self.now));
-        let waiting = device.is_waiting() || ask.is_some();
+        let ask = NextQuestion::first(device.as_ref(), self.now);
+        let waiting = device.is_waiting() || device.must_be_asked();
         let may_be_awake = device.is_waiting() && device.reports_waking();
         let look_at = may_be_awake.then(|| self.now + LOOK_AGAIN_AFTER);
         if waiting && let Some(index) = index {
@@ -2175,7 +2208,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.batteries.note_level(key);
         }
         // The next request would wait as long again.
-        let is_silent = matches!(battery, Some(Err(Error::Timeout))) && device.reports_waking();
+        let is_silent = matches!(battery, Some(Err(Error::Timeout)))
+            && (ask.is_some() || device.reports_waking());
         let slot = Slot {
             key,
             connected: !waiting,
@@ -2197,6 +2231,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }),
             ask,
             closed_for,
+            answered: self.now,
             look_at,
             company: Company::default(),
             layout: device.keyboard_layout(),
@@ -2219,7 +2254,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             info,
             device: closed_for.is_none().then_some(device),
         };
-        let has_battery = slot.battery.is_some();
         let index = if let Some(index) = index {
             self.end_recording(index);
             self.release_keys(index);
@@ -2229,12 +2263,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.slots.push(slot);
             self.slots.len() - 1
         };
-        if has_battery {
+        if self.slots[index].battery.is_some() {
             self.mark_battery_oleds_dirty();
         }
         if is_silent {
             self.lose_link(index, &Error::Timeout);
         } else if !waiting {
+            self.plan_level(index);
             self.sync(index);
         }
         // Notifications read while waiting for the replies stay in the
@@ -2368,6 +2403,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Drops the handle of a device whose link broke and plans a rescan
     /// ([`Self::retry_later`]) to look for it again.
     fn drop_handle(&mut self, index: usize) {
+        self.settle_use(index, false);
         let slot = &mut self.slots[index];
         slot.note_silent_keys();
         slot.device = None;
@@ -2393,9 +2429,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     fn mark_disconnected(&mut self, index: usize) {
         let slot = &mut self.slots[index];
+        // What arrived since its last answer may be its cable, and nothing else would
+        // look there: its receiver reports only that it wakes up.
+        let may_have_moved = self
+            .newest_arrival
+            .is_some_and(|arrival| arrival > slot.answered);
+        if slot.connected && slot.reports_waking() && may_have_moved {
+            self.rescan_due = true;
+        }
         // One that is off is asked again and again: only the first time counts.
         let had_battery = slot.connected && slot.battery.is_some();
         slot.connected = false;
+        slot.stop_asking_for_level();
         slot.oled_shown = false;
         slot.oled_last_frame = None;
         slot.lost_since.get_or_insert(self.now);
@@ -11854,6 +11899,8 @@ mod tests {
         sleeps_after_change: bool,
         /// What it reports while it is asked next.
         during_request: Vec<DeviceEvent>,
+        /// How often it is asked, if not as [`FakeSleeper`] says.
+        schedule: Option<mygearpanel_core::AskSchedule>,
         /// Results of the next `poll_event` calls; `Ok(None)` after them.
         events: VecDeque<mygearpanel_core::Result<Option<DeviceEvent>>>,
         /// Everything it was asked for, in order.
@@ -12005,6 +12052,22 @@ mod tests {
 
         fn reports_waking(&self) -> bool {
             self.reports_waking
+        }
+
+        fn ask_schedule(&self) -> Option<mygearpanel_core::AskSchedule> {
+            let has_times = self.reports_waking || self.connection == Connection::Wired;
+            let schedule = self.state.lock().unwrap().schedule;
+            has_times.then_some(schedule.unwrap_or(mygearpanel_core::AskSchedule {
+                hidden: Duration::from_mins(1),
+                window: Duration::from_mins(1),
+                page: Duration::from_secs(20),
+            }))
+        }
+
+        fn try_battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("try")?;
+            Battery::new(state.percent, false).map(Some)
         }
     }
 
@@ -12369,14 +12432,25 @@ mod tests {
     }
 
     #[test]
-    fn device_without_the_promise_to_report_waking_is_not_asked_for_its_battery_on_connect() {
+    fn device_that_reports_its_level_is_only_asked_for_its_settings() {
         let dir = TempDir::new("sleeper-no-battery");
         let (mut harness, state) = harness_with(&dir, FakeSleeper::without_promise);
+        let mut requests = Vec::new();
 
         report(&state, DeviceEvent::Connected);
-        harness.turn_at(Duration::from_secs(20));
+        harness.turn_at_second(20);
+        requests.push(take_requests(&state));
+        for shown in [Shown::Window, Shown::Device(SLEEPER_KEY)] {
+            harness.show(shown);
+            harness.turn_at_second(21);
+            requests.push(take_requests(&state));
+        }
+        harness.session(SessionState::Locked);
+        harness.session(SessionState::Active);
+        harness.turn_at_second(22);
+        requests.push(take_requests(&state));
 
-        assert_eq!(take_requests(&state), ["read"]);
+        assert_eq!(requests, vec![vec!["read"]; 4]);
     }
 
     #[test]
@@ -12601,7 +12675,7 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_on_its_cable_that_times_out_is_looked_for_again() {
+    fn keyboard_on_its_cable_that_times_out_keeps_its_handle_and_is_asked_again() {
         let dir = TempDir::new("sleeper-cable");
         let (mut harness, state) = sleeper_harness(&dir, Connection::Wired);
         state.lock().unwrap().is_silent = true;
@@ -12610,8 +12684,504 @@ mod tests {
         harness.turn_at(Duration::from_secs(20));
 
         assert_eq!(take_requests(&state), ["apply", "apply"]);
+        harness.assert_waits_for_sleeper(1);
+        assert_eq!(harness.battery_reads(&state, 21..=150), [80, 140]);
+        // The next change is not even sent.
+        harness.apply_to_sleeper(brightness(60));
+        harness.turn_at_second(151);
+        assert_eq!(take_requests(&state), [""; 0]);
+        harness.assert_waits_for_sleeper(1);
+    }
+
+    impl Harness {
+        /// Runs a turn at each of `seconds` and returns those at which the battery
+        /// of the keyboard was read on the timer; it is asked nothing else.
+        fn battery_reads(
+            &mut self,
+            state: &Mutex<SleeperState>,
+            seconds: impl IntoIterator<Item = u64>,
+        ) -> Vec<u64> {
+            let mut reads = Vec::new();
+            for at in seconds {
+                self.turn_at_second(at);
+                let requests = take_requests(state);
+                assert!(requests.iter().all(|name| *name == "try"), "{requests:?}");
+                assert!(requests.len() <= 1, "{requests:?}");
+                reads.extend(requests.iter().map(|_| at));
+            }
+            reads
+        }
+    }
+
+    #[test]
+    fn battery_that_is_not_reported_is_read_every_minute() {
+        for connection in [Connection::Wireless, Connection::Wired] {
+            let dir = TempDir::new("read-minute");
+            let (mut harness, state) = sleeper_harness(&dir, connection);
+            state.lock().unwrap().percent = 70;
+            let checks = harness.g_hub_checks();
+
+            assert_eq!(harness.battery_reads(&state, 1..60), [0_u64; 0]);
+            let last_wait = wait_timeouts(&harness).last().copied().flatten();
+            assert_eq!(last_wait, Some(Duration::from_secs(1)));
+            assert_eq!(harness.battery_reads(&state, 60..=180), [60, 120, 180]);
+
+            let view = harness.sleeper_view();
+            assert_eq!(view.battery, Some(Battery::new(70, false).unwrap()));
+            // Nobody makes a program for it, so none is looked for.
+            assert_eq!(harness.g_hub_checks(), checks);
+            assert_eq!(harness.scans.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn battery_is_read_more_often_while_the_page_of_the_keyboard_is_shown() {
+        let dir = TempDir::new("read-page");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(10);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+        assert_eq!(harness.battery_reads(&state, 11..=50), [30, 50]);
+        harness.show(Shown::Window);
+
+        assert_eq!(harness.battery_reads(&state, 51..=130), [70, 130]);
+    }
+
+    /// Times of a keyboard that is asked more often than the others.
+    const OFTEN: mygearpanel_core::AskSchedule = mygearpanel_core::AskSchedule {
+        hidden: Duration::from_mins(1),
+        window: Duration::from_secs(20),
+        page: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn keyboard_that_is_asked_often_sleeps_after_three_misses_and_is_asked_less_then() {
+        // On the cable it is asked on, but a try can hold up the others for seconds.
+        for (connection, silent) in [
+            (Connection::Wireless, &[][..]),
+            (Connection::Wired, &[45_u64, 65]),
+        ] {
+            let dir = TempDir::new("read-often");
+            let (mut harness, state) = harness_with(&dir, |state| {
+                state.lock().unwrap().schedule = Some(OFTEN);
+                FakeSleeper::boxed(connection, state)
+            });
+            harness.show(Shown::Device(SLEEPER_KEY));
+            harness.turn_at_second(5);
+            take_requests(&state);
+            assert_eq!(harness.battery_reads(&state, 6..=14), [10]);
+
+            state.lock().unwrap().is_silent = true;
+            assert_eq!(harness.battery_reads(&state, 15..=24), [15, 20]);
+            assert_eq!(harness.sleeper_view().connection, Some(connection));
+            assert_eq!(harness.battery_reads(&state, [25]), [25]);
+
+            assert_eq!(harness.sleeper_view().connection, None);
+            assert_eq!(harness.battery_reads(&state, 26..=70), silent);
+
+            if connection == Connection::Wired {
+                state.lock().unwrap().is_silent = false;
+                harness.turn_at_second(85);
+                assert_eq!(harness.sleeper_view().connection, Some(connection));
+                take_requests(&state);
+                assert_eq!(harness.battery_reads(&state, 86..=96), [90, 95]);
+            }
+        }
+    }
+
+    #[test]
+    fn another_read_of_the_battery_starts_the_time_anew() {
+        let dir = TempDir::new("read-anew");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+
+        harness.show(Shown::Window);
+        harness.turn_at_second(30);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+        assert_eq!(harness.battery_reads(&state, 31..=90), [90]);
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at_second(100);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+
+        assert_eq!(harness.battery_reads(&state, 101..=160), [160]);
+    }
+
+    #[test]
+    fn missed_answer_that_is_followed_by_a_good_one_changes_nothing() {
+        let dir = TempDir::new("read-missed");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.take_messages();
+
+        state.lock().unwrap().is_silent = true;
+        assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+        state.lock().unwrap().is_silent = false;
+        assert_eq!(harness.battery_reads(&state, 66..=130), [70, 130]);
+        // The misses before do not count any more.
+        state.lock().unwrap().is_silent = true;
+        assert_eq!(harness.battery_reads(&state, 131..=195), [190, 195]);
+
+        assert_eq!(device_lists(&harness.take_messages()), 0);
+        let slot = &harness.worker.slots[0];
+        assert!(slot.connected && slot.device.is_some());
+    }
+
+    #[test]
+    fn keyboard_that_misses_three_reads_sleeps_until_it_reports_waking() {
+        let dir = TempDir::new("read-asleep");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        state.lock().unwrap().is_silent = true;
+
+        assert_eq!(harness.battery_reads(&state, 1..=70), [60, 65, 70]);
+
+        harness.assert_waits_for_sleeper(1);
+        assert_eq!(harness.battery_reads(&state, 71..=600), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+        harness.assert_waits_for_sleeper(1);
+        state.lock().unwrap().is_silent = false;
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at_second(1000);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+        assert_eq!(harness.battery_reads(&state, 1001..=1060), [1060]);
+    }
+
+    #[test]
+    fn keyboard_that_falls_asleep_during_a_question_for_its_level_is_not_asked_again() {
+        let dir = TempDir::new("read-told");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        {
+            let mut state = state.lock().unwrap();
+            state.is_silent = true;
+            state.during_request = vec![DeviceEvent::Disconnected];
+        }
+
+        assert_eq!(harness.battery_reads(&state, 1..=600), [60]);
+
+        harness.assert_waits_for_sleeper(1);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
+    #[test]
+    fn late_answer_clears_the_misses_and_connects_a_silent_keyboard() {
+        for connection in [Connection::Wireless, Connection::Wired] {
+            let dir = TempDir::new("read-heard");
+            let (mut harness, state) = sleeper_harness(&dir, connection);
+            state.lock().unwrap().is_silent = true;
+            assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+
+            report(&state, DeviceEvent::Heard);
+            assert_eq!(harness.battery_reads(&state, 66..=79), [70, 75]);
+            assert_eq!(harness.sleeper_view().connection, Some(connection));
+            assert_eq!(harness.battery_reads(&state, 80..=81), [80]);
+            assert_eq!(harness.sleeper_view().connection, None);
+
+            state.lock().unwrap().is_silent = false;
+            report(&state, DeviceEvent::Heard);
+            report(&state, DeviceEvent::Heard);
+            harness.turn_at_second(82);
+            assert_eq!(take_requests(&state), ["read", "battery"]);
+            assert_eq!(harness.sleeper_view().connection, Some(connection));
+            assert_eq!(harness.battery_reads(&state, 83..=142), [142]);
+            assert_eq!(harness.scans.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn silent_keyboard_on_its_cable_is_asked_by_the_schedule_until_it_answers() {
+        let dir = TempDir::new("read-cable");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wired);
+        state.lock().unwrap().is_silent = true;
+
+        assert_eq!(
+            harness.battery_reads(&state, 1..=190),
+            [60, 65, 70, 130, 190]
+        );
+        harness.assert_waits_for_sleeper(1);
+        harness.show(Shown::Window);
+        assert_eq!(harness.battery_reads(&state, 200..=260), [200, 260]);
+        harness.show(Shown::Device(SLEEPER_KEY));
+        assert_eq!(harness.battery_reads(&state, 261..=301), [261, 281, 301]);
+        harness.assert_waits_for_sleeper(1);
+        {
+            let mut state = state.lock().unwrap();
+            (state.is_silent, state.brightness, state.percent) = (false, 40, 60);
+        }
+        harness.turn_at_second(321);
+
+        assert_eq!(take_requests(&state), ["try", "read"]);
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wired));
+        assert_eq!(view.settings, [brightness(40)]);
+        assert_eq!(view.battery, Some(Battery::new(60, false).unwrap()));
+        assert_eq!(harness.battery_reads(&state, 322..=341), [341]);
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn silent_keyboard_on_its_cable_is_asked_once_after_unlocking() {
+        let dir = TempDir::new("read-cable-locked");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wired);
+        state.lock().unwrap().is_silent = true;
+        harness.battery_reads(&state, 1..=70);
+
+        harness.session(SessionState::Locked);
+        assert_eq!(harness.battery_reads(&state, 71..=600), [0_u64; 0]);
+        harness.session(SessionState::Active);
+
+        assert_eq!(harness.battery_reads(&state, 601..=661), [601, 661]);
+        harness.assert_waits_for_sleeper(1);
+    }
+
+    #[test]
+    fn keyboard_on_its_cable_that_falls_silent_when_it_is_found_is_asked_once() {
+        let dir = TempDir::new("read-cable-found");
+        let state = Arc::new(Mutex::new(SleeperState {
+            is_silent: true,
+            ..SleeperState::default()
+        }));
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &state)]);
+        harness.worker.start(harness.start);
+
+        harness.turn_at_second(0);
+
+        assert_eq!(take_requests(&state), ["battery"]);
+        harness.assert_waits_for_sleeper(1);
+        assert_eq!(harness.battery_reads(&state, 1..=60), [60]);
+    }
+
+    #[test]
+    fn silent_keyboard_whose_cable_is_pulled_out_is_looked_for() {
+        let dir = TempDir::new("read-cable-pulled");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wired);
+        state.lock().unwrap().is_silent = true;
+        harness.battery_reads(&state, 1..=70);
+
+        let gone = Err(Error::Disconnected);
+        state.lock().unwrap().events.push_back(gone);
+        harness.turn_at_second(71);
+
         assert!(harness.worker.slots[0].device.is_none());
-        assert!(harness.worker.retries.due.is_some());
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn keyboard_that_wakes_on_the_lock_screen_has_no_timer_until_the_unlock() {
+        let dir = TempDir::new("read-lock-screen");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        fall_asleep(&mut harness, &state);
+        harness.session(SessionState::Locked);
+        state.lock().unwrap().is_silent = false;
+
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at_second(20);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+
+        // Not even the turn after it.
+        assert_eq!(harness.battery_reads(&state, [21]), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+        harness.session(SessionState::Active);
+        harness.turn_at_second(601);
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+        assert_eq!(harness.battery_reads(&state, 602..=661), [661]);
+    }
+
+    #[test]
+    fn battery_is_not_read_while_locked_or_asleep() {
+        for paused in [SessionState::Locked, SessionState::Asleep] {
+            let dir = TempDir::new("read-locked");
+            let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+
+            harness.session(paused);
+            assert_eq!(harness.battery_reads(&state, 1..=600), [0_u64; 0]);
+            assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+            harness.session(SessionState::Active);
+            harness.turn_at_second(601);
+            assert_eq!(take_requests(&state), ["read", "battery"]);
+
+            assert_eq!(harness.battery_reads(&state, 602..=661), [661]);
+        }
+    }
+
+    #[test]
+    fn battery_is_not_read_while_the_program_of_the_vendor_runs() {
+        let dir = TempDir::new("read-vendor");
+        let (mut harness, state) = harness_with(&dir, |state| {
+            let mut keyboard = FakeSleeper::boxed(Connection::Wireless, state);
+            keyboard.info.vendor_id = VendorApp::TurtleBeachSwarm.vendor_id();
+            keyboard
+        });
+
+        // Nothing tells of the start; it is looked for before the read.
+        harness.swarm.store(true, Ordering::SeqCst);
+        assert_eq!(harness.battery_reads(&state, 1..=600), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+        harness.swarm.store(false, Ordering::SeqCst);
+        harness.signalled.lock().unwrap().push(SWARM_HANDLE);
+
+        let reads = harness.battery_reads(&state, 601..=662);
+        assert_eq!(reads.len(), 2, "{reads:?}");
+    }
+
+    #[test]
+    fn battery_is_read_when_another_device_is_asked_anyway() {
+        let dir = TempDir::new("read-together");
+        let (mut harness, headset, state) = headset_and_sleeper_harness(&dir, 10);
+
+        let reads = harness.battery_reads(&state, 11..=420);
+
+        // The headset is asked every five minutes.
+        assert_eq!(reads, [70, 130, 190, 250, 300, 360, 420]);
+        assert_eq!(take_calls(&headset), ["battery"]);
+    }
+
+    /// Starts a worker with the headset, and with the keyboard from `arrives` on.
+    fn headset_and_sleeper_harness(
+        dir: &TempDir,
+        arrives: u64,
+    ) -> (Harness, Arc<Mutex<HeadsetState>>, Arc<Mutex<SleeperState>>) {
+        let (mut harness, headset) = headset_harness(dir);
+        let state = Arc::new(Mutex::new(SleeperState::default()));
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        harness.device_arrives_at(Duration::from_secs(arrives));
+        take_requests(&state);
+        take_calls(&headset);
+        (harness, headset, state)
+    }
+
+    #[test]
+    fn question_comes_early_by_at_most_a_quarter_of_its_time() {
+        let dir = TempDir::new("early-quarter");
+        let (mut harness, headset) = headset_harness(&dir);
+        let state = Arc::new(Mutex::new(SleeperState {
+            schedule: Some(OFTEN),
+            ..SleeperState::default()
+        }));
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        harness.device_arrives_at(Duration::from_secs(1));
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at_second(2);
+        take_requests(&state);
+        take_calls(&headset);
+
+        // The headset is asked every three seconds.
+        let reads = harness.battery_reads(&state, 3..=70);
+
+        assert_eq!(reads, [17, 32, 47, 62]);
+    }
+
+    #[test]
+    fn question_that_comes_early_looks_for_the_program_of_its_vendor_first() {
+        let dir = TempDir::new("early-vendor");
+        let (mut harness, headset, state) = headset_and_sleeper_harness(&dir, 235);
+        harness.swarm.store(true, Ordering::SeqCst);
+
+        // The headset would be asked at 300 s.
+        assert_eq!(harness.battery_reads(&state, [295]), [295]);
+
+        assert_eq!(take_calls(&headset), Vec::<String>::new());
+    }
+
+    #[test]
+    fn keyboard_whose_page_is_shown_is_never_asked_early() {
+        let dir = TempDir::new("early-page");
+        let (mut harness, headset, state) = headset_and_sleeper_harness(&dir, 10);
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(20);
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at_second(25);
+        take_requests(&state);
+        take_calls(&headset);
+
+        // The headset is asked at 80 s.
+        assert_eq!(harness.battery_reads(&state, 26..=85), [45, 65, 85]);
+        assert_eq!(take_calls(&headset), ["battery"]);
+    }
+
+    /// Lets the keyboard, whose level is 80 % at the start, lose a point when it
+    /// wakes at `at`, and returns what is written down of it.
+    fn readings_after_waking(
+        harness: &mut Harness,
+        state: &Mutex<SleeperState>,
+        at: u64,
+    ) -> Vec<String> {
+        {
+            let mut state = state.lock().unwrap();
+            (state.is_silent, state.percent) = (false, 79);
+        }
+        report(state, DeviceEvent::Connected);
+        harness.turn_at_second(at);
+        harness.readings(SLEEPER_KEY)
+    }
+
+    #[test]
+    fn battery_use_leaves_out_what_was_not_confirmed_before_the_keyboard_woke() {
+        let dir = TempDir::new("use-woke");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.battery_reads(&state, 1..=130);
+
+        // It slept from some moment after the read at 120 s and told nothing.
+        let readings = readings_after_waking(&mut harness, &state, 170);
+
+        assert_eq!(readings, ["0 80 battery - -", "170 79 battery 120 -"]);
+    }
+
+    #[test]
+    fn battery_use_leaves_out_what_was_not_confirmed_before_a_timeout() {
+        let dir = TempDir::new("use-timeout");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.battery_reads(&state, 1..=60);
+        state.lock().unwrap().is_silent = true;
+        harness.battery_reads(&state, 61..=200);
+        assert_eq!(harness.sleeper_view().connection, None);
+
+        let readings = readings_after_waking(&mut harness, &state, 5000);
+
+        assert_eq!(readings[1], "5000 79 battery 60 -");
+    }
+
+    #[test]
+    fn battery_use_is_not_known_when_nothing_was_heard_for_long() {
+        let dir = TempDir::new("use-unknown");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.battery_reads(&state, 1..=60);
+
+        let readings = readings_after_waking(&mut harness, &state, 1000);
+
+        assert_eq!(readings[1], "1000 79 battery - -");
+    }
+
+    #[test]
+    fn battery_use_counts_until_the_keyboard_reports_that_it_sleeps() {
+        let dir = TempDir::new("use-reported");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.battery_reads(&state, 1..=60);
+        report(&state, DeviceEvent::Disconnected);
+        harness.turn_at_second(100);
+
+        let readings = readings_after_waking(&mut harness, &state, 5000);
+
+        assert_eq!(readings[1], "5000 79 battery 100 -");
+    }
+
+    #[test]
+    fn battery_use_of_a_keyboard_ends_when_nobody_may_ask_it() {
+        let dir = TempDir::new("use-locked");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.battery_reads(&state, 1..=60);
+        harness.session(SessionState::Locked);
+        harness.battery_reads(&state, 90..=1000);
+        harness.session(SessionState::Active);
+
+        let readings = readings_after_waking(&mut harness, &state, 5000);
+
+        assert_eq!(
+            readings,
+            [
+                "0 80 battery - -",
+                "90 80 battery 60 -",
+                "5000 79 battery - -"
+            ]
+        );
     }
 
     /// What the keyboard has stored, as a whole backup.
@@ -13077,6 +13647,61 @@ mod tests {
         let view = harness.sleeper_view();
         assert_eq!(view.connection, Some(Connection::Wireless));
         assert_eq!(harness.scans.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn keyboard_that_falls_silent_after_an_arrival_is_looked_for_however_late() {
+        for is_told in [false, true] {
+            let dir = TempDir::new("sleeper-moved-late");
+            let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+            // The cable is not ready when the arrival is looked at.
+            harness.device_arrives_at(Duration::from_secs(10));
+            state.lock().unwrap().is_silent = true;
+            let on_cable = Arc::new(Mutex::new(SleeperState::default()));
+            harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &on_cable)]);
+
+            if is_told {
+                harness.turn_at_second(50);
+                report(&state, DeviceEvent::Disconnected);
+            }
+            for at in 51..80 {
+                harness.turn_at_second(at);
+            }
+
+            assert_eq!(harness.scans.load(Ordering::SeqCst), 3, "{is_told}");
+            let view = harness.sleeper_view();
+            assert_eq!(view.connection, Some(Connection::Wired), "{is_told}");
+        }
+    }
+
+    #[test]
+    fn keyboard_that_answered_after_an_arrival_is_not_looked_for_when_it_falls_silent() {
+        let dir = TempDir::new("sleeper-not-moved");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.device_arrives_at(Duration::from_secs(10));
+        assert_eq!(harness.battery_reads(&state, 11..=60), [60]);
+
+        state.lock().unwrap().is_silent = true;
+        harness.battery_reads(&state, 61..=600);
+
+        harness.assert_waits_for_sleeper(2);
+    }
+
+    #[test]
+    fn answers_to_another_program_do_not_look_for_a_waiting_keyboard_without_end() {
+        let dir = TempDir::new("sleeper-heard-often");
+        let (mut harness, state) = harness_with(&dir, FakeSleeper::waiting_with);
+        for _ in 0..100 {
+            harness.will_find(vec![FakeSleeper::waiting_with(&state)]);
+        }
+
+        for at in 6..60 {
+            report(&state, DeviceEvent::Heard);
+            harness.turn_at_second(at);
+        }
+
+        // The start, the look a little later, one after each delay and the last one.
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 3 + RETRY_DELAYS.len());
     }
 
     /// Milliseconds after the release of Caps Lock when its state was read.
