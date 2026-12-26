@@ -149,6 +149,8 @@ pub(crate) const PL: Strings = Strings {
     reason_unsupported: "Urządzenie nie ma tego ustawienia.",
     reason_protocol: "Urządzenie odpowiedziało błędem.",
     reason_transport: "Windows nie może połączyć się z urządzeniem.",
+    reason_no_backup: "Nie udało się najpierw zapisać kopii ustawień klawiatury, więc nic nie \
+                       zmieniono.",
     save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
                        (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
     save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \

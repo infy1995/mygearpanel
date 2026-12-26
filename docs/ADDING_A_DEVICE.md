@@ -178,6 +178,11 @@ A device that answers nothing while it sleeps, but surely reports
 until then, and looks for it only when its page is opened. Without that promise it is
 looked for again, as every device that stopped answering.
 
+If a change of the first kind can overwrite something that the user cannot easily
+set again, return it from `Device::backup` (and `true` from `Device::has_backup`): the
+app saves it to a file before the first change. Write into the protocol notes what is
+not in it.
+
 A keyboard gets the drawing on its page from a `KeyboardLayout` in `layout.rs`,
 returned by `Device::keyboard_layout`:
 

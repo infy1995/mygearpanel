@@ -147,6 +147,8 @@ pub(crate) const EN: Strings = Strings {
     reason_unsupported: "The device does not have this setting.",
     reason_protocol: "The device answered with an error.",
     reason_transport: "Windows could not talk to the device.",
+    reason_no_backup: "The settings of the keyboard could not be saved first, so nothing was \
+                       changed.",
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
                        (APPDATA). They last until MyGearPanel closes.",
     save_failed: "Could not save the settings file. The values last until MyGearPanel closes.",

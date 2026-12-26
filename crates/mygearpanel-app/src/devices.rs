@@ -18,8 +18,9 @@
 //!
 //! A headset that keeps its settings itself is read instead, and one that
 //! never reports on its own is asked, see the `asked` module, also for a
-//! wireless keyboard that keeps its settings and sleeps. How the levels of the
-//! batteries are written down: see the `batteries` module.
+//! wireless keyboard that keeps its settings and sleeps. What a keyboard has
+//! stored is saved before its first change: see the `backup` module. How the
+//! levels of the batteries are written down: see the `batteries` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -56,7 +57,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use std::{fs, io, mem};
+use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, KeyboardLayout,
@@ -69,7 +70,7 @@ use crate::app::Msg;
 use crate::battery_history::BatteryHistory;
 use crate::calendar::{Date, SECONDS_PER_DAY};
 use crate::control::{ControlConfig, Output};
-use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, app_data_folder};
 use crate::effects::LightsPicture;
 use crate::indicators::IndicatorStates;
 use crate::oled::{
@@ -84,6 +85,7 @@ use crate::sound_levels::NewestLevels;
 use crate::wake::{CommandInbox, Wake};
 
 mod asked;
+mod backup;
 mod batteries;
 mod controlled;
 
@@ -92,6 +94,7 @@ pub use asked::{
     ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, COLLECT_CHANGES_EVERY,
     Shown,
 };
+use backup::{Backups, ChangeError};
 use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
@@ -356,6 +359,9 @@ pub enum FailureReason {
     Protocol,
     /// Windows could not talk to the device.
     Transport,
+    /// What the device has stored could not be saved to a file first; nothing
+    /// was changed.
+    NoBackup,
 }
 
 impl FailureReason {
@@ -1190,6 +1196,8 @@ pub struct Worker<E, S> {
     lights_reported: Option<LightsPicture>,
     /// What the batteries did, and do.
     batteries: Batteries,
+    /// The backups of what keyboards have stored.
+    backups: Backups,
     /// What the indicators of the shown keyboard show, as the page knows it.
     indicators_reported: Option<(DeviceKey, IndicatorStates)>,
     /// Whether its waiting events may be from before its effect came into view,
@@ -1247,6 +1255,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             lights_in_view: None,
             lights_reported: None,
             batteries: Batteries::default(),
+            backups: Backups::default(),
             indicators_reported: None,
             has_late_events: false,
             now,
@@ -1302,7 +1311,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
-    /// connects.
+    /// connects. A change that would need a backup first is left out.
     pub fn finish(&mut self) {
         let unsent = self.remember_pending();
         if self.save_due.is_some() {
@@ -1320,7 +1329,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.environment.release_telemetry();
         for (index, setting) in unsent {
-            let result = self.send_to_device(index, setting);
+            // There is no time to read one, and a change must not end in the middle
+            // of its write.
+            if self.lacks_backup(index) {
+                self.log
+                    .note(|| format!("apply {setting:?} at exit: left out, no backup yet"));
+                continue;
+            }
+            let result = self.send_change(index, setting);
             self.log
                 .note(|| format!("apply {setting:?} at exit: {}", outcome(&result)));
         }
@@ -1651,7 +1667,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.report(failure(FailureReason::NotConnected));
             return;
         };
-        let result = self.send_to_device(index, setting);
+        let result = self.send_change(index, setting);
         self.log
             .note(|| format!("apply {setting:?}: {}", outcome(&result)));
         match result {
@@ -1682,7 +1698,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
             Err(error) => {
-                self.report(failure(FailureReason::from_error(&error)));
+                self.report(failure(error.reason()));
+                let ChangeError::Device(error) = error else {
+                    // It was not changed, and it answered.
+                    return;
+                };
                 // Nothing was sent to a device that must be asked or reports
                 // when it wakes up, and does not answer now: its handle is fine.
                 let slot = &self.slots[index];
@@ -1699,22 +1719,43 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Checks `setting` against what the device reported, then sends it;
-    /// a timeout is tried once more, except on a device that is asleep then and
-    /// reports when it wakes up.
+    /// Sends a change the user asked for, after a backup of what the device has
+    /// stored if there is one to make.
+    fn send_change(&mut self, index: usize, setting: Setting) -> Result<(), ChangeError> {
+        self.check_change(index, setting)?;
+        self.save_backup(index)?;
+        Ok(self.send_checked(index, setting)?)
+    }
+
+    /// Checks `setting` like [`Self::check_change`], then sends it.
     fn send_to_device(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
+        self.check_change(index, setting)?;
+        self.send_checked(index, setting)
+    }
+
+    /// Checks `setting` against what the device reported, and that the device is
+    /// there and may be talked to.
+    fn check_change(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
         check(setting, &slot.capabilities, &slot.supported)?;
         // Its vendor application would lose its answers to us.
         if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
             self.check_vendor_apps(self.now);
         }
+        let slot = &self.slots[index];
+        if slot.connected && slot.device.is_some() {
+            Ok(())
+        } else {
+            Err(Error::Disconnected)
+        }
+    }
+
+    /// Sends the checked `setting`; a timeout is tried once more, except on a
+    /// device that is asleep then and reports when it wakes up.
+    fn send_checked(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
         let slot = &mut self.slots[index];
         let is_tried_once = slot.reports_waking();
-        let device = match slot.device.as_mut() {
-            Some(device) if slot.connected => device,
-            _ => return Err(Error::Disconnected),
-        };
+        let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
         match device.apply(setting) {
             Err(Error::Timeout) if !is_tried_once => device.apply(setting),
             result => result,
@@ -2720,6 +2761,7 @@ pub fn spawn(
         Files {
             settings: path,
             batteries: app_data_file("battery.txt"),
+            backups: app_data_folder(),
             log: log_path(),
         },
         (oled_configs, control_configs),
@@ -2745,6 +2787,7 @@ pub fn spawn_simulated(
         Files {
             settings: Some(folder.join("settings.txt")),
             batteries: Some(folder.join("battery.txt")),
+            backups: Some(folder.to_owned()),
             log: None,
         },
         (BTreeMap::new(), BTreeMap::new()),
@@ -2756,6 +2799,8 @@ pub fn spawn_simulated(
 struct Files {
     settings: Option<PathBuf>,
     batteries: Option<PathBuf>,
+    /// The folder for the backups of keyboards.
+    backups: Option<PathBuf>,
     log: Option<PathBuf>,
 }
 
@@ -2792,6 +2837,9 @@ fn spawn_worker<E: Environment>(
             if let Some(path) = files.batteries {
                 worker.set_battery_history(BatteryHistory::load(&path, unix_time()));
             }
+            if let Some(folder) = files.backups {
+                worker.set_backup_folder(folder);
+            }
             if let Some(log) = files.log
                 && let Err(error) = worker.log_to(&log, LOG_LIMIT)
             {
@@ -2820,7 +2868,7 @@ fn utc_text(unix: u64) -> String {
 }
 
 /// Returns `ok` or the error, for the log.
-fn outcome(result: &mygearpanel_core::Result<()>) -> String {
+fn outcome<E: fmt::Display>(result: &Result<(), E>) -> String {
     match result {
         Ok(()) => "ok".to_owned(),
         Err(error) => format!("failed: {error}"),
@@ -11775,6 +11823,8 @@ mod tests {
         percent: u8,
         /// Whether it answers nothing.
         is_silent: bool,
+        /// What it has stored, for a backup; `None`: it has none to make.
+        stored: Option<&'static str>,
         /// Whether it falls asleep right after the next change.
         sleeps_after_change: bool,
         /// What it reports while it is asked next.
@@ -11910,6 +11960,18 @@ mod tests {
 
         fn keeps_settings(&self) -> bool {
             true
+        }
+
+        fn backup(&mut self) -> mygearpanel_core::Result<Option<String>> {
+            let mut state = self.state.lock().unwrap();
+            if state.stored.is_some() {
+                state.ask("backup")?;
+            }
+            Ok(state.stored.map(str::to_owned))
+        }
+
+        fn has_backup(&self) -> bool {
+            self.state.lock().unwrap().stored.is_some()
         }
 
         fn is_waiting(&self) -> bool {
@@ -12525,6 +12587,294 @@ mod tests {
         assert_eq!(take_requests(&state), ["apply", "apply"]);
         assert!(harness.worker.slots[0].device.is_none());
         assert!(harness.worker.retries.due.is_some());
+    }
+
+    /// What the keyboard has stored, as a whole backup.
+    const STORED: &str = "mygearpanel-keyboard-backup 1 0c45:80cc\nsettings 03\nend\n";
+
+    /// Starts a worker like [`sleeper_harness`] with a keyboard that has a backup
+    /// to make, and returns where the backup belongs.
+    fn backup_harness(
+        dir: &TempDir,
+        connection: Connection,
+    ) -> (Harness, Arc<Mutex<SleeperState>>, PathBuf) {
+        let (mut harness, state) = sleeper_harness(dir, connection);
+        state.lock().unwrap().stored = Some(STORED);
+        let folder = dir.0.join("backups");
+        harness.worker.set_backup_folder(folder.clone());
+        let file = folder.join("keyboard-backup-0c45-80cc.txt");
+        (harness, state, file)
+    }
+
+    /// Returns the reasons of the failures reported since the last call.
+    fn failure_reasons(harness: &Harness) -> Vec<FailureReason> {
+        let failures = failures(&harness.take_messages());
+        failures.iter().map(|failure| failure.reason).collect()
+    }
+
+    #[test]
+    fn first_change_saves_a_backup_before_it_writes() {
+        let dir = TempDir::new("backup-first");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["backup", "apply", "read"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), STORED);
+        // No temporary file is left beside it.
+        let folder = file.parent().unwrap();
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        assert_eq!(harness.sleeper_view().settings, [brightness(50)]);
+        assert_eq!(failure_reasons(&harness), []);
+    }
+
+    #[test]
+    fn change_to_the_stored_value_saves_a_backup_too() {
+        let dir = TempDir::new("backup-same-value");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+
+        harness.apply_to_sleeper(brightness(92));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["backup", "apply", "read"]);
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn second_change_makes_no_second_backup() {
+        let dir = TempDir::new("backup-second");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+        take_requests(&state);
+        state.lock().unwrap().stored = Some("changed\n");
+
+        harness.apply_to_sleeper(brightness(60));
+        harness.turn_at(Duration::from_secs(21));
+
+        assert_eq!(take_requests(&state), ["apply", "read"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), STORED);
+    }
+
+    #[test]
+    fn whole_backup_of_an_earlier_run_counts() {
+        let dir = TempDir::new("backup-earlier");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        let earlier = STORED.replace("03", "07");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &earlier).unwrap();
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["apply", "read"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), earlier);
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn file_that_is_no_whole_backup_is_left_alone_and_a_new_one_is_saved_beside_it() {
+        let cut_at_a_line_end = STORED.strip_suffix("end\n").unwrap();
+        for content in ["", "\0\0\0\0", cut_at_a_line_end] {
+            let dir = TempDir::new("backup-damaged");
+            let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
+            let third = file.with_file_name("keyboard-backup-0c45-80cc-3.txt");
+            fs::write(&file, content).unwrap();
+            fs::write(&second, content).unwrap();
+
+            harness.apply_to_sleeper(brightness(50));
+            harness.turn_at(Duration::from_secs(20));
+
+            assert_eq!(take_requests(&state), ["backup", "apply", "read"]);
+            assert_eq!(fs::read_to_string(&file).unwrap(), content);
+            assert_eq!(fs::read_to_string(&second).unwrap(), content);
+            assert_eq!(fs::read_to_string(&third).unwrap(), STORED);
+        }
+    }
+
+    #[test]
+    fn whole_second_file_counts_as_the_backup() {
+        let dir = TempDir::new("backup-second-file");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
+        fs::write(&file, "").unwrap();
+        fs::write(&second, STORED).unwrap();
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["apply", "read"]);
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn backup_that_cannot_be_read_refuses_the_change() {
+        let dir = TempDir::new("backup-unreadable");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        // Reading a folder fails, and not because nothing is there.
+        fs::create_dir_all(&file).unwrap();
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["backup"]);
+        assert_eq!(failure_reasons(&harness), [FailureReason::NoBackup]);
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn change_without_a_backup_is_refused_and_put_back() {
+        let dir = TempDir::new("backup-refused");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        // A file stands where the folder should be.
+        fs::write(file.parent().unwrap(), "").unwrap();
+        harness.take_messages();
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["backup"]);
+        let refused = DeviceFailure {
+            device: SLEEPER_KEY,
+            action: FailedAction::Apply,
+            setting: Some(SettingKind::Brightness),
+            reason: FailureReason::NoBackup,
+        };
+        assert_eq!(failures(&harness.take_messages()), [refused]);
+        let slot = &harness.worker.slots[0];
+        assert!(slot.connected && slot.device.is_some());
+        assert_eq!(slot.kept, Some(vec![brightness(92)]));
+        // The next change tries again.
+        fs::remove_file(file.parent().unwrap()).unwrap();
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(21));
+
+        assert_eq!(take_requests(&state), ["backup", "apply", "read"]);
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn change_without_a_folder_for_backups_is_refused_only_if_there_is_one_to_make() {
+        for (stored, requests, reasons) in [
+            (
+                Some(STORED),
+                &["backup"][..],
+                &[FailureReason::NoBackup][..],
+            ),
+            (None, &["apply", "read"], &[]),
+        ] {
+            let dir = TempDir::new("backup-no-folder");
+            let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+            state.lock().unwrap().stored = stored;
+
+            harness.apply_to_sleeper(brightness(50));
+            harness.turn_at(Duration::from_secs(20));
+
+            assert_eq!(take_requests(&state), requests);
+            assert_eq!(failure_reasons(&harness), reasons);
+        }
+    }
+
+    #[test]
+    fn device_without_a_backup_to_make_gets_no_file() {
+        let dir = TempDir::new("backup-none");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        state.lock().unwrap().stored = None;
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), ["apply", "read"]);
+        assert!(!file.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn keyboard_silent_during_the_backup_gets_no_change_and_no_file() {
+        for connection in [Connection::Wireless, Connection::Wired] {
+            let dir = TempDir::new("backup-silent");
+            let (mut harness, state, file) = backup_harness(&dir, connection);
+            state.lock().unwrap().is_silent = true;
+
+            harness.apply_to_sleeper(brightness(50));
+            harness.turn_at(Duration::from_secs(20));
+
+            assert_eq!(take_requests(&state), ["backup"]);
+            assert!(!file.exists());
+            assert_eq!(harness.sleeper_view().connection, None);
+            assert_eq!(failure_reasons(&harness), [FailureReason::TimedOut]);
+        }
+    }
+
+    #[test]
+    fn asleep_keyboard_refuses_a_change_and_sends_nothing_later() {
+        let dir = TempDir::new("backup-asleep");
+        let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+        fall_asleep(&mut harness, &state);
+        take_requests(&state);
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(take_requests(&state), [""; 0]);
+        assert_eq!(failure_reasons(&harness), [FailureReason::NotConnected]);
+
+        state.lock().unwrap().is_silent = false;
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at(Duration::from_secs(21));
+        harness.turn_at(Duration::from_secs(40));
+
+        let requests = take_requests(&state);
+        assert!(requests.contains(&"read"), "it is awake");
+        assert!(!requests.contains(&"backup") && !requests.contains(&"apply"));
+        assert!(!file.exists());
+        assert_eq!(harness.sleeper_view().settings, [brightness(92)]);
+    }
+
+    #[test]
+    fn change_at_the_exit_is_left_out_only_without_a_needed_backup() {
+        for (stored, in_file, requests) in [
+            (Some(STORED), None, &[][..]),
+            (Some(STORED), Some(""), &[]),
+            (Some(STORED), Some(STORED), &["apply"]),
+            (None, None, &["apply"]),
+        ] {
+            let dir = TempDir::new("backup-exit");
+            let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
+            state.lock().unwrap().stored = stored;
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if let Some(content) = in_file {
+                fs::write(&file, content).unwrap();
+            }
+            harness.worker.pending = vec![(SLEEPER_KEY, brightness(50))];
+
+            harness.worker.finish();
+
+            assert_eq!(take_requests(&state), requests);
+            assert_eq!(file.exists(), in_file.is_some());
+        }
+    }
+
+    #[test]
+    fn log_tells_of_a_backup_but_not_what_is_in_it() {
+        let dir = TempDir::new("backup-log");
+        let (mut harness, _state, file) = backup_harness(&dir, Connection::Wireless);
+        let log = dir.0.join("test.log");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+
+        harness.apply_to_sleeper(brightness(50));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert!(file.exists());
+        let text = fs::read_to_string(&log).unwrap();
+        assert!(
+            text.contains("backup of Wireless keyboard: saved"),
+            "{text}"
+        );
+        assert!(!text.contains("settings 03"), "{text}");
     }
 
     /// Milliseconds after the release of Caps Lock when its state was read.

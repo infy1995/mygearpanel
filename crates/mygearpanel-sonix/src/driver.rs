@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result, Setting,
-    SettingKind, SleepTime, Transport, WaitHandle,
+    SettingKind, SleepTime, Transport, WaitHandle, backup_text,
 };
 
 use crate::models::{Link, Model, VENDOR_ID, model_for};
@@ -27,6 +27,16 @@ const TRIES: usize = 3;
 /// How many reports one [`Device::poll_event`] reads. More than the few late
 /// replies of our own can only be answers to another program.
 const MAX_IGNORED_REPORTS: usize = 64;
+
+/// The blocks in a backup and their names there, in this order. The device info
+/// is not one of them: nothing in it can be changed.
+const BACKUP_BLOCKS: [(&str, Block); 5] = [
+    ("settings", Block::Settings),
+    ("lighting", Block::Lighting),
+    ("keys", Block::Keys),
+    ("fn-keys", Block::FnKeys),
+    ("key-colors", Block::KeyColors),
+];
 
 /// A Sonix keyboard, behind its receiver or on the cable.
 ///
@@ -174,6 +184,22 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     }
 
     fn keeps_settings(&self) -> bool {
+        true
+    }
+
+    /// The blocks are saved as the keyboard gives them. The lighting must be
+    /// changed before it is written back (sonix.md, "Lighting"), and its color
+    /// cannot be read. Macros are not read.
+    fn backup(&mut self) -> Result<Option<String>> {
+        let channel = self.awake_channel()?;
+        let mut blocks = Vec::with_capacity(BACKUP_BLOCKS.len());
+        for (name, block) in BACKUP_BLOCKS {
+            blocks.push((name, channel.read_block(block, TRIES)?));
+        }
+        Ok(Some(backup_text(&self.info, &blocks)))
+    }
+
+    fn has_backup(&self) -> bool {
         true
     }
 

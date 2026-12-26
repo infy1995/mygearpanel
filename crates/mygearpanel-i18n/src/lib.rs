@@ -413,6 +413,7 @@ mod tests {
                 strings.reason_unsupported,
                 strings.reason_protocol,
                 strings.reason_transport,
+                strings.reason_no_backup,
                 strings.save_no_location,
                 strings.save_failed,
                 strings.file_damaged,

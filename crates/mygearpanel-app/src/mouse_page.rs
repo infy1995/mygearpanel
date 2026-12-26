@@ -168,6 +168,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailureReason::Unsupported => strings.reason_unsupported,
         FailureReason::Protocol => strings.reason_protocol,
         FailureReason::Transport => strings.reason_transport,
+        FailureReason::NoBackup => strings.reason_no_backup,
     };
     format!("{action} {reason}")
 }
@@ -384,6 +385,22 @@ mod tests {
             text,
             "Could not change the polling rate. The device did not answer in time."
         );
+    }
+
+    #[test]
+    fn failure_text_without_a_backup_says_that_nothing_was_changed() {
+        let failure = DeviceFailure {
+            device: DeviceKey::new(0x0c45, 0x80cc),
+            action: FailedAction::Apply,
+            setting: Some(SettingKind::Sleep),
+            reason: FailureReason::NoBackup,
+        };
+
+        let text = problem_text(DeviceProblem::Failed(failure), Language::English.strings());
+
+        assert!(text.ends_with(
+            "The settings of the keyboard could not be saved first, so nothing was changed."
+        ));
     }
 
     #[test]

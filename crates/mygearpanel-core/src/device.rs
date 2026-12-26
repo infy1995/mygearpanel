@@ -186,6 +186,30 @@ pub trait Device {
         false
     }
 
+    /// Reads what the device has stored in the blocks that this driver knows how
+    /// to write, as text for a file ([`backup_text`](crate::backup_text)). What
+    /// the device does not give back, or the driver does not read, is missing;
+    /// the protocol notes name it. The caller saves the text before the first
+    /// change, and asks only a device that
+    /// [keeps its settings](Self::keeps_settings). It holds nothing that tells
+    /// one unit from another, such as a serial number. The default is `None`:
+    /// there is nothing to save.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails. A part
+    /// of the contents is never returned.
+    fn backup(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Tells, without asking the device, whether [`Self::backup`] has something
+    /// to save. The caller uses it when there is no time to read a backup. The
+    /// default is `false`.
+    fn has_backup(&self) -> bool {
+        false
+    }
+
     /// Returns what a keyboard looks like, for the drawing on its page, or
     /// `None` if that is not known. One with a [`Self::computer_control`] always
     /// has it. The default is `None`.

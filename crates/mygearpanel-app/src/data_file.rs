@@ -226,13 +226,18 @@ impl<T> Loaded<T> {
 /// Returns `%APPDATA%\MyGearPanel\<name>`, or `None` if `APPDATA` is not set
 /// or empty.
 pub(crate) fn app_data_file(name: &str) -> Option<PathBuf> {
+    app_data_folder().map(|folder| folder.join(name))
+}
+
+/// Returns `%APPDATA%\MyGearPanel`, or `None` if `APPDATA` is not set or empty.
+pub(crate) fn app_data_folder() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(appdata).join("MyGearPanel").join(name))
+    Some(PathBuf::from(appdata).join("MyGearPanel"))
 }
 
 /// Reads the file at `path`. Another program, e.g. a virus scanner, may hold
 /// it for a moment, so a failed read is tried again a few times.
-fn read_patiently(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn read_patiently(path: &Path) -> io::Result<Vec<u8>> {
     for _ in 1..READ_TRIES {
         match fs::read(path) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => thread::sleep(READ_PAUSE),

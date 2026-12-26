@@ -163,6 +163,19 @@ know nothing about devices, and the drivers know nothing about windows. Only
     it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
     until enough was measured the page takes the hours that a test or the maker gives
     (`rated_battery_hours` in `mygearpanel-devices`) and says so.
+    A keyboard that has a backup to make (`Device::backup`) gets one file more in the
+    same folder, `keyboard-backup-<vid>-<pid>.txt`: what it had stored before the app
+    changed it for the first time (`devices/backup.rs`). It is written whole or not
+    at all, and without it the change is refused. The first line names the format and the
+    device, the last one is `end`, and each line between is a block and its contents in
+    hexadecimal digits, with no serial number or address (`backup.rs` in `mygearpanel-core`).
+    Only a file with the right first and last line counts. Another one is left alone, and
+    the backup goes under the next free name (`-2`, `-3`, ... before `.txt`). There is one
+    backup per model, so a second keyboard of the same model on the same computer gets
+    none of its own. At the exit there is no time for a backup: a change that still needs
+    one is left out.
+    So the folder holds `app.txt`, `settings.txt`, `battery.txt`, the backups and
+    the log (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)

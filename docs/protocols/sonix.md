@@ -216,8 +216,12 @@ them.
 - **The app remembers the color** it has set and shows it as unknown otherwise. While it
   is unknown and the light has one color (rainbow `0`), nothing of the light is written
   before the user has chosen a color: any other write would replace theirs unseen.
-- **The color is the one thing that cannot be saved before the first write.** The user is
-  told so; everything else is saved.
+- **The color of the light cannot be saved before the first write**, because it cannot be
+  read. The user is told so. Macros are not in the backup either: the app does not read
+  or change them. The settings, the light, the keys with and without Fn and the key
+  colors are saved.
+- **A backup holds the blocks as they are read**, without the device info. So the
+  lighting in it must be changed before a write, like every lighting block that was read.
 - **After a lighting write** the mode is compared through the table above, and offsets
   `1..4`, `14` and `15` are left out.
 - **Tables of keys are read again right before a write**, since the configurator may

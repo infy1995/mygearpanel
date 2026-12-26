@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Connection, Device, DeviceEvent, Error, MockTransport, Result, Setting, SettingKind,
-    SleepTime, Transport, WaitHandle,
+    SleepTime, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{Link, MODELS, SonixKeyboard, model_for};
 
@@ -19,6 +19,8 @@ const LINKS: [Link; 2] = [Link::Receiver, Link::Cable];
 const READ_INFO: u8 = 0x10;
 const READ_SETTINGS: u8 = 0x11;
 const WRITE_SETTINGS: u8 = 0x21;
+/// The commands that read what a backup holds, in its order.
+const READ_BACKUP: [u8; 5] = [READ_SETTINGS, 0x13, 0x12, 0x16, 0x14];
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
 // receiver: its first packet, the only one that is read
@@ -131,6 +133,37 @@ fn replies(link: Link, command: u8, contents: &[u8]) -> Vec<Vec<u8>> {
         last[7] = 1;
     }
     replies
+}
+
+/// Queues the answers to the requests for a block that may be longer than 255
+/// bytes, which [`replies`] cannot count.
+fn push_long_block(transport: &SharedTransport, link: Link, command: u8, contents: &[u8]) {
+    let packet_len = match link {
+        Link::Receiver => 24,
+        Link::Cable => 56,
+    };
+    for (data, offset) in contents
+        .chunks(packet_len)
+        .zip((0_u16..).step_by(packet_len))
+    {
+        for mut reply in replies(link, command, data) {
+            reply[4..6].copy_from_slice(&offset.to_le_bytes());
+            transport.push_timeout();
+            transport.push(&reply);
+        }
+    }
+}
+
+/// Returns the contents of the blocks of [`READ_BACKUP`], each full of another
+/// byte.
+fn stored_blocks() -> [Vec<u8>; 5] {
+    [
+        vec![0x03; 56],
+        vec![0xFD; 16],
+        vec![0x0A; 512],
+        vec![0xB0; 512],
+        vec![0x5C; 512],
+    ]
 }
 
 /// Returns the settings block with a sleep time and a debounce level.
@@ -900,4 +933,62 @@ fn a_request_without_an_answer_on_the_cable_reports_nothing() {
 
     assert!(matches!(result, Err(Error::Timeout)));
     assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+}
+
+#[test]
+fn backup_holds_all_five_blocks() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        for (command, contents) in READ_BACKUP.into_iter().zip(stored_blocks()) {
+            push_long_block(&transport, link, command, &contents);
+        }
+
+        let text = keyboard.backup().unwrap().unwrap();
+
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "mygearpanel-keyboard-backup 1 0c45:80cc".to_owned(),
+                format!("settings {}", "03".repeat(56)),
+                format!("lighting {}", "fd".repeat(16)),
+                format!("keys {}", "0a".repeat(512)),
+                format!("fn-keys {}", "b0".repeat(512)),
+                format!("key-colors {}", "5c".repeat(512)),
+                "end".to_owned(),
+            ]
+        );
+        assert!(is_whole_backup(text.as_bytes(), keyboard.info()));
+        assert!(keyboard.has_backup());
+        // Only these are read, so not the device info, and nothing is written.
+        let mut commands: Vec<_> = transport.requests().iter().map(|&(id, _)| id).collect();
+        commands.dedup();
+        assert_eq!(commands, READ_BACKUP);
+    }
+}
+
+#[test]
+fn backup_of_a_keyboard_that_falls_silent_is_a_timeout_and_reads_no_further() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let [settings, lighting, ..] = stored_blocks();
+    push_long_block(&transport, Link::Receiver, READ_BACKUP[0], &settings);
+    push_long_block(&transport, Link::Receiver, READ_BACKUP[1], &lighting);
+    transport.push_silence(3);
+
+    let result = keyboard.backup();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 7);
+    assert_eq!(requests[4..], [(READ_BACKUP[2], 0); 3]);
+}
+
+#[test]
+fn backup_of_a_waiting_keyboard_sends_nothing() {
+    let (mut keyboard, transport) = waiting().unwrap();
+
+    let result = keyboard.backup();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(transport.requests(), []);
 }

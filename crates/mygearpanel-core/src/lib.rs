@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+mod backup;
 mod battery;
 mod capabilities;
 mod control;
@@ -33,6 +34,7 @@ mod keyboard;
 mod setting;
 mod transport;
 
+pub use backup::{backup_text, is_whole_backup};
 pub use battery::Battery;
 pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, LightingCapabilities, OledSpec,
