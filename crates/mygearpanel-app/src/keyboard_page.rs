@@ -157,12 +157,14 @@ pub(crate) fn take_over_card(
         Element::spacer(),
         button.into(),
     ]);
-    Card::new().child(row_groups(vec![vec![row]])).into()
+    Card::new().child(row).into()
 }
 
-/// Returns the largest width of the page of a keyboard with a drawing: wider than
-/// others only where the effects and the options below them need fewer rows then.
-pub(crate) fn keyboard_page_width(theme: &Theme, room: Size) -> f32 {
+/// Returns the largest width of the page of a device, the same for all of them:
+/// nothing moves when another one is chosen. The page of a keyboard with a drawing
+/// sets it: it is wider only where the effects and the options below the drawing
+/// need fewer rows then.
+pub(crate) fn device_page_width(theme: &Theme, room: Size) -> f32 {
     let inside = wide_tiles_width(EFFECT_COLUMNS, theme).max(wide_groups_width(theme));
     theme.drawing_page_width(room, card_width_around(inside, theme))
 }
@@ -363,8 +365,7 @@ fn brightness_card(
 ) -> Option<Element<Msg>> {
     brightness(view)?;
     let control = brightness_control(view.key, shown, enabled, strings);
-    let row = row_groups(vec![vec![control]]);
-    Some(Card::new().title(strings.lighting).child(row).into())
+    Some(Card::new().title(strings.lighting).child(control).into())
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
@@ -1227,13 +1228,11 @@ fn oled_card(
         interval_picker.into(),
     ]);
     let metrics = Element::column(metrics_column).spacing(Space::S);
-    let groups = vec![
-        vec![master.into(), interval.spacing(Space::S)],
-        vec![metrics],
-    ];
     let card = Card::new()
         .title(strings.oled_display)
-        .child(row_groups(groups));
+        .child(master)
+        .child(interval.spacing(Space::S))
+        .child(metrics);
     with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 

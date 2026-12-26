@@ -30,7 +30,7 @@ use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
-use crate::keyboard_page::{self, ControlledLights, LightsView, keyboard_page_width};
+use crate::keyboard_page::{self, ControlledLights, LightsView, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::low_battery::LowBatteryWatch;
@@ -40,7 +40,6 @@ use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::preferences::Preferences;
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
-use crate::setting_rows::short_row;
 use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
@@ -1723,17 +1722,16 @@ fn main_page(model: &Model) -> Element<Msg> {
     } else if let Some(device) = model.devices.get(model.selected_device) {
         sections.push(device_sections(model, device));
     }
-    // Every tab of a keyboard with a drawing, so nothing jumps between them.
-    let has_drawing = selected.is_some_and(|view| view.layout.is_some());
-    let width = if has_drawing {
-        keyboard_page_width
-    } else {
+    // Every device and every tab, so nothing jumps between them.
+    let width = if model.devices.is_empty() {
         text_page_width
+    } else {
+        device_page_width
     };
     shell(model, sections, width)
 }
 
-/// Returns the largest width of a page without a large drawing.
+/// Returns the largest width of a page without a device.
 const fn text_page_width(theme: &Theme, _room: Size) -> f32 {
     theme.metrics.content_max_width
 }
@@ -1878,7 +1876,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let switch = Switch::new(strings.show_on_taskbar, on)
                 .as_title()
                 .on_toggle(Msg::SetShowOnTaskbar(view.key, !on));
-            cards.push(Card::new().child(short_row(switch)).into());
+            cards.push(Card::new().child(switch).into());
         }
         sections.push(Element::column(cards).spacing(Space::M));
     }
@@ -3528,7 +3526,7 @@ mod tests {
     }
 
     #[test]
-    fn view_mouse_cards_are_one_column_of_limited_width() {
+    fn view_mouse_cards_are_one_column_as_wide_as_the_page() {
         let theme = Theme::dark();
         let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
         let mut root = view(&model);
@@ -3552,7 +3550,8 @@ mod tests {
             cards.windows(2).all(|pair| pair[0].bottom() < pair[1].y),
             "{cards:?}"
         );
-        let width = theme.metrics.content_max_width;
+        let width = device.rect().width;
+        assert!(width > theme.metrics.content_max_width, "{width}");
         assert!(
             cards.iter().all(|card| (card.width - width).abs() < 0.01),
             "{cards:?}"

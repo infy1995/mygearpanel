@@ -31,7 +31,8 @@ impl<Msg> Card<Msg> {
         }
     }
 
-    /// Returns the card with `title` above its children.
+    /// Returns the card with `title` above its children, or before them where the
+    /// card is wide.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
@@ -85,20 +86,25 @@ pub fn card_width_around(inside: f32, theme: &Theme) -> f32 {
 
 impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
     fn from(card: Card<Msg>) -> Self {
-        let mut children = card.children;
         let help = card.help;
         if let Some(switch) = card.switch {
             let switch = match help {
                 Some(help) => switch.help(help),
                 None => switch,
             };
-            children.insert(0, switch.into());
-            return Self::column(children)
+            let mut rows = vec![switch.into()];
+            if !card.children.is_empty() {
+                // The switch has a line of its own. In a wide card what is below it
+                // begins where the controls of the other cards do.
+                let options = Self::column(card.children).spacing(Space::M);
+                rows.push(Self::titled(Self::column(Vec::new()), options));
+            }
+            return Self::column(rows)
                 .spacing(Space::M)
                 .padding(PADDING, PADDING)
                 .background(Surface::new(SurfaceTone::Card));
         }
-        let children = Self::column(children).spacing(Space::M);
+        let children = Self::column(card.children).spacing(Space::M);
         let body = match card.title {
             Some(title) => {
                 let key = title.clone();
@@ -116,7 +122,7 @@ impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
                         .width(Length::Fill),
                     None => title,
                 };
-                Self::column(vec![title, children])
+                Self::titled(title.width(Length::Fill), children)
                     .spacing(Space::S)
                     .key(key)
             }
@@ -165,7 +171,7 @@ mod tests {
         let (element, canvas) = render(card, Size::new(300.0, 100.0), None);
 
         assert_eq!(canvas.texts(), vec!["Microphone", "Muted"]);
-        let line = &element.children()[0];
+        let line = &element.children()[0].children()[0];
         let badge = line.children()[1].rect();
         assert_eq!(badge.right(), 300.0 - theme.spacing.l);
         assert!(line.children()[0].rect().right() <= badge.x);
@@ -214,6 +220,25 @@ mod tests {
         let track = Point::new(switch.rect().right() - 5.0, help.center().y);
         assert_eq!(message_at(&element, track), Some(1));
         assert_eq!(switch.rect().right(), 300.0 - theme.spacing.l);
+    }
+
+    #[test]
+    fn wide_card_has_the_options_of_its_switch_where_other_cards_have_controls() {
+        let left = |card: Card<u8>| {
+            let (_, canvas) = render(card, Size::new(1240.0, 100.0), None);
+            let calls = canvas.calls().iter();
+            let mut places = calls.filter_map(|call| match call {
+                DrawCall::Text { text, rect, .. } if text == "Level" => Some(rect.x),
+                _ => None,
+            });
+            places.next().unwrap()
+        };
+        let titled = left(Card::new().title("Rate").child(Label::new("Level")));
+        let switch = Switch::new("Gate", true);
+        let switched = left(Card::new().switch(switch).child(Label::new("Level")));
+
+        assert_eq!(switched, titled);
+        assert!(titled > Theme::dark().metrics.title_width);
     }
 
     #[test]

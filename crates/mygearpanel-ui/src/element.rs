@@ -448,6 +448,22 @@ impl<Msg> Element<Msg> {
         grid
     }
 
+    /// Creates `content` under its `title`, or beside it where both have enough
+    /// room. All titles are then equally wide, so the content of the cards of a page
+    /// begins in one line. [`Element::spacing`] is the gap between the two while they
+    /// stand one below the other. The children and their order stay the same, so the
+    /// keyboard focus and an open popup outlive the change.
+    #[must_use]
+    pub fn titled(title: Self, content: Self) -> Self {
+        // In a row, so the title stands in the middle of the first line of controls.
+        let title = Self::row(vec![title]).align(Align::Center);
+        let mut titled = Self::column(vec![title, content]);
+        if let Content::Stack(stack) = &mut titled.content {
+            stack.is_titled = true;
+        }
+        titled
+    }
+
     /// Returns the [grid](Self::grid) with `columns` columns wherever each of them
     /// is then at least `min_width` wide. The children and their order stay the
     /// same, so the keyboard focus and an open popup outlive the change.
@@ -1246,6 +1262,7 @@ impl<Msg> Element<Msg> {
             background: None,
             shares_drag: false,
             grid: None,
+            is_titled: false,
             children,
         }))
     }
@@ -1381,7 +1398,12 @@ struct Stack<Msg> {
     /// See [`Element::grid`].
     grid: Option<Grid>,
     children: Vec<Element<Msg>>,
+    /// See [`Element::titled`].
+    is_titled: bool,
 }
+
+/// The gap between a title and the content beside it.
+const TITLE_GAP: Space = Space::Xxl;
 
 /// The columns of a stack that is a grid (see [`Element::grid`]).
 #[derive(Debug, Clone, Copy)]
@@ -1431,6 +1453,10 @@ impl<Msg> Stack<Msg> {
             // Its columns share whatever width there is.
             return Size::new(available.width, height + 2.0 * padding.height);
         }
+        if let Some((title, content)) = self.beside(inner.width, text, theme) {
+            let height = title.height.max(content.height);
+            return Size::new(available.width, height + 2.0 * padding.height);
+        }
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
         let (sizes, _) = self.child_sizes(inner, text, theme);
@@ -1458,6 +1484,16 @@ impl<Msg> Stack<Msg> {
                     x += width + gap;
                 }
                 y += height + spacing;
+            }
+            return;
+        }
+        if let Some((title, content)) = self.beside(inner.width, text, theme) {
+            let places = [
+                Rect::from_origin_size(inner.origin(), title),
+                Rect::from_origin_size(Point::new(inner.right() - content.width, inner.y), content),
+            ];
+            for (child, place) in self.children.iter_mut().zip(places) {
+                child.layout_with_ids(place, text, theme, next_id);
             }
             return;
         }
@@ -1494,6 +1530,34 @@ impl<Msg> Stack<Msg> {
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
+    }
+
+    /// Returns the sizes of a title and its content where they stand side by side
+    /// in `width`, see [`Element::titled`].
+    fn beside(
+        &self,
+        width: f32,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> Option<(Size, Size)> {
+        let metrics = &theme.metrics;
+        let content_width = width - metrics.title_width - theme.spacing.get(TITLE_GAP);
+        let [title, content] = self.children.as_slice() else {
+            return None;
+        };
+        if !self.is_titled || content_width < metrics.group_min_width {
+            return None;
+        }
+        let mut height = |child: &Element<Msg>, width| {
+            let room = Size::new(width, f32::INFINITY);
+            child.measure(room, text, theme).height
+        };
+        let title_height = height(title, metrics.title_width).max(metrics.control_height);
+        let content_height = height(content, content_width);
+        Some((
+            Size::new(metrics.title_width, title_height),
+            Size::new(content_width, content_height),
+        ))
     }
 
     /// Returns the height of every row of a grid of `columns` columns, each
@@ -1857,6 +1921,36 @@ mod tests {
 
         assert_eq!(measure(165.0), Size::new(165.0, 68.0));
         assert_eq!(measure(166.0), Size::new(166.0, 44.0));
+    }
+
+    #[test]
+    fn title_stands_beside_its_content_only_where_both_have_room() {
+        let metrics = Theme::dark().metrics;
+        let beside = metrics.title_width + 32.0 + metrics.group_min_width;
+        let titled = || Element::titled(block(40.0, 10.0), block(10.0, 50.0)).spacing(Space::S);
+        let places = |width| {
+            let root = laid_out(titled(), Size::new(width, 200.0));
+            let [title, content] = root.children() else {
+                panic!("a title and its content");
+            };
+            (title.children()[0].rect(), content.rect())
+        };
+        let measure = |width| {
+            let size = Size::new(width, f32::INFINITY);
+            titled().measure(size, &mut RecordingCanvas::new(), &Theme::dark())
+        };
+
+        let (title, content) = places(beside);
+        assert_eq!((content.x, content.y), (metrics.title_width + 32.0, 0.0));
+        assert_eq!(content.right(), beside);
+        // In the middle of the first line of controls.
+        assert_eq!(title.center().y, metrics.control_height / 2.0);
+        assert_eq!(measure(beside).height, 50.0);
+
+        let (title, content) = places(beside - 1.0);
+        assert_eq!((title.x, title.y), (0.0, 0.0));
+        assert_eq!((content.x, content.y), (0.0, 18.0));
+        assert_eq!(measure(beside - 1.0).height, 68.0);
     }
 
     /// Returns where the content of a page 760 wide begins and ends in a region

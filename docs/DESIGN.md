@@ -100,11 +100,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab with things that are rarely changed ("Device") comes last.
 - **Wide windows**: the content stops growing and stands in the middle of the
-  panel (`Element::content_width`); room beside it stays empty. A page stops
-  at `content_max_width`. All tabs of a keyboard with a drawing get wider, but
-  only where the effects and the options below the drawing then need fewer rows
-  (`keyboard_page_width`): a larger drawing alone would push them down. From
-  there the width follows the window, its height too
+  panel (`Element::content_width`); room beside it stays empty. The settings
+  and a page without a device stop at `content_max_width`. The pages of all devices
+  get wider, all of them equally, so nothing moves when another device or tab is
+  chosen. A keyboard with a drawing decides where: only where the effects and the
+  options below the drawing then need fewer rows (`device_page_width`); a larger
+  drawing alone would push them down. From there the width follows the window, its
+  height too
   (`Theme::drawing_page_width`). The first free space stays on the right
   (`content_slack`): a new window looks like a narrow one.
 - **Cards**: one column, all as wide as the content. A page of a device is
@@ -117,10 +119,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   card it takes the place of the title (`Card::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
-- **Inside a wide card** names stay close to their controls: groups of rows
-  stand side by side (`row_groups` in `setting_rows.rs`), or a row keeps the
-  width it has on other pages (`short_row`). `Element::grid` with `widens_to`
-  does this from the width alone, never from the device, and keeps the order of
+- **Inside a wide card** the title stands on the left and its controls beside it, so
+  the controls of all cards begin in one line and end at the right edge
+  (`Element::titled`, which `Card` uses). A `Switch` keeps its track at the right
+  edge, under the other tracks and the fields; what belongs to it begins below in
+  the line of the controls. Nothing stands alone in the middle of a card. In a card
+  without a title, groups of rows stand side by side (`row_groups` in
+  `setting_rows.rs`), or a row keeps the width of a narrow page (`short_row`). All
+  this follows from the width alone, never from the device, and keeps the order of
   the controls, so the focus is not lost while the window is resized.
 - **Only what applies**: a card shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a

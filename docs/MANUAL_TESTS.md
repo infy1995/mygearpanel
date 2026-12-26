@@ -371,14 +371,15 @@ still to be done by hand.
     window: the page follows and stops at its ends. Click above and below the
     thumb: the page moves by nearly its height. Open an explanation and use the
     bar: it closes. On the page of a mouse make the window higher: the bar goes
-    and nothing else moves (in a wide window the page of a keyboard with a drawing
-    also gets wider with the height). With more devices than fit, the list in the sidebar has a bar of its own.
+    and nothing else moves (in a wide window the page also gets wider with the
+    height). With more devices than fit, the list in the sidebar has a bar of its own.
 41. **Maximized window.** Maximize the window on a large screen: the page stands in
     the middle, and "Effect" of a keyboard with a drawing fits without scrolling.
     Go through the tabs, choices and effects: nothing jumps. Drag the edge of the
     window slowly from narrow to wide and back, once with an explanation open:
     nothing flickers, and what was chosen, focused or open stays so. Do it also
-    with a mouse and in the settings.
+    with a mouse, a headset and in the settings. Choose the devices one after the
+    other: all pages are equally wide.
 42. **Locked desktop with the Corsair K100 RGB.** With MyGearPanel in control, give
     the letter A other work, choose "Wave" and press Windows + L: the wave goes on.
     Type the password on the lock screen, also with the letter A: every key writes what

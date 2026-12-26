@@ -61,8 +61,8 @@ pub(crate) fn wide_groups_width(theme: &Theme) -> f32 {
     theme.columns_width(GROUPS_BESIDE, theme.metrics.group_min_width, GROUP_GAP)
 }
 
-/// Returns `row` never wider than on a page without a large drawing, so what is
-/// at its right end stays near its name.
+/// Returns `row` never wider than on a narrow page, so what is at its right end
+/// stays near its name.
 pub(crate) fn short_row(row: impl Into<Element<Msg>>) -> Element<Msg> {
     let row: Element<Msg> = row.into();
     row.max_width_from_theme(|theme| theme.metrics.content_max_width)

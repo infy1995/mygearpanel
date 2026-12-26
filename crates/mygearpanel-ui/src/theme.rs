@@ -381,7 +381,7 @@ pub struct Metrics {
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,
-    /// Largest width of the content of a page with a drawing of a keyboard, see
+    /// Largest width of the content of a page of a device, see
     /// [`Theme::drawing_page_width`].
     pub drawing_page_max_width: f32,
     /// How much wider such a page may be than the window is high, so what is
@@ -395,6 +395,8 @@ pub struct Metrics {
     pub tile_min_width: f32,
     /// Smallest width of a group of names and controls beside another group.
     pub group_min_width: f32,
+    /// Width of the title of a card that has its controls beside it.
+    pub title_width: f32,
     /// Largest width of a popup.
     pub popup_max_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
@@ -534,6 +536,7 @@ impl Theme {
                 content_slack: 48.0,
                 tile_min_width: 120.0,
                 group_min_width: 500.0,
+                title_width: 280.0,
                 popup_max_width: 360.0,
                 row_label_width: 160.0,
                 key_sample_width: 52.0,
@@ -561,12 +564,13 @@ impl Theme {
         }
     }
 
-    /// Returns the largest width of a page with a drawing of a keyboard. `room` is
-    /// as wide as the place for the content and as high as the window.
+    /// Returns the largest width of a page with a drawing of a keyboard; the pages
+    /// of other devices are as wide. `room` is as wide as the place for the content
+    /// and as high as the window.
     ///
     /// The larger drawing pushes down what is below it. That pays only where the
     /// controls there need fewer rows, from a page of `useful` on: with less room
-    /// the page is as wide as every other one. From there it grows with the window
+    /// the page is as wide as one without a device. From there it grows with the window
     /// up to [`Metrics::drawing_page_max_width`].
     #[must_use]
     pub fn drawing_page_width(&self, room: Size, useful: f32) -> f32 {

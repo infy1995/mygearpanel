@@ -2851,28 +2851,72 @@ fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
 }
 
 #[test]
-fn page_is_in_the_middle_and_wider_only_with_a_drawing() {
+fn page_is_in_the_middle_and_equally_wide_for_every_device() {
     let k100 = devices_in(SampleState::Keyboard).remove(0);
     let metrics = Theme::dark().metrics;
     let (normal, wide) = (metrics.content_max_width, metrics.drawing_page_max_width);
     let large = LARGE_WINDOW;
     let middle = f32::midpoint(metrics.sidebar_width, large.width);
-    for (device, tabs, width) in [
-        (k100, 3, wide),
-        (apex_pro(), 2, wide),
-        (steelseries_keyboard(), 1, normal),
-        (mouse(), 1, normal),
+    let place = |width: f32| (middle - width / 2.0, width);
+    let headset = devices_in(SampleState::Headset).remove(0);
+    let is_k100 = |device: &DeviceView| device.key == k100.key;
+    for (device, tabs) in [
+        (k100.clone(), 3),
+        (apex_pro(), 2),
+        (steelseries_keyboard(), 1),
+        (mouse(), 1),
+        (headset, 4),
     ] {
-        let mut app = app_in(large, &device, tabs == 3);
+        let mut app = app_in(large, &device, is_k100(&device));
         for tab in 0..tabs {
             app.worker(Msg::SelectTab(tab));
-            let place = (middle - width / 2.0, width);
-            assert_eq!(page_place(&app), place, "{}, tab {tab}", device.info.name);
+            let name = &device.info.name;
+            assert_eq!(page_place(&app), place(wide), "{name}, tab {tab}");
         }
+        app.worker(Msg::ShowPage(Page::Settings));
+        assert_eq!(page_place(&app), place(normal), "the settings");
+        app.worker(Msg::ShowPage(Page::Main));
         app.program.resize(WINDOW_SIZE, &mut app.canvas);
         assert_eq!(page_place(&app).1, normal, "{}", device.info.name);
         let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
         assert_eq!(page_place(&app).0, left, "{}", device.info.name);
+    }
+}
+
+#[test]
+fn focus_stays_where_it_is_when_the_controls_move_beside_their_titles() {
+    let headset = devices_in(SampleState::Headset).remove(0);
+    // The exact value in a card with a title, the level below a switch.
+    for device in [mouse(), headset] {
+        let mut app = app_in(WINDOW_SIZE, &device, false);
+        let slider = app.sliders()[0];
+        app.focus_element(slider);
+        let left = |app: &TestApp| app.program.root().find(slider).unwrap().rect().x;
+        let narrow = left(&app);
+
+        app.program.resize(LARGE_WINDOW, &mut app.canvas);
+        assert!(left(&app) > narrow + app.program.theme().metrics.title_width);
+        assert!(app.has_focus(slider), "{}", device.info.name);
+        app.program.resize(WINDOW_SIZE, &mut app.canvas);
+        assert!(app.has_focus(slider), "{}", device.info.name);
+    }
+}
+
+#[test]
+fn controls_of_a_mouse_and_a_headset_never_end_lower_because_the_page_is_wider() {
+    let headset = devices_in(SampleState::Headset).remove(0);
+    for (device, tabs) in [(mouse(), 1), (headset, 4)] {
+        for tab in 0..tabs {
+            let mut app = app_in(WINDOW_SIZE, &device, false);
+            app.worker(Msg::SelectTab(tab));
+            let normal = controls_end(&app);
+            for size in WINDOWS {
+                app.program.resize(size, &mut app.canvas);
+                let end = controls_end(&app);
+                let name = &device.info.name;
+                assert!(end <= normal, "{name}, tab {tab}, {size:?}: {end}");
+            }
+        }
     }
 }
 

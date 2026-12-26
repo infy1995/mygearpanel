@@ -171,8 +171,8 @@ struct Scale {
 
 impl Scale {
     /// Returns the scale of a map of `units` that is `width` wide. What is on
-    /// the keys grows less than the keys, and only on a map wider than a page
-    /// without a large drawing.
+    /// the keys grows less than the keys, and only on a map wider than a
+    /// narrow page.
     fn new(width: f32, units: f32, theme: &Theme) -> Self {
         let growth = (width / theme.metrics.content_max_width).max(1.0);
         Self {
