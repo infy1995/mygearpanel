@@ -257,6 +257,18 @@ still to be done by hand.
     colors. Change the speed and the colors of each: it goes on without a jump. "Include edge, logo and
     wheel" works with each. Note the processor load of MyGearPanel in Task
     Manager with a fast rain and while you type quickly with "Ripple".
+32. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
+    control, open the tab "Lighting" and compare the drawing with the keyboard:
+    colors, edge, logo and ring agree. Choose each effect: the drawing moves
+    like the keyboard; with "Key glow" and "Ripple" it shows sample keys, not the
+    ones you press. Note the processor load of MyGearPanel in Task Manager with a
+    fast wave while the page is in view, and that it falls with the tab "Keys",
+    behind another active window, minimized, and with "Static" to 0 %. Turn
+    "Animation effects" off in the settings of Windows: the drawing stands still,
+    the keyboard goes on. Turn it on again, lock and unlock the desktop, then let
+    the computer sleep and wake it, each with a moving effect in view: the
+    drawing goes on without a click. Repeat at 125 % and 150 % scaling: every
+    sign on the keys can be read.
 
 ## Results
 

@@ -544,6 +544,72 @@ impl Scene<'_> {
         }
     }
 
+    /// Returns the colors of a small still picture of the effect: a row of
+    /// keys, or the way of the colors through the time when all keys have the
+    /// same one.
+    #[must_use]
+    pub fn sample(&self, own: &LightFrame) -> Vec<RgbColor> {
+        let rows = self.layout.rows;
+        let is_key = |part: &&KeyboardPart| part.kind == PartKind::Key;
+        // Only this row is worked out.
+        let widest = (0..rows.len()).max_by_key(|&row| rows[row].iter().filter(is_key).count());
+        let Some(row) = widest else {
+            return Vec::new();
+        };
+        let layout = KeyboardLayout {
+            rows: &rows[row..=row],
+            ..*self.layout
+        };
+        let mut keys: Vec<_> = layout.parts().filter(|part| is_key(part)).collect();
+        keys.sort_by_key(|part| part.place.x);
+        let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
+        let period = self.effect.period();
+        let scene = Scene {
+            layout: &layout,
+            ..*self
+        };
+        let at = |elapsed, part: PartId, presses: &[Press]| {
+            scene.picture(own, elapsed, presses).frame.color(part)
+        };
+        match self.effect.kind {
+            EffectKind::Breathing | EffectKind::ColorCycle => (0..count)
+                .zip(&keys)
+                .map(|(step, part)| at(period * step / count.max(1), part.id, &[]))
+                .collect(),
+            _ => {
+                // A quarter of the way the line is in the middle and a ring is
+                // still bright.
+                let time = period + period / 4;
+                let press_at = |place: usize, age| {
+                    let part = keys.get(keys.len() * place / 4)?.id;
+                    let at = time.saturating_sub(age);
+                    Some(Press { part, at })
+                };
+                let presses: Vec<_> = if self.effect.kind == EffectKind::KeyGlow {
+                    // Three keys, one after the other.
+                    let ages = [period / 2, Duration::ZERO, period / 4];
+                    let ages = (1..).zip(ages);
+                    ages.filter_map(|(place, age)| press_at(place, age))
+                        .collect()
+                } else {
+                    press_at(2, period / 4).into_iter().collect()
+                };
+                let mut own = own.clone();
+                if !matches!(
+                    self.effect.kind,
+                    EffectKind::Static | EffectKind::Wave | EffectKind::Spiral
+                ) {
+                    // So small, the effect must stand out from the user's colors.
+                    for part in &keys {
+                        own.set(part.id, blend(own.color(part.id), BLACK, WHOLE / 2));
+                    }
+                }
+                let frame = scene.picture(&own, time, &presses).frame;
+                keys.iter().map(|part| frame.color(part.id)).collect()
+            }
+        }
+    }
+
     /// Tells whether the effect changes `part`.
     fn takes_part(&self, part: &KeyboardPart) -> bool {
         let is_key = matches!(part.kind, PartKind::Key | PartKind::Fixed)
@@ -1372,5 +1438,26 @@ mod tests {
     #[test]
     fn press_debug_does_not_name_the_key() {
         assert_eq!(format!("{:?}", press(A, 5)), "Press");
+    }
+
+    #[test]
+    fn scene_sample_differs_between_the_effects() {
+        let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+        let samples = EffectKind::ALL.map(|kind| {
+            let scene = Scene {
+                layout: &LAYOUT,
+                effect: LightEffect {
+                    kind,
+                    ..LightEffect::default()
+                },
+                includes_all: false,
+            };
+            scene.sample(&own)
+        });
+
+        for (at, sample) in samples.iter().enumerate() {
+            assert!(sample.len() > 10);
+            assert!(!samples[..at].contains(sample), "{:?}", EffectKind::ALL[at]);
+        }
     }
 }

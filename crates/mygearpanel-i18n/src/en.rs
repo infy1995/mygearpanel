@@ -264,8 +264,8 @@ pub(crate) const EN: Strings = Strings {
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
         keyboard and replaces the colors of single keys. \
-        Color cycle, Wave and Spiral cover these colors, but the drawing still shows them and you \
-        can change them. All other effects start from them.",
+        Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\". \
+        Color cycle, Wave and Spiral cover your colors, all other effects start from them.",
     whole_keyboard: "Whole keyboard",
     parts_selected,
     several_colors: "several colors",

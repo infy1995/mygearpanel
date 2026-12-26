@@ -42,7 +42,65 @@ impl Color {
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
     }
+
+    /// Returns the opaque color between this one (`share` 0.0) and `other`
+    /// (1.0).
+    #[must_use]
+    pub fn mix(self, other: Self, share: f32) -> Self {
+        let share = share.clamp(0.0, 1.0);
+        let mix = |from: u8, to: u8| {
+            let (from, to) = (f32::from(from), f32::from(to));
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "between two bytes, so it is one"
+            )]
+            {
+                (from + (to - from) * share).round() as u8
+            }
+        };
+        Self::rgba(
+            mix(self.r, other.r),
+            mix(self.g, other.g),
+            mix(self.b, other.b),
+            255,
+        )
+    }
+
+    /// Returns the WCAG 2 contrast ratio of two opaque colors (1 to 21).
+    #[must_use]
+    pub fn contrast(self, other: Self) -> f32 {
+        let (first, second) = (self.luminance(), other.luminance());
+        (first.max(second) + 0.05) / (first.min(second) + 0.05)
+    }
+
+    /// Returns the WCAG 2 relative luminance of an opaque color.
+    fn luminance(self) -> f32 {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.040_45 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(self.r) + 0.7152 * channel(self.g) + 0.0722 * channel(self.b)
+    }
+
+    /// Returns this color as text on `background`: as it is when that can be
+    /// read, otherwise with as much of `text` in it as it needs.
+    #[must_use]
+    pub fn readable_on(self, background: Self, text: Self) -> Self {
+        const STEPS: u8 = 8;
+        (0..STEPS)
+            .map(|step| self.mix(text, f32::from(step) / f32::from(STEPS)))
+            .find(|color| color.contrast(background) >= MIN_CONTRAST)
+            .unwrap_or(text)
+    }
 }
+
+/// The contrast every text needs (WCAG AA).
+const MIN_CONTRAST: f32 = 4.5;
 
 /// A character of the system icon font, e.g. [`Glyph::MOUSE`].
 ///
@@ -578,7 +636,7 @@ mod tests {
             // The detail line of a selected sidebar item.
             blend(colors.accent_subtle, colors.sidebar),
         ] {
-            let ratio = contrast_ratio(colors.text_muted, background);
+            let ratio = colors.text_muted.contrast(background);
 
             assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
         }
@@ -589,7 +647,7 @@ mod tests {
         let colors = Theme::dark().colors;
 
         for background in [colors.accent, colors.accent_hover, colors.accent_pressed] {
-            let ratio = contrast_ratio(colors.text_on_accent, background);
+            let ratio = colors.text_on_accent.contrast(background);
 
             assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
         }
@@ -599,7 +657,7 @@ mod tests {
     fn theme_warning_text_on_a_card_has_enough_contrast() {
         let colors = Theme::dark().colors;
 
-        let ratio = contrast_ratio(colors.warning, colors.surface);
+        let ratio = colors.warning.contrast(colors.surface);
 
         assert!(ratio >= 4.5, "contrast {ratio:.2}");
     }
@@ -609,7 +667,7 @@ mod tests {
         let colors = Theme::dark().colors;
         let background = blend(colors.warning_subtle, colors.surface);
 
-        let ratio = contrast_ratio(colors.text, background);
+        let ratio = colors.text.contrast(background);
 
         assert!(ratio >= 4.5, "contrast {ratio:.2}");
     }
@@ -653,22 +711,23 @@ mod tests {
         )
     }
 
-    /// Returns the WCAG 2 contrast ratio of two opaque colors (1 to 21).
-    fn contrast_ratio(first: Color, second: Color) -> f64 {
-        let (first, second) = (luminance(first), luminance(second));
-        (first.max(second) + 0.05) / (first.min(second) + 0.05)
+    #[test]
+    fn color_contrast_goes_from_1_to_21() {
+        let (black, white) = (Color::from_hex(0), Color::from_hex(0xFF_FF_FF));
+
+        assert!((black.contrast(white) - 21.0).abs() < 0.01);
+        assert!((white.contrast(white) - 1.0).abs() < 0.01);
     }
 
-    /// Returns the WCAG 2 relative luminance of an opaque color.
-    fn luminance(color: Color) -> f64 {
-        let channel = |value: u8| {
-            let value = f64::from(value) / 255.0;
-            if value <= 0.040_45 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    #[test]
+    fn color_readable_on_keeps_a_readable_color_and_lightens_a_dark_one() {
+        let (black, white) = (Color::from_hex(0), Color::from_hex(0xFF_FF_FF));
+        let (yellow, blue) = (Color::from_hex(0xFF_FF_00), Color::from_hex(0x00_00_FF));
+
+        assert_eq!(yellow.readable_on(black, white), yellow);
+        let light_blue = blue.readable_on(black, white);
+        assert!(light_blue.contrast(black) >= 4.5);
+        assert!(light_blue.b > light_blue.r, "still blue: {light_blue:?}");
+        assert!(white.readable_on(white, black).contrast(white) >= 4.5);
     }
 }

@@ -3,7 +3,9 @@
 //! The drawing is the menu: the card below it shows only what belongs to the
 //! part picked there. It is always as tall as its tallest content.
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, Shortcut};
+use mygearpanel_core::{
+    KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, PartName, Shortcut,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
@@ -89,9 +91,16 @@ impl KeysPage<'_> {
     /// user changed.
     fn drawing_card(&self) -> Element<Msg> {
         let editor = self.editor;
+        // The ring is no key: here the wheel is as large as with it.
+        let mut all = self.layout.parts();
+        let ring = all.find(|part| part.label == PartLabel::Named(PartName::WheelRing));
         let parts = key_parts(self.layout)
             .map(|part| {
-                map_part(part, self.strings)
+                let is_wheel = self.layout.wheel_button == Some(part.id);
+                let place = ring
+                    .filter(|_| is_wheel)
+                    .map_or(part.place, |ring| ring.place);
+                map_part(&KeyboardPart { place, ..*part }, self.strings)
                     .marked(self.is_changed(part.id))
                     .selected(editor.part() == Some(part.id))
             })

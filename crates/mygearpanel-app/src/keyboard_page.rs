@@ -3,24 +3,26 @@
 //! Composes `mygearpanel_ui` widgets only; every text comes from `Strings`.
 //! When the keyboard is not connected, controls stay visible and disabled.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, Lighting, PartId, PartKind, PartLabel,
-    PartName, RgbColor, Setting, SettingKind,
+    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind,
+    PartLabel, PartName, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    Slider, Switch,
+    Slider, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Color, Element, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
-use crate::effects::{Direction, EffectKind, LightEffect, Speed, WaveColors};
+use crate::effects::{Direction, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::light_preview::preview;
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, ProfileMsg};
@@ -319,27 +321,23 @@ fn brightness_card(
     Some(Card::new().title(strings.lighting).child(control).into())
 }
 
-/// Returns the drawing of a keyboard with the colors of its lights and what is
-/// picked on it.
+/// Returns the drawing of a keyboard whose lights have the colors of `frame`,
+/// with the parts of `picked` outlined.
 fn lights_map(
     layout: &'static KeyboardLayout,
-    color_of: impl Fn(PartId) -> RgbColor,
+    frame: &LightFrame,
+    picked: &BTreeSet<PartId>,
     strings: &Strings,
-    is_picked: impl Fn(PartId) -> bool,
 ) -> PartMap {
-    let parts = layout
-        .parts()
-        .map(|part| {
-            let light = ui_color(color_of(part.id));
-            map_part(part, strings)
-                .light(Some(light))
-                .selected(is_picked(part.id))
-        })
-        .collect();
-    PartMap::new(map_size(layout), parts)
+    let parts = layout.parts().map(|part| {
+        map_part(part, strings)
+            .light(Some(ui_color(frame.color(part.id))))
+            .selected(picked.contains(&part.id))
+    });
+    PartMap::new(map_size(layout), parts.collect())
 }
 
-const fn ui_color(color: RgbColor) -> Color {
+pub(crate) const fn ui_color(color: RgbColor) -> Color {
     Color::rgba(color.r, color.g, color.b, 255)
 }
 
@@ -359,8 +357,12 @@ pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
         f32::from(place.width),
         f32::from(place.height),
     );
-    if part.kind == PartKind::Edge {
-        return MapPart::strip(rect);
+    match part.kind {
+        PartKind::Edge => return MapPart::strip(rect),
+        PartKind::Light if part.label != PartLabel::Named(PartName::WheelRing) => {
+            return MapPart::strip(rect).named(part_label(part.label, strings));
+        }
+        _ => {}
     }
     let PartLabel::Named(name) = part.label else {
         return MapPart::new(rect, part_label(part.label, strings));
@@ -439,13 +441,14 @@ fn drawing_card(
     } = lights;
     let enabled = view.connection.is_some();
     let picked = selection.parts();
-    let map = lights_map(
-        layout,
-        |part| control.color_of(part),
-        strings,
-        |part| picked.contains(&part),
-    )
-    .enabled(enabled);
+    let own = control.frame(layout);
+    let map = lights_map(layout, &own, picked, strings).enabled(enabled);
+    // The user's own colors stand still while they are being chosen.
+    let map = if enabled && lights.view() == LightsView::Effect && lights.moves() {
+        map.moving(preview(layout, control.effect, control.effect_all, own))
+    } else {
+        map
+    };
     let map = if enabled {
         let is_empty = picked.is_empty();
         map.cursor(selection.cursor())
@@ -517,7 +520,7 @@ pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
 /// tall as the taller of both, so nothing moves with a choice.
 fn lights_card(
     view: &DeviceView,
-    layout: &KeyboardLayout,
+    layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     brightness: Brightness,
     strings: &Strings,
@@ -563,11 +566,14 @@ fn lights_card(
     let colors = || color_rows(view, layout, lights, brightness, strings);
     let body = match shown {
         LightsView::Colors => colors(),
-        LightsView::Effect => effect_rows(view, control.effect, strings),
+        LightsView::Effect => effect_rows(view, layout, control, control.effect, strings),
     };
     let body = Element::column(body).spacing(Space::M);
-    let others = [colors(), effect_rows(view, tallest, strings)]
-        .map(|rows| Element::column(rows).spacing(Space::M));
+    let others = [
+        colors(),
+        effect_rows(view, layout, control, tallest, strings),
+    ]
+    .map(|rows| Element::column(rows).spacing(Space::M));
     Card::new()
         .child(titled_row(head))
         .child(body.room_for(others.into()))
@@ -680,23 +686,34 @@ fn lighting_card(
 
 /// Returns the lighting effects, with `effect` chosen, and only the options
 /// it has.
-fn effect_rows(view: &DeviceView, effect: LightEffect, strings: &Strings) -> Vec<Element<Msg>> {
+fn effect_rows(
+    view: &DeviceView,
+    layout: &'static KeyboardLayout,
+    control: &ControlConfig,
+    effect: LightEffect,
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
     let key = view.key;
     let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
+    let own = control.frame(layout);
+    let kinds = EffectKind::ALL.map(|kind| {
+        let effect = LightEffect { kind, ..effect };
+        let scene = Scene {
+            layout,
+            effect,
+            includes_all: false,
+        };
+        let colors = scene.sample(&own).into_iter().map(ui_color).collect();
+        let tile = Tile::colors(colors, effect_name(kind, strings));
+        (tile, change(effect))
+    });
+    let mut all = EffectKind::ALL.iter();
+    let chosen = all.position(|&kind| kind == effect.kind);
     // One row would be too wide for the smallest window.
     let half = EffectKind::ALL.len().div_ceil(2);
-    let kinds = EffectKind::ALL.chunks(half).map(|kinds| {
-        let options = kinds.iter().map(|&kind| {
-            let msg = change(LightEffect { kind, ..effect });
-            (effect_name(kind, strings).to_owned(), msg)
-        });
-        let chosen = kinds.iter().position(|&kind| kind == effect.kind);
-        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
-        choices.enabled(enabled).into()
-    });
-    let kinds = Element::column(kinds.collect()).spacing(Space::S);
-    let mut rows = vec![kinds.key(strings.effect)];
+    let kinds = Tiles::new(kinds, half, chosen.unwrap_or(usize::MAX)).enabled(enabled);
+    let mut rows = vec![Element::from(kinds).key(strings.effect)];
     if effect.kind == EffectKind::Static {
         return rows;
     }

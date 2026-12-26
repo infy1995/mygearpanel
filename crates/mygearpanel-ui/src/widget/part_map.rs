@@ -1,6 +1,8 @@
 //! A drawing of a device whose parts are picked: the keys of a keyboard.
 
+use std::fmt;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
 use crate::element::{Area, Draw, Element, Pick, State};
@@ -10,8 +12,18 @@ use crate::theme::{Color, Glyph, TextRole, Theme};
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
 
-/// Height of the band that shows the light of a part, in DIPs.
-const BAND: f32 = 4.0;
+/// Size of the dot on a part that was changed, in DIPs.
+const DOT: f32 = 4.0;
+
+/// How much of its light the face of a key takes: the key is dark and what
+/// is on it shines.
+const TINT: f32 = 0.16;
+
+/// How far the glow round a light that is no key reaches, in DIPs.
+const GLOW: f32 = 2.5;
+
+/// Opacity of that glow.
+const GLOW_ALPHA: u8 = 56;
 
 /// Overlaps up to this are rounding, in the unit of the map.
 const TOUCHING: f32 = 0.01;
@@ -51,7 +63,8 @@ impl MapPart {
         }
     }
 
-    /// Creates a part that is only a light, without a face or a label.
+    /// Creates a part that is only a light, without a face. It can get a label
+    /// with [`MapPart::named`], which then shines itself.
     #[must_use]
     pub fn strip(rect: Rect) -> Self {
         Self {
@@ -70,6 +83,13 @@ impl MapPart {
         }
     }
 
+    /// Returns the part with `label` on it.
+    #[must_use]
+    pub fn named(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
+    }
+
     /// Returns the part as a circle, e.g. a wheel seen from above.
     #[must_use]
     pub const fn round(mut self) -> Self {
@@ -84,8 +104,8 @@ impl MapPart {
         self
     }
 
-    /// Returns the part showing the color of its light. A part without one
-    /// shows no band: its color is not known.
+    /// Returns the part lit in the color `light`: what is on a key shines in
+    /// it, over a dark face. A part without a light has a plain face.
     #[must_use]
     pub const fn light(mut self, light: Option<Color>) -> Self {
         self.light = light;
@@ -164,13 +184,35 @@ pub enum MapPick {
 ///
 /// With [`PartMap::on_pick`] a click picks a part and a frame drawn with the
 /// mouse picks all it touches. The map is one stop for the Tab key; the arrow
-/// keys move from part to part ([`PartMap::cursor`]).
+/// keys move from part to part ([`PartMap::cursor`]). Lit parts
+/// ([`MapPart::light`]) show their colors, also ones that move
+/// ([`PartMap::moving`]).
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
     parts: Vec<MapPart>,
     cursor: Option<usize>,
     enabled: bool,
+    movement: Option<Movement>,
+}
+
+/// The lights of all parts at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapLights {
+    /// The color of each part, in the order of the map.
+    pub colors: Vec<Color>,
+    /// How long they stay; `None` when nothing moves any more.
+    pub next_in: Option<Duration>,
+}
+
+/// Says what the lights show at a time.
+#[derive(Clone)]
+struct Movement(Rc<dyn Fn(Duration) -> MapLights>);
+
+impl fmt::Debug for Movement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Movement")
+    }
 }
 
 impl PartMap {
@@ -182,7 +224,17 @@ impl PartMap {
             parts,
             cursor: None,
             enabled: true,
+            movement: None,
         }
+    }
+
+    /// Returns the map with lights that move: `lights` says what they show at
+    /// a time (see [`Draw::advance`]). Until it moves the map shows the start.
+    #[must_use]
+    pub fn moving(mut self, lights: impl Fn(Duration) -> MapLights + 'static) -> Self {
+        self.movement = Some(Movement(Rc::new(lights)));
+        self.advance(Duration::ZERO);
+        self
     }
 
     /// Returns the map with the arrow keys at the part with index `cursor`.
@@ -327,100 +379,128 @@ impl PartMap {
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
-        let colors = &theme.colors;
-        let face = match (part.selected, self.enabled, is_framed) {
-            (true, true, _) => colors.accent,
-            (_, true, true) => colors.control_hover,
-            _ => colors.control,
-        };
         let radius = match part.shape {
             Shape::Key => theme.radii.small,
             Shape::Round => theme.radii.full,
-            Shape::Strip => {
-                let fill = part.light.unwrap_or(face);
-                canvas.fill_rect(rect, theme.radii.small, Fill::Solid(fill));
-                Self::paint_outline(part, rect, theme.radii.small, is_framed, canvas, theme);
-                return;
-            }
-            Shape::Ring(thickness) => {
-                let width = thickness * scale;
-                let light = Stroke::solid(part.light.unwrap_or(face), width);
-                let middle = (rect.width - width) / 2.0;
-                canvas.arc(rect.center(), middle, 0.0, 360.0, light);
-                Self::paint_outline(part, rect, theme.radii.full, is_framed, canvas, theme);
+            Shape::Strip | Shape::Ring(_) => {
+                self.paint_light(part, (rect, scale), is_framed, canvas, theme);
                 return;
             }
         };
+        let (face, sign) = self.key_colors(part, is_framed, theme);
         canvas.fill_rect(rect, radius, Fill::Solid(face));
-        let (_, below) = rect.split_top(rect.height - BAND - GAP);
-        if let Some(light) = part.light {
-            // On the accent color a band of the same color would be lost.
-            let side = if part.shape == Shape::Round {
-                rect.width / 3.0
+        if part.selected {
+            let color = if self.enabled {
+                if part.light.is_none() {
+                    canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
+                }
+                theme.colors.accent
             } else {
-                BAND
+                theme.colors.text_muted
             };
-            let band = Rect::new(rect.x + side, below.y, rect.width - 2.0 * side, BAND);
-            canvas.fill_rect(
-                band.inset(-GAP, -GAP),
-                radius,
-                Fill::Solid(colors.background),
-            );
-            canvas.fill_rect(band, radius, Fill::Solid(light));
+            paint_outline(rect, radius, color, canvas, theme);
         }
-        let color = match (part.selected, self.enabled) {
-            (true, true) => colors.text_on_accent,
-            (_, true) => colors.text,
-            (_, false) => colors.text_muted,
-        };
-        let sign = if part.light.is_some() {
-            Rect::new(rect.x, rect.y, rect.width, rect.height - BAND - 2.0 * GAP)
-        } else {
-            rect
-        };
-        part.paint_sign(sign, color, canvas, theme);
+        part.paint_sign(rect, sign, canvas, theme);
         if part.marked {
             let (right, top) = if part.shape == Shape::Round {
-                (rect.center().x + BAND / 2.0, rect.y + GAP)
+                (rect.center().x + DOT / 2.0, rect.y + 2.0 * GAP)
             } else {
-                (rect.right() - GAP, rect.y + GAP)
+                (rect.right() - 2.0 * GAP, rect.y + 2.0 * GAP)
             };
-            let dot = Rect::new(right - BAND, top, BAND, BAND);
-            canvas.fill_rect(dot, theme.radii.full, Fill::Solid(color));
+            let dot = Rect::new(right - DOT, top, DOT, DOT);
+            canvas.fill_rect(dot, theme.radii.full, Fill::Solid(sign));
         }
     }
 
-    /// Paints the outline of a light that is picked or lies in the frame.
-    fn paint_outline(
+    /// Returns the colors of the face of a key and of what is on it.
+    fn key_colors(&self, part: &MapPart, is_framed: bool, theme: &Theme) -> (Color, Color) {
+        let colors = &theme.colors;
+        let plain = if is_framed {
+            colors.control_hover
+        } else {
+            colors.control
+        };
+        match part.light {
+            _ if !self.enabled => (colors.control, colors.text_muted),
+            None => (plain, colors.text),
+            Some(light) => {
+                let dark = if is_framed { plain } else { colors.background };
+                let face = dark.mix(light, TINT);
+                (face, light.readable_on(face, colors.text))
+            }
+        }
+    }
+
+    /// Paints a part that is only a light.
+    fn paint_light(
+        &self,
         part: &MapPart,
-        rect: Rect,
-        radius: f32,
+        (rect, scale): (Rect, f32),
         is_framed: bool,
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
-        if !part.selected && !is_framed {
-            return;
-        }
-        // Lights often have a color close to the accent.
-        let color = if part.selected {
-            theme.colors.text
-        } else {
-            theme.colors.accent
+        let colors = &theme.colors;
+        let light = match part.light {
+            Some(light) if self.enabled => light,
+            // Still there, but as dim as everything else.
+            Some(light) => colors.control.mix(light, 0.5),
+            None => colors.control,
         };
-        let width = theme.metrics.focus_width;
-        canvas.stroke_rect(
-            rect.inset(-width / 2.0, -width / 2.0),
-            radius,
-            Stroke::solid(color, width),
-        );
+        let has_glow = self.enabled && part.light.is_some();
+        let glow = light.with_alpha(GLOW_ALPHA);
+        let radius = if let Shape::Ring(thickness) = part.shape {
+            let width = thickness * scale;
+            let middle = (rect.width - width) / 2.0;
+            let mut arc = |color, width| {
+                let stroke = Stroke::solid(color, width);
+                canvas.arc(rect.center(), middle, 0.0, 360.0, stroke);
+            };
+            if has_glow {
+                arc(glow, width + 2.0 * GLOW);
+            }
+            arc(light, width);
+            theme.radii.full
+        } else {
+            let radius = theme.radii.small;
+            if part.label.is_empty() {
+                if has_glow {
+                    canvas.fill_rect(rect.inset(-GLOW, -GLOW), radius, Fill::Solid(glow));
+                }
+                canvas.fill_rect(rect, radius, Fill::Solid(light));
+            } else {
+                // The label itself is the light, e.g. a logo.
+                let text = light.readable_on(colors.surface, colors.text);
+                part.paint_sign(rect, text, canvas, theme);
+            }
+            radius
+        };
+        // Lights often have a color close to the accent.
+        if part.selected {
+            paint_outline(rect.inset(-GAP, -GAP), radius, colors.text, canvas, theme);
+        } else if is_framed {
+            paint_outline(rect.inset(-GAP, -GAP), radius, colors.accent, canvas, theme);
+        }
     }
+}
+
+/// Paints an outline of `color` inside `rect`.
+fn paint_outline(rect: Rect, radius: f32, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
+    let width = theme.metrics.focus_width;
+    canvas.stroke_rect(
+        rect.inset(width / 2.0, width / 2.0),
+        radius,
+        Stroke::solid(color, width),
+    );
 }
 
 impl MapPart {
     /// Paints the icon or the label into `rect`. Both shrink with the window
     /// instead of losing a part.
     fn paint_sign(&self, rect: Rect, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
+        if self.icon.is_none() && self.label.is_empty() {
+            return;
+        }
         if let Some(icon) = self.icon {
             let size = theme.metrics.icon_size.min(rect.height * ICON_PART);
             canvas.icon(icon, rect, size, color);
@@ -442,6 +522,14 @@ impl MapPart {
 }
 
 impl Draw for PartMap {
+    fn advance(&mut self, time: Duration) -> Option<Duration> {
+        let lights = (self.movement.as_ref()?.0)(time);
+        for (part, color) in self.parts.iter_mut().zip(lights.colors) {
+            part.light = Some(color);
+        }
+        lights.next_in
+    }
+
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = available.width.min(theme.metrics.content_max_width);
         let height = if self.size.width > 0.0 {
@@ -497,6 +585,7 @@ impl Draw for PartMap {
 mod tests {
     use super::super::test_support::{measure, render};
     use super::*;
+    use crate::canvas::{DrawCall, RecordingCanvas};
 
     /// Three keys in a row and one below the first.
     fn rects() -> Vec<Rect> {
@@ -637,25 +726,24 @@ mod tests {
         let (_, canvas) = render::<()>(PartMap::new(SIZE, parts), Size::new(400.0, 200.0), None);
 
         assert_eq!(canvas.texts(), ["Q", "W"]);
-        let has =
-            |wanted: &dyn Fn(&crate::canvas::DrawCall) -> bool| canvas.calls().iter().any(wanted);
+        let has = |wanted: &dyn Fn(&DrawCall) -> bool| canvas.calls().iter().any(wanted);
         assert!(has(&|call| matches!(
             call,
-            crate::canvas::DrawCall::Icon {
+            DrawCall::Icon {
                 glyph: Glyph::TURN,
                 ..
             }
         )));
         assert!(has(&|call| matches!(
             call,
-            crate::canvas::DrawCall::Arc { stroke, .. } if stroke.color == light
+            DrawCall::Arc { stroke, .. } if stroke.color == light
         )));
     }
 
     #[test]
     fn part_map_shows_the_cursor_only_with_the_focus() {
         let paint = |focused| {
-            let mut canvas = crate::canvas::RecordingCanvas::new();
+            let mut canvas = RecordingCanvas::new();
             let state = State {
                 focused,
                 ..State::default()
@@ -668,7 +756,7 @@ mod tests {
             );
             let strokes = canvas.calls().iter();
             strokes
-                .filter(|call| matches!(call, crate::canvas::DrawCall::StrokeRect { .. }))
+                .filter(|call| matches!(call, DrawCall::StrokeRect { .. }))
                 .count()
         };
 
@@ -685,17 +773,72 @@ mod tests {
     }
 
     #[test]
-    fn part_map_shows_labels_lights_and_the_picked_part() {
-        let light = Color::rgba(1, 2, 3, 255);
+    fn part_map_lights_the_label_and_outlines_the_picked_part() {
+        let light = Color::rgba(255, 200, 0, 255);
         let mut map = map();
         map.parts[0] = map.parts[0].clone().light(Some(light)).selected(true);
 
         let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
 
         assert_eq!(canvas.texts(), ["Q", "W", "E", "A"]);
-        let fills = canvas.fill_colors();
-        assert_eq!(fills.iter().filter(|&&color| color == light).count(), 1);
-        assert!(fills.contains(&Theme::dark().colors.accent));
+        let colors = Theme::dark().colors;
+        assert_eq!(label_colors(&canvas)[..2], [light, colors.text]);
+        assert!(!canvas.fill_colors().contains(&colors.accent));
+        let outlines = canvas.calls().iter().filter(
+            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == colors.accent),
+        );
+        assert_eq!(outlines.count(), 1);
+    }
+
+    /// Returns the colors of the painted labels.
+    fn label_colors(canvas: &RecordingCanvas) -> Vec<Color> {
+        let calls = canvas.calls().iter();
+        calls
+            .filter_map(|call| match call {
+                DrawCall::Text { style, .. } => Some(style.color),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn part_map_label_can_be_read_in_every_light() {
+        let steps = [0, 40, 85, 128, 170, 255];
+        let theme = Theme::dark();
+        for (r, g, b) in steps
+            .iter()
+            .flat_map(|&r| steps.map(|g| (r, g)))
+            .flat_map(|(r, g)| steps.map(|b| (r, g, b)))
+        {
+            let light = Color::rgba(r, g, b, 255);
+            let part = MapPart::new(Rect::default(), "Q").light(Some(light));
+            for is_framed in [false, true] {
+                let (face, sign) = map().key_colors(&part, is_framed, &theme);
+
+                assert!(sign.contrast(face) >= 4.5, "{light:?} on {face:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn part_map_moves_its_lights_and_says_when_they_change_again() {
+        let colors = |time: Duration| {
+            let red = u8::try_from(time.as_secs()).unwrap() + 200;
+            vec![Color::rgba(red, 200, 200, 255); 4]
+        };
+        let mut map = map().moving(move |time| MapLights {
+            colors: colors(time),
+            next_in: (time < Duration::from_secs(5)).then_some(Duration::from_secs(1)),
+        });
+        assert_eq!(map.parts[3].light, Some(Color::rgba(200, 200, 200, 255)));
+
+        assert_eq!(
+            map.advance(Duration::from_secs(4)),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(map.parts[3].light, Some(Color::rgba(204, 200, 200, 255)));
+        assert_eq!(map.advance(Duration::from_secs(5)), None);
+        assert_eq!(self::map().advance(Duration::ZERO), None);
     }
 
     #[test]

@@ -27,9 +27,10 @@ conflict, lightness wins or the owner decides.
   absent, the session is locked, the computer sleeps or the vendor application
   runs. The only other timers are the refresh of an OLED display that the user
   turned on, a macro while it plays, a lighting effect that the user chose while it
-  moves (at most 20 pictures a second), and the sign of life for a keyboard that the
-  user gave to MyGearPanel (every 50 seconds; without it the keyboard takes the
-  control back).
+  moves (at most 20 pictures a second), the same effect on the drawing of the
+  keyboard while that is in view in the active window, and the sign of life for
+  a keyboard that the user gave to MyGearPanel (every 50 seconds; without it the
+  keyboard takes the control back).
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no

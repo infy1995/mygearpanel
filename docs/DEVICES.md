@@ -84,7 +84,9 @@ profile button, and that function can be given to any other key that can be
 changed. The colors can stay as they are, breathe, or give way to a color cycle,
 a wave or a spiral. Rain, a sweeping line or twinkling keys can go over them, and
 pressed keys can glow or send out a ring. For these two MyGearPanel remembers a
-pressed key until its light has faded, for about 2 seconds at most.
+pressed key until its light has faded, for about 2 seconds at most. The drawing
+on the tab "Lighting" shows the colors and the chosen effect as they move; for the
+effects that follow the keys it shows sample keys, never those you press.
 
 ## Untested
 

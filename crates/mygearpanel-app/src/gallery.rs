@@ -421,6 +421,10 @@ fn part_maps() -> Element<Msg> {
                 .light(light),
             MapPart::ring(Rect::new(400.0, -5.0, 130.0, 130.0), 18.0).light(light),
             MapPart::strip(Rect::new(0.0, 100.0, 395.0, 20.0)).light(light),
+            MapPart::new(Rect::new(540.0, 0.0, 95.0, 90.0), "R"),
+            MapPart::strip(Rect::new(640.0, 0.0, 145.0, 90.0))
+                .named("Logo")
+                .light(light),
         ]
     };
     let size = Size::new(1000.0, 120.0);
@@ -433,12 +437,13 @@ fn part_maps() -> Element<Msg> {
 /// Returns tiles with the first one chosen, and disabled ones.
 fn tiles() -> Element<Msg> {
     let tiles = || {
+        let colors = SWATCH_COLORS.map(Color::from_hex).into();
         [
-            (Glyph::KEYBOARD, "Keyboard"),
-            (Glyph::MUSIC, "Media"),
-            (Glyph::RECORD, "Macro"),
+            Tile::new(Glyph::KEYBOARD, "Keyboard"),
+            Tile::new(Glyph::MUSIC, "Media"),
+            Tile::colors(colors, "Colors"),
         ]
-        .map(|(icon, name)| (Tile::new(icon, name), gallery_msg(GalleryMsg::SelectTab(0))))
+        .map(|tile| (tile, gallery_msg(GalleryMsg::SelectTab(0))))
     };
     equal_row(vec![
         Tiles::new(tiles(), 3, 0).into(),

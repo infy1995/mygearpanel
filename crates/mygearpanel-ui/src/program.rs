@@ -18,6 +18,7 @@
 use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Adjust, Area, Draft, Edit, Element, Interaction, Pick, WidgetId};
@@ -188,6 +189,9 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
+    /// How long things have moved so far (see [`Program::advance`]).
+    time: Duration,
+    next_picture: Option<Duration>,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -213,6 +217,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
+            time: Duration::ZERO,
+            next_picture: None,
         }
     }
 
@@ -379,6 +385,25 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .filter(|&(id, _)| Some(id) == before)
             .and_then(|(_, draft)| Some((self.focused?, draft)));
         self.settle();
+    }
+
+    /// Returns when the next picture of something that moves is due, from the
+    /// last one; `None` while nothing in view moves, and no timer is needed.
+    pub const fn next_picture(&self) -> Option<Duration> {
+        self.next_picture
+    }
+
+    /// Moves on what moves, `by` the time since the last picture. The window
+    /// must be painted again.
+    pub fn advance(&mut self, by: Duration) {
+        self.time = self.time.saturating_add(by);
+        self.show_picture();
+    }
+
+    /// Brings what moves to the current time.
+    fn show_picture(&mut self) {
+        let view = Rect::from_origin_size(Point::default(), self.viewport);
+        self.next_picture = self.root.advance(self.time, view);
     }
 
     /// Paints the whole window: background, tree and focus ring.
@@ -776,6 +801,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             let rect = Rect::new(0.0, -scroll, self.viewport.width, height);
             self.root.layout(rect, text, &self.theme);
         }
+        self.show_picture();
     }
 
     /// Drops the focus, typed digits and mouse press whose element is gone
@@ -897,6 +923,8 @@ fn next_focus(ids: &[WidgetId], current: Option<WidgetId>, backwards: bool) -> O
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::mpsc;
 
     use super::*;
@@ -1045,6 +1073,65 @@ mod tests {
 
             assert_eq!(program.model(), &2, "{event:?}");
         }
+    }
+
+    /// Something that changes every 100 ms, `top` DIPs down the page.
+    struct Clock(Rc<Cell<Duration>>);
+
+    impl Draw for Clock {
+        fn measure(&self, _: Size, _: &mut dyn TextMeasure, _: &Theme) -> Size {
+            Size::new(10.0, 10.0)
+        }
+
+        fn paint(&self, _: Rect, _: &mut dyn Canvas, _: &Theme, _: State) {}
+
+        fn advance(&mut self, time: Duration) -> Option<Duration> {
+            self.0.set(time);
+            Some(Duration::from_millis(100))
+        }
+    }
+
+    /// Returns a program whose clock is `top` DIPs down the page, and what
+    /// the clock shows.
+    fn clock_program(top: f32) -> (Program<u32, Msg>, Rc<Cell<Duration>>) {
+        let shown = Rc::new(Cell::new(Duration::ZERO));
+        let clock = shown.clone();
+        let view = move |_: &u32| {
+            let above = Element::spacer().height(Length::Fixed(top));
+            Element::column(vec![above, Element::leaf(Clock(clock.clone()))])
+        };
+        let mut program = Program::new(0, |_, _| (), view, Theme::dark());
+        program.resize(Size::new(100.0, 50.0), &mut RecordingCanvas::new());
+        (program, shown)
+    }
+
+    #[test]
+    fn program_moves_on_what_moves_also_after_a_rebuild() {
+        let step = Duration::from_millis(100);
+        let (mut program, shown) = clock_program(0.0);
+        assert_eq!(program.next_picture(), Some(step));
+
+        program.advance(step);
+        program.advance(step);
+        assert_eq!(shown.get(), 2 * step);
+
+        shown.set(Duration::ZERO);
+        program.dispatch(Msg::Add(1), &mut RecordingCanvas::new());
+        assert_eq!(shown.get(), 2 * step, "the new view goes on");
+        assert_eq!(program.next_picture(), Some(step));
+    }
+
+    #[test]
+    fn program_needs_no_pictures_of_what_is_scrolled_out_of_view_or_stands_still() {
+        let mut text = RecordingCanvas::new();
+        let (mut program, _) = clock_program(100.0);
+        assert_eq!(program.next_picture(), None);
+
+        program.handle(InputEvent::PointerMoved(Point::new(5.0, 5.0)), &mut text);
+        program.handle(InputEvent::Wheel { notches: -9.0 }, &mut text);
+        assert!(program.next_picture().is_some());
+
+        assert_eq!(self::program().0.next_picture(), None);
     }
 
     #[test]

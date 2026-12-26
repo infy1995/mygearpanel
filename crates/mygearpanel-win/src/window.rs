@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use mygearpanel_ui::shell::{ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
@@ -24,22 +25,23 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, HTCLIENT,
     IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MINMAXINFO,
     MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST,
-    WM_SETCURSOR, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
-    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    PostQuitMessage, RegisterClassExW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -98,6 +100,11 @@ const MISSED_SUSPEND_TIMER: usize = 7;
 const MISSED_RESUME_TIMER: usize = 8;
 /// The app window's timer that tries to add the tray icon again.
 pub(crate) const TRAY_RETRY_TIMER: usize = 9;
+/// The timer for the next picture of something that moves in the window.
+const PICTURE_TIMER: usize = 10;
+
+/// The shortest time between two pictures: no eye needs more of them.
+const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -639,6 +646,11 @@ impl SessionPause {
         self.locked || self.suspended
     }
 
+    /// Returns whether the session runs again after it `was_paused`.
+    const fn has_resumed(&self, was_paused: bool) -> bool {
+        was_paused && !self.is_paused()
+    }
+
     /// Updates lock/suspend flags from `(msg, wparam)` and returns the
     /// Win32 `LRESULT` if `msg` is a session or power broadcast.
     fn apply(&mut self, msg: u32, wparam: WPARAM) -> Option<LRESULT> {
@@ -682,6 +694,8 @@ struct WindowState<Model, Msg> {
     session: SessionPause,
     /// Whether the app was last told that the window is on the screen.
     visible: bool,
+    /// When [`PICTURE_TIMER`] was started, while it runs.
+    picture_since: Option<Instant>,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -692,12 +706,15 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         shell_host: ShellHost<Msg>,
         config: &WindowConfig,
     ) -> Result<Self, Error> {
+        let mut painter = PaintTarget::new(&config.theme)?;
+        // Not on the screen yet (see `follow_visibility`).
+        painter.text().keep_layouts(false);
         Ok(Self {
             program,
             receiver,
             hooks,
             shell_host,
-            painter: PaintTarget::new(&config.theme)?,
+            painter,
             min_size: config.min_size,
             icon: config.icon,
             icons: None,
@@ -705,6 +722,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             tracking_mouse: false,
             session: SessionPause::default(),
             visible: false,
+            picture_since: None,
         })
     }
 
@@ -747,6 +765,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 self.dispatch(event);
             }
         }
+        if self.session.has_resumed(was_paused) {
+            // Only a paint starts the timer for what moves.
+            invalidate(hwnd);
+        }
         Some(override_result.unwrap_or(result))
     }
 
@@ -782,6 +804,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             return;
         };
         self.visible = visible;
+        // Nothing is held for a window that nobody sees.
+        self.painter.text().keep_layouts(visible);
         let event = if visible {
             state.on_window_visible.clone()
         } else {
@@ -899,6 +923,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 self.paint(hwnd);
                 Some(LRESULT(0))
             }
+            _ if self.handle_picture_message(hwnd, msg, wparam) => Some(LRESULT(0)),
             // The whole client area is painted by Direct2D; erasing it
             // first would only flicker. Until the first frame the default
             // handling fills it with the background color of the class.
@@ -1093,7 +1118,70 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             .paint(hwnd, self.dpi, program.theme(), |canvas, _| {
                 program.paint(canvas);
             });
+        self.wait_for_picture(hwnd);
     }
+
+    /// Starts the timer for the next picture of what moves, if anything does.
+    ///
+    /// Only a painted window asks for it, so nothing runs while it is hidden or
+    /// minimized. Neither does it behind another window, e.g. a game: the
+    /// picture stands still until the window is active again.
+    fn wait_for_picture(&mut self, hwnd: HWND) {
+        let Some(next) = self.program.next_picture() else {
+            return;
+        };
+        // Unlike the foreground window it is known during an unlock, and
+        // `WM_SETFOCUS` tells when it comes back.
+        // SAFETY: plain query without arguments.
+        let is_active = unsafe { GetFocus() } == hwnd;
+        let is_running = self.picture_since.is_some();
+        if is_running || !is_active || self.session.is_paused() || !shows_animations() {
+            return;
+        }
+        let pause = next.max(MIN_PICTURE_TIME).as_millis();
+        let pause = u32::try_from(pause).unwrap_or(u32::MAX);
+        // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+        let timer = unsafe { SetTimer(Some(hwnd), PICTURE_TIMER, pause, None) };
+        self.picture_since = (timer != 0).then(Instant::now);
+    }
+
+    /// Handles the messages that make what moves go on. Returns whether `msg`
+    /// is one of them.
+    fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+        match msg {
+            WM_TIMER if wparam.0 == PICTURE_TIMER => {
+                stop_timer(hwnd, PICTURE_TIMER);
+                // Painting the next picture starts the timer again.
+                if let Some(since) = self.picture_since.take() {
+                    self.program.advance(since.elapsed());
+                    invalidate(hwnd);
+                }
+                true
+            }
+            WM_SETFOCUS => {
+                invalidate(hwnd);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Tells whether the user lets Windows show animations ("Animation effects"
+/// in the settings of Windows).
+fn shows_animations() -> bool {
+    let mut is_on = BOOL::default();
+    let answer = (&raw mut is_on).cast();
+    // SAFETY: this query writes one BOOL, for which `answer` has room.
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(answer),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    result.is_ok() && is_on.as_bool()
 }
 
 /// Shows `hwnd`, also when it is hidden or minimized, and brings it to the
@@ -1465,6 +1553,30 @@ mod tests {
         assert_eq!(missed_timer(WM_PAINT), None);
         assert_eq!(missed_message(SETTLE_TIMER), None);
         assert_eq!(missed_message(NOTIFY_TIMER), None);
+    }
+
+    #[test]
+    fn session_resumes_once_when_neither_locked_nor_asleep() {
+        let resumed = |messages: &[(u32, u32)]| {
+            let mut pause = SessionPause::default();
+            let results = messages.iter().map(|&(msg, event)| {
+                let was_paused = pause.is_paused();
+                pause.apply(msg, WPARAM(event as usize)).unwrap();
+                pause.has_resumed(was_paused)
+            });
+            results.collect::<Vec<_>>()
+        };
+        let lock = (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        let unlock = (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK);
+        let sleep = (WM_POWERBROADCAST, PBT_APMSUSPEND);
+        let wake = (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC);
+
+        assert_eq!(resumed(&[lock, unlock, unlock]), [false, true, false]);
+        assert_eq!(resumed(&[sleep, wake, wake]), [false, true, false]);
+        assert_eq!(
+            resumed(&[lock, sleep, wake, unlock]),
+            [false, false, false, true]
+        );
     }
 
     #[test]

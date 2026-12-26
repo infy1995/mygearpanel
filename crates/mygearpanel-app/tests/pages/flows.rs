@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use mygearpanel_app::app::{
     self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
@@ -1145,6 +1146,19 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert_eq!(config(&app).effect.to_string(), text);
     assert_eq!(app.model().selection.parts().len(), 1);
 
+    // The drawing plays what moves, only where it is shown.
+    app.click(strings.effect_wave);
+    assert!(app.program.next_picture().is_some());
+    let shown = app.painted().fill_colors();
+    app.program.advance(Duration::from_secs(1));
+    assert_ne!(app.painted().fill_colors(), shown);
+    app.worker(Msg::SelectTab(1));
+    assert_eq!(app.program.next_picture(), None, "another tab");
+    app.worker(Msg::SelectTab(0));
+    app.worker(Msg::ShowLights(LightsView::Effect));
+    app.click(strings.effect_static);
+    assert_eq!(app.program.next_picture(), None, "nothing moves");
+
     // The colors keep the height of the page too.
     app.worker(Msg::ShowLights(LightsView::Colors));
     assert_eq!(end(&app), height);
@@ -1904,9 +1918,15 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
     assert!(!app.shows(strings.effect_wave));
     assert!(app.shows(strings.deselect) && app.shows(strings.undo));
     assert_eq!(app.model().selection.parts().len(), 1);
+    assert_eq!(
+        app.program.next_picture(),
+        None,
+        "the own colors stand still"
+    );
 
     for pick in ["W", strings.group_arrows] {
         app.click(strings.effect);
+        assert!(app.program.next_picture().is_some());
         app.click(pick);
         assert!(app.shows(strings.deselect), "{pick}");
     }

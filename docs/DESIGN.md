@@ -114,7 +114,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   wheel or the lock on the drawing, and the one card below it belongs to the
   picked part: names in a column on the left, controls beside them. A part with
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
-  word stands in the card below and is its accessible name.
+  word stands in the card below and is its accessible name. On a lit drawing
+  what is on a key shines in the color of the key over a dark face, lightened
+  as far as it needs to be read; a picked part has an outline, so its color
+  stays visible. The glow round a light stays inside the drawing.
+- **Movement** is only for what moves on the device too (a lighting effect on
+  the drawing), never decoration. It stops when the page is not in view or the
+  window is not active, and stands still when Windows shows no animations.
 - **Explanations** are hidden: a card shows its name and its controls, and
   a help button beside the name (`Card::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,
@@ -138,7 +144,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
-| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph over a short name |
+| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | a value from a range | `Slider` plus `NumberField` for the exact value |

@@ -38,6 +38,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
@@ -324,6 +325,14 @@ pub trait Draw {
 
     /// Paints into `rect`, looking the way `state` asks for.
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State);
+
+    /// Goes to the picture that belongs to `time` after the start of the app,
+    /// for elements that move. Returns how long it stays; `None` when nothing
+    /// moves any more until the next view.
+    fn advance(&mut self, time: Duration) -> Option<Duration> {
+        let _ = time;
+        None
+    }
 
     /// Returns the part of `rect` along which the mouse picks a value, for
     /// adjustable elements (see [`Element::on_adjust`]).
@@ -644,6 +653,24 @@ impl<Msg> Element<Msg> {
         match &self.content {
             Content::Leaf(_) => &[],
             Content::Stack(stack) => &stack.children,
+        }
+    }
+
+    /// Brings what moves in the visible part `view` to `time` (see
+    /// [`Draw::advance`]). Returns when the next picture is due, from then;
+    /// `None` when nothing in view moves. It needs a layout.
+    pub fn advance(&mut self, time: Duration, view: Rect) -> Option<Duration> {
+        let view = self.scroll.map_or(view, |scroll| scroll.view);
+        match &mut self.content {
+            Content::Leaf(draw) => {
+                let rect = self.rect;
+                let is_in_view = rect.y < view.bottom() && view.y < rect.bottom();
+                is_in_view.then(|| draw.advance(time)).flatten()
+            }
+            Content::Stack(stack) => {
+                let children = stack.children.iter_mut();
+                children.filter_map(|child| child.advance(time, view)).min()
+            }
         }
     }
 

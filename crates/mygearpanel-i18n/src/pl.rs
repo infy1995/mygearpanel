@@ -269,8 +269,8 @@ pub(crate) const PL: Strings = Strings {
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
-        Zmiana kolorów, Fala i Spirala zasłaniają te kolory, ale rysunek nadal je pokazuje \
-        i możesz je zmieniać. Pozostałe efekty z nich korzystają.",
+        Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”. \
+        Zmiana kolorów, Fala i Spirala zasłaniają Twoje kolory, pozostałe efekty z nich korzystają.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
     several_colors: "różne kolory",

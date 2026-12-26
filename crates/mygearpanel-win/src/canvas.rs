@@ -210,15 +210,10 @@ impl<'a> D2dCanvas<'a> {
         // this width never wraps because of rounding. Trimmed text never
         // wraps, so it has none and is trimmed (and clipped) at the rect.
         let slack = if trimmed { 0.0 } else { 0.5 };
-        let Ok(layout) =
-            self.text
-                .layout(text, family, style, rect.width + 2.0 * slack, rect.height)
-        else {
+        let size = (rect.width + 2.0 * slack, rect.height);
+        let Ok(layout) = self.text.layout(text, family, style, size, trimmed) else {
             return;
         };
-        if trimmed {
-            self.text.trim_to_one_line(&layout, family, style);
-        }
         let brush = self.solid(style.color);
         let options = if trimmed {
             D2D1_DRAW_TEXT_OPTIONS_CLIP

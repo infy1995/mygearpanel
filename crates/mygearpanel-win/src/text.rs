@@ -1,4 +1,5 @@
-//! Text with DirectWrite: font selection, measuring and a cache of formats.
+//! Text with DirectWrite: font selection, measuring and a cache of formats and
+//! laid out texts.
 
 use std::collections::HashMap;
 
@@ -21,6 +22,13 @@ use crate::Error;
 /// Largest width or height handed to DirectWrite; it rejects infinity.
 const MAX_EXTENT: f32 = 100_000.0;
 
+/// How many laid out texts are kept: more than the fullest page paints. Each
+/// takes about 19 KB.
+const MAX_LAYOUTS: usize = 300;
+
+/// How many sizes of texts are kept; they are small.
+const MAX_SIZES: usize = 1000;
+
 /// Which font family a format uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Family {
@@ -30,14 +38,20 @@ pub(crate) enum Family {
     Icon,
 }
 
-/// The DirectWrite factory, the chosen font families and the text formats
-/// created so far.
+/// The DirectWrite factory, the chosen font families, and the text formats
+/// and layouts created so far.
 pub(crate) struct TextSystem {
     factory: IDWriteFactory,
     text_family: HSTRING,
     icon_family: HSTRING,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
     signs: HashMap<FormatKey, IDWriteInlineObject>,
+    /// Laying a text out costs more than painting it, and the next picture of
+    /// something that moves has the same texts.
+    layouts: HashMap<LayoutKey, IDWriteTextLayout>,
+    /// The sizes of measured texts, without their layouts.
+    sizes: HashMap<LayoutKey, Size>,
+    keeps_layouts: bool,
 }
 
 impl TextSystem {
@@ -58,18 +72,56 @@ impl TextSystem {
             icon_family,
             formats: HashMap::new(),
             signs: HashMap::new(),
+            layouts: HashMap::new(),
+            sizes: HashMap::new(),
+            keeps_layouts: true,
         })
     }
 
+    /// Keeps laid out texts from now on (the default), or drops them and keeps
+    /// no more, for a window that is not on the screen.
+    pub(crate) fn keep_layouts(&mut self, keeps: bool) {
+        self.keeps_layouts = keeps;
+        if !keeps {
+            self.layouts = HashMap::new();
+            self.sizes = HashMap::new();
+        }
+    }
+
     /// Returns a layout of `text` in `style`, `max_width` wide and
-    /// `max_height` high, centred vertically.
+    /// `max_height` high, centred vertically. With `is_trimmed` it is a single
+    /// line that ends with an ellipsis where it does not fit.
     pub(crate) fn layout(
         &mut self,
         text: &str,
         family: Family,
         style: &TextStyle,
-        max_width: f32,
-        max_height: f32,
+        (max_width, max_height): (f32, f32),
+        is_trimmed: bool,
+    ) -> Result<IDWriteTextLayout, Error> {
+        let key = LayoutKey::new(text, family, style, (max_width, max_height), is_trimmed);
+        if let Some(layout) = self.layouts.get(&key) {
+            return Ok(layout.clone());
+        }
+        let layout = self.new_layout(text, family, style, (max_width, max_height))?;
+        if is_trimmed {
+            self.trim_to_one_line(&layout, family, style);
+        }
+        if self.keeps_layouts {
+            if self.layouts.len() >= MAX_LAYOUTS {
+                self.layouts.clear();
+            }
+            self.layouts.insert(key, layout.clone());
+        }
+        Ok(layout)
+    }
+
+    fn new_layout(
+        &mut self,
+        text: &str,
+        family: Family,
+        style: &TextStyle,
+        (max_width, max_height): (f32, f32),
     ) -> Result<IDWriteTextLayout, Error> {
         let format = self.format(family, style)?;
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -91,12 +143,7 @@ impl TextSystem {
     ///
     /// If DirectWrite refuses any step, the layout stays as it is: the text
     /// is then drawn wrapped instead of cut off.
-    pub(crate) fn trim_to_one_line(
-        &mut self,
-        layout: &IDWriteTextLayout,
-        family: Family,
-        style: &TextStyle,
-    ) {
+    fn trim_to_one_line(&mut self, layout: &IDWriteTextLayout, family: Family, style: &TextStyle) {
         let Ok(sign) = self.ellipsis_sign(family, style) else {
             return;
         };
@@ -164,9 +211,14 @@ impl TextSystem {
 
 impl TextMeasure for TextSystem {
     fn measure_text(&mut self, text: &str, style: &TextStyle, max_width: f32) -> Size {
+        let place = (max_width, MAX_EXTENT);
+        let key = LayoutKey::new(text, Family::Text, style, place, false);
+        if let Some(size) = self.sizes.get(&key) {
+            return *size;
+        }
         // Measuring cannot report errors; a failure measures as empty, and
         // the same failure shows up (and is skipped) when drawing.
-        let Ok(layout) = self.layout(text, Family::Text, style, max_width, MAX_EXTENT) else {
+        let Ok(layout) = self.new_layout(text, Family::Text, style, place) else {
             return Size::ZERO;
         };
         let mut metrics = DWRITE_TEXT_METRICS::default();
@@ -174,7 +226,41 @@ impl TextMeasure for TextSystem {
         if unsafe { layout.GetMetrics(&raw mut metrics) }.is_err() {
             return Size::ZERO;
         }
-        Size::new(metrics.width.ceil(), metrics.height.ceil())
+        let size = Size::new(metrics.width.ceil(), metrics.height.ceil());
+        if self.keeps_layouts {
+            if self.sizes.len() >= MAX_SIZES {
+                self.sizes.clear();
+            }
+            self.sizes.insert(key, size);
+        }
+        size
+    }
+}
+
+/// Key of the layout cache: everything a layout depends on. The color is not
+/// part of a layout.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct LayoutKey {
+    text: String,
+    format: FormatKey,
+    size_bits: (u32, u32),
+    is_trimmed: bool,
+}
+
+impl LayoutKey {
+    fn new(
+        text: &str,
+        family: Family,
+        style: &TextStyle,
+        (width, height): (f32, f32),
+        is_trimmed: bool,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            format: FormatKey::new(family, style),
+            size_bits: (width.to_bits(), height.to_bits()),
+            is_trimmed,
+        }
     }
 }
 
@@ -231,5 +317,69 @@ fn text_alignment(align: TextAlign) -> DWRITE_TEXT_ALIGNMENT {
         TextAlign::Start => DWRITE_TEXT_ALIGNMENT_LEADING,
         TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
         TextAlign::End => DWRITE_TEXT_ALIGNMENT_TRAILING,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_ui::Theme;
+    use mygearpanel_ui::theme::TextRole;
+
+    use super::*;
+
+    #[test]
+    fn layout_is_made_once_for_the_same_text_and_place() {
+        let theme = Theme::dark();
+        let style = theme.text_style(TextRole::Body);
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let mut layout = |name, width, is_trimmed| {
+            let size = (width, 20.0);
+            text.layout(name, Family::Text, &style, size, is_trimmed)
+                .unwrap()
+        };
+
+        let first = layout("Esc", 40.0, false);
+
+        assert_eq!(layout("Esc", 40.0, false), first);
+        assert_ne!(layout("F1", 40.0, false), first);
+        assert_ne!(layout("Esc", 41.0, false), first);
+        assert_ne!(layout("Esc", 40.0, true), first);
+    }
+
+    #[test]
+    fn layouts_are_not_kept_for_a_hidden_window() {
+        let theme = Theme::dark();
+        let style = theme.text_style(TextRole::Body);
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let mut kept = |keeps| {
+            text.keep_layouts(keeps);
+            let size = text.measure_text("Esc", &style, 100.0);
+            assert_eq!(text.measure_text("Esc", &style, 100.0), size);
+            let place = (100.0, 20.0);
+            text.layout("Esc", Family::Text, &style, place, true)
+                .unwrap();
+            (text.layouts.len(), text.sizes.len())
+        };
+
+        assert_eq!(kept(true), (1, 1));
+        assert_eq!(kept(false), (0, 0));
+        assert_eq!(kept(true), (1, 1));
+    }
+
+    #[test]
+    fn layouts_do_not_pile_up() {
+        let theme = Theme::dark();
+        let style = theme.text_style(TextRole::Body);
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+
+        for number in 0..=MAX_SIZES {
+            let name = number.to_string();
+            text.measure_text(&name, &style, 100.0);
+            text.layout(&name, Family::Text, &style, (100.0, 20.0), false)
+                .unwrap();
+        }
+
+        assert!(text.layouts.len() <= MAX_LAYOUTS);
+        assert!(text.sizes.len() <= MAX_SIZES);
     }
 }

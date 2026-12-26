@@ -3,23 +3,45 @@
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Glyph, Space, TextRole, Theme};
+use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 
 /// Narrower than a control: the tiles of a small window stand close together.
 const PADDING: Space = Space::Xs;
 
+/// Height of a strip of colors, in DIPs.
+const STRIP: f32 = 10.0;
+
+/// Gap between two colors of a strip and their rounding, in DIPs.
+const FIELD_GAP: f32 = 1.0;
+
 /// One of the [`Tiles`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile {
-    icon: Glyph,
+    picture: Picture,
     name: String,
+}
+
+/// What a [`Tile`] shows over its name.
+#[derive(Debug, Clone, PartialEq)]
+enum Picture {
+    Icon(Glyph),
+    /// Small fields side by side, like a row of lit keys.
+    Colors(Vec<Color>),
 }
 
 impl Tile {
     /// Creates a tile with `icon` over its `name`.
     pub fn new(icon: Glyph, name: impl Into<String>) -> Self {
         Self {
-            icon,
+            picture: Picture::Icon(icon),
+            name: name.into(),
+        }
+    }
+
+    /// Creates a tile with a strip of `colors` over its `name`.
+    pub fn colors(colors: Vec<Color>, name: impl Into<String>) -> Self {
+        Self {
+            picture: Picture::Colors(colors),
             name: name.into(),
         }
     }
@@ -119,6 +141,26 @@ impl Face {
     }
 }
 
+impl Face {
+    /// Paints `colors` side by side over the width of `rect`.
+    fn paint_colors(&self, colors: &[Color], rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let strip = rect.inset(theme.spacing.get(PADDING), (rect.height - STRIP) / 2.0);
+        #[expect(clippy::cast_precision_loss, reason = "a few colors")]
+        let width = strip.width / colors.len().max(1) as f32;
+        let mut x = strip.x;
+        for &color in colors {
+            let color = if self.enabled {
+                color
+            } else {
+                theme.colors.control.mix(color, 0.5)
+            };
+            let field = Rect::new(x, strip.y, width - FIELD_GAP, strip.height);
+            canvas.fill_rect(field, FIELD_GAP, Fill::Solid(color));
+            x += width;
+        }
+    }
+}
+
 impl Draw for Face {
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let padding = theme.spacing.get(PADDING);
@@ -157,12 +199,12 @@ impl Draw for Face {
         let style = self.text_style(theme);
         let inner = rect.inset(theme.spacing.get(PADDING), theme.spacing.s);
         let (picture, name) = inner.split_top(theme.metrics.icon_size);
-        canvas.icon(
-            self.tile.icon,
-            picture,
-            theme.metrics.icon_size,
-            style.color,
-        );
+        match &self.tile.picture {
+            Picture::Icon(icon) => {
+                canvas.icon(*icon, picture, theme.metrics.icon_size, style.color);
+            }
+            Picture::Colors(colors) => self.paint_colors(colors, picture, canvas, theme),
+        }
         let (_, name) = name.split_top(theme.spacing.get(PADDING));
         canvas.text_trimmed(&self.tile.name, name, &style);
     }
@@ -208,6 +250,28 @@ mod tests {
         assert_eq!(strokes.len(), 1);
         assert_eq!(strokes[0].1, theme.colors.accent);
         assert!(strokes[0].0.x > SIZE.width / 2.0, "the second tile");
+    }
+
+    #[test]
+    fn tiles_show_colors_side_by_side_over_the_name() {
+        let colors = [Color::from_hex(0xFF_00_00), Color::from_hex(0x00_FF_00)];
+        let tile = Tile::colors(colors.into(), "Wave");
+
+        let (_, canvas) = render(Tiles::new([(tile, 0)], 1, 9), SIZE, None);
+
+        let fields: Vec<_> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } => Some((*rect, *fill)),
+                _ => None,
+            })
+            .filter(|(_, fill)| colors.map(Fill::Solid).contains(fill))
+            .collect();
+        assert_eq!(canvas.texts(), ["Wave"]);
+        assert_eq!(fields.len(), 2);
+        assert!(fields[0].0.right() < fields[1].0.x);
+        assert!(fields[1].0.right() <= SIZE.width);
     }
 
     #[test]

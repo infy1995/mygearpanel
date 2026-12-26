@@ -47,7 +47,7 @@ pub use icon::{Icon, IconTone};
 pub use label::Label;
 pub use nav_item::NavItem;
 pub use number_field::NumberField;
-pub use part_map::{MapPart, MapPick, PartMap};
+pub use part_map::{MapLights, MapPart, MapPick, PartMap};
 pub use progress_bar::ProgressBar;
 pub use ring_gauge::RingGauge;
 pub use sidebar::Sidebar;
