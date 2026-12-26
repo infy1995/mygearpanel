@@ -21,12 +21,16 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Adjust, Area, Draft, Edit, Element, Interaction, Pick, WidgetId};
+use crate::element::{Adjust, Area, Draft, Edit, Element, Identity, Interaction, Pick, WidgetId};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 
 /// How far one notch of the mouse wheel scrolls, in DIPs.
 const WHEEL_STEP: f32 = 48.0;
+
+/// How long the mouse rests on an element until its popup opens (see
+/// [`Element::popup_on_hover`]), so nothing flashes where it only passes.
+pub const HINT_DELAY: Duration = Duration::from_millis(300);
 
 /// Something the user did, in DIPs relative to the window's client area.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,9 +74,11 @@ pub enum Key {
     Space,
     /// Escape: remove the keyboard focus.
     Escape,
-    /// Left arrow: one step back on the focused slider.
+    /// Left arrow: one step back on the focused slider, or from a control
+    /// inside another one back to that.
     Left,
-    /// Right arrow: one step forward on the focused slider.
+    /// Right arrow: one step forward on the focused slider, or to the control
+    /// inside the focused one.
     Right,
     /// Down arrow: one step back on the focused slider.
     Down,
@@ -172,6 +178,24 @@ pub type Update<Model, Msg> = Box<dyn FnMut(&mut Model, Msg)>;
 /// The function that describes the screen for a model.
 pub type View<Model, Msg> = Box<dyn Fn(&Model) -> Element<Msg>>;
 
+/// An element under the mouse with a popup for that (see
+/// [`Element::popup_on_hover`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hint {
+    owner: Identity,
+    state: HintState,
+}
+
+/// What a [`Hint`] does until the mouse leaves its element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HintState {
+    /// It opens after [`HINT_DELAY`].
+    Awaited,
+    Open,
+    /// A click or a key ended it, so it does not open again.
+    Over,
+}
+
 /// A model with its update and view functions and the current UI state.
 pub struct Program<Model, Msg> {
     model: Model,
@@ -189,6 +213,7 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
+    hint: Option<Hint>,
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
     next_picture: Option<Duration>,
@@ -217,6 +242,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
+            hint: None,
             time: Duration::ZERO,
             next_picture: None,
         }
@@ -367,6 +393,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .pressed
             .and_then(|id| self.root.identity(id));
         self.root = (self.view)(&self.model);
+        if let Some(owner) = self.open_hint_owner() {
+            self.root.set_hint(Some(owner));
+        }
         self.place(text);
         // The numbers are new, so the focus looks for the same control.
         let before = self.focused;
@@ -385,6 +414,41 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .filter(|&(id, _)| Some(id) == before)
             .and_then(|(_, draft)| Some((self.focused?, draft)));
         self.settle();
+    }
+
+    /// Returns the element whose popup opens when the mouse has rested on it for
+    /// [`HINT_DELAY`]: call [`Program::open_hint`] then. `None` while there is
+    /// none, and no timer is needed.
+    pub fn awaited_hint(&self) -> Option<Identity> {
+        let awaited = self.hint.filter(|hint| hint.state == HintState::Awaited);
+        awaited.map(|hint| hint.owner)
+    }
+
+    /// Opens the popup of the element that the mouse rests on. The window must be
+    /// painted again.
+    pub fn open_hint(&mut self, text: &mut dyn TextMeasure) {
+        if let Some(hint) = &mut self.hint
+            && hint.state == HintState::Awaited
+        {
+            hint.state = HintState::Open;
+            self.root.set_hint(self.open_hint_owner());
+            self.place(text);
+        }
+    }
+
+    /// Returns the element whose popup is open for the mouse.
+    fn open_hint_owner(&self) -> Option<Identity> {
+        let open = self.hint.filter(|hint| hint.state == HintState::Open);
+        open.map(|hint| hint.owner)
+    }
+
+    /// Closes the popup that is open for the mouse, until the mouse comes back;
+    /// returns whether there was one.
+    fn end_hint(&mut self) -> bool {
+        self.root.set_hint(None);
+        let hint = self.hint.as_mut();
+        let before = hint.map(|hint| std::mem::replace(&mut hint.state, HintState::Over));
+        before == Some(HintState::Open)
     }
 
     /// Returns when the next picture of something that moves is due, from the
@@ -470,6 +534,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(msg) = self.root.message(id).cloned() {
             self.dispatch(msg, text);
         }
+        // The click has the last word on popups, also on one that opens or lay
+        // over the element that the mouse is on now.
+        self.end_hint();
     }
 
     /// Returns where element `id` is in the content, ignoring scrolling.
@@ -653,18 +720,37 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     fn move_focus(&mut self, backwards: bool, text: &mut dyn TextMeasure) -> bool {
-        let ids = self.root.clickable_ids();
+        let mut ids = self.root.clickable_ids();
+        ids.retain(|&id| self.focused == Some(id) || self.root.is_tab_stop(id));
         self.focused = next_focus(&ids, self.focused, backwards);
         self.reveal_focus(text);
         true
     }
 
+    /// Moves the focus with the right arrow key to the control inside the focused
+    /// one, and back with the left one; returns whether there is one.
+    fn move_focus_inside(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
+        let next = |program: &Self| match key {
+            Key::Right => program.root.control_inside(program.focused?),
+            Key::Left => program.root.control_around(program.focused?),
+            _ => None,
+        };
+        if next(self).is_none() {
+            return false;
+        }
+        // The new view has new numbers.
+        self.close_popup(text);
+        self.focused = next(self).or(self.focused);
+        self.reveal_focus(text);
+        true
+    }
+
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
-        if matches!(key, Key::Escape | Key::Tab | Key::BackTab)
-            && self.close_popup(text)
-            && key == Key::Escape
-        {
-            return true;
+        if matches!(key, Key::Escape | Key::Tab | Key::BackTab) {
+            let had_popup = self.close_popup(text) | self.end_hint();
+            if had_popup && key == Key::Escape {
+                return true;
+            }
         }
         if let Some(id) = self.focused_field() {
             return self.handle_field_key(id, key, text);
@@ -673,6 +759,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             && let Some(handled) = self.handle_map_key(id, key, text)
         {
             return handled;
+        }
+        if self.move_focus_inside(key, text) {
+            return true;
         }
         if let Some(adjust) = key.adjust() {
             let Some(id) = self.focused else {
@@ -857,7 +946,25 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let hovered = self.pointer.and_then(|point| self.root.hit_test(point));
         let changed = hovered != self.interaction.hovered;
         self.interaction.hovered = hovered;
+        self.follow_hover();
         changed
+    }
+
+    /// Lets the hint go with the mouse: to the element it is on now, unless the
+    /// mouse button went down elsewhere.
+    fn follow_hover(&mut self) {
+        let pressed = self.interaction.pressed;
+        let hovered = self.interaction.hovered;
+        let owner = hovered
+            .filter(|&id| pressed.is_none_or(|pressed| pressed == id) && self.root.has_hint(id))
+            .and_then(|id| self.root.identity(id));
+        if owner != self.hint.map(|hint| hint.owner) {
+            self.root.set_hint(None);
+            self.hint = owner.map(|owner| Hint {
+                owner,
+                state: HintState::Awaited,
+            });
+        }
     }
 }
 
@@ -1073,6 +1180,185 @@ mod tests {
 
             assert_eq!(program.model(), &2, "{event:?}");
         }
+    }
+
+    /// A page of 60 x 20 whose left half is a button inside another one, with a
+    /// popup for the mouse (open for good while the model is odd).
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a view takes the model by reference"
+    )]
+    fn hint_view(total: &u32) -> Element<Msg> {
+        let sign = Element::leaf(Block)
+            .key("sign")
+            .on_click(Msg::Add(1))
+            .popup_on_hover(|| Element::leaf(Block), total % 2 == 1)
+            .skipped_by_tab();
+        let tile = Element::row(vec![sign, Element::leaf(Block)]);
+        Element::column(vec![
+            tile.key("tile").on_click(Msg::Add(10)),
+            Element::leaf(Block).key("next").on_click(Msg::Add(100)),
+        ])
+    }
+
+    fn hint_program() -> (Program<u32, Msg>, RecordingCanvas) {
+        let mut text = RecordingCanvas::new();
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(0, update, hint_view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        (program, text)
+    }
+
+    const ON_SIGN: InputEvent = InputEvent::PointerMoved(Point::new(5.0, 5.0));
+    const ON_TILE: InputEvent = InputEvent::PointerMoved(Point::new(30.0, 5.0));
+
+    #[test]
+    fn program_popup_for_the_mouse_opens_after_a_rest_and_closes_on_leaving() {
+        let (mut program, mut text) = hint_program();
+        program.handle(ON_TILE, &mut text);
+        assert_eq!(program.awaited_hint(), None, "only the sign has one");
+
+        program.handle(ON_SIGN, &mut text);
+        assert!(program.awaited_hint().is_some());
+        assert!(program.root().open_popup().is_none());
+
+        program.open_hint(&mut text);
+        assert!(program.root().open_popup().is_some());
+        assert_eq!(program.awaited_hint(), None, "no timer runs on");
+        // A new view, as another thread asks for, does not close it.
+        program.dispatch(Msg::Add(100), &mut text);
+        assert!(program.root().open_popup().is_some());
+
+        for away in [ON_TILE, InputEvent::PointerLeft] {
+            program.handle(ON_SIGN, &mut text);
+            program.open_hint(&mut text);
+            assert!(program.handle(away, &mut text));
+            assert!(program.root().open_popup().is_none());
+            assert_eq!(program.awaited_hint(), None);
+        }
+        assert_eq!(program.model(), &100);
+    }
+
+    #[test]
+    fn program_popup_for_the_mouse_covers_nothing() {
+        let (mut program, mut text) = hint_program();
+        program.handle(ON_SIGN, &mut text);
+        program.open_hint(&mut text);
+        let inside = program.root().open_popup().unwrap().rect().center();
+        assert!(!program.root().children()[0].rect().contains(inside));
+
+        program.handle(InputEvent::PointerMoved(inside), &mut text);
+
+        assert!(program.root().open_popup().is_none());
+        let hovered = program.interaction.hovered.expect("what was below it");
+        assert_eq!(program.root().message(hovered), Some(&Msg::Add(100)));
+    }
+
+    #[test]
+    fn program_popup_for_the_mouse_does_not_come_back_after_space_closed_it() {
+        let (mut program, mut text) = hint_program();
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        program.handle(InputEvent::Key(Key::Right), &mut text);
+        program.handle(ON_SIGN, &mut text);
+        program.open_hint(&mut text);
+
+        program.handle(InputEvent::Key(Key::Space), &mut text);
+        assert!(program.root().open_popup().is_some());
+        program.handle(InputEvent::Key(Key::Space), &mut text);
+
+        assert_eq!(program.model(), &2);
+        assert!(program.root().open_popup().is_none());
+        assert_eq!(program.awaited_hint(), None);
+    }
+
+    #[test]
+    fn program_escape_opens_nothing_for_a_mouse_that_rested_on_the_popup() {
+        let mut text = RecordingCanvas::new();
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        // The popup of the first sign lies over the second one.
+        let view = |total: &u32| {
+            let sign = |key: &str, amount, is_open| {
+                let sign = Element::leaf(Block).key(key).on_click(Msg::Add(amount));
+                Element::row(vec![sign.popup_on_hover(|| Element::leaf(Block), is_open)])
+            };
+            Element::column(vec![
+                sign("first", 1, total % 2 == 1),
+                sign("second", 10, false),
+            ])
+        };
+        let mut program = Program::new(1, update, view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        let second = Point::new(10.0, 30.0);
+        assert!(program.root().open_popup().unwrap().rect().contains(second));
+        program.handle(InputEvent::PointerMoved(second), &mut text);
+
+        program.handle(InputEvent::Key(Key::Escape), &mut text);
+
+        assert!(program.root().open_popup().is_none());
+        assert_eq!(program.awaited_hint(), None);
+        program.handle(ON_SIGN, &mut text);
+        assert!(program.awaited_hint().is_some());
+        program.handle(InputEvent::PointerMoved(second), &mut text);
+        assert!(program.awaited_hint().is_some());
+    }
+
+    #[test]
+    fn program_click_keeps_the_popup_for_the_mouse_open_and_another_ends_it() {
+        let (mut program, mut text) = hint_program();
+        let sign = Point::new(5.0, 5.0);
+        program.handle(ON_SIGN, &mut text);
+        program.open_hint(&mut text);
+
+        program.handle(InputEvent::PointerPressed(sign), &mut text);
+        assert!(program.root().open_popup().is_some(), "no gap");
+        program.handle(InputEvent::PointerReleased(sign), &mut text);
+        program.handle(ON_TILE, &mut text);
+        assert!(program.root().open_popup().is_some());
+
+        program.handle(ON_SIGN, &mut text);
+        click(&mut program, &mut text, sign);
+        assert!(program.root().open_popup().is_none());
+        assert_eq!(program.awaited_hint(), None, "not again on its own");
+        assert_eq!(program.model(), &2);
+    }
+
+    #[test]
+    fn program_escape_and_tab_close_the_popup_for_the_mouse() {
+        for key in [Key::Escape, Key::Tab] {
+            let (mut program, mut text) = hint_program();
+            program.handle(ON_SIGN, &mut text);
+            program.open_hint(&mut text);
+
+            assert!(program.handle(InputEvent::Key(key), &mut text));
+
+            assert!(program.root().open_popup().is_none(), "{key:?}");
+            assert_eq!(program.model(), &0);
+        }
+    }
+
+    #[test]
+    fn program_arrows_reach_the_control_inside_that_tab_skips() {
+        let (mut program, mut text) = hint_program();
+        let mut press = |key| {
+            program.handle(InputEvent::Key(key), &mut text);
+            let focused = program.focused.unwrap();
+            program.root().message(focused).copied().unwrap()
+        };
+
+        assert_eq!(press(Key::Tab), Msg::Add(10));
+        assert_eq!(press(Key::Tab), Msg::Add(100));
+        assert_eq!(press(Key::BackTab), Msg::Add(10));
+        assert_eq!(press(Key::Right), Msg::Add(1));
+        assert_eq!(press(Key::Right), Msg::Add(1));
+        assert_eq!(press(Key::Left), Msg::Add(10));
+        assert_eq!(press(Key::Left), Msg::Add(10));
+        assert_eq!(press(Key::Right), Msg::Add(1));
+        assert_eq!(press(Key::Tab), Msg::Add(100));
+        press(Key::BackTab);
+        press(Key::Right);
+        assert_eq!(press(Key::Space), Msg::Add(1));
+        assert_eq!(press(Key::Left), Msg::Add(10));
+        assert_eq!(program.model(), &2, "opened, and closed with the arrow");
     }
 
     /// Something that changes every 100 ms, `top` DIPs down the page.

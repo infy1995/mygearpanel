@@ -355,6 +355,17 @@ still to be done by hand.
     Task Manager, with MyGearPanel closed to the tray, note the processor load while music
     plays, and that it is 0 % in silence. The log names no sound and no device.
 
+39. **Explanations of the lighting effects.** With MyGearPanel in control, open the
+    tab "Lighting" under "Effect". Rest the mouse on the sign of each tile (a small
+    keyboard, a note or an "i"): the explanation opens after a moment and closes when
+    the mouse leaves the sign; resting on the rest of the tile opens nothing. Move
+    quickly over the signs: nothing flashes. Click a sign: the explanation stays
+    without choosing the effect, and a second click, Escape or a click elsewhere
+    closes it. Do the same with music playing and "Music" chosen, with a touch
+    screen if there is one, and with "Animation effects" off in the settings of
+    Windows. With Tab go to a tile, press the right arrow key and Space: its
+    explanation opens; the left arrow key goes back.
+
 ## Results
 
 Run on 2026-12-20 and 2026-12-21. "Sandbox" is a clean Windows 11 in Windows
@@ -402,3 +413,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 36 Pressed keys on the drawing of the Corsair K100 RGB | not yet run |
 | 37 Indicators of the Corsair K100 RGB | not yet run |
 | 38 Music on the Corsair K100 RGB | not yet run |
+| 39 Explanations of the lighting effects | not yet run |

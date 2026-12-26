@@ -496,8 +496,10 @@ pub enum HelpTopic {
     KeyColors,
     /// The indicators of a keyboard.
     Indicators,
-    /// The lighting effect of a keyboard that follows the sound.
-    Music,
+    /// What the signs on the lighting effects of a keyboard mean.
+    Effects,
+    /// One lighting effect of a keyboard.
+    Effect(EffectKind),
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -646,8 +648,12 @@ fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
 /// Closes an explanation that stands by the controls of the lights, because
 /// others take their place.
 fn close_help_of_lights(model: &mut Model) {
-    let of_lights = [HelpTopic::Indicators, HelpTopic::Music];
-    model.open_help.take_if(|topic| of_lights.contains(topic));
+    model.open_help.take_if(|topic| {
+        matches!(
+            topic,
+            HelpTopic::Indicators | HelpTopic::Effects | HelpTopic::Effect(_)
+        )
+    });
 }
 
 /// Notes whether the window is `visible`.

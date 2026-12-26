@@ -601,8 +601,7 @@ pub struct Strings {
     pub group_arrows: &'static str,
     /// Button that picks the lights around a keyboard: "Edge".
     pub group_edge: &'static str,
-    /// Explains how to color single keys on the drawing of a keyboard, and what
-    /// the lighting effects do with these colors.
+    /// Explains how to color single keys on the drawing of a keyboard.
     pub key_colors_hint: &'static str,
     /// What a color is for while no key is picked: "Whole keyboard".
     pub whole_keyboard: &'static str,
@@ -644,9 +643,45 @@ pub struct Strings {
     pub effect_sparks: &'static str,
     /// Lighting effect: bars follow the sound that the computer plays.
     pub effect_music: &'static str,
-    /// Explanation of the effect that follows the sound, and what happens to
-    /// that sound.
-    pub music_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_static`].
+    pub effect_static_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_breathing`].
+    pub effect_breathing_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_color_cycle`].
+    pub effect_color_cycle_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_wave`].
+    pub effect_wave_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_key_glow`].
+    pub effect_key_glow_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_ripple`].
+    pub effect_ripple_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_rain`].
+    pub effect_rain_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_sweep`].
+    pub effect_sweep_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_spiral`].
+    pub effect_spiral_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_twinkle`].
+    pub effect_twinkle_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_fire`].
+    pub effect_fire_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_aurora`].
+    pub effect_aurora_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_gradient`].
+    pub effect_gradient_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_heat_map`].
+    pub effect_heat_map_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_sparks`].
+    pub effect_sparks_hint: &'static str,
+    /// Explanation of the lighting effect [`Self::effect_music`].
+    pub effect_music_hint: &'static str,
+    /// Start of the explanation of every effect that follows the keys, and what the
+    /// small keyboard on its tile means.
+    pub follows_keys_hint: &'static str,
+    /// End of that explanation: what happens to the pressed keys.
+    pub typed_keys_hint: &'static str,
+    /// Explanation of the signs on the tiles of the lighting effects.
+    pub effects_hint: &'static str,
     /// Name of the speeds of a lighting effect: "Speed".
     pub effect_speed: &'static str,
     /// Speed of an effect: "Slow".

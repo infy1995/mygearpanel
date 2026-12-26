@@ -132,7 +132,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Explanations** are hidden: a card shows its name and its controls, and
   a help button beside the name (`Card::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,
-  Tab or scrolling closes it. Never put a grey sentence under a control.
+  Tab or scrolling closes it. The sign of a tile also opens it while the mouse
+  rests there; a click keeps it open. Never put a grey sentence under a control.
 - **Warnings** show only while they apply: one line with an icon under the
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
   e.g. while a high polling rate is chosen.
@@ -152,7 +153,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
-| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::marked` puts a small sign beside the strip on those that have something in common |
+| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | what a small screen of dots on a device shows | `PixelScreen` |
@@ -166,7 +167,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a group of related controls | `Card` with a title |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state of a card that needs attention but is no failure (the microphone is muted) | `Badge`, beside the title with `Card::badge`; when it matters on every page, also `NavItem::note` in the sidebar |
-| the explanation of a card | `HelpButton`, with `Card::help` |
+| the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |
 | one device's battery level on the taskbar | `BatteryBadge` |
 
@@ -186,7 +187,9 @@ its page, with the controls disabled and a note why.
   field. The focused element shows the `focus` ring. It keeps the focus when
   the page changes around it; when the element itself goes away, no other
   element gets the focus. Choices and tabs take no arrow keys: each
-  button or tab is a stop of its own. A `PartMap` to pick on is one stop: the arrow
+  button or tab is a stop of its own. The signs that explain tiles are no stops,
+  except that of the chosen one: the right arrow key goes from a tile to its sign, the
+  left one back. A `PartMap` to pick on is one stop: the arrow
   keys move inside it, Space picks and Escape drops the selection.
 - Meaning is never carried by color alone (see Colors).
 

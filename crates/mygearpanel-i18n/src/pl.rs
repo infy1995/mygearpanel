@@ -269,12 +269,7 @@ pub(crate) const PL: Strings = Strings {
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
-        Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”. \
-        Gradient, Zmiana kolorów, Zorza, Fala, Spirala i Ogień zasłaniają Twoje kolory, pozostałe efekty z nich korzystają. \
-        Efekty z małą klawiaturą reagują na naciskane klawisze. Rysunek pokazuje przykładowe naciśnięcia, \
-        dopóki nie naciśniesz klawisza, gdy to okno jest aktywne. Potem świeci tak jak klawiatura. \
-        Nigdy nie pokazuje tego, co piszesz w innych oknach, i niczego nie zapisuje. \
-        Po takim pisaniu czeka do około 5 sekund, a Mapa ciepła około minuty.",
+        Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
     several_colors: "różne kolory",
@@ -295,7 +290,25 @@ pub(crate) const PL: Strings = Strings {
     effect_heat_map: "Mapa ciepła",
     effect_sparks: "Iskry",
     effect_music: "Muzyka",
-    music_hint: "Słupki na klawiszach poruszają się w rytm dźwięku z komputera: niskie tony po lewej, wysokie po prawej. Mikrofon nie jest używany, a dźwięk nie jest zapisywany ani nigdzie wysyłany. Bez dźwięku klawisze świecą Twoimi kolorami, przyciemnionymi, a rysunek pokazuje przykład, aż coś zagra.",
+    effect_static_hint: "Klawisze świecą bez zmian kolorami, które wybierasz pod „Kolory”.",
+    effect_breathing_hint: "Twoje kolory na przemian ciemnieją i jaśnieją, ale nigdy nie gasną. Efekt działa sam.",
+    effect_color_cycle_hint: "Wszystkie klawisze mają ten sam kolor, który powoli przechodzi przez całą tęczę. Efekt działa sam i zasłania Twoje kolory.",
+    effect_wave_hint: "Kolory płyną po klawiaturze w wybranym kierunku: cała tęcza albo dwa, które wybierzesz. Efekt działa sam i zasłania Twoje kolory.",
+    effect_key_glow_hint: "Naciśnięty klawisz rozświetla się kolorem efektu i wraca do Twojego. Szybkość decyduje, jak długo gaśnie.",
+    effect_ripple_hint: "Od naciśniętego klawisza rozchodzi się krąg w kolorze efektu i po chwili znika.",
+    effect_rain_hint: "Krople w dwóch kolorach spadają z góry na dół nad Twoimi kolorami. Efekt działa sam.",
+    effect_sweep_hint: "Linia w kolorze efektu przesuwa się nad Twoimi kolorami od lewej do prawej i z powrotem. Efekt działa sam.",
+    effect_spiral_hint: "Kolory kręcą się wokół środka klawiatury: cała tęcza albo dwa, które wybierzesz. Efekt działa sam i zasłania Twoje kolory.",
+    effect_twinkle_hint: "Pojedyncze klawisze łagodnie przechodzą w jeden z dwóch kolorów i wracają do Twojego koloru. Efekt działa sam.",
+    effect_fire_hint: "Płomienie unoszą się od dołu klawiatury. Pierwszy kolor to płomień, drugi – jego najgorętsze miejsca. Efekt działa sam i zasłania Twoje kolory.",
+    effect_aurora_hint: "Szerokie pasma światła powoli suną po klawiaturze jak zorza po niebie: w dwóch kolorach, które wybierzesz, albo w całej tęczy. Efekt działa sam i zasłania Twoje kolory.",
+    effect_gradient_hint: "Jeden kolor płynnie przechodzi w drugi w wybranym kierunku. Efekt stoi w miejscu i zasłania Twoje kolory.",
+    effect_heat_map_hint: "Im częściej naciskasz klawisz, tym bliżej mu do koloru „Często naciskane”. Nieużywany stygnie i najpóźniej po około minucie znów ma Twój kolor.",
+    effect_sparks_hint: "Z naciśniętego klawisza lecą iskry: przy klawiszu w pierwszym kolorze, dalej w drugim.",
+    effect_music_hint: "Podąża za dźwiękiem z komputera (stąd nutka): słupki na klawiszach pokazują niskie tony po lewej, wysokie po prawej.\nMikrofon nie jest używany, a dźwięk nie jest zapisywany ani nigdzie wysyłany.\nBez dźwięku klawisze świecą przyciemnionymi Twoimi kolorami, a rysunek pokazuje przykład, aż coś zagra.",
+    follows_keys_hint: "Reaguje na klawisze, które naciskasz (stąd znaczek klawiatury).",
+    typed_keys_hint: "Nic z tego, co piszesz, nie jest zapisywane. Rysunek pokazuje przykład, aż naciśniesz klawisz w tym oknie. Tego, co piszesz w innych oknach, nigdy nie pokazuje: po takim pisaniu czeka, aż efekt zniknie z klawiszy.",
+    effects_hint: "Znaczek na kafelku mówi, co porusza efekt: mała klawiatura to klawisze, które naciskasz, a nutka – dźwięk z komputera. Efekt z literą „i” działa sam albo stoi w miejscu.\nNajedź na znaczek albo go kliknij, aby przeczytać opis efektu. Bez myszy: na kafelku naciśnij strzałkę w prawo, a potem spację.",
     effect_speed: "Szybkość",
     speed_slow: "Wolno",
     speed_normal: "Średnio",

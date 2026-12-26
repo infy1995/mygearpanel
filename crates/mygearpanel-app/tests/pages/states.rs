@@ -10,7 +10,7 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
-use mygearpanel_app::effects::EdgeLight;
+use mygearpanel_app::effects::{EdgeLight, EffectKind};
 use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
@@ -139,6 +139,7 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(controlled_keyboard_states(language))
     .chain(key_states(language))
     .chain(effect_states(language))
+    .chain(effect_help_states(language))
     .chain(macro_states(language))
     .chain(headset_states(language))
     .chain(settings_states(language))
@@ -290,6 +291,34 @@ fn effect_states(language: Language) -> [(&'static str, Model); 8] {
     })
 }
 
+/// Returns the states of a keyboard with an explanation of its lighting effects,
+/// by name.
+fn effect_help_states(language: Language) -> Vec<(&'static str, Model)> {
+    let controlled = |msgs| controlled_keyboard(language, msgs);
+    vec![
+        (
+            "keyboard-music-help",
+            controlled(
+                steps_in(SampleState::KeyboardMusic)
+                    .into_iter()
+                    .chain([Msg::ToggleHelp(HelpTopic::Effect(EffectKind::Music))])
+                    .collect(),
+            ),
+        ),
+        (
+            "keyboard-effects-help",
+            controlled(vec![
+                Msg::ShowLights(LightsView::Effect),
+                Msg::ToggleHelp(HelpTopic::Effects),
+            ]),
+        ),
+        (
+            "keyboard-effect-help",
+            controlled(steps_in(SampleState::KeyboardEffectHelp)),
+        ),
+    ]
+}
+
 /// Returns the states of a keyboard that MyGearPanel can control, by name.
 fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
@@ -374,15 +403,6 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
                     ..corsair_keyboard()
                 }]),
             ]),
-        ),
-        (
-            "keyboard-music-help",
-            controlled(
-                steps_in(SampleState::KeyboardMusic)
-                    .into_iter()
-                    .chain([Msg::ToggleHelp(HelpTopic::Music)])
-                    .collect(),
-            ),
         ),
         (
             "keyboard-effect-still",

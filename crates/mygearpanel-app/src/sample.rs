@@ -13,7 +13,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_ui::widget::MapPick;
 
-use crate::app::Msg;
+use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
 use crate::devices::DeviceView;
 use crate::effects::{EffectKind, LightEffect, WaveColors};
@@ -56,6 +56,8 @@ pub enum SampleState {
     KeyboardUsual,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
+    /// The keyboard with that wave and the explanation of another effect open.
+    KeyboardEffectHelp,
     /// The keyboard with the effect that follows the sound.
     KeyboardMusic,
     /// The keyboard with that wave and both indicators, while Caps Lock
@@ -73,7 +75,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -85,6 +87,7 @@ impl SampleState {
         Self::KeyboardControlled,
         Self::KeyboardUsual,
         Self::KeyboardEffect,
+        Self::KeyboardEffectHelp,
         Self::KeyboardMusic,
         Self::KeyboardIndicators,
         Self::KeyboardMacro,
@@ -108,6 +111,7 @@ impl SampleState {
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardEffect => "keyboard-effect",
+            Self::KeyboardEffectHelp => "keyboard-effect-help",
             Self::KeyboardMusic => "keyboard-music",
             Self::KeyboardIndicators => "keyboard-indicators",
             Self::KeyboardMacro => "keyboard-macro",
@@ -198,6 +202,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
         | SampleState::KeyboardEffect
+        | SampleState::KeyboardEffectHelp
         | SampleState::KeyboardMusic
         | SampleState::KeyboardIndicators
         | SampleState::KeyboardMacro
@@ -222,13 +227,19 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
         SampleState::KeyboardUsual => {}
-        SampleState::KeyboardEffect | SampleState::KeyboardIndicators => {
+        SampleState::KeyboardEffect
+        | SampleState::KeyboardEffectHelp
+        | SampleState::KeyboardIndicators => {
             let wave = LightEffect {
                 kind: EffectKind::Wave,
                 wave: Some(WaveColors::Two),
                 ..LightEffect::default()
             };
             steps.push(Msg::ChangeControl(key, ControlChange::Effect(wave)));
+            if state == SampleState::KeyboardEffectHelp {
+                let topic = HelpTopic::Effect(EffectKind::KeyGlow);
+                steps.push(Msg::ToggleHelp(topic));
+            }
             if state == SampleState::KeyboardIndicators {
                 let caps_lock = ControlChange::Indicator(Indicator::CapsLock, true);
                 steps.push(Msg::ChangeControl(key, caps_lock));

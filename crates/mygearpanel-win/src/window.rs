@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+use mygearpanel_ui::element::Identity;
+use mygearpanel_ui::program::HINT_DELAY;
 use mygearpanel_ui::shell::{ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
@@ -106,6 +108,8 @@ const MISSED_RESUME_TIMER: usize = 8;
 pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 /// The timer for the next picture of something that moves in the window.
 const PICTURE_TIMER: usize = 10;
+/// The timer for the popup of something that the mouse rests on. It fires once.
+const HINT_TIMER: usize = 11;
 
 /// The shortest time between two pictures: no eye needs more of them.
 const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
@@ -703,6 +707,8 @@ struct WindowState<Model, Msg> {
     focused: bool,
     /// When [`PICTURE_TIMER`] was started, while it runs.
     picture_since: Option<Instant>,
+    /// What the mouse rests on while [`HINT_TIMER`] runs.
+    hint: Option<Identity>,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -731,6 +737,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             visible: false,
             focused: false,
             picture_since: None,
+            hint: None,
         })
     }
 
@@ -821,6 +828,13 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         } else {
             state.on_window_hidden.clone()
         };
+        if !visible {
+            // No popup for the mouse waits or stays open, and no paint comes that
+            // would stop its timer.
+            self.program
+                .handle(InputEvent::PointerLeft, self.painter.text());
+            self.wait_for_hint(hwnd);
+        }
         if let Some(event) = event {
             self.dispatch(event);
         }
@@ -1149,6 +1163,26 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 program.paint(canvas);
             });
         self.wait_for_picture(hwnd);
+        self.wait_for_hint(hwnd);
+    }
+
+    /// Starts the timer for a popup when the mouse came to rest on something that
+    /// has one, and stops it when the mouse went on. The window is painted again
+    /// after both.
+    fn wait_for_hint(&mut self, hwnd: HWND) {
+        let awaited = self.program.awaited_hint();
+        if awaited == self.hint {
+            return;
+        }
+        self.hint = awaited;
+        if awaited.is_none() {
+            stop_timer(hwnd, HINT_TIMER);
+            return;
+        }
+        let pause = u32::try_from(HINT_DELAY.as_millis()).unwrap_or(u32::MAX);
+        // It replaces one that runs already.
+        // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+        unsafe { SetTimer(Some(hwnd), HINT_TIMER, pause, None) };
     }
 
     /// Starts the timer for the next picture of what moves, if anything does.
@@ -1174,8 +1208,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.picture_since = (timer != 0).then(Instant::now);
     }
 
-    /// Handles the messages that make what moves go on. Returns whether `msg`
-    /// is one of them.
+    /// Handles the messages that make what moves go on, and the one that opens a
+    /// popup. Returns whether `msg` is one of them.
     fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         match msg {
             WM_TIMER if wparam.0 == PICTURE_TIMER => {
@@ -1185,6 +1219,13 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                     self.program.advance(since.elapsed());
                     invalidate(hwnd);
                 }
+                true
+            }
+            WM_TIMER if wparam.0 == HINT_TIMER => {
+                stop_timer(hwnd, HINT_TIMER);
+                self.hint = None;
+                self.program.open_hint(self.painter.text());
+                invalidate(hwnd);
                 true
             }
             WM_SETFOCUS => {

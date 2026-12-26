@@ -22,7 +22,7 @@
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
 //!   `several`, `headset`, `headset-off`, `keyboard`,
 //!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
-//!   `keyboard-music`, `keyboard-indicators`,
+//!   `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
 //!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
 //!   `keyboard-one-color`) instead of the
 //!   connected devices;
@@ -296,10 +296,11 @@ fn render_screenshot(
             &mut model,
             app::Msg::DevicesChanged(sample::devices_in(state)),
         );
+        // Another tab closes an explanation that a step opens.
+        app::update(&mut model, app::Msg::SelectTab(options.tab));
         for step in sample::steps_in(state) {
             app::update(&mut model, step);
         }
-        app::update(&mut model, app::Msg::SelectTab(options.tab));
     } else if options.page == app::Page::Main {
         model.devices = connected_devices()
             .iter()

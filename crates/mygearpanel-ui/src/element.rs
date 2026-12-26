@@ -360,6 +360,8 @@ pub struct Element<Msg> {
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
+    /// See [`Element::skipped_by_tab`].
+    is_skipped_by_tab: bool,
     /// Width taken from the theme; replaces `width` (see
     /// [`Element::width_from_theme`]).
     width_from_theme: Option<fn(&Theme) -> f32>,
@@ -376,7 +378,12 @@ pub struct Element<Msg> {
 
 /// What an element shows above the page (see [`Element::popup`]).
 struct Popup<Msg> {
-    content: Box<Element<Msg>>,
+    /// `None` while the popup is closed.
+    content: Option<Box<Element<Msg>>>,
+    /// Whether the app keeps it open; otherwise only the mouse does.
+    is_open: bool,
+    /// Builds the content for the mouse (see [`Element::popup_on_hover`]).
+    on_hover: Option<Box<dyn Fn() -> Element<Msg>>>,
     /// Whether the element it belongs to is in view as of the last layout.
     shown: bool,
 }
@@ -502,9 +509,36 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn popup(mut self, content: Self) -> Self {
         self.popup = Some(Popup {
-            content: Box::new(content),
+            content: Some(Box::new(content)),
+            is_open: true,
+            on_hover: None,
             shown: false,
         });
+        self
+    }
+
+    /// Returns the clickable element with a [popup](Self::popup) that is open
+    /// while `is_open`, and also while the mouse rests on the element. The
+    /// [`Program`](crate::Program) opens and closes it for the mouse without
+    /// a message, and not while another popup is open. Only an open one is
+    /// built, with `content`. Give the element a [key](Self::key).
+    #[must_use]
+    pub fn popup_on_hover(mut self, content: impl Fn() -> Self + 'static, is_open: bool) -> Self {
+        self.popup = Some(Popup {
+            content: is_open.then(|| Box::new(content())),
+            is_open,
+            on_hover: Some(Box::new(content)),
+            shown: false,
+        });
+        self
+    }
+
+    /// Returns the clickable element without a stop of its own for the Tab
+    /// key. Put it inside another clickable element: the right arrow key goes
+    /// from there to it, the left one back.
+    #[must_use]
+    pub fn skipped_by_tab(mut self) -> Self {
+        self.is_skipped_by_tab = true;
         self
     }
 
@@ -796,26 +830,67 @@ impl<Msg> Element<Msg> {
     /// [`Element::popup`]); `None` while its element is out of view.
     #[must_use]
     pub fn open_popup(&self) -> Option<&Self> {
-        let popup = self.popup_owner()?.popup.as_ref()?;
-        popup.shown.then_some(&*popup.content)
+        let owner = self.popup_owner();
+        let owner = owner.or_else(|| self.find_popup(|popup| popup.content.is_some()))?;
+        owner.shown_popup()
     }
 
-    /// Returns the element whose popup is open, if any.
+    /// Returns the element whose popup the app keeps open, if any.
     pub(crate) fn popup_owner(&self) -> Option<&Self> {
-        if self.popup.is_some() {
+        self.find_popup(|popup| popup.is_open)
+    }
+
+    fn find_popup(&self, wanted: fn(&Popup<Msg>) -> bool) -> Option<&Self> {
+        if self.popup.as_ref().is_some_and(wanted) {
             return Some(self);
         }
-        self.children().iter().find_map(Self::popup_owner)
+        let mut children = self.children().iter();
+        children.find_map(|child| child.find_popup(wanted))
+    }
+
+    /// Returns what the popup of this element shows, if it is in view.
+    fn shown_popup(&self) -> Option<&Self> {
+        let popup = self.popup.as_ref()?;
+        popup.content.as_deref().filter(|_| popup.shown)
+    }
+
+    /// Opens the popup of the element `owner` for the mouse that rests on it, or
+    /// closes such a popup. An open one needs a new [`Element::layout`]. Unlike
+    /// [`Element::find_identity`] it works before the first one.
+    pub(crate) fn set_hint(&mut self, owner: Option<Identity>) {
+        self.set_hint_in(None, owner);
+    }
+
+    /// Does it inside `scope`, as in `find_keyed`.
+    fn set_hint_in(&mut self, scope: Option<Identity>, owner: Option<Identity>) {
+        let own = self.key.map(|key| Identity::new(scope, key));
+        if let Some(popup) = &mut self.popup
+            && !popup.is_open
+        {
+            let build = popup.on_hover.as_ref();
+            let build = build.filter(|_| own.is_some() && own == owner);
+            popup.content = build.map(|build| Box::new(build()));
+        }
+        if let Content::Stack(stack) = &mut self.content {
+            for child in &mut stack.children {
+                child.set_hint_in(own.or(scope), owner);
+            }
+        }
+    }
+
+    /// Returns whether a popup opens while the mouse rests on element `id`.
+    pub(crate) fn has_hint(&self, id: WidgetId) -> bool {
+        let popup = self.find(id).and_then(|element| element.popup.as_ref());
+        popup.is_some_and(|popup| popup.on_hover.is_some())
     }
 
     /// Returns the innermost clickable element at `point`; `None` on the open
-    /// popup, which covers what is below it.
+    /// popup, which covers what is below it. One that is only open for the
+    /// mouse covers nothing: the mouse is no longer on its element there.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
-        let covered = self
-            .open_popup()
-            .is_some_and(|popup| popup.rect.contains(point));
-        if covered {
+        let popup = self.popup_owner().and_then(Self::shown_popup);
+        if popup.is_some_and(|popup| popup.rect.contains(point)) {
             return None;
         }
         self.hit_test_page(point)
@@ -986,6 +1061,32 @@ impl<Msg> Element<Msg> {
         ids
     }
 
+    /// Returns whether Tab stops at element `id` (see
+    /// [`Element::skipped_by_tab`]).
+    #[must_use]
+    pub fn is_tab_stop(&self, id: WidgetId) -> bool {
+        self.find(id)
+            .is_some_and(|element| !element.is_skipped_by_tab)
+    }
+
+    /// Returns the first control inside the clickable element `id`.
+    pub(crate) fn control_inside(&self, id: WidgetId) -> Option<WidgetId> {
+        let element = self.find(id).filter(|element| element.on_click.is_some())?;
+        element.clickable_ids().get(1).copied()
+    }
+
+    /// Returns the clickable element nearest around the clickable element `id`.
+    pub(crate) fn control_around(&self, id: WidgetId) -> Option<WidgetId> {
+        self.message(id)?;
+        if self.id == id {
+            return None;
+        }
+        let mut children = self.children().iter();
+        let child = children.find(|child| child.find(id).is_some())?;
+        let around = child.control_around(id);
+        around.or_else(|| self.on_click.is_some().then_some(self.id))
+    }
+
     fn new(content: Content<Msg>) -> Self {
         Self {
             content,
@@ -997,6 +1098,7 @@ impl<Msg> Element<Msg> {
             edit: None,
             on_escape: None,
             popup: None,
+            is_skipped_by_tab: false,
             width_from_theme: None,
             max_width: None,
             room: Vec::new(),
@@ -1069,17 +1171,17 @@ impl<Msg> Element<Msg> {
     ) {
         let view = self.scroll_view().or(view);
         let owner = self.rect;
-        if let Some(popup) = &mut self.popup {
+        if let Some(popup) = &mut self.popup
+            && let Some(content) = &mut popup.content
+        {
             popup.shown = view.is_none_or(|view| view.intersection(owner).is_some());
             let margin = theme.spacing.s;
             let room = window.inset(margin, margin);
             let width = theme.metrics.popup_max_width.min(room.width);
-            let size = popup
-                .content
-                .measure(Size::new(width, f32::INFINITY), text, theme);
+            let size = content.measure(Size::new(width, f32::INFINITY), text, theme);
             let origin = popup_origin(owner, size, room, theme.spacing.xs);
             let rect = Rect::from_origin_size(origin, size);
-            popup.content.layout_with_ids(rect, text, theme, next_id);
+            content.layout_with_ids(rect, text, theme, next_id);
         }
         if let Content::Stack(stack) = &mut self.content {
             for child in &mut stack.children {

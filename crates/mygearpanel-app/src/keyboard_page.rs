@@ -142,8 +142,6 @@ pub(crate) fn take_over_card(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let topic = HelpTopic::Control;
-    let is_open = help == Some(topic);
     let button = Button::primary(strings.take_control);
     let button = if view.connection.is_some() {
         button.on_click(Msg::ChangeControl(view.key, ControlChange::Enabled(true)))
@@ -152,7 +150,7 @@ pub(crate) fn take_over_card(
     };
     let row = titled_row(vec![
         Label::new(strings.keyboard_in_control).into(),
-        HelpButton::new(strings.controlled_by_hint, is_open, Msg::ToggleHelp(topic)).into(),
+        help_button(HelpTopic::Control, strings.controlled_by_hint, help).into(),
         Element::spacer(),
         button.into(),
     ]);
@@ -574,9 +572,7 @@ fn drawing_card(
         let undo = Msg::Drawing(DrawingMsg::UndoColor);
         row.push(button_when(enabled, strings.undo, undo));
     }
-    let topic = HelpTopic::KeyColors;
-    let is_open = help == Some(topic);
-    row.push(HelpButton::new(strings.key_colors_hint, is_open, Msg::ToggleHelp(topic)).into());
+    row.push(help_button(HelpTopic::KeyColors, strings.key_colors_hint, help).into());
     Card::new().child(map).child(titled_row(row)).into()
 }
 
@@ -648,19 +644,12 @@ fn lights_card(
             }
         }
         LightsView::Effect => {
-            if control.effect.kind.follows_sound() {
-                let topic = HelpTopic::Music;
-                let is_open = help == Some(topic);
-                let button = HelpButton::new(strings.music_hint, is_open, Msg::ToggleHelp(topic));
-                // The card above has such a button too.
-                head.push(Element::from(button).key("music help"));
-            }
+            let button = help_button(HelpTopic::Effects, strings.effects_hint, help);
+            // The card above has such a button too.
+            head.push(Element::from(button).key("effects help"));
         }
         LightsView::Indicators => {
-            let topic = HelpTopic::Indicators;
-            let is_open = help == Some(topic);
-            let toggle = Msg::ToggleHelp(topic);
-            let button = HelpButton::new(strings.indicators_hint, is_open, toggle);
+            let button = help_button(HelpTopic::Indicators, strings.indicators_hint, help);
             // The card above has such a button too.
             head.push(Element::from(button).key("indicators help"));
         }
@@ -674,13 +663,13 @@ fn lights_card(
     let colors = || picked_color_rows(view, layout, lights, brightness, strings);
     let body = match shown {
         LightsView::Colors => colors(),
-        LightsView::Effect => effect_rows(view, layout, control, control.effect, strings),
+        LightsView::Effect => effect_rows(view, layout, control, control.effect, help, strings),
         LightsView::Indicators => indicator_rows(view, layout, control, strings),
     };
     let body = Element::column(body).spacing(Space::M);
     let others = [
         colors(),
-        effect_rows(view, layout, control, tallest, strings),
+        effect_rows(view, layout, control, tallest, None, strings),
     ]
     .map(|rows| Element::column(rows).spacing(Space::M));
     Card::new()
@@ -847,9 +836,7 @@ fn lighting_card(
             head.push(text.into());
             Element::column(Vec::new())
         };
-        let topic = HelpTopic::Lighting;
-        let is_open = help == Some(topic);
-        head.push(HelpButton::new(strings.lighting_hint, is_open, Msg::ToggleHelp(topic)).into());
+        head.push(help_button(HelpTopic::Lighting, strings.lighting_hint, help).into());
         let card = Card::new().child(titled_row(head));
         return Some(card.child(body.room_for(vec![rows()])).into());
     }
@@ -887,6 +874,7 @@ fn effect_rows(
     layout: &'static KeyboardLayout,
     control: &ControlConfig,
     effect: LightEffect,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Vec<Element<Msg>> {
     let key = view.key;
@@ -901,14 +889,15 @@ fn effect_rows(
             edge: EdgeLight::Own,
         };
         let colors = scene.sample(&own).into_iter().map(ui_color).collect();
-        let tile = Tile::colors(colors, effect_name(kind, strings));
-        let tile = if kind.follows_keys() {
-            tile.marked(Glyph::KEYBOARD)
+        let sign = if kind.follows_keys() {
+            Glyph::KEYBOARD
         } else if kind.follows_sound() {
-            tile.marked(Glyph::MUSIC)
+            Glyph::MUSIC
         } else {
-            tile
+            Glyph::INFO
         };
+        let button = help_button(HelpTopic::Effect(kind), effect_help(kind, strings), help);
+        let tile = Tile::colors(colors, effect_name(kind, strings)).help(button.sign(sign));
         (tile, change(effect))
     });
     let mut all = EffectKind::ALL.iter();
@@ -1025,6 +1014,45 @@ const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
         EffectKind::Sparks => strings.effect_sparks,
         EffectKind::Music => strings.effect_music,
     }
+}
+
+/// Returns the explanation of the effect `kind`. That of one which follows the
+/// keys also says what its sign means and what happens to the pressed keys.
+fn effect_help(kind: EffectKind, strings: &Strings) -> String {
+    let what = match kind {
+        EffectKind::Static => strings.effect_static_hint,
+        EffectKind::Breathing => strings.effect_breathing_hint,
+        EffectKind::ColorCycle => strings.effect_color_cycle_hint,
+        EffectKind::Wave => strings.effect_wave_hint,
+        EffectKind::KeyGlow => strings.effect_key_glow_hint,
+        EffectKind::Ripple => strings.effect_ripple_hint,
+        EffectKind::Rain => strings.effect_rain_hint,
+        EffectKind::Sweep => strings.effect_sweep_hint,
+        EffectKind::Spiral => strings.effect_spiral_hint,
+        EffectKind::Twinkle => strings.effect_twinkle_hint,
+        EffectKind::Fire => strings.effect_fire_hint,
+        EffectKind::Aurora => strings.effect_aurora_hint,
+        EffectKind::Gradient => strings.effect_gradient_hint,
+        EffectKind::HeatMap => strings.effect_heat_map_hint,
+        EffectKind::Sparks => strings.effect_sparks_hint,
+        EffectKind::Music => strings.effect_music_hint,
+    };
+    if kind.follows_keys() {
+        let (start, end) = (strings.follows_keys_hint, strings.typed_keys_hint);
+        format!("{start} {what}\n{end}")
+    } else {
+        what.to_owned()
+    }
+}
+
+/// Returns the button for the explanation `text` of `topic`; `open` is the topic
+/// whose explanation is open.
+fn help_button(
+    topic: HelpTopic,
+    text: impl Into<String>,
+    open: Option<HelpTopic>,
+) -> HelpButton<Msg> {
+    HelpButton::new(text, open == Some(topic), Msg::ToggleHelp(topic))
 }
 
 /// Returns the preset colors under their `caption`, with the color `selected`

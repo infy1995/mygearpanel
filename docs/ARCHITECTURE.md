@@ -64,7 +64,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     single-line text that ends with an ellipsis, `text_trimmed`, and
     clipping), the element tree with layout, scrolling regions and hit
     testing (`element`), the Elm-style loop
-    with hover, press, drag, keyboard focus and scrolling (`program`), and the
+    with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
+    for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
     `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
@@ -110,7 +111,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
     `headset`, `headset-off`, `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-music`, `keyboard-indicators`,
+    `keyboard-usual`, `keyboard-effect`, `keyboard-effect-help`, `keyboard-music`,
+    `keyboard-indicators`,
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated

@@ -264,12 +264,7 @@ pub(crate) const EN: Strings = Strings {
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
         keyboard and replaces the colors of single keys. \
-        Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\". \
-        Gradient, Color cycle, Aurora, Wave, Spiral and Fire cover your colors, all other effects start from them. \
-        The effects with a small keyboard answer to the keys you press. The drawing shows sample presses \
-        until you press a key while this window is active, then the lights of the keyboard. \
-        It never shows what you type in other windows, and saves nothing of it. \
-        After such typing it waits for up to about 5 seconds, with Heat map about a minute.",
+        Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\".",
     whole_keyboard: "Whole keyboard",
     parts_selected,
     several_colors: "several colors",
@@ -290,7 +285,25 @@ pub(crate) const EN: Strings = Strings {
     effect_heat_map: "Heat map",
     effect_sparks: "Sparks",
     effect_music: "Music",
-    music_hint: "Bars over the keys follow the sound that the computer plays: low tones on the left, high tones on the right. No microphone is used, and nothing of the sound is saved or sent. Without sound the keys show your own colors, dimmed, and the drawing shows an example until something plays.",
+    effect_static_hint: "The keys keep the colors that you choose under \"Colors\". Nothing moves.",
+    effect_breathing_hint: "Your colors get darker and brighter in turn, but never go out. The effect runs by itself.",
+    effect_color_cycle_hint: "All keys have the same color, which slowly goes through the whole rainbow. The effect runs by itself and covers your colors.",
+    effect_wave_hint: "Colors flow over the keyboard in the chosen direction: the whole rainbow, or two that you pick. The effect runs by itself and covers your colors.",
+    effect_key_glow_hint: "A pressed key lights up in the effect color and goes back to yours. The speed decides how long it takes to fade.",
+    effect_ripple_hint: "A ring in the effect color spreads from a pressed key and soon fades.",
+    effect_rain_hint: "Drops in two colors fall over your colors from top to bottom. The effect runs by itself.",
+    effect_sweep_hint: "A line in the effect color goes over your colors, from left to right and back. The effect runs by itself.",
+    effect_spiral_hint: "Colors turn around the middle of the keyboard: the whole rainbow, or two that you pick. The effect runs by itself and covers your colors.",
+    effect_twinkle_hint: "Single keys softly take one of two colors and go back to yours. The effect runs by itself.",
+    effect_fire_hint: "Flames rise from the bottom of the keyboard. The first color is the flame, the second one its hottest places. The effect runs by itself and covers your colors.",
+    effect_aurora_hint: "Wide bands of light drift slowly over the keyboard, like northern lights in the sky: in two colors that you pick, or in the whole rainbow. The effect runs by itself and covers your colors.",
+    effect_gradient_hint: "One color passes softly into another in the chosen direction. The effect stands still and covers your colors.",
+    effect_heat_map_hint: "The more often you press a key, the closer it gets to the color \"Pressed often\". An unused key cools down and has your color again after about a minute at most.",
+    effect_sparks_hint: "Sparks fly from a pressed key: in the first color near it, in the second one further away.",
+    effect_music_hint: "Follows the sound that the computer plays (hence the note): bars over the keys show low tones on the left, high tones on the right.\nNo microphone is used, and nothing of the sound is saved or sent.\nWithout sound the keys show your own colors, dimmed, and the drawing shows an example until something plays.",
+    follows_keys_hint: "Answers the keys you press (hence the small keyboard).",
+    typed_keys_hint: "Nothing you type is saved. The drawing shows an example until you press a key in this window. It never shows what you type in other windows: after such typing it waits until the effect has left the keys.",
+    effects_hint: "The sign on a tile says what drives the effect: the small keyboard means the keys you press, the note the sound of the computer. An effect with an \"i\" runs by itself or stands still.\nRest the mouse on a sign or click it to read about the effect. Without a mouse: press the right arrow key on a tile, then Space.",
     effect_speed: "Speed",
     speed_slow: "Slow",
     speed_normal: "Normal",

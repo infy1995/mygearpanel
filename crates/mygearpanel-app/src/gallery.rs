@@ -10,9 +10,9 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, MapPart,
-    NavItem, PartMap, PixelScreen, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs, Tile,
-    Tiles,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton, Label,
+    MapPart, NavItem, PartMap, PixelScreen, ProgressBar, RingGauge, Sidebar, StatTile, Switch,
+    Tabs, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -467,16 +467,17 @@ fn part_maps() -> Element<Msg> {
 fn tiles() -> Element<Msg> {
     let tiles = || {
         let colors = SWATCH_COLORS.map(Color::from_hex).into();
+        let help = HelpButton::new("Why", false, gallery_msg(GalleryMsg::SelectTab(0)));
         [
             Tile::new(Glyph::KEYBOARD, "Keyboard"),
             Tile::new(Glyph::MUSIC, "Media"),
-            Tile::colors(colors, "Colors").marked(Glyph::KEYBOARD),
+            Tile::colors(colors, "Colors").help(help),
         ]
         .map(|tile| (tile, gallery_msg(GalleryMsg::SelectTab(0))))
     };
     equal_row(vec![
-        Tiles::new(tiles(), 3, 0).into(),
-        Tiles::new(tiles(), 3, 0).enabled(false).into(),
+        Element::from(Tiles::new(tiles(), 3, 0)).key("tiles"),
+        Element::from(Tiles::new(tiles(), 3, 0).enabled(false)).key("disabled tiles"),
     ])
 }
 

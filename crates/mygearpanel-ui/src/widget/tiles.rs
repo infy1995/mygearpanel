@@ -4,6 +4,7 @@ use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
+use crate::widget::HelpButton;
 
 /// Narrower than a control: the tiles of a small window stand close together.
 const PADDING: Space = Space::Xs;
@@ -11,18 +12,15 @@ const PADDING: Space = Space::Xs;
 /// Height of a strip of colors, in DIPs.
 const STRIP: f32 = 10.0;
 
-/// Size of the sign beside a strip, in DIPs.
-const MARK: f32 = 14.0;
-
 /// Gap between two colors of a strip and their rounding, in DIPs.
 const FIELD_GAP: f32 = 1.0;
 
 /// One of the [`Tiles`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tile {
+#[derive(Debug, Clone)]
+pub struct Tile<Msg> {
     picture: Picture,
-    mark: Option<Glyph>,
     name: String,
+    help: Option<HelpButton<Msg>>,
 }
 
 /// What a [`Tile`] shows over its name.
@@ -33,13 +31,13 @@ enum Picture {
     Colors(Vec<Color>),
 }
 
-impl Tile {
+impl<Msg> Tile<Msg> {
     /// Creates a tile with `icon` over its `name`.
     pub fn new(icon: Glyph, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Icon(icon),
-            mark: None,
             name: name.into(),
+            help: None,
         }
     }
 
@@ -47,17 +45,21 @@ impl Tile {
     pub fn colors(colors: Vec<Color>, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Colors(colors),
-            mark: None,
             name: name.into(),
+            help: None,
         }
     }
 
-    /// Returns the tile with a small `sign` at the right end of its strip of
-    /// colors. It tells apart the tiles of a kind; say in the help of the card
-    /// what it means.
+    /// Returns the tile with the button `help` in its upper right corner, which
+    /// explains the tile without choosing it. Its popup is also open while the
+    /// mouse rests on the button. Another [sign](HelpButton::sign) tells apart
+    /// the tiles of a kind.
+    ///
+    /// Tab stops at the button of the chosen tile only; the right arrow key goes
+    /// from any tile to its button.
     #[must_use]
-    pub const fn marked(mut self, sign: Glyph) -> Self {
-        self.mark = Some(sign);
+    pub fn help(mut self, help: HelpButton<Msg>) -> Self {
+        self.help = Some(help.opens_on_hover());
         self
     }
 }
@@ -69,7 +71,7 @@ impl Tile {
 /// color, like a chosen color, so its picture stays as it is.
 #[derive(Debug, Clone)]
 pub struct Tiles<Msg> {
-    options: Vec<(Tile, Msg)>,
+    options: Vec<(Tile<Msg>, Msg)>,
     columns: usize,
     selected: usize,
     enabled: bool,
@@ -79,7 +81,7 @@ impl<Msg> Tiles<Msg> {
     /// Creates tiles for `options`, `columns` in a row, with option `selected`
     /// (an index into `options`) chosen. An index past the end chooses none.
     pub fn new(
-        options: impl IntoIterator<Item = (Tile, Msg)>,
+        options: impl IntoIterator<Item = (Tile<Msg>, Msg)>,
         columns: usize,
         selected: usize,
     ) -> Self {
@@ -108,14 +110,31 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
             enabled,
         } = tiles;
         let mut faces = options.into_iter().enumerate().map(|(index, (tile, msg))| {
+            let is_selected = index == selected;
             let key = tile.name.clone();
-            let face = Self::leaf(Face {
-                tile,
-                selected: index == selected,
+            let picture = Self::leaf(PictureFace {
+                picture: tile.picture,
                 enabled,
-            })
-            .key(key)
-            .width(Length::Fill);
+            });
+            let mut top = vec![picture.width(Length::Fill)];
+            if let Some(help) = tile.help {
+                let help = Self::from(help);
+                // Without a tile to come from, Tab is the only way there.
+                let is_stop = is_selected || !enabled;
+                top.push(if is_stop { help } else { help.skipped_by_tab() });
+            }
+            let name = Self::leaf(Name {
+                text: tile.name,
+                enabled,
+            });
+            let face = Self::column(vec![Self::row(top), name])
+                .padding(PADDING, PADDING)
+                .background(Face {
+                    selected: is_selected,
+                    enabled,
+                })
+                .key(key)
+                .width(Length::Fill);
             if enabled { face.on_click(msg) } else { face }
         });
         let mut rows = Vec::new();
@@ -132,60 +151,14 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
     }
 }
 
-/// What one of the [`Tiles`] paints.
-#[derive(Debug, Clone)]
+/// The surface of one of the [`Tiles`], with an outline when it is chosen.
+#[derive(Debug, Clone, Copy)]
 struct Face {
-    tile: Tile,
     selected: bool,
     enabled: bool,
 }
 
-impl Face {
-    fn text_style(&self, theme: &Theme) -> TextStyle {
-        let color = if self.enabled {
-            theme.colors.text
-        } else {
-            theme.colors.text_muted
-        };
-        TextStyle {
-            color,
-            ..theme
-                .text_style(TextRole::Caption)
-                .aligned(TextAlign::Center)
-        }
-    }
-}
-
-impl Face {
-    /// Paints `colors` side by side over the width of `rect`.
-    fn paint_colors(&self, colors: &[Color], rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
-        let strip = rect.inset(theme.spacing.get(PADDING), (rect.height - STRIP) / 2.0);
-        #[expect(clippy::cast_precision_loss, reason = "a few colors")]
-        let width = strip.width / colors.len().max(1) as f32;
-        let mut x = strip.x;
-        for &color in colors {
-            let color = if self.enabled {
-                color
-            } else {
-                theme.colors.control.mix(color, 0.5)
-            };
-            let field = Rect::new(x, strip.y, width - FIELD_GAP, strip.height);
-            canvas.fill_rect(field, FIELD_GAP, Fill::Solid(color));
-            x += width;
-        }
-    }
-}
-
 impl Draw for Face {
-    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let padding = theme.spacing.get(PADDING);
-        let name = text.measure_text(&self.tile.name, &self.text_style(theme), f32::INFINITY);
-        Size::new(
-            name.width + 2.0 * padding,
-            theme.metrics.icon_size + padding + name.height + 2.0 * theme.spacing.s,
-        )
-    }
-
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
         let radius = theme.radii.medium;
@@ -211,26 +184,89 @@ impl Draw for Face {
                 Stroke::solid(color, width),
             );
         }
-        let style = self.text_style(theme);
-        let inner = rect.inset(theme.spacing.get(PADDING), theme.spacing.s);
-        let (picture, name) = inner.split_top(theme.metrics.icon_size);
-        match &self.tile.picture {
-            Picture::Icon(icon) => {
-                canvas.icon(*icon, picture, theme.metrics.icon_size, style.color);
-            }
-            Picture::Colors(colors) => {
-                let mut strip = picture;
-                if let Some(mark) = self.tile.mark {
-                    let gap = theme.spacing.get(PADDING);
-                    strip.width -= MARK + gap;
-                    let place = Rect::new(strip.right(), picture.y, MARK, picture.height);
-                    canvas.icon(mark, place, MARK, theme.colors.text_muted);
-                }
-                self.paint_colors(colors, strip, canvas, theme);
-            }
+    }
+}
+
+/// The picture of a tile, as tall as a [`HelpButton`] beside it.
+#[derive(Debug, Clone)]
+struct PictureFace {
+    picture: Picture,
+    enabled: bool,
+}
+
+impl PictureFace {
+    /// Paints `colors` side by side over the width of `rect`.
+    fn paint_colors(&self, colors: &[Color], rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let strip = rect.inset(theme.spacing.get(PADDING), (rect.height - STRIP) / 2.0);
+        #[expect(clippy::cast_precision_loss, reason = "a few colors")]
+        let width = strip.width / colors.len().max(1) as f32;
+        let mut x = strip.x;
+        for &color in colors {
+            let color = if self.enabled {
+                color
+            } else {
+                theme.colors.control.mix(color, 0.5)
+            };
+            let field = Rect::new(x, strip.y, width - FIELD_GAP, strip.height);
+            canvas.fill_rect(field, FIELD_GAP, Fill::Solid(color));
+            x += width;
         }
-        let (_, name) = name.split_top(theme.spacing.get(PADDING));
-        canvas.text_trimmed(&self.tile.name, name, &style);
+    }
+}
+
+impl Draw for PictureFace {
+    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let size = theme.metrics.icon_size;
+        Size::new(size, size + 2.0 * theme.spacing.get(PADDING))
+    }
+
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+        match &self.picture {
+            Picture::Icon(icon) => {
+                let color = text_color(self.enabled, theme);
+                canvas.icon(*icon, rect, theme.metrics.icon_size, color);
+            }
+            Picture::Colors(colors) => self.paint_colors(colors, rect, canvas, theme),
+        }
+    }
+}
+
+/// The name of a tile.
+#[derive(Debug, Clone)]
+struct Name {
+    text: String,
+    enabled: bool,
+}
+
+impl Name {
+    fn text_style(&self, theme: &Theme) -> TextStyle {
+        TextStyle {
+            color: text_color(self.enabled, theme),
+            ..theme
+                .text_style(TextRole::Caption)
+                .aligned(TextAlign::Center)
+        }
+    }
+}
+
+impl Draw for Name {
+    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let name = text.measure_text(&self.text, &self.text_style(theme), f32::INFINITY);
+        Size::new(name.width, name.height + theme.spacing.get(PADDING))
+    }
+
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+        let (name, _) = rect.split_top(rect.height - theme.spacing.get(PADDING));
+        canvas.text_trimmed(&self.text, name, &self.text_style(theme));
+    }
+}
+
+/// Returns the color of the texts and icons of a tile.
+const fn text_color(enabled: bool, theme: &Theme) -> Color {
+    if enabled {
+        theme.colors.text
+    } else {
+        theme.colors.text_muted
     }
 }
 
@@ -238,6 +274,7 @@ impl Draw for Face {
 mod tests {
     use super::*;
     use crate::canvas::DrawCall;
+    use crate::geometry::Point;
     use crate::widget::test_support::{message_at, render};
 
     const SIZE: Size = Size::new(208.0, 120.0);
@@ -298,23 +335,71 @@ mod tests {
         assert!(fields[1].0.right() <= SIZE.width);
     }
 
-    #[test]
-    fn marked_tile_shows_its_sign_right_of_the_colors() {
+    /// Returns two tiles whose help sends 10 and 11.
+    fn explained(selected: usize) -> Tiles<u8> {
         let color = Color::from_hex(0xFF_00_00);
-        let tile = Tile::colors(vec![color], "Glow").marked(Glyph::KEYBOARD);
+        let help = |msg| HelpButton::new("Why", false, msg);
+        let glow = Tile::colors(vec![color], "Glow").help(help(10).sign(Glyph::KEYBOARD));
+        let wave = Tile::colors(vec![color], "Wave").help(help(11));
+        Tiles::new([(glow, 0), (wave, 1)], 2, selected)
+    }
 
-        let (_, canvas) = render(Tiles::new([(tile, 0)], 1, 9), SIZE, None);
+    #[test]
+    fn tile_shows_the_sign_of_its_help_right_of_the_colors() {
+        let theme = Theme::dark();
 
-        let strip = canvas.calls().iter().find_map(|call| match call {
-            DrawCall::FillRect { rect, fill, .. } => (*fill == Fill::Solid(color)).then_some(*rect),
+        let (_, canvas) = render(explained(9), SIZE, None);
+
+        let red = Fill::Solid(Color::from_hex(0xFF_00_00));
+        let strips = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect { rect, fill, .. } => (*fill == red).then_some(*rect),
             _ => None,
         });
-        let sign = canvas.calls().iter().find_map(|call| match call {
-            DrawCall::Icon { rect, .. } => Some(*rect),
+        let signs = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Icon {
+                glyph, rect, color, ..
+            } => Some((*glyph, *rect, *color)),
             _ => None,
         });
-        let (strip, sign) = (strip.unwrap(), sign.unwrap());
-        assert!(strip.right() < sign.x && sign.right() <= SIZE.width);
+        let (strips, signs): (Vec<_>, Vec<_>) = (strips.collect(), signs.collect());
+        assert_eq!(
+            signs.iter().map(|sign| sign.0).collect::<Vec<_>>(),
+            [Glyph::KEYBOARD, Glyph::INFO]
+        );
+        for (strip, (_, sign, color)) in strips.iter().zip(&signs) {
+            assert!(strip.right() < sign.x);
+            assert_eq!(*color, theme.colors.text_muted);
+        }
+        assert!((strips[0].width - strips[1].width).abs() < 0.01);
+    }
+
+    #[test]
+    fn help_of_a_tile_does_not_choose_it() {
+        let (element, _) = render(explained(9), SIZE, None);
+        let tile = &element.children()[0].children()[0];
+        let sign = tile.children()[0].children()[1].rect();
+
+        assert!(sign.width >= 24.0 && sign.height >= 24.0, "{sign:?}");
+        assert_eq!(message_at(&element, sign.center()), Some(10));
+        let beside = Point::new(sign.x - 1.0, sign.center().y);
+        assert_eq!(message_at(&element, beside), Some(0));
+        let below = Point::new(sign.center().x, sign.bottom() + 1.0);
+        assert_eq!(message_at(&element, below), Some(0));
+    }
+
+    #[test]
+    fn tab_stops_only_at_the_help_of_the_chosen_tile_or_of_all_disabled_ones() {
+        let stops = |tiles: Tiles<u8>| {
+            let (element, _) = render(tiles, SIZE, None);
+            let ids = element.clickable_ids().into_iter();
+            let stops = ids.filter(|&id| element.is_tab_stop(id));
+            let msgs = stops.map(|id| *element.message(id).unwrap());
+            msgs.collect::<Vec<_>>()
+        };
+
+        assert_eq!(stops(explained(1)), [0, 1, 11]);
+        assert_eq!(stops(explained(9)), [0, 1]);
+        assert_eq!(stops(explained(1).enabled(false)), [10, 11]);
     }
 
     #[test]

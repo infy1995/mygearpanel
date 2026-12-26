@@ -32,9 +32,12 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
-use mygearpanel_ui::element::WidgetId;
+use mygearpanel_ui::element::{Interaction, WidgetId};
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::{Color, InputEvent, Key, Point, Program, RecordingCanvas, Theme};
+use mygearpanel_ui::{
+    Color, Element, InputEvent, Key, Point, Program, RecordingCanvas, Rect, Size, TextMeasure,
+    Theme,
+};
 
 use crate::states::{apex_pro, many_mice, mouse, steelseries_keyboard};
 
@@ -1284,7 +1287,10 @@ fn keyboard_drawing_shows_the_lights_of_the_keyboard_after_a_press_or_a_sound() 
 }
 
 #[test]
-fn music_says_what_happens_to_the_sound_and_names_its_colors() {
+fn help_of_an_effect_closes_when_something_else_takes_its_place() {
+    let hint = Language::English.strings().effect_music_hint;
+    let hint = hint.lines().next().unwrap();
+    let topic = HelpTopic::Effect(EffectKind::Music);
     let (mut app, key) = app_with_effect(EffectKind::Music);
     let strings = app.strings();
     app.worker(Msg::ShowLights(LightsView::Effect));
@@ -1297,19 +1303,219 @@ fn music_says_what_happens_to_the_sound_and_names_its_colors() {
         Msg::Profile(key, ProfileMsg::Add),
     ];
     for msg in closed_by {
-        app.worker(Msg::ToggleHelp(HelpTopic::Music));
-        assert!(app.shows(strings.music_hint), "{msg:?}");
+        app.worker(Msg::ToggleHelp(topic));
+        assert!(app.shows(hint), "{msg:?}");
         app.worker(msg.clone());
-        assert!(!app.shows(strings.music_hint), "{msg:?}");
+        assert!(!app.shows(hint), "{msg:?}");
         app.worker(choose_effect(key, EffectKind::Music));
         app.worker(Msg::ShowLights(LightsView::Effect));
-        assert!(!app.shows(strings.music_hint), "{msg:?}");
+        assert!(!app.shows(hint), "{msg:?}");
         assert_eq!(app.page_height(), height);
     }
-    // Only this effect has the explanation.
-    assert!(app.can_send(&Msg::ToggleHelp(HelpTopic::Music)));
-    app.worker(choose_effect(key, EffectKind::Fire));
-    assert!(!app.can_send(&Msg::ToggleHelp(HelpTopic::Music)));
+}
+
+/// Returns the page with the lighting effects of a keyboard, in `language` and a
+/// window of `size`.
+fn app_with_tiles(language: Language, size: Size) -> (TestApp, DeviceKey) {
+    let (mut app, key) = app_with_effect(EffectKind::Wave);
+    app.worker(Msg::SetLanguage(language));
+    app.program.resize(size, &mut app.canvas);
+    app.effects();
+    (app, key)
+}
+
+/// Returns the element that sends `msg`.
+fn sender(app: &TestApp, msg: &Msg) -> Rect {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    let id = ids.find(|&id| root.message(id) == Some(msg));
+    let element = id.and_then(|id| root.find(id));
+    element.expect("the element is there").rect()
+}
+
+/// Turns the wheel over the page until all lighting effects are in view.
+fn scroll_to_effects(app: &mut TestApp) {
+    let last = Msg::ToggleHelp(HelpTopic::Effect(EffectKind::HeatMap));
+    let page = app.program.root().regions().pop().unwrap();
+    let page = page.scroll_view().unwrap();
+    app.event(InputEvent::PointerMoved(page.center()));
+    while sender(app, &last).bottom() + 40.0 > page.bottom() {
+        let before = sender(app, &last);
+        app.event(InputEvent::Wheel { notches: -1.0 });
+        assert_ne!(sender(app, &last), before, "the page ends");
+    }
+}
+
+/// Lets the mouse rest at `at`.
+fn rest_at(app: &mut TestApp, at: Point) {
+    app.event(InputEvent::PointerMoved(at));
+    if app.program.awaited_hint().is_some() {
+        app.program.open_hint(&mut app.canvas);
+    }
+}
+
+/// Returns the texts of the open explanation.
+fn explanation(app: &TestApp) -> Option<String> {
+    let popup = app.program.root().open_popup()?;
+    let mut canvas = RecordingCanvas::new();
+    popup.paint(&mut canvas, app.program.theme(), &Interaction::default());
+    Some(canvas.texts().join(" "))
+}
+
+#[test]
+fn sign_of_an_effect_explains_it_and_does_not_choose_it() {
+    let (mut app, key) = app_with_tiles(Language::English, WINDOW_SIZE);
+    scroll_to_effects(&mut app);
+    let topic = HelpTopic::Effect(EffectKind::Rain);
+    let sign = sender(&app, &Msg::ToggleHelp(topic));
+    let hint = app.strings().effect_rain_hint;
+    assert!(sign.width >= 24.0 && sign.height >= 24.0);
+
+    app.click_at(sign.center());
+
+    assert_eq!(app.model().open_help, Some(topic));
+    assert_eq!(explanation(&app).as_deref(), Some(hint));
+    assert_eq!(app.effects(), Vec::new(), "still the wave");
+    assert_eq!(sender(&app, &Msg::ToggleHelp(topic)), sign, "nothing moves");
+
+    // Another one takes its place.
+    let other = HelpTopic::Effect(EffectKind::Fire);
+    app.click_at(sender(&app, &Msg::ToggleHelp(other)).center());
+    assert_eq!(app.model().open_help, Some(other));
+
+    // Beside the sign, the tile is chosen and nothing opens.
+    app.click_at(Point::new(sign.x - 4.0, sign.center().y));
+    assert_eq!(app.model().open_help, None);
+    assert_eq!(explanation(&app), None);
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.effect.kind, EffectKind::Rain);
+}
+
+#[test]
+fn mouse_that_rests_on_the_sign_of_an_effect_opens_its_explanation() {
+    let (mut app, _) = app_with_tiles(Language::English, WINDOW_SIZE);
+    scroll_to_effects(&mut app);
+    let topic = |kind| Msg::ToggleHelp(HelpTopic::Effect(kind));
+    let glow = sender(&app, &topic(EffectKind::KeyGlow));
+    let ripple = sender(&app, &topic(EffectKind::Ripple));
+    let strings = app.strings();
+
+    rest_at(&mut app, Point::new(glow.x - 4.0, glow.center().y));
+    assert_eq!(explanation(&app), None, "on the tile");
+
+    rest_at(&mut app, glow.center());
+    let shown = explanation(&app).expect("on the sign");
+    assert!(shown.starts_with(strings.follows_keys_hint));
+    assert!(shown.contains(strings.effect_key_glow_hint));
+    assert!(shown.ends_with(strings.typed_keys_hint));
+
+    rest_at(&mut app, ripple.center());
+    assert!(
+        explanation(&app)
+            .unwrap()
+            .contains(strings.effect_ripple_hint)
+    );
+
+    rest_at(
+        &mut app,
+        Point::new(ripple.center().x, ripple.bottom() + 4.0),
+    );
+    assert_eq!(explanation(&app), None, "left");
+
+    // A click keeps it.
+    rest_at(&mut app, glow.center());
+    app.click_at(glow.center());
+    app.event(InputEvent::PointerLeft);
+    assert!(explanation(&app).is_some());
+    app.key(Key::Escape);
+    assert_eq!(explanation(&app), None);
+    assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn explanation_for_the_mouse_moves_with_its_sign_or_closes_when_the_page_scrolls() {
+    let (mut app, _) = app_with_tiles(Language::English, WINDOW_MIN_SIZE);
+    scroll_to_effects(&mut app);
+    let topic = Msg::ToggleHelp(HelpTopic::Effect(EffectKind::Rain));
+    let sign = sender(&app, &topic);
+    rest_at(&mut app, Point::new(sign.center().x, sign.bottom() - 2.0));
+    let popup = |app: &TestApp| app.program.root().open_popup().map(Element::rect);
+    let before = popup(&app).expect("the explanation is open");
+
+    // Up a little: the sign goes down and is still under the mouse.
+    app.event(InputEvent::Wheel { notches: 0.2 });
+
+    let moved = sender(&app, &topic).y - sign.y;
+    assert!(moved > 5.0, "{moved}");
+    let after = popup(&app).expect("still on the sign");
+    assert!((after.y - before.y - moved).abs() < 0.01, "{after:?}");
+
+    app.event(InputEvent::Wheel { notches: 1.0 });
+
+    assert!(!sender(&app, &topic).contains(Point::new(sign.center().x, sign.bottom() - 2.0)));
+    assert_eq!(popup(&app), None);
+}
+
+#[test]
+fn signs_of_the_effects_work_with_the_keyboard() {
+    let (mut app, key) = app_with_tiles(Language::English, WINDOW_SIZE);
+    let is_sign = |msg: &Msg| matches!(msg, Msg::ToggleHelp(HelpTopic::Effect(_)));
+    let root = app.program.root();
+    let ids = root.clickable_ids().into_iter();
+    let stops = ids.filter(|&id| root.is_tab_stop(id) && root.message(id).is_some_and(is_sign));
+    assert_eq!(stops.count(), 1, "that of the chosen effect");
+
+    let topic = HelpTopic::Effect(EffectKind::Wave);
+    app.focus(|msg| *msg == Msg::ToggleHelp(topic));
+    app.key(Key::Activate);
+    assert_eq!(app.model().open_help, Some(topic));
+
+    let ripple = choose_effect(key, EffectKind::Ripple);
+    app.focus(|msg| *msg == ripple);
+    app.key(Key::Right);
+    app.key(Key::Space);
+    let topic = HelpTopic::Effect(EffectKind::Ripple);
+    assert_eq!(app.model().open_help, Some(topic));
+    app.key(Key::Left);
+    assert_eq!(app.model().open_help, None);
+    assert_eq!(app.effects(), Vec::new());
+    app.key(Key::Activate);
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.effect.kind, EffectKind::Ripple);
+}
+
+#[test]
+fn every_effect_has_a_whole_name_and_an_explanation_that_fits_the_window() {
+    for language in Language::ALL {
+        for size in [WINDOW_MIN_SIZE, WINDOW_SIZE] {
+            let (mut app, _) = app_with_tiles(language, size);
+            scroll_to_effects(&mut app);
+            for call in app.painted().calls() {
+                if let DrawCall::Text {
+                    text,
+                    rect,
+                    style,
+                    trimmed: true,
+                } = call
+                {
+                    let whole = app.canvas.measure_text(text, style, f32::INFINITY);
+                    assert!(whole.width <= rect.width, "{text} in {rect:?}");
+                }
+            }
+            let mut seen = Vec::new();
+            for kind in EffectKind::ALL {
+                let sign = sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind)));
+                rest_at(&mut app, sign.center());
+                let popup = app.program.root().open_popup().unwrap().rect();
+                assert!(popup.x >= 0.0 && popup.right() <= size.width, "{kind:?}");
+                assert!(popup.y >= 0.0 && popup.bottom() <= size.height, "{kind:?}");
+                assert!(popup.intersection(sign).is_none(), "{kind:?}");
+                let text = explanation(&app).unwrap();
+                assert!(text.len() > 40 && !seen.contains(&text), "{kind:?}: {text}");
+                seen.push(text);
+            }
+        }
+    }
 }
 
 #[test]
