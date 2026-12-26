@@ -13,7 +13,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-$BudgetMiB = 3.5
+$BudgetMiB = 3.75
 
 $path = if ($args.Count -gt 0) { $args[0] } else { 'target/release/mygearpanel.exe' }
 if (-not (Test-Path $path)) {

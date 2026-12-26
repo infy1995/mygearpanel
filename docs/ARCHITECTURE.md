@@ -67,10 +67,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
+    `Choices`, `ColorSwatch`, `Icon`, `Label`, `LevelChart`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`, `Tiles`, `Toggles`). A line chart (battery history, DPI curves) will be the
-    next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
+    `Switch`, `Tabs`, `Tiles`, `Toggles`). An element that follows the
+    mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
+    with every move over it, and not otherwise.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs.
@@ -102,8 +103,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     its left edge; long names end with an ellipsis) with Settings pinned at
     the bottom. A device page has the name, a muted line with the connection
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
-    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs` and
-    `headset_page.rs` build them from the parts in `setting_rows.rs`.
+    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
+    `headset_page.rs` and `battery_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a
@@ -149,11 +150,18 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window instead of closing it, and removes the tray icon before the window is
     destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
-    `taskbar.<vid:pid>`, written by a small thread of its own)
+    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, written by a small thread of its own)
     and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over)
     and `low_battery.rs` (one notification per drop, also with the widget off).
+    `battery_history.rs` keeps `battery.txt` beside them: one line per change of a
+    battery (time, device, percent, power, seconds in use since the line before,
+    polling rate), only appended while the app runs and shortened at the start.
+    From these lines it works out how fast a battery drains and charges, and when
+    it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
+    until enough was measured the page takes the hours that a test or the maker gives
+    (`rated_battery_hours` in `mygearpanel-devices`) and says so.
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -388,6 +396,15 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   when the last rescan was less than 10 s ago. The waiting handle stays until
   the rescan replaces it. A link error that breaks a handle (apply, take
   control, sync) drops it.
+- **Battery history (`devices/batteries.rs`):** at the end of a turn that something
+  else began, the worker compares the level, the power and the polling rate of each
+  battery with what it wrote down last, and writes a line when they differ. It never
+  wakes up or asks a device for this. The time in use stands still while a mouse is not
+  connected and while the computer sleeps; the measurement of a headset that must be
+  asked ends when it is off or the session is locked, because nobody knows what it does
+  then. While the tab "Battery" is in view (`Command::SetBatteryInView`) the page gets
+  the readings of its device (`Msg::BatteryPast`), again when there is a new one, and in a turn that runs
+  anyway when the last time was more than a minute ago.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and

@@ -1056,7 +1056,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
-    /// Recomputes the hovered element; returns whether it changed.
+    /// Recomputes the hovered element and what follows the mouse; returns whether
+    /// something changed.
     fn update_hover(&mut self) -> bool {
         let bar = match self.held_bar {
             Some(bar) => Some(bar.region),
@@ -1066,8 +1067,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         };
         let on_page = self.pointer.filter(|_| bar.is_none());
         let hovered = on_page.and_then(|point| self.root.hit_test(point));
-        let changed = hovered != self.interaction.hovered || bar != self.hovered_bar;
+        let is_free = self.interaction.pressed.is_none();
+        let followed = on_page.filter(|&point| is_free && self.root.follows_pointer_at(point));
+        let changed = hovered != self.interaction.hovered
+            || bar != self.hovered_bar
+            || followed != self.interaction.pointer;
         self.interaction.hovered = hovered;
+        self.interaction.pointer = followed;
         self.hovered_bar = bar;
         self.follow_hover();
         changed
@@ -1579,6 +1585,26 @@ mod tests {
 
         assert!(repaint);
         assert_eq!(program.cursor(), Cursor::Hand);
+    }
+
+    #[test]
+    fn program_repaints_an_element_that_follows_the_mouse_with_every_move() {
+        let chart = || Element::<u8>::column(vec![crate::widget::LevelChart::new().into()]);
+        let mut canvas = RecordingCanvas::new();
+        let mut program = Program::new((), |(), _| {}, move |()| chart(), Theme::dark());
+        program.resize(Size::new(300.0, 400.0), &mut canvas);
+        let mut moves = |x, y| {
+            let event = InputEvent::PointerMoved(Point::new(x, y));
+            program.handle(event, &mut canvas)
+        };
+
+        assert!(moves(100.0, 50.0));
+        assert!(moves(101.0, 50.0));
+        assert!(!moves(101.0, 50.0));
+        // Below it once, then nothing follows any more.
+        assert!(moves(101.0, 390.0));
+        assert!(!moves(102.0, 390.0));
+        assert_eq!(program.cursor(), Cursor::Arrow);
     }
 
     #[test]

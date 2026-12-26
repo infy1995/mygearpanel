@@ -164,8 +164,12 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Warnings** show only while they apply: one line with an icon under the
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
   e.g. while a high polling rate is chosen.
-- **Below the cards** of the device come the settings of the app, such as the
-  battery on the taskbar.
+- **The Battery tab** of every device with a battery holds all about it, also
+  what the app does with the level (when it is low, the taskbar). It works the
+  same while the device is not connected. It stands last, only before the
+  "Device" tab. Its first card always has the same lines (a large text, a note, the
+  chart, two facts), so nothing moves when the battery starts to charge or the
+  device goes away. A number that was not measured on this computer says so.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`
@@ -193,6 +197,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
+| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. The mouse shows the time and the level |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state of a card that needs attention but is no failure (the microphone is muted) | `Badge`, beside the title with `Card::badge`; when it matters on every page, also `NavItem::note` in the sidebar |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
@@ -246,7 +251,7 @@ the device glyph on the left and the right-aligned percent. Nothing bright
 marks the end of the fill, because it would cross the text. It shows only the
 battery, no name; the name and level are in the widget's native tooltip on
 hover.
-States: normal, accent fill; low (percent at or below 20 and not charging,
-`LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
+States: normal, accent fill; low (not charging, percent at or below the level
+the user chose for the device, at first `LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
 bolt; not connected, no fill and no bolt, the glyph and the last percent muted,
 never red.

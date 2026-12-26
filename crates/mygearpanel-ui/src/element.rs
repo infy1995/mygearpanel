@@ -123,6 +123,9 @@ pub struct State {
     /// The element has the keyboard focus. Its ring is painted for it; this
     /// is for what the arrow keys do inside the element.
     pub focused: bool,
+    /// Where the mouse is, while it is over an element that follows it (see
+    /// [`Element::follow_pointer`]).
+    pub pointer: Option<Point>,
 }
 
 /// Which elements are hovered, pressed and dragged, passed to
@@ -145,6 +148,8 @@ pub struct Interaction {
     pub area: Option<(WidgetId, Area)>,
     /// The element with the keyboard focus.
     pub focused: Option<WidgetId>,
+    /// Where the mouse is, while it is over an element that follows it.
+    pub pointer: Option<Point>,
 }
 
 impl Interaction {
@@ -168,6 +173,8 @@ impl Interaction {
                 .filter(|(framed, _)| *framed == id)
                 .map(|(_, area)| area),
             focused: self.focused == Some(id),
+            // The element knows whether it follows the mouse.
+            pointer: None,
         }
     }
 }
@@ -363,6 +370,8 @@ pub struct Element<Msg> {
     popup: Option<Popup<Msg>>,
     /// See [`Element::skipped_by_tab`].
     is_skipped_by_tab: bool,
+    /// See [`Element::follow_pointer`].
+    follows_pointer: bool,
     /// Width taken from the theme; replaces `width` (see
     /// [`Element::width_from_theme`]).
     width_from_theme: Option<fn(&Theme) -> f32>,
@@ -684,6 +693,15 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the element painted anew with every move of the mouse over it,
+    /// which it gets as [`State::pointer`] (a chart that tells the value
+    /// there). It cannot be clicked because of that.
+    #[must_use]
+    pub const fn follow_pointer(mut self) -> Self {
+        self.follows_pointer = true;
+        self
+    }
+
     /// Returns the element taking typed digits (a number field).
     ///
     /// Clicking the element or moving to it with Tab focuses it. While it
@@ -929,7 +947,12 @@ impl<Msg> Element<Msg> {
 
     /// Paints the element and its children.
     pub fn paint(&self, canvas: &mut dyn Canvas, theme: &Theme, interaction: &Interaction) {
-        let state = interaction.state_of(self.id);
+        let mut state = interaction.state_of(self.id);
+        if self.follows_pointer {
+            state.pointer = interaction
+                .pointer
+                .filter(|&point| self.rect.contains(point));
+        }
         if let Some(scroll) = self.scroll {
             canvas.push_clip(scroll.view);
         }
@@ -1032,6 +1055,23 @@ impl<Msg> Element<Msg> {
             return None;
         }
         self.hit_test_page(point)
+    }
+
+    /// Returns whether an element at `point` follows the mouse (see
+    /// [`Element::follow_pointer`]).
+    pub(crate) fn follows_pointer_at(&self, point: Point) -> bool {
+        !self.is_under_popup(point) && self.follows_pointer_in_page(point)
+    }
+
+    fn follows_pointer_in_page(&self, point: Point) -> bool {
+        let visible = self.scroll_view().is_none_or(|view| view.contains(point));
+        let children = self.children().iter();
+        visible
+            && self.rect.contains(point)
+            && (self.follows_pointer
+                || children
+                    .rev()
+                    .any(|child| child.follows_pointer_in_page(point)))
     }
 
     /// Returns whether the popup that the app keeps open covers `point`.
@@ -1243,6 +1283,7 @@ impl<Msg> Element<Msg> {
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,
+            follows_pointer: false,
             width_from_theme: None,
             max_width: None,
             room: Vec::new(),

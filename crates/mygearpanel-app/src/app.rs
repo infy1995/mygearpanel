@@ -19,10 +19,13 @@ use mygearpanel_ui::widget::{
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
+use crate::battery_chart::BatteryRange;
+use crate::battery_page::{self, BatteryState};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::{
-    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown, VendorApp,
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown,
+    VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -70,10 +73,9 @@ pub enum Page {
 /// A tab shown for the selected device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceTab {
-    /// Core device settings (sensitivity, polling rate, lift-off, future
-    /// general keyboard settings).
+    /// Sensitivity, polling rate and lift-off distance of a mouse.
     #[default]
-    Settings,
+    Sensor,
     /// RGB lighting and brightness.
     Lighting,
     /// The G keys and the control wheel of a keyboard.
@@ -86,6 +88,8 @@ pub enum DeviceTab {
     Microphone,
     /// The wheel and the button of a headset.
     Controls,
+    /// The battery and what the app does with its level.
+    Battery,
     /// Settings of a headset that are rarely changed.
     Device,
 }
@@ -200,6 +204,10 @@ pub struct Model {
     pub separate_xy: Vec<DeviceKey>,
     /// What MyGearPanel drew last on the OLED display the page draws.
     pub oled_picture: Option<OledPicture>,
+    /// The past of the battery whose tab is or was open last.
+    pub battery_past: Option<BatteryPast>,
+    /// How far back the chart of a battery goes.
+    pub battery_range: BatteryRange,
     /// X and Y sensitivity asked of a device that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
@@ -374,6 +382,11 @@ pub enum Msg {
     Exit,
     /// The user switched the taskbar widget of a device on (`true`) or off.
     SetShowOnTaskbar(DeviceKey, bool),
+    /// The user chose the level in percent from which down the battery of a
+    /// device is low.
+    SetLowBattery(DeviceKey, u8),
+    /// The user chose how far back the chart of a battery goes.
+    ShowBatteryRange(BatteryRange),
     /// The user chose whether closing the window keeps the app running.
     SetCloseToTray(bool),
     /// The user switched "Start with Windows" on or off.
@@ -389,6 +402,8 @@ pub enum Msg {
     /// MyGearPanel drew this last on the OLED display the page draws; `None`
     /// if it draws nothing on it.
     OledChanged(Option<OledPicture>),
+    /// The past of the battery that the page shows.
+    BatteryPast(BatteryPast),
     /// A keyboard shows this after a key was pressed, or with the music after
     /// something was played, while its effect is in view; `None` if that does
     /// not follow them any more.
@@ -498,6 +513,8 @@ pub enum HelpTopic {
     KeyColors,
     /// The indicators of a keyboard.
     Indicators,
+    /// The level from which down a battery is low.
+    LowBattery,
     /// What the signs on the lighting effects of a keyboard mean.
     Effects,
     /// One lighting effect of a keyboard.
@@ -539,10 +556,7 @@ fn forget_pressed_keys(model: &mut Model) {
 fn change(model: &mut Model, msg: Msg) -> Effect {
     match msg {
         Msg::CheckForUpdates => check_for_updates(model),
-        Msg::UpdateChecked(result) => {
-            model.update = UpdateState::Done(result);
-            Effect::None
-        }
+        Msg::UpdateChecked(result) => update_checked(model, result),
         Msg::InstallUpdate => install_update(model),
         Msg::UpdateProgress { version, percent } => update_progress(model, version, percent),
         Msg::UpdateInstallFailed(reason) => update_install_failed(model, reason),
@@ -606,6 +620,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             model.preferences.set_show_on_taskbar(device, on);
             Effect::SavePreferences
         }
+        Msg::SetLowBattery(device, percent) => set_low_battery(model, device, percent),
         Msg::SetCloseToTray(on) => {
             model.preferences.close_to_tray = on;
             Effect::SavePreferences
@@ -626,6 +641,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
         Msg::OledChanged(picture) => show_oled(model, picture),
+        Msg::BatteryPast(past) => show_battery_past(model, past),
+        Msg::ShowBatteryRange(range) => show_battery_range(model, range),
         Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
         Msg::IndicatorsChanged(device, states) => show_indicators(model, device, states),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
@@ -638,6 +655,16 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
     }
+}
+
+fn show_battery_past(model: &mut Model, past: BatteryPast) -> Effect {
+    model.battery_past = Some(past);
+    Effect::None
+}
+
+fn show_battery_range(model: &mut Model, range: BatteryRange) -> Effect {
+    model.battery_range = range;
+    Effect::None
 }
 
 /// Shows the controls of `shown` below the drawing of the lights.
@@ -781,8 +808,16 @@ pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
         return None;
     };
     let view = model.device_views.get(model.selected_device)?;
-    let tab = device_tabs(view).get(model.selected_tab).copied();
-    (tab == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
+    (open_tab(model) == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
+}
+
+/// Returns the device whose battery the page shows, for the device worker.
+#[must_use]
+pub fn battery_in_view(model: &Model) -> Option<DeviceKey> {
+    let Shown::Device(key) = shown(model) else {
+        return None;
+    };
+    (open_tab(model) == Some(DeviceTab::Battery)).then_some(key)
 }
 
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
@@ -791,8 +826,7 @@ fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
         return None;
     };
     let view = model.device_views.get(model.selected_device)?;
-    let tab = device_tabs(view).get(model.selected_tab).copied();
-    if tab != Some(DeviceTab::Lighting) || view.connection.is_none() {
+    if open_tab(model) != Some(DeviceTab::Lighting) || view.connection.is_none() {
         return None;
     }
     view.controlled_layout()?;
@@ -836,7 +870,7 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         if shown {
             widgets.push(TaskbarWidget {
                 id,
-                badge: battery_badge(view, battery),
+                badge: battery_badge(view, battery).low_at(model.preferences.low_battery(view.key)),
                 tooltip: text.clone(),
                 on_click: Msg::OpenDevice(view.key),
             });
@@ -873,6 +907,11 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
             },
         ],
     }
+}
+
+fn update_checked(model: &mut Model, result: UpdateResult) -> Effect {
+    model.update = UpdateState::Done(result);
+    Effect::None
 }
 
 /// Asks for an update check, unless a check or a download runs.
@@ -1023,6 +1062,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
                 || model.device_views.len() > 1
         })
         .map(|view| view.key);
+    let open_tab = open_tab(model);
     model.searching = false;
     model.devices = views
         .iter()
@@ -1079,15 +1119,25 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             remember_static_color(model, view.key, color);
         }
     }
+    let preferences = &model.preferences;
     let low: Vec<String> = model
         .low_battery
-        .check(&views)
+        .check(&views, |key| preferences.low_battery(key))
         .into_iter()
         .filter_map(|key| views.iter().find(|view| view.key == key))
         .filter_map(|view| Some(battery_line_plain(view, view.battery?.percent)))
         .collect();
+    let tabs = views.get(model.selected_device).map(device_tabs);
+    let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
-    if model.selected_tab >= selected_device_tab_count(model) {
+    // A device can get or lose a tab before the open one, so its place changes.
+    if let Some(open_tab) = open_tab.filter(|_| is_same_device) {
+        let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
+        if place.is_none() {
+            model.open_help = None;
+        }
+        model.selected_tab = place.unwrap_or(0);
+    } else if model.selected_tab >= selected_device_tab_count(model) {
         model.selected_tab = 0;
         model.open_help = None;
     }
@@ -1098,6 +1148,17 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         title: model.strings().low_battery_title.to_owned(),
         body: low.join(", "),
     }
+}
+
+/// Changes the level from which down the battery of `device` is low. That is no
+/// reason for a notification: the user looks at the level.
+fn set_low_battery(model: &mut Model, device: DeviceKey, percent: u8) -> Effect {
+    model.preferences.set_low_battery(device, percent);
+    let preferences = &model.preferences;
+    let _ = model
+        .low_battery
+        .check(&model.device_views, |key| preferences.low_battery(key));
+    Effect::SavePreferences
 }
 
 /// Returns whether `failure` only says that a device the worker talked to
@@ -1504,13 +1565,14 @@ fn has_general_settings(view: &DeviceView) -> bool {
 
 const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
     match tab {
-        DeviceTab::Settings => strings.settings,
+        DeviceTab::Sensor => strings.sensor,
         DeviceTab::Lighting => strings.lighting,
         DeviceTab::Keys => strings.keys,
         DeviceTab::Oled => strings.oled,
         DeviceTab::Sound => strings.sound,
         DeviceTab::Microphone => strings.microphone,
         DeviceTab::Controls => strings.controls,
+        DeviceTab::Battery => strings.battery,
         DeviceTab::Device => strings.device,
     }
 }
@@ -1518,7 +1580,7 @@ const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
 fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     let mut tabs = Vec::new();
     if has_general_settings(view) {
-        tabs.push(DeviceTab::Settings);
+        tabs.push(DeviceTab::Sensor);
     }
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
@@ -1533,7 +1595,17 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
         tabs.push(DeviceTab::Device);
     }
     tabs.extend(headset_page::tabs(view));
+    if view.capabilities.battery {
+        let device = tabs.iter().position(|&tab| tab == DeviceTab::Device);
+        tabs.insert(device.unwrap_or(tabs.len()), DeviceTab::Battery);
+    }
     tabs
+}
+
+/// Returns the tab that is open on the page of the selected device.
+fn open_tab(model: &Model) -> Option<DeviceTab> {
+    let view = model.device_views.get(model.selected_device)?;
+    device_tabs(view).get(model.selected_tab).copied()
 }
 
 fn selected_device_tab_count(model: &Model) -> usize {
@@ -1773,7 +1845,7 @@ fn tab_content(
         help: model.open_help,
     };
     match active {
-        DeviceTab::Settings => {
+        DeviceTab::Sensor => {
             let separate = model.separate_xy.contains(&view.key);
             let dpi = shown_dpi_xy(model, view);
             mouse_page::settings(view, dpi, separate, model.open_help, strings)
@@ -1807,6 +1879,16 @@ fn tab_content(
             let picture = model.oled_picture.as_ref();
             let picture = picture.filter(|picture| picture.device == view.key);
             keyboard_page::oled_tab(view, (&oled, picture), keyboard, strings)
+        }
+        DeviceTab::Battery => {
+            let past = model.battery_past.as_ref();
+            let state = BatteryState {
+                past: past.filter(|past| past.device == view.key),
+                range: model.battery_range,
+                preferences: &model.preferences,
+                help: model.open_help,
+            };
+            battery_page::battery_tab(view, state, strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
             let asked: Vec<HeadsetSetting> = model
@@ -1863,22 +1945,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             sections.push(bar);
         }
         let active = tabs.get(model.selected_tab).copied();
-        let mut cards: Vec<_> = active
-            .map(|active| tab_content(model, view, control, active))
-            .into_iter()
-            .collect();
-        // Not a setting of the device, so it comes after them; it can be
-        // changed while the device is not connected. With a tab for the
-        // device it is only there.
-        let has_place = active == Some(DeviceTab::Device) || !tabs.contains(&DeviceTab::Device);
-        if view.capabilities.battery && has_place {
-            let on = model.preferences.show_on_taskbar(view.key);
-            let switch = Switch::new(strings.show_on_taskbar, on)
-                .as_title()
-                .on_toggle(Msg::SetShowOnTaskbar(view.key, !on));
-            cards.push(Card::new().child(switch).into());
-        }
-        sections.push(Element::column(cards).spacing(Space::M));
+        sections.extend(active.map(|active| tab_content(model, view, control, active)));
     }
     // The same control of another device is another control: the keyboard
     // focus must not move there.
@@ -2848,7 +2915,10 @@ mod tests {
         headset.supported = vec![SettingKind::Headset(
             mygearpanel_core::HeadsetSettingKind::MicMonitoring,
         )];
-        assert_eq!(device_tabs(&headset), [DeviceTab::Microphone]);
+        assert_eq!(
+            device_tabs(&headset),
+            [DeviceTab::Microphone, DeviceTab::Battery]
+        );
         let mut model = model_with(headset);
         update(
             &mut model,
@@ -3119,11 +3189,12 @@ mod tests {
     }
 
     #[test]
-    fn view_headset_has_the_taskbar_switch_only_on_the_device_tab() {
+    fn view_headset_has_the_taskbar_switch_only_on_the_battery_tab() {
         for tab in [
             DeviceTab::Sound,
             DeviceTab::Microphone,
             DeviceTab::Controls,
+            DeviceTab::Battery,
             DeviceTab::Device,
         ] {
             let (model, _) = model_with_headset(tab);
@@ -3131,7 +3202,7 @@ mod tests {
 
             let shown = content_texts(&model).contains(&switch);
 
-            assert_eq!(shown, tab == DeviceTab::Device, "{tab:?}");
+            assert_eq!(shown, tab == DeviceTab::Battery, "{tab:?}");
         }
     }
 
@@ -3538,10 +3609,10 @@ mod tests {
 
         // The window is a row of the sidebar and the content; in its margin
         // are the sections, here only the part of the device: the header,
-        // then the settings and the taskbar switch.
+        // the tabs, then the cards of the open one.
         let content = &root.children()[1];
         let device = &content.children()[0].children()[0];
-        let settings = &device.children()[1].children()[0];
+        let settings = &device.children()[2];
         let cards: Vec<mygearpanel_ui::Rect> =
             settings.children().iter().map(Element::rect).collect();
 
@@ -3924,10 +3995,33 @@ mod tests {
     }
 
     #[test]
+    fn update_devices_changed_keeps_the_open_tab_when_one_before_it_appears_or_goes() {
+        let with_all = crate::sample::devices_in(crate::sample::SampleState::KeyboardOneColor);
+        let mut without_lighting = with_all.clone();
+        without_lighting[0].capabilities.lighting = None;
+        without_lighting[0].supported.clear();
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(without_lighting.clone()));
+        let oled = device_tabs(&without_lighting[0])
+            .iter()
+            .position(|&tab| tab == DeviceTab::Oled);
+        update(&mut model, Msg::SelectTab(oled.unwrap()));
+
+        update(&mut model, Msg::DevicesChanged(with_all.clone()));
+
+        assert_ne!(device_tabs(&with_all[0])[0], DeviceTab::Oled);
+        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
+
+        update(&mut model, Msg::DevicesChanged(without_lighting));
+
+        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
+    }
+
+    #[test]
     fn update_select_tab_out_of_range_is_ignored() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
 
-        update(&mut model, Msg::SelectTab(1));
+        update(&mut model, Msg::SelectTab(2));
 
         assert_eq!(model.selected_tab, 0);
     }
@@ -3964,7 +4058,9 @@ mod tests {
 
     #[test]
     fn view_mouse_with_one_tab_hides_tab_bar() {
-        let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+        let mut mouse = mouse(Some(mygearpanel_core::Connection::Wireless));
+        mouse.capabilities.battery = false;
+        let model = model_with(mouse);
 
         assert!(
             !messages(&model)
@@ -4275,6 +4371,29 @@ mod tests {
     }
 
     #[test]
+    fn set_low_battery_changes_the_badge_and_the_notification_but_notifies_later() {
+        let device = battery_mouse("Mouse", 1, Some(25));
+        let mut model = model_with(device.clone());
+
+        let effect = update(&mut model, Msg::SetLowBattery(device.key, 30));
+
+        assert_eq!(effect, Effect::SavePreferences);
+        assert_eq!(model.preferences.low_battery(device.key), 30);
+        let badge = BatteryBadge::new(Glyph::MOUSE, 25, false).low_at(30);
+        assert_eq!(shell_state(&model).widgets[0].badge, badge);
+        // The user has just seen the level, so nothing more is said about it.
+        let next = battery_mouse("Mouse", 1, Some(24));
+        let effect = update(&mut model, Msg::DevicesChanged(vec![next]));
+        assert_eq!(effect, Effect::None);
+
+        update(&mut model, Msg::SetLowBattery(device.key, 10));
+        let low = battery_mouse("Mouse", 1, Some(10));
+        let effect = update(&mut model, Msg::DevicesChanged(vec![low]));
+
+        assert!(matches!(effect, Effect::Notify { .. }), "{effect:?}");
+    }
+
+    #[test]
     fn set_close_to_tray_updates_preferences_and_saves() {
         let mut model = Model::default();
 
@@ -4404,7 +4523,8 @@ mod tests {
 
     #[test]
     fn device_page_shows_taskbar_switch_only_with_battery() {
-        let with_battery = model_with(battery_mouse("Mouse", 1, Some(85)));
+        let mut with_battery = model_with(battery_mouse("Mouse", 1, Some(85)));
+        with_battery.selected_tab = device_tabs(&with_battery.device_views[0]).len() - 1;
         let without = model_with(battery_mouse("Mouse", 1, None));
         let label = with_battery.strings().show_on_taskbar.to_owned();
 

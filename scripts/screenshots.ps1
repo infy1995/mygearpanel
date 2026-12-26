@@ -27,6 +27,7 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 $pages = [ordered]@{
     main = @()
     mouse = @('--sample-devices')
+    'mouse-battery' = @('--sample-devices', 'connected', '--tab', '1')
     'mouse-low-battery' = @('--sample-devices', 'low-battery')
     'mouse-charging' = @('--sample-devices', 'charging')
     'mouse-not-connected' = @('--sample-devices', 'not-connected')
@@ -34,7 +35,8 @@ $pages = [ordered]@{
     'headset-sound' = @('--sample-devices', 'headset')
     'headset-microphone' = @('--sample-devices', 'headset', '--tab', '1')
     'headset-controls' = @('--sample-devices', 'headset', '--tab', '2')
-    'headset-device' = @('--sample-devices', 'headset', '--tab', '3')
+    'headset-battery' = @('--sample-devices', 'headset', '--tab', '3')
+    'headset-device' = @('--sample-devices', 'headset', '--tab', '4')
     'headset-off' = @('--sample-devices', 'headset-off')
     settings = @('--settings')
     gallery = @('--gallery')

@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use mygearpanel_core::{Connection, Device};
+use mygearpanel_core::{Connection, Device, PollingRate};
 /// The drawing of the Corsair K100 RGB, for the sample devices.
 pub use mygearpanel_corsair::K100_LAYOUT;
 /// Executable names of Corsair iCUE processes.
@@ -47,6 +47,31 @@ pub const SUPPORTED_VENDOR_IDS: &[u16] = &[
 
 #[cfg(windows)]
 mod hid;
+
+/// Returns for how many hours a full battery of a model lasts at `rate`
+/// (`None` for a device without polling rates), as a test or the maker
+/// says, or `None` if nobody does.
+#[must_use]
+pub fn rated_battery_hours(
+    vendor_id: u16,
+    product_id: u16,
+    rate: Option<PollingRate>,
+) -> Option<u32> {
+    match vendor_id {
+        mygearpanel_logitech::VENDOR_ID => {
+            let mut models = mygearpanel_logitech::MODELS.iter();
+            let model = models.find(|model| model.product_id() == product_id)?;
+            let mut hours = model.battery_hours.iter();
+            hours
+                .find(|(measured, _)| Some(*measured) == rate)
+                .map(|(_, hours)| *hours)
+        }
+        mygearpanel_turtlebeach::VENDOR_ID => {
+            mygearpanel_turtlebeach::model_for(product_id)?.battery_hours
+        }
+        _ => None,
+    }
+}
 
 /// Returns every supported device that is connected and answers.
 ///

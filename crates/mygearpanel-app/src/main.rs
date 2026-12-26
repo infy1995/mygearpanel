@@ -226,6 +226,7 @@ struct ToldView {
     shown: mygearpanel_app::devices::Shown,
     oled: Option<mygearpanel_app::settings_store::DeviceKey>,
     lights: Option<mygearpanel_app::settings_store::DeviceKey>,
+    battery: Option<mygearpanel_app::settings_store::DeviceKey>,
 }
 
 /// Tells the device worker what the user sees when that is no longer what it
@@ -249,6 +250,11 @@ fn report_view(model: &mygearpanel_app::app::Model, commands: &CommandSender, to
     if now_in_view != told.lights {
         told.lights = now_in_view;
         let _ = commands.send(Command::SetLightsInView(now_in_view));
+    }
+    let now_in_view = app::battery_in_view(model);
+    if now_in_view != told.battery {
+        told.battery = now_in_view;
+        let _ = commands.send(Command::SetBatteryInView(now_in_view));
     }
 }
 
@@ -413,8 +419,7 @@ fn spawn_simulated(
 
     let mice = SimulatedMice::new();
     let wake = Arc::clone(&inbox.wake);
-    let settings = sample::folder().join("settings.txt");
-    let worker = devices::spawn_simulated(proxy, inbox, mice.clone(), settings)?;
+    let worker = devices::spawn_simulated(proxy, inbox, mice.clone(), &sample::folder())?;
     let reader = std::thread::Builder::new()
         .name("sample-commands".to_owned())
         .spawn(move || read_commands(io::stdin().lock(), &mice, &wake, io::stderr()));

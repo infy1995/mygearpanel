@@ -5,7 +5,7 @@
 //! table but has the features the driver needs still works, as
 //! [`UNTESTED_MOUSE`].
 
-use mygearpanel_core::{Connection, DeviceKind};
+use mygearpanel_core::{Connection, DeviceKind, PollingRate};
 
 /// USB vendor ID of Logitech.
 pub const VENDOR_ID: u16 = 0x046D;
@@ -28,6 +28,7 @@ pub const MODELS: &[Model] = &[Model {
     wired_pid: Some(0xC09B),
     kind: DeviceKind::Mouse,
     tested: true,
+    battery_hours: &[(PollingRate::Hz1000, 95), (PollingRate::Hz2000, 51)],
 }];
 
 /// The row used for a HID++ 2.0 mouse that is not in [`MODELS`].
@@ -40,6 +41,7 @@ pub const UNTESTED_MOUSE: Model = Model {
     wired_pid: None,
     kind: DeviceKind::Mouse,
     tested: false,
+    battery_hours: &[],
 };
 
 /// One known Logitech model and the IDs it shows up with.
@@ -55,6 +57,9 @@ pub struct Model {
     pub kind: DeviceKind,
     /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
+    /// How many hours a full battery was measured to last at a polling rate
+    /// (`docs/protocols/logitech.md`, "Battery life").
+    pub battery_hours: &'static [(PollingRate, u32)],
 }
 
 impl Model {

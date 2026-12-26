@@ -176,7 +176,11 @@ pub(crate) fn tab(
         ],
         DeviceTab::Controls => vec![page.wheel(), page.button()],
         DeviceTab::Device => vec![page.power(), page.hub_lights()],
-        DeviceTab::Settings | DeviceTab::Lighting | DeviceTab::Keys | DeviceTab::Oled => Vec::new(),
+        DeviceTab::Sensor
+        | DeviceTab::Lighting
+        | DeviceTab::Keys
+        | DeviceTab::Oled
+        | DeviceTab::Battery => Vec::new(),
     };
     device_page(cards.into_iter().flatten().collect(), notice)
 }

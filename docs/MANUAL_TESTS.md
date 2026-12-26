@@ -58,7 +58,7 @@ still to be done by hand.
    again. The hidden window comes to the front; no second process stays.
    Script: `second-launch`, after a hidden start.
 8. **Low battery.** With the tray icon hidden (not pinned), let a device drop
-   to 20 % or less, or reconnect one that is low. One notification appears,
+   to the "Low battery level" of its Battery tab (at first 20 %) or less, or reconnect one that is low. One notification appears,
    and not again on every reconnect while the level stays low.
    Script: `low-battery`, one drop to 15 %; judge its screenshot.
 9. **Mixed DPI.** With two monitors at different scaling, the tray icon's size
@@ -66,8 +66,8 @@ still to be done by hand.
 10. **Widget click.** Click a real widget: the MyGearPanel window comes to the
     front, on that device's page. Click again: the window hides. Another click
     shows it again. Script: `widget-click`, without the page.
-11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" for
-    a device. The tray icon shows and its tooltip text lists that device's
+11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" on
+    the Battery tab of a device. The tray icon shows and its tooltip text lists that device's
     level.
 12. **Widget tooltip.** Rest the mouse on a widget. A tooltip shows the
     device's name and level (e.g. "Mouse 87%") and follows the level when it
@@ -391,6 +391,16 @@ still to be done by hand.
     locked computer sleep and wake it: the lights are back before the unlock. Note
     whether the computer still goes to sleep by itself with "Wave" and with "Music", and
     the processor load after ten locked minutes.
+43. **Battery history.** Use a mouse for a day with MyGearPanel running, then open
+    its Battery tab: the chart goes from the first start to now, it is thin and grey
+    for the night, and nothing is drawn while MyGearPanel was closed or the computer
+    slept without noticing it. Move the mouse over the chart: the time and the level
+    follow it, also at both ends. Charge it with the tab open: the line gets green
+    with a bolt, "Last charge" says today afterwards, and after
+    about five percent of charging the hours until it is full show. After about five percent of use the hours say
+    "Measured here"; compare them with how long it really lasts. Choose another
+    polling rate and use it for as long: its bar gets a check mark. Do the same with
+    a headset, and note what it reports when it is full and still on the cable.
 
 ## Results
 
@@ -443,3 +453,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 40 Scroll bar | owner, 2026-12-26: the scroll bar works; the other steps: not yet run |
 | 41 Maximized window | owner, 2026-12-26: the maximized window looks good; the other steps: not yet run |
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
+| 43 Battery history | not yet run |

@@ -415,6 +415,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 slot.lost_since = None;
                 let changed = slot.battery != battery;
                 slot.battery = battery;
+                self.batteries.note_level(slot.key);
                 if changed {
                     self.mark_battery_oleds_dirty();
                 }
