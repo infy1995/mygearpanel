@@ -17,7 +17,8 @@
 //! profile (`docs/protocols/logitech.md`, "Decisions").
 //!
 //! A headset that keeps its settings itself is read instead, and one that
-//! never reports on its own is asked, see the `asked` module.
+//! never reports on its own is asked, see the `asked` module. How the levels of
+//! the batteries are written down: see the `batteries` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -64,6 +65,7 @@ use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
 
 use crate::app::Msg;
+use crate::battery_history::BatteryHistory;
 use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::effects::LightsPicture;
@@ -80,6 +82,7 @@ use crate::sound_levels::NewestLevels;
 use crate::wake::{CommandInbox, Wake};
 
 mod asked;
+mod batteries;
 mod controlled;
 
 use asked::NextQuestion;
@@ -87,6 +90,8 @@ pub use asked::{
     ASK_BATTERY_EVERY, ASK_SHOWN_DEVICE_EVERY, ASK_WHILE_WINDOW_SHOWN_EVERY, COLLECT_CHANGES_EVERY,
     Shown,
 };
+use batteries::Batteries;
+pub use batteries::BatteryPast;
 use controlled::Controlled;
 
 /// How long after a failed rescan the next one runs: the first retry, the
@@ -222,6 +227,8 @@ pub enum Command {
     /// The page shows the effect of this keyboard now, in the window with the
     /// keyboard focus, or of none.
     SetLightsInView(Option<DeviceKey>),
+    /// The page shows the battery of this device now, or of none.
+    SetBatteryInView(Option<DeviceKey>),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -456,6 +463,17 @@ pub trait Environment {
         start.elapsed()
     }
 
+    /// Returns the time in seconds since 1970, UTC.
+    fn unix_time(&self) -> u64 {
+        unix_time()
+    }
+
+    /// Returns what the clock on the wall shows at `unix`, also in seconds since
+    /// 1970.
+    fn local_time(&self, unix: u64) -> u64 {
+        local_time(unix)
+    }
+
     /// Reads the requested OS telemetry metrics for active OLED displays.
     fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
         WorkerTelemetrySample::default()
@@ -685,6 +703,25 @@ impl Environment for SystemEnvironment {
     }
 }
 
+/// Returns the time in seconds since 1970, UTC.
+fn unix_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+/// Returns what the clock on the wall shows at `unix`, also in seconds since 1970.
+#[cfg(windows)]
+fn local_time(unix: u64) -> u64 {
+    mygearpanel_win::local_time(unix)
+}
+
+/// Local clocks are read only on Windows.
+#[cfg(not(windows))]
+const fn local_time(unix: u64) -> u64 {
+    unix
+}
+
 /// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\mygearpanel.log`,
 /// or `None` if `APPDATA` is not set or empty.
 ///
@@ -747,9 +784,7 @@ impl EventLog {
             limit,
             started: Instant::now(),
         };
-        let unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
+        let unix = unix_time();
         log.write(&format!(
             "--- MyGearPanel device worker started {}\n",
             utc_text(unix)
@@ -1096,6 +1131,8 @@ pub struct Worker<E, S> {
     lights_in_view: Option<DeviceKey>,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
+    /// What the batteries did, and do.
+    batteries: Batteries,
     /// What the indicators of the shown keyboard show, as the page knows it.
     indicators_reported: Option<(DeviceKey, IndicatorStates)>,
     /// Whether its waiting events may be from before its effect came into view,
@@ -1151,6 +1188,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_in_view: None,
             lights_in_view: None,
             lights_reported: None,
+            batteries: Batteries::default(),
             indicators_reported: None,
             has_late_events: false,
             now,
@@ -1212,6 +1250,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some() {
             self.save_now();
         }
+        self.end_batteries();
         // First, because a keyboard left behind would lack keys.
         for index in 0..self.slots.len() {
             self.stop_control(index);
@@ -1309,6 +1348,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.save_now();
         }
         self.ask_devices(vendor_apps_checked);
+        self.follow_batteries();
+        self.report_battery();
         self.refresh_oleds(now);
         self.run_controls();
         self.report_oled();
@@ -1394,6 +1435,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Follows whether the desktop is locked or the computer asleep.
     fn follow_session(&mut self, state: SessionState) {
+        if state == SessionState::Asleep {
+            self.note_sleep();
+        }
         if self.session_state == SessionState::Locked {
             // What was pressed on the locked desktop must do nothing after it.
             self.poll_events();
@@ -1492,6 +1536,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::SetOledInView(device) => {
                 self.oled_in_view = device;
+                return;
+            }
+            Command::SetBatteryInView(device) => {
+                self.set_battery_in_view(device);
                 return;
             }
             Command::SetLightsInView(device) => {
@@ -1745,6 +1793,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Ok(Some(DeviceEvent::Battery(battery))) => {
                 self.slots[index].battery = Some(battery);
+                self.batteries.note_level(self.slots[index].key);
                 self.mark_battery_oleds_dirty();
                 self.publish();
             }
@@ -1967,6 +2016,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .map(|&(app, _)| app)
             .find(|app| app.needs_device_alone() && app.vendor_id() == info.vendor_id);
         let waiting = waiting || closed_for.is_some();
+        let battery = (!waiting).then(|| device.battery());
+        if matches!(battery, Some(Ok(_))) {
+            self.batteries.note_level(key);
+        }
         let slot = Slot {
             key,
             connected: !waiting,
@@ -1974,14 +2027,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             connection: device.connection(),
             capabilities,
             supported: device.supported_settings().to_vec(),
-            battery: if waiting {
-                None
-            } else {
-                match device.battery() {
-                    Ok(battery) => battery,
-                    // A failed read says nothing: keep what the slot knew.
-                    Err(_) => index.and_then(|index| self.slots[index].battery),
-                }
+            battery: match battery {
+                None => None,
+                Some(Ok(battery)) => battery,
+                // A failed read says nothing: keep what the slot knew.
+                Some(Err(_)) => index.and_then(|index| self.slots[index].battery),
             },
             // The last values stay in case it cannot be read now.
             kept: device.keeps_settings().then(|| {
@@ -2562,15 +2612,18 @@ pub fn spawn(
     spawn_worker(
         proxy,
         inbox,
-        path,
-        log_path(),
+        Files {
+            settings: path,
+            batteries: app_data_file("battery.txt"),
+            log: log_path(),
+        },
         (oled_configs, control_configs),
         SystemEnvironment::new,
     )
 }
 
 /// Starts the device worker like [`spawn`], but over the simulated `mice`
-/// and with the settings file `settings`; it keeps no diagnostic log.
+/// and with its files in `folder`; it keeps no diagnostic log.
 ///
 /// # Errors
 ///
@@ -2579,26 +2632,33 @@ pub fn spawn_simulated(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
     mice: SimulatedMice,
-    settings: PathBuf,
+    folder: &Path,
 ) -> io::Result<JoinHandle<()>> {
     spawn_worker(
         proxy,
         inbox,
-        Some(settings),
-        None,
+        Files {
+            settings: Some(folder.join("settings.txt")),
+            batteries: Some(folder.join("battery.txt")),
+            log: None,
+        },
         (BTreeMap::new(), BTreeMap::new()),
         |wake| SimulatedEnvironment::new(mice, wake),
     )
 }
 
-/// Starts the worker thread with the settings file at `path` and the
-/// diagnostic log at `log` (`None` for none); `environment` runs on that
-/// thread.
+/// Where the worker keeps its files; it goes without those that are `None`.
+struct Files {
+    settings: Option<PathBuf>,
+    batteries: Option<PathBuf>,
+    log: Option<PathBuf>,
+}
+
+/// Starts the worker thread with `files`; `environment` runs on that thread.
 fn spawn_worker<E: Environment>(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
-    path: Option<PathBuf>,
-    log: Option<PathBuf>,
+    files: Files,
     (oled_configs, control_configs): (
         BTreeMap<DeviceKey, OledConfig>,
         BTreeMap<DeviceKey, ControlConfig>,
@@ -2609,7 +2669,7 @@ fn spawn_worker<E: Environment>(
     thread::Builder::new()
         .name("devices".to_owned())
         .spawn(move || {
-            let (store, file, problem) = match path.as_deref().map(SettingsStore::load) {
+            let (store, file, problem) = match files.settings.as_deref().map(SettingsStore::load) {
                 Some(Loaded {
                     content,
                     file,
@@ -2624,7 +2684,10 @@ fn spawn_worker<E: Environment>(
             }
             worker.set_oled_configs(oled_configs);
             worker.set_control_configs(control_configs);
-            if let Some(log) = log
+            if let Some(path) = files.batteries {
+                worker.set_battery_history(BatteryHistory::load(&path, unix_time()));
+            }
+            if let Some(log) = files.log
                 && let Err(error) = worker.log_to(&log, LOG_LIMIT)
             {
                 eprintln!(
@@ -3256,6 +3319,8 @@ mod tests {
         is_sound_awaited: bool,
         /// How long every turn takes.
         turn_time: Duration,
+        /// The time in seconds since 1970.
+        unix: u64,
     }
 
     impl Environment for FakeEnvironment {
@@ -3378,6 +3443,15 @@ mod tests {
 
         fn time_since(&self, _start: Instant) -> Duration {
             self.turn_time
+        }
+
+        fn unix_time(&self) -> u64 {
+            self.unix
+        }
+
+        /// The clock on the wall is two hours ahead.
+        fn local_time(&self, unix: u64) -> u64 {
+            unix + 7200
         }
 
         fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -11920,5 +11994,222 @@ mod tests {
 
         assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    impl Harness {
+        /// Runs one turn `seconds` after the start, by both clocks.
+        fn turn_at_second(&mut self, seconds: u64) {
+            self.worker.environment.unix = seconds;
+            self.turn_at(Duration::from_secs(seconds));
+        }
+
+        fn session(&self, state: SessionState) {
+            self.commands.send(Command::SetSession(state)).unwrap();
+        }
+
+        /// Returns the last past of a battery that was reported.
+        fn battery_past(&self) -> Option<BatteryPast> {
+            let messages = self.messages.lock().unwrap();
+            messages.iter().rev().find_map(|msg| match msg {
+                Msg::BatteryPast(past) => Some(past.clone()),
+                _ => None,
+            })
+        }
+
+        /// Returns the readings of `device` so far, as they are in the file.
+        fn readings(&mut self, device: DeviceKey) -> Vec<String> {
+            self.worker.set_battery_in_view(Some(device));
+            self.worker.environment.unix = u64::from(u32::MAX);
+            self.worker.report_battery();
+            let past = self.battery_past().unwrap();
+            let readings = past.readings.iter();
+            readings
+                .map(|reading| format!("{} {reading}", reading.time - 7200))
+                .collect()
+        }
+    }
+
+    /// Starts a worker with a mouse of 80 percent at 8000 Hz and runs its first
+    /// turn.
+    fn battery_harness(dir: &TempDir) -> (Harness, Shared) {
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (mouse, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![mouse]);
+        harness.worker.start(harness.start);
+        harness.turn_at_second(0);
+        (harness, script)
+    }
+
+    fn tell(script: &Shared, event: DeviceEvent) {
+        script.lock().unwrap().events.push_back(Ok(Some(event)));
+    }
+
+    fn level(percent: u8, charging: bool) -> DeviceEvent {
+        DeviceEvent::Battery(Battery::new(percent, charging).unwrap())
+    }
+
+    #[test]
+    fn battery_is_written_down_only_when_something_changed() {
+        let dir = TempDir::new("battery-changes");
+        let (mut harness, script) = battery_harness(&dir);
+
+        harness.turn_at_second(100);
+        tell(&script, level(80, false));
+        harness.turn_at_second(200);
+        tell(&script, level(79, false));
+        harness.turn_at_second(300);
+        harness.apply(Setting::PollingRate(PollingRate::Hz1000));
+        harness.turn_at_second(400);
+        tell(&script, level(79, true));
+        harness.turn_at_second(500);
+
+        assert_eq!(
+            harness.readings(KEY),
+            [
+                "0 80 battery - 8000",
+                "300 79 battery 300 8000",
+                "400 79 battery 100 1000",
+                "500 79 charging 100 1000",
+            ]
+        );
+    }
+
+    #[test]
+    fn battery_use_stands_still_while_the_mouse_or_the_computer_sleeps() {
+        let dir = TempDir::new("battery-sleep");
+        let (mut harness, script) = battery_harness(&dir);
+
+        tell(&script, DeviceEvent::Disconnected);
+        harness.turn_at_second(100);
+        tell(&script, DeviceEvent::Connected);
+        harness.turn_at_second(1000);
+        harness.session(SessionState::Locked);
+        harness.turn_at_second(1010);
+        harness.session(SessionState::Asleep);
+        harness.turn_at_second(1020);
+        harness.session(SessionState::Active);
+        harness.turn_at_second(9000);
+        tell(&script, level(79, false));
+        harness.turn_at_second(9005);
+
+        // 100 s before the mouse slept, 20 s until the computer did, 5 s after.
+        assert_eq!(harness.readings(KEY)[1], "9005 79 battery 125 8000");
+    }
+
+    #[test]
+    fn battery_use_is_not_known_when_the_sleep_is_noticed_afterwards() {
+        let dir = TempDir::new("battery-late-sleep");
+        let (mut harness, script) = battery_harness(&dir);
+
+        harness.session(SessionState::Asleep);
+        harness.session(SessionState::Active);
+        harness.turn_at_second(9000);
+        tell(&script, level(79, false));
+        harness.turn_at_second(9005);
+
+        assert_eq!(harness.readings(KEY)[1], "9005 79 battery - 8000");
+    }
+
+    #[test]
+    fn battery_of_a_headset_that_is_off_is_not_measured() {
+        let dir = TempDir::new("battery-headset");
+        let (mut harness, state) = headset_harness(&dir);
+        let minutes = |count: u64| count * ASK_BATTERY_EVERY.as_secs();
+
+        state.lock().unwrap().off = true;
+        harness.turn_at_second(minutes(1));
+        harness.worker.set_battery_in_view(Some(HEADSET_KEY));
+        harness.turn_at_second(minutes(2));
+        assert!(!harness.battery_past().unwrap().is_measured);
+        state.lock().unwrap().off = false;
+        state.lock().unwrap().battery = 89;
+        harness.turn_at_second(minutes(3));
+        assert!(harness.battery_past().unwrap().is_measured);
+        harness.session(SessionState::Locked);
+        harness.turn_at_second(minutes(4));
+        harness.session(SessionState::Active);
+        harness.turn_at_second(minutes(5));
+
+        assert_eq!(
+            harness.readings(HEADSET_KEY),
+            [
+                "0 90 battery - -",
+                "300 90 battery 300 -",
+                "900 89 battery - -",
+                "1200 89 battery 300 -",
+                "1500 89 battery - -",
+            ]
+        );
+    }
+
+    #[test]
+    fn battery_read_at_the_exit_is_in_the_file_for_the_next_run() {
+        let dir = TempDir::new("battery-exit");
+        let (mut harness, _) = battery_harness(&dir);
+        let path = dir.0.join("battery.txt");
+        harness
+            .worker
+            .set_battery_history(BatteryHistory::load(&path, 0));
+        harness.turn_at_second(10);
+
+        // It waited for long before it was told to stop.
+        harness.worker.environment.turn_time = Duration::from_mins(1);
+        harness.worker.environment.unix = 70;
+        harness.worker.finish();
+        harness.worker.finish();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "70 046d:40a9 80 battery 70 8000\n");
+        harness
+            .worker
+            .set_battery_history(BatteryHistory::load(&path, 100));
+        assert_eq!(harness.readings(KEY), ["70 80 battery 70 8000"]);
+    }
+
+    #[test]
+    fn battery_of_a_mouse_that_failed_to_answer_is_not_written_down() {
+        let dir = TempDir::new("battery-fails");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (mouse, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        script.lock().unwrap().battery_fails = true;
+        harness.will_find(vec![mouse]);
+        harness.worker.start(harness.start);
+        harness.turn_at_second(0);
+
+        assert_eq!(harness.readings(KEY), Vec::<String>::new());
+        assert!(!harness.battery_past().unwrap().is_measured);
+    }
+
+    #[test]
+    fn battery_past_is_reported_only_while_it_is_in_view_and_new() {
+        let dir = TempDir::new("battery-view");
+        let (mut harness, script) = battery_harness(&dir);
+        tell(&script, level(79, false));
+        harness.turn_at_second(100);
+        assert_eq!(harness.battery_past(), None);
+
+        let look = Command::SetBatteryInView(Some(KEY));
+        harness.commands.send(look).unwrap();
+        harness.turn_at_second(200);
+        let past = harness.battery_past().unwrap();
+        assert_eq!((past.device, past.now), (KEY, 7400));
+        assert!(past.is_measured);
+        assert_eq!(past.readings.len(), 2);
+        harness.take_messages();
+
+        harness.turn_at_second(300);
+        assert_eq!(harness.battery_past(), None);
+        tell(&script, level(78, false));
+        harness.turn_at_second(400);
+        assert_eq!(harness.battery_past().unwrap().readings.len(), 3);
+        harness.take_messages();
+
+        let look = Command::SetBatteryInView(None);
+        harness.commands.send(look).unwrap();
+        tell(&script, level(77, false));
+        harness.turn_at_second(500);
+        assert_eq!(harness.battery_past(), None);
+        // Nothing of this ever wakes the worker.
+        assert!(wait_timeouts(&harness).iter().all(Option::is_none));
     }
 }

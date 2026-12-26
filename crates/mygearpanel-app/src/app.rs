@@ -23,7 +23,8 @@ use crate::battery_page;
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::{
-    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown, VendorApp,
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown,
+    VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -202,6 +203,8 @@ pub struct Model {
     pub separate_xy: Vec<DeviceKey>,
     /// What MyGearPanel drew last on the OLED display the page draws.
     pub oled_picture: Option<OledPicture>,
+    /// The past of the battery whose tab is or was open last.
+    pub battery_past: Option<BatteryPast>,
     /// X and Y sensitivity asked of a device that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
@@ -394,6 +397,8 @@ pub enum Msg {
     /// MyGearPanel drew this last on the OLED display the page draws; `None`
     /// if it draws nothing on it.
     OledChanged(Option<OledPicture>),
+    /// The past of the battery that the page shows.
+    BatteryPast(BatteryPast),
     /// A keyboard shows this after a key was pressed, or with the music after
     /// something was played, while its effect is in view; `None` if that does
     /// not follow them any more.
@@ -546,10 +551,7 @@ fn forget_pressed_keys(model: &mut Model) {
 fn change(model: &mut Model, msg: Msg) -> Effect {
     match msg {
         Msg::CheckForUpdates => check_for_updates(model),
-        Msg::UpdateChecked(result) => {
-            model.update = UpdateState::Done(result);
-            Effect::None
-        }
+        Msg::UpdateChecked(result) => update_checked(model, result),
         Msg::InstallUpdate => install_update(model),
         Msg::UpdateProgress { version, percent } => update_progress(model, version, percent),
         Msg::UpdateInstallFailed(reason) => update_install_failed(model, reason),
@@ -634,6 +636,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
         Msg::OledChanged(picture) => show_oled(model, picture),
+        Msg::BatteryPast(past) => show_battery_past(model, past),
         Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
         Msg::IndicatorsChanged(device, states) => show_indicators(model, device, states),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
@@ -646,6 +649,11 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
     }
+}
+
+fn show_battery_past(model: &mut Model, past: BatteryPast) -> Effect {
+    model.battery_past = Some(past);
+    Effect::None
 }
 
 /// Shows the controls of `shown` below the drawing of the lights.
@@ -792,6 +800,15 @@ pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
     (open_tab(model) == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
 }
 
+/// Returns the device whose battery the page shows, for the device worker.
+#[must_use]
+pub fn battery_in_view(model: &Model) -> Option<DeviceKey> {
+    let Shown::Device(key) = shown(model) else {
+        return None;
+    };
+    (open_tab(model) == Some(DeviceTab::Battery)).then_some(key)
+}
+
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
 fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
     let Shown::Device(key) = shown(model) else {
@@ -879,6 +896,11 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
             },
         ],
     }
+}
+
+fn update_checked(model: &mut Model, result: UpdateResult) -> Effect {
+    model.update = UpdateState::Done(result);
+    Effect::None
 }
 
 /// Asks for an update check, unless a check or a download runs.

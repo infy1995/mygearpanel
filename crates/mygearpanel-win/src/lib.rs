@@ -15,7 +15,8 @@
 //! - turns mouse and keyboard messages into `mygearpanel_ui::InputEvent`s,
 //! - renders a UI tree to a PNG file through WIC (`render_to_png`), so
 //!   the look can be checked without opening a window,
-//! - tells the language Windows is shown in (`user_language`),
+//! - tells the language Windows is shown in (`user_language`) and what the
+//!   clock on the wall shows at a moment (`local_time`),
 //! - opens a folder in File Explorer (`open_folder`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `mygearpanel_core::Transport` over one collection (`HidTransport`) or
@@ -64,6 +65,8 @@ mod instance;
 #[cfg(windows)]
 mod layered;
 #[cfg(windows)]
+mod local_time;
+#[cfg(windows)]
 mod locale;
 #[cfg(windows)]
 mod output_sound;
@@ -104,6 +107,8 @@ pub use folder::open_folder;
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
 pub use instance::{SingleInstance, show_running_window};
+#[cfg(windows)]
+pub use local_time::local_time;
 #[cfg(windows)]
 pub use locale::user_language;
 #[cfg(windows)]

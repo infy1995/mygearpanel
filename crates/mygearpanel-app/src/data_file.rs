@@ -136,6 +136,22 @@ impl DataFile {
         saved
     }
 
+    /// Adds `text` at the end of the file. Nothing already there is touched,
+    /// so no copy is kept. The folder is created if it does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the file cannot be written; a part of `text`
+    /// may be there then.
+    pub(crate) fn append(&self, text: &str) -> io::Result<()> {
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut options = File::options();
+        let mut file = options.create(true).append(true).open(&self.path)?;
+        file.write_all(text.as_bytes())
+    }
+
     /// Renames `temp` over the file, after keeping a copy when it needs one.
     fn replace_with(&mut self, temp: &Path) -> io::Result<()> {
         let kept = if self.copy_first {

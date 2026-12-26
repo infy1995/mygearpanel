@@ -44,6 +44,7 @@ use crate::updates::InstallOutcome;
 
 pub mod app;
 pub mod autostart;
+pub mod battery_history;
 mod battery_page;
 pub mod control;
 pub mod data_file;

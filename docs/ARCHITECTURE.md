@@ -154,6 +154,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over)
     and `low_battery.rs` (one notification per drop, also with the widget off).
+    `battery_history.rs` keeps `battery.txt` beside them: one line per change of a
+    battery (time, device, percent, power, seconds in use since the line before,
+    polling rate), only appended while the app runs and shortened at the start.
+    From these lines it works out how fast a battery drains and charges, and when
+    it was charged last.
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -388,6 +393,14 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   when the last rescan was less than 10 s ago. The waiting handle stays until
   the rescan replaces it. A link error that breaks a handle (apply, take
   control, sync) drops it.
+- **Battery history (`devices/batteries.rs`):** at the end of a turn that something
+  else began, the worker compares the level, the power and the polling rate of each
+  battery with what it wrote down last, and writes a line when they differ. It never
+  wakes up or asks a device for this. The time in use stands still while a mouse is not
+  connected and while the computer sleeps; the measurement of a headset that must be
+  asked ends when it is off or the session is locked, because nobody knows what it does
+  then. While the tab "Battery" is in view (`Command::SetBatteryInView`) the page gets
+  the readings of its device (`Msg::BatteryPast`), again only when there is a new one.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and

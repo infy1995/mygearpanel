@@ -58,7 +58,7 @@ pub fn states(language: Language) -> Vec<State> {
     });
     let g_hub = Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub]);
 
-    [
+    vec![
         ("no-device", main(Vec::new(), Vec::new())),
         (
             "searching",

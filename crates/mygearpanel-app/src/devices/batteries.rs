@@ -1,0 +1,266 @@
+//! The history of the batteries ([`BatteryHistory`]): when the worker writes
+//! something down, and what the page is told.
+//!
+//! Nothing here wakes the worker or asks a device for anything (CONTRIBUTING.md,
+//! "Stay light"): at the end of a turn that something else began, the worker
+//! compares each battery with what it wrote down last.
+//!
+//! The time in use tells how fast a battery drains. It stands still while a
+//! device is not connected or the computer sleeps. Of a device that must be
+//! asked nobody knows what happens in such a time, so its measurement ends
+//! there and a new one starts later.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+use std::time::{Duration, Instant};
+
+use mygearpanel_core::{Connection, PollingRate, Setting, SettingKind};
+use mygearpanel_ui::shell::SessionState;
+
+use super::{Environment, Msg, Slot, Worker, scope};
+use crate::battery_history::{BatteryHistory, PowerState, Reading};
+use crate::settings_store::DeviceKey;
+
+/// What the page about a battery shows of its past.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatteryPast {
+    /// The device.
+    pub device: DeviceKey,
+    /// The time by the local clock, in seconds since 1970, when this was
+    /// reported.
+    pub now: u64,
+    /// Whether the battery is measured, so its last reading still holds.
+    pub is_measured: bool,
+    /// The readings of the last months, the oldest first, with their times by
+    /// the local clock.
+    pub readings: Vec<Reading>,
+}
+
+/// The histories of all batteries, and the measurements that go on.
+#[derive(Default)]
+pub(super) struct Batteries {
+    history: BatteryHistory,
+    meters: BTreeMap<DeviceKey, Meter>,
+    /// The devices that told their level since the meters were read.
+    fresh: BTreeSet<DeviceKey>,
+    /// Whether the computer went to sleep since then.
+    has_slept: bool,
+    /// The device whose battery the page shows.
+    in_view: Option<DeviceKey>,
+    /// Whether the page does not know the newest yet.
+    is_report_due: bool,
+}
+
+impl Batteries {
+    /// Notes that `device` told its level just now.
+    pub(super) fn note_level(&mut self, device: DeviceKey) {
+        self.fresh.insert(device);
+    }
+}
+
+/// A measurement that goes on.
+struct Meter {
+    /// What was written down last.
+    percent: u8,
+    power: PowerState,
+    rate: Option<PollingRate>,
+    /// The time in use since then; `None` if a part of it is not known.
+    used: Option<Duration>,
+    /// Whether the device is in use, since `read_at`.
+    is_in_use: bool,
+    /// When the time was added up last.
+    read_at: Instant,
+}
+
+impl Meter {
+    /// Adds up the time in use until `now`.
+    fn read(&mut self, now: Instant) {
+        if self.is_in_use {
+            let passed = now.saturating_duration_since(self.read_at);
+            self.used = self.used.map(|used| used + passed);
+        }
+        self.read_at = now;
+    }
+
+    /// Returns what is written down at `time`.
+    fn reading(&self, time: u64) -> Reading {
+        Reading {
+            time,
+            percent: self.percent,
+            power: self.power,
+            used: self.used.map(|used| used.as_secs()),
+            rate: self.rate,
+        }
+    }
+}
+
+impl Slot {
+    /// Tells whether what drains the battery now can be told: a device that must
+    /// be asked is asked only while it is connected and `session` is active.
+    fn can_be_measured(&self, session: SessionState) -> bool {
+        self.closed_for.is_none() && (self.ask.is_none() || self.connected && session.is_active())
+    }
+
+    fn is_in_use(&self, session: SessionState) -> bool {
+        self.connected && self.device.is_some() && session != SessionState::Asleep
+    }
+}
+
+impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
+    /// Keeps the readings of the batteries in `history`, which has those of the
+    /// last runs.
+    pub fn set_battery_history(&mut self, history: BatteryHistory) {
+        self.batteries.history = history;
+    }
+
+    /// Notes that the computer went to sleep: the worker may see that only
+    /// afterwards.
+    pub(super) fn note_sleep(&mut self) {
+        self.batteries.has_slept = true;
+    }
+
+    /// Reports the past of the battery of `device` from now on.
+    pub(super) fn set_battery_in_view(&mut self, device: Option<DeviceKey>) {
+        self.batteries.in_view = device;
+        self.batteries.is_report_due = true;
+    }
+
+    /// Writes down what changed about the batteries since the last turn.
+    pub(super) fn follow_batteries(&mut self) {
+        let is_awake = self.session_state != SessionState::Asleep;
+        // It slept and woke up in one turn: nobody knows for how long.
+        let is_time_unknown = mem::take(&mut self.batteries.has_slept) && is_awake;
+        for index in 0..self.slots.len() {
+            self.follow_battery(index, is_time_unknown);
+        }
+        let mut forgotten: Vec<DeviceKey> = self.batteries.meters.keys().copied().collect();
+        forgotten.retain(|key| self.slots.iter().all(|slot| slot.key != *key));
+        for key in forgotten {
+            self.end_battery(key, self.now);
+        }
+    }
+
+    fn follow_battery(&mut self, index: usize, is_time_unknown: bool) {
+        let rate = self.polling_rate(index);
+        let slot = &mut self.slots[index];
+        let key = slot.key;
+        let is_new = self.batteries.fresh.remove(&key);
+        if !slot.can_be_measured(self.session_state) {
+            self.end_battery(key, self.now);
+            return;
+        }
+        let is_in_use = slot.is_in_use(self.session_state);
+        let known = slot.battery.map(|battery| {
+            let power = match slot.connection {
+                _ if battery.charging => PowerState::Charging,
+                Connection::Wired => PowerState::Cable,
+                Connection::Wireless => PowerState::Battery,
+            };
+            (battery.percent, power)
+        });
+        let meter = match self.batteries.meters.get_mut(&key) {
+            Some(meter) => meter,
+            // An old level says nothing about now.
+            None if !is_new => return,
+            None => {
+                let Some((percent, power)) = known else {
+                    return;
+                };
+                let meter = Meter {
+                    percent,
+                    power,
+                    rate,
+                    used: None,
+                    is_in_use,
+                    read_at: self.now,
+                };
+                self.batteries.meters.insert(key, meter);
+                self.write_down(key);
+                return;
+            }
+        };
+        meter.read(self.now);
+        if is_time_unknown {
+            meter.used = None;
+        }
+        meter.is_in_use = is_in_use;
+        let Some((percent, power)) = known else {
+            return;
+        };
+        if (meter.percent, meter.power, meter.rate) != (percent, power, rate) {
+            (meter.percent, meter.power, meter.rate) = (percent, power, rate);
+            self.write_down(key);
+        }
+    }
+
+    /// Returns the polling rate that the device in slot `index` has now.
+    fn polling_rate(&self, index: usize) -> Option<PollingRate> {
+        let slot = &self.slots[index];
+        let kind = SettingKind::PollingRate;
+        let setting = match &slot.kept {
+            Some(kept) => kept.iter().copied().find(|setting| setting.kind() == kind),
+            None => self.store.get(slot.key, kind, scope(kind, slot.connection)),
+        };
+        match setting? {
+            Setting::PollingRate(rate) => Some(rate),
+            _ => None,
+        }
+    }
+
+    /// Writes down what the meter of `key` shows and starts its time anew.
+    fn write_down(&mut self, key: DeviceKey) {
+        let time = self.environment.unix_time();
+        let Some(meter) = self.batteries.meters.get_mut(&key) else {
+            return;
+        };
+        let reading = meter.reading(time);
+        meter.used = Some(Duration::ZERO);
+        self.batteries.history.add(key, reading);
+        self.batteries.is_report_due |= self.batteries.in_view == Some(key);
+    }
+
+    /// Ends the measurement of `key` at `now`, if there is one.
+    fn end_battery(&mut self, key: DeviceKey, now: Instant) {
+        let Some(meter) = self.batteries.meters.get_mut(&key) else {
+            return;
+        };
+        meter.read(now);
+        // The last line already says it all.
+        if meter.used.is_some_and(|used| used.as_secs() > 0) {
+            self.write_down(key);
+        }
+        self.batteries.meters.remove(&key);
+        self.batteries.is_report_due |= self.batteries.in_view == Some(key);
+    }
+
+    /// Ends every measurement, because the app does.
+    pub(super) fn end_batteries(&mut self) {
+        // The last turn may have waited for long.
+        let now = self.now + self.environment.time_since(self.now);
+        let keys: Vec<DeviceKey> = self.batteries.meters.keys().copied().collect();
+        for key in keys {
+            self.end_battery(key, now);
+        }
+    }
+
+    /// Tells the page what it does not know yet about the battery it shows.
+    pub(super) fn report_battery(&mut self) {
+        if !mem::take(&mut self.batteries.is_report_due) {
+            return;
+        }
+        let Some(device) = self.batteries.in_view else {
+            return;
+        };
+        let now = self.environment.unix_time();
+        let mut readings = self.batteries.history.of(device, now);
+        for reading in &mut readings {
+            reading.time = self.environment.local_time(reading.time);
+        }
+        self.report(Msg::BatteryPast(BatteryPast {
+            device,
+            now: self.environment.local_time(now),
+            is_measured: self.batteries.meters.contains_key(&device),
+            readings,
+        }));
+    }
+}
