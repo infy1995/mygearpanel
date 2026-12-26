@@ -11,7 +11,8 @@ use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, Label, MapPart,
-    NavItem, PartMap, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs, Tile, Tiles,
+    NavItem, PartMap, PixelScreen, ProgressBar, RingGauge, Sidebar, StatTile, Switch, Tabs, Tile,
+    Tiles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -184,6 +185,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Equalizer", equalizers(gallery, strings)),
             section("ColorSwatch", color_swatches(gallery)),
             section("PartMap", part_maps()),
+            section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
@@ -399,6 +401,26 @@ fn color_swatches(gallery: &Gallery) -> Element<Msg> {
     Element::row(items).spacing(Space::S)
 }
 
+/// Returns a small screen with a picture and a dark one.
+fn pixel_screens() -> Element<Msg> {
+    let picture = vec![
+        0b0011_1100_u8,
+        0b0100_0010,
+        0b1010_0101,
+        0b1000_0001,
+        0b1010_0101,
+        0b1001_1001,
+        0b0100_0010,
+        0b0011_1100,
+    ];
+    let screen = PixelScreen::new(8, 8);
+    Element::row(vec![
+        screen.clone().picture(Some(picture)).into(),
+        screen.into(),
+    ])
+    .spacing(Space::S)
+}
+
 /// Returns a small map with a picked and a marked part, a round one in its
 /// ring, a quiet shape, and a disabled map.
 fn part_maps() -> Element<Msg> {
@@ -428,9 +450,12 @@ fn part_maps() -> Element<Msg> {
         ]
     };
     let size = Size::new(1000.0, 120.0);
-    let scenery = || vec![Rect::new(800.0, 5.0, 180.0, 80.0)];
+    let scenery = || vec![Rect::new(800.0, 90.0, 180.0, 30.0)];
     equal_row(vec![
-        PartMap::new(size, parts()).scenery(scenery()).into(),
+        PartMap::new(size, parts())
+            .scenery(scenery())
+            .screen(Rect::new(800.0, 5.0, 180.0, 80.0), "OLED")
+            .into(),
         PartMap::new(size, parts())
             .scenery(scenery())
             .enabled(false)

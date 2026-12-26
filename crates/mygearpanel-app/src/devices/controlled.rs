@@ -70,6 +70,8 @@ const MAX_PRESSES: usize = 64;
 /// The control over one keyboard.
 #[derive(Debug, Default)]
 pub(super) struct Controlled {
+    /// Whether its driver can hand the control over.
+    pub(super) is_possible: bool,
     /// `None` while the keyboard controls itself.
     session: Option<Session>,
     /// How often it failed in a row.
@@ -408,8 +410,9 @@ impl Controlled {
     }
 
     /// Returns what stays when the same keyboard is found again.
-    pub(super) fn for_new_slot(&self) -> Self {
+    pub(super) fn for_new_slot(&self, is_possible: bool) -> Self {
         Self {
+            is_possible,
             is_locked: self.is_locked,
             ..Self::default()
         }
@@ -469,7 +472,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// and does what is due.
     pub(super) fn run_controls(&mut self) {
         for index in 0..self.slots.len() {
-            if self.slots[index].layout.is_none() {
+            if !self.slots[index].controlled.is_possible {
                 continue;
             }
             let has_session = self.slots[index].controlled.session.is_some();

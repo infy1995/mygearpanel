@@ -44,7 +44,9 @@ pub use headset::{
     AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
     HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
 };
-pub use keyboard::{KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place};
+pub use keyboard::{
+    FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
+};
 pub use setting::{
     Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
 };

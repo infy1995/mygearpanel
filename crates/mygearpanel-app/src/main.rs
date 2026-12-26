@@ -22,7 +22,8 @@
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
 //!   `several`, `headset`, `headset-off`, `keyboard`,
 //!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
-//!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`) instead of the
+//!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
+//!   `keyboard-one-color`) instead of the
 //!   connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
@@ -105,7 +106,7 @@ fn main() -> ExitCode {
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
     use mygearpanel_app::data_file::FileProblem;
-    use mygearpanel_app::devices::{Command, Shown};
+    use mygearpanel_app::devices::Shown;
     use mygearpanel_app::preferences::Preferences;
     use mygearpanel_app::wake;
     use mygearpanel_ui::Theme;
@@ -176,6 +177,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let (commands, worker_input) = split_channel(wake::channel());
     let mut worker = None;
     let mut shown = Shown::default();
+    let mut oled_in_view = None;
     let initial_oled = model.preferences.oled_configs().clone();
     let initial_control = model.preferences.control_configs();
     let result = mygearpanel_win::run_app(
@@ -202,12 +204,8 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 &preferences_sender,
                 simulated,
             );
-            let now_shown = app::shown(model);
-            if now_shown != shown
-                && let Some(commands) = &commands
-            {
-                shown = now_shown;
-                let _ = commands.send(Command::SetShown(shown));
+            if let Some(commands) = &commands {
+                report_view(model, commands, &mut shown, &mut oled_in_view);
             }
         },
         app::view,
@@ -218,6 +216,30 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     // turn.
     wait_for_threads(worker.into_iter().chain(saver));
     Ok(result?)
+}
+
+/// Tells the device worker what the user sees when that is no longer what it
+/// was told last: `shown` and `oled_in_view`.
+#[cfg(windows)]
+fn report_view(
+    model: &mygearpanel_app::app::Model,
+    commands: &CommandSender,
+    shown: &mut mygearpanel_app::devices::Shown,
+    oled_in_view: &mut Option<mygearpanel_app::settings_store::DeviceKey>,
+) {
+    use mygearpanel_app::app;
+    use mygearpanel_app::devices::Command;
+
+    let now_shown = app::shown(model);
+    if now_shown != *shown {
+        *shown = now_shown;
+        let _ = commands.send(Command::SetShown(now_shown));
+    }
+    let now_in_view = app::oled_in_view(model);
+    if now_in_view != *oled_in_view {
+        *oled_in_view = now_in_view;
+        let _ = commands.send(Command::SetOledInView(now_in_view));
+    }
 }
 
 /// Returns the model the app starts with, before the preferences are read

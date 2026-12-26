@@ -2,6 +2,10 @@
 
 use crate::control::PartId;
 
+mod full_size;
+
+pub use full_size::FullSizeKeys;
+
 /// A place on a drawing of a keyboard, in hundredths of the width of a letter
 /// key, from the top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +18,18 @@ pub struct Place {
     pub width: u16,
     /// Height.
     pub height: u16,
+}
+
+impl Place {
+    /// Tells whether `other` has a point in common with this place; places
+    /// side by side have none.
+    #[must_use]
+    pub const fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
+    }
 }
 
 /// What kind of part a [`KeyboardPart`] is.
@@ -79,7 +95,26 @@ pub struct KeyboardPart {
     pub place: Place,
 }
 
-/// A keyboard that the computer can control.
+impl KeyboardPart {
+    /// Creates a key with one light and `label` printed on it.
+    #[must_use]
+    pub const fn key(id: u8, label: &'static str, x: u16, y: u16, width: u16, height: u16) -> Self {
+        Self {
+            id: PartId(id),
+            lights: 1,
+            kind: PartKind::Key,
+            label: PartLabel::Printed(label),
+            place: Place {
+                x,
+                y,
+                width,
+                height,
+            },
+        }
+    }
+}
+
+/// What a keyboard looks like, for the drawing on its page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardLayout {
     /// Width and height of the drawing, in the unit of [`Place`].
@@ -87,8 +122,11 @@ pub struct KeyboardLayout {
     /// Every part, row by row. The rows are kept apart so a driver can put a
     /// keyboard together from rows that others share.
     pub rows: &'static [&'static [KeyboardPart]],
-    /// What is only drawn: it has no light and cannot be changed.
+    /// What is only drawn, below the parts: it has no light and cannot be
+    /// changed. A light can lie on it.
     pub scenery: &'static [Place],
+    /// The small screen on it, if it has one.
+    pub screen: Option<Place>,
     /// The keys without a meaning of their own (G keys), in their order.
     pub macro_keys: &'static [PartId],
     /// The button in the middle of the control wheel.

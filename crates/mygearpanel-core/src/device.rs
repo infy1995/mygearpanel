@@ -186,8 +186,9 @@ pub trait Device {
         false
     }
 
-    /// Returns the layout of a keyboard that has a
-    /// [`Self::computer_control`]. The default is `None`.
+    /// Returns what a keyboard looks like, for the drawing on its page, or
+    /// `None` if that is not known. One with a [`Self::computer_control`] always
+    /// has it. The default is `None`.
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
         None
     }

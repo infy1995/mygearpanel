@@ -8,6 +8,8 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::settings_store::DeviceKey;
+
 /// Width of the Apex Pro OLED display, in pixels.
 pub const OLED_WIDTH: usize = 128;
 
@@ -270,6 +272,16 @@ pub struct OledSnapshot {
     pub device_battery_percent: Option<u8>,
     /// Local wall-clock `(hour, minute)`.
     pub clock: Option<(u8, u8)>,
+}
+
+/// What MyGearPanel drew last on the OLED display of a device, for its page.
+/// Another program may have drawn on the display since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OledPicture {
+    /// The device with the display.
+    pub device: DeviceKey,
+    /// The dots, as [`render_oled_frame_shifted`] returns them.
+    pub dots: Box<[u8; OLED_BITMAP_LEN]>,
 }
 
 /// Renders `config` and `snapshot` into a 128×40 row-major MSB-first monochrome

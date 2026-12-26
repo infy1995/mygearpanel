@@ -156,6 +156,24 @@ A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").
 
+A keyboard gets the drawing on its page from a `KeyboardLayout` in `layout.rs`,
+returned by `Device::keyboard_layout`:
+
+- Take the common keys from `FullSizeKeys` in `mygearpanel-core` and add what is
+  different: the row of the space bar, extra keys and lights. A roller or another
+  part without a light goes into `scenery`, a small screen into `screen`.
+- Take the places as plain facts from photos or the manual of the maker, never
+  from the table of another project. Write their sources and what was not
+  compared with the real keyboard into the protocol notes.
+- Test that no parts overlap and that the driver can light every part
+  (`crates/mygearpanel-steelseries/src/layout.rs`).
+- That is all for a keyboard with one color: its lighting card and drawing show
+  what `Capabilities::lighting` says. Without a layout the page has no drawing.
+- Colors for single keys, effects, other work for keys and profiles show only
+  with a `Device::computer_control`.
+- A sample state (`sample.rs`) and page states (`tests/pages/states.rs`) show the
+  page without the keyboard.
+
 A second vendor needs more than its rows:
 
 - its own DEVICES.md drift test, like

@@ -141,6 +141,27 @@ Windows HID collection `MI_01` (`0xFFC0:0x0001`) declares unnumbered reports
     instead.
 - Source: [S2], [S3]
 
+### Layout of the Apex Pro
+
+Where the keys are, for the drawing in the app
+(`crates/mygearpanel-steelseries/src/layout.rs`). It holds for the original
+full-size model `1038:1610` with US keys. The places are our own drawing; nobody
+measured them or compared them with the keyboard yet.
+
+- The keys that type are at the places of the common full-size ANSI keyboard
+  with 104 keys. The key IDs above are the HID usages of these keys.
+- The row of the space bar has seven keys as wide as 1.25 letters and a space bar
+  of 6.25: Ctrl, Windows, Alt, space, Alt, Windows, SteelSeries key, Ctrl. There
+  is no menu key, which agrees with the key IDs: `0x65` is not among them.
+  The widths are those of a common keyboard. Source: photo in [S6].
+- The screen is above the left half of the number pad, as high as the row with
+  Esc. Right of it, above the `*` key, are the volume roller and below it the
+  media key, a flat key with a short line in its middle that is lit. The places are
+  estimated from a photo taken at an angle. Source: photo in [S7].
+- **Not checked:** that the light `0xFB` is the line on the media key. On the
+  drawing it has the same color as all keys, so a mistake would not show there.
+- There are no G keys and no lights round the edge (seen in [S6] and [S7]).
+
 ### Open questions (Apex)
 
 - OmniPoint actuation depth commands on `1038:1610` (tracked in `#42`;
@@ -483,3 +504,9 @@ from it.
   endpoints (`confirmed: captures/steelseries-arctis-nova-7.md`). `[S5]` does
   not contain `0xA0`, `0xA6`/`0xA7`, `0x32`, `0x27` or `MI_05` notifications,
   and uses a different 1-byte-per-band `0x33` equalizer format.
+- [S6] RTINGS.com, review of the SteelSeries Apex Pro,
+  <https://www.rtings.com/keyboard/reviews/steelseries/apex-pro> (photos seen
+  2026-12-26; the keys of the US model).
+- [S7] Windows Central, review of the SteelSeries Apex Pro,
+  <https://www.windowscentral.com/steelseries-apex-pro-review> (photos seen
+  2026-12-26; screen, roller and media key).

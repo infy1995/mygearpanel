@@ -67,7 +67,7 @@ use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
-    OledInterval, OledMetric, OledSnapshot, render_oled_frame_shifted,
+    OledInterval, OledMetric, OledPicture, OledSnapshot, render_oled_frame_shifted,
 };
 use crate::settings_store::{DeviceKey, SettingsStore};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
@@ -195,6 +195,8 @@ pub enum Command {
     WindowShown,
     /// The user sees something else of the app now.
     SetShown(Shown),
+    /// The page draws the OLED display of this device now, or none.
+    SetOledInView(Option<DeviceKey>),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -257,8 +259,11 @@ pub struct DeviceView {
     /// Whether it is away because of a change of its polling rate, and is
     /// expected back in a moment.
     pub restarts: bool,
-    /// What it has besides its keys, if MyGearPanel can control it.
+    /// What it looks like, if it is a keyboard whose layout is known.
     pub layout: Option<&'static KeyboardLayout>,
+    /// Whether MyGearPanel can control its lights and buttons
+    /// ([`Device::computer_control`]). Its layout is known then.
+    pub can_be_controlled: bool,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -267,6 +272,14 @@ pub struct DeviceView {
     pub settings: Vec<Setting>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
+}
+
+impl DeviceView {
+    /// Returns the layout of a keyboard that MyGearPanel can control.
+    #[must_use]
+    pub fn controlled_layout(&self) -> Option<&'static KeyboardLayout> {
+        self.layout.filter(|_| self.can_be_controlled)
+    }
 }
 
 /// What the worker was doing when a device failed.
@@ -722,7 +735,7 @@ struct Slot {
     /// The running vendor application it is closed for
     /// ([`VendorApp::needs_device_alone`]).
     closed_for: Option<VendorApp>,
-    /// What it has besides its keys, if the computer can control it.
+    /// What it looks like, if it is a keyboard whose layout is known.
     layout: Option<&'static KeyboardLayout>,
     /// The control over it.
     controlled: Controlled,
@@ -920,6 +933,8 @@ pub struct Worker<E, S> {
     events_waiting: bool,
     /// Per-device OLED live display configurations.
     oled_configs: BTreeMap<DeviceKey, OledConfig>,
+    /// The picture for the page, as reported last.
+    oled_reported: Option<OledPicture>,
     /// Whether and how MyGearPanel controls the keyboards.
     control_configs: BTreeMap<DeviceKey, ControlConfig>,
     /// Virtual-key codes of the keys whose release Windows did not take. They
@@ -931,6 +946,8 @@ pub struct Worker<E, S> {
     session_paused: bool,
     /// What the user sees of the app.
     shown: Shown,
+    /// The device whose OLED display the page draws now.
+    oled_in_view: Option<DeviceKey>,
     /// The time of the current turn.
     now: Instant,
     log: EventLog,
@@ -970,11 +987,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             save_due: None,
             events_waiting: false,
             oled_configs: BTreeMap::new(),
+            oled_reported: None,
             control_configs: BTreeMap::new(),
             unsent_ups: Vec::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             session_paused: false,
             shown: Shown::default(),
+            oled_in_view: None,
             now,
             log: EventLog::off(now),
             unsupported: BTreeSet::new(),
@@ -1132,6 +1151,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.ask_devices(vendor_apps_checked);
         self.refresh_oleds(now);
         self.run_controls();
+        self.report_oled();
         if self.stopped {
             // The UI may have sent a last change while the worker was busy.
             self.take_commands(commands);
@@ -1285,6 +1305,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Command::SetShown(shown) => {
                 self.set_shown(shown);
                 self.stop_hidden_recording();
+                return;
+            }
+            Command::SetOledInView(device) => {
+                self.oled_in_view = device;
                 return;
             }
             Command::WindowShown => {
@@ -1736,6 +1760,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 return;
             }
         };
+        let can_be_controlled = device.computer_control().is_some();
         let has_oled = capabilities.oled.is_some();
         let closed_for = self
             .vendor_app_watches
@@ -1768,9 +1793,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             ask,
             closed_for,
             layout: device.keyboard_layout(),
-            controlled: index.map_or_else(Controlled::default, |index| {
-                self.slots[index].controlled.for_new_slot()
-            }),
+            controlled: index
+                .map_or(&Controlled::default(), |index| {
+                    &self.slots[index].controlled
+                })
+                .for_new_slot(can_be_controlled),
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -2118,6 +2145,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Reports the picture drawn last on the OLED display that the page draws
+    /// now, when it is another one. Nothing is drawn or asked for because of
+    /// that.
+    fn report_oled(&mut self) {
+        let Some(key) = self.oled_in_view else {
+            return;
+        };
+        let slot = self.slots.iter().find(|slot| slot.key == key);
+        let picture = slot
+            .and_then(|slot| slot.oled_last_frame.as_ref())
+            .map(|frame| OledPicture {
+                device: key,
+                dots: Box::new(*frame),
+            });
+        if self.oled_reported != picture {
+            self.oled_reported.clone_from(&picture);
+            self.report(Msg::OledChanged(picture));
+        }
+    }
+
     /// Writes the settings file now; a failure is reported and the values
     /// stay in memory, to be saved with the next change.
     fn save_now(&mut self) {
@@ -2170,6 +2217,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
                 layout: slot.layout,
+                can_be_controlled: slot.controlled.is_possible,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot.kept.clone().unwrap_or_else(|| {
@@ -2804,11 +2852,26 @@ mod tests {
 
     struct FakeOledKeyboard {
         info: DeviceInfo,
+        layout: Option<&'static KeyboardLayout>,
         state: Arc<Mutex<OledState>>,
+    }
+
+    /// Returns the values of the computer at `minute` past nine in the evening.
+    fn clock_at(minute: u8) -> WorkerTelemetrySample {
+        WorkerTelemetrySample {
+            clock: Some((21, minute, 0)),
+            ..WorkerTelemetrySample::default()
+        }
     }
 
     impl FakeOledKeyboard {
         fn boxed() -> (Box<dyn Device + Send>, OledProbe) {
+            Self::with_layout(Some(&mygearpanel_devices::APEX_PRO_LAYOUT))
+        }
+
+        fn with_layout(
+            layout: Option<&'static KeyboardLayout>,
+        ) -> (Box<dyn Device + Send>, OledProbe) {
             let state = Arc::new(Mutex::new(OledState::default()));
             let device = Self {
                 info: DeviceInfo {
@@ -2817,6 +2880,7 @@ mod tests {
                     name: "Apex Pro".to_owned(),
                     kind: DeviceKind::Keyboard,
                 },
+                layout,
                 state: Arc::clone(&state),
             };
             (Box::new(device), OledProbe(state))
@@ -2868,6 +2932,10 @@ mod tests {
             _timeout: Duration,
         ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
             Ok(None)
+        }
+
+        fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+            self.layout
         }
 
         fn write_oled(&mut self, pixels: &[u8]) -> mygearpanel_core::Result<()> {
@@ -5844,6 +5912,98 @@ mod tests {
     }
 
     #[test]
+    fn oled_picture_is_reported_only_while_its_drawing_is_in_view() {
+        let dir = TempDir::new("oled-picture");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.set_telemetry(clock_at(30));
+        let (keyboard, oled) = FakeOledKeyboard::boxed();
+        harness.will_find(vec![keyboard]);
+        harness.worker.start(harness.start);
+
+        // Another tab of the same page: a new picture goes to the keyboard
+        // only.
+        harness.show(Shown::Device(OLED_KEY));
+        harness.set_clock_on_oled(true);
+        harness.turn_at(Duration::from_secs(1));
+        harness.set_telemetry(clock_at(31));
+        harness.turn_at(Duration::from_secs(61));
+        assert_eq!(oled.frames().len(), 2);
+        assert_eq!(harness.oled_pictures(), []);
+
+        // The tab is opened: the keyboard gets nothing again.
+        harness.look_at_oled(Some(OLED_KEY));
+        harness.turn_at(Duration::from_secs(62));
+        harness.turn_at(Duration::from_secs(63));
+        assert_eq!(oled.frames().len(), 2);
+        assert_eq!(harness.oled_pictures(), [Some(oled.frames()[1].clone())]);
+
+        // The tab is left, the page stays.
+        harness.look_at_oled(None);
+        harness.set_telemetry(clock_at(32));
+        harness.turn_at(Duration::from_secs(121));
+        assert_eq!(oled.frames().len(), 3);
+        assert_eq!(harness.oled_pictures().len(), 1);
+
+        // Opened again: the current picture, not the one of before.
+        harness.look_at_oled(Some(OLED_KEY));
+        harness.turn_at(Duration::from_secs(122));
+        assert_eq!(oled.frames().len(), 3);
+        assert_eq!(
+            harness.oled_pictures()[1..],
+            [Some(oled.frames()[2].clone())]
+        );
+
+        harness.set_clock_on_oled(false);
+        harness.turn_at(Duration::from_secs(123));
+        assert_eq!(harness.oled_pictures()[2..], [None]);
+    }
+
+    #[test]
+    fn oled_picture_of_keyboard_without_layout_is_not_reported() {
+        for (layout, reported) in [(None, 0), (Some(&mygearpanel_devices::APEX_PRO_LAYOUT), 1)] {
+            let dir = TempDir::new("oled-no-layout");
+            let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+            harness.set_telemetry(clock_at(30));
+            let (keyboard, oled) = FakeOledKeyboard::with_layout(layout);
+            harness.will_find(vec![keyboard]);
+            harness.worker.start(harness.start);
+
+            // Its only tab is the one of the display.
+            let mut model = crate::app::Model::new(
+                crate::app::Page::Main,
+                mygearpanel_i18n::Language::English,
+                Vec::new(),
+                crate::preferences::Preferences::default(),
+            );
+            let views = vec![harness.last_view_for(OLED_KEY).unwrap()];
+            crate::app::update(&mut model, Msg::DevicesChanged(views));
+            crate::app::update(&mut model, Msg::WindowVisible(true));
+            harness.show(crate::app::shown(&model));
+            harness.look_at_oled(crate::app::oled_in_view(&model));
+            harness.set_clock_on_oled(true);
+            harness.turn_at(Duration::from_secs(1));
+
+            assert_eq!(oled.frames().len(), 1);
+            assert_eq!(harness.oled_pictures().len(), reported);
+        }
+    }
+
+    #[test]
+    fn device_with_layout_can_be_controlled_only_if_its_driver_can() {
+        let dir = TempDir::new("oled-layout-no-control");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(vec![FakeOledKeyboard::boxed().0]);
+        harness.worker.start(harness.start);
+        let view = harness.last_view_for(OLED_KEY).unwrap();
+        assert!(view.layout.is_some() && !view.can_be_controlled);
+
+        let dir = TempDir::new("kept-layout-control");
+        let (harness, _state) = kept_harness(&dir, false);
+        let view = harness.kept_view();
+        assert!(view.layout.is_some() && view.can_be_controlled);
+    }
+
+    #[test]
     fn oled_pauses_while_session_locked_and_resumes_on_unlock() {
         let dir = TempDir::new("oled-lock-pause");
         let mut harness = Harness::new(&dir.file(), SettingsStore::default());
@@ -5854,6 +6014,7 @@ mod tests {
         let (keyboard, oled) = FakeOledKeyboard::boxed();
         harness.will_find(vec![keyboard]);
         harness.worker.start(harness.start);
+        harness.look_at_oled(Some(OLED_KEY));
 
         harness
             .commands
@@ -5875,6 +6036,8 @@ mod tests {
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(oled.clears(), 1);
+        let picture = Some(oled.frames()[0].clone());
+        assert_eq!(harness.oled_pictures(), [picture.clone(), None]);
         assert_eq!(wait_timeouts(&harness).last().copied(), Some(None));
         assert!(harness.telemetry_released() >= 1);
 
@@ -5887,6 +6050,7 @@ mod tests {
         harness.turn_at(Duration::from_secs(3));
         assert_eq!(oled.frames().len(), 2);
         assert_eq!(oled.frames()[0], oled.frames()[1]);
+        assert_eq!(harness.oled_pictures()[2..], [picture]);
         assert_eq!(
             wait_timeouts(&harness).last().copied(),
             Some(Some(Duration::from_secs(2)))
@@ -5951,6 +6115,7 @@ mod tests {
         let (keyboard, oled) = FakeOledKeyboard::boxed();
         harness.will_find(vec![keyboard]);
         harness.worker.start(harness.start);
+        harness.look_at_oled(Some(OLED_KEY));
 
         harness
             .commands
@@ -5975,6 +6140,8 @@ mod tests {
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(oled.clears(), 1);
+        let pictures = [Some(oled.frames()[0].clone()), None];
+        assert_eq!(harness.oled_pictures(), pictures);
         assert_eq!(wait_timeouts(&harness).last().copied(), Some(None));
 
         // Re-enable and simulate cable unplug mid-write.
@@ -5998,6 +6165,7 @@ mod tests {
                 .and_then(|view| view.connection),
             None
         );
+        assert_eq!(harness.oled_pictures(), pictures, "nothing was drawn");
     }
 
     #[test]
@@ -6079,6 +6247,7 @@ mod tests {
         let (keyboard, oled) = FakeOledKeyboard::boxed();
         harness.will_find(vec![mouse, keyboard]);
         harness.worker.start(harness.start);
+        harness.look_at_oled(Some(OLED_KEY));
 
         harness
             .commands
@@ -6103,6 +6272,8 @@ mod tests {
 
         assert_eq!(oled.frames().len(), 2);
         assert_ne!(oled.frames()[0], oled.frames()[1]);
+        let drawn = oled.frames().into_iter().map(Some);
+        assert_eq!(harness.oled_pictures(), drawn.collect::<Vec<_>>());
         assert_eq!(
             wait_timeouts(&harness).last().copied(),
             Some(Some(Duration::from_secs(299)))
@@ -6121,6 +6292,7 @@ mod tests {
         oled.disconnect();
         harness.will_find(vec![keyboard]);
         harness.worker.start(harness.start);
+        harness.look_at_oled(Some(OLED_KEY));
 
         harness
             .commands
@@ -6154,6 +6326,17 @@ mod tests {
             Some(Connection::Wired)
         );
         assert_eq!(recovered_oled.frames().len(), 1);
+        let picture = Some(recovered_oled.frames()[0].clone());
+        assert_eq!(harness.oled_pictures(), std::slice::from_ref(&picture));
+
+        // Lost again while its picture is in view: the page shows none.
+        recovered_oled.disconnect();
+        harness.set_telemetry(WorkerTelemetrySample {
+            ram_percent: Some(43),
+            ..WorkerTelemetrySample::default()
+        });
+        harness.turn_at(Duration::from_secs(67));
+        assert_eq!(harness.oled_pictures(), [picture, None]);
     }
 
     #[test]
@@ -6654,6 +6837,31 @@ mod tests {
         /// Tells the worker what the user sees from its next turn on.
         fn show(&self, shown: Shown) {
             self.commands.send(Command::SetShown(shown)).unwrap();
+        }
+
+        /// Tells the worker whose drawing of the display the user sees from
+        /// its next turn on.
+        fn look_at_oled(&self, device: Option<DeviceKey>) {
+            self.commands.send(Command::SetOledInView(device)).unwrap();
+        }
+
+        /// Switches the clock on the display of [`FakeOledKeyboard`].
+        fn set_clock_on_oled(&self, is_on: bool) {
+            let metrics = vec![crate::oled::OledMetric::Clock];
+            let config =
+                crate::oled::OledConfig::new(is_on, crate::oled::OledInterval::Ms2000, metrics);
+            let command = Command::SetOled(OLED_KEY, config);
+            self.commands.send(command).unwrap();
+        }
+
+        /// Returns the pictures reported for the page so far.
+        fn oled_pictures(&self) -> Vec<Option<Vec<u8>>> {
+            let messages = self.messages.lock().unwrap();
+            let pictures = messages.iter().filter_map(|msg| match msg {
+                Msg::OledChanged(picture) => Some(picture.as_ref().map(|it| it.dots.to_vec())),
+                _ => None,
+            });
+            pictures.collect()
         }
     }
 

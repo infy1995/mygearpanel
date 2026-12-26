@@ -1,6 +1,10 @@
 //! The SteelSeries keyboards MyGearPanel knows.
 
-use mygearpanel_core::{BrightnessControl, DeviceKind, LightingCapabilities, OledSpec};
+use mygearpanel_core::{
+    BrightnessControl, DeviceKind, KeyboardLayout, LightingCapabilities, OledSpec,
+};
+
+use crate::layout;
 
 /// USB vendor ID of SteelSeries.
 pub const VENDOR_ID: u16 = 0x1038;
@@ -45,6 +49,7 @@ pub const MODELS: &[Model] = &[Model {
         brightness: BrightnessControl::StaticColorOnly,
     }),
     lighting_key_ranges: APEX_PRO_GEN1_KEY_RANGES,
+    layout: Some(&layout::APEX_PRO_LAYOUT),
     tested: true,
 }];
 
@@ -89,6 +94,8 @@ pub struct Model {
     pub lighting: Option<LightingCapabilities>,
     /// Ascending key ID ranges addressed by direct per-key RGB reports.
     pub lighting_key_ranges: &'static [KeyIdRange],
+    /// Where its keys are, if that is known.
+    pub layout: Option<&'static KeyboardLayout>,
     /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
 }

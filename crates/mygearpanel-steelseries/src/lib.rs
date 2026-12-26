@@ -7,11 +7,13 @@
 
 mod discovery;
 mod driver;
+mod layout;
 mod models;
 mod protocol;
 
 pub use discovery::{find_keyboards, find_keyboards_except, find_keyboards_noting};
 pub use driver::SteelSeriesKeyboard;
+pub use layout::APEX_PRO_LAYOUT;
 pub use models::{
     KeyIdRange, MODELS, Model, OLED_USAGE, OLED_USAGE_PAGE, VENDOR_APP_PROCESSES, VENDOR_ID,
     is_oled_collection, model_for,

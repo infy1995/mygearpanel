@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Brightness, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error,
-    Lighting, Result, Setting, SettingKind, Transport, WaitHandle,
+    KeyboardLayout, Lighting, Result, Setting, SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{KeyIdRange, Model};
@@ -20,6 +20,7 @@ pub struct SteelSeriesKeyboard<T: Transport> {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     lighting_key_ranges: &'static [KeyIdRange],
+    layout: Option<&'static KeyboardLayout>,
     lighting: Lighting,
     brightness: Brightness,
 }
@@ -59,6 +60,7 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
             },
             supported,
             lighting_key_ranges: model.lighting_key_ranges,
+            layout: model.layout,
             lighting: Lighting::Onboard,
             brightness: Brightness::FULL,
         }
@@ -167,6 +169,10 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
 
     fn clear_oled(&mut self) -> Result<()> {
         self.write_oled(&[0_u8; OLED_PIXELS_LEN])
+    }
+
+    fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+        self.layout
     }
 
     fn wait_handles(&self) -> Vec<WaitHandle> {

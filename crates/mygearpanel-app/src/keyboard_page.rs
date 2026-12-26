@@ -14,7 +14,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    Slider, Switch, Tile, Tiles,
+    PixelScreen, Slider, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Color, Element, Rect, Size, Space, TextRole};
 
@@ -24,13 +24,16 @@ use crate::devices::DeviceView;
 use crate::effects::{Direction, EffectKind, LightEffect, Scene, Speed, WaveColors};
 use crate::light_preview::preview;
 use crate::mouse_page::polling_rate_card;
-use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric};
+use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::{device_page, named_row, percent_row, slider_row, titled_row, with_help};
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
+
+/// What a small screen on a drawing says, the same in every language.
+const SCREEN: &str = "OLED";
 
 /// What the tabs of a keyboard need besides the device.
 #[derive(Debug, Clone, Copy)]
@@ -255,8 +258,11 @@ pub(crate) fn lighting_tab(
             std::iter::once(take_over).chain(brightness).collect()
         }
     } else if view.supported.contains(&SettingKind::Lighting) {
+        let drawing = view
+            .layout
+            .map(|layout| one_color_drawing(layout, lighting_state, enabled, strings));
         let card = lighting_card(view, lighting_state, enabled, state.help, strings);
-        card.into_iter().collect()
+        drawing.into_iter().chain(card).collect()
     } else {
         let card = brightness_card(view, brightness, enabled, strings);
         card.into_iter().collect()
@@ -278,15 +284,22 @@ pub(crate) fn device_tab(
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
-/// the keyboard is offline.
+/// the keyboard is offline. A keyboard with a drawing also has one of the
+/// display with the `picture` that MyGearPanel drew last.
 pub(crate) fn oled_tab(
     view: &DeviceView,
-    config: &OledConfig,
+    (config, picture): (&OledConfig, Option<&OledPicture>),
     state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
+    let screen = view.layout.and(view.capabilities.oled).map(|oled| {
+        let screen = PixelScreen::new(oled.width, oled.height)
+            .picture(picture.map(|picture| picture.dots.as_slice()));
+        let row = vec![Element::spacer(), screen.into(), Element::spacer()];
+        Card::new().child(Element::row(row)).into()
+    });
     let card = oled_card(view, config, view.connection.is_some(), state.help, strings);
-    tab_section(view, Some(card), state, strings)
+    tab_section(view, screen.into_iter().chain([card]), state, strings)
 }
 
 /// Returns the page with the cards of a keyboard tab. While the vendor
@@ -321,17 +334,45 @@ fn brightness_card(
     Some(Card::new().title(strings.lighting).child(control).into())
 }
 
+/// Returns the card with the drawing of a keyboard whose lights all have the
+/// color of `state`. Nothing on it can be picked, and it is no stop for the
+/// Tab key. The colors that the keyboard shows by itself are not known, so the
+/// drawing is not lit then.
+fn one_color_drawing(
+    layout: &'static KeyboardLayout,
+    state: LightingState,
+    enabled: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let frame = match state.mode {
+        Lighting::Static(color) => Some(LightFrame::filled(color.scale(seen(state.brightness)))),
+        Lighting::Onboard => None,
+    };
+    let map = lights_map(layout, frame.as_ref(), &BTreeSet::new(), strings);
+    Card::new().child(map.enabled(enabled)).into()
+}
+
+/// Returns how bright a light with `brightness` looks on a monitor: a light at a
+/// quarter of its power looks about half as bright as at full power.
+fn seen(brightness: Brightness) -> Brightness {
+    let percent = (u32::from(brightness.get()) * 100).isqrt();
+    let percent = u8::try_from(percent).ok();
+    percent
+        .and_then(|percent| Brightness::new(percent).ok())
+        .unwrap_or(brightness)
+}
+
 /// Returns the drawing of a keyboard whose lights have the colors of `frame`,
-/// with the parts of `picked` outlined.
+/// if they are known, with the parts of `picked` outlined.
 fn lights_map(
     layout: &'static KeyboardLayout,
-    frame: &LightFrame,
+    frame: Option<&LightFrame>,
     picked: &BTreeSet<PartId>,
     strings: &Strings,
 ) -> PartMap {
     let parts = layout.parts().map(|part| {
         map_part(part, strings)
-            .light(Some(ui_color(frame.color(part.id))))
+            .light(frame.map(|frame| ui_color(frame.color(part.id))))
             .selected(picked.contains(&part.id))
     });
     keyboard_map(layout, parts.collect())
@@ -344,8 +385,12 @@ pub(crate) const fn ui_color(color: RgbColor) -> Color {
 /// Returns the drawing of `layout` with `parts` on it.
 pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> PartMap {
     let (width, height) = layout.size;
-    PartMap::new(Size::new(f32::from(width), f32::from(height)), parts)
-        .scenery(layout.scenery.iter().copied().map(map_rect).collect())
+    let map = PartMap::new(Size::new(f32::from(width), f32::from(height)), parts)
+        .scenery(layout.scenery.iter().copied().map(map_rect).collect());
+    match layout.screen {
+        Some(screen) => map.screen(map_rect(screen), SCREEN),
+        None => map,
+    }
 }
 
 /// Returns `place` on a drawing of a keyboard.
@@ -447,7 +492,7 @@ fn drawing_card(
     let enabled = view.connection.is_some();
     let picked = selection.parts();
     let own = control.frame(layout);
-    let map = lights_map(layout, &own, picked, strings).enabled(enabled);
+    let map = lights_map(layout, Some(&own), picked, strings).enabled(enabled);
     // The user's own colors stand still while they are being chosen.
     let map = if enabled && lights.view() == LightsView::Effect && lights.moves() {
         map.moving(preview(layout, control.effect, control.effect_all, own))
@@ -568,7 +613,7 @@ fn lights_card(
         wave: WaveColors::Two,
         ..control.effect
     };
-    let colors = || color_rows(view, layout, lights, brightness, strings);
+    let colors = || picked_color_rows(view, layout, lights, brightness, strings);
     let body = match shown {
         LightsView::Colors => colors(),
         LightsView::Effect => effect_rows(view, layout, control, control.effect, strings),
@@ -587,7 +632,7 @@ fn lights_card(
 
 /// Returns the rows that choose the color of what is picked, and the
 /// brightness of all lights.
-fn color_rows(
+fn picked_color_rows(
     view: &DeviceView,
     layout: &KeyboardLayout,
     lights: ControlledLights<'_>,
@@ -598,7 +643,6 @@ fn color_rows(
         control, selection, ..
     } = lights;
     let key = view.key;
-    let enabled = view.connection.is_some();
     let picked = Rc::new(selection.parts().clone());
     let on_color = {
         let picked = Rc::clone(&picked);
@@ -616,12 +660,26 @@ fn color_rows(
         .first()
         .map_or(control.color, |&part| control.color_of(part));
     let selected = (!has_several_colors(layout, control, selection)).then_some(current);
-    let presets = swatches(selected, enabled, &on_color);
+    let shown = brightness(view).map(|_| shown);
+    color_rows(view, (selected, current), shown, &on_color, strings)
+}
+
+/// Returns the rows that choose a color and the `brightness`, if there is one.
+/// The sliders start from the color `current`; `selected` is the chosen one.
+fn color_rows(
+    view: &DeviceView,
+    (selected, current): (Option<RgbColor>, RgbColor),
+    brightness: Option<Brightness>,
+    on_color: &(impl Fn(RgbColor) -> Msg + Clone + 'static),
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
+    let enabled = view.connection.is_some();
+    let presets = swatches(selected, enabled, on_color);
     let mut rows = vec![named_row(strings.lighting_presets, presets)];
-    if brightness(view).is_some() {
-        rows.push(brightness_control(key, shown, enabled, strings));
+    if let Some(brightness) = brightness {
+        rows.push(brightness_control(view.key, brightness, enabled, strings));
     }
-    rows.extend(channel_controls(current, enabled, &on_color, strings));
+    rows.extend(channel_controls(current, enabled, on_color, strings));
     rows
 }
 
@@ -659,11 +717,31 @@ fn lighting_card(
         _ => 0,
     };
 
-    let mut card = Card::new()
-        .title(strings.lighting)
-        .child(Choices::new(modes, selected_mode).enabled(enabled));
-
     let on_color = move |color| Msg::ApplySetting(key, Setting::Lighting(Lighting::Static(color)));
+    let has_brightness =
+        caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
+    let modes = Choices::new(modes, selected_mode).enabled(enabled);
+    if view.layout.is_some() && caps.static_color {
+        let colors = (is_static.then_some(state.color), state.color);
+        let brightness = has_brightness.then_some(state.brightness);
+        let rows = || color_rows(view, colors, brightness, &on_color, strings);
+        let rows = || Element::column(rows()).spacing(Space::M);
+        let mut head = vec![modes.into(), Element::spacer()];
+        let body = if is_static {
+            rows()
+        } else {
+            let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
+            head.push(text.into());
+            Element::column(Vec::new())
+        };
+        let topic = HelpTopic::Lighting;
+        let is_open = help == Some(topic);
+        head.push(HelpButton::new(strings.lighting_hint, is_open, Msg::ToggleHelp(topic)).into());
+        let card = Card::new().child(titled_row(head));
+        return Some(card.child(body.room_for(vec![rows()])).into());
+    }
+
+    let mut card = Card::new().title(strings.lighting).child(modes);
     if caps.static_color {
         let selected = is_static.then_some(state.color);
         card = card.child(preset_swatches(
@@ -673,7 +751,7 @@ fn lighting_card(
             on_color,
         ));
     }
-    if caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness) {
+    if has_brightness {
         card = card.child(brightness_control(
             key,
             state.brightness,
@@ -980,5 +1058,17 @@ fn metric_label(metric: OledMetric, strings: &Strings) -> &'static str {
         OledMetric::CpuLoad => strings.oled_metric_cpu_load,
         OledMetric::RamUsage => strings.oled_metric_ram,
         OledMetric::GpuTemp => strings.oled_metric_gpu_temp,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seen_brightness_is_more_than_the_power_but_at_the_ends() {
+        let seen = |percent| seen(Brightness::new(percent).unwrap()).get();
+
+        assert_eq!([0, 10, 25, 100].map(seen), [0, 31, 50, 100]);
     }
 }

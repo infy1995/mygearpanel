@@ -339,6 +339,15 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   without re-sampling CPU/RAM/GPU, and locking the desktop
   (`WM_WTSSESSION_CHANGE`) or sleeping (`WM_POWERBROADCAST`) clears the OLED
   to black, pauses all updates, and releases telemetry until unlock/resume.
+  While the tab "OLED" with the drawing of the display is in view
+  (`Command::SetOledInView`), the worker also sends the page the picture it drew last
+  (`Msg::OledChanged`), only when it is another one. That causes no telemetry, no
+  timer and nothing sent to the keyboard; on every other tab a new picture does not
+  reach the window.
+- **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
+  `DeviceView::can_be_controlled` whether MyGearPanel can run the keyboard
+  (`Device::computer_control`). Only the second one brings the tab "Keys", profiles
+  and effects; a layout alone brings a drawing that is only looked at.
 
 ## Updates
 

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, Brightness, BrightnessControl, ButtonFunction, Capabilities,
     Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset,
-    HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, LightingCapabilities, MicPreset,
-    PartId, PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
+    HeadsetSetting, HearingBoostMode, HubLight, Level, LiftOff, Lighting, LightingCapabilities,
+    MicPreset, OledSpec, PartId, PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -19,6 +19,7 @@ use crate::devices::DeviceView;
 use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
+use crate::oled::{OledConfig, OledPicture, OledSnapshot, render_oled_frame_shifted};
 use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
@@ -59,11 +60,13 @@ pub enum SampleState {
     KeyboardWheel,
     /// The keyboard with the lock button picked.
     KeyboardLock,
+    /// A keyboard with one color for all keys and a small screen, both in use.
+    KeyboardOneColor,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -78,6 +81,7 @@ impl SampleState {
         Self::KeyboardMacro,
         Self::KeyboardWheel,
         Self::KeyboardLock,
+        Self::KeyboardOneColor,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -98,6 +102,7 @@ impl SampleState {
             Self::KeyboardMacro => "keyboard-macro",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
+            Self::KeyboardOneColor => "keyboard-one-color",
         }
     }
 
@@ -132,6 +137,7 @@ pub fn sample_mouse() -> DeviceView {
         keeps_settings: false,
         restarts: false,
         layout: None,
+        can_be_controlled: false,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -186,6 +192,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
         }
+        SampleState::KeyboardOneColor => return vec![keyboard_of_one_color()],
     }
     vec![mouse]
 }
@@ -194,6 +201,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
 /// devices of [`devices_in`] were found.
 #[must_use]
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
+    if state == SampleState::KeyboardOneColor {
+        return oled_steps();
+    }
     let key = keyboard_with_settings().key;
     let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
     match state {
@@ -225,6 +235,27 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         _ => return Vec::new(),
     }
     steps
+}
+
+/// Returns the steps to live stats on the screen of the keyboard with one color.
+fn oled_steps() -> Vec<Msg> {
+    let device = keyboard_of_one_color().key;
+    let snapshot = OledSnapshot {
+        clock: Some((21, 30)),
+        device_battery_percent: Some(85),
+        cpu_load_percent: Some(24),
+        ram_percent: Some(48),
+        gpu_temp_c: Some(62),
+    };
+    let dots = render_oled_frame_shifted(&OledConfig::default(), &snapshot, 0);
+    let picture = OledPicture {
+        device,
+        dots: Box::new(dots),
+    };
+    vec![
+        Msg::SetOledEnabled(device, true),
+        Msg::OledChanged(Some(picture)),
+    ]
 }
 
 /// Returns the message that picks `part` on the drawing of the keys.
@@ -277,6 +308,7 @@ fn keyboard_with_settings() -> DeviceView {
     let mut view = keyboard();
     view.keeps_settings = true;
     view.layout = Some(&mygearpanel_devices::K100_LAYOUT);
+    view.can_be_controlled = true;
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,
@@ -286,6 +318,31 @@ fn keyboard_with_settings() -> DeviceView {
     view.supported = vec![SettingKind::PollingRate, SettingKind::Brightness];
     view.settings = std::iter::once(Setting::PollingRate(PollingRate::Hz8000))
         .chain(Brightness::new(75).ok().map(Setting::Brightness))
+        .collect();
+    view
+}
+
+/// A keyboard whose keys all have one color, with a small screen.
+fn keyboard_of_one_color() -> DeviceView {
+    let mut view = keyboard();
+    view.key = DeviceKey::new(0x1038, 0x1610);
+    view.info.vendor_id = 0x1038;
+    view.info.product_id = 0x1610;
+    "Apex Pro".clone_into(&mut view.info.name);
+    view.layout = Some(&mygearpanel_devices::APEX_PRO_LAYOUT);
+    view.capabilities.lighting = Some(LightingCapabilities {
+        static_color: true,
+        onboard: true,
+        brightness: BrightnessControl::StaticColorOnly,
+    });
+    view.capabilities.oled = Some(OledSpec {
+        width: 128,
+        height: 40,
+    });
+    view.supported = vec![SettingKind::Brightness, SettingKind::Lighting];
+    let color = RgbColor::new(0x99, 0x33, 0xFF);
+    view.settings = std::iter::once(Setting::Lighting(Lighting::Static(color)))
+        .chain(Brightness::new(80).ok().map(Setting::Brightness))
         .collect();
     view
 }
@@ -384,6 +441,7 @@ fn other_device(
         keeps_settings: false,
         restarts: false,
         layout: None,
+        can_be_controlled: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

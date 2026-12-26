@@ -37,6 +37,10 @@ Change lighting and brightness in the app or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)); OLED live stats are set in the app. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
+The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
+"OLED" what MyGearPanel drew last on the small screen. The keyboard does not report the
+colors of its own lighting, so the drawing is not lit while that is chosen.
+
 ### Turtle Beach
 
 <!-- devices:turtle-beach:start -->

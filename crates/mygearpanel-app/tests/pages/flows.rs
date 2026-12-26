@@ -18,7 +18,7 @@ use mygearpanel_app::effects::{EffectKind, LightEffect};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
-use mygearpanel_app::oled::{OledInterval, OledMetric};
+use mygearpanel_app::oled::{OLED_BITMAP_LEN, OledInterval, OledMetric, OledPicture};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
 use mygearpanel_app::sample::{SampleState, devices_in};
@@ -33,9 +33,9 @@ use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
 use mygearpanel_ui::element::WidgetId;
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::{InputEvent, Key, Point, Program, RecordingCanvas, Theme};
+use mygearpanel_ui::{Color, InputEvent, Key, Point, Program, RecordingCanvas, Theme};
 
-use crate::states::{many_mice, mouse, steelseries_keyboard};
+use crate::states::{apex_pro, many_mice, mouse, steelseries_keyboard};
 
 /// The app in a window: send it events, read what it paints and asks for.
 struct TestApp {
@@ -2149,4 +2149,102 @@ fn keyboard_tabs_switch_between_lighting_and_oled_by_mouse_and_keyboard() {
     assert!(app.shows(strings.not_connected_hint));
     assert!(app.shows(strings.oled_live_stats));
     assert_eq!(app.clickables(strings.oled_live_stats), []);
+}
+
+/// Returns the color of the painted `text`.
+fn text_color(app: &TestApp, text: &str) -> Option<Color> {
+    let canvas = app.painted();
+    let mut calls = canvas.calls().iter();
+    calls.find_map(|call| match call {
+        DrawCall::Text {
+            text: shown, style, ..
+        } if shown == text => Some(style.color),
+        _ => None,
+    })
+}
+
+#[test]
+fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
+    let mut app = TestApp::new(vec![apex_pro()]);
+    let strings = app.strings();
+    let key = apex_pro().key;
+
+    assert!(["Esc", "W", "Ent"].iter().all(|text| app.shows(text)));
+    // The name of the tab and the screen on the drawing.
+    let named = app.texts().into_iter().filter(|text| text == "OLED");
+    assert_eq!(named.count(), 2);
+    assert_eq!(app.clickables("W"), []);
+    // The two tabs, the device and Settings, two modes, eight colors, four
+    // sliders with a field and the explanation: the drawing is no stop.
+    let stops = app.program.root().clickable_ids().len();
+    assert_eq!(stops, 4 + 2 + 8 + 4 * 2 + 1);
+
+    // Only what this keyboard has.
+    let absent = [strings.keys, strings.profile, strings.effect, "WASD"];
+    assert!(absent.iter().all(|text| !app.shows(text)));
+
+    let green = RgbColor::new(0x00, 0xFF, 0x00);
+    app.worker(Msg::ApplySetting(
+        key,
+        Setting::Lighting(Lighting::Static(green)),
+    ));
+    let light = |app: &TestApp| text_color(app, "W").unwrap();
+    let bright = light(&app);
+    assert!(bright.g > bright.r && bright.g > bright.b);
+
+    app.worker(Msg::ApplySetting(
+        key,
+        Setting::Brightness(Brightness::new(40).unwrap()),
+    ));
+    let dimmer = light(&app);
+    assert!(dimmer.g < bright.g && dimmer.g > dimmer.r);
+}
+
+#[test]
+fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
+    let mut app = TestApp::new(vec![apex_pro()]);
+    let strings = app.strings();
+    let height = app.page_height();
+    let purple = text_color(&app, "W");
+
+    app.click(strings.lighting_onboard);
+
+    assert!(app.shows(strings.keyboard_in_control));
+    assert!(!app.shows(strings.lighting_presets) && !app.shows(strings.lighting_red));
+    assert_ne!(text_color(&app, "W"), purple);
+    assert_eq!(app.page_height(), height);
+
+    app.click(strings.lighting_static);
+    assert!(!app.shows(strings.keyboard_in_control));
+    assert_eq!(text_color(&app, "W"), purple);
+}
+
+#[test]
+fn keyboard_screen_shows_the_picture_of_its_own_keyboard_only() {
+    let keyboard = apex_pro();
+    let mut app = TestApp::new(vec![keyboard.clone()]);
+    app.click(app.strings().oled);
+    let dark = app.painted().calls().len();
+    let picture = |device| {
+        let mut dots = Box::new([0; OLED_BITMAP_LEN]);
+        dots[0] = 0xFF;
+        Msg::OledChanged(Some(OledPicture { device, dots }))
+    };
+
+    app.worker(picture(DeviceKey::new(1, 1)));
+    assert_eq!(app.painted().calls().len(), dark);
+    app.worker(picture(keyboard.key));
+    assert_eq!(app.painted().calls().len(), dark + 1);
+    app.worker(Msg::OledChanged(None));
+    assert_eq!(app.painted().calls().len(), dark);
+}
+
+#[test]
+fn keyboard_without_a_layout_has_no_drawing() {
+    let mut app = TestApp::new(vec![steelseries_keyboard()]);
+    let strings = app.strings();
+
+    assert!(app.shows(strings.lighting) && !app.shows("Esc"));
+    app.click(strings.oled);
+    assert!(app.shows(strings.oled_live_stats));
 }

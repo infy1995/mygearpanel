@@ -118,6 +118,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   what is on a key shines in the color of the key over a dark face, lightened
   as far as it needs to be read; a picked part has an outline, so its color
   stays visible. The glow round a light stays inside the drawing.
+- **A drawing without choices**: a keyboard with one color for all keys has the same
+  drawing in that color, as bright as it looks at the chosen brightness. Nothing on
+  it can be picked, so it is no stop for the Tab key. It is not lit while the
+  keyboard shows lighting of its own, which the app does not know. A keyboard whose
+  layout is not known has no drawing; the cards stay in their order.
+- **A small screen** on a device is a dark shape with its name on the drawing of the
+  device, where its picture would be too small to read. Its own tab starts with
+  the picture that the app drew last, and is dark when the app draws nothing on it.
 - **Movement** is only for what moves on the device too (a lighting effect on
   the drawing), never decoration. It stops when the page is not in view or the
   window is not active, and stands still when Windows shows no animations.
@@ -147,6 +155,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
+| what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
@@ -177,7 +186,7 @@ its page, with the controls disabled and a note why.
   field. The focused element shows the `focus` ring. It keeps the focus when
   the page changes around it; when the element itself goes away, no other
   element gets the focus. Choices and tabs take no arrow keys: each
-  button or tab is a stop of its own. A `PartMap` is one stop: the arrow
+  button or tab is a stop of its own. A `PartMap` to pick on is one stop: the arrow
   keys move inside it, Space picks and Escape drops the selection.
 - Meaning is never carried by color alone (see Colors).
 

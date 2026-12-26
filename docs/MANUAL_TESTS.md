@@ -269,6 +269,15 @@ still to be done by hand.
     the computer sleep and wake it, each with a moving effect in view: the
     drawing goes on without a click. Repeat at 125 % and 150 % scaling: every
     sign on the keys can be read.
+33. **Drawing of the Apex Pro.** With a US SteelSeries Apex Pro plugged in and
+    SteelSeries GG closed, open the tab "Lighting" and choose "Static color". Compare
+    the drawing with the keyboard: every key, the screen, the roller and the media
+    key with its lit line are where they are on it, and color and brightness look
+    alike, also at 10 % and 0 %. Clicking on the drawing does nothing and Tab
+    skips it. With "Onboard" the drawing is not lit. On the tab "OLED" turn
+    the live stats on: the drawing shows the same as the screen and changes with it.
+    Turn them off: both are dark. Lock and unlock the desktop with them on:
+    both show them again.
 
 ## Results
 
@@ -310,3 +319,5 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 29 Profiles of the Corsair K100 RGB | not yet run |
 | 30 Lighting effects of the Corsair K100 RGB | not yet run |
 | 31 More lighting effects of the Corsair K100 RGB | not yet run |
+| 32 Lights on the drawing of the Corsair K100 RGB | not yet run |
+| 33 Drawing of the Apex Pro | not yet run |

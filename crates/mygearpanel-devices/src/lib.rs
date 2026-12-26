@@ -21,6 +21,8 @@ pub use mygearpanel_logitech::VENDOR_APP_PROCESSES as LOGITECH_APP_PROCESSES;
 /// The USB vendor ID of Logitech.
 #[cfg(windows)]
 pub use mygearpanel_logitech::VENDOR_ID as LOGITECH_VENDOR_ID;
+/// The drawing of the SteelSeries Apex Pro, for the sample devices.
+pub use mygearpanel_steelseries::APEX_PRO_LAYOUT;
 /// Executable names of SteelSeries GG processes.
 #[cfg(windows)]
 pub use mygearpanel_steelseries::VENDOR_APP_PROCESSES as STEELSERIES_APP_PROCESSES;

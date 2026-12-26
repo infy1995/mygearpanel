@@ -192,6 +192,7 @@ pub struct PartMap {
     size: Size,
     parts: Vec<MapPart>,
     scenery: Vec<Rect>,
+    screen: Option<MapPart>,
     cursor: Option<usize>,
     enabled: bool,
     movement: Option<Movement>,
@@ -224,6 +225,7 @@ impl PartMap {
             size,
             parts,
             scenery: Vec::new(),
+            screen: None,
             cursor: None,
             enabled: true,
             movement: None,
@@ -244,6 +246,14 @@ impl PartMap {
     #[must_use]
     pub fn scenery(mut self, scenery: Vec<Rect>) -> Self {
         self.scenery = scenery;
+        self
+    }
+
+    /// Returns the map with a small dark screen at `rect`, in the unit of the
+    /// map, and `label` on it. Like the scenery it cannot be picked.
+    #[must_use]
+    pub fn screen(mut self, rect: Rect, label: impl Into<String>) -> Self {
+        self.screen = Some(MapPart::new(rect, label));
         self
     }
 
@@ -571,6 +581,13 @@ impl Draw for PartMap {
             let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
             canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
         }
+        if let Some(screen) = &self.screen {
+            let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
+            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
+            let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
+            canvas.stroke_rect(face, radius, stroke);
+            screen.paint_sign(face, theme.colors.text_muted, canvas, theme);
+        }
         for part in &self.parts {
             let is_framed = drawn.is_some_and(|drawn| touches(drawn, part.rect));
             let face = place(part.rect).inset(GAP, GAP);
@@ -768,6 +785,19 @@ mod tests {
             call,
             DrawCall::StrokeRect { rect, .. } if rect.x > 200.0 && rect.y > 100.0
         )));
+    }
+
+    #[test]
+    fn part_map_draws_a_screen_with_its_label_that_cannot_be_picked() {
+        let map = map()
+            .screen(Rect::new(2.0, 1.0, 2.0, 1.0), "OLED")
+            .on_pick(Some);
+        let id = map.clickable_ids()[0];
+        let place = (3.0, 1.5);
+
+        assert_eq!(map.pick(id, Pick::Area(area(place, place))), None);
+        let (_, canvas) = render::<MapPick>(map, Size::new(400.0, 200.0), None);
+        assert_eq!(canvas.texts(), ["OLED", "Q", "W", "E", "A"]);
     }
 
     #[test]

@@ -31,7 +31,7 @@ use crate::keys_page;
 use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
-use crate::oled::{OledConfig, OledInterval, OledMetric};
+use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::preferences::Preferences;
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
@@ -185,6 +185,8 @@ pub struct Model {
     pub running_vendor_apps: Vec<VendorApp>,
     /// Devices whose X and Y sensitivity the user chose to set separately.
     pub separate_xy: Vec<DeviceKey>,
+    /// What MyGearPanel drew last on the OLED display the page draws.
+    pub oled_picture: Option<OledPicture>,
     /// X and Y sensitivity asked of a device that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
@@ -362,6 +364,9 @@ pub enum Msg {
     SetOledInterval(DeviceKey, OledInterval),
     /// The user toggled one OLED metric on or off for a device.
     ToggleOledMetric(DeviceKey, OledMetric),
+    /// MyGearPanel drew this last on the OLED display the page draws; `None`
+    /// if it draws nothing on it.
+    OledChanged(Option<OledPicture>),
     /// The user changed whether or how MyGearPanel controls a keyboard.
     ChangeControl(DeviceKey, ControlChange),
     /// The user did something with the profiles of a keyboard, on the page or
@@ -565,6 +570,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
         Msg::ToggleOledMetric(device, metric) => {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
+        Msg::OledChanged(picture) => show_oled(model, picture),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Profile(device, msg) => change_profile(model, device, msg),
         Msg::Drawing(msg) => change_drawing(model, &msg),
@@ -664,6 +670,18 @@ pub fn shown(model: &Model) -> Shown {
         Some(view) if model.page == Page::Main => Shown::Device(view.key),
         _ => Shown::Window,
     }
+}
+
+/// Returns the device whose OLED display is drawn on the page the user sees,
+/// for the device worker: its tab is open and its layout is known.
+#[must_use]
+pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
+    let Shown::Device(key) = shown(model) else {
+        return None;
+    };
+    let view = model.device_views.get(model.selected_device)?;
+    let tab = device_tabs(view).get(model.selected_tab).copied();
+    (tab == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
 }
 
 /// Describes what the app shows outside its window: one taskbar widget per
@@ -1096,6 +1114,12 @@ fn shown_lighting(model: &Model, view: &DeviceView) -> keyboard_page::LightingSt
     }
 }
 
+/// Shows `picture` as what MyGearPanel drew last on the OLED display.
+fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
+    model.oled_picture = picture;
+    Effect::None
+}
+
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     let dpi_failed = matches!(
@@ -1216,7 +1240,7 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
     let Some(view) = model.device_views.get(model.selected_device) else {
         return Effect::None;
     };
-    let (device, Some(layout)) = (view.key, view.layout) else {
+    let (device, Some(layout)) = (view.key, view.controlled_layout()) else {
         return Effect::None;
     };
     match msg {
@@ -1248,7 +1272,7 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     let Some(view) = model.device_views.get(model.selected_device) else {
         return Effect::None;
     };
-    let (device, Some(layout)) = (view.key, view.layout) else {
+    let (device, Some(layout)) = (view.key, view.controlled_layout()) else {
         return Effect::None;
     };
     let pick = match msg {
@@ -1362,7 +1386,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
     }
-    if view.layout.is_some() {
+    if view.can_be_controlled {
         tabs.push(DeviceTab::Keys);
     }
     if view.capabilities.oled.is_some() {
@@ -1588,7 +1612,7 @@ fn tab_content(
         }
         DeviceTab::Keys => {
             let control = control.unwrap_or_default();
-            let Some(layout) = view.layout.filter(|_| control.enabled) else {
+            let Some(layout) = view.controlled_layout().filter(|_| control.enabled) else {
                 let card = keyboard_page::take_over_card(view, model.open_help, strings);
                 return keyboard_page::tab_section(view, [card], keyboard, strings);
             };
@@ -1605,7 +1629,9 @@ fn tab_content(
         }
         DeviceTab::Oled => {
             let oled = model.preferences.oled_config(view.key);
-            keyboard_page::oled_tab(view, &oled, keyboard, strings)
+            let picture = model.oled_picture.as_ref();
+            let picture = picture.filter(|picture| picture.device == view.key);
+            keyboard_page::oled_tab(view, (&oled, picture), keyboard, strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
             let asked: Vec<HeadsetSetting> = model
@@ -1627,7 +1653,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
     let profiles = view
-        .filter(|view| view.layout.is_some())
+        .filter(|view| view.can_be_controlled)
         .map(|view| model.preferences.control_profiles(view.key));
     let name = Label::new(device.name.as_str()).role(TextRole::PageTitle);
     let mut title = vec![Element::from(name).width(Length::Fill)];
@@ -2286,6 +2312,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2402,6 +2429,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -2508,6 +2536,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2589,6 +2618,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2735,6 +2765,35 @@ mod tests {
 
         assert_eq!(asked, [(key, brightness)]);
         assert_eq!(model.pending_brightness, []);
+    }
+
+    #[test]
+    fn oled_is_in_view_only_while_its_tab_with_a_drawing_is_seen() {
+        let state = crate::sample::SampleState::KeyboardOneColor;
+        let keyboard = crate::sample::devices_in(state).remove(0);
+        let key = keyboard.key;
+        let tabs = device_tabs(&keyboard);
+        let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
+        let mut model = model_with(keyboard.clone());
+        model.selected_tab = tab(DeviceTab::Oled);
+        assert_eq!(oled_in_view(&model), None, "the window starts hidden");
+
+        update(&mut model, Msg::WindowVisible(true));
+        assert_eq!(oled_in_view(&model), Some(key));
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Lighting)));
+        assert_eq!(oled_in_view(&model), None);
+        assert_eq!(shown(&model), Shown::Device(key), "the page is still shown");
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Oled)));
+        assert_eq!(oled_in_view(&model), Some(key));
+        update(&mut model, Msg::ShowPage(Page::Settings));
+        assert_eq!(oled_in_view(&model), None);
+        update(&mut model, Msg::SelectDevice(0));
+        model.selected_tab = tab(DeviceTab::Oled);
+        assert_eq!(oled_in_view(&model), Some(key));
+
+        // Without a layout the tab has no drawing.
+        model.device_views[0].layout = None;
+        assert_eq!(oled_in_view(&model), None);
     }
 
     /// Returns a model with the sample headset, showing the tab `tab`.
@@ -3753,6 +3812,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -3805,6 +3865,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
+            can_be_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

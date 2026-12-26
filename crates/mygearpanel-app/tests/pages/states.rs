@@ -134,6 +134,7 @@ pub fn states(language: Language) -> Vec<State> {
     ]
     .into_iter()
     .chain(keyboard_states(language))
+    .chain(one_color_states(language))
     .chain(controlled_keyboard_states(language))
     .chain(key_states(language))
     .chain(effect_states(language))
@@ -224,6 +225,47 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-oled-not-connected",
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
+        ),
+    ]
+}
+
+/// Returns the states of a keyboard with one color and a small screen, by name.
+fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
+    vec![
+        (
+            "keyboard-one-color",
+            one_color_keyboard(language, Vec::new()),
+        ),
+        (
+            "keyboard-one-color-onboard",
+            one_color_keyboard(
+                language,
+                vec![
+                    Msg::ApplySetting(
+                        DeviceKey::new(0x1038, 0x1610),
+                        Setting::Lighting(Lighting::Onboard),
+                    ),
+                    Msg::ToggleHelp(HelpTopic::Lighting),
+                ],
+            ),
+        ),
+        (
+            "keyboard-one-color-not-connected",
+            one_color_keyboard(
+                language,
+                vec![Msg::DevicesChanged(vec![DeviceView {
+                    connection: None,
+                    ..apex_pro()
+                }])],
+            ),
+        ),
+        (
+            "keyboard-screen",
+            one_color_keyboard(language, vec![Msg::SelectTab(1)]),
+        ),
+        (
+            "keyboard-screen-dark",
+            one_color_keyboard(language, vec![Msg::SelectTab(1), Msg::OledChanged(None)]),
         ),
     ]
 }
@@ -568,6 +610,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         keeps_settings: false,
         restarts: false,
         layout: None,
+        can_be_controlled: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
@@ -588,6 +631,19 @@ pub fn steelseries_keyboard() -> DeviceView {
         settings: Vec::new(),
         battery: None,
     }
+}
+
+/// Returns the sample keyboard with one color, whose layout is known.
+pub fn apex_pro() -> DeviceView {
+    devices_in(SampleState::KeyboardOneColor).remove(0)
+}
+
+/// Returns the page of [`apex_pro`] after `msgs`, with live stats on its screen.
+fn one_color_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
+    let first = Msg::DevicesChanged(vec![apex_pro()]);
+    let steps = steps_in(SampleState::KeyboardOneColor);
+    let all = std::iter::once(first).chain(steps).chain(msgs);
+    model(Page::Main, language, all)
 }
 
 /// Returns the sample SteelSeries Apex Pro keyboard with static lighting and 75% brightness.

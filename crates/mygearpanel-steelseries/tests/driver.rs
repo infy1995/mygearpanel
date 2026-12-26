@@ -285,3 +285,12 @@ fn apply_lighting_propagates_transport_error_without_updating_state() {
         .apply(Setting::Brightness(Brightness::new(50).unwrap()))
         .unwrap();
 }
+
+#[test]
+fn keyboard_with_a_layout_cannot_be_controlled_by_the_computer() {
+    let mut keyboard = SteelSeriesKeyboard::new(SharedMock::default(), &MODELS[0]);
+
+    assert_eq!(keyboard.keyboard_layout(), MODELS[0].layout);
+    assert!(keyboard.keyboard_layout().is_some());
+    assert!(keyboard.computer_control().is_none());
+}
