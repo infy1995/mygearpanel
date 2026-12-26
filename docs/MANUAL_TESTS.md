@@ -339,6 +339,21 @@ still to be done by hand.
     light shows only with it. Choose different indicators in two profiles and change the
     profile. Restart MyGearPanel: the choices are still there. The log says nothing of
     Caps Lock, and with "Static" the processor load is 0 %.
+38. **Music on the Corsair K100 RGB.** With MyGearPanel in control, choose "Music"
+    on the tab "Lighting" while nothing plays: the keys show your own colors, dimmed, and
+    the drawing shows an example. Play music in another program: the bars follow it, bass
+    on the left and high tones on the right, and with the window of MyGearPanel active the
+    drawing agrees with the keyboard. Try quiet and loud songs, fast beats, both ways to
+    color the bars, and each choice for the edge: no key flashes quickly, also not in red. Stop the music:
+    the bars come down within about a second. While it plays, type, turn the wheel and
+    press G keys: all work at once. Change the default output device (speakers, then
+    headphones), then the sample rate of the device in Windows, and unplug it: the
+    bars go on with the next output. Let a program use the output for itself
+    alone: the bars rest, and they come back after it, at the latest when you choose
+    the profile again. Lock and unlock the desktop, let the computer sleep and wake it: the bars
+    follow again. Choose another effect, and another profile: they are gone at once. In
+    Task Manager, with MyGearPanel closed to the tray, note the processor load while music
+    plays, and that it is 0 % in silence. The log names no sound and no device.
 
 ## Results
 
@@ -386,3 +401,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 35 Drawing of the Apex Pro | not yet run |
 | 36 Pressed keys on the drawing of the Corsair K100 RGB | not yet run |
 | 37 Indicators of the Corsair K100 RGB | not yet run |
+| 38 Music on the Corsair K100 RGB | not yet run |

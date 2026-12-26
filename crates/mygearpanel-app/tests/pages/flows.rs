@@ -1053,7 +1053,7 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
 }
 
 /// Returns the names of the lighting effects, the older ones first.
-fn effect_names(strings: &Strings) -> [&'static str; 15] {
+fn effect_names(strings: &Strings) -> [&'static str; 16] {
     [
         strings.effect_static,
         strings.effect_breathing,
@@ -1070,6 +1070,7 @@ fn effect_names(strings: &Strings) -> [&'static str; 15] {
         strings.effect_gradient,
         strings.effect_heat_map,
         strings.effect_sparks,
+        strings.effect_music,
     ]
 }
 
@@ -1121,6 +1122,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         (EffectKind::Gradient, names[12], [false, true, false]),
         (EffectKind::HeatMap, names[13], [false, false, false]),
         (EffectKind::Sparks, names[14], [true, false, false]),
+        (EffectKind::Music, names[15], [false, false, true]),
         (EffectKind::Wave, names[3], [true, true, true]),
     ] {
         app.click(name);
@@ -1253,13 +1255,13 @@ fn green_lights(device: DeviceKey, kind: EffectKind) -> LightsPicture {
 }
 
 #[test]
-fn keyboard_drawing_shows_the_lights_of_the_keyboard_after_a_press() {
+fn keyboard_drawing_shows_the_lights_of_the_keyboard_after_a_press_or_a_sound() {
     for kind in EffectKind::ALL
         .into_iter()
-        .filter(|kind| kind.follows_keys())
+        .filter(|kind| kind.follows_keys() || kind.follows_sound())
     {
         let (mut app, key) = app_with_effect(kind);
-        assert!(app.program.next_picture().is_some(), "sample presses");
+        assert!(app.program.next_picture().is_some(), "samples");
         let samples = app.painted().fill_colors();
 
         let lights = green_lights(key, kind);
@@ -1279,6 +1281,35 @@ fn keyboard_drawing_shows_the_lights_of_the_keyboard_after_a_press() {
         assert!(app.program.next_picture().is_some());
         assert_eq!(app.painted().fill_colors().len(), samples.len());
     }
+}
+
+#[test]
+fn music_says_what_happens_to_the_sound_and_names_its_colors() {
+    let (mut app, key) = app_with_effect(EffectKind::Music);
+    let strings = app.strings();
+    app.worker(Msg::ShowLights(LightsView::Effect));
+    let height = app.page_height();
+    assert!(app.shows(strings.color_of_bar_bottom) && app.shows(strings.color_of_bar_top));
+
+    let closed_by = [
+        choose_effect(key, EffectKind::Wave),
+        Msg::ShowLights(LightsView::Colors),
+        Msg::Profile(key, ProfileMsg::Add),
+    ];
+    for msg in closed_by {
+        app.worker(Msg::ToggleHelp(HelpTopic::Music));
+        assert!(app.shows(strings.music_hint), "{msg:?}");
+        app.worker(msg.clone());
+        assert!(!app.shows(strings.music_hint), "{msg:?}");
+        app.worker(choose_effect(key, EffectKind::Music));
+        app.worker(Msg::ShowLights(LightsView::Effect));
+        assert!(!app.shows(strings.music_hint), "{msg:?}");
+        assert_eq!(app.page_height(), height);
+    }
+    // Only this effect has the explanation.
+    assert!(app.can_send(&Msg::ToggleHelp(HelpTopic::Music)));
+    app.worker(choose_effect(key, EffectKind::Fire));
+    assert!(!app.can_send(&Msg::ToggleHelp(HelpTopic::Music)));
 }
 
 #[test]

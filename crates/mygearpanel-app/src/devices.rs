@@ -73,6 +73,9 @@ use crate::oled::{
 };
 use crate::settings_store::{DeviceKey, SettingsStore};
 use crate::simulated::{SimulatedEnvironment, SimulatedMice};
+use crate::sound_levels::Levels;
+#[cfg(windows)]
+use crate::sound_levels::NewestLevels;
 use crate::wake::{CommandInbox, Wake};
 
 mod asked;
@@ -422,6 +425,21 @@ pub trait Environment {
         true
     }
 
+    /// Starts to listen to how loud the computer plays, anew if it does so
+    /// already. Returns whether that worked. The default cannot.
+    fn start_listening(&mut self) -> bool {
+        false
+    }
+
+    /// Stops listening and closes what that needs.
+    fn stop_listening(&mut self) {}
+
+    /// Returns how loud the computer plays now, while it is listened to. If
+    /// `is_awaited`, the next change ends a [`wait`](Self::wait).
+    fn sound_levels(&mut self, _is_awaited: bool) -> Levels {
+        Levels::DARK
+    }
+
     /// Tells how long the worker is busy with the turn that began at `start`.
     fn time_since(&self, start: Instant) -> Duration {
         start.elapsed()
@@ -468,6 +486,9 @@ pub struct SystemEnvironment {
     /// latches across pauses while unloading `nvml.dll` when not needed.
     #[cfg(windows)]
     telemetry: mygearpanel_win::SystemTelemetry,
+    /// Listens to the default output while an effect follows it.
+    #[cfg(windows)]
+    sound: Option<(mygearpanel_win::OutputSound, Arc<NewestLevels>)>,
 }
 
 impl SystemEnvironment {
@@ -493,6 +514,8 @@ impl SystemEnvironment {
             },
             #[cfg(windows)]
             telemetry: mygearpanel_win::SystemTelemetry::new(),
+            #[cfg(windows)]
+            sound: None,
         }
     }
 }
@@ -596,6 +619,32 @@ impl Environment for SystemEnvironment {
     #[cfg(windows)]
     fn shows_animations(&self) -> bool {
         mygearpanel_win::shows_animations()
+    }
+
+    #[cfg(windows)]
+    fn start_listening(&mut self) -> bool {
+        self.stop_listening();
+        let newest = Arc::new(NewestLevels::default());
+        let (heard, wake) = (Arc::clone(&newest), Arc::clone(&self.wake));
+        let sound = crate::sound_levels::listen(move |levels| {
+            if heard.put(levels) {
+                wake.set();
+            }
+        });
+        self.sound = sound.ok().map(|sound| (sound, newest));
+        self.sound.is_some()
+    }
+
+    #[cfg(windows)]
+    fn stop_listening(&mut self) {
+        self.sound = None;
+    }
+
+    #[cfg(windows)]
+    fn sound_levels(&mut self, is_awaited: bool) -> Levels {
+        self.sound
+            .as_ref()
+            .map_or(Levels::DARK, |(_, newest)| newest.look(is_awaited))
     }
 
     #[cfg(windows)]
@@ -985,6 +1034,10 @@ pub struct Worker<E, S> {
     oled_reported: Option<OledPicture>,
     /// Whether and how MyGearPanel controls the keyboards.
     control_configs: BTreeMap<DeviceKey, ControlConfig>,
+    /// Whether the sound of the computer is listened to.
+    is_listening: bool,
+    /// Whether that may be started, or started anew in silence.
+    may_listen: bool,
     /// Virtual-key codes of the keys whose release Windows did not take. They
     /// are sent again after an unlock and before anything else is sent.
     unsent_ups: Vec<u16>,
@@ -1047,6 +1100,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_configs: BTreeMap::new(),
             oled_reported: None,
             control_configs: BTreeMap::new(),
+            is_listening: false,
+            may_listen: true,
             unsent_ups: Vec::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             session_paused: false,
@@ -1119,6 +1174,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for index in 0..self.slots.len() {
             self.stop_control(index);
         }
+        self.follow_listening();
         self.send_unsent_ups();
         for slot in &mut self.slots {
             slot.clear_oled();
@@ -1322,6 +1378,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::SwitchProfile(key, config) => {
                 self.switch_profile(key);
+                self.may_listen = true;
                 self.queue(Command::SetControl(key, config));
                 return;
             }
@@ -2643,7 +2700,7 @@ mod tests {
 
     use super::*;
     use crate::control::{ControlChange, WHEEL_GATHER, WheelAction};
-    use crate::effects::EdgeLight;
+    use crate::effects::{EdgeLight, EffectKind, LightEffect};
     use crate::indicators::Indicator;
     use crate::key_actions::KeyAction;
     use crate::macros::MAX_STEPS;
@@ -3104,6 +3161,15 @@ mod tests {
         caps_lock_reads: Cell<usize>,
         /// Whether Windows shows no animations.
         stands_still: bool,
+        /// How loud the computer plays.
+        levels: Levels,
+        /// Whether that is listened to now, and how often it was tried.
+        is_listening: bool,
+        listening_starts: usize,
+        /// Whether that cannot start.
+        is_deaf: bool,
+        /// Whether the next change of the levels wakes the worker.
+        is_sound_awaited: bool,
         /// How long every turn takes.
         turn_time: Duration,
     }
@@ -3207,6 +3273,23 @@ mod tests {
 
         fn shows_animations(&self) -> bool {
             !self.stands_still
+        }
+
+        fn start_listening(&mut self) -> bool {
+            self.listening_starts += 1;
+            self.is_listening = !self.is_deaf;
+            self.is_listening
+        }
+
+        fn stop_listening(&mut self) {
+            assert!(self.is_listening, "it is not listened to");
+            self.is_listening = false;
+        }
+
+        fn sound_levels(&mut self, is_awaited: bool) -> Levels {
+            assert!(self.is_listening, "it is not listened to");
+            self.is_sound_awaited = is_awaited;
+            self.levels
         }
 
         fn time_since(&self, _start: Instant) -> Duration {
@@ -9205,6 +9288,7 @@ mod tests {
             ("gradient", 0),
             ("heat", 0),
             ("sparks 3", 0),
+            ("music", 0),
         ] {
             let dir = TempDir::new("effect-rate");
             let (mut harness, state) = effect_harness(&dir, effect);
@@ -10124,6 +10208,426 @@ mod tests {
             format!("{messages:?}"),
             "[LightsChanged(Some(LightsPicture))]"
         );
+    }
+
+    impl Harness {
+        /// Lets the computer play this loud, from 0.0 to 1.0, from `from` to `to`
+        /// in milliseconds, with a new level every 50 ms. As in the app the
+        /// worker wakes for one only if it waits. Returns how many pictures the
+        /// keyboard got.
+        fn hear(
+            &mut self,
+            state: &Mutex<KeptState>,
+            from: u64,
+            to: u64,
+            level: impl Fn(u64) -> f32,
+        ) -> usize {
+            let mut shown = 0;
+            for at in (from..to).step_by(50) {
+                self.worker.environment.levels = Levels::all(level(at));
+                let is_awaited = mem::take(&mut self.worker.environment.is_sound_awaited);
+                let wakes_at = self.worker.slots[0].controlled.wakes_at();
+                let now = self.start + Duration::from_millis(at);
+                if is_awaited || wakes_at.is_some_and(|due| due <= now) {
+                    shown += run_timers(self, state, at, at + 50);
+                }
+            }
+            shown
+        }
+
+        fn is_listening(&self) -> bool {
+            self.worker.environment.is_listening
+        }
+
+        fn listening_starts(&self) -> usize {
+            self.worker.environment.listening_starts
+        }
+    }
+
+    /// Up and down once a second.
+    fn beat(at: u64) -> f32 {
+        if at % 1000 < 500 { 0.9 } else { 0.2 }
+    }
+
+    #[test]
+    fn sound_is_not_listened_to_without_control() {
+        let dir = TempDir::new("sound-no-control");
+        let (mut harness, _state) = kept_harness(&dir, false);
+        harness.send_control(ControlConfig {
+            enabled: false,
+            ..with_effect("music")
+        });
+
+        harness.turn_at(Duration::from_secs(1));
+
+        assert_eq!(harness.listening_starts(), 0);
+    }
+
+    #[test]
+    fn sound_is_not_listened_to_for_another_effect() {
+        for kind in EffectKind::ALL {
+            let dir = TempDir::new("sound-other-effect");
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            let (harness, _state) = effect_harness(&dir, &effect.to_string());
+
+            let starts = usize::from(kind == EffectKind::Music);
+            assert_eq!(harness.listening_starts(), starts, "{kind:?}");
+            assert_eq!(harness.is_listening(), starts == 1, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn sound_is_not_listened_to_while_the_session_is_locked() {
+        let dir = TempDir::new("sound-locked");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        let pause = |is_paused| Command::SetSessionPaused(is_paused);
+        harness.commands.send(pause(true)).unwrap();
+        harness.send_control(with_effect("music"));
+
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(harness.listening_starts(), 0);
+
+        harness.commands.send(pause(false)).unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        assert!(harness.is_listening());
+    }
+
+    #[test]
+    fn sound_is_not_listened_to_any_more_with_every_way_out() {
+        for way in WayOut::ALL {
+            let dir = TempDir::new("sound-way-out");
+            let (mut harness, state) = effect_harness(&dir, "music");
+            assert!(harness.is_listening(), "{way:?}");
+
+            way.take(&mut harness, &state);
+
+            // Taken back at once, the control goes on.
+            assert_eq!(
+                harness.is_listening(),
+                way == WayOut::ControlLost,
+                "{way:?}"
+            );
+            assert_eq!(harness.listening_starts(), 1, "{way:?}");
+        }
+    }
+
+    #[test]
+    fn sound_is_not_listened_to_any_more_with_another_effect_or_profile() {
+        type Leave = fn(ControlConfig) -> Command;
+        let ways: [Leave; 2] = [
+            |config| Command::SetControl(KEPT_KEY, config),
+            |config| Command::SwitchProfile(KEPT_KEY, config),
+        ];
+        for leave in ways {
+            for level in [0.0, 0.8] {
+                let dir = TempDir::new("sound-other-choice");
+                let (mut harness, state) = effect_harness(&dir, "music");
+                harness.hear(&state, 2050, 2500, |_| level);
+
+                harness.commands.send(leave(with_effect("static"))).unwrap();
+                harness.turn_at(Duration::from_secs(3));
+
+                assert!(!harness.is_listening());
+                assert_eq!(color_of_a(&state), ControlConfig::default().color);
+                assert_eq!(run_timers(&mut harness, &state, 3001, 9000), 0);
+                harness.commands.send(leave(with_effect("music"))).unwrap();
+                harness.turn_at(Duration::from_secs(10));
+                assert!(harness.is_listening());
+                assert_eq!(harness.listening_starts(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn music_sends_nothing_and_has_no_timer_in_silence() {
+        let dir = TempDir::new("music-silence");
+        let (mut harness, state) = effect_harness(&dir, "music");
+        let own = ControlConfig::default().color;
+        assert_ne!(color_of_a(&state), own, "dimmed");
+
+        assert_eq!(run_timers(&mut harness, &state, 2100, 40_000), 0);
+
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life));
+        assert!(harness.worker.environment.is_sound_awaited);
+    }
+
+    #[test]
+    fn music_follows_the_sound_and_rests_after_it() {
+        let dir = TempDir::new("music-follows");
+        let (mut harness, state) = effect_harness(&dir, "music two #ff0000 #ff0000");
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+        harness.take_messages();
+        let resting = state.lock().unwrap().frame.clone();
+
+        let shown = harness.hear(&state, 3000, 8000, beat);
+
+        assert!((50..=100).contains(&shown), "{shown}");
+        assert_ne!(state.lock().unwrap().frame, resting);
+        // The lights come down a moment after the sound, then all is still.
+        let after = harness.hear(&state, 8000, 10_000, |_| 0.0);
+        assert!((5..=20).contains(&after), "{after}");
+        assert_eq!(state.lock().unwrap().frame, resting);
+        assert_eq!(run_timers(&mut harness, &state, 10_001, 40_000), 0);
+        assert!(harness.worker.environment.is_sound_awaited);
+        assert_eq!(harness.take_messages(), [], "nobody looks at the page");
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    #[test]
+    fn music_does_not_wake_the_worker_for_a_steady_sound_or_beside_its_timer() {
+        let dir = TempDir::new("music-steady");
+        let (mut harness, state) = effect_harness(&dir, "music");
+
+        harness.hear(&state, 3000, 3100, |_| 0.7);
+        assert!(
+            !harness.worker.environment.is_sound_awaited,
+            "the timer runs"
+        );
+        harness.hear(&state, 3100, 5000, |_| 0.7);
+
+        assert!(harness.worker.environment.is_sound_awaited);
+        assert_eq!(run_timers(&mut harness, &state, 5001, 20_000), 0);
+    }
+
+    #[test]
+    fn music_starts_at_once_beside_the_rainbow_of_the_edge() {
+        let dir = TempDir::new("music-rainbow");
+        let (mut harness, state) = effect_harness(&dir, "static");
+        harness.send_control(with_rainbow("music two #ff0000 #ff0000"));
+        harness.turn_at(Duration::from_secs(3));
+        run_timers(&mut harness, &state, 3001, 4060);
+
+        assert!(harness.worker.environment.is_sound_awaited);
+        let shown = harness.hear(&state, 4100, 4150, |_| 1.0);
+        assert_eq!(shown, 1);
+        assert!(color_of_a(&state).r > 20);
+    }
+
+    #[test]
+    fn keys_and_wheel_work_during_the_music() {
+        let dir = TempDir::new("music-keys");
+        let (mut harness, state) = effect_harness(&dir, "music");
+        harness.send_control(ControlConfig {
+            wheel: WheelAction::Volume,
+            ..with_effect("music")
+        });
+        harness.hear(&state, 3000, 4000, beat);
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Down(PartId(131))],
+            Duration::from_millis(4010),
+        );
+        assert_eq!(keys_down(&harness.take_outputs()).len(), 1);
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Up(PartId(131))],
+            Duration::from_millis(4020),
+        );
+        assert_eq!(keys_down(&harness.take_outputs()).len(), 0);
+        assert!(
+            !state.lock().unwrap().is_watched,
+            "no typed key is reported"
+        );
+    }
+
+    /// A lost output just gets silent; the levels fall.
+    #[test]
+    fn music_stays_calm_when_listening_cannot_start_and_tries_with_the_next_choice() {
+        type Event = fn(&mut Harness);
+        let events: [(&str, Event); 4] = [
+            ("the next profile", |harness| {
+                let next = Command::SwitchProfile(KEPT_KEY, with_effect("music"));
+                harness.commands.send(next).unwrap();
+            }),
+            ("the effect again", |harness| {
+                harness.send_control(with_effect("static"));
+                harness.turn_at(Duration::from_secs(41));
+                harness.send_control(with_effect("music"));
+            }),
+            ("the control again", |harness| {
+                harness.set_control(false, WheelAction::Nothing);
+                harness.turn_at(Duration::from_secs(41));
+                harness.send_control(with_effect("music"));
+            }),
+            ("the unlock", |harness| {
+                harness
+                    .commands
+                    .send(Command::SetSessionPaused(true))
+                    .unwrap();
+                harness.turn_at(Duration::from_secs(41));
+                harness
+                    .commands
+                    .send(Command::SetSessionPaused(false))
+                    .unwrap();
+            }),
+        ];
+        for (name, event) in events {
+            let dir = TempDir::new("music-deaf");
+            let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+            harness.worker.environment.is_deaf = true;
+            harness.send_control(with_effect("music"));
+            harness.turn_at(Duration::from_secs(2));
+
+            assert_eq!(run_timers(&mut harness, &state, 2100, 40_000), 0, "{name}");
+            harness.send_control(with_effect("music rainbow"));
+            harness.turn_at(Duration::from_secs(40));
+            assert_eq!(harness.listening_starts(), 1, "{name}: no other try");
+            assert_eq!(failures(&harness.take_messages()), [], "{name}");
+            harness.worker.environment.is_deaf = false;
+            event(&mut harness);
+            harness.turn_at(Duration::from_secs(42));
+
+            assert_eq!(harness.listening_starts(), 2, "{name}");
+            assert!(harness.hear(&state, 42_050, 43_000, beat) > 5, "{name}");
+        }
+    }
+
+    /// Starts a worker with two keyboards that it may control.
+    fn two_keyboards_harness(dir: &TempDir) -> Harness {
+        let keyboards = [0x1B7D, OTHER_KEPT_ID].map(|product_id| -> Box<dyn Device + Send> {
+            Box::new(FakeKeptKeyboard {
+                info: DeviceInfo {
+                    vendor_id: 0x1B1C,
+                    product_id,
+                    name: "K100 RGB".to_owned(),
+                    kind: DeviceKind::Keyboard,
+                },
+                state: Arc::default(),
+            })
+        });
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(keyboards.into());
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        harness
+    }
+
+    const OTHER_KEPT_ID: u16 = 0x1B7C;
+    const OTHER_KEPT_KEY: DeviceKey = DeviceKey::new(0x1B1C, OTHER_KEPT_ID);
+
+    #[test]
+    fn sound_is_listened_to_until_the_last_keyboard_leaves_the_music() {
+        let dir = TempDir::new("sound-two-keyboards");
+        let mut harness = two_keyboards_harness(&dir);
+        let steps = [
+            (KEPT_KEY, "music", true),
+            (OTHER_KEPT_KEY, "music", true),
+            (KEPT_KEY, "static", true),
+            (OTHER_KEPT_KEY, "static", false),
+        ];
+        for (at, (key, effect, is_listening)) in (1..).zip(steps) {
+            let command = Command::SetControl(key, with_effect(effect));
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_secs(at));
+
+            assert_eq!(harness.is_listening(), is_listening, "step {at}");
+        }
+    }
+
+    #[test]
+    fn control_of_another_keyboard_tries_again_to_listen() {
+        let dir = TempDir::new("sound-second-start");
+        let mut harness = two_keyboards_harness(&dir);
+        harness.worker.environment.is_deaf = true;
+        harness.send_control(with_effect("music"));
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(harness.listening_starts(), 1);
+
+        harness.worker.environment.is_deaf = false;
+        let command = Command::SetControl(OTHER_KEPT_KEY, with_effect("music"));
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_secs(3));
+
+        assert_eq!(harness.listening_starts(), 2);
+        assert!(harness.is_listening());
+    }
+
+    /// Listening may have ended without a word, as with an output that another
+    /// program took for itself.
+    #[test]
+    fn next_profile_listens_anew_only_in_silence() {
+        for (level, starts) in [(0.0, 2), (0.6, 1)] {
+            let dir = TempDir::new("music-anew");
+            let (mut harness, state) = effect_harness(&dir, "music");
+            harness.hear(&state, 3000, 4000, |_| level);
+
+            let next = Command::SwitchProfile(KEPT_KEY, with_effect("music"));
+            harness.commands.send(next).unwrap();
+            harness.turn_at(Duration::from_secs(4));
+
+            assert!(harness.is_listening());
+            assert_eq!(harness.listening_starts(), starts, "{level}");
+        }
+    }
+
+    #[test]
+    fn music_goes_on_without_a_jump_with_other_colors_or_the_next_profile() {
+        let dir = TempDir::new("music-goes-on");
+        let (mut harness, state) = effect_harness(&dir, "music two #ff0000 #ff0000");
+        harness.hear(&state, 3000, 4000, |_| 0.9);
+        let before = color_of_a(&state);
+        assert_eq!(before, RgbColor::new(255, 0, 0));
+
+        let next = Command::SwitchProfile(KEPT_KEY, with_effect("music two #ff0000 #ff0000"));
+        harness.commands.send(next).unwrap();
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(color_of_a(&state), before);
+    }
+
+    #[test]
+    fn page_gets_the_music_as_the_keyboard_shows_it_whatever_is_typed_elsewhere() {
+        let dir = TempDir::new("music-page");
+        let (mut harness, state) = effect_harness(&dir, "music");
+        harness.look_at_lights(true);
+        run_timers(&mut harness, &state, 2100, 3000);
+        assert_eq!(harness.take_lights(), [], "no sound yet");
+        // As after typing in another window.
+        harness.worker.environment.turn_time = LATE_EVENTS * 2;
+
+        let shown = harness.hear(&state, 3000, 5000, beat);
+
+        let lights = harness.take_lights();
+        assert_eq!(lights.len(), shown, "only what is new");
+        assert!(shown > 20);
+        assert_eq!(*lights.last().unwrap(), state.lock().unwrap().frame);
+        // The resting keys too.
+        harness.hear(&state, 5000, 8000, |_| 0.0);
+        let last = harness.take_lights().pop().unwrap();
+        assert_eq!(last, state.lock().unwrap().frame);
+        harness.look_at_lights(false);
+        harness.turn_at(Duration::from_secs(8));
+        assert_eq!(harness.take_lights(), [None]);
+        assert!(harness.hear(&state, 8050, 9000, beat) > 5);
+        assert_eq!(harness.take_lights(), [], "not in view");
+        // Back while it plays.
+        harness.look_at_lights(true);
+        harness.hear(&state, 9000, 9200, beat);
+        assert!(harness.take_lights().last().is_some_and(Option::is_some));
+    }
+
+    #[test]
+    fn page_gets_no_music_without_animations_in_windows() {
+        let dir = TempDir::new("music-still-page");
+        let (mut harness, state) = effect_harness(&dir, "music");
+        harness.look_at_lights(true);
+        harness.worker.environment.stands_still = true;
+
+        assert!(harness.hear(&state, 3000, 4000, beat) > 5);
+
+        assert_eq!(harness.take_lights(), []);
     }
 
     #[test]

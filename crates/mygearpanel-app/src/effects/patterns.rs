@@ -227,6 +227,7 @@ mod tests {
     use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId};
     use mygearpanel_devices::K100_LAYOUT as LAYOUT;
 
+    use super::super::flashes::{HALF, QUARTER, Watch};
     use super::super::{
         EdgeLight, EffectKind, LightEffect, Picture, Press, Scene, Speed, middle_of,
     };
@@ -479,19 +480,12 @@ mod tests {
 
     /// How long the lights are watched, in milliseconds.
     const WATCHED: u64 = 5000;
-    /// A light turns when it changes by more than half of the way from dark to
-    /// bright.
-    const HALF: u8 = 128;
-    /// The same for a quarter, which is easy to see on a single key.
-    const QUARTER: u8 = 64;
 
     /// Returns the most times that one light went from dark to bright and back
     /// within one second, while somebody presses keys of `keys` one after the
     /// other with these `gaps`.
     ///
-    /// A flash is two turns of one of the three colors of a light: down by more
-    /// than `limit` from its last peak, and up by as much from the lowest point
-    /// after it, or the other way round.
+    /// A light turns when it changes by more than `limit`, see [`Watch`].
     fn most_flashes(
         layout: &KeyboardLayout,
         effect: LightEffect,
@@ -506,10 +500,7 @@ mod tests {
             edge: EdgeLight::LikeKeys,
         };
         let own = LightFrame::filled(own);
-        let count = layout.parts().count();
-        // The last extreme, whether it was bright, and when each light turned.
-        let turned = || (None::<(u8, bool)>, Vec::new());
-        let mut lights: Vec<_> = (0..count).map(|_| [(); 3].map(|()| turned())).collect();
+        let mut watch = Watch::new(limit);
         let mut presses = Vec::new();
         let mut keys = keys.iter().cycle();
         let mut gaps = gaps.iter().cycle();
@@ -523,28 +514,9 @@ mod tests {
                 press_at += *gaps.next().unwrap();
             }
             let frame = scene.picture(&own, elapsed, &presses).frame;
-            for (part, light) in layout.parts().zip(&mut lights) {
-                let color = frame.color(part.id);
-                for (level, (last, turns)) in [color.r, color.g, color.b].into_iter().zip(light) {
-                    let (extreme, is_up) = last.get_or_insert((level, true));
-                    if (level > *extreme) == *is_up {
-                        *extreme = level;
-                    } else if level.abs_diff(*extreme) > limit {
-                        *extreme = level;
-                        *is_up = !*is_up;
-                        turns.push(millis);
-                    }
-                }
-            }
+            watch.look(millis, layout.parts().map(|part| frame.color(part.id)));
         }
-        let flashes = lights.iter().flatten().map(|(_, turns)| {
-            let within = |from: &u64| {
-                let window = *from..*from + 1000;
-                turns.iter().filter(|at| window.contains(at)).count()
-            };
-            turns.iter().map(within).max().unwrap_or(0) / 2
-        });
-        flashes.max().unwrap()
+        watch.most()
     }
 
     /// Returns times of this many milliseconds.

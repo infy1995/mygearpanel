@@ -642,6 +642,11 @@ pub struct Strings {
     pub effect_heat_map: &'static str,
     /// Lighting effect: sparks fly from each pressed key.
     pub effect_sparks: &'static str,
+    /// Lighting effect: bars follow the sound that the computer plays.
+    pub effect_music: &'static str,
+    /// Explanation of the effect that follows the sound, and what happens to
+    /// that sound.
+    pub music_hint: &'static str,
     /// Name of the speeds of a lighting effect: "Speed".
     pub effect_speed: &'static str,
     /// Speed of an effect: "Slow".
@@ -662,10 +667,10 @@ pub struct Strings {
     pub direction_down: &'static str,
     /// Name of the choice between a rainbow and two colors.
     pub effect_colors: &'static str,
-    /// A wave, a spiral or an aurora with all colors, or a rainbow around the
-    /// edge: "Rainbow".
+    /// A wave, a spiral, an aurora or the music with all colors, or a rainbow
+    /// around the edge: "Rainbow".
     pub wave_rainbow: &'static str,
-    /// A wave, a spiral or an aurora of two colors that the user picks.
+    /// A wave, a spiral, an aurora or the music in two colors that the user picks.
     pub wave_two_colors: &'static str,
     /// Caption of the color of an effect with one, and the first of two.
     pub effect_color: &'static str,
@@ -675,6 +680,10 @@ pub struct Strings {
     pub color_of_rare_keys: &'static str,
     /// Caption of the color that a heat map gives to often pressed keys.
     pub color_of_frequent_keys: &'static str,
+    /// Caption of the color that the bars of the music have at their bottom.
+    pub color_of_bar_bottom: &'static str,
+    /// Caption of the color that the bars of the music have at their top.
+    pub color_of_bar_top: &'static str,
     /// Name of the choice what the lights that are no keys show: "Edge, logo and
     /// wheel".
     pub edge_lights: &'static str,

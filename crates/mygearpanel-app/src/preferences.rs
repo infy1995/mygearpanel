@@ -896,7 +896,7 @@ mod tests {
             "control.1b1c:1b7d.p2.effect_all = rainbow\n",
             "control.1b1c:1b7d.p3.effect = rain #ff0000 #0000ff 1\n",
             "control.1b1c:1b7d.p4.effect = spiral rainbow 2\n",
-            "control.1b1c:1b7d.p5.effect = aurora two #00cc44 #ff0000 1\n",
+            "control.1b1c:1b7d.p5.effect = music two #00cc44 #ff0000\n",
         ];
 
         let preferences = Preferences::parse(&lines.concat());
@@ -911,7 +911,7 @@ mod tests {
                 (EffectKind::KeyGlow, EdgeLight::Rainbow),
                 (EffectKind::Rain, EdgeLight::Own),
                 (EffectKind::Spiral, EdgeLight::Own),
-                (EffectKind::Aurora, EdgeLight::Own),
+                (EffectKind::Music, EdgeLight::Own),
             ]
         );
         let text = preferences.to_text();

@@ -56,7 +56,9 @@ pub enum SampleState {
     KeyboardUsual,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
-    /// The keyboard with the same wave and both indicators, while Caps Lock
+    /// The keyboard with the effect that follows the sound.
+    KeyboardMusic,
+    /// The keyboard with that wave and both indicators, while Caps Lock
     /// is on.
     KeyboardIndicators,
     /// The keyboard with G1 picked, which plays a macro.
@@ -71,7 +73,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -83,6 +85,7 @@ impl SampleState {
         Self::KeyboardControlled,
         Self::KeyboardUsual,
         Self::KeyboardEffect,
+        Self::KeyboardMusic,
         Self::KeyboardIndicators,
         Self::KeyboardMacro,
         Self::KeyboardWheel,
@@ -105,6 +108,7 @@ impl SampleState {
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardEffect => "keyboard-effect",
+            Self::KeyboardMusic => "keyboard-music",
             Self::KeyboardIndicators => "keyboard-indicators",
             Self::KeyboardMacro => "keyboard-macro",
             Self::KeyboardWheel => "keyboard-wheel",
@@ -194,6 +198,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
         | SampleState::KeyboardEffect
+        | SampleState::KeyboardMusic
         | SampleState::KeyboardIndicators
         | SampleState::KeyboardMacro
         | SampleState::KeyboardWheel
@@ -234,6 +239,13 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
                 steps.push(Msg::IndicatorsChanged(key, states));
                 steps.push(Msg::ShowLights(LightsView::Indicators));
             }
+        }
+        SampleState::KeyboardMusic => {
+            let music = LightEffect {
+                kind: EffectKind::Music,
+                ..LightEffect::default()
+            };
+            steps.push(Msg::ChangeControl(key, ControlChange::Effect(music)));
         }
         SampleState::KeyboardMacro => {
             let g1 = PartId(131);

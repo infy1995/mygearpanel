@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
-use crate::effects::{EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
+use crate::effects::{Bars, EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
 use crate::indicators::{Indicator, IndicatorStates, Indicators};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 use crate::macros::{Macro, PlayMode};
@@ -323,8 +323,8 @@ impl ControlConfig {
     }
 
     /// Returns what the lights of a keyboard with `layout` show `elapsed`
-    /// after the start, with the `states` that its indicators show and
-    /// after the last `presses` of keys.
+    /// after the start, with the `states` that its indicators show, after the
+    /// last `presses` of keys and with the `bars` of the music.
     #[must_use]
     pub fn picture(
         &self,
@@ -332,13 +332,14 @@ impl ControlConfig {
         states: IndicatorStates,
         elapsed: impl Into<Elapsed>,
         presses: &[Press],
+        bars: &Bars,
     ) -> Picture {
         let scene = Scene {
             layout,
             effect: self.effect,
             edge: self.edge,
         };
-        let mut picture = scene.picture(&self.frame(layout), elapsed, presses);
+        let mut picture = scene.picture_with(&self.frame(layout), elapsed, presses, bars);
         // They say what works, so no effect may hide them.
         self.indicators.paint(layout, states, &mut picture.frame);
         picture
@@ -584,7 +585,7 @@ mod tests {
                 // Not just now: a spark is white at first.
                 let presses = [Press::new(part, Duration::from_millis(700))];
                 let color = |config: &ControlConfig, states| {
-                    let picture = config.picture(layout, states, at, &presses);
+                    let picture = config.picture(layout, states, at, &presses, &Bars::default());
                     picture.frame.color(part)
                 };
                 let none = IndicatorStates::default();

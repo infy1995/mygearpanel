@@ -22,7 +22,7 @@
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
 //!   `several`, `headset`, `headset-off`, `keyboard`,
 //!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
-//!   `keyboard-indicators`,
+//!   `keyboard-music`, `keyboard-indicators`,
 //!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
 //!   `keyboard-one-color`) instead of the
 //!   connected devices;

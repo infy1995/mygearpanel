@@ -3,15 +3,16 @@
 //! The pictures come from the engine that lights the keyboard
 //! ([`crate::effects`]), at the time of the page: nothing is asked of the
 //! keyboard and it tells nothing. Only while an effect answers the keys that
-//! the user presses, the device worker sends the pictures of the keyboard
-//! instead ([`crate::effects::LightsPicture`]).
+//! the user presses or the sound of the computer, the device worker sends the
+//! pictures of the keyboard instead ([`crate::effects::LightsPicture`]). Nothing
+//! here listens to that sound.
 
 use std::time::Duration;
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
+use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
@@ -40,23 +41,24 @@ const SAMPLE_PRESSES: u128 = 6;
 /// keyboard. It shares no divisor with the number of keys of a keyboard.
 const SAMPLE_STEP: usize = 37;
 
-/// The pressed keys that an effect on the drawing answers.
+/// The pressed keys, or the sound, that an effect on the drawing answers.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Presses<'a> {
-    /// Sample presses, so somebody who chooses an effect sees what it does.
+    /// Samples, so somebody who chooses an effect sees what it does.
     Samples,
-    /// None: the user pressed a key, so the samples are over, but what came of
-    /// it may not be shown any more.
+    /// None: the user pressed a key or something was played, so the samples are
+    /// over, but what came of it may not be shown any more.
     Over,
-    /// Those of the user: the keyboard shows these colors.
+    /// The real ones: the keyboard shows these colors.
     Real(&'a LightsPicture),
 }
 
 /// Returns what the lights of a keyboard show with the effect of `scene` over
 /// the colors `own`, for the drawing: the pictures of the same engine that
-/// lights the keyboard. `cover` paints what lies over them. An effect that
-/// follows the keys shows sample presses if it `has_samples`, else no key is
-/// pressed.
+/// lights the keyboard. `cover` paints what lies over them. If it `has_samples`,
+/// an effect that follows the keys shows sample presses and one that follows the
+/// sound shows bars as some music might move them; else no key is pressed and
+/// nothing plays.
 pub(crate) fn preview(
     scene: Scene<'static>,
     own: LightFrame,
@@ -64,6 +66,7 @@ pub(crate) fn preview(
     has_samples: bool,
 ) -> impl Fn(Duration) -> MapLights {
     let Scene { layout, effect, .. } = scene;
+    let has_example = has_samples && effect.kind.follows_sound();
     let has_samples = has_samples && effect.kind.follows_keys();
     move |shown| {
         let (time, presses) = match effect.kind {
@@ -77,14 +80,16 @@ pub(crate) fn preview(
                 (time, sample_presses(layout, effect, time))
             }
         };
-        let mut picture = scene.picture(
-            &own,
-            Elapsed {
-                effect: time,
-                edge: shown,
-            },
-            &presses,
-        );
+        let bars = if has_example {
+            Bars::example(layout, time)
+        } else {
+            Bars::default()
+        };
+        let elapsed = Elapsed {
+            effect: time,
+            edge: shown,
+        };
+        let mut picture = scene.picture_with(&own, elapsed, &presses, &bars);
         cover(&mut picture.frame);
         let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
         let next_press = u64::try_from(since_press)
@@ -96,7 +101,11 @@ pub(crate) fn preview(
                 .parts()
                 .map(|part| ui_color(picture.frame.color(part.id)))
                 .collect(),
-            next_in: picture.next_in.or(next_press),
+            next_in: if has_example {
+                Some(effect.frame_time())
+            } else {
+                picture.next_in.or(next_press)
+            },
         }
     }
 }
@@ -224,6 +233,29 @@ mod tests {
             let still = ui_color(RgbColor::new(0, 0xCC, 0xFF));
             assert!(picture.colors.iter().all(|&color| color == still), "{kind}");
         }
+    }
+
+    #[test]
+    fn preview_of_the_music_plays_an_example_until_there_is_a_sound() {
+        let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+        let shown = |has_samples| {
+            let effect = "music".parse().unwrap();
+            preview(
+                scene(effect, EdgeLight::Own),
+                own.clone(),
+                |_| {},
+                has_samples,
+            )
+        };
+
+        let (example, later) = [0, 1].map(|at| shown(true)(Duration::from_secs(at))).into();
+        let still = shown(false)(Duration::ZERO);
+
+        assert_ne!(example.colors, later.colors);
+        assert_eq!(example.next_in, Some(Duration::from_millis(50)));
+        assert_ne!(still.colors, example.colors);
+        assert_eq!(still.colors, shown(false)(Duration::from_secs(1)).colors);
+        assert_eq!(still.next_in, None);
     }
 
     #[test]

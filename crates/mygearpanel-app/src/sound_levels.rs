@@ -8,6 +8,8 @@
 //! type can be printed.
 
 use std::f32::consts::TAU;
+use std::fmt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Number of levels.
@@ -58,7 +60,8 @@ const LONGEST_STEP: Duration = Duration::from_millis(100);
 /// A value of the frequency analysis: real and imaginary part.
 type Complex = (f32, f32);
 
-/// How bright a light is for each group of tones, from low to high.
+/// How bright a light is for each group of tones, from low to high. All are dark
+/// at first.
 ///
 /// Every level is between 0.0 (dark) and 1.0 (bright). It changes between 0.1
 /// and 0.9 at most three times in any second, so that lights do not flash. Who
@@ -66,7 +69,7 @@ type Complex = (f32, f32);
 /// threshold that switches a light), or that limit no longer holds.
 ///
 /// There is no `Debug` output on purpose, see the module.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Levels([f32; Self::COUNT]);
 
 impl Levels {
@@ -75,6 +78,12 @@ impl Levels {
 
     /// Every level at 0.0.
     pub const DARK: Self = Self([0.0; Self::COUNT]);
+
+    /// Returns levels that are all the same.
+    #[cfg(test)]
+    pub(crate) const fn all(level: f32) -> Self {
+        Self([level; Self::COUNT])
+    }
 
     /// Returns the levels, the lowest tones first.
     #[must_use]
@@ -306,6 +315,45 @@ impl SoundLevels {
 impl Default for SoundLevels {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The newest levels, handed from the thread that listens to one that sleeps
+/// most of the time.
+///
+/// That one says whether it waits for the next change. While it looks at the
+/// levels on its own, it does not have to be woken for each of them.
+#[derive(Default)]
+pub struct NewestLevels(Mutex<(Levels, bool)>);
+
+impl NewestLevels {
+    /// Puts `levels` in place of the last ones. Returns whether somebody waits
+    /// for them, once.
+    #[must_use]
+    pub fn put(&self, levels: &Levels) -> bool {
+        let mut newest = self.lock();
+        newest.0 = *levels;
+        std::mem::take(&mut newest.1)
+    }
+
+    /// Returns the newest levels. `is_awaited` says whether [`put`](Self::put)
+    /// shall tell of the next ones.
+    #[must_use]
+    pub fn look(&self, is_awaited: bool) -> Levels {
+        let mut newest = self.lock();
+        newest.1 = is_awaited;
+        newest.0
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (Levels, bool)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Without the levels.
+impl fmt::Debug for NewestLevels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NewestLevels")
     }
 }
 
@@ -602,6 +650,21 @@ mod tests {
             let shortest = changes.windows(4).map(|four| four[3] - four[0]).min();
             assert!(shortest.unwrap() >= 1_000, "{shortest:?} ms");
         }
+    }
+
+    #[test]
+    fn newest_levels_tell_once_and_only_somebody_who_waits() {
+        let newest = NewestLevels::default();
+        let (one, other) = (Levels::all(0.5), Levels::all(0.6));
+
+        assert!(!newest.put(&one), "nobody waits");
+        assert!(newest.look(true) == one);
+        assert!(newest.put(&other));
+        assert!(!newest.put(&one), "it was told");
+        assert!(newest.look(true) == one);
+        assert!(newest.look(false) == one);
+        assert!(!newest.put(&other), "it looks by itself");
+        assert_eq!(format!("{newest:?}"), "NewestLevels");
     }
 
     #[test]

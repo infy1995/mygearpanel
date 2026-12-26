@@ -225,12 +225,12 @@ pub struct Model {
     /// Which controls of the lights of the selected keyboard the user asked
     /// for.
     pub lights_view: Option<LightsView>,
-    /// The keyboard and the effect in view whose sample presses ended, because
-    /// the user pressed a key. It goes when something else is in view.
+    /// The keyboard and the effect in view whose samples ended, because the user
+    /// pressed a key or something was played. It goes when something else is in view.
     pub pressed_effect: Option<(DeviceKey, EffectKind)>,
-    /// The lights that the keyboard shows after the last key. They tell what the
-    /// user typed, so they go as soon as the effect is not in view or the
-    /// window loses the keyboard focus.
+    /// The lights that the keyboard shows after the last key or sound. They may
+    /// tell what the user typed, so they go as soon as the effect is not in view
+    /// or the window loses the keyboard focus.
     pub lights_picture: Option<LightsPicture>,
     /// What the indicators of the keyboard shown last show.
     pub indicators: Option<(DeviceKey, IndicatorStates)>,
@@ -387,8 +387,9 @@ pub enum Msg {
     /// MyGearPanel drew this last on the OLED display the page draws; `None`
     /// if it draws nothing on it.
     OledChanged(Option<OledPicture>),
-    /// A keyboard shows this after a key was pressed while its effect is in
-    /// view; `None` if that does not follow the keys any more.
+    /// A keyboard shows this after a key was pressed, or with the music after
+    /// something was played, while its effect is in view; `None` if that does
+    /// not follow them any more.
     LightsChanged(Option<LightsPicture>),
     /// The indicators of the keyboard whose page is shown show this now.
     IndicatorsChanged(DeviceKey, IndicatorStates),
@@ -495,6 +496,8 @@ pub enum HelpTopic {
     KeyColors,
     /// The indicators of a keyboard.
     Indicators,
+    /// The lighting effect of a keyboard that follows the sound.
+    Music,
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -636,10 +639,15 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
 /// Shows the controls of `shown` below the drawing of the lights.
 fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
     model.lights_view = Some(shown);
-    if model.open_help == Some(HelpTopic::Indicators) {
-        model.open_help = None;
-    }
+    close_help_of_lights(model);
     Effect::None
+}
+
+/// Closes an explanation that stands by the controls of the lights, because
+/// others take their place.
+fn close_help_of_lights(model: &mut Model) {
+    let of_lights = [HelpTopic::Indicators, HelpTopic::Music];
+    model.open_help.take_if(|topic| of_lights.contains(topic));
 }
 
 /// Notes whether the window is `visible`.
@@ -665,8 +673,8 @@ const fn window_focused(model: &mut Model, focused: bool) -> Effect {
     Effect::None
 }
 
-/// Shows `picture`, the lights of a keyboard after a key was pressed, unless
-/// something else came into view meanwhile.
+/// Shows `picture`, the lights of a keyboard after a key was pressed or a sound
+/// was heard, unless something else came into view meanwhile.
 fn show_pressed_keys(model: &mut Model, picture: Option<LightsPicture>) -> Effect {
     let in_view = effect_in_view(model).filter(|_| is_typed_here(model));
     let picture = picture.filter(|picture| Some((picture.device, picture.kind)) == in_view);
@@ -786,7 +794,7 @@ fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
 }
 
 /// Returns the keyboard whose lights the page may show as they follow the
-/// pressed keys, for the device worker: its effect is in view, and what the user
+/// pressed keys or the sound, for the device worker: its effect is in view, and what the user
 /// types goes to this window anyway.
 #[must_use]
 pub fn lights_in_view(model: &Model) -> Option<DeviceKey> {
@@ -1303,6 +1311,9 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
     if config == before {
         return Effect::None;
     }
+    if config.effect.kind != before.effect.kind {
+        close_help_of_lights(model);
+    }
     model.selection.remember(&before, change);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
@@ -1341,6 +1352,7 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
     if is_selected {
         model.selection = Selection::default();
         model.key_editor = KeyEditor::default();
+        close_help_of_lights(model);
     }
     if model.recording.is_some_and(|(key, _)| key == device) {
         model.dropped_recording = model.recording;

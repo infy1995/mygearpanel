@@ -34,8 +34,8 @@ use crate::setting_rows::{device_page, named_row, percent_row, slider_row, title
 const RING_PART: f32 = 1.0 / 7.0;
 
 /// How many tiles of effects stand side by side: more would be too wide for the
-/// smallest window.
-const EFFECT_COLUMNS: usize = 5;
+/// smallest window, and the last row shall be full.
+const EFFECT_COLUMNS: usize = 4;
 
 /// What the indicator of Caps Lock is called, the same in every language.
 const CAPS_LOCK: &str = "Caps Lock";
@@ -647,7 +647,15 @@ fn lights_card(
                 head.push(button_when(enabled, strings.deselect, clear));
             }
         }
-        LightsView::Effect => {}
+        LightsView::Effect => {
+            if control.effect.kind.follows_sound() {
+                let topic = HelpTopic::Music;
+                let is_open = help == Some(topic);
+                let button = HelpButton::new(strings.music_hint, is_open, Msg::ToggleHelp(topic));
+                // The card above has such a button too.
+                head.push(Element::from(button).key("music help"));
+            }
+        }
         LightsView::Indicators => {
             let topic = HelpTopic::Indicators;
             let is_open = help == Some(topic);
@@ -896,6 +904,8 @@ fn effect_rows(
         let tile = Tile::colors(colors, effect_name(kind, strings));
         let tile = if kind.follows_keys() {
             tile.marked(Glyph::KEYBOARD)
+        } else if kind.follows_sound() {
+            tile.marked(Glyph::MUSIC)
         } else {
             tile
         };
@@ -963,10 +973,10 @@ fn effect_rows(
             choices(waves.into(), wave),
         ));
     }
-    let names = if effect.kind == EffectKind::HeatMap {
-        [strings.color_of_rare_keys, strings.color_of_frequent_keys]
-    } else {
-        [strings.effect_color, strings.effect_second_color]
+    let names = match effect.kind {
+        EffectKind::HeatMap => [strings.color_of_rare_keys, strings.color_of_frequent_keys],
+        EffectKind::Music => [strings.color_of_bar_bottom, strings.color_of_bar_top],
+        _ => [strings.effect_color, strings.effect_second_color],
     };
     for (at, name) in names.into_iter().enumerate().take(effect.color_count()) {
         let row = swatches(Some(effect.shown_colors()[at]), enabled, move |color| {
@@ -1013,6 +1023,7 @@ const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
         EffectKind::Gradient => strings.effect_gradient,
         EffectKind::HeatMap => strings.effect_heat_map,
         EffectKind::Sparks => strings.effect_sparks,
+        EffectKind::Music => strings.effect_music,
     }
 }
 

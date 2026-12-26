@@ -19,8 +19,12 @@ use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKin
 
 use crate::settings_store::DeviceKey;
 
+#[cfg(test)]
+mod flashes;
+mod music;
 mod patterns;
 
+pub use music::Bars;
 use patterns::{Aurora, Burst, fire_at};
 
 /// A full turn, and a share of 100 %.
@@ -29,6 +33,17 @@ const WHOLE: u32 = 1 << 16;
 /// How much of the user's colors is left at the darkest moment of a breath,
 /// as a part of [`WHOLE`]. Never dark, so the keys stay readable.
 const DARKEST: u32 = WHOLE / 8;
+
+/// How far the bar of the music reaches in its small picture.
+const SAMPLE_OF_MUSIC: u32 = WHOLE * 3 / 4;
+
+/// How much of the user's colors is left where no bar of the music is: dim
+/// enough that a bar stands out, bright enough to read the keys.
+const RESTING: u32 = WHOLE / 4;
+
+/// The part of the rainbow that lies over the bars of the music. The rest would
+/// bring the red of the first one back at the end.
+const BARS_RAINBOW: u32 = WHOLE / 6 * 5;
 
 /// How far a ring gets and how far from it a key still has some of its color,
 /// in the unit of a [`Place`](mygearpanel_core::Place): a letter key is 100
@@ -132,12 +147,15 @@ pub enum EffectKind {
     HeatMap,
     /// Sparks fly from each pressed key and fade.
     Sparks,
+    /// Bars over the columns of the keyboard follow the sound of the computer.
+    Music,
 }
 
 impl EffectKind {
     /// Every effect in the order of the page: the calm ones, those that move
-    /// over the keyboard, and those that follow the keys.
-    pub const ALL: [Self; 15] = [
+    /// over the keyboard, the one that follows the sound, and those that follow
+    /// the keys.
+    pub const ALL: [Self; 16] = [
         Self::Static,
         Self::Gradient,
         Self::Breathing,
@@ -149,6 +167,7 @@ impl EffectKind {
         Self::Sweep,
         Self::Rain,
         Self::Fire,
+        Self::Music,
         Self::KeyGlow,
         Self::Ripple,
         Self::Sparks,
@@ -172,6 +191,7 @@ impl EffectKind {
             Self::Gradient => "gradient",
             Self::HeatMap => "heat",
             Self::Sparks => "sparks",
+            Self::Music => "music",
         }
     }
 
@@ -184,16 +204,25 @@ impl EffectKind {
         )
     }
 
+    /// Tells whether the effect needs to know how loud the computer plays.
+    #[must_use]
+    pub const fn follows_sound(self) -> bool {
+        matches!(self, Self::Music)
+    }
+
     /// Tells whether the user chooses between a rainbow and two colors.
     #[must_use]
     pub const fn has_rainbow(self) -> bool {
-        matches!(self, Self::Wave | Self::Spiral | Self::Aurora)
+        matches!(self, Self::Wave | Self::Spiral | Self::Aurora | Self::Music)
     }
 
     /// Tells whether the user chooses how fast it is.
     #[must_use]
     pub const fn has_speed(self) -> bool {
-        !matches!(self, Self::Static | Self::Gradient | Self::HeatMap)
+        !matches!(
+            self,
+            Self::Static | Self::Gradient | Self::HeatMap | Self::Music
+        )
     }
 
     /// Tells whether the user chooses where it goes.
@@ -231,6 +260,8 @@ impl EffectKind {
             Self::Aurora => [GREEN, VIOLET],
             Self::HeatMap => [YELLOW, RED],
             Self::Sparks => [WHITE, VIOLET],
+            // Without red, which is the hardest on the eyes when it moves.
+            Self::Music => [GREEN, YELLOW],
             _ => [VIOLET, ORANGE],
         }
     }
@@ -238,7 +269,7 @@ impl EffectKind {
     /// Returns whether it is a rainbow until the user chooses.
     const fn usual_wave(self) -> WaveColors {
         match self {
-            Self::Aurora => WaveColors::Two,
+            Self::Aurora | Self::Music => WaveColors::Two,
             _ => WaveColors::Rainbow,
         }
     }
@@ -306,7 +337,7 @@ impl Direction {
     }
 }
 
-/// Which colors a wave, a spiral or an aurora has.
+/// Which colors a wave, a spiral, an aurora or the music has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveColors {
     /// All colors of the rainbow.
@@ -388,7 +419,7 @@ pub struct LightEffect {
     pub speed: Speed,
     /// Where a wave or a gradient goes.
     pub direction: Direction,
-    /// Which colors a wave, a spiral or an aurora has; `None` until the user
+    /// Which colors a wave, a spiral, an aurora or the music has; `None` until the user
     /// chose, because each effect starts with its own.
     pub wave: Option<WaveColors>,
     /// The colors that the user picked; `None` for one that each effect still
@@ -405,7 +436,7 @@ impl LightEffect {
         [0, 1].map(|at| self.colors[at].unwrap_or(usual[at]))
     }
 
-    /// Returns whether a wave, a spiral or an aurora is a rainbow.
+    /// Returns whether a wave, a spiral, an aurora or the music is a rainbow.
     #[must_use]
     pub fn shown_wave(&self) -> WaveColors {
         self.wave.unwrap_or(self.kind.usual_wave())
@@ -417,10 +448,12 @@ impl LightEffect {
         match self.kind {
             EffectKind::Static | EffectKind::Breathing | EffectKind::ColorCycle => 0,
             EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::Sweep => 1,
-            EffectKind::Wave | EffectKind::Spiral | EffectKind::Aurora => match self.shown_wave() {
-                WaveColors::Rainbow => 0,
-                WaveColors::Two => 2,
-            },
+            EffectKind::Wave | EffectKind::Spiral | EffectKind::Aurora | EffectKind::Music => {
+                match self.shown_wave() {
+                    WaveColors::Rainbow => 0,
+                    WaveColors::Two => 2,
+                }
+            }
             EffectKind::Rain
             | EffectKind::Twinkle
             | EffectKind::Fire
@@ -437,10 +470,12 @@ impl LightEffect {
     /// changes its color, more than once a second. Neither does a single key
     /// in the rain or a twinkle. A key in the fire or among sparks does so less
     /// than three times a second. One that is hit again and again stays lit, see
-    /// [`AGAIN`].
+    /// [`AGAIN`]. The music has no period: [`Bars`] keeps every light from going
+    /// at least half the way between dark and bright and back more than three
+    /// times a second.
     const fn period(&self) -> Duration {
         match self.kind {
-            EffectKind::Static | EffectKind::Gradient => Duration::ZERO,
+            EffectKind::Static | EffectKind::Gradient | EffectKind::Music => Duration::ZERO,
             EffectKind::Breathing | EffectKind::Sweep => self.speed.pick(8000, 5000, 3000),
             EffectKind::ColorCycle => self.speed.pick(40_000, 20_000, 10_000),
             EffectKind::Wave | EffectKind::Spiral => self.speed.pick(10_000, 6000, 3000),
@@ -463,7 +498,7 @@ impl LightEffect {
 
     /// Returns the time between two frames: no more of them than the eye
     /// needs, because each one is a request to the keyboard.
-    const fn frame_time(&self) -> Duration {
+    pub(crate) const fn frame_time(&self) -> Duration {
         match self.kind {
             EffectKind::Static | EffectKind::Gradient => Duration::MAX,
             EffectKind::Breathing | EffectKind::ColorCycle | EffectKind::Twinkle => {
@@ -476,6 +511,7 @@ impl LightEffect {
                 self.speed.pick(70, 50, 50)
             }
             EffectKind::Aurora => Duration::from_millis(100),
+            EffectKind::Music => Duration::from_millis(50),
             EffectKind::HeatMap => Duration::from_millis(200),
         }
     }
@@ -782,7 +818,7 @@ pub struct Picture {
 }
 
 impl Scene<'_> {
-    /// Returns what the lights show `elapsed` after the start.
+    /// Returns what the lights show `elapsed` after the start, without any sound.
     /// `own` has the user's own colors, `presses` the last pressed keys.
     #[must_use]
     pub fn picture(
@@ -791,8 +827,25 @@ impl Scene<'_> {
         elapsed: impl Into<Elapsed>,
         presses: &[Press],
     ) -> Picture {
+        self.picture_with(own, elapsed, presses, &Bars::default())
+    }
+
+    /// Returns the same as [`picture`](Self::picture) with the `bars` of the
+    /// music.
+    #[must_use]
+    pub fn picture_with(
+        &self,
+        own: &LightFrame,
+        elapsed: impl Into<Elapsed>,
+        presses: &[Press],
+        bars: &Bars,
+    ) -> Picture {
         let elapsed = elapsed.into();
-        let mut picture = self.effect_picture(own, elapsed.effect, presses);
+        let mut picture = if self.effect.kind.follows_sound() {
+            self.music_picture(own, bars)
+        } else {
+            self.effect_picture(own, elapsed.effect, presses)
+        };
         if self.edge == EdgeLight::Rainbow {
             let turn = share_of(elapsed.edge, EDGE_TURN);
             for part in self.layout.parts().filter(|part| !self.is_key(part)) {
@@ -814,7 +867,8 @@ impl Scene<'_> {
         let mut paint = |part, color| paint(&mut frame, part, color);
         let parts = self.layout.parts().filter(|part| self.takes_part(part));
         let is_moving = match effect.kind {
-            EffectKind::Static => false,
+            // The music follows no clock, see `music_picture`.
+            EffectKind::Static | EffectKind::Music => false,
             EffectKind::Gradient => {
                 for part in parts {
                     paint(part, blend(first, second, self.place_on_the_way(part)));
@@ -904,6 +958,37 @@ impl Scene<'_> {
         Picture {
             frame,
             next_in: is_moving.then(|| effect.frame_time()),
+        }
+    }
+
+    /// Returns the `bars` of the music over the dimmed `own` colors.
+    fn music_picture(&self, own: &LightFrame, bars: &Bars) -> Picture {
+        let mut frame = own.clone();
+        for (part, share) in self.layout.parts().zip(bars.shares()) {
+            if self.takes_part(part) {
+                let resting = blend(BLACK, own.color(part.id), RESTING);
+                let (across, down) = middle_of(part);
+                let (width, height) = self.layout.size;
+                let along = fraction(across.into(), width.into());
+                let down = fraction(down.into(), height.into()).min(WHOLE);
+                let color = self.bar_color(along, WHOLE - down);
+                paint(&mut frame, part, blend(resting, color, share));
+            }
+        }
+        Picture {
+            frame,
+            next_in: bars.are_moving().then(|| self.effect.frame_time()),
+        }
+    }
+
+    /// Returns the color that the bar of the music so far `along` the keyboard
+    /// has so far `up`: from the first color at the bottom to the second at the
+    /// top, or one color of the rainbow for each bar.
+    fn bar_color(&self, along: u32, up: u32) -> RgbColor {
+        let [first, second] = self.effect.shown_colors();
+        match self.effect.shown_wave() {
+            WaveColors::Rainbow => rainbow(part_of(along, BARS_RAINBOW)),
+            WaveColors::Two => blend(first, second, up),
         }
     }
 
@@ -1010,6 +1095,17 @@ impl Scene<'_> {
                 .zip(&keys)
                 .map(|(step, part)| at(period * step / count.max(1), part.id, &[]))
                 .collect(),
+            EffectKind::Music => {
+                // One bar that lies on its side, with a soft end.
+                let color = |(step, part): (u32, &&KeyboardPart)| {
+                    let along = fraction((2 * step + 1).into(), (2 * count).into());
+                    let left = SAMPLE_OF_MUSIC.saturating_sub(along);
+                    let share = (left * count / 2).min(WHOLE);
+                    let resting = blend(BLACK, own.color(part.id), RESTING);
+                    blend(resting, self.bar_color(along, along), share)
+                };
+                (0..count).zip(&keys).map(color).collect()
+            }
             _ => {
                 // A quarter of the way the line is in the middle and a ring is
                 // still bright.
@@ -2072,7 +2168,8 @@ mod tests {
         for effect in all_effects() {
             let picture = picture_of(effect, 100, &[press(A, 50)]);
 
-            let is_moving = !effect.kind.is_still();
+            // The music waits for a sound.
+            let is_moving = !effect.kind.is_still() && !effect.kind.follows_sound();
             assert_eq!(picture.next_in.is_some(), is_moving, "{effect}");
             let time = picture.next_in.unwrap_or(Duration::MAX);
             assert!(time >= Duration::from_millis(50), "{effect}: {time:?}");
@@ -2213,6 +2310,8 @@ mod tests {
             "gradient #9933ff #ff6600 right",
             "heat #ffcc00 #ff0000",
             "sparks #ffffff #9933ff 3",
+            "music two #00cc44 #ffcc00",
+            "music rainbow",
         ] {
             assert_eq!(effect(text).to_string(), text);
         }

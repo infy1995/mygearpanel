@@ -110,7 +110,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
     `headset`, `headset-off`, `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-indicators`,
+    `keyboard-usual`, `keyboard-effect`, `keyboard-music`, `keyboard-indicators`,
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -281,6 +281,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   it fades ("Key glow"), and a light that several rings reach within a second keeps
   some of their color ("Ripple"), so neither flashes. "Rain", "Twinkle", "Fire" and "Aurora" look random but
   follow from fixed numbers and the time, so nothing is remembered between pictures.
+  "Music" follows no clock but the sound levels (below). `Bars` (`effects/music.rs`)
+  remembers how bright each light is: it brightens in 0.2 s and dims in 0.8 s at the
+  fastest, and it begins to brighten again only 350 ms after it last began. So no light
+  flashes more than three times in a second by at least half the way between dark and bright,
+  whatever is played, not even at the end of a bar, which crosses a key much faster than
+  the level itself changes; smaller changes may come a little more often. It has a timer
+  only while a bar is not yet where the levels want it.
   A color or a choice that the user did not make is saved as the usual one of that
   effect, and each effect has its own usual ones; one that the user picked and that is
   the usual one anyway has a "!" after it in `app.txt`, so other effects keep it. The rainbow around the edge
@@ -326,7 +333,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   focus or the view is lost, takes none that comes later, and `Debug` output hides the colors. That needs
   no timer, no second run of the engine and nothing more sent to the keyboard: the
   drawing gets a picture only when the keyboard got one. Until the first
-  key it plays sample presses itself (`light_preview.rs`).
+  key it plays sample presses itself (`light_preview.rs`). The same message carries
+  the pictures of "Music" from the first sound on. They tell nothing of the keys, so
+  what is typed elsewhere does not hold them back, but the page moves only in the window
+  with the keyboard focus, like every drawing.
   The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
   iCUE, up to 25 a second. If iCUE runs as administrator or for another user,
@@ -388,7 +398,14 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   reach the window.
 - **Sound levels (`sound_levels.rs`, `mygearpanel-win/src/output_sound.rs`):** how
   loud 20 groups of tones are in what the computer plays, for lights that follow
-  the music; no page uses it yet. `OutputSound` copies the default output through
+  the music. The worker listens (`Environment::start_listening`) only while it controls
+  a keyboard whose profile in force has the effect "Music". So the capture is closed, not
+  only ignored, with another effect or profile, without the control, on lock and sleep and
+  at the exit. If it cannot start, it is tried again only when the effect or a profile is
+  chosen or the control starts, which it does after an unlock or a wake too; a change of profile
+  also starts it anew if nothing is heard. The levels go to the worker through
+  `NewestLevels`: they wake it only while no bar moves, otherwise its timer for the
+  pictures looks at them. `OutputSound` copies the default output through
   WASAPI (never a microphone) on a thread of its own, which ends when the handle
   drops. Windows wakes it when something is played; sound then gathers for 50 ms,
   or for 250 ms after two seconds without any light. In silence no timer runs,
@@ -401,8 +418,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   levels stay dark until the output changes or listening is started again.
   `SoundLevels` is pure and needs no device: levels rise in 0.2 s and fall in
   0.9 s at the fastest, so none changes between nearly dark (0.1) and nearly
-  bright (0.9) more than three times in a second; what shows them must not make
-  that curve steeper. Samples and levels stay in memory and have no `Debug`
+  bright (0.9) more than three times in a second; what shows them steeper must
+  limit each light itself, as `Bars` does. Samples and levels stay in memory and have no `Debug`
   output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::can_be_controlled` whether MyGearPanel can run the keyboard

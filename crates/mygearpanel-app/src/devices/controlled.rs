@@ -20,7 +20,14 @@
 //!
 //! While the page shows an effect that follows the keys, it gets the colors that
 //! the keyboard shows after a key was pressed there, never the keys. Nothing of
-//! what was typed into another window is in them.
+//! what was typed into another window is in them. An effect that follows the
+//! sound shows no keys: the page gets its colors as soon as something plays.
+//!
+//! The sound of the computer is listened to only while a controlled keyboard
+//! shows it, so not while the desktop is locked or the computer sleeps. The worker
+//! gets levels and never the sound, and it writes neither to the log. While a bar
+//! moves the timer of the effect looks at them; else their next change wakes the
+//! worker, so that nothing runs in silence.
 //!
 //! Whether Caps Lock is on is asked of Windows only for a keyboard that shows it:
 //! when that starts, once more a moment later, and once a moment after the key went
@@ -44,12 +51,13 @@ use super::{
     Slot, Worker, is_link_error, outcome,
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
-use crate::effects::{EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
+use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{CAPS_LOCK, KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
+use crate::sound_levels::Levels;
 
 /// How long after a failure the control is tried again: once after each of
 /// them, then not until something changes.
@@ -159,17 +167,24 @@ struct PlayingEffect {
     is_late: bool,
     /// The first and the last answered picture since one was not answered.
     answered: Option<(Instant, Instant)>,
-    /// Whether a key was pressed on the page since it shows this effect.
+    /// Whether a key was pressed on the page, or a sound was heard, since it shows
+    /// this effect.
     is_answering_page: bool,
     /// Until then a key may change the picture that was pressed while the user did
     /// not look at the page or typed elsewhere.
     private_until: Option<Instant>,
     /// Whether the last picture may show such a key.
     is_private: bool,
+    /// The bars of the music, as the last picture shows them.
+    bars: Bars,
+    /// How loud the computer plays, as heard last.
+    levels: Levels,
+    /// When the bars followed that last.
+    followed_at: Instant,
 }
 
 impl PlayingEffect {
-    const fn new(effect: LightEffect, now: Instant) -> Self {
+    fn new(effect: LightEffect, now: Instant) -> Self {
         Self {
             effect,
             since: now,
@@ -183,6 +198,9 @@ impl PlayingEffect {
             is_answering_page: false,
             private_until: None,
             is_private: false,
+            bars: Bars::default(),
+            levels: Levels::DARK,
+            followed_at: now,
         }
     }
 
@@ -208,6 +226,9 @@ impl PlayingEffect {
             self.presses.clear();
             self.is_answering_page = false;
             self.private_until = None;
+            self.bars = Bars::default();
+            self.levels = Levels::DARK;
+            self.followed_at = now;
         }
         self.since = now;
         self.effect = effect;
@@ -247,6 +268,29 @@ impl PlayingEffect {
         // slow for a pressed key. A heat map has time.
         if self.effect.kind != EffectKind::HeatMap {
             *next = soonest.min(*next);
+        }
+    }
+
+    /// Lets an effect that follows the sound show how loud the computer plays.
+    fn hear(&mut self, levels: Levels, now: Instant) {
+        if !self.effect.kind.follows_sound() {
+            return;
+        }
+        self.is_answering_page |= !levels.are_dark();
+        if levels == self.levels {
+            return;
+        }
+        self.levels = levels;
+        let soonest = now.max(self.not_before);
+        self.next_at = Some(self.next_at.map_or(soonest, |at| at.min(soonest)));
+    }
+
+    /// Moves the bars towards what was heard last.
+    fn move_bars(&mut self, layout: &KeyboardLayout, now: Instant) {
+        if self.effect.kind.follows_sound() {
+            let elapsed = now.saturating_duration_since(self.followed_at);
+            self.bars.follow(layout, &self.levels, elapsed);
+            self.followed_at = now;
         }
     }
 }
@@ -321,6 +365,7 @@ impl Session {
         playing.follow(config.effect, now);
         playing.private_until.take_if(|until| now >= *until);
         playing.is_private = playing.private_until.is_some();
+        playing.move_bars(layout, now);
         let elapsed = playing.elapsed(now);
         let effect = playing.effect;
         playing
@@ -330,7 +375,8 @@ impl Session {
             effect: elapsed,
             edge: now.saturating_duration_since(playing.edge_since),
         };
-        let Picture { frame, next_in } = config.picture(layout, states, elapsed, &playing.presses);
+        let Picture { frame, next_in } =
+            config.picture(layout, states, elapsed, &playing.presses, &playing.bars);
         // When nothing moves, the rings of the last second still say what the
         // next one does. One more turn then forgets what was typed.
         let presses = playing.presses.iter();
@@ -533,6 +579,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Takes or gives back the control where that changed, shows the lights
     /// and does what is due.
     pub(super) fn run_controls(&mut self) {
+        self.hear_sound();
         for index in 0..self.slots.len() {
             if !self.slots[index].controlled.is_possible {
                 continue;
@@ -550,6 +597,58 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     }
                 }
                 (true, true) => self.serve_control(index),
+            }
+        }
+        self.follow_listening();
+        // What changed meanwhile, and whether the next change is waited for.
+        self.hear_sound();
+    }
+
+    /// Listens to the sound of the computer while a controlled keyboard shows it,
+    /// and never else. If that cannot start it is tried again only when the effect
+    /// or a profile is chosen or the control of any keyboard starts, such as after
+    /// an unlock.
+    pub(super) fn follow_listening(&mut self) {
+        let is_wanted = self.slots.iter().any(|slot| {
+            let config = self.control_configs.get(&slot.key);
+            slot.controlled.session.is_some()
+                && config.is_some_and(|config| config.effect.kind.follows_sound())
+        });
+        if !is_wanted {
+            if mem::take(&mut self.is_listening) {
+                self.environment.stop_listening();
+            }
+            self.may_listen = true;
+        } else if mem::take(&mut self.may_listen) && !self.hears_something() {
+            self.is_listening = self.environment.start_listening();
+            if !self.is_listening {
+                self.log.note(|| "listen to the sound: failed".to_owned());
+            }
+        }
+    }
+
+    /// Tells whether the sound is listened to and there is some.
+    fn hears_something(&mut self) -> bool {
+        self.is_listening && !self.environment.sound_levels(false).are_dark()
+    }
+
+    /// Tells the effects that follow the sound how loud the computer plays. The
+    /// next change wakes the worker only while no bar moves: else the timer of
+    /// the pictures is enough.
+    fn hear_sound(&mut self) {
+        let playing = self.slots.iter().filter_map(|slot| {
+            let session = slot.controlled.session.as_ref()?;
+            Some(&session.effect)
+        });
+        let is_awaited = !playing.clone().any(|playing| playing.bars.are_moving());
+        let levels = if self.is_listening {
+            self.environment.sound_levels(is_awaited)
+        } else {
+            Levels::DARK
+        };
+        for slot in &mut self.slots {
+            if let Some(session) = slot.controlled.session.as_mut() {
+                session.effect.hear(levels, self.now);
             }
         }
     }
@@ -583,6 +682,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         match started {
             Ok(every) => {
                 self.slots[index].controlled.session = Some(Session::new(self.now, every));
+                self.may_listen = true;
                 self.serve_control(index);
             }
             Err(error) => self.control_failed(index, &error),
@@ -1208,20 +1308,24 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Reports the lights of the keyboard whose effect the page shows, as they
-    /// were sent to it, when they changed after a key was pressed on the page.
-    /// Nothing is computed, sent to the keyboard or waited for because of that.
+    /// were sent to it, when they changed after a key was pressed on the page
+    /// or, with the music, after something was played. Nothing is computed, sent
+    /// to the keyboard or waited for because of that.
     pub(super) fn report_lights(&mut self) {
         let Some(key) = self.lights_in_view else {
             return;
         };
         let index = self.slots.iter().position(|slot| slot.key == key);
         let is_on_page = index.is_some_and(|index| self.is_typing_on_page(index));
+        let is_paused = self.session_paused;
         let session = index.and_then(|index| self.slots[index].controlled.session.as_mut());
         let shows_animations = self.environment.shows_animations();
         let before = self.lights_reported.as_ref();
         let picture = session.and_then(|session| {
             let playing = &mut session.effect;
-            playing.is_answering_page &= is_on_page && shows_animations;
+            // The sound is no secret of another window.
+            let is_for_page = is_on_page || playing.effect.kind.follows_sound() && !is_paused;
+            playing.is_answering_page &= is_for_page && shows_animations;
             if !playing.is_answering_page || playing.is_private {
                 return None;
             }

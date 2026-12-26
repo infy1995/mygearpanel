@@ -272,7 +272,7 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
 }
 
 /// Returns the states of a keyboard with a moving lighting effect, by name.
-fn effect_states(language: Language) -> [(&'static str, Model); 7] {
+fn effect_states(language: Language) -> [(&'static str, Model); 8] {
     [
         ("keyboard-effect-wave", "wave two right 2"),
         ("keyboard-effect-glow", "glow 3"),
@@ -281,6 +281,7 @@ fn effect_states(language: Language) -> [(&'static str, Model); 7] {
         ("keyboard-effect-aurora", "aurora two 1"),
         ("keyboard-effect-gradient", "gradient left"),
         ("keyboard-effect-heat-map", "heat"),
+        ("keyboard-effect-music", "music"),
     ]
     .map(|(name, effect)| {
         let devices = Msg::DevicesChanged(vec![corsair_keyboard()]);
@@ -373,6 +374,15 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
                     ..corsair_keyboard()
                 }]),
             ]),
+        ),
+        (
+            "keyboard-music-help",
+            controlled(
+                steps_in(SampleState::KeyboardMusic)
+                    .into_iter()
+                    .chain([Msg::ToggleHelp(HelpTopic::Music)])
+                    .collect(),
+            ),
         ),
         (
             "keyboard-effect-still",

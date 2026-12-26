@@ -92,7 +92,15 @@ throw sparks. For these three MyGearPanel remembers a pressed key until its ligh
 cannot change a picture any more, for about 5 seconds at most. A heat map shows
 which keys you press often: for it MyGearPanel remembers how warm each key is, until
 it is cold again after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
-never saved or logged. The edge, the logo and the ring of the
+never saved or logged. "Music" shows bars over the keys that follow the sound the
+computer plays, low tones on the left and high ones on the right, in two colors or
+as a rainbow; the keys around them have your own colors, dimmed. MyGearPanel
+listens to the output of the computer for it, never to a microphone, and only while
+it controls the keyboard with this effect and the desktop is unlocked. Nothing of the
+sound is saved, logged or sent. Without sound the bars rest. While a program uses
+the output for itself alone they rest too, because Windows gives nobody else its sound. No key
+goes clearly from dark to bright more than three times in a second, so with quick
+beats some of them are left out. The edge, the logo and the ring of the
 wheel keep their own colors, do what the keys do, or have a rainbow that runs
 around the keyboard whatever the keys do. Two indicators can lie over
 all that: the Caps Lock key is white while capital letters are on (off until you
@@ -105,6 +113,7 @@ on the tab "Lighting" shows the colors and the chosen effect as they move, and a
 indicator lit only while it is lit on the keyboard. For the
 effects that follow the keys it shows sample keys until you press one while the
 window of MyGearPanel is active, and then the same lights as the keyboard. It
+does the same with "Music": an example until something plays. It
 never shows what you type in other windows, also not when you come back while
 those keys can still change the lights: the drawing waits for up to about 5 seconds,
 with a heat map about a minute. What it showed is dropped as soon as you leave the
