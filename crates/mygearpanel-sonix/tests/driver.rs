@@ -1,0 +1,903 @@
+//! Tests of the keyboard driver, with a scripted transport.
+//!
+//! Before every request the driver throws away the replies that still wait, so
+//! a script has a timeout in front of each answer: what stands before that
+//! timeout was there before the request was sent.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use mygearpanel_core::{
+    Battery, Connection, Device, DeviceEvent, Error, MockTransport, Result, Setting, SettingKind,
+    SleepTime, Transport, WaitHandle,
+};
+use mygearpanel_sonix::{Link, MODELS, SonixKeyboard, model_for};
+
+const LINKS: [Link; 2] = [Link::Receiver, Link::Cable];
+
+const READ_INFO: u8 = 0x10;
+const READ_SETTINGS: u8 = 0x11;
+const WRITE_SETTINGS: u8 = 0x21;
+
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
+// receiver: its first packet, the only one that is read
+const RECEIVER_INFO: [u8; 24] = [
+    0x40, 0x00, 0x00, 0x0C, 0x45, 0x0C, 0xCC, 0x80, 0x25, 0x01, 0xFF, 0xFF, 0x07, 0x00, 0x1B, 0x00,
+    0x02, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info, cable
+const CABLE_INFO: [u8; 48] = [
+    0x40, 0x00, 0x00, 0x0C, 0x45, 0x0C, 0xCC, 0x80, 0x25, 0x01, 0xFF, 0xFF, 0x07, 0x00, 0x1B, 0x00,
+    0x00, 0x1F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Reports sent on
+// their own, receiver
+const AWAKE: [u8; 4] = [0x05, 0xA6, 0xFF, 0x01];
+const MOVED: [u8; 4] = [0x05, 0xA6, 0xFE, 0x02];
+const GONE: [u8; 4] = [0x00, 0x55, 0xFC, 0x04];
+
+/// A [`MockTransport`] of which the test keeps a clone, so it can queue more
+/// and look at what was written after the driver took the transport.
+#[derive(Clone, Default)]
+struct SharedTransport {
+    mock: Rc<RefCell<MockTransport>>,
+    /// The timeout of every read.
+    timeouts: Rc<RefCell<Vec<Duration>>>,
+}
+
+impl SharedTransport {
+    /// Queues a report.
+    fn push(&self, report: &[u8]) {
+        self.mock.borrow_mut().push_response(report);
+    }
+
+    /// Queues the end of the reports that are there already.
+    fn push_timeout(&self) {
+        self.mock.borrow_mut().push_timeout();
+    }
+
+    /// Queues the answers to the requests for a whole block.
+    fn push_block(&self, link: Link, command: u8, contents: &[u8]) {
+        for reply in replies(link, command, contents) {
+            self.push_timeout();
+            self.push(&reply);
+        }
+    }
+
+    /// Queues `count` tries without an answer.
+    fn push_silence(&self, count: usize) {
+        for _ in 0..count {
+            self.push_timeout();
+            self.push_timeout();
+        }
+    }
+
+    /// Returns the command and the offset of every request.
+    fn requests(&self) -> Vec<(u8, u8)> {
+        let mock = self.mock.borrow();
+        mock.written()
+            .iter()
+            .map(|report| (report[2], report[4]))
+            .collect()
+    }
+
+    /// Returns the reports that write the settings.
+    fn settings_writes(&self) -> Vec<Vec<u8>> {
+        let mock = self.mock.borrow();
+        let writes = mock.written().iter();
+        writes
+            .filter(|report| report[2] == WRITE_SETTINGS)
+            .cloned()
+            .collect()
+    }
+}
+
+impl Transport for SharedTransport {
+    fn write(&mut self, report: &[u8]) -> Result<()> {
+        self.mock.borrow_mut().write(report)
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+        self.timeouts.borrow_mut().push(timeout);
+        self.mock.borrow_mut().read(buf, timeout)
+    }
+
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        vec![WaitHandle(7)]
+    }
+}
+
+/// Returns the replies to the requests for a whole block.
+fn replies(link: Link, command: u8, contents: &[u8]) -> Vec<Vec<u8>> {
+    let packet_len = match link {
+        Link::Receiver => 24,
+        Link::Cable => 56,
+    };
+    let mut replies: Vec<_> = contents
+        .chunks(packet_len)
+        .zip((0_u8..).step_by(packet_len))
+        .map(|(data, offset)| {
+            let data_len = data.len().to_le_bytes()[0];
+            let mut reply = vec![0x00, 0x55, command, data_len, offset, 0, 0, 0, 0];
+            reply.extend_from_slice(data);
+            reply.resize(9 + packet_len, 0);
+            reply
+        })
+        .collect();
+    if let Some(last) = replies.last_mut() {
+        last[7] = 1;
+    }
+    replies
+}
+
+/// Returns the settings block with a sleep time and a debounce level.
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Settings,
+// receiver: `settings(3, 2)`
+fn settings(minutes: u8, debounce: u8) -> [u8; 56] {
+    let mut settings = [0; 56];
+    settings[3] = minutes;
+    settings[4] = debounce;
+    settings
+}
+
+fn sleep_after(minutes: u8) -> Result<Setting> {
+    SleepTime::after_minutes(minutes).map(Setting::Sleep)
+}
+
+/// Returns a connected keyboard and its transport, with an empty script and
+/// nothing written.
+fn connected(link: Link) -> Result<(SonixKeyboard<SharedTransport>, SharedTransport)> {
+    let transport = SharedTransport::default();
+    let info = match link {
+        Link::Receiver => &RECEIVER_INFO[..],
+        Link::Cable => &CABLE_INFO,
+    };
+    transport.push_block(link, READ_INFO, info);
+    let keyboard = SonixKeyboard::connect(transport.clone(), link, None)?;
+    *transport.mock.borrow_mut() = MockTransport::new();
+    transport.timeouts.borrow_mut().clear();
+    Ok((keyboard, transport))
+}
+
+/// Returns a keyboard that did not answer, like [`connected`].
+fn waiting() -> Result<(SonixKeyboard<SharedTransport>, SharedTransport)> {
+    let transport = SharedTransport::default();
+    transport.push_silence(1);
+    let model = model_for(0x80CC);
+    let keyboard = SonixKeyboard::connect(transport.clone(), Link::Receiver, model)?;
+    *transport.mock.borrow_mut() = MockTransport::new();
+    Ok((keyboard, transport))
+}
+
+/// Returns the events of the reports queued so far.
+fn events(
+    keyboard: &mut SonixKeyboard<SharedTransport>,
+    transport: &SharedTransport,
+) -> Result<Vec<DeviceEvent>> {
+    transport.push_timeout();
+    std::iter::from_fn(|| keyboard.poll_event(Duration::ZERO).transpose()).collect()
+}
+
+#[test]
+fn info_is_the_same_device_on_the_receiver_and_the_cable() {
+    for (link, contents, connection) in [
+        (Link::Receiver, &RECEIVER_INFO[..], Connection::Wireless),
+        (Link::Cable, &CABLE_INFO[..], Connection::Wired),
+    ] {
+        let transport = SharedTransport::default();
+        transport.push_block(link, READ_INFO, contents);
+
+        let keyboard = SonixKeyboard::connect(transport.clone(), link, None).unwrap();
+
+        assert_eq!(transport.requests(), [(READ_INFO, 0)]);
+        let info = keyboard.info();
+        assert_eq!((info.vendor_id, info.product_id), (0x0C45, 0x80CC));
+        assert_eq!(info.name, "ALU104 Onionite");
+        assert_eq!(keyboard.connection(), connection);
+        assert!(!keyboard.is_waiting());
+    }
+}
+
+#[test]
+fn keyboard_keeps_its_settings_and_reports_on_its_own() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+
+    let capabilities = keyboard.capabilities().unwrap();
+
+    assert!(capabilities.battery);
+    assert_eq!(capabilities.lighting, None);
+    assert_eq!(keyboard.supported_settings(), [SettingKind::Sleep]);
+    assert!(keyboard.keeps_settings());
+    assert!(!keyboard.must_be_asked());
+    assert!(keyboard.reports_waking());
+    assert_eq!(keyboard.wait_handles(), [WaitHandle(7)]);
+    assert_eq!(transport.requests(), []);
+}
+
+#[test]
+fn only_the_receiver_promises_to_report_waking() {
+    let (on_receiver, _) = connected(Link::Receiver).unwrap();
+    let (asleep, _) = waiting().unwrap();
+    let (on_cable, _) = connected(Link::Cable).unwrap();
+
+    assert!(on_receiver.reports_waking());
+    assert!(asleep.reports_waking());
+    assert!(!on_cable.reports_waking());
+}
+
+#[test]
+fn silent_known_keyboard_is_waiting_and_silent_unknown_times_out() {
+    let known = SharedTransport::default();
+    known.push_silence(1);
+    let unknown = SharedTransport::default();
+    unknown.push_silence(1);
+
+    let keyboard = SonixKeyboard::connect(known.clone(), Link::Receiver, Some(MODELS[0])).unwrap();
+    let result = SonixKeyboard::connect(unknown.clone(), Link::Receiver, None);
+
+    assert!(keyboard.is_waiting());
+    assert_eq!(keyboard.info().product_id, 0x80CC);
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(known.requests(), [(READ_INFO, 0)]);
+    assert_eq!(unknown.requests(), [(READ_INFO, 0)]);
+}
+
+#[test]
+fn silent_keyboard_on_the_cable_is_a_timeout_not_waiting() {
+    let transport = SharedTransport::default();
+    transport.push_silence(1);
+
+    let result = SonixKeyboard::connect(transport.clone(), Link::Cable, Some(MODELS[0]));
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(transport.requests(), [(READ_INFO, 0)]);
+}
+
+#[test]
+fn broken_transport_during_the_connect_is_not_a_waiting_keyboard() {
+    // The mock has nothing queued, which is a transport error.
+    let result =
+        SonixKeyboard::connect(SharedTransport::default(), Link::Receiver, Some(MODELS[0]));
+
+    assert!(matches!(result, Err(Error::Transport { .. })));
+}
+
+#[test]
+fn waking_during_the_connect_is_reported_by_the_waiting_keyboard() {
+    let transport = SharedTransport::default();
+    transport.push_timeout();
+    transport.push(&AWAKE);
+    transport.push_timeout();
+
+    let mut keyboard =
+        SonixKeyboard::connect(transport.clone(), Link::Receiver, Some(MODELS[0])).unwrap();
+
+    assert!(keyboard.is_waiting());
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Connected]
+    );
+}
+
+#[test]
+fn unknown_product_id_in_the_info_is_a_protocol_error_after_one_request() {
+    for (link, info) in [
+        (Link::Receiver, &RECEIVER_INFO[..]),
+        (Link::Cable, &CABLE_INFO),
+    ] {
+        let mut contents = info.to_vec();
+        contents[6] = 0xCD;
+        let transport = SharedTransport::default();
+        transport.push_block(link, READ_INFO, &contents);
+
+        let result = SonixKeyboard::connect(transport.clone(), link, Some(MODELS[0]));
+
+        assert!(matches!(result, Err(Error::Protocol { .. })));
+        assert_eq!(transport.requests(), [(READ_INFO, 0)]);
+    }
+}
+
+#[test]
+fn battery_is_read_from_the_info_with_one_request() {
+    for (link, info, expected) in [
+        (Link::Receiver, &RECEIVER_INFO[..], Battery::new(35, false)),
+        (Link::Cable, &CABLE_INFO[..], Battery::new(31, true)),
+    ] {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_block(link, READ_INFO, info);
+
+        let battery = keyboard.battery().unwrap();
+
+        assert_eq!(battery, Some(expected.unwrap()));
+        assert_eq!(transport.requests(), [(READ_INFO, 0)]);
+    }
+}
+
+#[test]
+fn sleep_time_is_read_on_both_links() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_block(link, READ_SETTINGS, &settings(3, 2));
+
+        let setting = keyboard.read(SettingKind::Sleep).unwrap();
+
+        assert_eq!(setting, Some(sleep_after(3).unwrap()));
+    }
+}
+
+#[test]
+fn other_settings_are_unsupported_and_send_nothing() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let brightness = SettingKind::Brightness;
+
+    let read = keyboard.read(brightness);
+    let applied = keyboard.apply(Setting::PollingRate(mygearpanel_core::PollingRate::Hz1000));
+
+    assert!(matches!(read, Err(Error::UnsupportedSetting(kind)) if kind == brightness));
+    assert!(matches!(applied, Err(Error::UnsupportedSetting(_))));
+    assert_eq!(transport.requests(), []);
+}
+
+#[test]
+fn reply_with_another_offset_is_not_taken() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let mut foreign = replies(Link::Receiver, READ_SETTINGS, &[9; 56]);
+    foreign.remove(0);
+    let own = replies(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+    transport.push_timeout();
+    transport.push(&foreign[0]);
+    transport.push(&own[0]);
+    for reply in &own[1..] {
+        transport.push_timeout();
+        transport.push(reply);
+    }
+
+    let setting = keyboard.read(SettingKind::Sleep).unwrap();
+
+    assert_eq!(setting, Some(sleep_after(3).unwrap()));
+}
+
+#[test]
+fn request_is_tried_three_times_with_1500_ms_each() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(3);
+
+    let result = keyboard.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(transport.requests(), [(READ_INFO, 0); 3]);
+    let timeouts = transport.timeouts.borrow();
+    let waits: Vec<_> = timeouts.iter().filter(|wait| !wait.is_zero()).collect();
+    assert_eq!(waits.len(), 3);
+    for wait in waits {
+        assert!((1400..=1500).contains(&wait.as_millis()), "{wait:?}");
+    }
+}
+
+#[test]
+fn request_that_is_answered_at_the_third_try_succeeds() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_silence(2);
+    transport.push_block(Link::Cable, READ_INFO, &CABLE_INFO);
+
+    let battery = keyboard.battery();
+
+    assert!(battery.is_ok());
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+}
+
+#[test]
+fn replies_that_wait_before_a_request_are_thrown_away_but_statuses_are_kept() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push(&replies(Link::Cable, READ_SETTINGS, &settings(9, 2))[0]);
+    transport.push(&AWAKE);
+    transport.push(&replies(Link::Cable, READ_SETTINGS, &settings(8, 2))[0]);
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+
+    let setting = keyboard.read(SettingKind::Sleep).unwrap();
+
+    assert_eq!(setting, Some(sleep_after(3).unwrap()));
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Connected]
+    );
+}
+
+#[test]
+fn old_reply_before_the_read_back_is_not_compared() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+    transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 2));
+    // Another program read the settings just before the write.
+    transport.push(&replies(Link::Cable, READ_SETTINGS, &settings(3, 2))[0]);
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(5, 2));
+
+    let result = keyboard.apply(sleep_after(5).unwrap());
+
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn sleep_time_is_written_as_a_whole_block_and_read_back() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+    transport.push_block(Link::Receiver, WRITE_SETTINGS, &settings(5, 2));
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(5, 2));
+
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
+
+    // capture: docs/protocols/captures/sonix-alu104-onionite.md, Settings,
+    // receiver
+    let written = [
+        &[
+            0x00, 0xAA, 0x21, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x02,
+        ][..],
+        &[0x00, 0xAA, 0x21, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00],
+        &[0x00, 0xAA, 0x21, 0x08, 0x30, 0x00, 0x00, 0x01, 0x00],
+    ]
+    .map(|start| {
+        let mut report = start.to_vec();
+        report.resize(33, 0);
+        report
+    });
+    assert_eq!(transport.settings_writes(), written);
+    let commands: Vec<_> = transport.requests().iter().map(|&(it, _)| it).collect();
+    assert_eq!(
+        commands,
+        [0x11, 0x11, 0x11, 0x21, 0x21, 0x21, 0x11, 0x11, 0x11]
+    );
+}
+
+#[test]
+fn status_between_two_packets_of_a_write_is_kept_for_poll_event() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+    let answers = replies(Link::Receiver, WRITE_SETTINGS, &settings(5, 2));
+    transport.push_timeout();
+    transport.push(&answers[0]);
+    transport.push_timeout();
+    transport.push(&[0x01, 0x00, 0x00, 0x04]); // a key report
+    transport.push(&AWAKE);
+    transport.push(&answers[1]);
+    transport.push_timeout();
+    transport.push(&answers[2]);
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(5, 2));
+
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
+
+    assert_eq!(transport.settings_writes().len(), 3);
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Connected]
+    );
+}
+
+#[test]
+fn sleep_time_keeps_bytes_that_changed_since_the_last_read() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+    keyboard.read(SettingKind::Sleep).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 4));
+    transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 4));
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(5, 4));
+
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
+
+    let writes = transport.settings_writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0][9..], settings(5, 4));
+}
+
+#[test]
+fn sleep_time_that_is_already_set_writes_nothing() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(5, 2));
+
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
+
+    assert_eq!(transport.requests(), [(READ_SETTINGS, 0)]);
+}
+
+#[test]
+fn keyboard_that_falls_asleep_before_the_write_gets_no_write_packet() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(3);
+
+    let result = keyboard.apply(sleep_after(5).unwrap());
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(transport.requests(), [(READ_SETTINGS, 0); 3]);
+}
+
+#[test]
+fn write_that_breaks_off_is_sent_whole_once_more_then_fails() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    for _ in 0..2 {
+        transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+        transport.push_timeout();
+        transport.push(&replies(Link::Receiver, WRITE_SETTINGS, &settings(5, 2))[0]);
+        transport.push_silence(3);
+    }
+
+    let result = keyboard.apply(sleep_after(5).unwrap());
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    let offsets: Vec<_> = transport
+        .settings_writes()
+        .iter()
+        .map(|report| report[4])
+        .collect();
+    assert_eq!(offsets, [0, 24, 24, 24, 0, 24, 24, 24]);
+}
+
+#[test]
+fn write_that_is_sent_again_keeps_a_byte_that_changed_meanwhile() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+    transport.push_silence(3);
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 4));
+    transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 4));
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(5, 4));
+
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
+
+    let writes = transport.settings_writes();
+    assert_eq!(writes.len(), 4);
+    assert_eq!(writes[2][9..], settings(5, 2));
+    assert_eq!(writes[3][9..], settings(5, 4));
+}
+
+#[test]
+fn write_without_a_reply_that_was_stored_is_not_sent_again() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+    transport.push_silence(3);
+    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(5, 2));
+
+    let result = keyboard.apply(sleep_after(5).unwrap());
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(transport.settings_writes().len(), 3);
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+}
+
+#[test]
+fn write_that_breaks_off_is_not_sent_again_to_a_silent_keyboard() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+    transport.push_silence(6);
+
+    let result = keyboard.apply(sleep_after(5).unwrap());
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    let commands: Vec<_> = transport.requests().iter().map(|&(it, _)| it).collect();
+    assert_eq!(commands, [0x11, 0x21, 0x21, 0x21, 0x11, 0x11, 0x11]);
+}
+
+#[test]
+fn read_back_that_differs_is_a_protocol_error() {
+    // In the sleep time, and in a byte that nobody asked to change.
+    for stored in [settings(3, 2), settings(5, 4)] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+        transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 2));
+        transport.push_block(Link::Cable, READ_SETTINGS, &stored);
+
+        let result = keyboard.apply(sleep_after(5).unwrap());
+
+        assert!(matches!(result, Err(Error::Protocol { .. })));
+        assert_eq!(transport.settings_writes().len(), 1);
+    }
+}
+
+#[test]
+fn request_ends_at_once_when_the_keyboard_is_reported_gone() {
+    // Before the request nothing is sent at all.
+    for status in [&GONE, &MOVED] {
+        for (is_sent, requests) in [(false, &[][..]), (true, &[(READ_INFO, 0)])] {
+            let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+            if is_sent {
+                transport.push_timeout();
+            }
+            transport.push(status);
+            transport.push_timeout();
+
+            let result = keyboard.battery();
+
+            assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+            assert_eq!(transport.requests(), requests);
+            assert_eq!(transport.timeouts.borrow().last(), Some(&Duration::ZERO));
+            assert_eq!(
+                events(&mut keyboard, &transport).unwrap(),
+                [DeviceEvent::Disconnected]
+            );
+        }
+    }
+}
+
+#[test]
+fn write_ends_at_once_when_the_keyboard_is_reported_gone() {
+    for status in [&GONE, &MOVED] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+        transport.push_timeout();
+        transport.push(&replies(Link::Receiver, WRITE_SETTINGS, &settings(5, 2))[0]);
+        transport.push_timeout();
+        transport.push(status);
+        transport.push_timeout();
+
+        let result = keyboard.apply(sleep_after(5).unwrap());
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(
+            transport.requests()[3..],
+            [(WRITE_SETTINGS, 0), (WRITE_SETTINGS, 24)]
+        );
+    }
+}
+
+#[test]
+fn request_goes_on_when_the_keyboard_is_back_after_it_was_gone() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_timeout();
+    transport.push(&GONE);
+    transport.push(&AWAKE);
+    transport.push_timeout();
+    transport.push_block(Link::Cable, READ_INFO, &CABLE_INFO);
+
+    let battery = keyboard.battery();
+
+    assert!(battery.is_ok(), "{battery:?}");
+    assert_eq!(transport.requests(), [(READ_INFO, 0); 2]);
+}
+
+#[test]
+fn waking_after_an_unreported_sleep_reports_connected() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&AWAKE);
+    transport.push(&AWAKE);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, [DeviceEvent::Connected; 2]);
+}
+
+#[test]
+fn falling_asleep_reports_disconnected_once() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&GONE);
+    transport.push(&GONE);
+    transport.push(&AWAKE);
+    transport.push(&GONE);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(
+        events,
+        [
+            DeviceEvent::Disconnected,
+            DeviceEvent::Connected,
+            DeviceEvent::Disconnected
+        ]
+    );
+}
+
+#[test]
+fn poll_event_never_sends() {
+    for (mut keyboard, transport) in [connected(Link::Receiver).unwrap(), waiting().unwrap()] {
+        for report in [AWAKE, GONE, MOVED, AWAKE] {
+            transport.push(&report);
+        }
+
+        let events = events(&mut keyboard, &transport).unwrap();
+
+        assert_eq!(events.last(), Some(&DeviceEvent::Connected));
+        assert_eq!(transport.requests(), []);
+    }
+}
+
+#[test]
+fn poll_event_with_a_zero_timeout_never_waits() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0]);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, []);
+    assert_eq!(*transport.timeouts.borrow(), [Duration::ZERO; 2]);
+}
+
+#[test]
+fn poll_event_waits_until_one_deadline() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0]);
+    transport.push(&AWAKE);
+    transport.push_timeout();
+    let timeout = Duration::from_secs(60);
+
+    let first = keyboard.poll_event(timeout).unwrap();
+    let waits = transport.timeouts.take();
+    let second = keyboard.poll_event(timeout).unwrap();
+
+    assert_eq!(first, Some(DeviceEvent::Connected));
+    assert_eq!(second, None);
+    assert_eq!(waits.len(), 2);
+    assert!(waits[0] <= timeout && waits[1] < waits[0], "{waits:?}");
+    assert!(waits[1] > Duration::from_secs(30), "{waits:?}");
+}
+
+#[test]
+fn poll_event_stops_in_a_stream_of_replies_and_keeps_the_status_after_it() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let reply = &replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0];
+    for _ in 0..100 {
+        transport.push(reply);
+    }
+    transport.push(&MOVED);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    // The first one keeps the caller coming back for the rest.
+    assert_eq!(
+        events,
+        [DeviceEvent::OtherProgram, DeviceEvent::Disconnected]
+    );
+}
+
+#[test]
+fn waiting_keyboard_sends_nothing_and_stays_waiting() {
+    let (mut keyboard, transport) = waiting().unwrap();
+    transport.push(&AWAKE);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+    let capabilities = keyboard.capabilities().unwrap();
+    let battery = keyboard.battery();
+    let read = keyboard.read(SettingKind::Sleep);
+    let applied = keyboard.apply(sleep_after(5).unwrap());
+
+    assert_eq!(events, [DeviceEvent::Connected]);
+    assert!(capabilities.battery);
+    assert!(matches!(battery, Err(Error::Timeout)));
+    assert!(matches!(read, Err(Error::Timeout)));
+    assert!(matches!(applied, Err(Error::Timeout)));
+    assert!(keyboard.is_waiting());
+    assert_eq!(transport.requests(), []);
+}
+
+#[test]
+fn late_reply_seen_by_poll_event_is_thrown_away() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push(&replies(Link::Cable, READ_SETTINGS, &settings(9, 2))[0]);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+    let setting = keyboard.read(SettingKind::Sleep).unwrap();
+
+    assert_eq!(events, []);
+    assert_eq!(setting, Some(sleep_after(3).unwrap()));
+}
+
+#[test]
+fn moving_the_switch_reports_disconnected_once() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&MOVED);
+    transport.push(&GONE);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, [DeviceEvent::Disconnected]);
+}
+
+#[test]
+fn moving_the_switch_with_the_reports_swapped_reports_disconnected_twice() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&GONE);
+    transport.push(&MOVED);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, [DeviceEvent::Disconnected; 2]);
+}
+
+#[test]
+fn moving_the_switch_after_a_timeout_reports_disconnected_again() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(3);
+    keyboard.battery().unwrap_err();
+    let after_timeout = events(&mut keyboard, &transport).unwrap();
+    transport.push(&MOVED);
+    transport.push(&GONE);
+
+    let after_moving = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(after_timeout, [DeviceEvent::Disconnected]);
+    assert_eq!(after_moving, [DeviceEvent::Disconnected]);
+}
+
+#[test]
+fn moving_the_switch_during_the_tries_of_a_request_reports_disconnected_once() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_timeout();
+    transport.push(&MOVED);
+    transport.push(&GONE);
+    transport.push_timeout();
+
+    let result = keyboard.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Disconnected]
+    );
+}
+
+#[test]
+fn waking_during_the_tries_of_a_request_is_not_followed_by_a_disconnected() {
+    // Before the first request, while it waits, and between two tries.
+    for reports in [
+        [&[&AWAKE[..]][..], &[], &[]],
+        [&[], &[&AWAKE], &[]],
+        [&[], &[], &[&AWAKE]],
+    ] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        for reports in reports {
+            for report in reports {
+                transport.push(report);
+            }
+            transport.push_timeout();
+        }
+        transport.push_timeout();
+        transport.push_silence(1);
+
+        let result = keyboard.battery();
+
+        assert!(matches!(result, Err(Error::Timeout)));
+        assert_eq!(
+            events(&mut keyboard, &transport).unwrap(),
+            [DeviceEvent::Connected]
+        );
+    }
+}
+
+#[test]
+fn a_request_without_an_answer_on_a_connected_keyboard_reports_it_as_gone() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(3);
+
+    let result = keyboard.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Disconnected]
+    );
+}
+
+#[test]
+fn a_request_without_an_answer_that_succeeds_later_reports_nothing() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(3);
+    transport.push_block(Link::Receiver, READ_INFO, &RECEIVER_INFO);
+
+    let first = keyboard.battery();
+    let second = keyboard.battery();
+
+    assert!(matches!(first, Err(Error::Timeout)));
+    assert!(second.is_ok());
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+}
+
+#[test]
+fn a_request_without_an_answer_on_the_cable_reports_nothing() {
+    // No report would ever say that it is back.
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_silence(3);
+
+    let result = keyboard.battery();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+}

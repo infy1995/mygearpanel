@@ -8,8 +8,9 @@ use crate::{Error, Result};
 
 /// A fake [`Transport`] for tests.
 ///
-/// It records every report written to it and answers reads with responses
-/// queued in advance by [`MockTransport::push_response`].
+/// It records every report written to it and answers reads with what was queued
+/// in advance by [`MockTransport::push_response`] and
+/// [`MockTransport::push_timeout`].
 ///
 /// Available in this crate's tests and, for other crates, with the `testing`
 /// feature.
@@ -36,7 +37,8 @@ use crate::{Error, Result};
 pub struct MockTransport {
     written: Vec<Vec<u8>>,
     written_features: Vec<Vec<u8>>,
-    responses: VecDeque<Vec<u8>>,
+    /// What the next reads return, oldest first; `None` is a timeout.
+    responses: VecDeque<Option<Vec<u8>>>,
 }
 
 impl MockTransport {
@@ -48,7 +50,13 @@ impl MockTransport {
 
     /// Queues a report that the next [`Transport::read`] will return.
     pub fn push_response(&mut self, report: impl Into<Vec<u8>>) {
-        self.responses.push_back(report.into());
+        self.responses.push_back(Some(report.into()));
+    }
+
+    /// Queues a timeout: the next [`Transport::read`] will return
+    /// [`Error::Timeout`], as if no report arrived in time.
+    pub fn push_timeout(&mut self) {
+        self.responses.push_back(None);
     }
 
     /// Returns all reports written so far, oldest first.
@@ -76,9 +84,10 @@ impl Transport for MockTransport {
     }
 
     fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
-        let report = self.responses.pop_front().ok_or_else(|| Error::Transport {
+        let response = self.responses.pop_front().ok_or_else(|| Error::Transport {
             message: "mock: no response queued".to_owned(),
         })?;
+        let report = response.ok_or(Error::Timeout)?;
         let Some(target) = buf.get_mut(..report.len()) else {
             return Err(Error::Transport {
                 message: format!(
@@ -132,6 +141,20 @@ mod tests {
         let result = transport.read(&mut buf, TIMEOUT);
 
         assert!(matches!(result, Err(Error::Transport { .. })));
+    }
+
+    #[test]
+    fn mock_read_returns_a_queued_timeout_in_its_turn() {
+        let mut transport = MockTransport::new();
+        transport.push_timeout();
+        transport.push_response([0x10]);
+        let mut buf = [0u8; 4];
+
+        let first = transport.read(&mut buf, TIMEOUT);
+        let second = transport.read(&mut buf, TIMEOUT);
+
+        assert!(matches!(first, Err(Error::Timeout)));
+        assert_eq!(second.unwrap(), 1);
     }
 
     #[test]

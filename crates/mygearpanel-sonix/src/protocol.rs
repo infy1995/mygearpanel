@@ -17,6 +17,8 @@ const COMMAND_GONE: u8 = 0xFC;
 const HEADER_LEN: usize = 9;
 /// Bytes at the start of [`Block::Info`] that hold everything the app needs.
 const INFO_START_LEN: usize = 24;
+/// Length of the longest report, one on the cable.
+pub(crate) const MAX_REPORT_LEN: usize = HEADER_LEN + packet_len(Link::Cable);
 
 /// Mode "key colors" as the keyboard gives it; it is written as `0x80`.
 const MODE_READ_KEY_COLORS: u8 = 0x14;
@@ -650,6 +652,21 @@ mod tests {
 
             assert_eq!(reply.data_for(&request), None);
         }
+    }
+
+    #[test]
+    fn data_for_something_that_is_no_request_is_none() {
+        // The reply fits the bytes that are there in each case.
+        let report = receiver_report(&[0x00, 0x55, 0x11, 24]);
+        let reply = decode_reply(&report).unwrap();
+        let request = encode_read(Link::Receiver, Block::Settings, 0).unwrap();
+        let mut foreign = request.clone();
+        foreign[1] = 0x55;
+
+        for no_request in [&[][..], &request[..5], &foreign] {
+            assert_eq!(reply.data_for(no_request), None, "{no_request:02x?}");
+        }
+        assert!(reply.data_for(&request).is_some());
     }
 
     #[test]

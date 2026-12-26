@@ -1,0 +1,440 @@
+//! [`SonixKeyboard`]: the [`Device`] driver for the ALU104 Onionite keyboard.
+//!
+//! The settings live in the keyboard and are only written as a whole block, so
+//! every change reads the block, changes it, writes it and reads it back. Byte
+//! layouts live in `protocol.rs`; the facts behind them, in
+//! `docs/protocols/sonix.md`.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use mygearpanel_core::{
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result, Setting,
+    SettingKind, SleepTime, Transport, WaitHandle,
+};
+
+use crate::models::{Link, Model, VENDOR_ID, model_for};
+use crate::protocol::{
+    Block, MAX_REPORT_LEN, Status, decode_info, decode_reply, decode_status, encode_read,
+    encode_write, sleep_minutes, with_sleep_minutes,
+};
+
+/// How long after its start one try of a request stops reading. Some replies
+/// came later than 500 ms (sonix.md, "Open questions").
+const TRY_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How often a request is sent before the keyboard counts as silent.
+const TRIES: usize = 3;
+/// How many reports one [`Device::poll_event`] reads. More than the few late
+/// replies of our own can only be answers to another program.
+const MAX_IGNORED_REPORTS: usize = 64;
+
+/// A Sonix keyboard, behind its receiver or on the cable.
+///
+/// Created by [`SonixKeyboard::connect`]. One that did not answer then
+/// [is waiting](Device::is_waiting): it sends nothing any more and only reports
+/// what the receiver says, until the caller connects again.
+#[derive(Debug)]
+pub struct SonixKeyboard<T: Transport> {
+    channel: Channel<T>,
+    info: DeviceInfo,
+    is_waiting: bool,
+}
+
+impl<T: Transport> SonixKeyboard<T> {
+    /// Connects to the keyboard behind `transport`: asks once which model it is.
+    ///
+    /// `expected` is the model that the receiver names, if that is known. When
+    /// it does not answer on the receiver, it is returned as a waiting keyboard.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Timeout`] if the keyboard does not answer on the cable
+    /// or without an `expected` model, [`Error::Protocol`] if it is not a known
+    /// model, and a transport error if talking to it fails.
+    pub fn connect(transport: T, link: Link, expected: Option<Model>) -> Result<Self> {
+        let mut channel = Channel::new(transport, link);
+        let (model, is_waiting) = match (channel.read_block(Block::Info, 1), expected) {
+            (Ok(contents), _) => {
+                let product_id = decode_info(&contents)?.product_id;
+                let model = model_for(product_id).ok_or_else(|| Error::Protocol {
+                    message: format!("unknown keyboard 0x{product_id:04x}"),
+                })?;
+                channel.is_online = true;
+                (model, false)
+            }
+            (Err(Error::Timeout), Some(model)) if link == Link::Receiver => (model, true),
+            (Err(error), _) => return Err(error),
+        };
+        Ok(Self {
+            channel,
+            info: DeviceInfo {
+                vendor_id: VENDOR_ID,
+                product_id: model.product_id,
+                name: model.name.to_owned(),
+                kind: model.kind,
+            },
+            is_waiting,
+        })
+    }
+
+    /// Returns the channel for a request. A waiting keyboard is sent nothing; it
+    /// counts as one that did not answer, so that the caller keeps it open.
+    const fn awake_channel(&mut self) -> Result<&mut Channel<T>> {
+        if self.is_waiting {
+            return Err(Error::Timeout);
+        }
+        Ok(&mut self.channel)
+    }
+
+    /// Sets the sleep time and keeps everything else as the keyboard has it now:
+    /// a shortcut on it or another computer may have changed it.
+    ///
+    /// A write that breaks off is sent once more, as it may be stored in part. The
+    /// block is read again first, because seconds have passed since then.
+    fn set_sleep_time(&mut self, time: SleepTime) -> Result<()> {
+        let channel = self.awake_channel()?;
+        let mut is_second = false;
+        let wanted = loop {
+            let current = channel.read_block(Block::Settings, TRIES)?;
+            let wanted = with_sleep_minutes(&current, time)?;
+            if wanted == current {
+                return Ok(());
+            }
+            match channel.write_block(Block::Settings, &wanted) {
+                Ok(()) => break wanted,
+                Err(Error::Timeout) if !is_second && !channel.is_told_gone => is_second = true,
+                Err(error) => return Err(error),
+            }
+        };
+        let stored = channel.read_block(Block::Settings, TRIES)?;
+        if stored != wanted {
+            return Err(Error::Protocol {
+                message: format!("the keyboard has the settings {stored:02x?} after a write"),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl<T: Transport> Device for SonixKeyboard<T> {
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+
+    fn supported_settings(&self) -> &[SettingKind] {
+        &[SettingKind::Sleep]
+    }
+
+    fn apply(&mut self, setting: Setting) -> Result<()> {
+        let Setting::Sleep(time) = setting else {
+            return Err(Error::UnsupportedSetting(setting.kind()));
+        };
+        self.set_sleep_time(time)
+    }
+
+    fn connection(&self) -> Connection {
+        match self.channel.link {
+            Link::Receiver => Connection::Wireless,
+            Link::Cable => Connection::Wired,
+        }
+    }
+
+    fn capabilities(&mut self) -> Result<Capabilities> {
+        Ok(Capabilities {
+            dpi: None,
+            polling_rates: Vec::new(),
+            lift_off: false,
+            dpi_xy: false,
+            battery: true,
+            oled: None,
+            lighting: None,
+            level_steps: Vec::new(),
+        })
+    }
+
+    fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>> {
+        if kind != SettingKind::Sleep {
+            return Err(Error::UnsupportedSetting(kind));
+        }
+        let settings = self.awake_channel()?.read_block(Block::Settings, TRIES)?;
+        Ok(Some(Setting::Sleep(sleep_minutes(&settings)?)))
+    }
+
+    fn battery(&mut self) -> Result<Option<Battery>> {
+        let contents = self.awake_channel()?.read_block(Block::Info, TRIES)?;
+        Ok(Some(decode_info(&contents)?.battery))
+    }
+
+    fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
+        self.channel.poll_event(timeout)
+    }
+
+    fn wait_handles(&self) -> Vec<WaitHandle> {
+        self.channel.transport.wait_handles()
+    }
+
+    fn keeps_settings(&self) -> bool {
+        true
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.is_waiting
+    }
+
+    /// Only the receiver tells it (sonix.md, "Reports the keyboard sends on its
+    /// own").
+    fn reports_waking(&self) -> bool {
+        self.channel.link == Link::Receiver
+    }
+}
+
+/// The transport together with what the keyboard said on its own.
+#[derive(Debug)]
+struct Channel<T: Transport> {
+    transport: T,
+    link: Link,
+    /// Events that [`Device::poll_event`] has not returned yet, oldest first.
+    events: VecDeque<DeviceEvent>,
+    /// Whether the keyboard was there, as far as it was reported. It may be
+    /// asleep all the same.
+    is_online: bool,
+    /// Whether it did not answer a request and nothing has been heard of it
+    /// since; [`Device::poll_event`] has not reported that yet.
+    is_unanswered: bool,
+    /// Whether it was reported as gone since the last request began, and not as
+    /// awake after that.
+    is_told_gone: bool,
+}
+
+impl<T: Transport> Channel<T> {
+    const fn new(transport: T, link: Link) -> Self {
+        Self {
+            transport,
+            link,
+            events: VecDeque::new(),
+            is_online: false,
+            is_unanswered: false,
+            is_told_gone: false,
+        }
+    }
+
+    /// Reads the whole `block`, sending each request at most `tries` times.
+    fn read_block(&mut self, block: Block, tries: usize) -> Result<Vec<u8>> {
+        let mut contents = Vec::with_capacity(block.len());
+        for offset in block.offsets(self.link) {
+            let request = encode_read(self.link, block, offset)?;
+            contents.extend(self.request(&request, tries)?);
+        }
+        Ok(contents)
+    }
+
+    /// Writes the whole `block`. If the keyboard stops answering on the way, it
+    /// may hold a part of the new contents.
+    fn write_block(&mut self, block: Block, contents: &[u8]) -> Result<()> {
+        for offset in block.offsets(self.link) {
+            let request = encode_write(self.link, block, contents, offset)?;
+            self.request(&request, TRIES)?;
+        }
+        Ok(())
+    }
+
+    /// Sends `request` until it is answered, at most `tries` times, and returns
+    /// the data of the reply. It ends early when the keyboard is reported gone.
+    fn request(&mut self, request: &[u8], tries: usize) -> Result<Vec<u8>> {
+        self.is_told_gone = false;
+        for _ in 0..tries {
+            match self.try_request(request, Instant::now() + TRY_TIMEOUT) {
+                Err(Error::Timeout) if self.is_told_gone => break,
+                Err(Error::Timeout) => {}
+                Ok(data) => {
+                    self.is_unanswered = false;
+                    return Ok(data);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        // Falling asleep is often not reported. On the cable nothing would tell
+        // that the keyboard is back, so there only the caller gets the error. When
+        // it woke up meanwhile, the caller asks again after that event.
+        self.is_unanswered = self.link == Link::Receiver
+            && self.is_online
+            && !self.events.contains(&DeviceEvent::Connected);
+        Err(Error::Timeout)
+    }
+
+    /// Sends `request` once and waits for its reply. No read waits past
+    /// `deadline`, however many other reports come. Sending counts towards it, but
+    /// has only the time limit of the transport, so the try may end later by that.
+    fn try_request(&mut self, request: &[u8], deadline: Instant) -> Result<Vec<u8>> {
+        self.discard_replies(deadline)?;
+        if self.is_told_gone {
+            return Err(Error::Timeout);
+        }
+        self.transport.write(request)?;
+        let mut buf = [0; MAX_REPORT_LEN];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Timeout);
+            }
+            // Once it is gone, only what is there already still counts: a report
+            // that it is back, or the reply.
+            let wait = if self.is_told_gone {
+                Duration::ZERO
+            } else {
+                remaining
+            };
+            let report = self.receive(&mut buf, wait)?;
+            if let Some(data) = decode_reply(report).and_then(|reply| reply.data_for(request)) {
+                return Ok(data.to_vec());
+            }
+        }
+    }
+
+    /// Throws away the replies that are there already: every program gets every
+    /// reply, and an old one looks like the answer to the next request. If they
+    /// do not end before `deadline`, that is a timeout.
+    fn discard_replies(&mut self, deadline: Instant) -> Result<()> {
+        let mut buf = [0; MAX_REPORT_LEN];
+        while Instant::now() < deadline {
+            match self.receive(&mut buf, Duration::ZERO) {
+                Ok(_) => {}
+                Err(Error::Timeout) => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(Error::Timeout)
+    }
+
+    /// Returns the next event, waiting at most `timeout`. It sends nothing, and
+    /// replies that come meanwhile are thrown away. After [`MAX_IGNORED_REPORTS`]
+    /// of them it returns [`DeviceEvent::OtherProgram`], so that the caller comes
+    /// back for what is left, which may hold a status.
+    fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
+        let deadline = Instant::now() + timeout;
+        let mut buf = [0; MAX_REPORT_LEN];
+        for _ in 0..MAX_IGNORED_REPORTS {
+            if let Some(event) = self.events.pop_front() {
+                return Ok(Some(event));
+            }
+            if std::mem::take(&mut self.is_unanswered) {
+                self.is_online = false;
+                return Ok(Some(DeviceEvent::Disconnected));
+            }
+            // After the timeout the reports that already arrived are still read,
+            // more than one: a report left in the transport may have no OS event to
+            // announce it.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.receive(&mut buf, remaining) {
+                Ok(_) => {}
+                Err(Error::Timeout) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(DeviceEvent::OtherProgram))
+    }
+
+    /// Reads one report into `buf` and returns it; a status is kept as an event.
+    fn receive<'a>(
+        &mut self,
+        buf: &'a mut [u8; MAX_REPORT_LEN],
+        timeout: Duration,
+    ) -> Result<&'a [u8]> {
+        let len = self.transport.read(buf, timeout)?;
+        let report = buf.get(..len).unwrap_or_default();
+        if let Some(status) = decode_status(report) {
+            self.take_status(status);
+        }
+        Ok(report)
+    }
+
+    /// Keeps `status` as an event, if it is one.
+    ///
+    /// Moving the switch sends `Moved` on one collection and `Gone` on the other.
+    /// Read as `Gone`, `Moved` they give two [`DeviceEvent::Disconnected`]. That
+    /// is harmless: the second changes nothing in a caller that knows the first,
+    /// and may only make it look for the keyboard on the cable, as it should.
+    fn take_status(&mut self, status: Status) {
+        self.is_unanswered = false;
+        self.is_told_gone = status != Status::Awake;
+        let was_online = std::mem::replace(&mut self.is_online, status == Status::Awake);
+        match status {
+            // Also when the keyboard was asleep before: falling asleep is often
+            // not reported.
+            Status::Awake => self.events.push_back(DeviceEvent::Connected),
+            // Also when the keyboard is known to be gone: only this event makes
+            // the caller look for it on the cable.
+            Status::Moved => self.events.push_back(DeviceEvent::Disconnected),
+            Status::Gone if was_online => self.events.push_back(DeviceEvent::Disconnected),
+            Status::Gone => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+
+    /// A transport on which replies to other programs do not end. A driver without
+    /// a deadline fails the test after `MAX_READS` instead of hanging.
+    struct BusyTransport {
+        /// Whether one is also there when the driver does not wait.
+        is_never_empty: bool,
+        written: usize,
+        /// How long the last read that waits was allowed to take.
+        last_wait: Option<Duration>,
+        reads: usize,
+    }
+
+    impl BusyTransport {
+        const MAX_READS: usize = 200;
+    }
+
+    impl Transport for BusyTransport {
+        fn write(&mut self, _report: &[u8]) -> Result<()> {
+            self.written += 1;
+            Ok(())
+        }
+
+        fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+            if timeout.is_zero() && !self.is_never_empty {
+                return Err(Error::Timeout);
+            }
+            if !timeout.is_zero() {
+                let last_wait = self.last_wait.replace(timeout);
+                assert!(last_wait.is_none_or(|last| timeout < last));
+            }
+            self.reads += 1;
+            assert!(self.reads <= Self::MAX_READS, "the driver has no deadline");
+            thread::sleep(Duration::from_millis(5));
+            let reply = [0x00, 0x55, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+            buf[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len())
+        }
+    }
+
+    #[test]
+    fn try_request_in_a_stream_of_other_replies_ends_at_the_deadline() {
+        // In the second case the replies never stop, so nothing may be sent: the
+        // answer could not be told from an old one.
+        for (is_never_empty, written) in [(false, 1), (true, 0)] {
+            let transport = BusyTransport {
+                is_never_empty,
+                written: 0,
+                last_wait: None,
+                reads: 0,
+            };
+            let mut channel = Channel::new(transport, Link::Cable);
+            let request = encode_read(Link::Cable, Block::Info, 0).unwrap();
+            let deadline = Instant::now() + Duration::from_millis(100);
+
+            let result = channel.try_request(&request, deadline);
+
+            assert!(matches!(result, Err(Error::Timeout)));
+            assert!(Instant::now() >= deadline);
+            assert_eq!(channel.transport.written, written);
+        }
+    }
+}
