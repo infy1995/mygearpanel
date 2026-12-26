@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use mygearpanel_core::{
     Brightness, DeviceKind, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind,
-    PartLabel, PartName, RgbColor, Setting, SettingKind,
+    PartLabel, PartName, Place, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -334,29 +334,34 @@ fn lights_map(
             .light(Some(ui_color(frame.color(part.id))))
             .selected(picked.contains(&part.id))
     });
-    PartMap::new(map_size(layout), parts.collect())
+    keyboard_map(layout, parts.collect())
 }
 
 pub(crate) const fn ui_color(color: RgbColor) -> Color {
     Color::rgba(color.r, color.g, color.b, 255)
 }
 
-/// Returns the size of the drawing of `layout`.
-pub(crate) fn map_size(layout: &KeyboardLayout) -> Size {
+/// Returns the drawing of `layout` with `parts` on it.
+pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> PartMap {
     let (width, height) = layout.size;
-    Size::new(f32::from(width), f32::from(height))
+    PartMap::new(Size::new(f32::from(width), f32::from(height)), parts)
+        .scenery(layout.scenery.iter().copied().map(map_rect).collect())
+}
+
+/// Returns `place` on a drawing of a keyboard.
+fn map_rect(place: Place) -> Rect {
+    Rect::new(
+        f32::from(place.x),
+        f32::from(place.y),
+        f32::from(place.width),
+        f32::from(place.height),
+    )
 }
 
 /// Returns `part` of a keyboard as a part of its drawing. What has a common
 /// sign shows it in place of its name.
 pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
-    let place = part.place;
-    let rect = Rect::new(
-        f32::from(place.x),
-        f32::from(place.y),
-        f32::from(place.width),
-        f32::from(place.height),
-    );
+    let rect = map_rect(part.place);
     match part.kind {
         PartKind::Edge => return MapPart::strip(rect),
         PartKind::Light if part.label != PartLabel::Named(PartName::WheelRing) => {

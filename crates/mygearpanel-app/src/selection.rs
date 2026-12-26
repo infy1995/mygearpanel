@@ -315,6 +315,15 @@ mod tests {
         // S to a key of the row below, F5 to the digits.
         assert!(matches!(arrow(22, 0, 1), Some(27 | 29)));
         assert!(matches!(arrow(62, 0, 1), Some(30..=39 | 45 | 46)));
+        // Along the strip at the top and down to the keys below it.
+        assert_eq!(arrow(114, 1, 0), Some(190));
+        assert_eq!(arrow(190, 1, 0), Some(102));
+        assert_eq!(arrow(59, 0, -1), Some(114));
+        assert_eq!(arrow(72, 0, -1), Some(102));
+        // From Pause along the media keys, and down to the number pad.
+        assert_eq!(arrow(72, 1, 0), Some(123));
+        assert_eq!(arrow(125, 1, 0), Some(126));
+        assert_eq!(arrow(125, 0, 1), Some(85));
         // Below Space there is nothing.
         assert_eq!(arrow(44, 0, 1), None);
     }

@@ -87,6 +87,8 @@ pub struct KeyboardLayout {
     /// Every part, row by row. The rows are kept apart so a driver can put a
     /// keyboard together from rows that others share.
     pub rows: &'static [&'static [KeyboardPart]],
+    /// What is only drawn: it has no light and cannot be changed.
+    pub scenery: &'static [Place],
     /// The keys without a meaning of their own (G keys), in their order.
     pub macro_keys: &'static [PartId],
     /// The button in the middle of the control wheel.

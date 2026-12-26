@@ -14,6 +14,23 @@ const LETTERS: u16 = 170;
 const ARROWS: u16 = 1695;
 const NUMBERS: u16 = 2020;
 
+/// The media keys above the number pad are lower than the others.
+const MEDIA: Place = Place {
+    x: NUMBERS,
+    y: FUNCTION + 10,
+    width: 100,
+    height: 80,
+};
+
+/// The volume roller above the number pad. It has no light, and its keys come
+/// from the keyboard as they are.
+const ROLLER: Place = Place {
+    x: NUMBERS + 45,
+    y: TOP + 10,
+    width: 200,
+    height: 80,
+};
+
 /// Top of each row of keys.
 const TOP: u16 = 45;
 const FUNCTION: u16 = 175;
@@ -28,7 +45,7 @@ const HEIGHT: u16 = 800;
 
 /// The ring of the wheel, and the wheel in its hole.
 const RING: Place = Place {
-    x: LETTERS + 255,
+    x: LETTERS + 60,
     y: 32,
     width: 140,
     height: 140,
@@ -70,12 +87,21 @@ const fn key(id: u8, label: &'static str, x: u16, y: u16) -> KeyboardPart {
     part(id, label, x, y, 100, 100)
 }
 
-/// Returns a part of the top row, whose keys have no letters on them.
+/// Returns a part of the strip at the top, whose keys have no letters on them.
 const fn named(id: u8, name: PartName, x: u16, width: u16) -> KeyboardPart {
     KeyboardPart {
         label: PartLabel::Named(name),
         ..part(id, "", x, TOP, width, 100)
     }
+}
+
+/// Returns the media key at `index` from the left.
+const fn media(id: u8, name: PartName, index: u16) -> KeyboardPart {
+    let place = Place {
+        x: MEDIA.x + index * MEDIA.width,
+        ..MEDIA
+    };
+    at(place, named(id, name, 0, 0))
 }
 
 /// Returns `part` at `place`.
@@ -136,17 +162,14 @@ const LEFT_EDGE: [KeyboardPart; 11] = edge(160, false, 0, EDGE, HEIGHT);
 const RIGHT_EDGE: [KeyboardPart; 11] = edge(171, false, WIDTH - EDGE, EDGE, HEIGHT);
 
 const TOP_ROW: &[KeyboardPart] = &[
-    named(128, PartName::Profile, G_KEYS, 160),
+    named(128, PartName::Profile, RING.x - 115, 100),
     at(WHEEL, named(137, PartName::Wheel, 0, 0)),
     lights(8, at(RING, named(182, PartName::WheelRing, 0, 0))),
-    named(114, PartName::Lock, LETTERS + 600, 225),
-    lights(3, named(190, PartName::Logo, LETTERS + 875, 250)),
-    named(102, PartName::Mute, ARROWS - 200, 200),
-    named(123, PartName::Stop, ARROWS + 25, 150),
-    named(124, PartName::Previous, ARROWS + 175, 200),
-    named(125, PartName::Play, ARROWS + 375, 170),
-    named(126, PartName::Next, ARROWS + 545, 180),
+    named(114, PartName::Lock, RING.x + RING.width + 15, 100),
+    lights(3, named(190, PartName::Logo, LETTERS + 775, 250)),
+    named(102, PartName::Mute, ROLLER.x - 120, 100),
 ];
+
 const FUNCTION_ROW: &[KeyboardPart] = &[
     key(131, "G1", G_KEYS, FUNCTION),
     key(41, "Esc", LETTERS, FUNCTION),
@@ -165,6 +188,10 @@ const FUNCTION_ROW: &[KeyboardPart] = &[
     key(70, "Prt", ARROWS, FUNCTION),
     key(71, "Scr", ARROWS + 100, FUNCTION),
     key(72, "Pau", ARROWS + 200, FUNCTION),
+    media(123, PartName::Stop, 0),
+    media(124, PartName::Previous, 1),
+    media(125, PartName::Play, 2),
+    media(126, PartName::Next, 3),
 ];
 
 const DIGIT_ROW: &[KeyboardPart] = &[
@@ -293,6 +320,7 @@ pub const K100_LAYOUT: KeyboardLayout = KeyboardLayout {
         LOWER_ROW,
         BOTTOM_ROW,
     ],
+    scenery: &[ROLLER],
     macro_keys: &[
         PartId(131),
         PartId(132),
@@ -337,19 +365,43 @@ mod tests {
     #[test]
     fn k100_parts_do_not_overlap_and_lie_on_the_drawing() {
         let parts: Vec<_> = K100_LAYOUT.parts().collect();
+        let is_apart = |a: Place, b: Place| {
+            a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y
+        };
         for (index, one) in parts.iter().enumerate() {
             let (a, id) = (one.place, one.id);
             assert!(a.x + a.width <= WIDTH && a.y + a.height <= HEIGHT, "{id:?}");
             for other in &parts[index + 1..] {
-                let b = other.place;
-                let apart = a.x + a.width <= b.x
-                    || b.x + b.width <= a.x
-                    || a.y + a.height <= b.y
-                    || b.y + b.height <= a.y;
+                let apart = is_apart(a, other.place);
                 // Only the wheel lies in another part: in the hole of its ring.
                 let is_wheel = (id, other.id) == (PartId(137), PartId(182));
                 assert!(apart || is_wheel, "{id:?} and {:?}", other.id);
             }
+            assert!(is_apart(a, ROLLER), "{id:?} and the roller");
+        }
+    }
+
+    #[test]
+    fn k100_strip_and_media_keys_stand_where_the_keyboard_has_them() {
+        let place = |id| {
+            let part = K100_LAYOUT.parts().find(|part| part.id == PartId(id));
+            part.unwrap().place
+        };
+        let middle = |id| place(id).x + place(id).width / 2;
+        const { assert!(ROLLER.width > 100 && ROLLER.x > NUMBERS) };
+
+        // Profile, wheel and lock above Esc to F2, the logo above F6 to F8.
+        assert!(middle(128) < middle(41) && middle(41) < middle(137));
+        assert!(middle(137) < middle(58) && middle(114) < middle(59));
+        assert!(place(63).x < place(190).x && middle(190) < place(65).x);
+        // Mute beside the roller, the media keys each above a key.
+        assert!(middle(72) < middle(102) && middle(102) < ROLLER.x);
+        for (media, below) in [(123, 83), (124, 84), (125, 85), (126, 86)] {
+            assert_eq!(middle(media), middle(below));
+            assert!(place(media).y > place(58).y && place(media).y < place(below).y);
         }
     }
 }

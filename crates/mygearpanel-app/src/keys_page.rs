@@ -10,7 +10,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Label, MapPick, PartMap, Switch, Tile, Tiles,
+    Button, Card, Choices, HelpButton, Label, MapPick, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Element, Length, Space, TextRole};
 
@@ -19,7 +19,9 @@ use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
-use crate::keyboard_page::{TabState, button_when, map_part, map_size, part_label, tab_section};
+use crate::keyboard_page::{
+    TabState, button_when, keyboard_map, map_part, part_label, tab_section,
+};
 use crate::macros::{Macro, PlayMode};
 use crate::setting_rows::{named_row, titled_row};
 
@@ -106,7 +108,7 @@ impl KeysPage<'_> {
             })
             .collect();
         let enabled = self.is_enabled();
-        let map = PartMap::new(map_size(self.layout), parts).enabled(enabled);
+        let map = keyboard_map(self.layout, parts).enabled(enabled);
         let map = if enabled {
             let is_empty = editor.part().is_none();
             map.cursor(editor.cursor())

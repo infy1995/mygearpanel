@@ -191,6 +191,7 @@ pub enum MapPick {
 pub struct PartMap {
     size: Size,
     parts: Vec<MapPart>,
+    scenery: Vec<Rect>,
     cursor: Option<usize>,
     enabled: bool,
     movement: Option<Movement>,
@@ -222,6 +223,7 @@ impl PartMap {
         Self {
             size,
             parts,
+            scenery: Vec::new(),
             cursor: None,
             enabled: true,
             movement: None,
@@ -234,6 +236,14 @@ impl PartMap {
     pub fn moving(mut self, lights: impl Fn(Duration) -> MapLights + 'static) -> Self {
         self.movement = Some(Movement(Rc::new(lights)));
         self.advance(Duration::ZERO);
+        self
+    }
+
+    /// Returns the map with quiet shapes at `scenery`, in the unit of the map:
+    /// they help to find the parts and cannot be picked.
+    #[must_use]
+    pub fn scenery(mut self, scenery: Vec<Rect>) -> Self {
+        self.scenery = scenery;
         self
     }
 
@@ -557,6 +567,10 @@ impl Draw for PartMap {
             .area
             .filter(|area| area.from != area.to)
             .map(|area| frame(area, self.size));
+        for shape in &self.scenery {
+            let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
+            canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
+        }
         for part in &self.parts {
             let is_framed = drawn.is_some_and(|drawn| touches(drawn, part.rect));
             let face = place(part.rect).inset(GAP, GAP);
@@ -737,6 +751,22 @@ mod tests {
         assert!(has(&|call| matches!(
             call,
             DrawCall::Arc { stroke, .. } if stroke.color == light
+        )));
+    }
+
+    #[test]
+    fn part_map_draws_scenery_that_cannot_be_picked() {
+        let shape = Rect::new(2.0, 1.0, 2.0, 1.0);
+        let map = map().scenery(vec![shape]).on_pick(Some);
+        let id = map.clickable_ids()[0];
+        let place = (3.0, 1.5);
+
+        assert_eq!(map.pick(id, Pick::Area(area(place, place))), None);
+        let (_, canvas) = render::<MapPick>(map, Size::new(400.0, 200.0), None);
+        let mut calls = canvas.calls().iter();
+        assert!(calls.any(|call| matches!(
+            call,
+            DrawCall::StrokeRect { rect, .. } if rect.x > 200.0 && rect.y > 100.0
         )));
     }
 

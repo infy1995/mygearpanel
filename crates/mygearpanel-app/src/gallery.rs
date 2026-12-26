@@ -400,7 +400,7 @@ fn color_swatches(gallery: &Gallery) -> Element<Msg> {
 }
 
 /// Returns a small map with a picked and a marked part, a round one in its
-/// ring, and a disabled map.
+/// ring, a quiet shape, and a disabled map.
 fn part_maps() -> Element<Msg> {
     let parts = || {
         let light = Some(Color::from_hex(SWATCH_COLORS[0]));
@@ -428,9 +428,13 @@ fn part_maps() -> Element<Msg> {
         ]
     };
     let size = Size::new(1000.0, 120.0);
+    let scenery = || vec![Rect::new(800.0, 5.0, 180.0, 80.0)];
     equal_row(vec![
-        PartMap::new(size, parts()).into(),
-        PartMap::new(size, parts()).enabled(false).into(),
+        PartMap::new(size, parts()).scenery(scenery()).into(),
+        PartMap::new(size, parts())
+            .scenery(scenery())
+            .enabled(false)
+            .into(),
     ])
 }
 
