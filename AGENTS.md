@@ -29,6 +29,15 @@ follows, and where to find the rest.
   version in `Cargo.toml`; do not rely on memory.
 - MyGearPanel stays light. Before changing work in the background or adding a
   dependency, read CONTRIBUTING.md "Stay light": no polling, and measure.
+- When you build or change a page or a widget, make it look finished, not
+  only correct: one main visual, icons where a common sign exists, a live
+  preview instead of words, and only the options that apply. Stay within
+  [docs/DESIGN.md](docs/DESIGN.md), and look at a screenshot critically
+  before you call it done.
+- Pages of all devices (keyboards, headsets, mice) are built from the same
+  shared elements. Add a new element only for something a device has extra
+  and no existing element fits, and make it a reusable widget too
+  (CONTRIBUTING.md, "UI: reuse elements").
 - Never write firmware-related code.
 - Everything on GitHub and in the repository is in English, also when you
   talk to the owner in another language (CONTRIBUTING.md, "Language").
