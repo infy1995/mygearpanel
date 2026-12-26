@@ -49,6 +49,8 @@ The reports have no ID; Windows puts `0x00` in front. The offsets include it.
 
 A packet holds 24 data bytes on the receiver and 56 on the cable. The next one is
 sent after the reply to the one before; there is no checksum [S1] [O]. The
+last-packet mark may also stand on the first packet: such a read of the device info
+gets that one packet, and later reads of whole blocks work as before [C] [O]. The
 configurator waits 500 ms for a reply and tries three more times [S1]. A keyboard
 that sleeps does not answer, and a request does not wake it [O]. A read request
 every 20 seconds did not keep it from sleeping after its three minutes [O].
@@ -90,7 +92,7 @@ a part of the lighting block, see below [C].
 | `33` | highest profile | `0`: no profiles in the keyboard |
 
 Source: meanings [S1], values [C]. On the receiver the bytes `40..47` repeat
-`16..23`; on the cable they are zero. The driver does not read them.
+`16..23`; on the cable they are zero. The driver reads only the first packet, in one request.
 
 ### Settings
 

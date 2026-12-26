@@ -81,9 +81,10 @@ crates/
   mygearpanel-<vendor>/ one driver crate per vendor protocol
                         (`mygearpanel-corsair`: K100 RGB polling rate and
                         brightness; `mygearpanel-logitech`: HID++ 2.0;
-                        `mygearpanel-steelseries`: Apex OLED, RGB lighting and
-                        Arctis Nova 7 headset; `mygearpanel-turtlebeach`:
-                        Stealth Pro II headset)
+                        `mygearpanel-sonix`: Dark Project ALU104 Onionite
+                        keyboard; `mygearpanel-steelseries`: Apex OLED, RGB
+                        lighting and Arctis Nova 7 headset;
+                        `mygearpanel-turtlebeach`: Stealth Pro II headset)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 assets/licenses/        license texts of crates that ship none
 assets/screenshots/     the screenshot in README.md

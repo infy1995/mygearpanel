@@ -56,6 +56,14 @@ Contents of the block, 35 %, not charging:
 00 00 00 00 00 00 00 00 02 23 00 00 00 00 00 00
 ```
 
+Only its first packet, marked as the last; three of three such reads were answered,
+with the first 24 bytes of the block as the data:
+
+```text
+> 00 aa 10 18 00 00 00 01 00
+< 00 55 10 18 00 00 00 01 00
+```
+
 ## Device info, cable
 
 Contents of the block, 31 %, charging:

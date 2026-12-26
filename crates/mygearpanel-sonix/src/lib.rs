@@ -1,0 +1,19 @@
+//! Driver for the Dark Project ALU104 Onionite keyboard: the models and the
+//! protocol of keyboards with Sonix controllers.
+//!
+//! The protocol facts it relies on are written down, with sources, in
+//! `docs/protocols/sonix.md`.
+
+#![forbid(unsafe_code)]
+
+mod models;
+mod protocol;
+
+pub use models::{
+    Link, MODELS, Model, RECEIVER_PRODUCT_ID, VENDOR_ID, is_status_collection, link_for, model_for,
+    model_for_receiver,
+};
+pub use protocol::{
+    Block, Info, Reply, Status, decode_info, decode_reply, decode_status, encode_read,
+    encode_write, sleep_minutes, with_sleep_minutes,
+};

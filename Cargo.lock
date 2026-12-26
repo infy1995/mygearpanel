@@ -577,6 +577,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mygearpanel-sonix"
+version = "0.1.0-rc.2"
+dependencies = [
+ "mygearpanel-core",
+]
+
+[[package]]
 name = "mygearpanel-steelseries"
 version = "0.1.0-rc.2"
 dependencies = [
