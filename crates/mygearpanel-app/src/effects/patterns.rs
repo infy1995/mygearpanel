@@ -227,7 +227,9 @@ mod tests {
     use mygearpanel_core::{LightFrame, PartId};
     use mygearpanel_devices::K100_LAYOUT as LAYOUT;
 
-    use super::super::{EffectKind, LightEffect, Picture, Press, Scene, Speed, middle_of};
+    use super::super::{
+        EdgeLight, EffectKind, LightEffect, Picture, Press, Scene, Speed, middle_of,
+    };
     use super::*;
 
     const OWN: RgbColor = RgbColor::new(0, 0, 200);
@@ -242,7 +244,7 @@ mod tests {
         let scene = Scene {
             layout: &LAYOUT,
             effect,
-            includes_all: true,
+            edge: EdgeLight::LikeKeys,
         };
         let elapsed = Duration::from_millis(millis);
         scene.picture(&LightFrame::filled(OWN), elapsed, presses)
@@ -482,7 +484,7 @@ mod tests {
         let scene = Scene {
             layout: &LAYOUT,
             effect,
-            includes_all: true,
+            edge: EdgeLight::LikeKeys,
         };
         let own = LightFrame::filled(own);
         let count = LAYOUT.parts().count();

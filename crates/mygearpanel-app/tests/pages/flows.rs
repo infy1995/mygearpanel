@@ -14,7 +14,7 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
-use mygearpanel_app::effects::{EffectKind, LightEffect};
+use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
@@ -1051,14 +1051,9 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     assert_eq!(app.effects(), []);
 }
 
-#[test]
-fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
-    let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    let key = keyboard.key;
-    let mut app = TestApp::new(vec![keyboard]);
-    let strings = app.strings();
-    let config = |app: &TestApp| app.model().preferences.control_config(key);
-    let names = [
+/// Returns the names of the lighting effects, the older ones first.
+fn effect_names(strings: &Strings) -> [&'static str; 15] {
+    [
         strings.effect_static,
         strings.effect_breathing,
         strings.effect_color_cycle,
@@ -1074,7 +1069,17 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         strings.effect_gradient,
         strings.effect_heat_map,
         strings.effect_sparks,
-    ];
+    ]
+}
+
+#[test]
+fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+    let names = effect_names(strings);
     let glow = LightEffect {
         kind: EffectKind::KeyGlow,
         ..LightEffect::default()
@@ -1087,7 +1092,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     app.click(strings.effect);
     assert!(!app.shows(strings.effect_speed), "nothing moves yet");
     let of = |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
-    let all = Msg::ChangeControl(key, ControlChange::EffectAll(true));
+    let all = Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::LikeKeys));
     // The effects are at the end of the page.
     let scroll = |app: &mut TestApp, notches| {
         app.event(InputEvent::PointerMoved(Point::new(700.0, 400.0)));
@@ -1096,25 +1101,26 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     scroll(&mut app, -100.0);
     let places = |app: &TestApp| names.map(|name| app.clickables(name)[0].1);
     let before = places(&app);
+    let edge = app.clickables(strings.edge_like_keys)[0].1;
     let end = |app: &TestApp| app.page_height();
     let height = end(&app);
 
-    // Which options each effect has: speed, direction, colors, the edge.
+    // Which options each effect has: speed, direction and colors.
     for (kind, name, options) in [
-        (EffectKind::Breathing, names[1], [true, false, false, true]),
-        (EffectKind::ColorCycle, names[2], [true, false, false, true]),
-        (EffectKind::KeyGlow, names[4], [true, false, false, true]),
-        (EffectKind::Ripple, names[5], [true, false, false, true]),
-        (EffectKind::Rain, names[6], [true, false, false, true]),
-        (EffectKind::Sweep, names[7], [true, false, false, true]),
-        (EffectKind::Spiral, names[8], [true, false, true, true]),
-        (EffectKind::Twinkle, names[9], [true, false, false, true]),
-        (EffectKind::Fire, names[10], [true, false, false, true]),
-        (EffectKind::Aurora, names[11], [true, false, true, true]),
-        (EffectKind::Gradient, names[12], [false, true, false, true]),
-        (EffectKind::HeatMap, names[13], [false, false, false, true]),
-        (EffectKind::Sparks, names[14], [true, false, false, true]),
-        (EffectKind::Wave, names[3], [true, true, true, true]),
+        (EffectKind::Breathing, names[1], [true, false, false]),
+        (EffectKind::ColorCycle, names[2], [true, false, false]),
+        (EffectKind::KeyGlow, names[4], [true, false, false]),
+        (EffectKind::Ripple, names[5], [true, false, false]),
+        (EffectKind::Rain, names[6], [true, false, false]),
+        (EffectKind::Sweep, names[7], [true, false, false]),
+        (EffectKind::Spiral, names[8], [true, false, true]),
+        (EffectKind::Twinkle, names[9], [true, false, false]),
+        (EffectKind::Fire, names[10], [true, false, false]),
+        (EffectKind::Aurora, names[11], [true, false, true]),
+        (EffectKind::Gradient, names[12], [false, true, false]),
+        (EffectKind::HeatMap, names[13], [false, false, false]),
+        (EffectKind::Sparks, names[14], [true, false, false]),
+        (EffectKind::Wave, names[3], [true, true, true]),
     ] {
         app.click(name);
         assert_eq!(config(&app).effect.kind, kind);
@@ -1125,8 +1131,13 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
             strings.wave_two_colors,
         ]
         .map(|option| !app.clickables(option).is_empty());
-        assert_eq!(usable, options[..3], "{kind:?}");
-        assert_eq!(app.can_send(&all), options[3], "{kind:?}");
+        assert_eq!(usable, options, "{kind:?}");
+        assert!(app.can_send(&all), "{kind:?}");
+        assert_eq!(
+            app.clickables(strings.edge_like_keys)[0].1,
+            edge,
+            "{kind:?}"
+        );
         assert_eq!(places(&app), before, "{kind:?}");
         assert_eq!(end(&app), height, "{kind:?}");
     }
@@ -1143,7 +1154,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     let chosen = config(&app);
     let text = chosen.effect.to_string();
     assert_eq!(text, "wave two #9933ff #ff0000 up 3");
-    assert!(chosen.effect_all);
+    assert_eq!(chosen.edge, EdgeLight::LikeKeys);
 
     // The drawing still colors keys, and the options outlive another effect.
     scroll(&mut app, 100.0);
@@ -1191,6 +1202,18 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     app.click(strings.effect_gradient);
     assert_ne!(app.painted().fill_colors(), shown);
     assert_eq!(app.program.next_picture(), None, "it stands still");
+    // A rainbow around still keys does.
+    app.click(strings.effect_static);
+    assert_eq!(app.program.next_picture(), None);
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::Rainbow)));
+    app.key(Key::Activate);
+    assert!(app.program.next_picture().is_some());
+    let shown = app.painted().fill_colors();
+    app.program.advance(Duration::from_secs(1));
+    assert_ne!(app.painted().fill_colors(), shown);
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::Own)));
+    app.key(Key::Activate);
+    assert_eq!(app.program.next_picture(), None);
     // A heat map says which color is for which keys.
     app.click(strings.effect_heat_map);
     assert!(app.shows(strings.color_of_frequent_keys));

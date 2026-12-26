@@ -21,7 +21,7 @@ use mygearpanel_ui::{Color, Element, Rect, Size, Space, TextRole};
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
-use crate::effects::{Direction, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::effects::{Direction, EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
 use crate::light_preview::preview;
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
@@ -225,7 +225,7 @@ pub(crate) struct ControlledLights<'a> {
 impl ControlledLights<'_> {
     /// Tells whether the lights show something else than the user's colors.
     fn has_effect(&self) -> bool {
-        self.control.effect.kind != EffectKind::Static
+        self.control.effect.kind != EffectKind::Static || self.control.edge == EdgeLight::Rainbow
     }
 
     /// Returns the controls that the page shows.
@@ -499,7 +499,7 @@ fn drawing_card(
     let map = lights_map(layout, Some(&own), picked, strings).enabled(enabled);
     // The user's own colors stand still while they are being chosen.
     let map = if enabled && lights.view() == LightsView::Effect && lights.has_effect() {
-        map.moving(preview(layout, control.effect, control.effect_all, own))
+        map.moving(preview(layout, control.effect, control.edge, own))
     } else {
         map
     };
@@ -583,7 +583,7 @@ fn lights_card(
         control, selection, ..
     } = lights;
     let enabled = view.connection.is_some();
-    let (has_effect, shown) = (lights.has_effect(), lights.view());
+    let shown = lights.view();
     let options = [
         (strings.effect_colors, LightsView::Colors),
         (strings.effect, LightsView::Effect),
@@ -599,15 +599,6 @@ fn lights_card(
                 let clear = Msg::Drawing(DrawingMsg::Pick(MapPick::Clear));
                 head.push(button_when(enabled, strings.deselect, clear));
             }
-        }
-        LightsView::Effect if has_effect => {
-            let all = Switch::new(strings.effect_all, control.effect_all);
-            let change = ControlChange::EffectAll(!control.effect_all);
-            head.push(if enabled {
-                all.on_toggle(Msg::ChangeControl(view.key, change)).into()
-            } else {
-                all.into()
-            });
         }
         LightsView::Effect => {}
     }
@@ -789,7 +780,7 @@ fn effect_rows(
         let scene = Scene {
             layout,
             effect,
-            includes_all: false,
+            edge: EdgeLight::Own,
         };
         let colors = scene.sample(&own).into_iter().map(ui_color).collect();
         let tile = Tile::colors(colors, effect_name(kind, strings));
@@ -804,6 +795,12 @@ fn effect_rows(
     let chosen = all.position(|&kind| kind == effect.kind);
     let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX)).enabled(enabled);
     let mut rows = vec![Element::from(kinds).key(strings.effect)];
+    let choices = |options, selected: Option<usize>| {
+        let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
+        choices.enabled(enabled).into()
+    };
+    // Every effect has this one, so it is always at the same place.
+    rows.push(edge_row(view, control.edge, strings));
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {
             Speed::Slow => strings.speed_slow,
@@ -813,10 +810,6 @@ fn effect_rows(
         (name.to_owned(), change(LightEffect { speed, ..effect }))
     });
     let speed = Speed::ALL.iter().position(|&speed| speed == effect.speed);
-    let choices = |options, selected: Option<usize>| {
-        let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
-        choices.enabled(enabled).into()
-    };
     if effect.kind.has_speed() {
         rows.push(named_row(
             strings.effect_speed,
@@ -874,6 +867,23 @@ fn effect_rows(
         rows.push(named_row(name, row));
     }
     rows
+}
+
+/// Returns the row that chooses what the lights show that are no keys.
+fn edge_row(view: &DeviceView, chosen: EdgeLight, strings: &Strings) -> Element<Msg> {
+    let options = EdgeLight::ALL.map(|edge| {
+        let name = match edge {
+            EdgeLight::Own => strings.edge_own_colors,
+            EdgeLight::LikeKeys => strings.edge_like_keys,
+            EdgeLight::Rainbow => strings.wave_rainbow,
+        };
+        let msg = Msg::ChangeControl(view.key, ControlChange::Edge(edge));
+        (name.to_owned(), msg)
+    });
+    let selected = EdgeLight::ALL.iter().position(|&edge| edge == chosen);
+    let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
+    let choices = choices.enabled(view.connection.is_some());
+    named_row(strings.edge_lights, choices.into())
 }
 
 const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {

@@ -35,7 +35,7 @@ use super::{
     is_link_error, outcome,
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
-use crate::effects::{LightEffect, Picture, Press};
+use crate::effects::{EffectKind, Elapsed, LightEffect, Picture, Press};
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
@@ -127,6 +127,8 @@ struct PlayingEffect {
     /// The time since its start was `passed` at `since`.
     since: Instant,
     passed: Duration,
+    /// When the rainbow of the edge started. It goes on whatever the effect.
+    edge_since: Instant,
     /// The keys pressed last, as long as they show.
     presses: Vec<Press>,
     /// When the next picture is due; `None` while nothing moves.
@@ -145,6 +147,7 @@ impl PlayingEffect {
             effect,
             since: now,
             passed: Duration::ZERO,
+            edge_since: now,
             presses: Vec::new(),
             next_at: None,
             not_before: now,
@@ -196,8 +199,18 @@ impl PlayingEffect {
             return;
         }
         let at = self.elapsed(now);
+        let is_first = !self
+            .presses
+            .iter()
+            .any(|press| self.effect.shows(*press, at));
         self.effect.press(&mut self.presses, part, at);
-        self.next_at.get_or_insert(now.max(self.not_before));
+        let soonest = now.max(self.not_before);
+        let next = self.next_at.get_or_insert(soonest);
+        // The timer of the rainbow around the edge may be running, which is too
+        // slow for the first light of a key. A heat map has time.
+        if is_first && self.effect.kind != EffectKind::HeatMap {
+            *next = soonest.min(*next);
+        }
     }
 }
 
@@ -274,6 +287,10 @@ impl Session {
             .locked
             .as_ref()
             .is_some_and(|locked| !locked.is_empty());
+        let elapsed = Elapsed {
+            effect: elapsed,
+            edge: now.saturating_duration_since(playing.edge_since),
+        };
         let Picture { frame, next_in } =
             config.picture(layout, is_locked, elapsed, &playing.presses);
         playing.next_at = next_in.map(|time| now + time);
@@ -571,9 +588,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // With the user's own colors nothing more is asked of the keyboard.
         // A moving effect must first go well for a while: otherwise one whose
         // pictures fail would be tried again without end.
-        let has_proved = |session: &Session| {
-            session.effect.effect.kind.is_still() || session.effect.has_proved()
-        };
+        let is_still = self
+            .control_configs
+            .get(&slot.key)
+            .is_none_or(ControlConfig::is_still);
+        let has_proved = |session: &Session| is_still || session.effect.has_proved();
         if slot.controlled.session.as_ref().is_some_and(has_proved) {
             slot.controlled.forgive();
         }

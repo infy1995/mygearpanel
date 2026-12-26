@@ -31,7 +31,7 @@ use mygearpanel_core::{PartId, RgbColor, Shortcut};
 
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
-use crate::effects::{LightEffect, parse_color};
+use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, MAX_PROFILES};
@@ -495,7 +495,7 @@ fn apply_profile(config: &mut ControlConfig, field: &str, value: &str) -> Option
         "color" => config.color = parse_color(value)?,
         "colors" => config.colors = parse_part_colors(value),
         "effect" => config.effect = value.parse().ok()?,
-        "effect_all" => config.effect_all = parse_bool(value)?,
+        "effect_all" => config.edge = value.parse().ok()?,
         "wheel" => config.wheel = value.parse().ok()?,
         "keys" => config.keys = parse_keys(value),
         "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
@@ -557,8 +557,9 @@ fn write_profile(text: &mut String, start: &str, config: &ControlConfig) {
     if config.effect != LightEffect::default() {
         let _ = writeln!(text, "{start}.effect = {}", config.effect);
     }
-    if config.effect_all {
-        let _ = writeln!(text, "{start}.effect_all = true");
+    if config.edge != EdgeLight::Own {
+        // An older version reads "true", and keeps the line of a rainbow.
+        let _ = writeln!(text, "{start}.effect_all = {}", config.edge.as_key());
     }
     let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
     if !config.keys.is_empty() {
@@ -683,7 +684,7 @@ mod tests {
             color: RgbColor::new(0x01, 0xAB, 0xFF),
             colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
             effect: "wave two #ff0000 #0000ff up 3".parse().unwrap(),
-            effect_all: true,
+            edge: EdgeLight::Rainbow,
             wheel: crate::control::WheelAction::Zoom,
             keys: [
                 (PartId(57), "key:ctrl+43".parse().unwrap()),
@@ -884,6 +885,7 @@ mod tests {
             "control.1b1c:1b7d.effect = wave rainbow right 2\n",
             "control.1b1c:1b7d.effect_all = true\n",
             "control.1b1c:1b7d.p2.effect = glow #ff0000 3\n",
+            "control.1b1c:1b7d.p2.effect_all = rainbow\n",
             "control.1b1c:1b7d.p3.effect = rain #ff0000 #0000ff 1\n",
             "control.1b1c:1b7d.p4.effect = spiral rainbow 2\n",
             "control.1b1c:1b7d.p5.effect = aurora two #00cc44 #ff0000 1\n",
@@ -893,17 +895,15 @@ mod tests {
 
         let profiles = preferences.control_profiles(keyboard);
         let effects = profiles.all().iter();
-        let effects: Vec<_> = effects
-            .map(|one| (one.effect.kind, one.effect_all))
-            .collect();
+        let effects: Vec<_> = effects.map(|one| (one.effect.kind, one.edge)).collect();
         assert_eq!(
             effects,
             [
-                (EffectKind::Wave, true),
-                (EffectKind::KeyGlow, false),
-                (EffectKind::Rain, false),
-                (EffectKind::Spiral, false),
-                (EffectKind::Aurora, false),
+                (EffectKind::Wave, EdgeLight::LikeKeys),
+                (EffectKind::KeyGlow, EdgeLight::Rainbow),
+                (EffectKind::Rain, EdgeLight::Own),
+                (EffectKind::Spiral, EdgeLight::Own),
+                (EffectKind::Aurora, EdgeLight::Own),
             ]
         );
         let text = preferences.to_text();
@@ -914,6 +914,34 @@ mod tests {
                 .to_text()
                 .contains("effect")
         );
+    }
+
+    #[test]
+    fn control_preferences_keep_each_choice_for_the_edge() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        for edge in EdgeLight::ALL {
+            let mut preferences = Preferences::default();
+            preferences.set_control_config(
+                keyboard,
+                ControlConfig {
+                    edge,
+                    ..ControlConfig::default()
+                },
+            );
+
+            let text = preferences.to_text();
+
+            assert_eq!(text.contains("effect_all"), edge != EdgeLight::Own);
+            assert_eq!(
+                Preferences::parse(&text).control_config(keyboard).edge,
+                edge
+            );
+        }
+        // The lines of the switch that was there once.
+        for (word, edge) in [("true", EdgeLight::LikeKeys), ("false", EdgeLight::Own)] {
+            let preferences = read_control(&[&format!("effect_all = {word}")]);
+            assert_eq!(preferences.control_config(keyboard).edge, edge);
+        }
     }
 
     #[test]

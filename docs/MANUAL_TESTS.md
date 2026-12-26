@@ -231,8 +231,8 @@ still to be done by hand.
     choose "Breathing", "Color cycle" and "Wave" on the tab "Lighting" under
     "Effect", each at
     every speed: they move evenly and never flash. The wave goes in the chosen
-    direction, also with two colors, and "Include edge, logo and wheel" brings
-    these lights in and out. Nothing on the page moves, and a color picked on
+    direction, also with two colors, and "Like the keys" at "Edge, logo and
+    wheel" brings these lights in, "Own colors" out. Nothing on the page moves, and a color picked on
     the drawing meanwhile is there again with "Static". Choose "Key glow" and
     type quickly in an editor: each key lights up and fades, no letter is
     missing or typed twice, and modifiers and Fn light up too (note keys that do
@@ -254,8 +254,8 @@ still to be done by hand.
     the rainbow and with two colors, and with "Twinkle" single keys softly light
     up. The whole keyboard never flashes, and with "Rain" and "Twinkle" no
     single key does. "Ripple", "Rain", "Sweep" and "Twinkle" go over your own
-    colors. Change the speed and the colors of each: it goes on without a jump. "Include edge, logo and
-    wheel" works with each. Note the processor load of MyGearPanel in Task
+    colors. Change the speed and the colors of each: it goes on without a jump. "Like the keys" at "Edge,
+    logo and wheel" works with each. Note the processor load of MyGearPanel in Task
     Manager with a fast rain and while you type quickly with "Ripple".
 32. **Fire, aurora, gradient, heat map and sparks of the Corsair K100 RGB.** As in
     check 30, choose "Fire", "Aurora", "Gradient", "Heat map" and "Sparks", each
@@ -271,7 +271,18 @@ still to be done by hand.
     pick one, and then keeps yours, also after a restart with another effect. Note the processor load of MyGearPanel in Task
     Manager with a fast fire and while you type quickly with "Sparks", and that it
     is 0 % with "Gradient" and with a cold heat map. The log names no key.
-33. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
+33. **Rainbow around the edge of the Corsair K100 RGB.** With MyGearPanel in
+    control, choose "Rainbow" at "Edge, logo and wheel" on the tab "Lighting" under
+    "Effect". The rainbow runs evenly around the keyboard, up on the left, to the
+    right at the top and down on the right, without a gap or a jump at the corners;
+    the ring and the logo change with it, each in one color. The drawing shows the
+    same. The keys go on as before, with "Static", "Gradient", a fast wave and
+    "Heat map". Change the effect, its speed and the profile: the rainbow does not
+    jump. "Own colors" brings the colors back that you gave these lights. Restart
+    MyGearPanel: the choice is still there. Note the processor load of MyGearPanel
+    in Task Manager with "Static" and the rainbow, and that it is 0 % again with
+    "Own colors".
+34. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
     control, open the tab "Lighting" and compare the drawing with the keyboard:
     colors, edge, logo and ring agree. Choose each effect: the drawing moves
     like the keyboard; with the effects that have a small keyboard on their tile it
@@ -283,7 +294,7 @@ still to be done by hand.
     the computer sleep and wake it, each with a moving effect in view: the
     drawing goes on without a click. Repeat at 125 % and 150 % scaling: every
     sign on the keys can be read.
-34. **Drawing of the Apex Pro.** With a US SteelSeries Apex Pro plugged in and
+35. **Drawing of the Apex Pro.** With a US SteelSeries Apex Pro plugged in and
     SteelSeries GG closed, open the tab "Lighting" and choose "Static color". Compare
     the drawing with the keyboard: every key, the screen, the roller and the media
     key with its lit line are where they are on it, and color and brightness look
@@ -334,5 +345,6 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 30 Lighting effects of the Corsair K100 RGB | not yet run |
 | 31 More lighting effects of the Corsair K100 RGB | not yet run |
 | 32 Fire, aurora, gradient, heat map and sparks of the Corsair K100 RGB | not yet run |
-| 33 Lights on the drawing of the Corsair K100 RGB | not yet run |
-| 34 Drawing of the Apex Pro | not yet run |
+| 33 Rainbow around the edge of the Corsair K100 RGB | not yet run |
+| 34 Lights on the drawing of the Corsair K100 RGB | not yet run |
+| 35 Drawing of the Apex Pro | not yet run |

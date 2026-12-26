@@ -9,7 +9,7 @@ use std::time::Duration;
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{EffectKind, LightEffect, Press, Scene};
+use crate::effects::{EdgeLight, EffectKind, Elapsed, LightEffect, Press, Scene};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
@@ -45,27 +45,34 @@ const SAMPLE_STEP: usize = 37;
 pub(crate) fn preview(
     layout: &'static KeyboardLayout,
     effect: LightEffect,
-    includes_all: bool,
+    edge: EdgeLight,
     own: LightFrame,
 ) -> impl Fn(Duration) -> MapLights {
     let scene = Scene {
         layout,
         effect,
-        includes_all,
+        edge,
     };
-    move |time| {
+    move |shown| {
         let (time, presses) = match effect.kind {
             EffectKind::HeatMap => {
-                let time = time + WARM_START;
+                let time = shown + WARM_START;
                 (time, sample_typing(effect, time))
             }
             kind if kind.follows_keys() => {
-                let time = time + PREVIEW_START;
+                let time = shown + PREVIEW_START;
                 (time, sample_presses(layout, effect, time))
             }
-            _ => (time + PREVIEW_START, Vec::new()),
+            _ => (shown + PREVIEW_START, Vec::new()),
         };
-        let picture = scene.picture(&own, time, &presses);
+        let picture = scene.picture(
+            &own,
+            Elapsed {
+                effect: time,
+                edge: shown,
+            },
+            &presses,
+        );
         let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
         let next_press = u64::try_from(since_press)
             .ok()
@@ -135,7 +142,7 @@ mod tests {
 
     fn lights(effect: &str) -> impl Fn(Duration) -> MapLights {
         let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
-        preview(&K100_LAYOUT, effect.parse().unwrap(), false, own)
+        preview(&K100_LAYOUT, effect.parse().unwrap(), EdgeLight::Own, own)
     }
 
     #[test]
@@ -145,7 +152,7 @@ mod tests {
         let scene = Scene {
             layout: &K100_LAYOUT,
             effect,
-            includes_all: false,
+            edge: EdgeLight::Own,
         };
         let time = Duration::from_millis(400);
 
@@ -185,7 +192,7 @@ mod tests {
                 ..LightEffect::default()
             };
             let own = LightFrame::filled(RgbColor::new(9, 9, 9));
-            let picture = preview(&K100_LAYOUT, effect, true, own)(Duration::ZERO);
+            let picture = preview(&K100_LAYOUT, effect, EdgeLight::LikeKeys, own)(Duration::ZERO);
 
             assert!(
                 picture
@@ -210,6 +217,28 @@ mod tests {
                 "seldom pressed"
             );
             assert_eq!(picture.next_in, Some(Duration::from_millis(200)));
+        }
+    }
+
+    #[test]
+    fn preview_plays_the_rainbow_of_the_edge_with_still_keys() {
+        for text in ["static", "gradient"] {
+            let own = LightFrame::filled(RgbColor::new(9, 9, 9));
+            let effect = text.parse().unwrap();
+            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Rainbow, own);
+
+            let (start, later) = (lights(Duration::ZERO), lights(Duration::from_secs(3)));
+
+            assert_eq!(start.next_in, Some(Duration::from_millis(100)));
+            for (part, (one, other)) in K100_LAYOUT
+                .parts()
+                .zip(start.colors.iter().zip(&later.colors))
+            {
+                if part.kind == PartKind::Edge {
+                    assert_ne!(one, other, "{text}: {:?}", part.id);
+                }
+                assert!(part.kind != PartKind::Key || part.id == PartId(137) || one == other);
+            }
         }
     }
 

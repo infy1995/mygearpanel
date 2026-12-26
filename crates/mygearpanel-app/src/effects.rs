@@ -50,6 +50,11 @@ const SPIRAL_TURN: u32 = 1600;
 /// twinkles repeat. Nobody recognizes them after a minute.
 const ROUNDS: u32 = 32;
 
+/// How long the rainbow of the edge takes for a turn, whatever the effect does,
+/// and the time between two of its pictures.
+const EDGE_TURN: Duration = Duration::from_secs(12);
+const EDGE_FRAME: Duration = Duration::from_millis(100);
+
 /// Start of the numbers that look random. Any one would do.
 const SEED: u32 = 0x4B31_3030;
 
@@ -301,6 +306,42 @@ impl WaveColors {
             Self::Rainbow => "rainbow",
             Self::Two => "two",
         }
+    }
+}
+
+/// What the lights that are no keys show: the edge, the logo and the wheel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EdgeLight {
+    /// The colors that the user gave them.
+    #[default]
+    Own,
+    /// They take part in the effect.
+    LikeKeys,
+    /// A rainbow runs around the keyboard.
+    Rainbow,
+}
+
+impl EdgeLight {
+    /// Every choice in the order of the page.
+    pub const ALL: [Self; 3] = [Self::Own, Self::LikeKeys, Self::Rainbow];
+
+    /// Returns the word for `app.txt`. There were only the first two once, as
+    /// a switch.
+    pub(crate) const fn as_key(self) -> &'static str {
+        match self {
+            Self::Own => "false",
+            Self::LikeKeys => "true",
+            Self::Rainbow => "rainbow",
+        }
+    }
+}
+
+impl FromStr for EdgeLight {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|one| one.as_key() == text).ok_or(())
     }
 }
 
@@ -601,6 +642,26 @@ impl fmt::Debug for Press {
     }
 }
 
+/// The time of a picture.
+#[derive(Debug, Clone, Copy)]
+pub struct Elapsed {
+    /// Since the start of the effect.
+    pub effect: Duration,
+    /// Since the rainbow of the edge started. Another effect or speed does not
+    /// change it, so the rainbow never jumps.
+    pub edge: Duration,
+}
+
+impl From<Duration> for Elapsed {
+    /// Both started together.
+    fn from(elapsed: Duration) -> Self {
+        Self {
+            effect: elapsed,
+            edge: elapsed,
+        }
+    }
+}
+
 /// Everything an effect is made of, except the time and the pressed keys.
 #[derive(Debug, Clone, Copy)]
 pub struct Scene<'a> {
@@ -608,9 +669,8 @@ pub struct Scene<'a> {
     pub layout: &'a KeyboardLayout,
     /// The effect.
     pub effect: LightEffect,
-    /// Whether the lights that are no keys (edge, logo and wheel) take part;
-    /// otherwise they keep their own colors.
-    pub includes_all: bool,
+    /// What the lights that are no keys show.
+    pub edge: EdgeLight,
 }
 
 /// What the lights show at one moment.
@@ -623,10 +683,31 @@ pub struct Picture {
 }
 
 impl Scene<'_> {
-    /// Returns what the lights show `elapsed` after the start of the effect.
+    /// Returns what the lights show `elapsed` after the start.
     /// `own` has the user's own colors, `presses` the last pressed keys.
     #[must_use]
-    pub fn picture(&self, own: &LightFrame, elapsed: Duration, presses: &[Press]) -> Picture {
+    pub fn picture(
+        &self,
+        own: &LightFrame,
+        elapsed: impl Into<Elapsed>,
+        presses: &[Press],
+    ) -> Picture {
+        let elapsed = elapsed.into();
+        let mut picture = self.effect_picture(own, elapsed.effect, presses);
+        if self.edge == EdgeLight::Rainbow {
+            let turn = share_of(elapsed.edge, EDGE_TURN);
+            for part in self.layout.parts().filter(|part| !self.is_key(part)) {
+                let place = self.place_around(part);
+                paint(&mut picture.frame, part, rainbow(place + WHOLE - turn));
+            }
+            let next_in = picture.next_in.unwrap_or(EDGE_FRAME);
+            picture.next_in = Some(next_in.min(EDGE_FRAME));
+        }
+        picture
+    }
+
+    /// Returns what the effect shows on all lights that take part in it.
+    fn effect_picture(&self, own: &LightFrame, elapsed: Duration, presses: &[Press]) -> Picture {
         let effect = self.effect;
         let [first, second] = effect.shown_colors();
         let turn = share_of(elapsed, effect.period());
@@ -867,9 +948,32 @@ impl Scene<'_> {
 
     /// Tells whether the effect changes `part`.
     fn takes_part(&self, part: &KeyboardPart) -> bool {
-        let is_key = matches!(part.kind, PartKind::Key | PartKind::Fixed)
-            && self.layout.wheel_button != Some(part.id);
-        self.includes_all || is_key
+        self.edge == EdgeLight::LikeKeys || self.is_key(part)
+    }
+
+    /// Tells whether `part` is a key. The wheel belongs to its ring.
+    fn is_key(&self, part: &KeyboardPart) -> bool {
+        matches!(part.kind, PartKind::Key | PartKind::Fixed)
+            && self.layout.wheel_button != Some(part.id)
+    }
+
+    /// Returns where on the way around the keyboard `part` is: clockwise from
+    /// the lower left corner, the whole way is [`WHOLE`]. A part inside counts
+    /// as on the nearest side.
+    fn place_around(&self, part: &KeyboardPart) -> u32 {
+        let (across, down) = middle_of(part);
+        let (width, height) = self.layout.size;
+        let (width, height) = (u32::from(width), u32::from(height));
+        let (from_right, from_below) = (width.abs_diff(across), height.abs_diff(down));
+        let nearest = across.min(from_right).min(down);
+        let way = if down == nearest {
+            height + across
+        } else if across == nearest {
+            from_below
+        } else {
+            height + width + down
+        };
+        fraction(way.into(), (2 * (width + height)).into())
     }
 
     /// Returns how far the middle of `part` is on the way of the wave over the
@@ -1153,7 +1257,7 @@ mod tests {
         let scene = Scene {
             layout: &LAYOUT,
             effect,
-            includes_all: true,
+            edge: EdgeLight::LikeKeys,
         };
         let elapsed = Duration::from_millis(millis);
         scene.picture(&LightFrame::filled(OWN), elapsed, presses)
@@ -1247,7 +1351,7 @@ mod tests {
             let scene = Scene {
                 layout: &LAYOUT,
                 effect: wave,
-                includes_all: true,
+                edge: EdgeLight::LikeKeys,
             };
             let place = |id| {
                 let part = LAYOUT.parts().find(|part| part.id == id).unwrap();
@@ -1374,7 +1478,7 @@ mod tests {
         let scene = Scene {
             layout: &LAYOUT,
             effect: spiral,
-            includes_all: true,
+            edge: EdgeLight::LikeKeys,
         };
         let place = |id| {
             let part = LAYOUT.parts().find(|part| part.id == id).unwrap();
@@ -1434,7 +1538,7 @@ mod tests {
                 let scene = Scene {
                     layout: &LAYOUT,
                     effect,
-                    includes_all: true,
+                    edge: EdgeLight::LikeKeys,
                 };
                 let own = LightFrame::filled(BLACK);
                 let at = |millis| {
@@ -1506,11 +1610,11 @@ mod tests {
     #[test]
     fn effects_that_come_by_leave_the_lights_that_are_no_keys_alone_unless_told() {
         for text in ["rain 2", "sweep 2", "twinkle 2", "fire 2", "aurora 2"] {
-            for includes_all in [false, true] {
+            for edge in EdgeLight::ALL {
                 let scene = Scene {
                     layout: &LAYOUT,
                     effect: effect(text),
-                    includes_all,
+                    edge,
                 };
                 let own = LightFrame::filled(OWN);
                 let frames: Vec<LightFrame> = (0..60_000)
@@ -1525,7 +1629,7 @@ mod tests {
 
                 assert!(changes(A), "{text}");
                 for part in NO_KEYS {
-                    assert_eq!(changes(part), includes_all, "{text}");
+                    assert_eq!(changes(part), edge != EdgeLight::Own, "{text}");
                 }
                 let is_one =
                     |frame: &LightFrame| frame.color(PartId(182)) == frame.color(PartId(189));
@@ -1550,7 +1654,7 @@ mod tests {
             let mut scene = Scene {
                 layout: &LAYOUT,
                 effect: effect(text),
-                includes_all: false,
+                edge: EdgeLight::Own,
             };
             let mut presses = vec![press(A, 2000)];
             presses.extend(NO_KEYS.map(|part| press(part, 2000)));
@@ -1558,7 +1662,7 @@ mod tests {
             let at = Duration::from_millis(2100);
 
             let keys_only = scene.picture(&own, at, &presses).frame;
-            scene.includes_all = true;
+            scene.edge = EdgeLight::LikeKeys;
             let all = scene.picture(&own, at, &presses).frame;
 
             assert_ne!(keys_only.color(A), OWN, "{text}");
@@ -1568,6 +1672,69 @@ mod tests {
             }
             // The lights of the ring belong together.
             assert_eq!(all.color(PartId(182)), all.color(PartId(189)), "{text}");
+        }
+    }
+
+    #[test]
+    fn rainbow_runs_around_the_edge_whatever_the_keys_do() {
+        for text in ["static", "gradient", "breathing 1", "heat", "sparks 3"] {
+            let mut scene = Scene {
+                layout: &LAYOUT,
+                effect: effect(text),
+                edge: EdgeLight::Own,
+            };
+            let own = LightFrame::filled(OWN);
+            let at = |scene: Scene<'_>, effect, edge| {
+                let elapsed = Elapsed {
+                    effect: Duration::from_millis(effect),
+                    edge: Duration::from_millis(edge),
+                };
+                scene.picture(&own, elapsed, &[])
+            };
+            let without = at(scene, 700, 0);
+            scene.edge = EdgeLight::Rainbow;
+            let start = at(scene, 700, 0);
+
+            for part in LAYOUT.parts().filter(|part| scene.is_key(part)) {
+                let color = without.frame.color(part.id);
+                assert_eq!(start.frame.color(part.id), color, "{text}");
+            }
+            assert!(
+                start.next_in.is_some_and(|time| time <= EDGE_FRAME),
+                "{text}"
+            );
+            assert!(start.next_in >= Some(Duration::from_millis(50)), "{text}");
+            // Side by side the colors are close, also around the corners.
+            let around: Vec<u8> = (160..=170)
+                .rev()
+                .chain(138..=159)
+                .chain(171..=181)
+                .collect();
+            for pair in around.windows(2) {
+                let colors = [pair[0], pair[1]].map(|id| start.frame.color(PartId(id)));
+                let step = difference(colors[0], colors[1]);
+                assert!((5..70).contains(&step), "{pair:?}: {colors:?}");
+            }
+            // The color of a light comes to the next one, whatever the effect does.
+            let place = |id| {
+                let part = LAYOUT.parts().find(|part| part.id == PartId(id)).unwrap();
+                u64::from(scene.place_around(part))
+            };
+            let millis = (place(150) - place(140)) * 12_000 / u64::from(WHOLE);
+            let later = at(scene, 5000, millis).frame.color(PartId(150));
+            assert!(
+                difference(start.frame.color(PartId(140)), later) <= 2,
+                "{text}"
+            );
+            // The wheel and its ring have one color together.
+            assert_eq!(
+                start.frame.color(PartId(137)),
+                start.frame.color(PartId(182))
+            );
+            assert_eq!(
+                start.frame.color(PartId(182)),
+                start.frame.color(PartId(189))
+            );
         }
     }
 
@@ -1602,7 +1769,7 @@ mod tests {
         let scene = Scene {
             layout: &LAYOUT,
             effect,
-            includes_all: true,
+            edge: EdgeLight::LikeKeys,
         };
         let own = LightFrame::filled(own);
         let count = i64::try_from(LAYOUT.parts().count()).unwrap();
@@ -1803,7 +1970,7 @@ mod tests {
                     kind,
                     ..LightEffect::default()
                 },
-                includes_all: false,
+                edge: EdgeLight::Own,
             };
             scene.sample(&own)
         });

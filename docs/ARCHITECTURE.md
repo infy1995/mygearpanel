@@ -281,7 +281,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   follow from fixed numbers and the time, so nothing is remembered between pictures.
   A color or a choice that the user did not make is saved as the usual one of that
   effect, and each effect has its own usual ones; one that the user picked and that is
-  the usual one anyway has a "!" after it in `app.txt`, so other effects keep it.
+  the usual one anyway has a "!" after it in `app.txt`, so other effects keep it. The rainbow around the edge
+  (`EdgeLight`) has a clock of its own, so it does not jump with another effect or
+  speed; it needs a timer (10 pictures a second) also around keys that stand still.
   The sign of life goes on as usual during an effect. A control that fails is
   tried twice more, then the user is told; the failures are forgotten after a sign
   of life, ten seconds of answered pictures or a new choice of the user. A key-up that Windows does not take, as on a

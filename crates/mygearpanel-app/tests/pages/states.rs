@@ -10,6 +10,7 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
+use mygearpanel_app::effects::EdgeLight;
 use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
@@ -348,6 +349,13 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
                 connection: None,
                 ..corsair_keyboard()
             }])]),
+        ),
+        (
+            "keyboard-effect-edge-rainbow",
+            controlled(vec![Msg::ChangeControl(
+                corsair_keyboard().key,
+                ControlChange::Edge(EdgeLight::Rainbow),
+            )]),
         ),
         (
             "keyboard-effect-still",

@@ -148,7 +148,7 @@ impl Selection {
             ControlChange::Paint(parts, color) => (Some(parts.clone()), *color),
             ControlChange::Enabled(_)
             | ControlChange::Effect(_)
-            | ControlChange::EffectAll(_)
+            | ControlChange::Edge(_)
             | ControlChange::Wheel(_)
             | ControlChange::Key(..)
             | ControlChange::MacroKeys(..)

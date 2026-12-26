@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
-use crate::effects::{LightEffect, Picture, Press, Scene};
+use crate::effects::{EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 use crate::macros::{Macro, PlayMode};
 
@@ -159,9 +159,8 @@ pub struct ControlConfig {
     pub colors: BTreeMap<PartId, RgbColor>,
     /// What the lights do with these colors.
     pub effect: LightEffect,
-    /// Whether the effect includes the edge, the logo and the wheel; otherwise
-    /// they keep their own colors.
-    pub effect_all: bool,
+    /// What the edge, the logo and the wheel show.
+    pub edge: EdgeLight,
     /// What the wheel does.
     pub wheel: WheelAction,
     /// Keys that do something else than usual.
@@ -180,7 +179,7 @@ impl Default for ControlConfig {
             color: DEFAULT_COLOR,
             colors: BTreeMap::new(),
             effect: LightEffect::default(),
-            effect_all: false,
+            edge: EdgeLight::default(),
             wheel: WheelAction::default(),
             keys: BTreeMap::new(),
             macros: BTreeMap::new(),
@@ -200,8 +199,8 @@ pub enum ControlChange {
     Paint(BTreeSet<PartId>, RgbColor),
     /// What the lights do, with every option.
     Effect(LightEffect),
-    /// Whether the effect includes the edge, the logo and the wheel.
-    EffectAll(bool),
+    /// What the edge, the logo and the wheel show.
+    Edge(EdgeLight),
     /// What the wheel does.
     Wheel(WheelAction),
     /// What a key does; `None` is its usual work.
@@ -237,7 +236,7 @@ impl ControlConfig {
                 }
             }
             ControlChange::Effect(effect) => self.effect = effect,
-            ControlChange::EffectAll(includes_all) => self.effect_all = includes_all,
+            ControlChange::Edge(edge) => self.edge = edge,
             ControlChange::Wheel(wheel) => self.wheel = wheel,
             ControlChange::Key(part, Some(action)) => {
                 self.keys.insert(part, action);
@@ -262,6 +261,12 @@ impl ControlConfig {
             }
         }
         self
+    }
+
+    /// Tells whether the lights never change by themselves or with a key.
+    #[must_use]
+    pub fn is_still(&self) -> bool {
+        self.effect.kind.is_still() && self.edge != EdgeLight::Rainbow
     }
 
     /// Returns the color of `part`.
@@ -312,20 +317,20 @@ impl ControlConfig {
     }
 
     /// Returns what the lights of a keyboard with `layout` show `elapsed`
-    /// after the start of the effect, with its shortcuts locked or not and
+    /// after the start, with its shortcuts locked or not and
     /// after the last `presses` of keys.
     #[must_use]
     pub fn picture(
         &self,
         layout: &KeyboardLayout,
         is_locked: bool,
-        elapsed: Duration,
+        elapsed: impl Into<Elapsed>,
         presses: &[Press],
     ) -> Picture {
         let scene = Scene {
             layout,
             effect: self.effect,
-            includes_all: self.effect_all,
+            edge: self.edge,
         };
         let mut picture = scene.picture(&self.frame(layout), elapsed, presses);
         // It says what works, so no effect may hide it.
@@ -566,7 +571,7 @@ mod tests {
             };
             let config = ControlConfig::default()
                 .with(ControlChange::Effect(effect))
-                .with(ControlChange::EffectAll(true));
+                .with(ControlChange::Edge(EdgeLight::LikeKeys));
             let at = Duration::from_millis(1000);
             let presses = [Press::new(lock, at)];
             let color = |is_locked| {

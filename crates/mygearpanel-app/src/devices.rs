@@ -2569,6 +2569,7 @@ mod tests {
 
     use super::*;
     use crate::control::{WHEEL_GATHER, WheelAction};
+    use crate::effects::EdgeLight;
     use crate::key_actions::KeyAction;
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
@@ -9103,6 +9104,88 @@ mod tests {
         }
     }
 
+    /// Returns choices with the effect `text` and a rainbow around the keys.
+    fn with_rainbow(text: &str) -> ControlConfig {
+        ControlConfig {
+            edge: EdgeLight::Rainbow,
+            ..with_effect(text)
+        }
+    }
+
+    #[test]
+    fn rainbow_of_the_edge_has_a_timer_also_with_still_keys() {
+        for text in ["static", "gradient", "heat"] {
+            let dir = TempDir::new("edge-rainbow");
+            let (mut harness, state) = effect_harness(&dir, text);
+            let keys = color_of_a(&state);
+            harness.send_control(with_rainbow(text));
+
+            let shown = run_timers(&mut harness, &state, 2500, 7500);
+
+            assert!((45..=51).contains(&shown), "{text}: {shown}");
+            assert_eq!(color_of_a(&state), keys, "{text}");
+            harness.send_control(with_effect(text));
+            harness.turn_at(Duration::from_secs(8));
+            assert_eq!(run_timers(&mut harness, &state, 8001, 12_000), 0, "{text}");
+        }
+    }
+
+    #[test]
+    fn rainbow_of_the_edge_goes_on_with_another_speed_effect_or_profile() {
+        let dir = TempDir::new("edge-goes-on");
+        let (mut harness, state) = effect_harness(&dir, "static");
+        harness.send_control(with_rainbow("wave rainbow right 2"));
+        run_timers(&mut harness, &state, 2100, 9500);
+        for (number, text) in ["wave rainbow right 3", "static", "fire 1"]
+            .iter()
+            .enumerate()
+        {
+            let at = Duration::from_millis(9500 + 10 * u64::try_from(number).unwrap());
+            harness.turn_at(at);
+            let last = state.lock().unwrap().frame.clone().unwrap();
+
+            let command = Command::SwitchProfile(KEPT_KEY, with_rainbow(text));
+            harness.commands.send(command).unwrap();
+            harness.turn_at(at + Duration::from_millis(1));
+
+            let first = state.lock().unwrap().frame.clone().unwrap();
+            // Lights of the edge, the ring and the logo.
+            for part in [138, 150, 160, 175, 182, 190].map(PartId) {
+                let (one, other) = (last.color(part), first.color(part));
+                let step = one.r.abs_diff(other.r).max(one.g.abs_diff(other.g));
+                assert!(step < 30, "{text}: {one} to {other}");
+            }
+        }
+    }
+
+    #[test]
+    fn pressed_key_shows_at_once_beside_the_rainbow_of_the_edge() {
+        for (text, is_at_once) in [
+            ("glow 2", true),
+            ("ripple 2", true),
+            ("sparks 2", true),
+            // It has enough time.
+            ("heat", false),
+        ] {
+            let dir = TempDir::new("edge-press");
+            let (mut harness, state) = effect_harness(&dir, text);
+            harness.send_control(with_rainbow(text));
+            run_timers(&mut harness, &state, 2100, 3000);
+            let own = color_of_a(&state);
+            let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+            let next = next - harness.start;
+
+            let typed = [InputEvent::Typed(A)];
+            let at = next.saturating_sub(Duration::from_millis(40));
+            play(&mut harness, &state, &typed, at);
+
+            assert_eq!(color_of_a(&state) != own, is_at_once, "{text}");
+            harness.turn_at(next);
+            harness.turn_at(next + Duration::from_millis(20));
+            assert_ne!(color_of_a(&state), own, "{text}");
+        }
+    }
+
     #[test]
     fn effect_without_movement_has_no_timer() {
         for effect in [
@@ -9219,6 +9302,8 @@ mod tests {
             ("wave rainbow right 3", 14_000, 4),
             ("glow 2", 40_000, 3),
             ("glow 2", 54_000, 4),
+            ("rainbow around static", 5_000, 3),
+            ("rainbow around static", 14_000, 4),
         ] {
             let dir = TempDir::new("effect-forgiven");
             let (mut harness, state) = kept_harness(&dir, false);
@@ -9226,7 +9311,8 @@ mod tests {
                 message: "refused".to_owned(),
             };
             state.lock().unwrap().start_errors = [refused()].into();
-            harness.send_control(with_effect(effect));
+            let still = effect.strip_prefix("rainbow around ");
+            harness.send_control(still.map_or_else(|| with_effect(effect), with_rainbow));
             run_timers(&mut harness, &state, 1000, good_until);
 
             state.lock().unwrap().moving_error = Some(refused);
@@ -9678,7 +9764,7 @@ mod tests {
         let dir = TempDir::new("effect-lock");
         let (mut harness, state) = effect_harness(&dir, "static");
         let config = ControlConfig {
-            effect_all: true,
+            edge: EdgeLight::LikeKeys,
             wheel: WheelAction::KeyBrightness,
             ..with_effect("wave two #000000 #0000ff right 3")
         };

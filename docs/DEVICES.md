@@ -92,7 +92,9 @@ throw sparks. For these three MyGearPanel remembers a pressed key until its ligh
 has faded, for about 2 seconds at most. A heat map shows which keys you press
 often: for it MyGearPanel remembers how warm each key is, until it is cold again
 after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
-never saved, logged or shown on the page. The drawing
+never saved, logged or shown on the page. The edge, the logo and the ring of the
+wheel keep their own colors, do what the keys do, or have a rainbow that runs
+around the keyboard whatever the keys do. The drawing
 on the tab "Lighting" shows the colors and the chosen effect as they move; for the
 effects that follow the keys it shows sample keys, never those you press.
 
