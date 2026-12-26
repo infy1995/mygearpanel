@@ -294,7 +294,7 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-macro, keyboard-wheel, keyboard-lock, keyboard-one-color)".to_owned())
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-indicators, keyboard-macro, keyboard-wheel, keyboard-lock, keyboard-one-color)".to_owned())
         );
     }
 

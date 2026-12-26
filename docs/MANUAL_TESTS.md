@@ -322,6 +322,23 @@ still to be done by hand.
     effects" off in the settings of Windows the drawing stands still. Note the processor load of
     MyGearPanel in Task Manager while you type quickly with "Ripple", in this window and in
     another one. The log names no key.
+37. **Indicators of the Corsair K100 RGB.** With MyGearPanel in control, open
+    "Indicators" on the tab "Lighting": the padlock is switched on, Caps
+    Lock is off, and neither is lit on the drawing. Switch Caps Lock on there: with
+    small letters its key keeps its own color. Press the key on the K100
+    many times, slowly and quickly: it is white exactly while capitals are typed,
+    also with a fast wave, "Key glow" and own colors, and the drawing agrees at once in
+    "Colors", "Effect" and "Indicators". Do it while an editor beside the window has the focus, while a
+    program that runs as administrator has it, and with MyGearPanel closed to the tray.
+    Give Caps Lock to G1, then to a macro, and other work to the Caps Lock key itself:
+    the light still tells the truth. Press Caps Lock on the lock screen, unlock; let the
+    computer sleep and wake it: the light is right at once. This also proves that Windows
+    gives this program a fresh answer, which it does not promise. Press Caps Lock on
+    another keyboard: note that the K100 follows only after its own key was pressed. Press the
+    padlock button with its indicator on and off: the lock works both times, the red
+    light shows only with it. Choose different indicators in two profiles and change the
+    profile. Restart MyGearPanel: the choices are still there. The log says nothing of
+    Caps Lock, and with "Static" the processor load is 0 %.
 
 ## Results
 
@@ -368,3 +385,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 34 Lights on the drawing of the Corsair K100 RGB | not yet run |
 | 35 Drawing of the Apex Pro | not yet run |
 | 36 Pressed keys on the drawing of the Corsair K100 RGB | not yet run |
+| 37 Indicators of the Corsair K100 RGB | not yet run |

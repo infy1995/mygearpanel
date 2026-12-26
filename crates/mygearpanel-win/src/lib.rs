@@ -26,6 +26,7 @@
 //! - sleeps until a HID report arrives or another thread sets a
 //!   `WakeEvent` (`wait_for_any`),
 //! - sends keys and scrolling as if the user had made them (`send_input`),
+//! - tells whether Caps Lock is on (`is_caps_lock_on`),
 //! - passes on the sound that the computer plays (`OutputSound`), never that
 //!   of a microphone,
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
@@ -114,7 +115,7 @@ pub use screenshot::render_to_png;
 #[cfg(windows)]
 pub use telemetry::{SystemTelemetry, TelemetryRequest, TelemetrySample};
 #[cfg(windows)]
-pub use user_input::{UserInput, send_input};
+pub use user_input::{UserInput, is_caps_lock_on, send_input};
 #[cfg(windows)]
 pub use wake::{WakeEvent, wait_for_any};
 #[cfg(windows)]

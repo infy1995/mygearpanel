@@ -17,8 +17,10 @@ use crate::app::Msg;
 use crate::control::ControlChange;
 use crate::devices::DeviceView;
 use crate::effects::{EffectKind, LightEffect, WaveColors};
+use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
+use crate::keyboard_page::LightsView;
 use crate::oled::{OledConfig, OledPicture, OledSnapshot, render_oled_frame_shifted};
 use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
@@ -54,6 +56,9 @@ pub enum SampleState {
     KeyboardUsual,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
+    /// The keyboard with the same wave and both indicators, while Caps Lock
+    /// is on.
+    KeyboardIndicators,
     /// The keyboard with G1 picked, which plays a macro.
     KeyboardMacro,
     /// The keyboard with the wheel picked.
@@ -66,7 +71,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -78,6 +83,7 @@ impl SampleState {
         Self::KeyboardControlled,
         Self::KeyboardUsual,
         Self::KeyboardEffect,
+        Self::KeyboardIndicators,
         Self::KeyboardMacro,
         Self::KeyboardWheel,
         Self::KeyboardLock,
@@ -99,6 +105,7 @@ impl SampleState {
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardEffect => "keyboard-effect",
+            Self::KeyboardIndicators => "keyboard-indicators",
             Self::KeyboardMacro => "keyboard-macro",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
@@ -187,6 +194,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
         | SampleState::KeyboardEffect
+        | SampleState::KeyboardIndicators
         | SampleState::KeyboardMacro
         | SampleState::KeyboardWheel
         | SampleState::KeyboardLock => {
@@ -209,13 +217,23 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
         SampleState::KeyboardUsual => {}
-        SampleState::KeyboardEffect => {
+        SampleState::KeyboardEffect | SampleState::KeyboardIndicators => {
             let wave = LightEffect {
                 kind: EffectKind::Wave,
                 wave: Some(WaveColors::Two),
                 ..LightEffect::default()
             };
             steps.push(Msg::ChangeControl(key, ControlChange::Effect(wave)));
+            if state == SampleState::KeyboardIndicators {
+                let caps_lock = ControlChange::Indicator(Indicator::CapsLock, true);
+                steps.push(Msg::ChangeControl(key, caps_lock));
+                let states = IndicatorStates {
+                    caps_lock: true,
+                    shortcut_lock: false,
+                };
+                steps.push(Msg::IndicatorsChanged(key, states));
+                steps.push(Msg::ShowLights(LightsView::Indicators));
+            }
         }
         SampleState::KeyboardMacro => {
             let g1 = PartId(131);

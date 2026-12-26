@@ -83,6 +83,8 @@ pub struct CorsairKeyboard<T: Transport> {
     /// The keys whose presses are told although they type; none unless asked
     /// for.
     watched: Vec<PartId>,
+    /// The keys that type and whose release is reported.
+    watched_releases: Vec<PartId>,
     /// Whether the keyboard may have keys that do not type. Only a reply
     /// says that it has none any more.
     may_have_silent_keys: bool,
@@ -136,6 +138,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             has_company: false,
             taken: Vec::new(),
             watched: Vec::new(),
+            watched_releases: Vec::new(),
             may_have_silent_keys: false,
             shortcuts_before: None,
             down: Vec::new(),
@@ -288,6 +291,7 @@ impl<T: Transport> CorsairKeyboard<T> {
         }
         self.taken.clear();
         self.watched.clear();
+        self.watched_releases.clear();
         self.down.clear();
         self.last_keys = None;
         self.taken_while_down.clear();
@@ -328,6 +332,7 @@ impl<T: Transport> CorsairKeyboard<T> {
             Some(KeyboardEvent::Down(down)) => {
                 // Another key may have caused the report.
                 let held = self.held_keys(&self.watched);
+                let mut let_go = self.held_keys(&self.watched_releases);
                 self.last_keys = report.try_into().ok();
                 self.last_keys_age = ReportAge::Fresh;
                 let before = std::mem::replace(&mut self.down, down);
@@ -337,7 +342,12 @@ impl<T: Transport> CorsairKeyboard<T> {
                 self.inputs.extend(pressed.copied().map(InputEvent::Down));
                 let mut typed = self.held_keys(&self.watched);
                 typed.retain(|part| !held.contains(part) && !self.down.contains(part));
+                let still_held = self.held_keys(&self.watched_releases);
+                // Of a key that does not type the release is told above.
+                let_go.retain(|part| !still_held.contains(part) && !before.contains(part));
                 self.inputs.extend(typed.into_iter().map(InputEvent::Typed));
+                self.inputs
+                    .extend(let_go.into_iter().map(InputEvent::Released));
             }
             Some(KeyboardEvent::Wheel(steps)) => self.inputs.push_back(InputEvent::Wheel(steps)),
             None => {}
@@ -606,6 +616,11 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
             self.inputs
                 .retain(|input| !matches!(input, InputEvent::Typed(_)));
         }
+    }
+
+    /// Sends nothing, as [`ComputerControl::watch_typing`].
+    fn watch_releases(&mut self, keys: &[PartId]) {
+        self.watched_releases = keys.to_vec();
     }
 
     fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()> {

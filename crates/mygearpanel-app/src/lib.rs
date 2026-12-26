@@ -50,6 +50,7 @@ pub mod devices;
 pub mod effects;
 pub mod gallery;
 mod headset_page;
+pub mod indicators;
 pub mod key_actions;
 pub mod key_editor;
 pub mod keyboard_page;

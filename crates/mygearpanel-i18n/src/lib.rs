@@ -315,6 +315,8 @@ mod tests {
                 strings.edge_lights,
                 strings.edge_own_colors,
                 strings.edge_like_keys,
+                strings.indicators,
+                strings.indicators_hint,
                 strings.part_profile,
                 strings.part_wheel_ring,
                 strings.part_lock,

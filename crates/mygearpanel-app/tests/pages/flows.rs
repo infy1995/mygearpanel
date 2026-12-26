@@ -15,6 +15,7 @@ use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
 use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture};
+use mygearpanel_app::indicators::{Indicator, IndicatorStates};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
@@ -1358,6 +1359,10 @@ fn worker_hears_of_the_effect_only_in_the_window_with_the_keyboard_focus() {
             Msg::ShowLights(LightsView::Effect),
         ),
         (
+            Msg::ShowLights(LightsView::Colors),
+            Msg::ShowLights(LightsView::Indicators),
+        ),
+        (
             Msg::ChangeControl(key, ControlChange::Enabled(false)),
             Msg::ChangeControl(key, ControlChange::Enabled(true)),
         ),
@@ -2451,4 +2456,122 @@ fn keyboard_without_a_layout_has_no_drawing() {
     assert!(app.shows(strings.lighting) && !app.shows("Esc"));
     app.click(strings.oled);
     assert!(app.shows(strings.oled_live_stats));
+}
+
+#[test]
+fn keyboard_indicators_are_switched_by_mouse_and_keyboard() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    let config = |app: &TestApp| app.model().preferences.control_config(key);
+    let switched = |app: &TestApp| Indicator::ALL.map(|one| config(app).indicators.has(one));
+    let change =
+        |indicator, is_on| Msg::ChangeControl(key, ControlChange::Indicator(indicator, is_on));
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+    let height = app.page_height();
+    let drawing = app.clickables("W")[0].1;
+
+    app.click(strings.indicators);
+
+    assert_eq!(app.effects(), [], "nothing is sent");
+    assert!(app.shows("Caps Lock") && app.shows(strings.shortcut_lock));
+    assert!(!app.shows(strings.lighting_presets));
+    assert_eq!(app.page_height(), height);
+    assert_eq!(app.clickables("W")[0].1, drawing);
+    assert_eq!(switched(&app), [false, true], "the lock as always");
+
+    app.click("Caps Lock");
+    assert_eq!(switched(&app), [true, true]);
+    assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
+    app.focus(|msg| *msg == change(Indicator::ShortcutLock, false));
+    app.key(Key::Activate);
+    assert_eq!(switched(&app), [true, false]);
+    app.key(Key::Activate);
+    assert_eq!(switched(&app), [true, true], "the focus stays");
+
+    // The explanation closes with the controls it is about.
+    app.worker(Msg::ToggleHelp(HelpTopic::Indicators));
+    assert!(app.shows(strings.indicators_hint));
+    app.worker(Msg::ShowLights(LightsView::Colors));
+    assert!(!app.shows(strings.indicators_hint));
+    app.click(strings.indicators);
+    assert!(!app.shows(strings.indicators_hint));
+
+    // A key picked on the drawing gets a color.
+    app.click("W");
+    assert!(app.shows(strings.lighting_presets));
+}
+
+/// Returns the colors that the Caps Lock key and the padlock have on the
+/// drawing, which is painted before the samples below it.
+fn indicator_lights(app: &TestApp) -> [Color; 2] {
+    let canvas = app.painted();
+    let padlock = canvas.calls().iter().find_map(|call| match call {
+        DrawCall::Icon { glyph, color, .. } if *glyph == Glyph::LOCK => Some(*color),
+        _ => None,
+    });
+    [text_color(app, "Caps").unwrap(), padlock.unwrap()]
+}
+
+#[test]
+fn keyboard_drawing_shows_what_the_indicators_show_with_every_choice() {
+    let white = Color::rgba(255, 255, 255, 255);
+    // The drawing lightens the red until it can be read.
+    let red = Color::rgba(250, 91, 91, 255);
+    for view in [
+        LightsView::Colors,
+        LightsView::Effect,
+        LightsView::Indicators,
+    ] {
+        for kind in [EffectKind::Static, EffectKind::Wave, EffectKind::Ripple] {
+            let (mut app, key) = app_with_effect(kind);
+            let states = |key, caps_lock, shortcut_lock| {
+                let states = IndicatorStates {
+                    caps_lock,
+                    shortcut_lock,
+                };
+                Msg::IndicatorsChanged(key, states)
+            };
+            app.worker(Msg::ShowLights(view));
+            let own = indicator_lights(&app);
+            let [caps_lock, padlock] = own;
+            assert!(caps_lock != white && padlock != red, "{view:?} {kind:?}");
+
+            // Switched on, but nobody knows the states yet.
+            let switch = |indicator, is_on| {
+                Msg::ChangeControl(key, ControlChange::Indicator(indicator, is_on))
+            };
+            app.worker(switch(Indicator::CapsLock, true));
+            assert_eq!(indicator_lights(&app), own, "{view:?} {kind:?}");
+
+            // Every change is seen at once.
+            for (caps_lock_on, lock_on, expected) in [
+                (true, false, [white, padlock]),
+                (true, true, [white, red]),
+                (false, true, [caps_lock, red]),
+                (false, false, own),
+            ] {
+                app.worker(states(key, caps_lock_on, lock_on));
+                assert_eq!(indicator_lights(&app), expected, "{view:?} {kind:?}");
+            }
+            app.worker(states(DeviceKey::new(1, 2), true, true));
+            assert_eq!(indicator_lights(&app), own, "another keyboard");
+
+            // Only what is switched on is shown.
+            app.worker(states(key, true, true));
+            app.worker(switch(Indicator::ShortcutLock, false));
+            assert_eq!(indicator_lights(&app), [white, padlock]);
+            app.worker(switch(Indicator::CapsLock, false));
+            assert_eq!(indicator_lights(&app), own);
+        }
+    }
+}
+
+#[test]
+fn keyboard_of_one_color_has_no_indicators() {
+    let app = TestApp::new(vec![apex_pro()]);
+
+    assert!(!app.shows(app.strings().indicators));
 }

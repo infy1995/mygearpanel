@@ -11,7 +11,7 @@ use std::time::Duration;
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{EdgeLight, EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
+use crate::effects::{EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
@@ -52,22 +52,18 @@ pub(crate) enum Presses<'a> {
     Real(&'a LightsPicture),
 }
 
-/// Returns what the lights of a keyboard with `layout` show with `effect` over
+/// Returns what the lights of a keyboard show with the effect of `scene` over
 /// the colors `own`, for the drawing: the pictures of the same engine that
-/// lights the keyboard. An effect that follows the keys shows sample presses if
-/// it `has_samples`, else no key is pressed.
+/// lights the keyboard. `cover` paints what lies over them. An effect that
+/// follows the keys shows sample presses if it `has_samples`, else no key is
+/// pressed.
 pub(crate) fn preview(
-    layout: &'static KeyboardLayout,
-    effect: LightEffect,
-    edge: EdgeLight,
+    scene: Scene<'static>,
     own: LightFrame,
+    cover: impl Fn(&mut LightFrame),
     has_samples: bool,
 ) -> impl Fn(Duration) -> MapLights {
-    let scene = Scene {
-        layout,
-        effect,
-        edge,
-    };
+    let Scene { layout, effect, .. } = scene;
     let has_samples = has_samples && effect.kind.follows_keys();
     move |shown| {
         let (time, presses) = match effect.kind {
@@ -81,7 +77,7 @@ pub(crate) fn preview(
                 (time, sample_presses(layout, effect, time))
             }
         };
-        let picture = scene.picture(
+        let mut picture = scene.picture(
             &own,
             Elapsed {
                 effect: time,
@@ -89,6 +85,7 @@ pub(crate) fn preview(
             },
             &presses,
         );
+        cover(&mut picture.frame);
         let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
         let next_press = u64::try_from(since_press)
             .ok()
@@ -155,14 +152,23 @@ mod tests {
     use mygearpanel_ui::Color;
 
     use super::*;
+    use crate::effects::EdgeLight;
+    use crate::indicators::{Indicator, IndicatorStates, Indicators};
+
+    fn scene(effect: LightEffect, edge: EdgeLight) -> Scene<'static> {
+        Scene {
+            layout: &K100_LAYOUT,
+            effect,
+            edge,
+        }
+    }
 
     fn lights(effect: &str) -> impl Fn(Duration) -> MapLights {
         let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
         preview(
-            &K100_LAYOUT,
-            effect.parse().unwrap(),
-            EdgeLight::Own,
+            scene(effect.parse().unwrap(), EdgeLight::Own),
             own,
+            |_| {},
             true,
         )
     }
@@ -210,13 +216,43 @@ mod tests {
         for kind in ["glow 3", "ripple 3", "sparks 3", "heat"] {
             let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
             let effect = kind.parse().unwrap();
-            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Own, own, false);
+            let lights = preview(scene(effect, EdgeLight::Own), own, |_| {}, false);
 
             let picture = lights(Duration::from_secs(1));
 
             assert_eq!(picture.next_in, None, "{kind}");
             let still = ui_color(RgbColor::new(0, 0xCC, 0xFF));
             assert!(picture.colors.iter().all(|&color| color == still), "{kind}");
+        }
+    }
+
+    #[test]
+    fn preview_shows_the_indicators_over_every_moving_effect() {
+        for kind in EffectKind::ALL {
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+            let indicators = Indicators::default().with(Indicator::CapsLock, true);
+            let states = IndicatorStates {
+                caps_lock: true,
+                shortcut_lock: true,
+            };
+            let cover = move |frame: &mut LightFrame| {
+                indicators.paint(&K100_LAYOUT, states, frame);
+            };
+            let lights = preview(scene(effect, EdgeLight::LikeKeys), own, cover, true);
+
+            for time in [0, 700, 5000] {
+                let colors = lights(Duration::from_millis(time)).colors;
+                for indicator in Indicator::ALL {
+                    let part = indicator.part(&K100_LAYOUT);
+                    let at = K100_LAYOUT.parts().position(|one| Some(one.id) == part);
+                    let color = ui_color(indicator.color());
+                    assert_eq!(colors[at.unwrap()], color, "{kind:?} {indicator:?}");
+                }
+            }
         }
     }
 
@@ -229,7 +265,7 @@ mod tests {
                 ..LightEffect::default()
             };
             let own = LightFrame::filled(RgbColor::new(9, 9, 9));
-            let lights = preview(&K100_LAYOUT, effect, EdgeLight::LikeKeys, own, true);
+            let lights = preview(scene(effect, EdgeLight::LikeKeys), own, |_| {}, true);
             let picture = lights(Duration::ZERO);
 
             assert!(
@@ -263,7 +299,7 @@ mod tests {
         for text in ["static", "gradient"] {
             let own = LightFrame::filled(RgbColor::new(9, 9, 9));
             let effect = text.parse().unwrap();
-            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Rainbow, own, true);
+            let lights = preview(scene(effect, EdgeLight::Rainbow), own, |_| {}, true);
 
             let (start, later) = (lights(Duration::ZERO), lights(Duration::from_secs(3)));
 

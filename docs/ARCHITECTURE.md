@@ -110,8 +110,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
     `headset`, `headset-off`, `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-macro`, `keyboard-wheel`,
-    `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
+    `keyboard-usual`, `keyboard-effect`, `keyboard-indicators`,
+    `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
@@ -286,6 +286,18 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   the usual one anyway has a "!" after it in `app.txt`, so other effects keep it. The rainbow around the edge
   (`EdgeLight`) has a clock of its own, so it does not jump with another effect or
   speed; it needs a timer (10 pictures a second) also around keys that stand still.
+  Over all of that lie the indicators (`indicators.rs`, pure): `ControlConfig::picture`
+  paints them last, so the keyboard and the pictures for the page have them, and the
+  page paints them over the pictures it makes itself. Whether Caps Lock is on is read
+  from Windows (`Environment::is_caps_lock_on`, `mygearpanel_win::is_caps_lock_on`)
+  only while its indicator is chosen: when the control starts, so also after an unlock
+  or a wake, once more 50 ms later, and once 50 ms after Caps Lock went up on the
+  keyboard or was sent by another key or a macro. For that the driver reports the release of this one key
+  also while it types (`ComputerControl::watch_releases`). A change made by anything
+  else, such as another keyboard or program, is noticed with the next such event. The states go to the page whose
+  keyboard is shown (`Msg::IndicatorsChanged`), whoever has the keyboard focus: they
+  tell nothing of what is typed. The drawing shows them, whichever controls are open
+  below it; without the control all of them are off. They are never logged.
   The sign of life goes on as usual during an effect. A control that fails is
   tried twice more, then the user is told; the failures are forgotten after a sign
   of life, ten seconds of answered pictures or a new choice of the user. A key-up that Windows does not take, as on a

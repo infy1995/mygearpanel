@@ -22,6 +22,11 @@
 //! the keyboard shows after a key was pressed there, never the keys. Nothing of
 //! what was typed into another window is in them.
 //!
+//! Whether Caps Lock is on is asked of Windows only for a keyboard that shows it:
+//! when that starts, once more a moment later, and once a moment after the key went
+//! up. If anything else switches it, such as another keyboard or program, that is
+//! noticed with the next such event.
+//!
 //! While a macro is recorded all keys that type are taken from the keyboard, so
 //! nothing is typed into Windows, and no key does its other work.
 
@@ -40,7 +45,8 @@ use super::{
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
 use crate::effects::{EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
-use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
+use crate::indicators::{Indicator, IndicatorStates};
+use crate::key_actions::{CAPS_LOCK, KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
@@ -63,6 +69,11 @@ const LATE_PICTURE_PAUSE: Duration = Duration::from_secs(1);
 
 /// Shortest pause between two pictures.
 const PICTURE_PAUSE: Duration = Duration::from_millis(50);
+
+/// How long after the start, and after the release of Caps Lock, its state is read.
+/// Windows switches it when the key goes down, but hears of keys on another way than
+/// this program.
+const CAPS_LOCK_SETTLES: Duration = Duration::from_millis(50);
 
 /// How long the keyboard must answer the pictures of a moving effect until
 /// the failures before are forgotten.
@@ -95,6 +106,10 @@ struct Session {
     taken: Option<Vec<PartId>>,
     /// The shortcuts that do not work.
     locked: Option<Vec<Shortcut>>,
+    /// Whether Caps Lock is on; `None` while no indicator shows it.
+    caps_lock: Option<bool>,
+    /// When that is read again after the key was used.
+    caps_lock_at: Option<Instant>,
     /// Whether the log says that the keyboard keeps its keys.
     has_noted_keys: bool,
     /// Whether the log says that the keyboard refused a lock.
@@ -261,6 +276,8 @@ impl Session {
             typing: Typing::Private,
             taken: None,
             locked: None,
+            caps_lock: None,
+            caps_lock_at: None,
             has_noted_keys: false,
             has_noted_lock: false,
             is_current: false,
@@ -282,6 +299,7 @@ impl Session {
             self.wheel.due(),
             repeat,
             self.effect.next_at,
+            self.caps_lock_at,
             recording.and_then(|recording| recording.ends_at),
         ]
         .into_iter()
@@ -298,6 +316,7 @@ impl Session {
         config: &ControlConfig,
         now: Instant,
     ) -> LightFrame {
+        let states = self.indicator_states();
         let playing = &mut self.effect;
         playing.follow(config.effect, now);
         playing.private_until.take_if(|until| now >= *until);
@@ -307,22 +326,26 @@ impl Session {
         playing
             .presses
             .retain(|&press| effect.shows(press, elapsed));
-        let is_locked = self
-            .locked
-            .as_ref()
-            .is_some_and(|locked| !locked.is_empty());
         let elapsed = Elapsed {
             effect: elapsed,
             edge: now.saturating_duration_since(playing.edge_since),
         };
-        let Picture { frame, next_in } =
-            config.picture(layout, is_locked, elapsed, &playing.presses);
+        let Picture { frame, next_in } = config.picture(layout, states, elapsed, &playing.presses);
         // When nothing moves, the rings of the last second still say what the
         // next one does. One more turn then forgets what was typed.
         let presses = playing.presses.iter();
         let left = presses.map(|&press| effect.time_left(press, elapsed.effect));
         playing.next_at = next_in.or(left.max()).map(|time| now + time);
         frame
+    }
+
+    /// Returns what the indicators show now.
+    fn indicator_states(&self) -> IndicatorStates {
+        let locked = self.locked.as_ref();
+        IndicatorStates {
+            caps_lock: self.caps_lock == Some(true),
+            shortcut_lock: locked.is_some_and(|locked| !locked.is_empty()),
+        }
     }
 
     /// Tells whether `press` makes a locked shortcut, together with the keys
@@ -606,11 +629,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     session.typing = Typing::Private;
                     session.taken = None;
                     session.locked = None;
+                    session.caps_lock = None;
                     session.is_current = false;
                 }
             }
         }
         self.end_long_recording(index);
+        self.follow_caps_lock(index)?;
         self.follow_choices(index)?;
         let slot = &mut self.slots[index];
         // With the user's own colors nothing more is asked of the keyboard.
@@ -729,6 +754,60 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             session.is_current = true;
         }
         Ok(())
+    }
+
+    /// Reads whether Caps Lock is on, if an indicator shows it and it is not
+    /// known or the key was used. Only then the keyboard tells of its release.
+    fn follow_caps_lock(&mut self, index: usize) -> Result<()> {
+        let slot = &mut self.slots[index];
+        let (Some(layout), Some(session), Some(config)) = (
+            slot.layout,
+            slot.controlled.session.as_mut(),
+            self.control_configs.get(&slot.key),
+        ) else {
+            return Ok(());
+        };
+        let key = Indicator::CapsLock.part(layout);
+        let Some(key) = key.filter(|_| config.indicators.has(Indicator::CapsLock)) else {
+            session.caps_lock_at = None;
+            if session.caps_lock.take().is_some() {
+                with_control(slot, |control| {
+                    control.watch_releases(&[]);
+                    Ok(())
+                })?;
+            }
+            return Ok(());
+        };
+        let before = session.caps_lock;
+        let is_due = session.caps_lock_at.take_if(|at| self.now >= *at).is_some();
+        if before.is_some() && !is_due {
+            return Ok(());
+        }
+        let is_on = self.environment.is_caps_lock_on();
+        session.caps_lock = Some(is_on);
+        if before != Some(is_on) {
+            session.is_current = false;
+        }
+        if before.is_none() {
+            // The first answer may still be an old one.
+            session.caps_lock_at = Some(self.now + CAPS_LOCK_SETTLES);
+            with_control(slot, |control| {
+                control.watch_releases(&[key]);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Plans to read whether Caps Lock is on, where an indicator shows it.
+    fn caps_lock_used(&mut self) {
+        for slot in &mut self.slots {
+            if let Some(session) = slot.controlled.session.as_mut()
+                && session.caps_lock.is_some()
+            {
+                session.caps_lock_at = Some(self.now + CAPS_LOCK_SETTLES);
+            }
+        }
     }
 
     /// Lets the keyboard report the keys that type while the effect of `config`
@@ -1009,7 +1088,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             InputEvent::Down(part) => (part, true),
             InputEvent::Up(part) => (part, false),
             // Only the lights follow a key that types.
-            InputEvent::Wheel(_) | InputEvent::Typed(_) => return,
+            InputEvent::Wheel(_) | InputEvent::Typed(_) | InputEvent::Released(_) => return,
         };
         let session = self.slots[index].controlled.session.as_mut();
         let recording = session.and_then(|session| session.recording.as_mut());
@@ -1026,7 +1105,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let kept = mem::take(&mut self.unsent_ups);
         let mut all: Vec<Output> = kept.into_iter().map(Output::KeyUp).collect();
         all.extend_from_slice(outputs);
-        if all.is_empty() || self.environment.send_output(&all) {
+        if all.is_empty() {
+            return;
+        }
+        if self.environment.send_output(&all) {
+            if all.contains(&Output::KeyUp(CAPS_LOCK)) {
+                self.caps_lock_used();
+            }
             return;
         }
         for output in all {
@@ -1157,11 +1242,37 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.report(Msg::LightsChanged(picture));
     }
 
+    /// Reports what the indicators of the keyboard whose page is shown show, when
+    /// that changed. They tell nothing of what is typed, so the page shows them at
+    /// once.
+    pub(super) fn report_indicators(&mut self) {
+        let Shown::Device(key) = self.shown else {
+            return;
+        };
+        let Some(slot) = self.slots.iter().find(|slot| slot.key == key) else {
+            return;
+        };
+        if !slot.controlled.is_possible {
+            return;
+        }
+        let session = slot.controlled.session.as_ref();
+        let states = session.map_or_default(Session::indicator_states);
+        if self.indicators_reported.replace((key, states)) != Some((key, states)) {
+            self.report(Msg::IndicatorsChanged(key, states));
+        }
+    }
+
     /// Does what the user wants from a button or the wheel, or records it.
     pub(super) fn take_input(&mut self, index: usize, input: InputEvent) {
         // An event does not tell when it happened, and who had the focus then.
         let is_late = self.has_late_events || self.is_late();
         let is_on_page = !is_late && self.is_typing_on_page(index);
+        // Also while a macro is recorded, and when the key has other work.
+        if let InputEvent::Up(part) | InputEvent::Released(part) = input
+            && code_of(part) == Some(CAPS_LOCK)
+        {
+            self.caps_lock_used();
+        }
         let slot = &mut self.slots[index];
         let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return;
@@ -1228,7 +1339,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 session.wheel.add(steps, self.now, action.gather());
             }
             // The keyboard types it; only the lights follow.
-            InputEvent::Typed(_) => {}
+            InputEvent::Typed(_) | InputEvent::Released(_) => {}
         }
     }
 

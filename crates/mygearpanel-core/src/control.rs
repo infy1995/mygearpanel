@@ -33,6 +33,9 @@ pub enum InputEvent {
     /// This key went down and types by itself. It is only told after
     /// [`ComputerControl::watch_typing`] and must cause nothing in Windows.
     Typed(PartId),
+    /// This key, which types by itself, went up. It is only told after
+    /// [`ComputerControl::watch_releases`] and must cause nothing in Windows.
+    Released(PartId),
 }
 
 impl fmt::Debug for InputEvent {
@@ -167,6 +170,12 @@ pub trait ComputerControl {
     /// It is off until this is called, because these presses tell what the
     /// user types.
     fn watch_typing(&mut self, is_on: bool);
+
+    /// Reports from now on also when one of `keys` goes up that types
+    /// ([`InputEvent::Released`]), and no others, until the next call or
+    /// [`Self::stop`]. It is for the few keys that switch something in Windows;
+    /// what the user types with the others stays unknown.
+    fn watch_releases(&mut self, keys: &[PartId]);
 
     /// Keeps `shortcuts` from working, and no others, until the next call or
     /// [`Self::stop`]. That brings back the shortcuts the device had for its

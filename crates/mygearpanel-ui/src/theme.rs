@@ -382,6 +382,9 @@ pub struct Metrics {
     pub popup_max_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
     pub row_label_width: f32,
+    /// Width of the sample of one key of a keyboard; it is as large as on the
+    /// drawing of the keyboard.
+    pub key_sample_width: f32,
     /// Width of the sidebar navigation rail.
     pub sidebar_width: f32,
     /// Height of navigation items in the sidebar.
@@ -500,6 +503,7 @@ impl Theme {
                 content_max_width: 760.0,
                 popup_max_width: 360.0,
                 row_label_width: 160.0,
+                key_sample_width: 52.0,
                 sidebar_width: 232.0,
                 nav_item_height: 40.0,
                 nav_bar_width: 3.0,

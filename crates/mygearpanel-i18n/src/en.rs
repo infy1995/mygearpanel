@@ -308,6 +308,8 @@ pub(crate) const EN: Strings = Strings {
     edge_lights: "Edge, logo and wheel",
     edge_own_colors: "Own colors",
     edge_like_keys: "Like the keys",
+    indicators: "Indicators",
+    indicators_hint: "An indicator is a key that shows a state, over your colors and effects. The Caps Lock key is white while capital letters are on; among white keys it does not stand out. The padlock is red while the shortcuts are locked. If something else switches Caps Lock, such as another keyboard or program, this keyboard notices it the next time you press its own Caps Lock key.",
     part_profile: "Profile",
     part_wheel_ring: "Ring",
     part_lock: "Lock",

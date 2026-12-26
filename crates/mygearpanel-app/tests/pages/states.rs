@@ -358,6 +358,23 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
             )]),
         ),
         (
+            "keyboard-indicators-help",
+            controlled(vec![
+                Msg::ShowLights(LightsView::Indicators),
+                Msg::ToggleHelp(HelpTopic::Indicators),
+            ]),
+        ),
+        (
+            "keyboard-indicators-not-connected",
+            controlled(vec![
+                Msg::ShowLights(LightsView::Indicators),
+                Msg::DevicesChanged(vec![DeviceView {
+                    connection: None,
+                    ..corsair_keyboard()
+                }]),
+            ]),
+        ),
+        (
             "keyboard-effect-still",
             controlled(vec![Msg::ShowLights(LightsView::Effect)]),
         ),

@@ -154,6 +154,7 @@ impl Selection {
             | ControlChange::MacroKeys(..)
             | ControlChange::MacroMode(..)
             | ControlChange::MacroPauses(..)
+            | ControlChange::Indicator(..)
             | ControlChange::Shortcut(..) => return,
         };
         let goes_on = self

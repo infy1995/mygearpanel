@@ -1,9 +1,9 @@
 //! Keys and scrolling sent to Windows as if the user had made them.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL,
 };
 
 use crate::Error;
@@ -43,6 +43,28 @@ pub fn send_input(inputs: &[UserInput]) -> Result<(), Error> {
     } else {
         Err(windows::core::Error::from_thread().into())
     }
+}
+
+/// Tells whether Caps Lock is on, as far as Windows has told the calling thread.
+///
+/// Windows switches it when the key goes down, so soon after a key press the
+/// answer may still be the old one.
+// `GetAsyncKeyState` does not tell a toggle. Microsoft promises that the answer
+// of `GetKeyState` changes as a thread reads key messages from its queue. It
+// promises nothing for a thread that reads none, as the device worker. That the
+// answer is fresh there too is proved only on a real keyboard
+// (docs/MANUAL_TESTS.md, check 37).
+#[must_use]
+pub fn is_caps_lock_on() -> bool {
+    // SAFETY: plain query without memory of ours.
+    let state = unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) };
+    is_toggled(state)
+}
+
+/// Tells whether a key with this `state` of `GetKeyState` is switched on. The
+/// highest bit only says that it is down.
+const fn is_toggled(state: i16) -> bool {
+    state & 1 != 0
 }
 
 /// Returns `input` as Windows takes it.
@@ -140,6 +162,14 @@ mod tests {
         assert_eq!(native.r#type, INPUT_MOUSE);
         // SAFETY: the type says that the mouse field is the one in use.
         unsafe { native.Anonymous.mi }
+    }
+
+    #[test]
+    fn is_toggled_reads_the_lowest_bit_only() {
+        assert!(is_toggled(1));
+        assert!(is_toggled(i16::MIN + 1), "on and held");
+        assert!(!is_toggled(0));
+        assert!(!is_toggled(i16::MIN), "off and held");
     }
 
     #[test]

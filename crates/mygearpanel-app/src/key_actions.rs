@@ -19,6 +19,9 @@ const REPEAT_EVERY: Duration = Duration::from_millis(33);
 /// requests to it.
 const BRIGHTNESS_REPEAT_EVERY: Duration = Duration::from_millis(250);
 
+/// Virtual-key code of Caps Lock.
+pub(crate) const CAPS_LOCK: u16 = 0x14;
+
 /// Virtual-key codes of F13 and F24. G1 sends the first, G2 the next.
 const F13: u16 = 0x7C;
 const F24: u16 = 0x87;
@@ -403,7 +406,7 @@ pub fn code_of(part: PartId) -> Option<u16> {
         55 => 0xBE,
         56 => 0xBF,
         // Caps Lock, F1 to F12.
-        57 => 0x14,
+        57 => CAPS_LOCK,
         58..=69 => 0x70 + id - 58,
         // Print Screen, Scroll Lock, Pause.
         70 => 0x2C,

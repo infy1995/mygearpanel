@@ -32,6 +32,7 @@ use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
+use crate::indicators::Indicators;
 use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, MAX_PROFILES};
@@ -496,6 +497,7 @@ fn apply_profile(config: &mut ControlConfig, field: &str, value: &str) -> Option
         "colors" => config.colors = parse_part_colors(value),
         "effect" => config.effect = value.parse().ok()?,
         "effect_all" => config.edge = value.parse().ok()?,
+        "indicators" => config.indicators = value.parse().ok()?,
         "wheel" => config.wheel = value.parse().ok()?,
         "keys" => config.keys = parse_keys(value),
         "shortcuts" => config.shortcuts = parse_shortcuts(value)?,
@@ -560,6 +562,9 @@ fn write_profile(text: &mut String, start: &str, config: &ControlConfig) {
     if config.edge != EdgeLight::Own {
         // An older version reads "true", and keeps the line of a rainbow.
         let _ = writeln!(text, "{start}.effect_all = {}", config.edge.as_key());
+    }
+    if config.indicators != Indicators::default() {
+        let _ = writeln!(text, "{start}.indicators = {}", config.indicators);
     }
     let _ = writeln!(text, "{start}.wheel = {}", config.wheel.as_key());
     if !config.keys.is_empty() {
@@ -636,7 +641,9 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+    use crate::control::ControlChange;
     use crate::effects::EffectKind;
+    use crate::indicators::Indicator;
 
     const MOUSE: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
     const HEADSET: DeviceKey = DeviceKey::new(0x1038, 0x12e0);
@@ -685,6 +692,7 @@ mod tests {
             colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
             effect: "wave two #ff0000 #0000ff up 3".parse().unwrap(),
             edge: EdgeLight::Rainbow,
+            indicators: "caps_lock shortcut_lock".parse().unwrap(),
             wheel: crate::control::WheelAction::Zoom,
             keys: [
                 (PartId(57), "key:ctrl+43".parse().unwrap()),
@@ -942,6 +950,40 @@ mod tests {
             let preferences = read_control(&[&format!("effect_all = {word}")]);
             assert_eq!(preferences.control_config(keyboard).edge, edge);
         }
+    }
+
+    #[test]
+    fn control_preferences_keep_the_indicators_of_each_profile() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let lines = [
+            "control.1b1c:1b7d.indicators = caps_lock num_lock\n",
+            "control.1b1c:1b7d.p2.indicators = \n",
+            "control.1b1c:1b7d.p3.color = #00ff00\n",
+        ];
+
+        let mut preferences = Preferences::parse(&lines.concat());
+
+        let profiles = preferences.control_profiles(keyboard);
+        let chosen = profiles
+            .all()
+            .iter()
+            .map(|one| Indicator::ALL.map(|indicator| one.indicators.has(indicator)));
+        // Without a line only the lock is shown, as before there was a choice.
+        assert_eq!(
+            chosen.collect::<Vec<_>>(),
+            [[true, false], [false, false], [false, true]]
+        );
+        let text = preferences.to_text();
+        assert!(lines.iter().all(|line| text.contains(line)), "{text}");
+        assert!(!text.contains("p3.indicators"), "{text}");
+        assert_eq!(Preferences::parse(&text), preferences);
+
+        // A word of a newer version outlives a change on the page.
+        let config = preferences.control_config(keyboard);
+        let change = ControlChange::Indicator(Indicator::ShortcutLock, true);
+        preferences.set_control_config(keyboard, config.with(change));
+        let line = "control.1b1c:1b7d.indicators = caps_lock shortcut_lock num_lock\n";
+        assert!(preferences.to_text().contains(line));
     }
 
     #[test]

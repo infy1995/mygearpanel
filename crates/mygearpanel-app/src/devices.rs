@@ -66,6 +66,7 @@ use crate::app::Msg;
 use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::effects::LightsPicture;
+use crate::indicators::IndicatorStates;
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
     OledInterval, OledMetric, OledPicture, OledSnapshot, render_oled_frame_shifted,
@@ -410,6 +411,12 @@ pub trait Environment {
         false
     }
 
+    /// Tells whether Caps Lock is on. Soon after a key press the answer may still
+    /// be the old one.
+    fn is_caps_lock_on(&self) -> bool {
+        false
+    }
+
     /// Tells whether the user lets Windows show animations.
     fn shows_animations(&self) -> bool {
         true
@@ -579,6 +586,11 @@ impl Environment for SystemEnvironment {
     #[cfg(windows)]
     fn is_app_in_front(&self) -> bool {
         mygearpanel_win::is_app_in_front()
+    }
+
+    #[cfg(windows)]
+    fn is_caps_lock_on(&self) -> bool {
+        mygearpanel_win::is_caps_lock_on()
     }
 
     #[cfg(windows)]
@@ -989,6 +1001,8 @@ pub struct Worker<E, S> {
     lights_in_view: Option<DeviceKey>,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
+    /// What the indicators of the shown keyboard show, as the page knows it.
+    indicators_reported: Option<(DeviceKey, IndicatorStates)>,
     /// Whether its waiting events may be from before its effect came into view,
     /// or from a time when the worker was busy. They are not for the page then.
     has_late_events: bool,
@@ -1040,6 +1054,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_in_view: None,
             lights_in_view: None,
             lights_reported: None,
+            indicators_reported: None,
             has_late_events: false,
             now,
             log: EventLog::off(now),
@@ -1200,6 +1215,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.run_controls();
         self.report_oled();
         self.report_lights();
+        self.report_indicators();
         self.has_late_events |= self.is_late();
         if self.stopped {
             // The UI may have sent a last change while the worker was busy.
@@ -2611,6 +2627,7 @@ const fn is_link_error(error: &Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::VecDeque;
     use std::fs;
     use std::mem;
@@ -2625,8 +2642,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::control::{WHEEL_GATHER, WheelAction};
+    use crate::control::{ControlChange, WHEEL_GATHER, WheelAction};
     use crate::effects::EdgeLight;
+    use crate::indicators::Indicator;
     use crate::key_actions::KeyAction;
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
@@ -3022,6 +3040,10 @@ mod tests {
 
     /// Discovery results and the G HUB state, set by the test.
     #[derive(Default)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "independent answers, set by the tests"
+    )]
     struct FakeEnvironment {
         /// One list per `discover` call; empty after them.
         found: Found,
@@ -3076,6 +3098,10 @@ mod tests {
         refuses_output: bool,
         /// Whether another program has the keyboard focus.
         is_behind: bool,
+        /// Whether Caps Lock is on.
+        caps_lock: bool,
+        /// How often that was asked.
+        caps_lock_reads: Cell<usize>,
         /// Whether Windows shows no animations.
         stands_still: bool,
         /// How long every turn takes.
@@ -3172,6 +3198,11 @@ mod tests {
 
         fn is_app_in_front(&self) -> bool {
             !self.is_behind
+        }
+
+        fn is_caps_lock_on(&self) -> bool {
+            self.caps_lock_reads.update(|reads| reads + 1);
+            self.caps_lock
         }
 
         fn shows_animations(&self) -> bool {
@@ -7439,6 +7470,8 @@ mod tests {
         taken: Option<Vec<PartId>>,
         /// Whether it reports the keys that type.
         is_watched: bool,
+        /// The typing keys whose release it reports.
+        watched_releases: Vec<PartId>,
         /// How long it needs for a picture.
         show_time: Duration,
         /// How every `show` fails but the first one after a start.
@@ -7590,6 +7623,7 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.control.push("stop");
             state.is_watched = false;
+            state.watched_releases.clear();
             state.stop_error.map_or(Ok(()), |error| Err(error()))
         }
 
@@ -7631,6 +7665,10 @@ mod tests {
 
         fn watch_typing(&mut self, is_on: bool) {
             self.state.lock().unwrap().is_watched = is_on;
+        }
+
+        fn watch_releases(&mut self, keys: &[PartId]) {
+            self.state.lock().unwrap().watched_releases = keys.to_vec();
         }
 
         fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> mygearpanel_core::Result<()> {
@@ -10467,5 +10505,346 @@ mod tests {
         harness.turn_at(Duration::from_secs(2));
 
         assert!(harness.kept_view().settings.contains(&brightness(33)));
+    }
+
+    /// Milliseconds after the release of Caps Lock when its state was read.
+    const SETTLED: u64 = 60;
+
+    /// Starts a worker whose keyboard shows Caps Lock and what `text` says.
+    fn caps_lock_harness(dir: &TempDir, text: &str) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = controlled_harness(dir, WheelAction::Nothing);
+        assert_eq!(harness.take_caps_lock_reads(), 0, "it is not shown");
+        harness.send_control(with_caps_lock(text));
+        harness.turn_at(Duration::from_secs(2));
+        harness.turn_at(Duration::from_millis(2000 + SETTLED));
+        take_control_calls(&state);
+        (harness, state)
+    }
+
+    /// Returns choices with the effect `text` and the indicator of Caps Lock.
+    fn with_caps_lock(text: &str) -> ControlConfig {
+        with_effect(text).with(ControlChange::Indicator(Indicator::CapsLock, true))
+    }
+
+    fn color_of_caps_lock(state: &Mutex<KeptState>) -> RgbColor {
+        let state = state.lock().unwrap();
+        state.frame.as_ref().unwrap().color(CAPS_LOCK)
+    }
+
+    impl Harness {
+        fn take_caps_lock_reads(&mut self) -> usize {
+            self.worker.environment.caps_lock_reads.take()
+        }
+
+        /// Takes the states of the indicators reported since the last call.
+        fn take_indicators(&self) -> Vec<(bool, bool)> {
+            let messages = self.take_messages().into_iter();
+            let states = messages.filter_map(|msg| match msg {
+                Msg::IndicatorsChanged(KEPT_KEY, states) => {
+                    Some((states.caps_lock, states.shortcut_lock))
+                }
+                _ => None,
+            });
+            states.collect()
+        }
+    }
+
+    #[test]
+    fn caps_lock_is_read_at_the_start_and_once_after_its_release() {
+        let dir = TempDir::new("caps-lock");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        let white = Indicator::CapsLock.color();
+        assert_eq!(harness.take_caps_lock_reads(), 2, "at once and settled");
+        assert_eq!(state.lock().unwrap().watched_releases, [CAPS_LOCK]);
+
+        // Nothing is read or sent on a timer or because of other keys.
+        harness.worker.environment.caps_lock = true;
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Released(A), InputEvent::Down(G1)],
+            Duration::from_secs(3),
+        );
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Up(G1)],
+            Duration::from_secs(4),
+        );
+        assert_eq!(harness.take_caps_lock_reads(), 0);
+        let released = [InputEvent::Released(CAPS_LOCK)];
+        play(&mut harness, &state, &released, Duration::from_secs(5));
+        assert_eq!(harness.take_caps_lock_reads(), 0, "Windows needs a moment");
+        assert_eq!(take_control_calls(&state), [""; 0]);
+
+        let shown = run_timers(&mut harness, &state, 5001, 9000);
+        assert_eq!((shown, harness.take_caps_lock_reads()), (1, 1));
+        assert_eq!(color_of_caps_lock(&state), white);
+
+        // Without a change nothing is sent.
+        play(&mut harness, &state, &released, Duration::from_secs(10));
+        let shown = run_timers(&mut harness, &state, 10_001, 12_000);
+        assert_eq!((shown, harness.take_caps_lock_reads()), (0, 1));
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life), "no timer stays");
+        assert_eq!(harness.take_outputs().len(), 2, "only G1");
+    }
+
+    #[test]
+    fn caps_lock_is_read_a_second_time_soon_after_every_start() {
+        let dir = TempDir::new("caps-lock-second");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        let pause = |harness: &mut Harness, is_paused, at| {
+            let command = Command::SetSessionPaused(is_paused);
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_secs(at));
+        };
+        // Windows may still give the old answer right after the unlock.
+        pause(&mut harness, true, 3);
+        harness.take_caps_lock_reads();
+        pause(&mut harness, false, 5);
+        assert_eq!(harness.take_caps_lock_reads(), 1);
+        assert_ne!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        harness.worker.environment.caps_lock = true;
+
+        let shown = run_timers(&mut harness, &state, 5001, 9000);
+
+        assert_eq!((shown, harness.take_caps_lock_reads()), (1, 1));
+        assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(5) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life), "no timer stays");
+
+        // Locked again before the second read: nothing is read then.
+        pause(&mut harness, true, 10);
+        pause(&mut harness, false, 11);
+        pause(&mut harness, true, 11);
+        harness.take_caps_lock_reads();
+        harness.turn_at(Duration::from_secs(12));
+        assert_eq!(harness.take_caps_lock_reads(), 0);
+    }
+
+    #[test]
+    fn caps_lock_is_read_again_after_the_unlock_and_a_lost_control() {
+        let dir = TempDir::new("caps-lock-unlock");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        let own = color_of_caps_lock(&state);
+        harness.take_caps_lock_reads();
+        let pause = |harness: &mut Harness, is_paused, at| {
+            let command = Command::SetSessionPaused(is_paused);
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_secs(at));
+        };
+
+        pause(&mut harness, true, 3);
+        harness.worker.environment.caps_lock = true;
+        harness.turn_at(Duration::from_secs(4));
+        assert_eq!(harness.take_caps_lock_reads(), 0, "while it is locked");
+        pause(&mut harness, false, 5);
+        assert_eq!(harness.take_caps_lock_reads(), 1);
+        assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        assert_eq!(state.lock().unwrap().watched_releases, [CAPS_LOCK]);
+
+        harness.worker.environment.caps_lock = false;
+        state.lock().unwrap().control_lost = true;
+        state.lock().unwrap().watched_releases.clear();
+        harness.turn_at(Duration::from_secs(5) + SIGN_OF_LIFE);
+        assert_eq!(harness.take_caps_lock_reads(), 1);
+        assert_eq!(color_of_caps_lock(&state), own);
+        assert_eq!(state.lock().unwrap().watched_releases, [CAPS_LOCK]);
+    }
+
+    #[test]
+    fn caps_lock_without_its_indicator_is_never_read() {
+        let dir = TempDir::new("caps-lock-off");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        harness.worker.environment.caps_lock = true;
+        let released = [InputEvent::Released(CAPS_LOCK)];
+        play(&mut harness, &state, &released, Duration::from_secs(3));
+        run_timers(&mut harness, &state, 3001, 4000);
+        assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        harness.take_caps_lock_reads();
+
+        play(&mut harness, &state, &released, Duration::from_secs(5));
+        harness.send_control(with_effect("static"));
+        run_timers(&mut harness, &state, 5001, 6000);
+        assert_ne!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        play(&mut harness, &state, &released, Duration::from_secs(7));
+        run_timers(&mut harness, &state, 7001, 9000);
+
+        assert_eq!(harness.take_caps_lock_reads(), 0);
+        assert_eq!(state.lock().unwrap().watched_releases, []);
+    }
+
+    #[test]
+    fn caps_lock_sent_by_another_key_is_read_too() {
+        // On Caps Lock itself, on a G key and as a macro.
+        let ways: [(PartId, &str, &str); 4] = [
+            (CAPS_LOCK, "key:14", ""),
+            (CAPS_LOCK, "nothing", ""),
+            (G1, "key:14", ""),
+            (G1, "macro", "once quick 14+0 14-0"),
+        ];
+        for (key, action, recorded) in ways {
+            let dir = TempDir::new("caps-lock-sent");
+            let (mut harness, state) = caps_lock_harness(&dir, "static");
+            let mut config = with_caps_lock("static");
+            config.keys.insert(key, action.parse().unwrap());
+            if !recorded.is_empty() {
+                config.macros.insert(key, recorded.parse().unwrap());
+            }
+            harness.send_control(config);
+            harness.turn_at(Duration::from_secs(3));
+            harness.worker.environment.caps_lock = true;
+            harness.take_caps_lock_reads();
+
+            play(
+                &mut harness,
+                &state,
+                &[InputEvent::Down(key)],
+                Duration::from_secs(4),
+            );
+            play(
+                &mut harness,
+                &state,
+                &[InputEvent::Up(key)],
+                Duration::from_millis(4100),
+            );
+            run_timers(&mut harness, &state, 4101, 5000);
+
+            assert!(
+                (1..=2).contains(&harness.take_caps_lock_reads()),
+                "{action}"
+            );
+            let white = Indicator::CapsLock.color();
+            assert_eq!(color_of_caps_lock(&state), white, "{action}");
+        }
+    }
+
+    #[test]
+    fn caps_lock_released_while_a_macro_is_recorded_is_read() {
+        let dir = TempDir::new("caps-lock-recording");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        harness.worker.environment.caps_lock = true;
+        harness.take_caps_lock_reads();
+
+        start_recording(&mut harness);
+        // It went down before the recording.
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Up(CAPS_LOCK)],
+            Duration::from_secs(4),
+        );
+        run_timers(&mut harness, &state, 4001, 5000);
+
+        assert_eq!(harness.take_caps_lock_reads(), 1);
+        assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+    }
+
+    #[test]
+    fn indicators_lie_over_effects_on_the_keyboard_and_on_the_page() {
+        for text in ["wave rainbow right 3", "glow 3", "ripple 1", "heat"] {
+            let dir = TempDir::new("indicators-effect");
+            let (mut harness, state) = caps_lock_harness(&dir, text);
+            harness.worker.environment.caps_lock = true;
+            harness.look_at_lights(true);
+            harness.turn_at(Duration::from_millis(2500));
+            harness.take_lights();
+
+            let used = [
+                InputEvent::Typed(CAPS_LOCK),
+                InputEvent::Released(CAPS_LOCK),
+            ];
+            play(&mut harness, &state, &used, Duration::from_secs(3));
+            run_timers(&mut harness, &state, 3001, 3000 + SETTLED);
+            harness.take_lights();
+            play(
+                &mut harness,
+                &state,
+                &LOCK_PRESS,
+                Duration::from_millis(3100),
+            );
+            run_timers(&mut harness, &state, 3200, 3600);
+
+            let (white, red) = (Indicator::CapsLock.color(), Indicator::ShortcutLock.color());
+            let colors = |frame: &LightFrame| (frame.color(CAPS_LOCK), frame.color(PartId(114)));
+            let frame = state.lock().unwrap().frame.clone().unwrap();
+            assert_eq!(colors(&frame), (white, red), "{text}");
+            if text != "wave rainbow right 3" {
+                let last = harness.take_lights().pop().flatten().expect(text);
+                assert_eq!(colors(&last), (white, red), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_hears_what_the_indicators_show_only_while_it_is_shown() {
+        let dir = TempDir::new("indicators-page");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        harness.worker.environment.caps_lock = true;
+        let released = [InputEvent::Released(CAPS_LOCK)];
+        play(&mut harness, &state, &released, Duration::from_secs(3));
+        run_timers(&mut harness, &state, 3001, 4000);
+        assert_eq!(harness.take_indicators(), [], "hidden");
+
+        // Another program may have the keyboard focus.
+        harness.worker.environment.is_behind = true;
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.turn_at(Duration::from_secs(5));
+        assert_eq!(harness.take_indicators(), [(true, false)]);
+        harness.turn_at(Duration::from_secs(6));
+        assert_eq!(harness.take_indicators(), [], "only what is new");
+        play(&mut harness, &state, &LOCK_PRESS, Duration::from_secs(7));
+        harness.turn_at(Duration::from_millis(7100));
+        assert_eq!(harness.take_indicators(), [(true, true)]);
+        // Without the control nobody knows them.
+        let pause = |harness: &mut Harness, is_paused, at| {
+            let command = Command::SetSessionPaused(is_paused);
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_millis(at));
+        };
+        pause(&mut harness, true, 7300);
+        assert_eq!(harness.take_indicators(), [(false, false)]);
+        pause(&mut harness, false, 7500);
+        assert_eq!(harness.take_indicators(), [(true, true)]);
+        harness.set_control(false, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(8));
+        assert_eq!(harness.take_indicators(), [(false, false)]);
+    }
+
+    #[test]
+    fn lock_without_its_indicator_works_but_shows_no_red_light() {
+        let dir = TempDir::new("lock-no-indicator");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        let config = with_effect("static");
+        harness.send_control(config.with(ControlChange::Indicator(Indicator::ShortcutLock, false)));
+        harness.turn_at(Duration::from_secs(2));
+        let before = state.lock().unwrap().frame.clone();
+        take_control_calls(&state);
+
+        press_lock(&mut harness, &state);
+
+        assert_eq!(locked(&state), Some(vec![Shortcut::WindowsKey]));
+        assert_eq!(state.lock().unwrap().frame, before);
+        assert_eq!(take_control_calls(&state), [""; 0]);
+    }
+
+    #[test]
+    fn log_never_tells_of_caps_lock() {
+        let dir = TempDir::new("caps-lock-log");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+
+        harness.worker.environment.caps_lock = true;
+        let released = [InputEvent::Released(CAPS_LOCK)];
+        play(&mut harness, &state, &released, Duration::from_secs(3));
+        run_timers(&mut harness, &state, 3001, 4000);
+
+        assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
     }
 }

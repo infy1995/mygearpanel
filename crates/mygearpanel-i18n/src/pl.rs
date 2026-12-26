@@ -313,6 +313,8 @@ pub(crate) const PL: Strings = Strings {
     edge_lights: "Krawędź, logo, pokrętło",
     edge_own_colors: "Własne kolory",
     edge_like_keys: "Jak klawisze",
+    indicators: "Wskaźniki",
+    indicators_hint: "Wskaźnik to klawisz, który pokazuje stan, ponad Twoimi kolorami i efektami. Klawisz Caps Lock świeci na biało, gdy włączone są wielkie litery; wśród białych klawiszy nie będzie się wyróżniać. Kłódka świeci na czerwono, gdy skróty są zablokowane. Jeśli Caps Lock przełączy coś innego, na przykład inna klawiatura lub program, ta klawiatura zauważy to, gdy następnym razem naciśniesz na niej Caps Lock.",
     part_profile: "Profil",
     part_wheel_ring: "Obwódka",
     part_lock: "Blokada",

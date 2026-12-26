@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
 use crate::effects::{EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
+use crate::indicators::{Indicator, IndicatorStates, Indicators};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 use crate::macros::{Macro, PlayMode};
 
@@ -33,9 +34,6 @@ const VOLUME_DOWN: u16 = 0xAE;
 const VOLUME_UP: u16 = 0xAF;
 const NEXT_TRACK: u16 = 0xB0;
 const PREVIOUS_TRACK: u16 = 0xB1;
-
-/// Color of the light of the lock button while the shortcuts are locked.
-const LOCKED_COLOR: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
 
 /// Color of the lights until the user picks one.
 const DEFAULT_COLOR: RgbColor = RgbColor::new(0x00, 0xCC, 0xFF);
@@ -161,6 +159,8 @@ pub struct ControlConfig {
     pub effect: LightEffect,
     /// What the edge, the logo and the wheel show.
     pub edge: EdgeLight,
+    /// The keys that show a state, over everything else.
+    pub indicators: Indicators,
     /// What the wheel does.
     pub wheel: WheelAction,
     /// Keys that do something else than usual.
@@ -180,6 +180,7 @@ impl Default for ControlConfig {
             colors: BTreeMap::new(),
             effect: LightEffect::default(),
             edge: EdgeLight::default(),
+            indicators: Indicators::default(),
             wheel: WheelAction::default(),
             keys: BTreeMap::new(),
             macros: BTreeMap::new(),
@@ -201,6 +202,8 @@ pub enum ControlChange {
     Effect(LightEffect),
     /// What the edge, the logo and the wheel show.
     Edge(EdgeLight),
+    /// Whether a key shows a state.
+    Indicator(Indicator, bool),
     /// What the wheel does.
     Wheel(WheelAction),
     /// What a key does; `None` is its usual work.
@@ -237,6 +240,9 @@ impl ControlConfig {
             }
             ControlChange::Effect(effect) => self.effect = effect,
             ControlChange::Edge(edge) => self.edge = edge,
+            ControlChange::Indicator(indicator, is_on) => {
+                self.indicators = self.indicators.with(indicator, is_on);
+            }
             ControlChange::Wheel(wheel) => self.wheel = wheel,
             ControlChange::Key(part, Some(action)) => {
                 self.keys.insert(part, action);
@@ -317,13 +323,13 @@ impl ControlConfig {
     }
 
     /// Returns what the lights of a keyboard with `layout` show `elapsed`
-    /// after the start, with its shortcuts locked or not and
+    /// after the start, with the `states` that its indicators show and
     /// after the last `presses` of keys.
     #[must_use]
     pub fn picture(
         &self,
         layout: &KeyboardLayout,
-        is_locked: bool,
+        states: IndicatorStates,
         elapsed: impl Into<Elapsed>,
         presses: &[Press],
     ) -> Picture {
@@ -333,10 +339,8 @@ impl ControlConfig {
             edge: self.edge,
         };
         let mut picture = scene.picture(&self.frame(layout), elapsed, presses);
-        // It says what works, so no effect may hide it.
-        if let Some(button) = layout.lock_button.filter(|_| is_locked) {
-            picture.frame.set(button, LOCKED_COLOR);
-        }
+        // They say what works, so no effect may hide them.
+        self.indicators.paint(layout, states, &mut picture.frame);
         picture
     }
 }
@@ -561,26 +565,40 @@ mod tests {
     }
 
     #[test]
-    fn control_config_shows_the_lock_on_its_button_in_every_effect() {
+    fn control_config_shows_the_indicators_over_every_effect_and_color() {
         let layout = &mygearpanel_devices::K100_LAYOUT;
-        let lock = PartId(114);
+        let own = RgbColor::new(0, 255, 0);
         for kind in EffectKind::ALL {
-            let effect = LightEffect {
-                kind,
-                ..LightEffect::default()
-            };
-            let config = ControlConfig::default()
-                .with(ControlChange::Effect(effect))
-                .with(ControlChange::Edge(EdgeLight::LikeKeys));
-            let at = Duration::from_millis(1000);
-            let presses = [Press::new(lock, at)];
-            let color = |is_locked| {
-                let picture = config.picture(layout, is_locked, at, &presses);
-                picture.frame.color(lock)
-            };
+            for indicator in Indicator::ALL {
+                let part = indicator.part(layout).unwrap();
+                let effect = LightEffect {
+                    kind,
+                    ..LightEffect::default()
+                };
+                let config = ControlConfig::default()
+                    .with(ControlChange::Paint([part].into(), own))
+                    .with(ControlChange::Effect(effect))
+                    .with(ControlChange::Edge(EdgeLight::LikeKeys))
+                    .with(ControlChange::Indicator(indicator, true));
+                let at = Duration::from_millis(1000);
+                // Not just now: a spark is white at first.
+                let presses = [Press::new(part, Duration::from_millis(700))];
+                let color = |config: &ControlConfig, states| {
+                    let picture = config.picture(layout, states, at, &presses);
+                    picture.frame.color(part)
+                };
+                let none = IndicatorStates::default();
+                let all = IndicatorStates {
+                    caps_lock: true,
+                    shortcut_lock: true,
+                };
 
-            assert_eq!(color(true), LOCKED_COLOR, "{kind:?}");
-            assert_ne!(color(false), LOCKED_COLOR, "{kind:?}");
+                assert_eq!(color(&config, all), indicator.color(), "{kind:?}");
+                assert_ne!(color(&config, none), indicator.color(), "{kind:?}");
+                let without = config.clone();
+                let without = without.with(ControlChange::Indicator(indicator, false));
+                assert_eq!(color(&without, all), color(&config, none), "{kind:?}");
+            }
         }
     }
 }

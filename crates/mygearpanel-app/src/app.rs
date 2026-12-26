@@ -25,6 +25,7 @@ use crate::devices::{
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
+use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page::{self, ControlledLights, LightsView};
@@ -231,6 +232,8 @@ pub struct Model {
     /// user typed, so they go as soon as the effect is not in view or the
     /// window loses the keyboard focus.
     pub lights_picture: Option<LightsPicture>,
+    /// What the indicators of the keyboard shown last show.
+    pub indicators: Option<(DeviceKey, IndicatorStates)>,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
     /// The key whose macro is being recorded. Only the device worker knows
@@ -387,6 +390,8 @@ pub enum Msg {
     /// A keyboard shows this after a key was pressed while its effect is in
     /// view; `None` if that does not follow the keys any more.
     LightsChanged(Option<LightsPicture>),
+    /// The indicators of the keyboard whose page is shown show this now.
+    IndicatorsChanged(DeviceKey, IndicatorStates),
     /// The user changed whether or how MyGearPanel controls a keyboard.
     ChangeControl(DeviceKey, ControlChange),
     /// The user did something with the profiles of a keyboard, on the page or
@@ -488,6 +493,8 @@ pub enum HelpTopic {
     ShortcutLock,
     /// Picking keys on the drawing of a keyboard.
     KeyColors,
+    /// The indicators of a keyboard.
+    Indicators,
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -613,6 +620,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::OledChanged(picture) => show_oled(model, picture),
         Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
+        Msg::IndicatorsChanged(device, states) => show_indicators(model, device, states),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Profile(device, msg) => change_profile(model, device, msg),
         Msg::Drawing(msg) => change_drawing(model, &msg),
@@ -628,6 +636,9 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
 /// Shows the controls of `shown` below the drawing of the lights.
 fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
     model.lights_view = Some(shown);
+    if model.open_help == Some(HelpTopic::Indicators) {
+        model.open_help = None;
+    }
     Effect::None
 }
 
@@ -663,6 +674,12 @@ fn show_pressed_keys(model: &mut Model, picture: Option<LightsPicture>) -> Effec
         model.pressed_effect = in_view;
     }
     model.lights_picture = picture;
+    Effect::None
+}
+
+/// Shows `states` on the indicators of the drawing of `device`.
+const fn show_indicators(model: &mut Model, device: DeviceKey, states: IndicatorStates) -> Effect {
+    model.indicators = Some((device, states));
     Effect::None
 }
 
@@ -1688,11 +1705,17 @@ fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> Contro
         None if model.pressed_effect.is_some() => Presses::Over,
         None => Presses::Samples,
     };
+    let shown = model.device_views.get(model.selected_device);
+    let states = model
+        .indicators
+        .filter(|(key, _)| shown.is_some_and(|view| view.key == *key))
+        .map(|(_, states)| states);
     ControlledLights {
         control,
         selection: &model.selection,
         shown: model.lights_view,
         presses,
+        states: states.unwrap_or_default(),
     }
 }
 

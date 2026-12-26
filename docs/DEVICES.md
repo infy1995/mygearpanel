@@ -94,8 +94,15 @@ which keys you press often: for it MyGearPanel remembers how warm each key is, u
 it is cold again after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
 never saved or logged. The edge, the logo and the ring of the
 wheel keep their own colors, do what the keys do, or have a rainbow that runs
-around the keyboard whatever the keys do. The drawing
-on the tab "Lighting" shows the colors and the chosen effect as they move. For the
+around the keyboard whatever the keys do. Two indicators can lie over
+all that: the Caps Lock key is white while capital letters are on (off until you
+switch it on), and the padlock is red while the shortcuts are locked (on until you
+switch it off). MyGearPanel asks Windows for the state of Caps Lock when it takes
+control and when you used the key on this keyboard, so it notices a change made by
+anything else, such as another keyboard or program, only the next time. Among white
+keys the white Caps Lock key does not stand out. The drawing
+on the tab "Lighting" shows the colors and the chosen effect as they move, and an
+indicator lit only while it is lit on the keyboard. For the
 effects that follow the keys it shows sample keys until you press one while the
 window of MyGearPanel is active, and then the same lights as the keyboard. It
 never shows what you type in other windows, also not when you come back while

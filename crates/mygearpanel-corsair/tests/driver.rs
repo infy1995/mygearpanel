@@ -1045,3 +1045,51 @@ fn key_that_types_again_while_it_is_held_is_no_press() {
     assert!(!inputs.contains(&InputEvent::Typed(a)));
     assert_eq!(keyboard.0.borrow().silent, [0; 0]);
 }
+
+#[test]
+fn watch_releases_reports_only_these_keys_and_no_press() {
+    let (a, caps_lock) = (PartId(4), PartId(57));
+    let none = [0x00, 0x00, 0x02];
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    let requests = keyboard.commands().len();
+
+    driver.watch_releases(&[caps_lock]);
+    let mut both = only_down(a.0);
+    both[3 + 57 / 8] |= 1 << (57 % 8);
+    keyboard.report_event(&both);
+    assert!(inputs_of(&mut driver).is_empty(), "it is held");
+    keyboard.report_event(&only_down(a.0));
+    keyboard.report_event(&none);
+
+    let inputs = inputs_of(&mut driver);
+    assert_eq!(inputs, [InputEvent::Released(caps_lock)]);
+    assert_eq!(keyboard.commands().len(), requests, "nothing is sent");
+
+    // Once it does not type, its release is told as that of a button.
+    driver.take_keys(&[caps_lock]).unwrap();
+    keyboard.report_event(&only_down(caps_lock.0));
+    keyboard.report_event(&none);
+    let inputs = inputs_of(&mut driver);
+    assert_eq!(
+        inputs,
+        [InputEvent::Down(caps_lock), InputEvent::Up(caps_lock)]
+    );
+}
+
+#[test]
+fn watch_releases_ends_with_the_control() {
+    let caps_lock = PartId(57);
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.watch_releases(&[caps_lock]);
+
+    driver.stop().unwrap();
+    driver.start().unwrap();
+    keyboard.report_event(&only_down(caps_lock.0));
+    keyboard.report_event(&[0x00, 0x00, 0x02]);
+
+    assert_eq!(inputs_of(&mut driver), []);
+}

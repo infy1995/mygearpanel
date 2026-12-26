@@ -682,6 +682,11 @@ pub struct Strings {
     pub edge_own_colors: &'static str,
     /// The edge, the logo and the wheel take part in the effect.
     pub edge_like_keys: &'static str,
+    /// Name of the keys that show a state, e.g. that Caps Lock is on:
+    /// "Indicators".
+    pub indicators: &'static str,
+    /// Explanation of the indicators.
+    pub indicators_hint: &'static str,
     /// The profile button on the drawing of a keyboard: "Profile".
     pub part_profile: &'static str,
     /// The light around the wheel on the drawing: "Ring".

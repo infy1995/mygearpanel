@@ -16,12 +16,13 @@ use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
     PixelScreen, Slider, Switch, Tile, Tiles,
 };
-use mygearpanel_ui::{Color, Element, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
 use crate::effects::{Direction, EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, preview};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
@@ -36,8 +37,15 @@ const RING_PART: f32 = 1.0 / 7.0;
 /// smallest window.
 const EFFECT_COLUMNS: usize = 5;
 
+/// What the indicator of Caps Lock is called, the same in every language.
+const CAPS_LOCK: &str = "Caps Lock";
+
 /// What a small screen on a drawing says, the same in every language.
 const SCREEN: &str = "OLED";
+
+/// The place of the sample of a key, in the unit of a layout: a letter key is 100
+/// wide, Caps Lock is wider.
+const KEY_SAMPLE: (u16, u16) = (175, 100);
 
 /// What the tabs of a keyboard need besides the device.
 #[derive(Debug, Clone, Copy)]
@@ -208,6 +216,8 @@ pub enum LightsView {
     Colors,
     /// The effect and its options.
     Effect,
+    /// The keys that show a state.
+    Indicators,
 }
 
 /// What the page shows of the lights of a keyboard that MyGearPanel controls.
@@ -220,6 +230,8 @@ pub(crate) struct ControlledLights<'a> {
     /// The controls the user asked for; without that, those of what the
     /// lights do now.
     pub shown: Option<LightsView>,
+    /// What the indicators show now; all off while nobody knows.
+    pub states: IndicatorStates,
     /// The pressed keys that an effect on the drawing answers.
     pub presses: Presses<'a>,
 }
@@ -233,7 +245,7 @@ impl ControlledLights<'_> {
     /// Tells whether the drawing shows the effect: the user's own colors stand
     /// still while they are being chosen.
     pub fn shows_effect(&self) -> bool {
-        self.view() == LightsView::Effect && self.has_effect()
+        self.view() != LightsView::Colors && self.has_effect()
     }
 
     /// Returns the controls that the page shows.
@@ -262,7 +274,7 @@ pub(crate) fn lighting_tab(
         if lights.control.enabled {
             vec![
                 drawing_card(view, layout, lights, state.help, strings),
-                lights_card(view, layout, lights, brightness, strings),
+                lights_card(view, layout, lights, brightness, state.help, strings),
             ]
         } else {
             let take_over = take_over_card(view, state.help, strings);
@@ -499,25 +511,34 @@ fn drawing_card(
     strings: &Strings,
 ) -> Element<Msg> {
     let ControlledLights {
-        control, selection, ..
+        control,
+        selection,
+        states,
+        ..
     } = lights;
     let enabled = view.connection.is_some();
     let picked = selection.parts();
-    let own = control.frame(layout);
+    let indicators = control.indicators.clone();
+    let cover = move |frame: &mut LightFrame| indicators.paint(layout, states, frame);
+    let covered = |frame: &LightFrame| {
+        let mut frame = frame.clone();
+        cover(&mut frame);
+        lights_map(layout, Some(&frame), picked, strings)
+    };
     let map = match lights.presses {
         // The device worker sends the next picture.
-        Presses::Real(picture) => lights_map(layout, Some(&picture.frame), picked, strings),
+        Presses::Real(picture) => covered(&picture.frame),
         presses => {
-            let map = lights_map(layout, Some(&own), picked, strings);
+            let own = control.frame(layout);
+            let map = covered(&own);
             if enabled && lights.shows_effect() {
-                let has_samples = matches!(presses, Presses::Samples);
-                map.moving(preview(
+                let scene = Scene {
                     layout,
-                    control.effect,
-                    control.edge,
-                    own,
-                    has_samples,
-                ))
+                    effect: control.effect,
+                    edge: control.edge,
+                };
+                let has_samples = matches!(presses, Presses::Samples);
+                map.moving(preview(scene, own, cover, has_samples))
             } else {
                 map
             }
@@ -591,13 +612,14 @@ pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
     .into()
 }
 
-/// Returns the card with the controls of the colors or of the effect. It is as
-/// tall as the taller of both, so nothing moves with a choice.
+/// Returns the card with the controls of the colors, of the effect or of the
+/// indicators. It is as tall as the tallest of them, so nothing moves with a choice.
 fn lights_card(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     brightness: Brightness,
+    help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
     let ControlledLights {
@@ -605,13 +627,17 @@ fn lights_card(
     } = lights;
     let enabled = view.connection.is_some();
     let shown = lights.view();
-    let options = [
+    let views = [
         (strings.effect_colors, LightsView::Colors),
         (strings.effect, LightsView::Effect),
-    ]
-    .map(|(name, shown)| (name.to_owned(), Msg::ShowLights(shown)));
-    let selected = usize::from(shown == LightsView::Effect);
-    let mut head = vec![Choices::new(options, selected).into(), Element::spacer()];
+        (strings.indicators, LightsView::Indicators),
+    ];
+    let selected = views.iter().position(|&(_, view)| view == shown);
+    let options = views.map(|(name, view)| (name.to_owned(), Msg::ShowLights(view)));
+    let mut head = vec![
+        Choices::new(options, selected.unwrap_or(usize::MAX)).into(),
+        Element::spacer(),
+    ];
     match shown {
         LightsView::Colors => {
             let text = selection_text(layout, control, selection, strings);
@@ -622,6 +648,14 @@ fn lights_card(
             }
         }
         LightsView::Effect => {}
+        LightsView::Indicators => {
+            let topic = HelpTopic::Indicators;
+            let is_open = help == Some(topic);
+            let toggle = Msg::ToggleHelp(topic);
+            let button = HelpButton::new(strings.indicators_hint, is_open, toggle);
+            // The card above has such a button too.
+            head.push(Element::from(button).key("indicators help"));
+        }
     }
     // The wave with two colors has every option there is.
     let tallest = LightEffect {
@@ -633,6 +667,7 @@ fn lights_card(
     let body = match shown {
         LightsView::Colors => colors(),
         LightsView::Effect => effect_rows(view, layout, control, control.effect, strings),
+        LightsView::Indicators => indicator_rows(view, layout, control, strings),
     };
     let body = Element::column(body).spacing(Space::M);
     let others = [
@@ -644,6 +679,60 @@ fn lights_card(
         .child(titled_row(head))
         .child(body.room_for(others.into()))
         .into()
+}
+
+/// Returns a switch for each indicator that the keyboard has, after a sample of
+/// its key as it looks then.
+fn indicator_rows(
+    view: &DeviceView,
+    layout: &'static KeyboardLayout,
+    control: &ControlConfig,
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
+    let enabled = view.connection.is_some();
+    let row = |indicator: Indicator| {
+        let part = indicator.part(layout)?;
+        let part = layout.parts().find(|one| one.id == part)?;
+        let name = match indicator {
+            Indicator::CapsLock => CAPS_LOCK,
+            Indicator::ShortcutLock => strings.shortcut_lock,
+        };
+        let is_on = control.indicators.has(indicator);
+        let switch = Switch::new(name, is_on);
+        let switch = if enabled {
+            let change = ControlChange::Indicator(indicator, !is_on);
+            switch.on_toggle(Msg::ChangeControl(view.key, change))
+        } else {
+            switch
+        };
+        let row = vec![
+            key_sample(part, indicator.color(), enabled, strings),
+            Element::from(switch).width(Length::Fill),
+        ];
+        Some(titled_row(row).key(name))
+    };
+    Indicator::ALL.into_iter().filter_map(row).collect()
+}
+
+/// Returns `part` of a keyboard alone, as the drawing shows it with a light of
+/// `color`, but as wide as every other sample.
+fn key_sample(
+    part: &KeyboardPart,
+    color: RgbColor,
+    enabled: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let (width, height) = KEY_SAMPLE;
+    let place = Place {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let key = map_part(&KeyboardPart { place, ..*part }, strings);
+    let size = Size::new(f32::from(width), f32::from(height));
+    let sample = PartMap::new(size, vec![key.light(Some(ui_color(color)))]);
+    Element::from(sample.enabled(enabled)).width_from_theme(|theme| theme.metrics.key_sample_width)
 }
 
 /// Returns the rows that choose the color of what is picked, and the
