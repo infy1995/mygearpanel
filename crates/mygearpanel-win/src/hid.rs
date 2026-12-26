@@ -21,7 +21,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     GUID_DEVINTERFACE_HID, HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData,
-    HidD_GetAttributes, HidD_GetPreparsedData, HidD_SetFeature, HidP_GetCaps, PHIDP_PREPARSED_DATA,
+    HidD_GetAttributes, HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature,
+    HidP_GetCaps, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_BAD_COMMAND, ERROR_DEVICE_NOT_CONNECTED, ERROR_FILE_NOT_FOUND, ERROR_GEN_FAILURE,
@@ -59,6 +60,10 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// plugged in between asking for its size and reading it.
 const LIST_ATTEMPTS: usize = 3;
 
+/// The longest product name a USB device can give, 126 UTF-16 units, and
+/// its terminating zero.
+const PRODUCT_UNITS: usize = 127;
+
 /// The device interface class of all HID interfaces.
 static HID_CLASS: GUID = GUID_DEVINTERFACE_HID;
 
@@ -91,6 +96,32 @@ impl HidDeviceInfo {
     #[must_use]
     pub fn interface_id(&self) -> String {
         interface_id(&self.path)
+    }
+
+    /// Asks the device for its product name.
+    ///
+    /// Not part of the listing ([`hid_devices`]), which stays as fast as it
+    /// is: only a caller that needs the name pays for the question. `None`
+    /// if the device has no name, or the interface cannot be opened or does
+    /// not answer.
+    #[must_use]
+    pub fn read_product(&self) -> Option<String> {
+        // No access rights, as in `device_info`: enough to ask for a string.
+        let handle = open_path(&self.path, 0, FILE_FLAGS_AND_ATTRIBUTES(0)).ok()?;
+        let mut buffer = [0_u16; PRODUCT_UNITS];
+        // SAFETY: `handle` is open; `buffer` is a live local, and the length
+        // given is its size in bytes.
+        let ok = unsafe {
+            HidD_GetProductString(
+                raw(&handle),
+                buffer.as_mut_ptr().cast::<c_void>(),
+                size_of_u32::<[u16; PRODUCT_UNITS]>(),
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        product_text(&buffer)
     }
 }
 
@@ -767,6 +798,13 @@ fn pad_report(report: &[u8], length: usize) -> mygearpanel_core::Result<Vec<u8>>
     Ok(padded)
 }
 
+/// Returns the text of a product name buffer, up to its first zero, or
+/// `None` if that leaves nothing.
+fn product_text(buffer: &[u16]) -> Option<String> {
+    let units = buffer.split(|&unit| unit == 0).next()?;
+    (!units.is_empty()).then(|| String::from_utf16_lossy(units))
+}
+
 /// Splits a list of null-terminated UTF-16 strings that ends with an empty
 /// string (a "multi-sz") into its strings.
 fn split_multi_sz(buffer: &[u16]) -> Vec<String> {
@@ -923,6 +961,22 @@ mod tests {
     const RECEIVER_CONSUMER: &str = r"\\?\HID#VID_046D&PID_C54D&MI_01&Col02#7&2b3c4d5e&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
     const RECEIVER_MOUSE: &str =
         r"\\?\HID#VID_046D&PID_C54D&MI_00#7&3c4d5e6f&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+
+    #[test]
+    fn product_text_ends_at_the_first_zero_and_empty_is_none() {
+        let mut buffer = [0_u16; 127];
+        for (unit, letter) in buffer
+            .iter_mut()
+            .zip("ALU104 Onionite WH 2.4G".encode_utf16())
+        {
+            *unit = letter;
+        }
+        assert_eq!(
+            product_text(&buffer).as_deref(),
+            Some("ALU104 Onionite WH 2.4G")
+        );
+        assert_eq!(product_text(&[0; 127]), None);
+    }
 
     #[test]
     fn interface_id_of_collections_of_one_interface_is_equal() {
