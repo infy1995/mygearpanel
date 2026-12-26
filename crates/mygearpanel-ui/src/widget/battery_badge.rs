@@ -5,7 +5,8 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
-/// Battery level in percent at or below which a discharging battery is low.
+/// Battery level in percent at or below which a discharging battery is low,
+/// unless the user chose another one (see [`BatteryBadge::low_at`]).
 pub const LOW_BATTERY_PERCENT: u8 = 20;
 
 /// Size of a [`BatteryBadge`] in DIPs; fixed, wide enough for "100%".
@@ -43,6 +44,7 @@ pub struct BatteryBadge {
     percent: u8,
     charging: bool,
     connected: bool,
+    low_at: u8,
 }
 
 impl BatteryBadge {
@@ -55,6 +57,16 @@ impl BatteryBadge {
             percent: if percent > 100 { 100 } else { percent },
             charging,
             connected: true,
+            low_at: LOW_BATTERY_PERCENT,
+        }
+    }
+
+    /// Returns the badge of a battery that is low from `percent` down.
+    #[must_use]
+    pub const fn low_at(self, percent: u8) -> Self {
+        Self {
+            low_at: percent,
+            ..self
         }
     }
 
@@ -72,7 +84,7 @@ impl BatteryBadge {
     const fn level_color(self, theme: &Theme) -> Color {
         if self.charging {
             theme.colors.success
-        } else if is_low(self.percent, self.charging) {
+        } else if is_low(self.percent, self.charging, self.low_at) {
             theme.colors.danger
         } else {
             theme.colors.accent
@@ -113,7 +125,7 @@ impl Draw for BatteryBadge {
 
         let mut style = theme.text_style(TextRole::Body).aligned(TextAlign::End);
         style.color = content;
-        if self.connected && is_low(self.percent, self.charging) {
+        if self.connected && is_low(self.percent, self.charging, self.low_at) {
             style.color = colors.danger;
         }
         let text = Rect::new(
@@ -132,11 +144,11 @@ impl<Msg> From<BatteryBadge> for Element<Msg> {
     }
 }
 
-/// Returns whether a battery at `percent` is low: at or below
-/// [`LOW_BATTERY_PERCENT`] and not charging.
+/// Returns whether a battery at `percent` is low: at or below `low_at` and not
+/// charging.
 #[must_use]
-pub const fn is_low(percent: u8, charging: bool) -> bool {
-    percent <= LOW_BATTERY_PERCENT && !charging
+pub const fn is_low(percent: u8, charging: bool, low_at: u8) -> bool {
+    percent <= low_at && !charging
 }
 
 /// Fills the badge `rect` with `color` from its left edge to `end`.
@@ -400,8 +412,22 @@ mod tests {
 
     #[test]
     fn is_low_threshold() {
-        assert!(is_low(20, false));
-        assert!(!is_low(21, false));
-        assert!(!is_low(5, true));
+        assert!(is_low(20, false, 20));
+        assert!(!is_low(21, false, 20));
+        assert!(is_low(21, false, 30));
+        assert!(!is_low(5, true, 20));
+    }
+
+    #[test]
+    fn battery_badge_is_red_from_the_chosen_level_down() {
+        let theme = Theme::dark();
+        let color_at = |percent| {
+            let badge = BatteryBadge::new(Glyph::MOUSE, percent, false).low_at(10);
+            let (_, canvas) = render::<u8>(badge, BATTERY_BADGE_SIZE, None);
+            text_color(canvas.calls())
+        };
+
+        assert_eq!(color_at(11), Some(theme.colors.text));
+        assert_eq!(color_at(10), Some(theme.colors.danger));
     }
 }

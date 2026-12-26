@@ -631,6 +631,7 @@ fn taskbar_switch_on_the_device_page_is_saved() {
     let key = mouse().key;
     let strings = app.strings();
     assert!(app.model().preferences.show_on_taskbar(key));
+    app.click(strings.battery);
 
     app.click(strings.show_on_taskbar);
     assert!(!app.model().preferences.show_on_taskbar(key));
@@ -638,6 +639,10 @@ fn taskbar_switch_on_the_device_page_is_saved() {
 
     app.click(strings.show_on_taskbar);
     assert!(app.model().preferences.show_on_taskbar(key));
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+
+    app.click("15");
+    assert_eq!(app.model().preferences.low_battery(key), 15);
     assert_eq!(app.effects(), vec![Effect::SavePreferences]);
 }
 

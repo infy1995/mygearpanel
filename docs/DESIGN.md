@@ -164,8 +164,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Warnings** show only while they apply: one line with an icon under the
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
   e.g. while a high polling rate is chosen.
-- **Below the cards** of the device come the settings of the app, such as the
-  battery on the taskbar.
+- **The Battery tab** of every device with a battery holds all about it, also
+  what the app does with the level (when it is low, the taskbar). It works the
+  same while the device is not connected. It stands last, only before the
+  "Device" tab.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`
@@ -246,7 +248,7 @@ the device glyph on the left and the right-aligned percent. Nothing bright
 marks the end of the fill, because it would cross the text. It shows only the
 battery, no name; the name and level are in the widget's native tooltip on
 hover.
-States: normal, accent fill; low (percent at or below 20 and not charging,
-`LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
+States: normal, accent fill; low (not charging, percent at or below the level
+the user chose for the device, at first `LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
 bolt; not connected, no fill and no bolt, the glyph and the last percent muted,
 never red.

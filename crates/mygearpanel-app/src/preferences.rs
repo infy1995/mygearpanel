@@ -15,7 +15,8 @@
 //! first.
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
-//! hidden. Blank lines and `#` comments are skipped; any other line this
+//! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
+//! another level than usual. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
@@ -28,6 +29,7 @@ use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 
 use mygearpanel_core::{PartId, RgbColor, Shortcut};
+use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
@@ -41,6 +43,7 @@ use crate::settings_store::DeviceKey;
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
 const TASKBAR_PREFIX: &str = "taskbar.";
+const LOW_BATTERY_PREFIX: &str = "low_battery.";
 const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
 
@@ -71,6 +74,8 @@ pub struct Preferences {
     pub start_with_windows: bool,
     /// Devices whose taskbar widget the user switched off.
     hidden_widgets: BTreeSet<DeviceKey>,
+    /// The low battery level of devices for which the user chose one.
+    low_battery: BTreeMap<DeviceKey, u8>,
     /// Per-device OLED live display settings.
     oled: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
@@ -87,6 +92,7 @@ impl fmt::Debug for Preferences {
             close_to_tray,
             start_with_windows,
             hidden_widgets,
+            low_battery,
             oled,
             control,
             unknown_lines,
@@ -95,6 +101,7 @@ impl fmt::Debug for Preferences {
             .field("close_to_tray", close_to_tray)
             .field("start_with_windows", start_with_windows)
             .field("hidden_widgets", hidden_widgets)
+            .field("low_battery", low_battery)
             .field("oled", oled)
             .field("control", control)
             .field("unknown_lines", &unknown_lines.len())
@@ -108,6 +115,7 @@ impl Default for Preferences {
             close_to_tray: true,
             start_with_windows: true,
             hidden_widgets: BTreeSet::new(),
+            low_battery: BTreeMap::new(),
             oled: BTreeMap::new(),
             control: BTreeMap::new(),
             unknown_lines: Vec::new(),
@@ -202,6 +210,14 @@ impl Preferences {
         if let Some(rest) = key.strip_prefix(CONTROL_PREFIX) {
             return apply_control(control, rest, value).is_some();
         }
+        if let Some(device) = key.strip_prefix(LOW_BATTERY_PREFIX) {
+            let percent = value.parse().ok().filter(|percent| *percent <= 100);
+            let Some((device, percent)) = device.parse().ok().zip(percent) else {
+                return false;
+            };
+            self.set_low_battery(device, percent);
+            return true;
+        }
         let Some(on) = parse_bool(value) else {
             return false;
         };
@@ -270,7 +286,7 @@ impl Preferences {
     }
 
     /// Renders the file text: `close_to_tray`, `start_with_windows`, the
-    /// hidden devices sorted, per-device OLED and control settings sorted,
+    /// hidden devices and the low battery levels sorted, per-device OLED and control settings sorted,
     /// then the lines that were not understood.
     #[must_use]
     pub fn to_text(&self) -> String {
@@ -281,6 +297,9 @@ impl Preferences {
         for device in &self.hidden_widgets {
             // Writing to a `String` cannot fail.
             let _ = writeln!(text, "{TASKBAR_PREFIX}{device} = false");
+        }
+        for (device, percent) in &self.low_battery {
+            let _ = writeln!(text, "{LOW_BATTERY_PREFIX}{device} = {percent}");
         }
         for (device, config) in &self.oled {
             let _ = writeln!(text, "{OLED_PREFIX}{device}.enabled = {}", config.enabled);
@@ -401,6 +420,24 @@ impl Preferences {
             self.hidden_widgets.remove(&device);
         } else {
             self.hidden_widgets.insert(device);
+        }
+    }
+
+    /// Returns the level in percent from which down the battery of `device`
+    /// is low ([`LOW_BATTERY_PERCENT`] unless the user chose another one).
+    #[must_use]
+    pub fn low_battery(&self, device: DeviceKey) -> u8 {
+        let chosen = self.low_battery.get(&device).copied();
+        chosen.unwrap_or(LOW_BATTERY_PERCENT)
+    }
+
+    /// Sets the level in percent from which down the battery of `device` is
+    /// low.
+    pub fn set_low_battery(&mut self, device: DeviceKey, percent: u8) {
+        if percent == LOW_BATTERY_PERCENT {
+            self.low_battery.remove(&device);
+        } else {
+            self.low_battery.insert(device, percent);
         }
     }
 }
@@ -1216,6 +1253,33 @@ mod tests {
 
         assert_eq!(Preferences::load(&path, || true).content, preferences);
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn low_battery_only_another_level_is_written_and_read_back() {
+        let mouse = DeviceKey::new(0x046d, 0x40a9);
+        let mut preferences = Preferences::default();
+        assert_eq!(preferences.low_battery(mouse), 20);
+
+        preferences.set_low_battery(mouse, 15);
+        let text = preferences.to_text();
+
+        assert!(text.contains("low_battery.046d:40a9 = 15"), "{text}");
+        assert_eq!(Preferences::parse(&text), preferences);
+
+        preferences.set_low_battery(mouse, 20);
+
+        assert_eq!(preferences, Preferences::default());
+    }
+
+    #[test]
+    fn low_battery_level_that_is_no_percent_is_kept_but_not_used() {
+        let line = "low_battery.046d:40a9 = 200";
+
+        let preferences = Preferences::parse(line);
+
+        assert_eq!(preferences.low_battery(DeviceKey::new(0x046d, 0x40a9)), 20);
+        assert!(preferences.to_text().contains(line));
     }
 
     #[test]

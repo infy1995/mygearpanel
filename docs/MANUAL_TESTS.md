@@ -58,7 +58,7 @@ still to be done by hand.
    again. The hidden window comes to the front; no second process stays.
    Script: `second-launch`, after a hidden start.
 8. **Low battery.** With the tray icon hidden (not pinned), let a device drop
-   to 20 % or less, or reconnect one that is low. One notification appears,
+   to the "Low battery level" of its Battery tab (at first 20 %) or less, or reconnect one that is low. One notification appears,
    and not again on every reconnect while the level stays low.
    Script: `low-battery`, one drop to 15 %; judge its screenshot.
 9. **Mixed DPI.** With two monitors at different scaling, the tray icon's size
@@ -66,8 +66,8 @@ still to be done by hand.
 10. **Widget click.** Click a real widget: the MyGearPanel window comes to the
     front, on that device's page. Click again: the window hides. Another click
     shows it again. Script: `widget-click`, without the page.
-11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" for
-    a device. The tray icon shows and its tooltip text lists that device's
+11. **Tooltip with the widget off.** Turn off "Show battery on the taskbar" on
+    the Battery tab of a device. The tray icon shows and its tooltip text lists that device's
     level.
 12. **Widget tooltip.** Rest the mouse on a widget. A tooltip shows the
     device's name and level (e.g. "Mouse 87%") and follows the level when it

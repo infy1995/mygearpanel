@@ -174,7 +174,11 @@ pub(crate) const EN: Strings = Strings {
     reset: "Reset",
     disabled: "Disabled",
     show_all_settings: "Show all settings",
+    sensor: "Sensor",
     show_on_taskbar: "Show battery on the taskbar",
+    low_battery_level: "Low battery level",
+    low_battery_level_hint: "At this level you get a notification, and the battery on the \
+                             taskbar turns red.",
     background: "Background",
     close_to_tray: "Keep running when the window is closed",
     start_with_windows: "Start with Windows",

@@ -426,9 +426,18 @@ pub struct Strings {
     pub disabled: &'static str,
     /// Link to every setting of a device: "Show all settings".
     pub show_all_settings: &'static str,
+    /// Tab of a mouse with its sensitivity, polling rate and lift-off
+    /// distance: "Sensor".
+    pub sensor: &'static str,
     /// Switch on a device page that shows its battery on the taskbar: "Show
     /// battery on the taskbar".
     pub show_on_taskbar: &'static str,
+    /// Title of the choice from which level down a battery is low: "Low battery
+    /// level".
+    pub low_battery_level: &'static str,
+    /// What happens at that level: a notification, and a red battery on the
+    /// taskbar.
+    pub low_battery_level_hint: &'static str,
     /// Title of the card about running in the background: "Background".
     pub background: &'static str,
     /// Switch that keeps the app running after its window is closed: "Keep

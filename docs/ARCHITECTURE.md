@@ -102,8 +102,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     its left edge; long names end with an ellipsis) with Settings pinned at
     the bottom. A device page has the name, a muted line with the connection
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
-    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs` and
-    `headset_page.rs` build them from the parts in `setting_rows.rs`.
+    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
+    `headset_page.rs` and `battery_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a
@@ -149,7 +149,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window instead of closing it, and removes the tray icon before the window is
     destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
-    `taskbar.<vid:pid>`, written by a small thread of its own)
+    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, written by a small thread of its own)
     and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over)

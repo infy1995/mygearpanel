@@ -177,7 +177,11 @@ pub(crate) const PL: Strings = Strings {
     reset: "Przywróć",
     disabled: "Nieaktywny",
     show_all_settings: "Pokaż wszystkie ustawienia",
+    sensor: "Sensor",
     show_on_taskbar: "Pokazuj baterię na pasku zadań",
+    low_battery_level: "Niski poziom baterii",
+    low_battery_level_hint: "Przy tym poziomie pojawia się powiadomienie, a bateria na pasku \
+                             zadań robi się czerwona.",
     background: "Praca w tle",
     close_to_tray: "Działaj dalej po zamknięciu okna",
     start_with_windows: "Uruchamiaj razem z Windows",

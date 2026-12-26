@@ -414,6 +414,8 @@ mod tests {
                 strings.file_unreadable,
                 strings.worker_failed,
                 strings.show_on_taskbar,
+                strings.low_battery_level,
+                strings.low_battery_level_hint,
                 strings.background,
                 strings.close_to_tray,
                 strings.start_with_windows,

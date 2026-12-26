@@ -2,15 +2,16 @@
 //!
 //! The app asks [`LowBatteryWatch::check`] after every change of the device
 //! list and notifies the user about the devices it returns. "Low" is
-//! [`is_low`]: at most [`LOW_BATTERY_PERCENT`] and not charging.
+//! [`is_low`]: at most the level the user chose for the device
+//! ([`Preferences::low_battery`]) and not charging.
 
 use std::collections::BTreeSet;
 
-#[cfg(doc)]
-use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 use mygearpanel_ui::widget::is_low;
 
 use crate::devices::DeviceView;
+#[cfg(doc)]
+use crate::preferences::Preferences;
 use crate::settings_store::DeviceKey;
 
 /// Remembers which devices were already reported as low.
@@ -30,10 +31,10 @@ use crate::settings_store::DeviceKey;
 ///
 /// let mut devices = sample_devices();
 /// let mut watch = LowBatteryWatch::default();
-/// assert!(watch.check(&devices).is_empty());
+/// assert!(watch.check(&devices, |_| 20).is_empty());
 /// devices[0].battery = Battery::new(15, false).ok();
-/// assert_eq!(watch.check(&devices), vec![devices[0].key]);
-/// assert!(watch.check(&devices).is_empty());
+/// assert_eq!(watch.check(&devices, |_| 20), vec![devices[0].key]);
+/// assert!(watch.check(&devices, |_| 20).is_empty());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LowBatteryWatch {
@@ -45,14 +46,18 @@ impl LowBatteryWatch {
     /// Returns the devices that just became low, in the order of `views`.
     ///
     /// Each device is reported once and re-armed when it charges or rises
-    /// above the threshold.
-    pub fn check(&mut self, views: &[DeviceView]) -> Vec<DeviceKey> {
+    /// above the threshold, which `low_at` tells for each device.
+    pub fn check(
+        &mut self,
+        views: &[DeviceView],
+        low_at: impl Fn(DeviceKey) -> u8,
+    ) -> Vec<DeviceKey> {
         let mut just_low = Vec::new();
         for view in views {
             let Some(battery) = view.battery else {
                 continue;
             };
-            if is_low(battery.percent, battery.charging) {
+            if is_low(battery.percent, battery.charging, low_at(view.key)) {
                 if self.warned.insert(view.key) {
                     just_low.push(view.key);
                 }
@@ -85,43 +90,43 @@ mod tests {
     #[test]
     fn warns_once_when_level_drops_to_threshold() {
         let mut watch = LowBatteryWatch::default();
-        assert_eq!(watch.check(&device(25, false)), vec![]);
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
-        assert_eq!(watch.check(&device(19, false)), vec![]);
+        assert_eq!(watch.check(&device(25, false), |_| 20), vec![]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
+        assert_eq!(watch.check(&device(19, false), |_| 20), vec![]);
     }
 
     #[test]
     fn rearms_after_charging() {
         let mut watch = LowBatteryWatch::default();
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
-        assert_eq!(watch.check(&device(20, true)), vec![]);
-        assert_eq!(watch.check(&device(18, false)), vec![key()]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
+        assert_eq!(watch.check(&device(20, true), |_| 20), vec![]);
+        assert_eq!(watch.check(&device(18, false), |_| 20), vec![key()]);
     }
 
     #[test]
     fn rearms_above_threshold() {
         let mut watch = LowBatteryWatch::default();
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
-        assert_eq!(watch.check(&device(21, false)), vec![]);
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
+        assert_eq!(watch.check(&device(21, false), |_| 20), vec![]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
     }
 
     #[test]
     fn reconnect_while_low_does_not_warn_again() {
         let mut watch = LowBatteryWatch::default();
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
-        assert_eq!(watch.check(&[]), vec![]);
-        assert_eq!(watch.check(&device(20, false)), vec![]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
+        assert_eq!(watch.check(&[], |_| 20), vec![]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![]);
     }
 
     #[test]
     fn battery_lost_while_low_does_not_warn_again() {
         let mut watch = LowBatteryWatch::default();
-        assert_eq!(watch.check(&device(20, false)), vec![key()]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![key()]);
         let mut views = device(20, false);
         views[0].battery = None;
-        assert_eq!(watch.check(&views), vec![]);
-        assert_eq!(watch.check(&device(20, false)), vec![]);
+        assert_eq!(watch.check(&views, |_| 20), vec![]);
+        assert_eq!(watch.check(&device(20, false), |_| 20), vec![]);
     }
 
     #[test]
@@ -129,7 +134,7 @@ mod tests {
         let mut watch = LowBatteryWatch::default();
         let mut views = sample_devices();
         views[0].battery = None;
-        assert_eq!(watch.check(&views), vec![]);
-        assert_eq!(watch.check(&views), vec![]);
+        assert_eq!(watch.check(&views, |_| 20), vec![]);
+        assert_eq!(watch.check(&views, |_| 20), vec![]);
     }
 }
