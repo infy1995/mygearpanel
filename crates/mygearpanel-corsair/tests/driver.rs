@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::thread;
 use std::time::Duration;
 
 use mygearpanel_core::{
@@ -46,6 +47,8 @@ enum Fault {
     IgnoresKeys,
     /// Refuses to open the keys.
     RefusesKeys,
+    /// Opens the keys, and neither does nor answers anything else.
+    OnlyOpensKeys,
     /// Leaves the bus before it answers a change of a setting.
     GoneAfterWrite,
     /// Leaves the bus after it answered a change of a setting.
@@ -86,6 +89,8 @@ struct Keyboard {
     late: Option<Vec<u8>>,
     /// How long the driver waited for replies that did not come.
     waited: Duration,
+    /// Whether that waiting takes real time.
+    takes_time: bool,
 }
 
 /// A keyboard that answers like the recorded one.
@@ -161,7 +166,9 @@ impl Transport for FakeKeyboard {
         let value = u16::from_le_bytes([report[5], report[6]]);
         let answer = match (keyboard.fault, command, property) {
             (Fault::Status(status), ..) => reply(command, status, 0x3E2D),
-            (Fault::Silent, ..) | (Fault::IgnoresKeys, OPEN | FRAME, KEYS) => return Ok(()),
+            (Fault::OnlyOpensKeys, OPEN, KEYS) => reply(OPEN, 0, 0),
+            (Fault::Silent | Fault::OnlyOpensKeys, ..)
+            | (Fault::IgnoresKeys, OPEN | FRAME, KEYS) => return Ok(()),
             (Fault::RefusesKeys, OPEN, KEYS) => reply(OPEN, 0x03, 0),
             (_, READ, RATE) => reply(READ, 0, keyboard.rate.into()),
             (_, READ, CONTROLLER) => reply(READ, 0, keyboard.controller.into()),
@@ -258,6 +265,9 @@ impl Transport for FakeKeyboard {
         }
         let Some(report) = keyboard.replies.pop_front() else {
             keyboard.waited += timeout;
+            if keyboard.takes_time {
+                thread::sleep(timeout);
+            }
             // The late reply arrives right after the driver gave up.
             let late = keyboard.late.take();
             keyboard.replies.extend(late);
@@ -766,6 +776,28 @@ fn stop_of_a_silent_keyboard_is_short_and_still_sends_the_control_back() {
     driver.lock_shortcuts(&[Shortcut::WindowsKey]).unwrap();
     keyboard.set_fault(Fault::Silent);
     keyboard.0.borrow_mut().waited = Duration::ZERO;
+
+    let stopped = driver.stop();
+
+    assert!(matches!(stopped, Err(Error::Timeout)));
+    let waited = keyboard.0.borrow().waited;
+    assert!(waited <= Duration::from_millis(1200), "{waited:?}");
+    let last = keyboard.writes().pop();
+    assert_eq!(last, Some(vec![0x00, 0x08, WRITE, CONTROLLER, 0, 1, 0, 0]));
+}
+
+#[test]
+fn stop_has_a_limit_in_all_and_still_sends_the_control_back() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.take_keys(&[PartId(57)]).unwrap();
+    driver.lock_shortcuts(&[Shortcut::WindowsKey]).unwrap();
+    // With the replies to the open keys every try goes on to its end, which
+    // would take 1.5 s.
+    keyboard.set_fault(Fault::OnlyOpensKeys);
+    keyboard.0.borrow_mut().waited = Duration::ZERO;
+    keyboard.0.borrow_mut().takes_time = true;
 
     let stopped = driver.stop();
 
