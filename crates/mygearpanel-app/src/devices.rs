@@ -153,8 +153,13 @@ impl VendorApp {
 }
 
 /// How long after another program was noticed at a device the vendor
-/// applications are not looked for again because of it.
+/// applications are not looked for again because of it. It does not grow while
+/// an unknown program goes on: when iCUE starts too, often nothing else tells.
 const OTHER_PROGRAM_PAUSE: Duration = Duration::from_secs(5);
+
+/// After a silence of this length another program is logged as a new one. The
+/// times are compared when it talks; nothing wakes the worker for it.
+const OTHER_PROGRAM_GONE: Duration = Duration::from_mins(1);
 
 /// Size of the diagnostic log past which it is renamed to its old file
 /// and started anew, so both together stay near twice this.
@@ -807,6 +812,13 @@ struct Restart {
     left: bool,
 }
 
+/// Another program that talks to a device, since that was found.
+#[derive(Debug, Clone, Copy, Default)]
+struct Company {
+    /// When it was heard last.
+    heard: Option<Instant>,
+}
+
 /// One device the worker knows, connected or not.
 struct Slot {
     key: DeviceKey,
@@ -832,6 +844,8 @@ struct Slot {
     /// The running vendor application it is closed for
     /// ([`VendorApp::needs_device_alone`]).
     closed_for: Option<VendorApp>,
+    /// What is known of another program that talks to it.
+    company: Company,
     /// What it looks like, if it is a keyboard whose layout is known.
     layout: Option<&'static KeyboardLayout>,
     /// The control over it.
@@ -1640,14 +1654,22 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(None) => return false,
             Ok(Some(DeviceEvent::Input(input))) => self.take_input(index, input),
             Ok(Some(DeviceEvent::OtherProgram)) => {
+                let heard = self.slots[index].company.heard.replace(self.now);
+                let is_known = heard.is_some_and(|heard| {
+                    self.now.saturating_duration_since(heard) < OTHER_PROGRAM_GONE
+                });
+                // Not every time: the program may never stop.
+                if !is_known {
+                    let name = &self.slots[index].info.name;
+                    self.log
+                        .note(|| format!("{name}: another program talks to it"));
+                }
                 let is_pause_over = self.other_program_seen.is_none_or(|seen| {
                     self.now.saturating_duration_since(seen) >= OTHER_PROGRAM_PAUSE
                 });
                 if is_pause_over {
                     self.other_program_seen = Some(self.now);
                     self.vendor_app_check_due = true;
-                    self.log
-                        .note(|| format!("{name}: another program talks to it"));
                 }
             }
             Ok(Some(DeviceEvent::Connected)) => {
@@ -1940,6 +1962,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }),
             ask,
             closed_for,
+            company: Company::default(),
             layout: device.keyboard_layout(),
             controlled: index
                 .map_or(&Controlled::default(), |index| {
@@ -11105,6 +11128,59 @@ mod tests {
 
         assert_eq!(harness.g_hub_checks(), before + 1);
         assert_eq!(harness.kept_view().connection, Some(Connection::Wired));
+    }
+
+    #[test]
+    fn program_that_talks_after_a_quiet_minute_is_logged_again() {
+        let dir = TempDir::new("kept-talking-again");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        // The pauses count, not the time since the first message.
+        let mut lines = Vec::new();
+        for second in [1, 40, 80, 139, 199] {
+            state.lock().unwrap().foreign = 1;
+            harness.turn_at(Duration::from_secs(second));
+            assert_eq!(harness.worker.next_deadline(), None);
+            let text = fs::read_to_string(&log).unwrap();
+            lines.push(text.matches("another program talks to it").count());
+        }
+
+        assert_eq!(lines, [1, 1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn program_that_keeps_talking_is_logged_once_until_the_keyboard_is_found_again() {
+        let dir = TempDir::new("kept-talking");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let lines = || {
+            let text = fs::read_to_string(&log).unwrap();
+            text.matches("another program talks to it").count()
+        };
+        let before = harness.g_hub_checks();
+
+        for turn in 0..4 {
+            state.lock().unwrap().foreign = 3;
+            harness.turn_at(OTHER_PROGRAM_PAUSE * turn);
+        }
+
+        assert_eq!(lines(), 1);
+        // iCUE may have started meanwhile, and nothing else would tell.
+        assert_eq!(harness.g_hub_checks(), before + 4);
+        harness.icue().store(true, Ordering::SeqCst);
+        state.lock().unwrap().foreign = 1;
+        harness.turn_at(OTHER_PROGRAM_PAUSE * 4);
+        assert!(harness.worker.slots[0].device.is_none());
+        harness.icue().store(false, Ordering::SeqCst);
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(OTHER_PROGRAM_PAUSE * 5);
+        harness.turn_at(OTHER_PROGRAM_PAUSE * 5);
+        state.lock().unwrap().foreign = 1;
+        harness.turn_at(OTHER_PROGRAM_PAUSE * 6);
+        assert_eq!(lines(), 2);
     }
 
     #[test]
