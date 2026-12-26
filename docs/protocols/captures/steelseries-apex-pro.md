@@ -6,7 +6,7 @@ Raw request and reply bytes recorded from one real wired SteelSeries Apex Pro
 (`1038:1610`). Meaning and sources: [steelseries.md](../steelseries.md). Tests
 copy bytes from here as arrays, with a `// capture:` comment naming the entry.
 
-- Date: 2026-12-21 (OLED), 2026-12-22 (firmware query, brightness probe, direct RGB, onboard restore)
+- Date: 2026-12-21 (OLED), 2026-12-22 (firmware query, brightness probe, direct RGB, onboard restore), 2026-12-26 (`0xFB` check)
 - Tool: `mygearpanel-cli hid list`, `mygearpanel-cli hid caps`, `mygearpanel-cli hid send`, `mygearpanel-cli hid feature` (`MI_01`, usage page `0xFFC0`, usage `0x0001`)
 - Connection: wired USB (`1038:1610`)
 - Firmware: `4.16.8` (read via `00 90`)
@@ -81,6 +81,12 @@ Follow-up 10-key verification lighting Tab (`0x2B`), Caps Lock (`0x39`), Left Sh
 
 ```text
 > 00 3a 0a 2b ff 00 00 39 ff 00 00 e1 ff 00 00 e3 ff 00 00 1d ff 00 00 e6 ff 00 00 3a ff 00 00 42 ff 00 00 43 ff 00 00 46 ff 00 00 (padded with 0x00 to 643 bytes)
+```
+
+Single-key check for `0xFB` (`mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 3a 01 fb ff 00 00`): the media key below the roller stayed white (no RGB LED) and no visible LED turned red on the US `1038:1610`:
+
+```text
+> 00 3a 01 fb ff 00 00 (padded with 0x00 to 643 bytes)
 ```
 
 ## Return to onboard lighting (`0x3B`)

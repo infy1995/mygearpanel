@@ -156,10 +156,11 @@ measured them or compared them with the keyboard yet.
   The widths are those of a common keyboard. Source: photo in [S6].
 - The screen is above the left half of the number pad, as high as the row with
   Esc. Right of it, above the `*` key, are the volume roller and below it the
-  media key, a flat key with a short line in its middle that is lit. The places are
-  estimated from a photo taken at an angle. Source: photo in [S7].
-- **Not checked:** that the light `0xFB` is the line on the media key. On the
-  drawing it has the same color as all keys, so a mistake would not show there.
+  media key, a flat key with a fixed white indicator light (no RGB LED). The
+  places are estimated from a photo taken at an angle. Source: photo in [S7].
+- Checked on real US `1038:1610` hardware (2026-12-26): sending
+  `00 3A 01 FB FF 00 00` left the media key white and lit no visible RGB LED,
+  so the media key stays in `scenery` without an RGB part on the drawing.
 - There are no G keys and no lights round the edge (seen in [S6] and [S7]).
 
 ### Open questions (Apex)

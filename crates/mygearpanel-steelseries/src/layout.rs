@@ -35,24 +35,11 @@ const ROLLER: Place = Place {
     height: 40,
 };
 
-/// The media key below the roller.
+/// The media key below the roller. It has a fixed white light, not RGB.
 const MEDIA_KEY: Place = Place {
     y: ROLLER.y + ROLLER.height + 5,
     height: 50,
     ..ROLLER
-};
-
-/// The media key is dark but for a line in its middle.
-const MEDIA_LIGHT: KeyboardPart = KeyboardPart {
-    kind: PartKind::Light,
-    ..KeyboardPart::key(
-        0xFB,
-        "",
-        MEDIA_KEY.x + 28,
-        MEDIA_KEY.y + 17,
-        MEDIA_KEY.width - 56,
-        16,
-    )
 };
 
 const BOTTOM: u16 = KEYS.bottom();
@@ -76,7 +63,6 @@ pub const APEX_PRO_LAYOUT: KeyboardLayout = KeyboardLayout {
     size: (WIDTH, HEIGHT),
     rows: &[
         &KEYS.function_row(),
-        &[MEDIA_LIGHT],
         &KEYS.digit_row(),
         &KEYS.upper_row(),
         &KEYS.home_row(),
@@ -101,15 +87,15 @@ mod tests {
     use crate::models::MODELS;
 
     #[test]
-    fn apex_pro_has_104_keys_and_the_media_light_that_all_get_the_color() {
+    fn apex_pro_has_104_keys_that_all_get_the_color() {
         let ids: BTreeSet<u8> = APEX_PRO_LAYOUT.parts().map(|part| part.id.0).collect();
         let is_lit = |id: u8| {
             let mut ranges = MODELS[0].lighting_key_ranges.iter();
             ranges.any(|range| (range.first..=range.last).contains(&id))
         };
 
-        assert_eq!(APEX_PRO_LAYOUT.parts().count(), 105);
-        assert_eq!(ids.len(), 105);
+        assert_eq!(APEX_PRO_LAYOUT.parts().count(), 104);
+        assert_eq!(ids.len(), 104);
         assert!(ids.iter().all(|&id| is_lit(id)));
     }
 
@@ -125,9 +111,7 @@ mod tests {
                 assert!(!place.overlaps(other.place), "{id:?} and {:?}", other.id);
             }
             for shape in APEX_PRO_LAYOUT.scenery {
-                // Only the light of the media key lies on something.
-                let is_media = id == MEDIA_LIGHT.id && *shape == MEDIA_KEY;
-                assert_eq!(place.overlaps(*shape), is_media, "{id:?} and {shape:?}");
+                assert!(!place.overlaps(*shape), "{id:?} and {shape:?}");
             }
             assert!(!place.overlaps(OLED), "{id:?} and the screen");
         }
