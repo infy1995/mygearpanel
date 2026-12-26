@@ -31,12 +31,22 @@ use crate::text::TextSystem;
 /// Largest screenshot side in DIPs.
 const MAX_SIDE: f32 = 8192.0;
 
+/// How high the image of a page is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureHeight {
+    /// At least as high as asked and as high as the content, so nothing is cut
+    /// off.
+    Content,
+    /// Exactly as high as asked: what a window of that size shows, with its
+    /// scroll bars.
+    Window,
+}
+
 /// Renders `root` with `theme` to a PNG file at `path`, creating the folder of
 /// `path` if needed. `scale` is that of the screen: 1.0 is 96 DPI.
 ///
-/// The image is `size.width` wide, in DIPs. It is at least `size.height` high and
-/// grows to fit the content, so nothing is cut off. Returns the size of the
-/// image in pixels.
+/// The image is `size.width` wide, in DIPs, and `size.height` high or higher, as
+/// `picture` says. Returns the size of the image in pixels.
 ///
 /// # Errors
 ///
@@ -47,7 +57,7 @@ const MAX_SIDE: f32 = 8192.0;
 pub fn render_to_png<Msg>(
     mut root: Element<Msg>,
     theme: &Theme,
-    size: Size,
+    (size, picture): (Size, PictureHeight),
     scale: f32,
     path: &Path,
 ) -> Result<(u32, u32), Error> {
@@ -66,8 +76,13 @@ pub fn render_to_png<Msg>(
     }
     let _com = ComApartment::enter()?;
     let mut text = TextSystem::new(&theme.fonts)?;
-    let content = root.measure(Size::new(size.width, f32::INFINITY), &mut text, theme);
-    let height = content.height.clamp(size.height, MAX_SIDE / scale.max(1.0));
+    let height = match picture {
+        PictureHeight::Window => size.height,
+        PictureHeight::Content => {
+            let content = root.measure(Size::new(size.width, f32::INFINITY), &mut text, theme);
+            content.height.clamp(size.height, MAX_SIDE / scale.max(1.0))
+        }
+    };
     let viewport = Rect::from_origin_size(Point::default(), Size::new(size.width, height));
     root.layout(viewport, &mut text, theme);
 
@@ -236,7 +251,7 @@ mod tests {
         let result = render_to_png(
             root,
             &Theme::dark(),
-            Size::new(0.0, 10.0),
+            (Size::new(0.0, 10.0), PictureHeight::Content),
             1.0,
             Path::new("x.png"),
         );
@@ -244,22 +259,27 @@ mod tests {
         assert!(matches!(result, Err(Error::InvalidSize { .. })));
     }
 
-    /// Renders an empty strip above a region filled with one color, scrolled
-    /// up by `scroll`, and returns the PNG file.
-    fn png_scrolled_by(scroll: f32) -> Vec<u8> {
+    /// Renders an empty strip above a region of 300 DIPs, filled with one color
+    /// from `from` on and scrolled up by `scroll`, and returns the PNG file.
+    fn png_scrolled_by(scroll: f32, from: f32) -> Vec<u8> {
+        let empty = Element::<()>::spacer().height(Length::Fixed(from));
         let filled = Element::<()>::column(Vec::new())
             .background(Surface::new(SurfaceTone::Sidebar))
-            .height(Length::Fixed(300.0));
-        let region = Element::column(vec![filled])
+            .height(Length::Fixed(300.0 - from));
+        let region = Element::column(vec![empty, filled])
             .height(Length::Fixed(100.0))
             .scrollable();
         let strip = Element::spacer().height(Length::Fixed(20.0));
         let mut root = Element::column(vec![strip, region]);
         root.set_scrolls(&[scroll]);
-        let name = format!("mygearpanel-clip-{}-{scroll}.png", std::process::id());
+        let name = format!(
+            "mygearpanel-clip-{}-{scroll}-{from}.png",
+            std::process::id()
+        );
         let path = std::env::temp_dir().join(name);
 
-        render_to_png(root, &Theme::dark(), Size::new(100.0, 140.0), 1.0, &path).unwrap();
+        let size = (Size::new(100.0, 140.0), PictureHeight::Content);
+        render_to_png(root, &Theme::dark(), size, 1.0, &path).unwrap();
 
         let png = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
@@ -268,14 +288,31 @@ mod tests {
 
     #[test]
     fn render_to_png_clips_a_region_to_its_visible_part() {
-        let at_the_top = png_scrolled_by(0.0);
-        let scrolled = png_scrolled_by(50.0);
-        let scrolled_away = png_scrolled_by(1000.0);
+        let nothing_above = png_scrolled_by(50.0, 50.0);
+        let scrolled = png_scrolled_by(50.0, 0.0);
+        let scrolled_away = png_scrolled_by(1000.0, 0.0);
 
-        // The visible part has one color either way; without the clip the
+        // The visible part is the same either way; without the clip the
         // scrolled content would cover the strip above the region.
-        assert!(at_the_top == scrolled);
-        assert!(at_the_top != scrolled_away);
+        assert!(nothing_above == scrolled);
+        assert!(nothing_above != scrolled_away);
+    }
+
+    #[test]
+    fn render_to_png_is_as_high_as_the_content_or_the_window() {
+        let height = |picture| {
+            let tall = Element::<()>::spacer().height(Length::Fixed(300.0));
+            let root = Element::column(vec![tall]).scrollable();
+            let name = format!("mygearpanel-{picture:?}-{}.png", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let size = (Size::new(100.0, 140.0), picture);
+            let made = render_to_png(root, &Theme::dark(), size, 1.0, &path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            made
+        };
+
+        assert_eq!(height(PictureHeight::Content), (100, 300));
+        assert_eq!(height(PictureHeight::Window), (100, 140));
     }
 
     #[test]

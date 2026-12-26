@@ -299,6 +299,8 @@ pub struct Colors {
     pub link_hover: Color,
     /// Unfilled part of progress bars and gauges.
     pub track: Color,
+    /// The scroll bar while the mouse is elsewhere.
+    pub scroll_bar: Color,
     /// The keyboard focus ring.
     pub focus: Color,
 }
@@ -409,6 +411,15 @@ pub struct Metrics {
     pub switch_width: f32,
     /// Height of the track of switches.
     pub switch_height: f32,
+    /// Width of scroll bars.
+    pub scroll_bar_width: f32,
+    /// Width of a scroll bar under the mouse.
+    pub scroll_bar_width_active: f32,
+    /// Width of the strip where a scroll bar takes the mouse. It lies in the
+    /// margin, so it is at most as wide as the smallest one.
+    pub scroll_bar_area: f32,
+    /// Smallest length of the thumb of a scroll bar.
+    pub scroll_thumb_min: f32,
 }
 
 /// Font family names, in order of preference.
@@ -472,6 +483,8 @@ impl Theme {
                 link: Color::from_hex(0x5e_b1_ff),
                 link_hover: Color::from_hex(0x8c_c8_ff),
                 track: Color::from_hex(0x2f_3d_3e),
+                // About 3.4:1 on the window: seen, but quieter than a text.
+                scroll_bar: Color::from_hex(0x65_73_74),
                 focus: Color::from_hex(0xff_ff_ff),
             },
             spacing: Spacing {
@@ -516,6 +529,10 @@ impl Theme {
                 ring_diameter: 64.0,
                 switch_width: 40.0,
                 switch_height: 20.0,
+                scroll_bar_width: 6.0,
+                scroll_bar_width_active: 8.0,
+                scroll_bar_area: 12.0,
+                scroll_thumb_min: 40.0,
             },
             fonts: Fonts {
                 text: &["Segoe UI Variable Text", "Segoe UI"],
@@ -664,6 +681,17 @@ mod tests {
         let ratio = colors.warning.contrast(colors.surface);
 
         assert!(ratio >= 4.5, "contrast {ratio:.2}");
+    }
+
+    /// WCAG asks for 3:1 where a control is told from what is round it.
+    #[test]
+    fn theme_scroll_bar_is_seen_where_it_lies() {
+        let colors = Theme::dark().colors;
+        for behind in [colors.background, colors.sidebar] {
+            let ratio = colors.scroll_bar.contrast(behind);
+            assert!(ratio >= 3.0, "contrast {ratio:.2}");
+        }
+        assert!(Theme::dark().metrics.scroll_bar_area <= Theme::dark().spacing.m);
     }
 
     #[test]

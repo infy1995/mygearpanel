@@ -40,6 +40,7 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `background` pressed |
 | `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab |
 | `track` | the unfilled part of sliders, progress bars and gauges |
+| `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
 | `border` | a rare thin outline (a focusable control that needs an edge); cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
 | `accent` and its states | the brand color: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
 | `accent_subtle` | a faint tint behind a selected or connected item |
@@ -79,6 +80,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the content panel. The content panel and the device list in the sidebar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no sidebar.
+- **Scroll bar**: while something does not fit, a slim bar at its right edge
+  shows that and where one is, and what goes on below ends in a soft fade.
+  Every region gets both by itself. The bar is always seen then, not only under
+  the mouse, and lies in the margin (`Element::scroll_beside` for a region
+  without one of its own), so nothing moves when it comes or goes. It can be
+  dragged, and a click beside the thumb scrolls by a page. It is no stop for
+  the Tab key: the focus scrolls by itself.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
   (glyph, name, and a muted line with battery or state), Settings at the
   bottom. With more devices than fit, the list scrolls between the caption

@@ -111,7 +111,7 @@ pub use output_sound::{Activity, OutputSound, SoundBlock};
 #[cfg(windows)]
 pub use process::{FoundProcess, ProcessWatch, any_process_running, is_process_running};
 #[cfg(windows)]
-pub use screenshot::render_to_png;
+pub use screenshot::{PictureHeight, render_to_png};
 #[cfg(windows)]
 pub use telemetry::{SystemTelemetry, TelemetryRequest, TelemetrySample};
 #[cfg(windows)]

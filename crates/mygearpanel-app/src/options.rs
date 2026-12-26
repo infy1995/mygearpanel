@@ -36,6 +36,9 @@ pub struct Options {
     /// The scale of the screen (`--scale <percent>`), 1.0 for 100 %; only with
     /// `--screenshot`.
     pub scale: f32,
+    /// Draw only what a window shows, not the whole page (`--window`); only with
+    /// `--screenshot`.
+    pub window: bool,
     /// Start with the window hidden (`--hidden`), as when Windows starts the
     /// app at sign-in.
     pub hidden: bool,
@@ -55,6 +58,7 @@ impl Default for Options {
             tab: 0,
             size: None,
             scale: 1.0,
+            window: false,
             hidden: false,
             updated_to: None,
         }
@@ -72,7 +76,7 @@ impl Options {
     ///
     /// Returns a message for an unknown argument, a `--screenshot` without
     /// a path, a `--tab`, `--size` or `--scale` without a number or without
-    /// `--screenshot`, a
+    /// `--screenshot`, a `--window` without it, a
     /// `--lang` without a supported language, an `--updated-to`
     /// without a version, an unknown sample state, or a sample state other
     /// than `connected` without `--screenshot`.
@@ -102,6 +106,7 @@ impl Options {
                         .map(|percent| f32::from(percent) / 100.0)
                         .ok_or_else(|| "--scale needs a percentage from 100 to 500".to_owned())?;
                 }
+                "--window" => options.window = true,
                 "--hidden" => options.hidden = true,
                 "--screenshot" => {
                     let path = args
@@ -135,9 +140,9 @@ impl Options {
         if options.tab != 0 && options.screenshot.is_none() {
             return Err("--tab needs --screenshot".to_owned());
         }
-        let has_look = options.size.is_some() || options.scale > 1.0;
+        let has_look = options.size.is_some() || options.scale > 1.0 || options.window;
         if has_look && options.screenshot.is_none() {
-            return Err("--size and --scale need --screenshot".to_owned());
+            return Err("--size, --scale and --window need --screenshot".to_owned());
         }
         Ok(options)
     }
@@ -252,18 +257,20 @@ mod tests {
             "880x520",
             "--scale",
             "150",
+            "--window",
         ])
         .unwrap();
 
         assert_eq!(options.size, Some(Size::new(880.0, 520.0)));
         assert!((options.scale - 1.5).abs() < f32::EPSILON);
+        assert!(options.window);
         for wrong in [["--size", "880"], ["--size", "0x9"], ["--scale", "50"]] {
             assert!(parse(&[&["--screenshot", "o.png"], &wrong[..]].concat()).is_err());
         }
-        assert_eq!(
-            parse(&["--size", "880x520"]),
-            Err("--size and --scale need --screenshot".to_owned())
-        );
+        for alone in [&["--size", "880x520"][..], &["--window"]] {
+            let error = "--size, --scale and --window need --screenshot";
+            assert_eq!(parse(alone), Err(error.to_owned()));
+        }
     }
 
     #[test]

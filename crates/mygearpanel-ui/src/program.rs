@@ -24,9 +24,14 @@ use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Adjust, Area, Draft, Edit, Element, Identity, Interaction, Pick, WidgetId};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
+use crate::widget::ScrollBar;
 
 /// How far one notch of the mouse wheel scrolls, in DIPs.
 const WHEEL_STEP: f32 = 48.0;
+
+/// Offsets that differ by less, in DIPs, are the same: only rounding tells them
+/// apart.
+const SCROLL_NOISE: f32 = 0.01;
 
 /// How long the mouse rests on an element until its popup opens (see
 /// [`Element::popup_on_hover`]), so nothing flashes where it only passes.
@@ -196,6 +201,15 @@ enum HintState {
     Over,
 }
 
+/// A scroll bar that the mouse holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeldBar {
+    /// The number of its region, as in [`Program::scrolls`].
+    region: usize,
+    /// How far below the top of the thumb the mouse holds it.
+    grip: f32,
+}
+
 /// A model with its update and view functions and the current UI state.
 pub struct Program<Model, Msg> {
     model: Model,
@@ -213,6 +227,9 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
+    /// The number of the region whose scroll bar is under the mouse.
+    hovered_bar: Option<usize>,
+    held_bar: Option<HeldBar>,
     hint: Option<Hint>,
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
@@ -242,6 +259,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
+            hovered_bar: None,
+            held_bar: None,
             hint: None,
             time: Duration::ZERO,
             next_picture: None,
@@ -293,6 +312,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         match event {
             InputEvent::PointerMoved(point) => {
                 self.pointer = Some(point);
+                if let Some(bar) = self.held_bar {
+                    return self.drag_bar(bar, point, text);
+                }
                 let dragged = self.drag_to(point);
                 self.update_hover() || dragged
             }
@@ -302,6 +324,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             }
             InputEvent::PointerPressed(point) => {
                 self.pointer = Some(point);
+                if let Some(region) = self.bar_at(point) {
+                    self.press_bar(region, point, text);
+                    return true;
+                }
                 // Pressing anywhere but the field being typed into is
                 // leaving it: the typed number is used first.
                 if self.root.hit_test(point) != self.focused {
@@ -336,17 +362,21 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 true
             }
             InputEvent::PointerCancelled => {
-                let was_active = self.interaction.pressed.is_some();
+                let was_active = self.is_pressing();
                 self.forget_press();
                 was_active
             }
             InputEvent::FocusLost => {
-                let was_active = self.interaction.pressed.is_some();
+                let was_active = self.is_pressing();
                 self.forget_press();
                 self.drop_draft() || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
+                if self.held_bar.take().is_some() {
+                    self.update_hover();
+                    return true;
+                }
                 self.drag_to(point);
                 let pressed = self.interaction.pressed.take();
                 self.pressed_at = None;
@@ -373,6 +403,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 if let Some(point) = self.pointer {
                     self.drag_to(point);
                 }
+                self.hold_bar_again();
                 let scrolled = (self.scroll_of(region) - before).abs() > f32::EPSILON;
                 if scrolled {
                     self.close_popup(text);
@@ -477,7 +508,15 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             focused: self.focused,
             ..self.interaction
         };
-        paint_page(&self.root, viewport, canvas, &self.theme, &interaction);
+        let active = self.held_bar.map(|bar| bar.region).or(self.hovered_bar);
+        paint_page(
+            &self.root,
+            viewport,
+            canvas,
+            &self.theme,
+            &interaction,
+            active,
+        );
         self.paint_focus(canvas);
         self.root.paint_popup(canvas, &self.theme);
     }
@@ -554,6 +593,78 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.interaction.drag = None;
         self.interaction.area = None;
         self.pressed_at = None;
+        self.held_bar = None;
+    }
+
+    /// Returns whether the mouse button holds something.
+    fn is_pressing(&self) -> bool {
+        self.interaction.pressed.is_some() || self.held_bar.is_some()
+    }
+
+    fn bars(&self) -> Vec<ScrollBar> {
+        let viewport = Rect::from_origin_size(Point::default(), self.viewport);
+        self.root.scroll_bars(viewport, &self.theme)
+    }
+
+    /// Returns the number of the region whose scroll bar is at `point`, unless a
+    /// popup covers it.
+    fn bar_at(&self, point: Point) -> Option<usize> {
+        if self.root.is_under_popup(point) {
+            return None;
+        }
+        let mut bars = self.bars().into_iter();
+        bars.position(|bar| bar.contains(point, &self.theme))
+    }
+
+    /// Holds the thumb of region `region` at `point`, or scrolls by a page
+    /// towards `point` beside it. The keyboard focus stays where it is.
+    fn press_bar(&mut self, region: usize, point: Point, text: &mut dyn TextMeasure) {
+        self.close_popup(text);
+        let Some(bar) = self.bars().get(region).copied() else {
+            return;
+        };
+        let thumb = bar.thumb(&self.theme);
+        if point.y < thumb.y {
+            self.scroll_to(region, bar.offset - bar.page(&self.theme), text);
+        } else if point.y >= thumb.bottom() {
+            self.scroll_to(region, bar.offset + bar.page(&self.theme), text);
+        } else {
+            self.held_bar = Some(self.grip(region, point));
+        }
+        self.update_hover();
+    }
+
+    /// Returns the scroll bar of `region` held at `point`.
+    fn grip(&self, region: usize, point: Point) -> HeldBar {
+        let bars = self.bars();
+        let top = bars.get(region).map(|bar| bar.thumb(&self.theme).y);
+        HeldBar {
+            region,
+            grip: point.y - top.unwrap_or(point.y),
+        }
+    }
+
+    /// Holds the thumb where the mouse is on it now, after something else than
+    /// the mouse moved it.
+    fn hold_bar_again(&mut self) {
+        if let Some((held, point)) = self.held_bar.zip(self.pointer) {
+            self.held_bar = Some(self.grip(held.region, point));
+        }
+    }
+
+    /// Scrolls so that the mouse at `point` still holds the thumb at one place;
+    /// returns whether that moved anything.
+    fn drag_bar(&mut self, held: HeldBar, point: Point, text: &mut dyn TextMeasure) -> bool {
+        let bars = self.bars();
+        let Some(bar) = bars.get(held.region) else {
+            return false;
+        };
+        let offset = bar.offset_at(point.y - held.grip, &self.theme);
+        let has_moved = (offset - bar.offset).abs() > SCROLL_NOISE;
+        if has_moved {
+            self.scroll_to(held.region, offset, text);
+        }
+        has_moved
     }
 
     fn adjust(&mut self, id: WidgetId, adjust: Adjust, text: &mut dyn TextMeasure) {
@@ -820,6 +931,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             let scroll = scroll + rect.bottom() - view.bottom() + margin;
             self.scroll_to(region, scroll, text);
         }
+        self.hold_bar_again();
     }
 
     /// Returns the number of the scrolling region that element `id` moves
@@ -839,11 +951,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return Some(0);
         }
         let point = self.pointer?;
-        regions.iter().position(|region| {
-            region
-                .scroll_view()
-                .is_some_and(|view| view.contains(point))
-        })
+        // The margin with the scroll bar belongs to the region too.
+        let mut bars = self.bars().into_iter();
+        bars.position(|bar| bar.view.contains(point))
     }
 
     /// Returns the part of the window that shows region `region`; the whole
@@ -918,6 +1028,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if moved {
             self.forget_press();
         }
+        if let Some(held) = self.held_bar {
+            let bars = self.bars();
+            let bar = bars.get(held.region);
+            self.held_bar = bar.filter(|bar| bar.is_needed()).map(|_| held);
+        }
         self.update_hover();
     }
 
@@ -943,9 +1058,17 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Recomputes the hovered element; returns whether it changed.
     fn update_hover(&mut self) -> bool {
-        let hovered = self.pointer.and_then(|point| self.root.hit_test(point));
-        let changed = hovered != self.interaction.hovered;
+        let bar = match self.held_bar {
+            Some(bar) => Some(bar.region),
+            // What is dragged goes on over the bar.
+            None if self.interaction.pressed.is_some() => None,
+            None => self.pointer.and_then(|point| self.bar_at(point)),
+        };
+        let on_page = self.pointer.filter(|_| bar.is_none());
+        let hovered = on_page.and_then(|point| self.root.hit_test(point));
+        let changed = hovered != self.interaction.hovered || bar != self.hovered_bar;
         self.interaction.hovered = hovered;
+        self.hovered_bar = bar;
         self.follow_hover();
         changed
     }
@@ -988,20 +1111,25 @@ pub fn paint_root<Msg>(
     theme: &Theme,
     interaction: &Interaction,
 ) {
-    paint_page(root, viewport, canvas, theme, interaction);
+    paint_page(root, viewport, canvas, theme, interaction, None);
     root.paint_popup(canvas, theme);
 }
 
-/// Paints the window background and the tree `root`, without its popup.
+/// Paints the window background, the tree `root` and its scroll bars, without its
+/// popup. The mouse is on the bar of region `active_bar`.
 fn paint_page<Msg>(
     root: &Element<Msg>,
     viewport: Rect,
     canvas: &mut dyn Canvas,
     theme: &Theme,
     interaction: &Interaction,
+    active_bar: Option<usize>,
 ) {
     canvas.fill_rect(viewport, 0.0, Fill::Solid(theme.colors.background));
     root.paint(canvas, theme, interaction);
+    for (region, bar) in root.scroll_bars(viewport, theme).iter().enumerate() {
+        bar.paint(canvas, theme, active_bar == Some(region));
+    }
 }
 
 /// Returns whether two rectangles are the same up to rounding.
@@ -1037,6 +1165,7 @@ mod tests {
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Draw, Length, State};
+    use crate::theme::Space;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Msg {
@@ -1717,6 +1846,213 @@ mod tests {
         assert!(repaint);
         // Ten blocks of 20 are 200 tall in a 100 tall window.
         assert_eq!(program.scrolls(), [100.0]);
+    }
+
+    /// Returns where the thumb of the only region is.
+    fn thumb_of(program: &Program<u32, Msg>) -> Rect {
+        program.bars()[0].thumb(program.theme())
+    }
+
+    #[test]
+    fn program_drag_of_the_scroll_bar_scrolls_and_keeps_the_focus() {
+        let (mut program, mut text) = region_program();
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        let focused = program.focused;
+        let start = thumb_of(&program).center();
+
+        program.handle(InputEvent::PointerPressed(start), &mut text);
+        // Also with the mouse beside the bar.
+        let away = Point::new(5.0, start.y + 10.0);
+        assert!(program.handle(InputEvent::PointerMoved(away), &mut text));
+
+        assert_eq!(thumb_of(&program).center().y, start.y + 10.0);
+        assert!(program.scrolls()[0] > 0.0);
+        assert_eq!(program.interaction.hovered, None);
+        assert_eq!(program.cursor(), Cursor::Arrow);
+        let far = Point::new(start.x, 900.0);
+        program.handle(InputEvent::PointerMoved(far), &mut text);
+        assert_eq!(program.scrolls(), [340.0]);
+
+        program.handle(InputEvent::PointerReleased(far), &mut text);
+        program.handle(InputEvent::PointerMoved(start), &mut text);
+        assert_eq!(program.scrolls(), [340.0]);
+        assert_eq!((program.focused, *program.model()), (focused, 0));
+    }
+
+    #[test]
+    fn program_held_scroll_bar_is_let_go_when_the_press_is_taken_away() {
+        for event in [InputEvent::PointerCancelled, InputEvent::FocusLost] {
+            let (mut program, mut text) = region_program();
+            let start = thumb_of(&program).center();
+            program.handle(InputEvent::PointerPressed(start), &mut text);
+
+            assert!(program.handle(event, &mut text));
+            program.handle(InputEvent::PointerMoved(Point::new(95.0, 90.0)), &mut text);
+
+            assert_eq!(program.scrolls(), [0.0], "{event:?}");
+        }
+    }
+
+    #[test]
+    fn program_wheel_while_the_scroll_bar_is_held_does_not_jump_back() {
+        let (mut program, mut text) = region_program();
+        let start = thumb_of(&program).center();
+        program.handle(InputEvent::PointerPressed(start), &mut text);
+
+        program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
+        program.handle(InputEvent::PointerMoved(start), &mut text);
+
+        assert!((program.scrolls()[0] - WHEEL_STEP).abs() < 0.01);
+    }
+
+    #[test]
+    fn program_focus_that_scrolls_while_the_scroll_bar_is_held_does_not_jump_back() {
+        let (mut program, mut text) = region_program();
+        let start = thumb_of(&program).center();
+        program.handle(InputEvent::PointerPressed(start), &mut text);
+
+        // The last stop is at the end of the region.
+        for _ in 0..3 {
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+        }
+        let shown = program.scrolls()[0];
+        assert!(shown > 0.0);
+        program.handle(InputEvent::PointerMoved(start), &mut text);
+
+        assert!((program.scrolls()[0] - shown).abs() < 0.01);
+    }
+
+    #[test]
+    fn program_held_scroll_bar_needs_a_repaint_only_when_it_moves() {
+        let (mut program, mut text) = region_program();
+        let start = thumb_of(&program).center();
+        program.handle(InputEvent::PointerPressed(start), &mut text);
+        let mut moved =
+            |x, y| program.handle(InputEvent::PointerMoved(Point::new(x, y)), &mut text);
+
+        assert!(!moved(start.x, start.y));
+        assert!(moved(start.x, start.y + 10.0));
+        assert!(!moved(5.0, start.y + 10.0), "to the side");
+        assert!(moved(start.x, 900.0));
+        assert!(!moved(start.x, 950.0), "beyond the end");
+    }
+
+    #[test]
+    fn program_held_scroll_bar_is_let_go_when_all_fits() {
+        let (mut program, mut text) = region_program();
+        let low = program.viewport;
+        let start = thumb_of(&program).center();
+        program.handle(InputEvent::PointerPressed(start), &mut text);
+
+        program.resize(Size::new(low.width, 1000.0), &mut text);
+        assert!(!program.is_pressing());
+
+        program.resize(low, &mut text);
+        let below = Point::new(start.x, start.y + 10.0);
+        program.handle(InputEvent::PointerMoved(below), &mut text);
+        assert_eq!(program.scrolls(), [0.0]);
+    }
+
+    #[test]
+    fn program_click_beside_the_thumb_scrolls_by_a_page() {
+        let (mut program, mut text) = region_program();
+        let page = program.bars()[0].page(program.theme());
+
+        let x = thumb_of(&program).center().x;
+
+        click(&mut program, &mut text, Point::new(x, 90.0));
+        assert_eq!(program.scrolls(), [page]);
+        assert!(page < 100.0, "a part of the view stays");
+
+        click(&mut program, &mut text, Point::new(x, 5.0));
+        assert_eq!(program.scrolls(), [0.0]);
+        assert_eq!(*program.model(), 0);
+    }
+
+    #[test]
+    fn program_scroll_bar_under_the_mouse_needs_a_repaint_and_the_wheel_works_there() {
+        let (mut program, mut text) = region_program();
+        let on_bar = thumb_of(&program).center();
+
+        assert!(program.handle(InputEvent::PointerMoved(on_bar), &mut text));
+        assert!(!program.handle(InputEvent::PointerMoved(on_bar), &mut text));
+        assert!(program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text));
+        assert!(program.handle(InputEvent::PointerLeft, &mut text));
+    }
+
+    #[test]
+    fn program_scroll_bar_beside_a_region_lies_in_the_margin_around() {
+        let mut text = RecordingCanvas::new();
+        let view = |_: &u32| {
+            let tall = Element::leaf(Block).height(Length::Fixed(400.0));
+            let region = Element::column(vec![tall.on_click(Msg::Add(1))])
+                .height(Length::Fill)
+                .scrollable()
+                .scroll_beside(Space::M, |theme| theme.colors.sidebar);
+            Element::column(vec![region]).padding(Space::M, Space::None)
+        };
+        let mut program = Program::new(0, |_: &mut u32, _: Msg| {}, view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+
+        let bar = program.bars()[0];
+        assert_eq!(bar.thumb(program.theme()).right(), 100.0);
+        assert_eq!(bar.thumb(program.theme()).x, 88.0, "right of the content");
+        assert_eq!(bar.backdrop, program.theme().colors.sidebar);
+        program.handle(InputEvent::PointerMoved(Point::new(95.0, 50.0)), &mut text);
+        program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
+        assert_eq!(program.scrolls(), [WHEEL_STEP]);
+    }
+
+    #[test]
+    fn program_region_inside_another_one_has_no_scroll_bar_of_its_own() {
+        let mut text = RecordingCanvas::new();
+        let view = |_: &u32| {
+            let tall = Element::leaf(Block).height(Length::Fixed(400.0));
+            let inner = Element::column(vec![tall])
+                .height(Length::Fixed(200.0))
+                .scrollable();
+            Element::column(vec![inner]).scrollable()
+        };
+        let mut program = Program::new(0, |_: &mut u32, _: Msg| {}, view, Theme::dark());
+
+        program.resize(Size::new(100.0, 100.0), &mut text);
+
+        assert_eq!(program.bars().len(), 1);
+        assert_eq!(program.bars()[0].content, 200.0);
+    }
+
+    #[test]
+    fn program_popup_lies_above_the_scroll_bar() {
+        let mut text = RecordingCanvas::new();
+        let view = |total: &u32| {
+            let owner = Element::leaf(Block).on_click(Msg::Add(1));
+            let owner = if total % 2 == 1 {
+                let popup = Element::leaf(Block).width(Length::Fixed(84.0));
+                owner.popup(popup.height(Length::Fixed(30.0)))
+            } else {
+                owner
+            };
+            let tall = Element::leaf(Block).height(Length::Fixed(400.0));
+            Element::column(vec![Element::row(vec![owner]), tall])
+        };
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(1, update, view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        let popup = program.root().open_popup().expect("an open popup").rect();
+        let on_both = Point::new(popup.right() - 1.0, popup.center().y);
+        assert!(program.bars()[0].contains(on_both, program.theme()));
+
+        click(&mut program, &mut text, on_both);
+        assert_eq!((program.scrolls()[0], *program.model()), (0.0, 1));
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let last = canvas.calls().last();
+        assert!(matches!(last, Some(DrawCall::FillRect { rect, .. }) if *rect == popup));
+
+        // Beside the popup the bar works, and scrolling closes the popup.
+        click(&mut program, &mut text, Point::new(95.0, 95.0));
+        assert!(program.scrolls()[0] > 0.0);
+        assert_eq!(*program.model(), 2);
     }
 
     #[test]

@@ -31,6 +31,8 @@
 //!   counted from 0,
 //! - `--size <width>x<height>` and `--scale <percent>`: with `--screenshot`,
 //!   the size of the page in DIPs and the scale of the screen,
+//! - `--window`: with `--screenshot`, draw only what a window of that size
+//!   shows, with its scroll bars, instead of the whole page,
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
 //!   icon show); Windows starts the app this way at sign-in,
 //! - `--updated-to <version>`: start on the settings page and say whether
@@ -307,10 +309,15 @@ fn render_screenshot(
             .map(|device| DeviceSummary::from_info(device.info()))
             .collect();
     }
+    let picture = if options.window {
+        mygearpanel_win::PictureHeight::Window
+    } else {
+        mygearpanel_win::PictureHeight::Content
+    };
     mygearpanel_win::render_to_png(
         app::view(&model),
         &config.theme,
-        options.size.unwrap_or(config.size),
+        (options.size.unwrap_or(config.size), picture),
         options.scale,
         path,
     )?;

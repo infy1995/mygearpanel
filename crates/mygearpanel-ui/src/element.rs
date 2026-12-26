@@ -42,7 +42,8 @@ use std::time::Duration;
 
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
-use crate::theme::{Space, Theme};
+use crate::theme::{Color, Space, Theme};
+use crate::widget::ScrollBar;
 
 /// How much space an element takes along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -397,6 +398,15 @@ struct Scroll {
     content: f32,
     /// The visible part as of the last layout.
     view: Rect,
+    /// See [`Element::scroll_beside`].
+    beside: Option<Beside>,
+}
+
+/// What a region says about the scroll bar beside it.
+#[derive(Debug, Clone, Copy)]
+struct Beside {
+    margin: Space,
+    backdrop: fn(&Theme) -> Color,
 }
 
 impl<Msg> Element<Msg> {
@@ -468,9 +478,23 @@ impl<Msg> Element<Msg> {
     /// window stays put. Content outside that space is neither painted nor
     /// hit. A tree can have several regions, but a region inside another one
     /// does not scroll on its own.
+    ///
+    /// While the content does not fit, the program shows a scroll bar over the
+    /// right edge, so leave a margin there or use [`Element::scroll_beside`].
     #[must_use]
     pub fn scrollable(mut self) -> Self {
         self.scroll = Some(Scroll::default());
+        self
+    }
+
+    /// Returns the [scrolling region](Self::scrollable) with its scroll bar beside
+    /// it, in the `margin` right of it that belongs to the element around, and on
+    /// `backdrop` instead of the background of the window.
+    #[must_use]
+    pub fn scroll_beside(mut self, margin: Space, backdrop: fn(&Theme) -> Color) -> Self {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.beside = Some(Beside { margin, backdrop });
+        }
         self
     }
 
@@ -733,6 +757,39 @@ impl<Msg> Element<Msg> {
             .map(|scroll| (scroll.content - scroll.view.height).max(0.0))
     }
 
+    /// Returns the scroll bar of every region as of the last layout, in the order
+    /// of [`Element::regions`]. A page without regions scrolls as a whole in
+    /// `viewport` and has one.
+    pub(crate) fn scroll_bars(&self, viewport: Rect, theme: &Theme) -> Vec<ScrollBar> {
+        let regions = self.regions();
+        if regions.is_empty() {
+            return vec![ScrollBar {
+                view: viewport,
+                content: self.rect.height,
+                offset: viewport.y - self.rect.y,
+                backdrop: theme.colors.background,
+            }];
+        }
+        let scrolls = regions.into_iter().filter_map(|region| region.scroll);
+        let bar = |scroll: Scroll| {
+            let (margin, backdrop) = scroll
+                .beside
+                .map_or((0.0, theme.colors.background), |beside| {
+                    (theme.spacing.get(beside.margin), (beside.backdrop)(theme))
+                });
+            ScrollBar {
+                view: Rect {
+                    width: scroll.view.width + margin,
+                    ..scroll.view
+                },
+                content: scroll.content,
+                offset: scroll.offset,
+                backdrop,
+            }
+        };
+        scrolls.map(bar).collect()
+    }
+
     /// Sets how far each of the [`Element::regions`] is scrolled up, in the
     /// same order; it takes effect at the next [`Element::layout`]. Regions
     /// without an offset stay as they are.
@@ -889,11 +946,16 @@ impl<Msg> Element<Msg> {
     /// mouse covers nothing: the mouse is no longer on its element there.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
-        let popup = self.popup_owner().and_then(Self::shown_popup);
-        if popup.is_some_and(|popup| popup.rect.contains(point)) {
+        if self.is_under_popup(point) {
             return None;
         }
         self.hit_test_page(point)
+    }
+
+    /// Returns whether the popup that the app keeps open covers `point`.
+    pub(crate) fn is_under_popup(&self, point: Point) -> bool {
+        let popup = self.popup_owner().and_then(Self::shown_popup);
+        popup.is_some_and(|popup| popup.rect.contains(point))
     }
 
     fn hit_test_page(&self, point: Point) -> Option<WidgetId> {

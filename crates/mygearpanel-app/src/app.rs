@@ -1631,7 +1631,9 @@ fn sidebar(model: &Model) -> Element<Msg> {
         Element::column(device_rows)
             .spacing(Space::Xs)
             .height(Length::Fill)
-            .scrollable(),
+            .scrollable()
+            // The margin of the sidebar.
+            .scroll_beside(Space::M, |theme| theme.colors.sidebar),
     ])
     .spacing(Space::Xs)
     .height(Length::Fill);

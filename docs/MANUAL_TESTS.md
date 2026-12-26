@@ -365,6 +365,13 @@ still to be done by hand.
     screen if there is one, and with "Animation effects" off in the settings of
     Windows. With Tab go to a tile, press the right arrow key and Space: its
     explanation opens; the left arrow key goes back.
+40. **Scroll bar.** Make the window so low that a page does not fit. A slim bar
+    shows at the right edge, and the content fades out at the bottom. Under the
+    mouse the bar gets brighter and wider. Drag it, also with the mouse beside the
+    window: the page follows and stops at its ends. Click above and below the
+    thumb: the page moves by nearly its height. Open an explanation and use the
+    bar: it closes. Make the window higher: the bar goes and nothing else moves.
+    With more devices than fit, the list in the sidebar has a bar of its own.
 
 ## Results
 
@@ -414,3 +421,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 37 Indicators of the Corsair K100 RGB | owner (K100 RGB by cable), 2026-12-26: the lights of Caps Lock and of the shortcut lock are right on the keyboard; the drawing and the other steps: not yet run |
 | 38 Music on the Corsair K100 RGB | owner (K100 RGB by cable), 2026-12-26: "Music" plays with real music; the other steps: not yet run |
 | 39 Explanations of the lighting effects | not yet run |
+| 40 Scroll bar | not yet run |
