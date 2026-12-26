@@ -160,6 +160,28 @@ impl Spot {
     }
 }
 
+/// How large a map is drawn.
+#[derive(Debug, Clone, Copy)]
+struct Scale {
+    /// Length of one unit of the map, in DIPs.
+    unit: f32,
+    /// How much larger than usual the labels and icons are.
+    sign: f32,
+}
+
+impl Scale {
+    /// Returns the scale of a map of `units` that is `width` wide. What is on
+    /// the keys grows less than the keys, and only on a map wider than a page
+    /// without a large drawing.
+    fn new(width: f32, units: f32, theme: &Theme) -> Self {
+        let growth = (width / theme.metrics.content_max_width).max(1.0);
+        Self {
+            unit: width / units,
+            sign: growth.sqrt(),
+        }
+    }
+}
+
 /// What the user picked on a [`PartMap`], with indexes of its parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapPick {
@@ -389,12 +411,11 @@ fn next_part(spots: &[Spot], from: Option<usize>, (right, down): (i8, i8)) -> Op
 }
 
 impl PartMap {
-    /// Paints `part` at `rect`, the place of its face; one unit of the map is
-    /// `scale` DIPs.
+    /// Paints `part` at `rect`, the place of its face.
     fn paint_part(
         &self,
         part: &MapPart,
-        (rect, scale): (Rect, f32),
+        (rect, scale): (Rect, Scale),
         is_framed: bool,
         canvas: &mut dyn Canvas,
         theme: &Theme,
@@ -420,7 +441,7 @@ impl PartMap {
             };
             paint_outline(rect, radius, color, canvas, theme);
         }
-        part.paint_sign(rect, sign, canvas, theme);
+        part.paint_sign((rect, scale), sign, canvas, theme);
         if part.marked {
             let (right, top) = if part.shape == Shape::Round {
                 (rect.center().x + DOT / 2.0, rect.y + 2.0 * GAP)
@@ -455,7 +476,7 @@ impl PartMap {
     fn paint_light(
         &self,
         part: &MapPart,
-        (rect, scale): (Rect, f32),
+        (rect, scale): (Rect, Scale),
         is_framed: bool,
         canvas: &mut dyn Canvas,
         theme: &Theme,
@@ -470,7 +491,7 @@ impl PartMap {
         let has_glow = self.enabled && part.light.is_some();
         let glow = light.with_alpha(GLOW_ALPHA);
         let radius = if let Shape::Ring(thickness) = part.shape {
-            let width = thickness * scale;
+            let width = thickness * scale.unit;
             let middle = (rect.width - width) / 2.0;
             let mut arc = |color, width| {
                 let stroke = Stroke::solid(color, width);
@@ -491,7 +512,7 @@ impl PartMap {
             } else {
                 // The label itself is the light, e.g. a logo.
                 let text = light.readable_on(colors.surface, colors.text);
-                part.paint_sign(rect, text, canvas, theme);
+                part.paint_sign((rect, scale), text, canvas, theme);
             }
             radius
         };
@@ -517,12 +538,18 @@ fn paint_outline(rect: Rect, radius: f32, color: Color, canvas: &mut dyn Canvas,
 impl MapPart {
     /// Paints the icon or the label into `rect`. Both shrink with the window
     /// instead of losing a part.
-    fn paint_sign(&self, rect: Rect, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
+    fn paint_sign(
+        &self,
+        (rect, scale): (Rect, Scale),
+        color: Color,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
         if self.icon.is_none() && self.label.is_empty() {
             return;
         }
         if let Some(icon) = self.icon {
-            let size = theme.metrics.icon_size.min(rect.height * ICON_PART);
+            let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
             canvas.icon(icon, rect, size, color);
             return;
         }
@@ -532,6 +559,7 @@ impl MapPart {
                 .text_style(TextRole::Caption)
                 .aligned(TextAlign::Center)
         };
+        style.size *= scale.sign;
         let needed = canvas.measure_text(&self.label, &style, ONE_LINE);
         let fit = (rect.width / needed.width.max(1.0)).min(rect.height / needed.height.max(1.0));
         if fit < 1.0 {
@@ -551,7 +579,7 @@ impl Draw for PartMap {
     }
 
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let width = available.width.min(theme.metrics.content_max_width);
+        let width = available.width.min(theme.metrics.drawing_page_max_width);
         let height = if self.size.width > 0.0 {
             width * self.size.height / self.size.width
         } else {
@@ -564,13 +592,13 @@ impl Draw for PartMap {
         if self.size.width <= 0.0 {
             return;
         }
-        let scale = rect.width / self.size.width;
+        let scale = Scale::new(rect.width, self.size.width, theme);
         let place = |part: Rect| {
             Rect::new(
-                rect.x + part.x * scale,
-                rect.y + part.y * scale,
-                part.width * scale,
-                part.height * scale,
+                rect.x + part.x * scale.unit,
+                rect.y + part.y * scale.unit,
+                part.width * scale.unit,
+                part.height * scale.unit,
             )
         };
         let drawn = state
@@ -586,7 +614,7 @@ impl Draw for PartMap {
             canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
             let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
             canvas.stroke_rect(face, radius, stroke);
-            screen.paint_sign(face, theme.colors.text_muted, canvas, theme);
+            screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
         }
         for part in &self.parts {
             let is_framed = drawn.is_some_and(|drawn| touches(drawn, part.rect));

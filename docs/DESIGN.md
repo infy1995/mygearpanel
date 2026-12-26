@@ -99,9 +99,17 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   where they are; then the tabs, then the sections. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab with things that are rarely changed ("Device") comes last.
-- **Cards**: one column, all as wide as the content, which stops growing at
-  `content_max_width`. A page of a device is built with the helpers in
-  `crates/mygearpanel-app/src/setting_rows.rs`, so all devices look the same.
+- **Wide windows**: the content stops growing and stands in the middle of the
+  panel (`Element::content_width`); room beside it stays empty. A page stops
+  at `content_max_width`. All tabs of a keyboard with a drawing get wider, but
+  only where the effects and the options below the drawing then need fewer rows
+  (`keyboard_page_width`): a larger drawing alone would push them down. From
+  there the width follows the window, its height too
+  (`Theme::drawing_page_width`). The first free space stays on the right
+  (`content_slack`): a new window looks like a narrow one.
+- **Cards**: one column, all as wide as the content. A page of a device is
+  built with the helpers in `crates/mygearpanel-app/src/setting_rows.rs`, so
+  all devices look the same.
 - **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
   controls. A choice goes *below* its name, or beside it (`named_row`) in a card with
   several of them. A `Switch` has its
@@ -109,6 +117,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   card it takes the place of the title (`Card::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
+- **Inside a wide card** names stay close to their controls: groups of rows
+  stand side by side (`row_groups` in `setting_rows.rs`), or a row keeps the
+  width it has on other pages (`short_row`). `Element::grid` with `widens_to`
+  does this from the width alone, never from the device, and keeps the order of
+  the controls, so the focus is not lost while the window is resized.
 - **Only what applies**: a card shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). Its height is that of its
@@ -161,7 +174,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
-| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none |
+| what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts twice as many in a row where they stay readable |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | what a small screen of dots on a device shows | `PixelScreen` |

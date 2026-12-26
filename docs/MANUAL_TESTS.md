@@ -370,8 +370,15 @@ still to be done by hand.
     mouse the bar gets brighter and wider. Drag it, also with the mouse beside the
     window: the page follows and stops at its ends. Click above and below the
     thumb: the page moves by nearly its height. Open an explanation and use the
-    bar: it closes. Make the window higher: the bar goes and nothing else moves.
-    With more devices than fit, the list in the sidebar has a bar of its own.
+    bar: it closes. On the page of a mouse make the window higher: the bar goes
+    and nothing else moves (in a wide window the page of a keyboard with a drawing
+    also gets wider with the height). With more devices than fit, the list in the sidebar has a bar of its own.
+41. **Maximized window.** Maximize the window on a large screen: the page stands in
+    the middle, and "Effect" of a keyboard with a drawing fits without scrolling.
+    Go through the tabs, choices and effects: nothing jumps. Drag the edge of the
+    window slowly from narrow to wide and back, once with an explanation open:
+    nothing flickers, and what was chosen, focused or open stays so. Do it also
+    with a mouse and in the settings.
 
 ## Results
 
@@ -422,3 +429,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 38 Music on the Corsair K100 RGB | owner (K100 RGB by cable), 2026-12-26: "Music" plays with real music; the other steps: not yet run |
 | 39 Explanations of the lighting effects | not yet run |
 | 40 Scroll bar | not yet run |
+| 41 Maximized window | not yet run |

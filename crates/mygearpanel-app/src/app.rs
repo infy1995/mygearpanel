@@ -15,7 +15,7 @@ use mygearpanel_ui::widget::{
     Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
     ProgressBar, Sidebar, Switch, Tabs,
 };
-use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole};
+use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
@@ -28,7 +28,7 @@ use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
-use crate::keyboard_page::{self, ControlledLights, LightsView};
+use crate::keyboard_page::{self, ControlledLights, LightsView, keyboard_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::low_battery::LowBatteryWatch;
@@ -38,6 +38,7 @@ use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::preferences::Preferences;
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
+use crate::setting_rows::short_row;
 use crate::settings_store::DeviceKey;
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
@@ -1644,16 +1645,21 @@ fn sidebar(model: &Model) -> Element<Msg> {
         .into()
 }
 
-fn shell(model: &Model, sections: Vec<Element<Msg>>) -> Element<Msg> {
-    let sections = Element::column(sections)
-        .spacing(Space::L)
-        .max_width_from_theme(|theme| theme.metrics.content_max_width);
+/// Returns the window with `sections` beside the sidebar, never wider than
+/// `width` (see [`Element::content_width`]).
+fn shell(
+    model: &Model,
+    sections: Vec<Element<Msg>>,
+    width: fn(&Theme, Size) -> f32,
+) -> Element<Msg> {
+    let sections = Element::column(sections).spacing(Space::L);
     // The margin scrolls too, so the mouse wheel works all over the content.
     let content = Element::column(vec![sections])
         .key(model.page)
         .padding(Space::Xxl, Space::Xl)
         .width(Length::Fill)
-        .scrollable();
+        .scrollable()
+        .content_width(width);
     Element::row(vec![sidebar(model), content]).align(Align::Stretch)
 }
 
@@ -1714,7 +1720,19 @@ fn main_page(model: &Model) -> Element<Msg> {
     } else if let Some(device) = model.devices.get(model.selected_device) {
         sections.push(device_sections(model, device));
     }
-    shell(model, sections)
+    // Every tab of a keyboard with a drawing, so nothing jumps between them.
+    let has_drawing = selected.is_some_and(|view| view.layout.is_some());
+    let width = if has_drawing {
+        keyboard_page_width
+    } else {
+        text_page_width
+    };
+    shell(model, sections, width)
+}
+
+/// Returns the largest width of a page without a large drawing.
+const fn text_page_width(theme: &Theme, _room: Size) -> f32 {
+    theme.metrics.content_max_width
 }
 
 /// Returns what the page shows of the lights of the selected keyboard, which
@@ -1857,7 +1875,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let switch = Switch::new(strings.show_on_taskbar, on)
                 .as_title()
                 .on_toggle(Msg::SetShowOnTaskbar(view.key, !on));
-            cards.push(Card::new().child(switch).into());
+            cards.push(Card::new().child(short_row(switch)).into());
         }
         sections.push(Element::column(cards).spacing(Space::M));
     }
@@ -1908,7 +1926,7 @@ fn settings_page(model: &Model) -> Element<Msg> {
         ])
         .spacing(Space::M),
     ];
-    shell(model, sections).on_escape(Msg::ShowPage(Page::Main))
+    shell(model, sections, text_page_width).on_escape(Msg::ShowPage(Page::Main))
 }
 
 fn empty_devices_card(model: &Model) -> Element<Msg> {
@@ -2007,8 +2025,8 @@ fn language_picker(current: Language) -> Element<Msg> {
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::{Band, Equalizer, Gain};
+    use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
-    use mygearpanel_ui::{RecordingCanvas, Theme};
 
     use super::*;
 

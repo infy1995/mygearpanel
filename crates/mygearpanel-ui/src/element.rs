@@ -398,6 +398,8 @@ struct Scroll {
     content: f32,
     /// The visible part as of the last layout.
     view: Rect,
+    /// See [`Element::content_width`].
+    content_width: Option<fn(&Theme, Size) -> f32>,
     /// See [`Element::scroll_beside`].
     beside: Option<Beside>,
 }
@@ -426,6 +428,40 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn column(children: Vec<Self>) -> Self {
         Self::stack(Axis::Vertical, Align::Stretch, children)
+    }
+
+    /// Creates a grid: children from left to right in `columns` equally wide
+    /// columns, then the next row. Each child is as tall as its row.
+    ///
+    /// [`Element::spacing`] is the gap between the rows, `gap` that between the
+    /// columns.
+    #[must_use]
+    pub fn grid(columns: usize, gap: Space, children: Vec<Self>) -> Self {
+        let mut grid = Self::column(children);
+        if let Content::Stack(stack) = &mut grid.content {
+            stack.grid = Some(Grid {
+                columns: columns.max(1),
+                gap,
+                wide: None,
+            });
+        }
+        grid
+    }
+
+    /// Returns the [grid](Self::grid) with `columns` columns wherever each of them
+    /// is then at least `min_width` wide. The children and their order stay the
+    /// same, so the keyboard focus and an open popup outlive the change.
+    #[must_use]
+    pub fn widens_to(mut self, columns: usize, min_width: fn(&Theme) -> f32) -> Self {
+        if let Content::Stack(stack) = &mut self.content
+            && let Some(grid) = &mut stack.grid
+        {
+            grid.wide = Some(WideGrid {
+                columns: columns.max(1),
+                min_width,
+            });
+        }
+        self
     }
 
     /// Creates an empty element that fills the space left in its stack,
@@ -484,6 +520,21 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn scrollable(mut self) -> Self {
         self.scroll = Some(Scroll::default());
+        self
+    }
+
+    /// Returns the [scrolling region](Self::scrollable) with its content, inside
+    /// the padding, never wider than `width` and in the middle of a wider region.
+    /// `width` gets the theme and the room: as wide as the content can be and as
+    /// high as the region.
+    ///
+    /// The first free space stays on the right
+    /// ([`Metrics::content_slack`](crate::theme::Metrics::content_slack)).
+    #[must_use]
+    pub fn content_width(mut self, width: fn(&Theme, Size) -> f32) -> Self {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.content_width = Some(width);
+        }
         self
     }
 
@@ -804,6 +855,7 @@ impl<Msg> Element<Msg> {
             self.limited(fixed_or(width, available.width), theme),
             fixed_or(self.height, available.height),
         );
+        let limit = Size::new(self.region_content_width(limit, theme), limit.height);
         let content = self.measure_content(limit, text, theme);
         let height = self.room.iter().fold(content.height, |height, other| {
             height.max(other.measure(limit, text, theme).height)
@@ -826,6 +878,20 @@ impl<Msg> Element<Msg> {
     /// Returns `width`, or the largest width of the element if that is less.
     fn limited(&self, width: f32, theme: &Theme) -> f32 {
         self.max_width.map_or(width, |max| width.min(max(theme)))
+    }
+
+    /// Returns how wide a scrolling region of `size` lays out its content, with
+    /// the padding (see [`Element::content_width`]); its own width otherwise.
+    fn region_content_width(&self, size: Size, theme: &Theme) -> f32 {
+        let Some(width) = self.scroll.and_then(|scroll| scroll.content_width) else {
+            return size.width;
+        };
+        let padding = match &self.content {
+            Content::Stack(stack) => 2.0 * stack.padding_size(theme).width,
+            Content::Leaf(_) => 0.0,
+        };
+        let room = Size::new((size.width - padding).max(0.0), size.height);
+        room.width.min(width(theme, room)) + padding
     }
 
     /// Returns the width length: the theme's width if one was set.
@@ -1179,6 +1245,7 @@ impl<Msg> Element<Msg> {
             padding: (Space::None, Space::None),
             background: None,
             shares_drag: false,
+            grid: None,
             children,
         }))
     }
@@ -1200,8 +1267,11 @@ impl<Msg> Element<Msg> {
             // A scrolling region is as tall as its content, moved up by the
             // scroll offset; the part it was given stays visible. This works
             // the same for the root and for a nested stack.
+            let width = self.region_content_width(rect.size(), theme);
+            let free = rect.width - width;
+            let left = (free / 2.0).min((free - theme.metrics.content_slack).max(0.0));
             let content = self
-                .measure_content(Size::new(rect.width, f32::INFINITY), text, theme)
+                .measure_content(Size::new(width, f32::INFINITY), text, theme)
                 .height;
             self.scroll = Some(Scroll {
                 content,
@@ -1209,9 +1279,9 @@ impl<Msg> Element<Msg> {
                 ..scroll
             });
             rect = Rect::new(
-                rect.x,
+                rect.x + left,
                 rect.y - scroll.offset,
-                rect.width,
+                width,
                 content.max(rect.height),
             );
         }
@@ -1308,7 +1378,43 @@ struct Stack<Msg> {
     background: Option<Box<dyn Draw>>,
     /// See [`Element::share_drag`].
     shares_drag: bool,
+    /// See [`Element::grid`].
+    grid: Option<Grid>,
     children: Vec<Element<Msg>>,
+}
+
+/// The columns of a stack that is a grid (see [`Element::grid`]).
+#[derive(Debug, Clone, Copy)]
+struct Grid {
+    columns: usize,
+    gap: Space,
+    /// See [`Element::widens_to`].
+    wide: Option<WideGrid>,
+}
+
+/// What a grid has where there is room for more columns.
+#[derive(Debug, Clone, Copy)]
+struct WideGrid {
+    columns: usize,
+    min_width: fn(&Theme) -> f32,
+}
+
+impl Grid {
+    /// Returns how many columns there are in `width`, and how wide each is.
+    fn columns_in(&self, width: f32, theme: &Theme) -> (usize, f32) {
+        let gap = theme.spacing.get(self.gap);
+        let share = |columns: usize| {
+            let count = f32::from(u16::try_from(columns).unwrap_or(u16::MAX));
+            ((width - gap * (count - 1.0)) / count).max(0.0)
+        };
+        let wide = self
+            .wide
+            .map(|wide| (wide.columns, share(wide.columns), wide.min_width));
+        match wide {
+            Some((columns, share, min_width)) if share >= min_width(theme) => (columns, share),
+            _ => (self.columns, share(self.columns)),
+        }
+    }
 }
 
 impl<Msg> Stack<Msg> {
@@ -1318,6 +1424,13 @@ impl<Msg> Stack<Msg> {
             (available.width - 2.0 * padding.width).max(0.0),
             (available.height - 2.0 * padding.height).max(0.0),
         );
+        if let Some(grid) = self.grid {
+            let (columns, width) = grid.columns_in(inner.width, theme);
+            let rows = self.row_heights(columns, width, text, theme);
+            let height = rows.iter().sum::<f32>() + gaps(rows.len(), self.spacing, theme);
+            // Its columns share whatever width there is.
+            return Size::new(available.width, height + 2.0 * padding.height);
+        }
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
         let (sizes, _) = self.child_sizes(inner, text, theme);
@@ -1333,6 +1446,21 @@ impl<Msg> Stack<Msg> {
     fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme, next_id: &mut u32) {
         let padding = self.padding_size(theme);
         let inner = rect.inset(padding.width, padding.height);
+        if let Some(grid) = self.grid {
+            let (columns, width) = grid.columns_in(inner.width, theme);
+            let rows = self.row_heights(columns, width, text, theme);
+            let (gap, spacing) = (theme.spacing.get(grid.gap), theme.spacing.get(self.spacing));
+            let mut y = inner.y;
+            for (row, height) in self.children.chunks_mut(columns).zip(rows) {
+                let mut x = inner.x;
+                for child in row {
+                    child.layout_with_ids(Rect::new(x, y, width, height), text, theme, next_id);
+                    x += width + gap;
+                }
+                y += height + spacing;
+            }
+            return;
+        }
         let (_, inner_cross) = self.split(inner.size());
         let (sizes, fill_share) = self.child_sizes(inner.size(), text, theme);
 
@@ -1366,6 +1494,25 @@ impl<Msg> Stack<Msg> {
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
+    }
+
+    /// Returns the height of every row of a grid of `columns` columns, each
+    /// `width` wide.
+    fn row_heights(
+        &self,
+        columns: usize,
+        width: f32,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> Vec<f32> {
+        let room = Size::new(width, f32::INFINITY);
+        let mut tallest = |row: &[Element<Msg>]| {
+            row.iter().fold(0.0, |height: f32, child| {
+                height.max(child.measure(room, text, theme).height)
+            })
+        };
+        let rows = self.children.chunks(columns);
+        rows.map(&mut tallest).collect()
     }
 
     /// Returns the natural size of each child within `inner`, and the main
@@ -1422,8 +1569,7 @@ impl<Msg> Stack<Msg> {
     }
 
     fn total_spacing(&self, theme: &Theme) -> f32 {
-        let gaps = self.children.len().saturating_sub(1);
-        theme.spacing.get(self.spacing) * f32::from(u16::try_from(gaps).unwrap_or(u16::MAX))
+        gaps(self.children.len(), self.spacing, theme)
     }
 
     fn main_length(&self, child: &Element<Msg>) -> Length {
@@ -1437,6 +1583,12 @@ impl<Msg> Stack<Msg> {
     fn join(&self, main: f32, cross: f32) -> Size {
         join(self.axis, main, cross)
     }
+}
+
+/// Returns the sum of the gaps of `spacing` between `count` things.
+fn gaps(count: usize, spacing: Space, theme: &Theme) -> f32 {
+    let gaps = u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX);
+    theme.spacing.get(spacing) * f32::from(gaps)
 }
 
 /// Returns where a popup of `size` goes in `room`, `gap` away from its
@@ -1672,6 +1824,84 @@ mod tests {
             &Theme::dark(),
         );
         root
+    }
+
+    /// Six blocks 20 high in 2 columns, in 3 where each is 50 wide.
+    fn grid() -> Element<u8> {
+        let blocks = (0..6).map(|_| block(10.0, 20.0)).collect();
+        Element::grid(2, Space::S, blocks)
+            .spacing(Space::Xs)
+            .widens_to(3, |_| 50.0)
+    }
+
+    #[test]
+    fn grid_has_more_columns_only_where_they_are_wide_enough() {
+        for (width, columns, share) in [(165.0, 2, 78.5), (166.0, 3, 50.0), (316.0, 3, 100.0)] {
+            let size = Size::new(width, 200.0);
+            let grid = laid_out(grid(), size);
+
+            let rects: Vec<Rect> = grid.children().iter().map(Element::rect).collect();
+            let widths: Vec<f32> = rects.iter().map(|rect| rect.width).collect();
+            assert_eq!(widths, [share; 6]);
+            assert_eq!(rects[columns - 1].right(), width);
+            assert_eq!((rects[columns].x, rects[columns].y), (0.0, 24.0));
+        }
+    }
+
+    #[test]
+    fn grid_measures_the_rows_it_has_at_that_width() {
+        let measure = |width| {
+            let size = Size::new(width, f32::INFINITY);
+            grid().measure(size, &mut RecordingCanvas::new(), &Theme::dark())
+        };
+
+        assert_eq!(measure(165.0), Size::new(165.0, 68.0));
+        assert_eq!(measure(166.0), Size::new(166.0, 44.0));
+    }
+
+    /// Returns where the content of a page 760 wide begins and ends in a region
+    /// of `width`, without a padding.
+    fn page_in(width: f32) -> (f32, f32) {
+        let page = Element::column(vec![block(10.0, 300.0)])
+            .scrollable()
+            .content_width(|theme, _| theme.metrics.content_max_width);
+        let page = laid_out(page, Size::new(width, 100.0));
+        let view = page.scroll_view().expect("a region");
+        assert_eq!(view.width, width, "the wheel works beside the content too");
+        (page.rect().x, page.rect().right())
+    }
+
+    #[test]
+    fn region_content_is_in_the_middle_of_a_wide_region() {
+        assert_eq!(page_in(600.0), (0.0, 600.0));
+        assert_eq!(page_in(1760.0), (500.0, 1260.0));
+    }
+
+    #[test]
+    fn region_content_moves_to_the_middle_without_a_jump() {
+        assert_eq!(page_in(804.0).0, 0.0, "a new window");
+        let mut before = 0.0;
+        for width in 700..1200_u16 {
+            let (x, _) = page_in(f32::from(width));
+            assert!(
+                (0.0..=1.0).contains(&(x - before)),
+                "{width}: {before} to {x}"
+            );
+            before = x;
+        }
+    }
+
+    #[test]
+    fn region_content_width_knows_the_room_inside_the_padding() {
+        let page = Element::column(vec![block(10.0, 300.0)])
+            .padding(Space::Xxl, Space::None)
+            .scrollable()
+            .content_width(|_, room| room.width.min(room.height * 2.0));
+
+        let page = laid_out(page, Size::new(1000.0, 100.0));
+
+        assert_eq!(page.children()[0].rect().width, 200.0);
+        assert_eq!(page.children()[0].rect().center().x, 500.0);
     }
 
     #[test]

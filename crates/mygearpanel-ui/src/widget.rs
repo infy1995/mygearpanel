@@ -40,7 +40,7 @@ pub use badge::Badge;
 pub use banner::{Banner, BannerTone};
 pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};
-pub use card::Card;
+pub use card::{Card, card_width_around};
 pub use choices::Choices;
 pub use color_swatch::ColorSwatch;
 pub use equalizer::Equalizer;
@@ -60,7 +60,7 @@ pub use stat_tile::StatTile;
 pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
-pub use tiles::{Tile, Tiles};
+pub use tiles::{Tile, Tiles, wide_tiles_width};
 
 /// Helpers shared by the widget tests.
 #[cfg(test)]

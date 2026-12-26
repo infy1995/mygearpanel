@@ -41,6 +41,21 @@ use mygearpanel_ui::{
 
 use crate::states::{apex_pro, many_mice, mouse, steelseries_keyboard};
 
+/// The windows in which a page is laid out differently: the smallest, a new one,
+/// one with more room, and a maximized one on a large screen.
+const WINDOWS: [Size; 6] = [
+    WINDOW_MIN_SIZE,
+    WINDOW_SIZE,
+    // Maximized at 125 % on 1920x1080 and at 150 % on 2560x1440.
+    Size::new(1536.0, 784.0),
+    Size::new(1707.0, 880.0),
+    Size::new(1600.0, 900.0),
+    LARGE_WINDOW,
+];
+
+/// A maximized window on a large screen.
+const LARGE_WINDOW: Size = Size::new(2560.0, 1400.0);
+
 /// The app in a window: send it events, read what it paints and asks for.
 struct TestApp {
     program: Program<Model, Msg>,
@@ -2296,7 +2311,7 @@ fn keyboard_keys_tab_keeps_its_height_with_the_fullest_card() {
     let steps = codes.map(|code| format!("{code}+0 {code}-50"));
     let long = format!("until_pressed recorded {}", steps.join(" "));
     for language in Language::ALL {
-        for size in [WINDOW_MIN_SIZE, WINDOW_SIZE] {
+        for size in WINDOWS {
             let mut app = TestApp::new(vec![keyboard.clone()]);
             app.program.resize(size, &mut app.canvas);
             app.worker(Msg::SetLanguage(language));
@@ -2811,4 +2826,170 @@ fn keyboard_of_one_color_has_no_indicators() {
     let app = TestApp::new(vec![apex_pro()]);
 
     assert!(!app.shows(app.strings().indicators));
+}
+
+/// Returns where the content of the page begins and how wide it is.
+fn page_place(app: &TestApp) -> (f32, f32) {
+    let regions = app.program.root().regions();
+    let page = regions.last().expect("the page scrolls").children()[0].rect();
+    (page.x, page.width)
+}
+
+/// Returns the app with `device`, controlled if it is `controlled`, in a window
+/// of `size`.
+fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
+    let mut app = TestApp::new(vec![device.clone()]);
+    app.program.resize(size, &mut app.canvas);
+    if controlled {
+        app.worker(Msg::ChangeControl(device.key, ControlChange::Enabled(true)));
+    }
+    app
+}
+
+#[test]
+fn page_is_in_the_middle_and_wider_only_with_a_drawing() {
+    let k100 = devices_in(SampleState::Keyboard).remove(0);
+    let metrics = Theme::dark().metrics;
+    let (normal, wide) = (metrics.content_max_width, metrics.drawing_page_max_width);
+    let large = LARGE_WINDOW;
+    let middle = f32::midpoint(metrics.sidebar_width, large.width);
+    for (device, tabs, width) in [
+        (k100, 3, wide),
+        (apex_pro(), 2, wide),
+        (steelseries_keyboard(), 1, normal),
+        (mouse(), 1, normal),
+    ] {
+        let mut app = app_in(large, &device, tabs == 3);
+        for tab in 0..tabs {
+            app.worker(Msg::SelectTab(tab));
+            let place = (middle - width / 2.0, width);
+            assert_eq!(page_place(&app), place, "{}, tab {tab}", device.info.name);
+        }
+        app.program.resize(WINDOW_SIZE, &mut app.canvas);
+        assert_eq!(page_place(&app).1, normal, "{}", device.info.name);
+        let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
+        assert_eq!(page_place(&app).0, left, "{}", device.info.name);
+    }
+}
+
+#[test]
+fn keyboard_effects_stand_in_two_rows_and_all_fits_in_a_maximized_window() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 8, 8, 8, 8]) {
+        let mut app = app_in(size, &keyboard, true);
+        app.click(app.strings().effect);
+        let signs: Vec<Rect> = EffectKind::ALL
+            .map(|kind| sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind))))
+            .to_vec();
+        let first = signs.iter().filter(|sign| sign.y <= signs[0].y).count();
+        assert_eq!(first, columns, "{size:?}");
+    }
+    let mut app = app_in(LARGE_WINDOW, &keyboard, true);
+    app.click(app.strings().effect);
+    let regions = app.program.root().regions();
+    let view = regions.last().unwrap().scroll_view().unwrap();
+    assert!(app.page_height() < view.height);
+}
+
+#[test]
+fn keyboard_lighting_keeps_its_height_at_every_width() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    for size in WINDOWS {
+        let mut app = app_in(size, &keyboard, true);
+        let height = app.page_height();
+        let strings = app.strings();
+        app.click(strings.indicators);
+        assert_eq!(app.page_height(), height, "indicators, {size:?}");
+        app.click(strings.effect);
+        for kind in EffectKind::ALL {
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            app.worker(Msg::ChangeControl(key, ControlChange::Effect(effect)));
+            assert_eq!(app.page_height(), height, "{kind:?}, {size:?}");
+        }
+    }
+}
+
+/// Returns where the last control of the page ends, from the top of the page.
+fn controls_end(app: &TestApp) -> f32 {
+    let regions = app.program.root().regions();
+    let page = regions.last().expect("the page scrolls");
+    let ids = page.clickable_ids().into_iter();
+    let ends = ids.filter_map(|id| Some(page.find(id)?.rect().bottom()));
+    ends.fold(0.0, f32::max) - page.children()[0].rect().y
+}
+
+#[test]
+fn keyboard_effect_controls_never_end_lower_because_the_page_is_wider() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    app.click(app.strings().effect);
+    let wave = "wave two right 2".parse().unwrap();
+    app.worker(Msg::ChangeControl(
+        keyboard.key,
+        ControlChange::Effect(wave),
+    ));
+    let normal = controls_end(&app);
+
+    for width in (1100..2600_u16).step_by(20) {
+        for height in (520..1440_u16).step_by(40) {
+            let size = Size::new(f32::from(width), f32::from(height));
+            app.program.resize(size, &mut app.canvas);
+            let end = controls_end(&app);
+            assert!(end <= normal, "{size:?}: {end} instead of {normal}");
+        }
+    }
+}
+
+#[test]
+fn window_that_gets_wider_keeps_the_picked_keys_and_the_focus_on_the_drawing() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    let map = app.clickables("W")[0].0;
+    app.click("W");
+    app.focus_element(map);
+    let picked = app.model().selection.clone();
+    for width in (1300..1420_u16).chain((1300..1420).rev()) {
+        let size = Size::new(f32::from(width), 784.0);
+        app.program.resize(size, &mut app.canvas);
+
+        assert_eq!(app.model().selection, picked);
+        assert!(app.has_focus(app.clickables("W")[0].0), "{width}");
+    }
+}
+
+#[test]
+fn window_that_gets_wider_keeps_the_focus_the_choice_and_an_open_explanation() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    app.click(app.strings().effect);
+    // Only the sign of the chosen effect is a stop of the Tab key.
+    app.worker(choose_effect(keyboard.key, EffectKind::Fire));
+    app.effects();
+    let topic = HelpTopic::Effect(EffectKind::Fire);
+    let sign = Msg::ToggleHelp(topic);
+    app.focus(|msg| *msg == sign);
+
+    for width in (1100..2560_u16).step_by(20) {
+        let size = Size::new(f32::from(width), 1100.0);
+        app.program.resize(size, &mut app.canvas);
+
+        let root = app.program.root();
+        let mut ids = root.clickable_ids().into_iter();
+        let id = ids.find(|&id| root.message(id) == Some(&sign)).unwrap();
+        assert!(app.has_focus(id), "{width}");
+    }
+    app.key(Key::Activate);
+    let shown = explanation(&app);
+    assert!(shown.is_some());
+    for width in (1100..2560_u16).step_by(20).rev() {
+        let size = Size::new(f32::from(width), 1100.0);
+        app.program.resize(size, &mut app.canvas);
+
+        assert_eq!(explanation(&app), shown, "{width}");
+    }
+    assert_eq!(app.effects(), Vec::new());
 }

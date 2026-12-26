@@ -14,9 +14,9 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Switch, Tile, Tiles,
+    PixelScreen, Slider, Switch, Tile, Tiles, card_width_around, wide_tiles_width,
 };
-use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
@@ -28,13 +28,16 @@ use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
-use crate::setting_rows::{device_page, named_row, percent_row, slider_row, titled_row, with_help};
+use crate::setting_rows::{
+    device_page, named_row, percent_row, row_groups, slider_row, titled_row, wide_groups_width,
+    with_help,
+};
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
 
-/// How many tiles of effects stand side by side: more would be too wide for the
-/// smallest window, and the last row shall be full.
+/// How many tiles of effects stand side by side in the smallest window; twice as
+/// many where there is room. The last row is full either way.
 const EFFECT_COLUMNS: usize = 4;
 
 /// What the indicator of Caps Lock is called, the same in every language.
@@ -154,7 +157,14 @@ pub(crate) fn take_over_card(
         Element::spacer(),
         button.into(),
     ]);
-    Card::new().child(row).into()
+    Card::new().child(row_groups(vec![vec![row]])).into()
+}
+
+/// Returns the largest width of the page of a keyboard with a drawing: wider than
+/// others only where the effects and the options below them need fewer rows then.
+pub(crate) fn keyboard_page_width(theme: &Theme, room: Size) -> f32 {
+    let inside = wide_tiles_width(EFFECT_COLUMNS, theme).max(wide_groups_width(theme));
+    theme.drawing_page_width(room, card_width_around(inside, theme))
 }
 
 /// Returns the profiles of the keyboard `view` for the head of its page:
@@ -353,7 +363,8 @@ fn brightness_card(
 ) -> Option<Element<Msg>> {
     brightness(view)?;
     let control = brightness_control(view.key, shown, enabled, strings);
-    Some(Card::new().title(strings.lighting).child(control).into())
+    let row = row_groups(vec![vec![control]]);
+    Some(Card::new().title(strings.lighting).child(row).into())
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
@@ -666,12 +677,10 @@ fn lights_card(
         LightsView::Effect => effect_rows(view, layout, control, control.effect, help, strings),
         LightsView::Indicators => indicator_rows(view, layout, control, strings),
     };
-    let body = Element::column(body).spacing(Space::M);
     let others = [
         colors(),
         effect_rows(view, layout, control, tallest, None, strings),
-    ]
-    .map(|rows| Element::column(rows).spacing(Space::M));
+    ];
     Card::new()
         .child(titled_row(head))
         .child(body.room_for(others.into()))
@@ -679,13 +688,13 @@ fn lights_card(
 }
 
 /// Returns a switch for each indicator that the keyboard has, after a sample of
-/// its key as it looks then.
+/// its key as it looks then. Each is a group, so no switch is far from its name.
 fn indicator_rows(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     control: &ControlConfig,
     strings: &Strings,
-) -> Vec<Element<Msg>> {
+) -> Element<Msg> {
     let enabled = view.connection.is_some();
     let row = |indicator: Indicator| {
         let part = indicator.part(layout)?;
@@ -708,7 +717,8 @@ fn indicator_rows(
         ];
         Some(titled_row(row).key(name))
     };
-    Indicator::ALL.into_iter().filter_map(row).collect()
+    let rows = Indicator::ALL.into_iter().filter_map(row);
+    row_groups(rows.map(|row| vec![row]).collect())
 }
 
 /// Returns `part` of a keyboard alone, as the drawing shows it with a light of
@@ -740,7 +750,7 @@ fn picked_color_rows(
     lights: ControlledLights<'_>,
     shown: Brightness,
     strings: &Strings,
-) -> Vec<Element<Msg>> {
+) -> Element<Msg> {
     let ControlledLights {
         control, selection, ..
     } = lights;
@@ -774,15 +784,15 @@ fn color_rows(
     brightness: Option<Brightness>,
     on_color: &(impl Fn(RgbColor) -> Msg + Clone + 'static),
     strings: &Strings,
-) -> Vec<Element<Msg>> {
+) -> Element<Msg> {
     let enabled = view.connection.is_some();
     let presets = swatches(selected, enabled, on_color);
     let mut rows = vec![named_row(strings.lighting_presets, presets)];
     if let Some(brightness) = brightness {
         rows.push(brightness_control(view.key, brightness, enabled, strings));
     }
-    rows.extend(channel_controls(current, enabled, on_color, strings));
-    rows
+    let channels = channel_controls(current, enabled, on_color, strings);
+    row_groups(vec![rows, channels.into()])
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.
@@ -827,7 +837,6 @@ fn lighting_card(
         let colors = (is_static.then_some(state.color), state.color);
         let brightness = has_brightness.then_some(state.brightness);
         let rows = || color_rows(view, colors, brightness, &on_color, strings);
-        let rows = || Element::column(rows()).spacing(Space::M);
         let mut head = vec![modes.into(), Element::spacer()];
         let body = if is_static {
             rows()
@@ -868,7 +877,7 @@ fn lighting_card(
 }
 
 /// Returns the lighting effects, with `effect` chosen, and only the options
-/// it has.
+/// it has: how it moves, then its colors.
 fn effect_rows(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
@@ -876,7 +885,7 @@ fn effect_rows(
     effect: LightEffect,
     help: Option<HelpTopic>,
     strings: &Strings,
-) -> Vec<Element<Msg>> {
+) -> Element<Msg> {
     let key = view.key;
     let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
@@ -902,14 +911,15 @@ fn effect_rows(
     });
     let mut all = EffectKind::ALL.iter();
     let chosen = all.position(|&kind| kind == effect.kind);
-    let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX)).enabled(enabled);
-    let mut rows = vec![Element::from(kinds).key(strings.effect)];
+    let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
+    let kinds = Element::from(kinds.widens().enabled(enabled)).key(strings.effect);
     let choices = |options, selected: Option<usize>| {
         let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()
     };
     // Every effect has this one, so it is always at the same place.
-    rows.push(edge_row(view, control.edge, strings));
+    let mut movement = vec![edge_row(view, control.edge, strings)];
+    let mut colors = Vec::new();
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {
             Speed::Slow => strings.speed_slow,
@@ -920,7 +930,7 @@ fn effect_rows(
     });
     let speed = Speed::ALL.iter().position(|&speed| speed == effect.speed);
     if effect.kind.has_speed() {
-        rows.push(named_row(
+        movement.push(named_row(
             strings.effect_speed,
             choices(Vec::from(speeds), speed),
         ));
@@ -941,7 +951,7 @@ fn effect_rows(
         });
         let mut all = Direction::ALL.iter();
         let direction = all.position(|&direction| direction == effect.direction);
-        rows.push(named_row(
+        movement.push(named_row(
             strings.effect_direction,
             choices(directions.into(), direction),
         ));
@@ -957,7 +967,7 @@ fn effect_rows(
         });
         let shown = effect.shown_wave();
         let wave = WaveColors::ALL.iter().position(|&wave| wave == shown);
-        rows.push(named_row(
+        colors.push(named_row(
             strings.effect_colors,
             choices(waves.into(), wave),
         ));
@@ -973,9 +983,9 @@ fn effect_rows(
             colors[at] = Some(color);
             change(LightEffect { colors, ..effect })
         });
-        rows.push(named_row(name, row));
+        colors.push(named_row(name, row));
     }
-    rows
+    Element::column(vec![kinds, row_groups(vec![movement, colors])]).spacing(Space::M)
 }
 
 /// Returns the row that chooses what the lights show that are no keys.
@@ -1210,19 +1220,20 @@ fn oled_card(
         );
     }
 
+    let interval = Element::column(vec![
+        Label::new(strings.oled_refresh_interval)
+            .role(TextRole::Caption)
+            .into(),
+        interval_picker.into(),
+    ]);
+    let metrics = Element::column(metrics_column).spacing(Space::S);
+    let groups = vec![
+        vec![master.into(), interval.spacing(Space::S)],
+        vec![metrics],
+    ];
     let card = Card::new()
         .title(strings.oled_display)
-        .child(master)
-        .child(
-            Element::column(vec![
-                Label::new(strings.oled_refresh_interval)
-                    .role(TextRole::Caption)
-                    .into(),
-                interval_picker.into(),
-            ])
-            .spacing(Space::S),
-        )
-        .child(Element::column(metrics_column).spacing(Space::S));
+        .child(row_groups(groups));
     with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 

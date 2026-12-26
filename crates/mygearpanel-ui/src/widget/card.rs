@@ -1,8 +1,11 @@
 //! A card: the rounded panel that groups related content.
 
 use crate::element::{Align, Element, Length};
-use crate::theme::{Space, TextRole};
+use crate::theme::{Space, TextRole, Theme};
 use crate::widget::{Badge, HelpButton, Label, Surface, SurfaceTone, Switch};
+
+/// The room between the edge of a card and its content.
+const PADDING: Space = Space::L;
 
 /// A rounded, borderless panel with an optional title at its top, stacking
 /// its children vertically.
@@ -74,6 +77,12 @@ impl<Msg> Default for Card<Msg> {
     }
 }
 
+/// Returns how wide a [`Card`] is whose content has `inside` of room.
+#[must_use]
+pub fn card_width_around(inside: f32, theme: &Theme) -> f32 {
+    inside + 2.0 * theme.spacing.get(PADDING)
+}
+
 impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
     fn from(card: Card<Msg>) -> Self {
         let mut children = card.children;
@@ -86,7 +95,7 @@ impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
             children.insert(0, switch.into());
             return Self::column(children)
                 .spacing(Space::M)
-                .padding(Space::L, Space::L)
+                .padding(PADDING, PADDING)
                 .background(Surface::new(SurfaceTone::Card));
         }
         let children = Self::column(children).spacing(Space::M);
@@ -113,7 +122,7 @@ impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
             }
             None => children,
         };
-        body.padding(Space::L, Space::L)
+        body.padding(PADDING, PADDING)
             .background(Surface::new(SurfaceTone::Card))
     }
 }

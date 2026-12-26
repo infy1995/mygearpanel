@@ -9,6 +9,9 @@ use crate::widget::HelpButton;
 /// Narrower than a control: the tiles of a small window stand close together.
 const PADDING: Space = Space::Xs;
 
+/// The gap between tiles.
+const GAP: Space = Space::S;
+
 /// Height of a strip of colors, in DIPs.
 const STRIP: f32 = 10.0;
 
@@ -73,6 +76,7 @@ impl<Msg> Tile<Msg> {
 pub struct Tiles<Msg> {
     options: Vec<(Tile<Msg>, Msg)>,
     columns: usize,
+    widens: bool,
     selected: usize,
     enabled: bool,
 }
@@ -88,9 +92,18 @@ impl<Msg> Tiles<Msg> {
         Self {
             options: options.into_iter().collect(),
             columns: columns.max(1),
+            widens: false,
             selected,
             enabled: true,
         }
+    }
+
+    /// Returns the tiles with twice as many in a row where they stay wide enough
+    /// to be read ([`Metrics::tile_min_width`](crate::theme::Metrics::tile_min_width)).
+    #[must_use]
+    pub const fn widens(mut self) -> Self {
+        self.widens = true;
+        self
     }
 
     /// Returns the tiles enabled (the default) or disabled.
@@ -101,15 +114,23 @@ impl<Msg> Tiles<Msg> {
     }
 }
 
+/// Returns how wide a place must be for [`Tiles`] with `columns` columns that
+/// [widen](Tiles::widens) to have twice as many.
+#[must_use]
+pub fn wide_tiles_width(columns: usize, theme: &Theme) -> f32 {
+    theme.columns_width(2 * columns, theme.metrics.tile_min_width, GAP)
+}
+
 impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
     fn from(tiles: Tiles<Msg>) -> Self {
         let Tiles {
             options,
             columns,
+            widens,
             selected,
             enabled,
         } = tiles;
-        let mut faces = options.into_iter().enumerate().map(|(index, (tile, msg))| {
+        let faces = options.into_iter().enumerate().map(|(index, (tile, msg))| {
             let is_selected = index == selected;
             let key = tile.name.clone();
             let picture = Self::leaf(PictureFace {
@@ -137,17 +158,12 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
                 .width(Length::Fill);
             if enabled { face.on_click(msg) } else { face }
         });
-        let mut rows = Vec::new();
-        loop {
-            let mut row: Vec<Self> = faces.by_ref().take(columns).collect();
-            if row.is_empty() {
-                break;
-            }
-            // A short last row keeps the width of the tiles.
-            row.resize_with(columns, Self::spacer);
-            rows.push(Self::row(row).spacing(Space::S));
+        let grid = Self::grid(columns, GAP, faces.collect()).spacing(GAP);
+        if widens {
+            grid.widens_to(2 * columns, |theme| theme.metrics.tile_min_width)
+        } else {
+            grid
         }
-        Self::column(rows).spacing(Space::S)
     }
 }
 
@@ -376,7 +392,7 @@ mod tests {
     #[test]
     fn help_of_a_tile_does_not_choose_it() {
         let (element, _) = render(explained(9), SIZE, None);
-        let tile = &element.children()[0].children()[0];
+        let tile = &element.children()[0];
         let sign = tile.children()[0].children()[1].rect();
 
         assert!(sign.width >= 24.0 && sign.height >= 24.0, "{sign:?}");
@@ -406,18 +422,32 @@ mod tests {
     fn tiles_are_equally_wide_also_in_a_short_row() {
         let (element, _) = render(tiles(0), SIZE, None);
 
-        let rows = element.children();
-        let widths = [&rows[0], &rows[1]].map(|row| row.children()[0].rect().width);
+        let last = element.children()[2].rect();
 
-        assert_eq!(rows.len(), 2);
-        assert_eq!(widths, [100.0, 100.0]);
-        assert_eq!(rows[1].children()[0].rect().x, 0.0);
+        assert_eq!(element.children()[0].rect().width, 100.0);
+        assert_eq!((last.x, last.width), (0.0, 100.0));
+        assert!(last.y > 0.0);
+    }
+
+    #[test]
+    fn tiles_stand_twice_as_many_in_a_row_where_they_can_be_read() {
+        let in_first_row = |width, tiles: Tiles<u8>| {
+            let (element, _) = render(tiles, Size::new(width, 120.0), None);
+            let first = element.children()[0].rect().y;
+            let tiles = element.children().iter();
+            tiles.filter(|tile| tile.rect().y <= first).count()
+        };
+        // Four tiles of 120 and three gaps of 8.
+        assert_eq!(in_first_row(503.0, tiles(0).widens()), 2);
+        assert_eq!(in_first_row(504.0, tiles(0).widens()), 3);
+        assert_eq!(wide_tiles_width(2, &Theme::dark()), 504.0);
+        assert_eq!(in_first_row(504.0, tiles(0)), 2);
     }
 
     #[test]
     fn tiles_send_their_message_only_while_enabled() {
         let at = |element: &Element<u8>| {
-            let tile = &element.children()[1].children()[0];
+            let tile = &element.children()[2];
             message_at(element, tile.rect().center())
         };
 

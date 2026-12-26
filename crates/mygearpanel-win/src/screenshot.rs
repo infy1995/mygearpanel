@@ -31,6 +31,9 @@ use crate::text::TextSystem;
 /// Largest screenshot side in DIPs.
 const MAX_SIDE: f32 = 8192.0;
 
+/// How often the height of a whole page is measured.
+const CONTENT_TRIES: usize = 4;
+
 /// How high the image of a page is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PictureHeight {
@@ -79,8 +82,13 @@ pub fn render_to_png<Msg>(
     let height = match picture {
         PictureHeight::Window => size.height,
         PictureHeight::Content => {
-            let content = root.measure(Size::new(size.width, f32::INFINITY), &mut text, theme);
-            content.height.clamp(size.height, MAX_SIDE / scale.max(1.0))
+            // A page may be laid out wider in a higher window, up to a limit, so
+            // the height settles after a few tries.
+            (0..CONTENT_TRIES).fold(size.height, |height, _| {
+                let window = Size::new(size.width, height);
+                let content = root.measure(window, &mut text, theme);
+                content.height.clamp(height, MAX_SIDE / scale.max(1.0))
+            })
         }
     };
     let viewport = Rect::from_origin_size(Point::default(), Size::new(size.width, height));

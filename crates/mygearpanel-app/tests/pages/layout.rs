@@ -20,7 +20,14 @@ use mygearpanel_ui::{
 use crate::states::{mouse, states};
 
 /// The window sizes every state is checked in.
-const WINDOWS: [Size; 2] = [WINDOW_MIN_SIZE, WINDOW_SIZE];
+const WINDOWS: [Size; 6] = [
+    WINDOW_MIN_SIZE,
+    WINDOW_SIZE,
+    Size::new(1536.0, 784.0),
+    Size::new(1707.0, 880.0),
+    Size::new(1600.0, 900.0),
+    Size::new(2560.0, 1400.0),
+];
 
 /// How far something may reach over an edge, for rounding.
 const TOLERANCE: f32 = 0.5;

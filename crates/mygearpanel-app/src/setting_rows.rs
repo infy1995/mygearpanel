@@ -4,9 +4,15 @@
 
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{Banner, Card, Icon, IconTone, Label, NumberField, Slider};
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
+
+/// How many groups of rows stand side by side in a wide card.
+const GROUPS_BESIDE: usize = 2;
+
+/// The gap between groups that stand side by side.
+const GROUP_GAP: Space = Space::Xxl;
 
 /// The end of a slider in percent.
 const PERCENT_MAX: u8 = 100;
@@ -37,6 +43,29 @@ pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
     ])
     .key(name)
     .spacing(Space::M)
+}
+
+/// Returns `groups` of rows: one below the other, or two side by side in a card
+/// that is wide enough, so controls stay near their names. Empty groups are left
+/// out.
+pub(crate) fn row_groups(groups: Vec<Vec<Element<Msg>>>) -> Element<Msg> {
+    let groups = groups.into_iter().filter(|rows| !rows.is_empty());
+    let groups = groups.map(|rows| Element::column(rows).spacing(Space::M));
+    Element::grid(1, GROUP_GAP, groups.collect())
+        .spacing(Space::M)
+        .widens_to(GROUPS_BESIDE, |theme| theme.metrics.group_min_width)
+}
+
+/// Returns how wide a card must be inside for [`row_groups`] side by side.
+pub(crate) fn wide_groups_width(theme: &Theme) -> f32 {
+    theme.columns_width(GROUPS_BESIDE, theme.metrics.group_min_width, GROUP_GAP)
+}
+
+/// Returns `row` never wider than on a page without a large drawing, so what is
+/// at its right end stays near its name.
+pub(crate) fn short_row(row: impl Into<Element<Msg>>) -> Element<Msg> {
+    let row: Element<Msg> = row.into();
+    row.max_width_from_theme(|theme| theme.metrics.content_max_width)
 }
 
 /// Returns the first line of a card or of a part of it: a title with what

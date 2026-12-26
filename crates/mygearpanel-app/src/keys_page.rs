@@ -23,7 +23,7 @@ use crate::keyboard_page::{
     TabState, button_when, keyboard_map, map_part, part_label, tab_section,
 };
 use crate::macros::{Macro, PlayMode};
-use crate::setting_rows::{named_row, titled_row};
+use crate::setting_rows::{named_row, short_row, titled_row};
 
 /// Most keys of a macro that the page names.
 const NAMED_KEYS: usize = 8;
@@ -436,9 +436,9 @@ impl KeysPage<'_> {
             pauses
         };
         vec![
-            named_row(strings.macro_recording, recording),
+            short_row(named_row(strings.macro_recording, recording)),
             named_row(strings.macro_playback, modes.into()),
-            pauses.into(),
+            short_row(pauses),
         ]
     }
 
