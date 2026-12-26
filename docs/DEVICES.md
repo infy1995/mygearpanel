@@ -31,10 +31,13 @@ again every time the mouse connects, so keep it running.
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
 | Apex Pro | keyboard | cable (USB `1038:1610`) | static RGB lighting, brightness, OLED live stats (128x40) |
+| Arctis Nova 7 Wireless | headset | USB transmitter (USB `1038:22A1`) | battery |
 <!-- devices:steelseries:end -->
 
-Change lighting and brightness in the app or with the `mygearpanel-cli` command
-([CLI.md](CLI.md)); OLED live stats are set in the app. The protocol behind
+Change keyboard lighting and brightness in the app or with the
+`mygearpanel-cli` command ([CLI.md](CLI.md)); OLED live stats are set in the
+app. For the Arctis Nova 7 Wireless, MyGearPanel currently shows its connection
+state and battery level without changing any settings. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
 ### Turtle Beach

@@ -1,6 +1,6 @@
-//! The SteelSeries keyboards MyGearPanel knows.
+//! The SteelSeries devices MyGearPanel knows.
 
-use mygearpanel_core::{BrightnessControl, DeviceKind, LightingCapabilities, OledSpec};
+use mygearpanel_core::{BrightnessControl, Connection, DeviceKind, LightingCapabilities, OledSpec};
 
 /// USB vendor ID of SteelSeries.
 pub const VENDOR_ID: u16 = 0x1038;
@@ -11,7 +11,19 @@ pub const OLED_USAGE_PAGE: u16 = 0xFFC0;
 /// Usage of the vendor HID collection that accepts OLED feature reports.
 pub const OLED_USAGE: u16 = 0x0001;
 
-/// Executable names of SteelSeries GG processes that may write to the keyboard.
+/// Usage page of the vendor HID collection that carries Arctis Nova 7 commands and replies (`MI_03`).
+pub const HEADSET_COMMAND_USAGE_PAGE: u16 = 0xFFC0;
+
+/// Usage of the vendor HID collection that carries Arctis Nova 7 commands and replies (`MI_03`).
+pub const HEADSET_COMMAND_USAGE: u16 = 0x0001;
+
+/// Usage page of the vendor HID collection that carries Arctis Nova 7 notifications (`MI_05`).
+pub const HEADSET_NOTIFY_USAGE_PAGE: u16 = 0xFF00;
+
+/// Usage of the vendor HID collection that carries Arctis Nova 7 notifications (`MI_05`).
+pub const HEADSET_NOTIFY_USAGE: u16 = 0x0001;
+
+/// Executable names of SteelSeries GG processes that may talk to the device.
 pub const VENDOR_APP_PROCESSES: &[&str] = &[
     "SteelSeriesGG.exe",
     "SteelSeriesEngine.exe",
@@ -31,22 +43,37 @@ const APEX_PRO_GEN1_KEY_RANGES: &[KeyIdRange] = &[
 ];
 
 /// Every known SteelSeries model.
-pub const MODELS: &[Model] = &[Model {
-    name: "Apex Pro",
-    product_id: 0x1610,
-    kind: DeviceKind::Keyboard,
-    oled: Some(OledSpec {
-        width: 128,
-        height: 40,
-    }),
-    lighting: Some(LightingCapabilities {
-        static_color: true,
-        onboard: true,
-        brightness: BrightnessControl::StaticColorOnly,
-    }),
-    lighting_key_ranges: APEX_PRO_GEN1_KEY_RANGES,
-    tested: true,
-}];
+pub const MODELS: &[Model] = &[
+    Model {
+        name: "Apex Pro",
+        product_id: 0x1610,
+        kind: DeviceKind::Keyboard,
+        connection: Connection::Wired,
+        battery: false,
+        oled: Some(OledSpec {
+            width: 128,
+            height: 40,
+        }),
+        lighting: Some(LightingCapabilities {
+            static_color: true,
+            onboard: true,
+            brightness: BrightnessControl::StaticColorOnly,
+        }),
+        lighting_key_ranges: APEX_PRO_GEN1_KEY_RANGES,
+        tested: true,
+    },
+    Model {
+        name: "Arctis Nova 7 Wireless",
+        product_id: 0x22A1,
+        kind: DeviceKind::Headset,
+        connection: Connection::Wireless,
+        battery: true,
+        oled: None,
+        lighting: None,
+        lighting_key_ranges: &[],
+        tested: true,
+    },
+];
 
 /// An inclusive range of HID key IDs (`first..=last`) for direct per-key RGB lighting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +110,10 @@ pub struct Model {
     pub product_id: u16,
     /// What sort of peripheral this is.
     pub kind: DeviceKind,
+    /// How this model connects to the computer.
+    pub connection: Connection,
+    /// Whether this model reports a battery level.
+    pub battery: bool,
     /// Dimensions of the OLED display, if present.
     pub oled: Option<OledSpec>,
     /// RGB lighting controls supported on this model, if any.
@@ -98,6 +129,24 @@ pub struct Model {
 #[must_use]
 pub fn is_oled_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
     vendor_id == VENDOR_ID && usage_page == OLED_USAGE_PAGE && usage == OLED_USAGE
+}
+
+/// Tells whether a HID collection is the command/reply collection of a
+/// SteelSeries Arctis Nova 7 wireless transmitter (`MI_03`).
+#[must_use]
+pub fn is_headset_command_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
+    vendor_id == VENDOR_ID
+        && usage_page == HEADSET_COMMAND_USAGE_PAGE
+        && usage == HEADSET_COMMAND_USAGE
+}
+
+/// Tells whether a HID collection is the notification collection of a
+/// SteelSeries Arctis Nova 7 wireless transmitter (`MI_05`).
+#[must_use]
+pub fn is_headset_notify_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool {
+    vendor_id == VENDOR_ID
+        && usage_page == HEADSET_NOTIFY_USAGE_PAGE
+        && usage == HEADSET_NOTIFY_USAGE
 }
 
 /// Returns the known SteelSeries model for `product_id`, or `None`.

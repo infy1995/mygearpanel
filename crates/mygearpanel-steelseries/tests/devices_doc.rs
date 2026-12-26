@@ -9,12 +9,13 @@
 use std::fs;
 use std::path::Path;
 
-use mygearpanel_core::DeviceKind;
+use mygearpanel_core::{Connection, DeviceKind};
 use mygearpanel_steelseries::{MODELS, Model};
 
 const START: &str = "<!-- devices:steelseries:start -->";
 const END: &str = "<!-- devices:steelseries:end -->";
-const SETTINGS: &str = "static RGB lighting, brightness, OLED live stats (128x40)";
+const KEYBOARD_SETTINGS: &str = "static RGB lighting, brightness, OLED live stats (128x40)";
+const HEADSET_SETTINGS: &str = "battery";
 
 fn devices_md() -> &'static Path {
     Path::new(concat!(
@@ -36,9 +37,16 @@ fn render(models: &[Model]) -> String {
         };
         let name = model.name;
         let pid = model.product_id;
-        rows.push(format!(
-            "| {name} | {kind} | cable (USB `1038:{pid:04X}`) | {SETTINGS} |"
-        ));
+        let connection = match model.connection {
+            Connection::Wired => format!("cable (USB `1038:{pid:04X}`)"),
+            Connection::Wireless => format!("USB transmitter (USB `1038:{pid:04X}`)"),
+        };
+        let settings = match model.kind {
+            DeviceKind::Keyboard => KEYBOARD_SETTINGS,
+            DeviceKind::Headset if model.battery => HEADSET_SETTINGS,
+            DeviceKind::Mouse | DeviceKind::Headset => "",
+        };
+        rows.push(format!("| {name} | {kind} | {connection} | {settings} |"));
     }
     rows.join("\n") + "\n"
 }

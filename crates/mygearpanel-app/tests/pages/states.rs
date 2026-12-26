@@ -487,7 +487,54 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ("headset-off-microphone", tab(SampleState::HeadsetOff, 1)),
         ("headset-off-controls", tab(SampleState::HeadsetOff, 2)),
         ("headset-off-device", tab(SampleState::HeadsetOff, 3)),
+        (
+            "headset-battery-only",
+            model(
+                Page::Main,
+                language,
+                [Msg::DevicesChanged(vec![battery_only_headset(Some(
+                    Connection::Wireless,
+                ))])],
+            ),
+        ),
+        (
+            "headset-battery-only-off",
+            model(
+                Page::Main,
+                language,
+                [Msg::DevicesChanged(vec![battery_only_headset(None)])],
+            ),
+        ),
     ]
+}
+
+fn battery_only_headset(connection: Option<Connection>) -> DeviceView {
+    DeviceView {
+        key: DeviceKey::new(0x1038, 0x22A1),
+        info: DeviceInfo {
+            vendor_id: 0x1038,
+            product_id: 0x22A1,
+            name: "Arctis Nova 7 Wireless".to_owned(),
+            kind: DeviceKind::Headset,
+        },
+        connection,
+        last_connection: Connection::Wireless,
+        keeps_settings: false,
+        restarts: false,
+        layout: None,
+        capabilities: Capabilities {
+            dpi: None,
+            polling_rates: Vec::new(),
+            lift_off: false,
+            dpi_xy: false,
+            battery: true,
+            oled: None,
+            lighting: None,
+        },
+        supported: Vec::new(),
+        settings: Vec::new(),
+        battery: connection.and_then(|_| Battery::new(48, false).ok()),
+    }
 }
 
 /// Returns the sample mouse, connected and with every setting.

@@ -5,12 +5,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Brightness, Device, Dpi, Error, Lighting, MockTransport, Result, RgbColor, Setting,
-    SettingKind, Transport, WaitHandle,
+    Battery, Brightness, Connection, Device, DeviceEvent, Dpi, Error, Lighting, MockTransport,
+    Result, RgbColor, Setting, SettingKind, Transport, WaitHandle,
 };
 use mygearpanel_steelseries::{
-    DIRECT_LIGHTING_REPORT_LEN, MODELS, OLED_PIXELS_LEN, OLED_REPORT_LEN,
-    ONBOARD_LIGHTING_REPORT_LEN, SteelSeriesKeyboard, find_keyboards_except,
+    DIRECT_LIGHTING_REPORT_LEN, HEADSET_REPORT_LEN, MODELS, OLED_PIXELS_LEN, OLED_REPORT_LEN,
+    ONBOARD_LIGHTING_REPORT_LEN, SteelSeriesHeadset, SteelSeriesKeyboard, find_headsets_except,
+    find_headsets_noting, find_keyboards_except,
 };
 
 #[derive(Clone, Default)]
@@ -284,4 +285,271 @@ fn apply_lighting_propagates_transport_error_without_updating_state() {
     keyboard
         .apply(Setting::Brightness(Brightness::new(50).unwrap()))
         .unwrap();
+}
+
+#[derive(Clone, Default)]
+struct ScriptedMock {
+    written: Rc<RefCell<Vec<Vec<u8>>>>,
+    reads: Rc<RefCell<std::collections::VecDeque<Result<Vec<u8>>>>>,
+}
+
+impl ScriptedMock {
+    fn with_replies(replies: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        Self {
+            written: Rc::new(RefCell::new(Vec::new())),
+            reads: Rc::new(RefCell::new(replies.into_iter().map(Ok).collect())),
+        }
+    }
+
+    fn push_reply(&self, reply: Vec<u8>) {
+        self.reads.borrow_mut().push_back(Ok(reply));
+    }
+
+    fn written(&self) -> Vec<Vec<u8>> {
+        self.written.borrow().clone()
+    }
+}
+
+impl Transport for ScriptedMock {
+    fn write(&mut self, report: &[u8]) -> Result<()> {
+        self.written.borrow_mut().push(report.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+        let next = self
+            .reads
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Err(Error::Timeout))?;
+        let len = next.len().min(buf.len());
+        buf[..len].copy_from_slice(&next[..len]);
+        Ok(len)
+    }
+}
+
+#[test]
+fn headset_connect_online_reads_battery_and_skips_chatmix_jitter() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Startup readback, Status (b0)
+    let transport = ScriptedMock::with_replies([
+        vec![0x00, 0x45, 0x64, 0x64],
+        vec![0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64],
+    ]);
+    let mut headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1]).unwrap();
+
+    assert!(!headset.is_waiting());
+    assert_eq!(headset.connection(), Connection::Wireless);
+    assert_eq!(headset.info().name, "Arctis Nova 7 Wireless");
+    assert_eq!(headset.info().product_id, 0x22A1);
+    assert_eq!(headset.supported_settings(), []);
+    assert!(headset.capabilities().unwrap().battery);
+    assert_eq!(transport.written().len(), 1);
+    assert_eq!(transport.written()[0].len(), HEADSET_REPORT_LEN);
+    assert_eq!(&transport.written()[0][..2], &[0x00, 0xB0]);
+
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, USB-C charging cable plugged in
+    transport.push_reply(vec![0x00, 0xB0, 0x03, 0x32, 0x01, 0x64, 0x64]);
+    assert_eq!(
+        headset.battery().unwrap(),
+        Some(Battery::new(50, true).unwrap())
+    );
+}
+
+#[test]
+fn headset_connect_offline_sets_waiting_for_both_captured_replies() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, Headset switched off
+    for reply in [
+        vec![0x00, 0xB0, 0x02, 0x2F, 0x00, 0x64, 0x64, 0x00, 0x00, 0x01],
+        vec![0x00, 0xB0, 0x02, 0x30, 0x03, 0x64, 0x64],
+    ] {
+        let transport = ScriptedMock::with_replies([reply]);
+        let mut headset = SteelSeriesHeadset::connect(transport, &MODELS[1]).unwrap();
+
+        assert!(headset.is_waiting());
+        assert_eq!(headset.battery().unwrap(), None);
+    }
+}
+
+#[test]
+fn headset_waiting_reports_connected_on_link_up_notification() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, Headset switched on
+    let transport = ScriptedMock::with_replies([vec![0x00, 0xB9, 0x03]]);
+    let mut headset = SteelSeriesHeadset::waiting(transport, &MODELS[1]);
+
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Connected)
+    );
+    assert_eq!(headset.take_notes(), ["00 b9 03"]);
+}
+
+#[test]
+fn headset_processes_live_notifications_and_ignores_unrelated_reports() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications
+    let transport = ScriptedMock::with_replies([
+        vec![0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64],
+        vec![0x00, 0x45, 0x64, 0x64],
+        vec![0x00, 0x52, 0x00, 0x01],
+        vec![0x00, 0xB0, 0x03, 0x2F, 0x03, 0x64, 0x64],
+        vec![0x00, 0xB7, 0x2F],
+        vec![0x00, 0xBB, 0x01],
+        vec![0x00, 0xB7, 0x32],
+        vec![0x00, 0xBB, 0x03],
+        vec![0x00, 0xB9, 0x02],
+        vec![0x00, 0xB9, 0x03],
+    ]);
+    let mut headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1]).unwrap();
+
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Battery(Battery::new(47, false).unwrap()))
+    );
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Battery(Battery::new(47, true).unwrap()))
+    );
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Battery(Battery::new(50, true).unwrap()))
+    );
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Battery(Battery::new(50, false).unwrap()))
+    );
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Disconnected)
+    );
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Connected)
+    );
+
+    // take_control refreshes status and queues the fresh battery event.
+    transport.push_reply(vec![0x00, 0xB0, 0x03, 0x31, 0x03, 0x64, 0x64]);
+    headset.take_control().unwrap();
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Battery(Battery::new(49, false).unwrap()))
+    );
+}
+
+#[test]
+fn headset_rejects_apply_and_read_without_writing() {
+    let transport = ScriptedMock::with_replies([vec![0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64]]);
+    let mut headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1]).unwrap();
+    let writes_before = transport.written().len();
+
+    assert!(matches!(
+        headset.apply(Setting::Dpi(Dpi::new(800).unwrap())),
+        Err(Error::UnsupportedSetting(SettingKind::Dpi))
+    ));
+    assert!(matches!(
+        headset.read(SettingKind::Dpi),
+        Err(Error::UnsupportedSetting(SettingKind::Dpi))
+    ));
+    assert_eq!(transport.written().len(), writes_before);
+}
+
+#[test]
+fn discovery_separates_keyboard_and_headset_models() {
+    let mut opened_keyboard = false;
+    let keyboards = find_keyboards_except(
+        0x22A1,
+        || {
+            opened_keyboard = true;
+            Ok(SharedMock::default())
+        },
+        |_| false,
+    );
+    assert_eq!(keyboards.len(), 0);
+    assert!(!opened_keyboard);
+
+    let mut opened_headset = false;
+    let headsets = find_headsets_except(
+        0x1610,
+        || {
+            opened_headset = true;
+            Ok(ScriptedMock::default())
+        },
+        |_| false,
+    );
+    assert_eq!(headsets.len(), 0);
+    assert!(!opened_headset);
+}
+
+#[test]
+fn headset_connect_times_out_when_transmitter_is_silent() {
+    let transport = ScriptedMock::default();
+
+    let result = SteelSeriesHeadset::connect(transport, &MODELS[1]);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+}
+
+#[test]
+fn headset_connect_times_out_when_only_unrelated_reports_arrive() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Headset controls, ChatMix dial centered
+    let transport =
+        ScriptedMock::with_replies(std::iter::repeat_n(vec![0x00, 0x45, 0x64, 0x64], 20));
+
+    let result = SteelSeriesHeadset::connect(transport, &MODELS[1]);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+}
+
+#[test]
+fn headset_connect_and_battery_reject_invalid_status_reply() {
+    let bad_link = ScriptedMock::with_replies([vec![0x00, 0xB0, 0x04, 0x30, 0x03]]);
+    let connect_err = SteelSeriesHeadset::connect(bad_link, &MODELS[1]);
+    assert!(matches!(connect_err, Err(Error::Protocol { .. })));
+
+    let transport = ScriptedMock::with_replies([
+        vec![0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64],
+        vec![0x00, 0xB0, 0x03, 0x65, 0x03, 0x64, 0x64],
+    ]);
+    let mut headset = SteelSeriesHeadset::connect(transport, &MODELS[1]).unwrap();
+    let battery_err = headset.battery();
+    assert!(matches!(battery_err, Err(Error::Protocol { .. })));
+}
+
+#[test]
+fn headset_connect_discards_stale_connected_notification_ahead_of_status() {
+    // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, Headset switched on
+    let transport = ScriptedMock::with_replies([
+        vec![0x00, 0xB9, 0x03],
+        vec![0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64],
+    ]);
+    let mut headset = SteelSeriesHeadset::connect(transport, &MODELS[1]).unwrap();
+
+    assert!(!headset.is_waiting());
+    assert_eq!(headset.poll_event(Duration::ZERO).unwrap(), None);
+}
+
+#[test]
+fn find_headsets_noting_records_timeout_and_protocol_failures() {
+    let mut notes = Vec::new();
+
+    let timed_out = find_headsets_noting(
+        0x22A1,
+        || Ok(ScriptedMock::default()),
+        |_| false,
+        |line| notes.push(line),
+    );
+    let bad_reply = find_headsets_noting(
+        0x22A1,
+        || {
+            Ok(ScriptedMock::with_replies([vec![
+                0x00, 0xB0, 0x04, 0x30, 0x03,
+            ]]))
+        },
+        |_| false,
+        |line| notes.push(line),
+    );
+
+    assert_eq!(timed_out.len(), 0);
+    assert_eq!(bad_reply.len(), 0);
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0].contains("22A1"), "{}", notes[0]);
+    assert!(notes[1].contains("22A1"), "{}", notes[1]);
 }

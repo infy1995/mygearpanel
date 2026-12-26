@@ -10,7 +10,9 @@ use mygearpanel_corsair::{
 };
 use mygearpanel_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection};
 use mygearpanel_steelseries::{
-    VENDOR_ID as STEELSERIES_VENDOR_ID, find_keyboards_noting, is_oled_collection,
+    VENDOR_ID as STEELSERIES_VENDOR_ID, find_headsets_noting as find_steelseries_headsets_noting,
+    find_keyboards_noting, is_headset_command_collection, is_headset_notify_collection,
+    is_oled_collection,
 };
 use mygearpanel_turtlebeach::{
     VENDOR_ID as TURTLE_BEACH_VENDOR_ID, find_headsets_noting, is_control_collection,
@@ -72,9 +74,9 @@ pub(crate) fn logitech_devices(
     devices
 }
 
-/// Returns the SteelSeries keyboards behind every matching vendor collection,
-/// except those `skip` names (vendor and product ID); `note` gets a line for
-/// every probe step that failed.
+/// Returns the SteelSeries keyboards and headsets behind every matching vendor
+/// collection, except those `skip` names (vendor and product ID); `note` gets
+/// a line for every probe step that failed.
 pub(crate) fn steelseries_devices(
     skip: &dyn Fn(u16, u16) -> bool,
     note: &mut dyn FnMut(String),
@@ -102,6 +104,49 @@ pub(crate) fn steelseries_devices(
         );
         for keyboard in keyboards {
             devices.push(Box::new(keyboard));
+        }
+    }
+    for collection in collections.iter().filter(|collection| {
+        is_headset_command_collection(
+            collection.vendor_id,
+            collection.usage_page,
+            collection.usage,
+        )
+    }) {
+        // It lies on another interface (MI_05). Two transmitters of one model
+        // are one device for the app, so the first is as good as the other.
+        let notify_paths: Vec<&str> = collections
+            .iter()
+            .filter(|other| {
+                other.product_id == collection.product_id
+                    && is_headset_notify_collection(other.vendor_id, other.usage_page, other.usage)
+            })
+            .map(|other| other.path.as_str())
+            .take(1)
+            .collect();
+        let open = || {
+            // Windows brings the interfaces of a transmitter one by one.
+            // Without MI_05 live battery and link events would never arrive;
+            // the next arrival finds both.
+            if notify_paths.is_empty() {
+                let missing = "its notification interface is not there yet";
+                return Err(open_failure(
+                    STEELSERIES_VENDOR_ID,
+                    collection.product_id,
+                    &missing,
+                ));
+            }
+            HidInterfaceTransport::open(&collection.path, &notify_paths)
+                .map_err(|error| open_failure(STEELSERIES_VENDOR_ID, collection.product_id, &error))
+        };
+        let headsets = find_steelseries_headsets_noting(
+            collection.product_id,
+            open,
+            |product_id| skip(STEELSERIES_VENDOR_ID, product_id),
+            &mut *note,
+        );
+        for headset in headsets {
+            devices.push(Box::new(headset));
         }
     }
     devices

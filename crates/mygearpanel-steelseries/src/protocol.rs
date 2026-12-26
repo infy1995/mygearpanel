@@ -1,10 +1,10 @@
-//! Pure functions that build SteelSeries Apex HID reports.
+//! Pure functions that build and parse SteelSeries HID reports.
 
-use mygearpanel_core::{Brightness, Error, Result, RgbColor};
+use mygearpanel_core::{Battery, Brightness, Error, Result, RgbColor};
 
 use crate::models::KeyIdRange;
 
-/// Windows HID report ID for unnumbered reports on `MI_01`.
+/// Windows HID report ID for unnumbered reports on `MI_01` and `MI_03`.
 pub const OLED_REPORT_ID: u8 = 0x00;
 
 /// Command byte for updating the 128×40 monochrome OLED framebuffer.
@@ -30,6 +30,51 @@ pub const ONBOARD_LIGHTING_REPORT_LEN: usize = 65;
 
 /// Maximum number of keys that fit in one `0x3A` feature report: `(643 - 3) / 4 = 160`.
 pub const MAX_DIRECT_LIGHTING_KEYS: usize = (DIRECT_LIGHTING_REPORT_LEN - 3) / 4;
+
+/// Windows HID report ID for unnumbered headset reports on `MI_03` and `MI_05`.
+pub const HEADSET_REPORT_ID: u8 = 0x00;
+
+/// Total length of a Windows HID input or output report for the Arctis Nova 7 transmitter.
+pub const HEADSET_REPORT_LEN: usize = 65;
+
+/// Command byte for querying Arctis Nova 7 status (`MI_03`).
+pub const HEADSET_STATUS_COMMAND: u8 = 0xB0;
+
+/// Notification event byte for battery percentage changes (`MI_05`).
+pub const HEADSET_EVENT_BATTERY: u8 = 0xB7;
+
+/// Notification event byte for headset link state changes (`MI_05`).
+pub const HEADSET_EVENT_LINK: u8 = 0xB9;
+
+/// Notification event byte for charging state changes (`MI_05`).
+pub const HEADSET_EVENT_CHARGING: u8 = 0xBB;
+
+const HEADSET_LINK_DISCONNECTED: u8 = 0x02;
+const HEADSET_LINK_CONNECTED: u8 = 0x03;
+const HEADSET_CHARGING: u8 = 0x01;
+const HEADSET_DISCHARGING: u8 = 0x03;
+
+/// Decoded answer to a headset status query (`0xB0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadsetStatus {
+    /// Headset is connected; carries its battery state.
+    Connected(Battery),
+    /// Headset is disconnected or reconnecting; battery and charging bytes are ignored.
+    Disconnected,
+}
+
+/// Decoded unsolicited notification from the headset transmitter (`MI_05`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadsetNotification {
+    /// Headset connected to the transmitter (`0xB9 0x03`).
+    Connected,
+    /// Headset disconnected from the transmitter (`0xB9 0x02`).
+    Disconnected,
+    /// Battery charge percentage changed (`0xB7 <0..=100>`).
+    BatteryPercent(u8),
+    /// Charging state changed (`0xBB 0x01` charging, `0xBB 0x03` discharging).
+    Charging(bool),
+}
 
 /// Builds the 643-byte HID feature report that draws `pixels` on the OLED display.
 ///
@@ -116,6 +161,98 @@ pub const fn encode_onboard_lighting() -> [u8; ONBOARD_LIGHTING_REPORT_LEN] {
     report[0] = OLED_REPORT_ID;
     report[1] = ONBOARD_LIGHTING_COMMAND;
     report
+}
+
+/// Builds the 65-byte HID output report that queries the Arctis Nova 7 status (`0xB0`).
+// [0] report id 0x00  [1] command 0xB0  [2..65] 0x00
+#[must_use]
+pub const fn encode_headset_status_request() -> [u8; HEADSET_REPORT_LEN] {
+    let mut report = [0_u8; HEADSET_REPORT_LEN];
+    report[0] = HEADSET_REPORT_ID;
+    report[1] = HEADSET_STATUS_COMMAND;
+    report
+}
+
+/// Tells whether `report` is a Windows HID reply to a headset status query (`0xB0`).
+// [0] report id 0x00  [1] command 0xB0
+#[must_use]
+pub fn is_headset_status_reply(report: &[u8]) -> bool {
+    report.len() >= 2 && report[0] == HEADSET_REPORT_ID && report[1] == HEADSET_STATUS_COMMAND
+}
+
+/// Parses an Arctis Nova 7 status reply (`0xB0`) read from Windows HID (`MI_03`).
+///
+/// Battery and charging bytes are only valid while link state (`report[2]`) is
+/// `0x03` (see `docs/protocols/steelseries.md`, "Status (`0xB0`)").
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the report is too short, has the wrong report
+/// ID or command echo, reports an unknown link state, or reports a battery
+/// percentage above 100.
+// [0] report id 0x00  [1] 0xB0  [2] link state  [3] battery %  [4] charging state  [...]
+pub fn decode_headset_status(report: &[u8]) -> Result<HeadsetStatus> {
+    if report.len() < 5 {
+        return Err(Error::Protocol {
+            message: format!(
+                "headset status reply must be at least 5 bytes, got {}",
+                report.len()
+            ),
+        });
+    }
+    if report[0] != HEADSET_REPORT_ID {
+        return Err(Error::Protocol {
+            message: format!(
+                "expected headset report ID 0x{HEADSET_REPORT_ID:02x}, got 0x{:02x}",
+                report[0]
+            ),
+        });
+    }
+    if report[1] != HEADSET_STATUS_COMMAND {
+        return Err(Error::Protocol {
+            message: format!(
+                "expected headset status command 0x{HEADSET_STATUS_COMMAND:02x}, got 0x{:02x}",
+                report[1]
+            ),
+        });
+    }
+    match report[2] {
+        HEADSET_LINK_DISCONNECTED => Ok(HeadsetStatus::Disconnected),
+        HEADSET_LINK_CONNECTED => {
+            Battery::new(report[3], report[4] == HEADSET_CHARGING).map(HeadsetStatus::Connected)
+        }
+        other => Err(Error::Protocol {
+            message: format!("unknown headset link state 0x{other:02x}"),
+        }),
+    }
+}
+
+/// Parses a connection, battery, or charging notification read from Windows HID (`MI_05`).
+///
+/// Returns `None` for unrelated reports (such as `ChatMix` `0x45`, mic mute
+/// `0x52`, or echoed `0xB0` replies) and for unrecognized payloads.
+// [0] report id 0x00  [1] event byte  [2] value byte  [...]
+#[must_use]
+pub fn decode_headset_notification(report: &[u8]) -> Option<HeadsetNotification> {
+    if report.len() < 3 || report[0] != HEADSET_REPORT_ID {
+        return None;
+    }
+    match report[1] {
+        HEADSET_EVENT_LINK => match report[2] {
+            HEADSET_LINK_DISCONNECTED => Some(HeadsetNotification::Disconnected),
+            HEADSET_LINK_CONNECTED => Some(HeadsetNotification::Connected),
+            _ => None,
+        },
+        HEADSET_EVENT_BATTERY => {
+            (report[2] <= 100).then_some(HeadsetNotification::BatteryPercent(report[2]))
+        }
+        HEADSET_EVENT_CHARGING => match report[2] {
+            HEADSET_CHARGING => Some(HeadsetNotification::Charging(true)),
+            HEADSET_DISCHARGING => Some(HeadsetNotification::Charging(false)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -250,5 +387,130 @@ mod tests {
         assert_eq!(report[0], 0x00);
         assert_eq!(report[1], 0x3B);
         assert!(report[2..].iter().all(|&byte| byte == 0x00));
+    }
+
+    #[test]
+    fn encode_headset_status_request_matches_capture() {
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Startup readback, Status (b0)
+        let report = encode_headset_status_request();
+
+        assert_eq!(report.len(), HEADSET_REPORT_LEN);
+        assert_eq!(report[0], 0x00);
+        assert_eq!(report[1], 0xB0);
+        assert!(report[2..].iter().all(|&byte| byte == 0x00));
+    }
+
+    #[test]
+    fn is_headset_status_reply_matches_only_0xb0_reports() {
+        assert!(is_headset_status_reply(&[0x00, 0xB0, 0x03, 0x30, 0x03]));
+        assert!(!is_headset_status_reply(&[0x00, 0x45, 0x64, 0x64]));
+        assert!(!is_headset_status_reply(&[0x01, 0xB0, 0x03]));
+        assert!(!is_headset_status_reply(&[0x00]));
+    }
+
+    #[test]
+    fn decode_headset_status_matches_captured_connected_replies() {
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Startup readback, Status (b0)
+        let discharging = [0x00, 0xB0, 0x03, 0x30, 0x03, 0x64, 0x64];
+        assert_eq!(
+            decode_headset_status(&discharging).unwrap(),
+            HeadsetStatus::Connected(Battery::new(48, false).unwrap())
+        );
+
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, USB-C charging cable plugged in
+        let charging = [0x00, 0xB0, 0x03, 0x32, 0x01, 0x64, 0x64];
+        assert_eq!(
+            decode_headset_status(&charging).unwrap(),
+            HeadsetStatus::Connected(Battery::new(50, true).unwrap())
+        );
+    }
+
+    #[test]
+    fn decode_headset_status_treats_both_captured_offline_replies_as_disconnected() {
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications, Headset switched off
+        let first = [0x00, 0xB0, 0x02, 0x2F, 0x00, 0x64, 0x64, 0x00, 0x00, 0x01];
+        let second = [0x00, 0xB0, 0x02, 0x30, 0x03, 0x64, 0x64];
+
+        assert_eq!(
+            decode_headset_status(&first).unwrap(),
+            HeadsetStatus::Disconnected
+        );
+        assert_eq!(
+            decode_headset_status(&second).unwrap(),
+            HeadsetStatus::Disconnected
+        );
+    }
+
+    #[test]
+    fn decode_headset_status_rejects_invalid_reports() {
+        assert!(matches!(
+            decode_headset_status(&[0x00, 0xB0, 0x03, 0x30]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_headset_status(&[0x01, 0xB0, 0x03, 0x30, 0x03]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_headset_status(&[0x00, 0x20, 0x07, 0x00, 0x01]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_headset_status(&[0x00, 0xB0, 0x04, 0x30, 0x03]),
+            Err(Error::Protocol { .. })
+        ));
+        assert!(matches!(
+            decode_headset_status(&[0x00, 0xB0, 0x03, 0x65, 0x03]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn decode_headset_notification_matches_captured_events() {
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Power, charging and battery notifications
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB7, 0x2F]),
+            Some(HeadsetNotification::BatteryPercent(47))
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB7, 0x31]),
+            Some(HeadsetNotification::BatteryPercent(49))
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB7, 0x32]),
+            Some(HeadsetNotification::BatteryPercent(50))
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB9, 0x02]),
+            Some(HeadsetNotification::Disconnected)
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB9, 0x03]),
+            Some(HeadsetNotification::Connected)
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xBB, 0x01]),
+            Some(HeadsetNotification::Charging(true))
+        );
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xBB, 0x03]),
+            Some(HeadsetNotification::Charging(false))
+        );
+    }
+
+    #[test]
+    fn decode_headset_notification_ignores_unrelated_and_invalid_reports() {
+        // capture: docs/protocols/captures/steelseries-arctis-nova-7.md, Headset controls
+        assert_eq!(decode_headset_notification(&[0x00, 0x45, 0x64, 0x64]), None);
+        assert_eq!(decode_headset_notification(&[0x00, 0x52, 0x00, 0x01]), None);
+        assert_eq!(
+            decode_headset_notification(&[0x00, 0xB0, 0x03, 0x30, 0x03]),
+            None
+        );
+        assert_eq!(decode_headset_notification(&[0x00, 0xB7]), None);
+        assert_eq!(decode_headset_notification(&[0x01, 0xB7, 0x30]), None);
+        assert_eq!(decode_headset_notification(&[0x00, 0xB7, 0x65]), None);
+        assert_eq!(decode_headset_notification(&[0x00, 0xB9, 0x01]), None);
+        assert_eq!(decode_headset_notification(&[0x00, 0xBB, 0x02]), None);
     }
 }
