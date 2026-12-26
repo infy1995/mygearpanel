@@ -77,10 +77,10 @@ macro, the sound, the music), each picked on a drawing of the US keyboard, the
 function of the wheel, the G keys (as the keys F13 to F18 until you change them)
 and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. On
 an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
-That is off until you choose it on the page of the keyboard ("Let MyGearPanel control it"). MyGearPanel then
-receives every key press from the keyboard; it does not store, log or send them.
-The exception is a macro that you record: its keys are saved as text in
-`%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and
+That is off until you choose it on the page of the keyboard ("Let MyGearPanel control
+it"). MyGearPanel then receives every key press from the keyboard; it does not store,
+log or send them. The exception is a macro that you record: its keys are saved as text
+in `%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and
 macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
 profiles of its own, each with its colors, effect, keys, macros, wheel function and
 shortcuts to lock. You choose one on the page or go to the next one with the
@@ -91,18 +91,18 @@ twinkling keys can go over them, and pressed keys can glow, send out a ring or
 throw sparks. For these three MyGearPanel remembers a pressed key until its light
 cannot change a picture any more, for about 5 seconds at most. A heat map shows
 which keys you press often: for it MyGearPanel remembers how warm each key is, until
-it is cold again after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
-never saved or logged. "Music" shows bars over the keys that follow the sound the
-computer plays, low tones on the left and high ones on the right, in two colors or
-as a rainbow; the keys around them have your own colors, dimmed. MyGearPanel
-listens to the output of the computer for it, never to a microphone, and only while
-it controls the keyboard with this effect and the desktop is unlocked. Nothing of the
-sound is saved, logged or sent. Without sound the bars rest. While a program uses
-the output for itself alone they rest too, because Windows gives nobody else its sound. No key
-goes clearly from dark to bright more than three times in a second, so with quick
-beats some of them are left out. The edge, the logo and the ring of the
-wheel keep their own colors, do what the keys do, or have a rainbow that runs
-around the keyboard whatever the keys do. Two indicators can lie over
+it is cold again after about a minute, also when you go to another profile with a heat
+map. All of this stays in memory while the effect is on; it is never saved or logged.
+"Music" shows bars over the keys that follow the sound the computer plays, low tones on
+the left and high ones on the right, in two colors or as a rainbow; the keys around them
+have your own colors, dimmed. MyGearPanel listens to the output of the computer for it,
+never to a microphone, and only while it controls the keyboard with this effect and the
+desktop is unlocked. Nothing of the sound is saved, logged or sent. Without sound the
+bars rest. While a program uses the output for itself alone they rest too, because
+Windows gives nobody else its sound. No key goes clearly from dark to bright more than
+three times in a second, so with quick beats some of them are left out. The edge, the
+logo and the ring of the wheel keep their own colors, do what the keys do, or have a
+rainbow that runs around the keyboard whatever the keys do. Two indicators can lie over
 all that: the Caps Lock key is white while capital letters are on (off until you
 switch it on), and the padlock is red while the shortcuts are locked (on until you
 switch it off). MyGearPanel asks Windows for the state of Caps Lock when it takes

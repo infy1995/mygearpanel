@@ -275,11 +275,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   user is told: a keyboard that could not give its keys back
   (`ComputerControl::may_have_silent_keys`) is not controlled without them, until it
   accepts a set of keys or was unplugged. A macro is
-  played with a timer that ends with it; all keys that are down are counted together, so it does not let go of
-  one that another button holds. A moving lighting effect (`effects.rs`, pure: the
-  layout, the user's colors, the time since its start and the last pressed keys
-  give a `LightFrame` and when the next one is due) has a timer while it moves:
-  5 to 20 pictures a second, sent one at a time and after everything else in a
+  played with a timer that ends with it; all keys that are down are counted together, so
+  it does not let go of one that another button holds. A moving lighting effect
+  (`effects.rs`, pure: the layout, the user's colors, the time since its start and the
+  last pressed keys give a `LightFrame` and when the next one is due) has a timer while
+  it moves: 5 to 20 pictures a second, sent one at a time and after everything else in a
   turn, and never an unchanged one. A slow keyboard gets as much time between two
   pictures as it needed for one. "Static" and "Gradient" have no timer, "Key glow",
   "Ripple", "Sparks" and "Heat map" only until the last key has faded or is cold;
@@ -287,76 +287,76 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   reports the keys that type (`ComputerControl::watch_typing`,
   `InputEvent::Typed`), which do nothing else. "Heat map" keeps one number for each
   warm key (`Press`), not when it was pressed before, and drops them with the
-  effect; a profile that has a heat map too goes on with them. A key that is hit again and again stays lit for a moment before
-  it fades ("Key glow"), and a light that several rings reach within a second keeps
-  some of their color ("Ripple"), so neither flashes. "Rain", "Twinkle", "Fire" and "Aurora" look random but
-  follow from fixed numbers and the time, so nothing is remembered between pictures.
-  "Music" follows no clock but the sound levels (below). `Bars` (`effects/music.rs`)
-  remembers how bright each light is: it brightens in 0.2 s and dims in 0.8 s at the
-  fastest, and it begins to brighten again only 350 ms after it last began. So no light
-  flashes more than three times in a second by at least half the way between dark and bright,
-  whatever is played, not even at the end of a bar, which crosses a key much faster than
-  the level itself changes; smaller changes may come a little more often. It has a timer
-  only while a bar is not yet where the levels want it.
-  A color or a choice that the user did not make is saved as the usual one of that
-  effect, and each effect has its own usual ones; one that the user picked and that is
-  the usual one anyway has a "!" after it in `app.txt`, so other effects keep it. The rainbow around the edge
-  (`EdgeLight`) has a clock of its own, so it does not jump with another effect or
-  speed; it needs a timer (10 pictures a second) also around keys that stand still.
-  Over all of that lie the indicators (`indicators.rs`, pure): `ControlConfig::picture`
-  paints them last, so the keyboard and the pictures for the page have them, and the
-  page paints them over the pictures it makes itself. Whether Caps Lock is on is read
-  from Windows (`Environment::is_caps_lock_on`, `mygearpanel_win::is_caps_lock_on`)
-  only while its indicator is chosen: when the control starts, so also after an unlock
-  or a wake, once more 50 ms later, and once 50 ms after Caps Lock went up on the
-  keyboard or was sent by another key or a macro. For that the driver reports the release of this one key
+  effect; a profile that has a heat map too goes on with them. A key that is hit again
+  and again stays lit for a moment before it fades ("Key glow"), and a light that
+  several rings reach within a second keeps some of their color ("Ripple"), so neither
+  flashes. "Rain", "Twinkle", "Fire" and "Aurora" look random but follow from fixed
+  numbers and the time, so nothing is remembered between pictures. "Music" follows no
+  clock but the sound levels (below). `Bars` (`effects/music.rs`) remembers how bright
+  each light is: it brightens in 0.2 s and dims in 0.8 s at the fastest, and it begins
+  to brighten again only 350 ms after it last began. So no light flashes more than three
+  times in a second by at least half the way between dark and bright, whatever is
+  played, not even at the end of a bar, which crosses a key much faster than the level
+  itself changes; smaller changes may come a little more often. It has a timer only
+  while a bar is not yet where the levels want it. A color or a choice that the user did
+  not make is saved as the usual one of that effect, and each effect has its own usual
+  ones; one that the user picked and that is the usual one anyway has a "!" after it in
+  `app.txt`, so other effects keep it. The rainbow around the edge (`EdgeLight`) has a
+  clock of its own, so it does not jump with another effect or speed; it needs a timer
+  (10 pictures a second) also around keys that stand still. Over all of that lie the
+  indicators (`indicators.rs`, pure): `ControlConfig::picture` paints them last, so the
+  keyboard and the pictures for the page have them, and the page paints them over the
+  pictures it makes itself. Whether Caps Lock is on is read from Windows
+  (`Environment::is_caps_lock_on`, `mygearpanel_win::is_caps_lock_on`) only while its
+  indicator is chosen: when the control starts, so also after an unlock or a wake, once
+  more 50 ms later, and once 50 ms after Caps Lock went up on the keyboard or was sent
+  by another key or a macro. For that the driver reports the release of this one key
   also while it types (`ComputerControl::watch_releases`). A change made by anything
-  else, such as another keyboard or program, is noticed with the next such event. The states go to the page whose
-  keyboard is shown (`Msg::IndicatorsChanged`), whoever has the keyboard focus: they
-  tell nothing of what is typed. The drawing shows them, whichever controls are open
-  below it; without the control all of them are off. They are never logged.
-  The sign of life goes on as usual during an effect. A control that fails is
-  tried twice more, then the user is told; the failures are forgotten after a sign
-  of life, ten seconds of answered pictures or a new choice of the user. A key-up that Windows does not take, as on a
-  locked desktop, is sent again after the unlock and before the next output. The
-  worker gives the control back when the user switches it off, on lock and sleep
-  and at the exit; after a crash the keyboard takes it back itself. The events of
-  such a keyboard contain every key press. They stay in the driver and the worker,
-  except for a recorded macro, are never logged, and their `Debug` output does not
-  show the key. A macro does not show its keys there either. For an effect that
-  follows the keys the page gets the colors that the worker sent to the keyboard
-  (`Msg::LightsChanged`), which tell of the keys too, so the worker sends them only
-  while the user types on that page: MyGearPanel controls the keyboard, its effect is
-  in view in the window with the keyboard focus (`app::lights_in_view`,
-  `Command::SetLightsInView`), the desktop is not locked, and Windows says that
-  the window in front is ours (`Environment::is_app_in_front`), because the report of a lost
+  else, such as another keyboard or program, is noticed with the next such event. The
+  states go to the page whose keyboard is shown (`Msg::IndicatorsChanged`), whoever has
+  the keyboard focus: they tell nothing of what is typed. The drawing shows them,
+  whichever controls are open below it; without the control all of them are off. They
+  are never logged. The sign of life goes on as usual during an effect. A control that
+  fails is tried twice more, then the user is told; the failures are forgotten after a
+  sign of life, ten seconds of answered pictures or a new choice of the user. A key-up
+  that Windows does not take, as on a locked desktop, is sent again after the unlock and
+  before the next output. The worker gives the control back when the user switches it
+  off, on lock and sleep and at the exit; after a crash the keyboard takes it back
+  itself. The events of such a keyboard contain every key press. They stay in the driver
+  and the worker, except for a recorded macro, are never logged, and their `Debug`
+  output does not show the key. A macro does not show its keys there either. For an
+  effect that follows the keys the page gets the colors that the worker sent to the
+  keyboard (`Msg::LightsChanged`), which tell of the keys too, so the worker sends them
+  only while the user types on that page: MyGearPanel controls the keyboard, its effect
+  is in view in the window with the keyboard focus (`app::lights_in_view`,
+  `Command::SetLightsInView`), the desktop is not locked, and Windows says that the
+  window in front is ours (`Environment::is_app_in_front`), because the report of a lost
   focus may come late. On Windows that also asks whether the user's input goes to our
-  desktop, because an administrator prompt has one of its own and Windows does not document
-  what is in front then. An event does not tell when it happened, so the
-  events that wait when the effect comes into view, or after the worker was busy for more
-  than `LATE_EVENTS`, count as typed elsewhere until the keyboard was drained once. The
-  view starts with the first key pressed there and waits
-  while a key pressed elsewhere may still change a picture, even when it does not
-  show itself (`LightEffect::press_time`: up to 5 seconds, with a heat map
-  about a minute). With animations off in Windows it does not start, and the drawing
-  stands still. The app drops the last picture (`Model::lights_picture`) as soon as the
-  focus or the view is lost, takes none that comes later, and `Debug` output hides the colors. That needs
-  no timer, no second run of the engine and nothing more sent to the keyboard: the
-  drawing gets a picture only when the keyboard got one. Until the first
-  key it plays sample presses itself (`light_preview.rs`). The same message carries
-  the pictures of "Music" from the first sound on. They tell nothing of the keys, so
-  what is typed elsewhere does not hold them back, but the page moves only in the window
-  with the keyboard focus, like every drawing.
-  The Corsair keyboard is closed while iCUE runs
+  desktop, because an administrator prompt has one of its own and Windows does not
+  document what is in front then. An event does not tell when it happened, so the events
+  that wait when the effect comes into view, or after the worker was busy for more than
+  `LATE_EVENTS`, count as typed elsewhere until the keyboard was drained once. The view
+  starts with the first key pressed there and waits while a key pressed elsewhere may
+  still change a picture, even when it does not show itself (`LightEffect::press_time`:
+  up to 5 seconds, with a heat map about a minute). With animations off in Windows it
+  does not start, and the drawing stands still. The app drops the last picture
+  (`Model::lights_picture`) as soon as the focus or the view is lost, takes none that
+  comes later, and `Debug` output hides the colors. That needs no timer, no second run
+  of the engine and nothing more sent to the keyboard: the drawing gets a picture only
+  when the keyboard got one. Until the first key it plays sample presses itself
+  (`light_preview.rs`). The same message carries the pictures of "Music" from the first
+  sound on. They tell nothing of the keys, so what is typed elsewhere does not hold them
+  back, but the page moves only in the window with the keyboard focus, like every
+  drawing. The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
   iCUE, up to 25 a second. If iCUE runs as administrator or for another user,
-  nothing tells when it exits; it is then looked for when the window is shown. The headset may take another value than the one sent (it
-  rounds the gains of its equalizers), so the page shows the asked value only
-  until `Msg::SettingTaken`, and then what the device has. One that never
-  reports on its own (`Device::must_be_asked`, the same headset) is asked by
-  the worker (`devices/asked.rs`): for everything when it is found, when the
-  window is shown or its page opened, after unlocking or waking the computer
-  and when its vendor app stopped; for the battery, which also tells whether it
+  nothing tells when it exits; it is then looked for when the window is shown. The
+  headset may take another value than the one sent (it rounds the gains of its
+  equalizers), so the page shows the asked value only until `Msg::SettingTaken`, and
+  then what the device has. One that never reports on its own (`Device::must_be_asked`,
+  the same headset) is asked by the worker (`devices/asked.rs`): for everything when it
+  is found, when the window is shown or its page opened, after unlocking or waking the
+  computer and when its vendor app stopped; for the battery, which also tells whether it
   is on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),
   every minute on the other pages (`ASK_WHILE_WINDOW_SHOWN_EVERY`) and every
   5 minutes while the window is hidden or minimized (`ASK_BATTERY_EVERY`).
@@ -409,13 +409,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - **Sound levels (`sound_levels.rs`, `mygearpanel-win/src/output_sound.rs`):** how
   loud 20 groups of tones are in what the computer plays, for lights that follow
   the music. The worker listens (`Environment::start_listening`) only while it controls
-  a keyboard whose profile in force has the effect "Music". So the capture is closed, not
-  only ignored, with another effect or profile, without the control, on lock and sleep and
-  at the exit. If it cannot start, it is tried again only when the effect or a profile is
-  chosen or the control starts, which it does after an unlock or a wake too; a change of profile
-  also starts it anew if nothing is heard. The levels go to the worker through
-  `NewestLevels`: they wake it only while no bar moves, otherwise its timer for the
-  pictures looks at them. `OutputSound` copies the default output through
+  a keyboard whose profile in force has the effect "Music". So the capture is closed,
+  not only ignored, with another effect or profile, without the control, on lock and
+  sleep and at the exit. If it cannot start, it is tried again only when the effect or a
+  profile is chosen or the control starts, which it does after an unlock or a wake too;
+  a change of profile also starts it anew if nothing is heard. The levels go to the
+  worker through `NewestLevels`: they wake it only while no bar moves, otherwise its
+  timer for the pictures looks at them. `OutputSound` copies the default output through
   WASAPI (never a microphone) on a thread of its own, which ends when the handle
   drops. Windows wakes it when something is played; sound then gathers for 50 ms,
   or for 250 ms after two seconds without any light. In silence no timer runs,
@@ -429,8 +429,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `SoundLevels` is pure and needs no device: levels rise in 0.2 s and fall in
   0.9 s at the fastest, so none changes between nearly dark (0.1) and nearly
   bright (0.9) more than three times in a second; what shows them steeper must
-  limit each light itself, as `Bars` does. Samples and levels stay in memory and have no `Debug`
-  output.
+  limit each light itself, as `Bars` does. Samples and levels stay in memory and have no
+  `Debug` output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::can_be_controlled` whether MyGearPanel can run the keyboard
   (`Device::computer_control`). Only the second one brings the tab "Keys", profiles
