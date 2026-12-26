@@ -26,6 +26,7 @@ const DIGITS: usize = 5;
 pub struct NumberField<Msg> {
     face: Face,
     enabled: bool,
+    once_per_press: bool,
     on_commit: Option<Rc<dyn Fn(u32) -> Option<Msg>>>,
     on_step: Option<Rc<dyn Fn(i32) -> Option<Msg>>>,
 }
@@ -43,6 +44,7 @@ impl<Msg> NumberField<Msg> {
                 live: None,
             },
             enabled: true,
+            once_per_press: false,
             on_commit: None,
             on_step: None,
         }
@@ -68,6 +70,14 @@ impl<Msg> NumberField<Msg> {
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self.face.enabled = enabled;
+        self
+    }
+
+    /// Returns the field stepping once per press of an arrow key, however long
+    /// it is held, for a value whose every change costs the device something.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
         self
     }
 
@@ -104,10 +114,15 @@ impl<Msg: 'static> From<NumberField<Msg>> for Element<Msg> {
             return element;
         };
         let on_step = field.on_step;
-        element.on_edit(value, digits, move |edit| match edit {
+        let element = element.on_edit(value, digits, move |edit| match edit {
             Edit::Commit(value) => on_commit(value),
             Edit::Step(steps) => on_step.as_ref().and_then(|on_step| on_step(steps)),
-        })
+        });
+        if field.once_per_press {
+            element.once_per_press()
+        } else {
+            element
+        }
     }
 }
 
@@ -475,6 +490,33 @@ mod tests {
         program.handle(InputEvent::Key(Key::Down), &mut text);
 
         assert_eq!(*program.model(), 850);
+    }
+
+    #[test]
+    fn number_field_follows_a_held_arrow_unless_it_steps_once_per_press() {
+        for (once, expected) in [(false, 950), (true, 850)] {
+            let mut text = RecordingCanvas::new();
+            let view = move |model: &u32| {
+                let field = field(*model);
+                if once { field.once_per_press() } else { field }.into()
+            };
+            let update = |model: &mut u32, value| *model = value;
+            let mut program = Program::new(800, update, view, Theme::dark());
+            program.resize(Size::new(120.0, 32.0), &mut text);
+            click(&mut program, &mut text, Point::new(10.0, 16.0));
+
+            program.handle(InputEvent::Key(Key::Up), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Up), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Up), &mut text);
+            assert_eq!(*program.model(), expected);
+
+            // A held Backspace still removes digit after digit.
+            type_text(&mut program, &mut text, "1234");
+            program.handle(InputEvent::Key(Key::Backspace), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Backspace), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Backspace), &mut text);
+            assert_eq!(shown(&program)[0], "1");
+        }
     }
 
     #[test]

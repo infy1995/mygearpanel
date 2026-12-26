@@ -1069,8 +1069,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 Some(LRESULT(0))
             }
             WM_KEYDOWN => {
-                let key = key_from(wparam)?;
-                self.input(hwnd, InputEvent::Key(key));
+                let event = key_event(wparam, lparam)?;
+                self.input(hwnd, event);
                 Some(LRESULT(0))
             }
             WM_CHAR => {
@@ -1619,6 +1619,19 @@ fn key_from(wparam: WPARAM) -> Option<Key> {
     }
 }
 
+/// Returns what a `WM_KEYDOWN` message means for the UI: a press, or a repeat
+/// when the key was down already; `None` for keys the UI ignores.
+// Bit 30 of `lparam`: the previous state of the key.
+fn key_event(wparam: WPARAM, lparam: LPARAM) -> Option<InputEvent> {
+    let key = key_from(wparam)?;
+    let was_down = lparam.0 & (1 << 30) != 0;
+    Some(if was_down {
+        InputEvent::KeyRepeat(key)
+    } else {
+        InputEvent::Key(key)
+    })
+}
+
 /// Returns the character of a `WM_CHAR` message; `None` for control
 /// characters (Enter, Tab, Escape and Backspace come as keys) and for
 /// halves of a character outside the Basic Multilingual Plane, which no
@@ -2013,6 +2026,18 @@ mod tests {
             Some(Key::Backspace)
         );
         assert_eq!(key_from(WPARAM(0x41)), None);
+    }
+
+    #[test]
+    fn key_event_is_a_repeat_when_the_key_was_down_already() {
+        let event = |lparam| key_event(WPARAM(usize::from(VK_RIGHT.0)), LPARAM(lparam));
+
+        // Scan code 0x4D, extended key, repeat count 1.
+        assert_eq!(event(0x014D_0001), Some(InputEvent::Key(Key::Right)));
+        assert_eq!(event(0x414D_0001), Some(InputEvent::KeyRepeat(Key::Right)));
+        // The neighbours of the bit mean something else.
+        assert_eq!(event(0xA14D_0001), Some(InputEvent::Key(Key::Right)));
+        assert_eq!(key_event(WPARAM(0x41), LPARAM(0x4000_0001)), None);
     }
 
     #[test]

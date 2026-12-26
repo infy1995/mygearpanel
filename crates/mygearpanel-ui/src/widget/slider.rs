@@ -26,13 +26,15 @@ const PAGE_POSITIONS: usize = 10;
 /// does not send a request to the device for every pixel. Nothing is sent
 /// when the position would not change. A [`NumberField`] beside the slider
 /// ([`Slider::with_field`]) shows the value under the thumb while
-/// dragging. A disabled slider ([`Slider::enabled`]) is muted and sends
+/// dragging. A held key goes on moving it, unless [`Slider::once_per_press`]
+/// says otherwise. A disabled slider ([`Slider::enabled`]) is muted and sends
 /// nothing.
 pub struct Slider<Msg> {
     position: usize,
     count: usize,
     page: usize,
     enabled: bool,
+    once_per_press: bool,
     on_change: Rc<dyn Fn(usize) -> Msg>,
 }
 
@@ -46,6 +48,7 @@ impl<Msg> Slider<Msg> {
             count,
             page: PAGE_POSITIONS,
             enabled: true,
+            once_per_press: false,
             on_change: Rc::new(on_change),
         }
     }
@@ -55,6 +58,14 @@ impl<Msg> Slider<Msg> {
     #[must_use]
     pub const fn page(mut self, positions: usize) -> Self {
         self.page = positions;
+        self
+    }
+
+    /// Returns the slider moving once per press of a key, however long it is
+    /// held, for a value whose every change costs the device something.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
         self
     }
 
@@ -167,10 +178,15 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
         if !enabled {
             return element;
         }
-        element.on_adjust(move |adjust| {
+        let element = element.on_adjust(move |adjust| {
             let new = scale.adjust(position, adjust);
             (new != position.min(scale.last)).then(|| on_change(new))
-        })
+        });
+        if slider.once_per_press {
+            element.once_per_press()
+        } else {
+            element
+        }
     }
 }
 
@@ -345,6 +361,36 @@ mod tests {
                 theme.colors.text_muted
             ]
         );
+    }
+
+    #[test]
+    fn slider_follows_a_held_key_unless_it_moves_once_per_press() {
+        for (once, expected) in [(false, 13), (true, 11)] {
+            let mut text = RecordingCanvas::new();
+            let view = move |model: &usize| {
+                let slider = slider(*model);
+                if once {
+                    slider.once_per_press()
+                } else {
+                    slider
+                }
+                .into()
+            };
+            let update = |model: &mut usize, position| *model = position;
+            let mut program = Program::new(10, update, view, Theme::dark());
+            program.resize(Size::new(220.0, 32.0), &mut text);
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+            program.handle(InputEvent::Key(Key::Right), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Right), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Right), &mut text);
+            assert_eq!(*program.model(), expected);
+
+            // Another press counts, and a held Tab still moves the focus.
+            program.handle(InputEvent::Key(Key::Right), &mut text);
+            assert_eq!(*program.model(), expected + 1);
+            assert!(program.handle(InputEvent::KeyRepeat(Key::Tab), &mut text));
+        }
     }
 
     #[test]

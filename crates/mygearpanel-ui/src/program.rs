@@ -62,6 +62,10 @@ pub enum InputEvent {
     },
     /// A key was pressed.
     Key(Key),
+    /// A key that is still held down was repeated by the keyboard. It counts
+    /// like another press, except on an element that takes one change per press
+    /// ([`Element::once_per_press`]).
+    KeyRepeat(Key),
     /// A character was typed (not a control character such as Enter).
     Text(char),
 }
@@ -411,6 +415,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 scrolled
             }
             InputEvent::Key(key) => self.handle_key(key, text),
+            InputEvent::KeyRepeat(key) => !self.ignores_repeat(key) && self.handle_key(key, text),
             InputEvent::Text(character) => self.type_character(character),
         }
     }
@@ -854,6 +859,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused = next(self).or(self.focused);
         self.reveal_focus(text);
         true
+    }
+
+    /// Returns whether the focused element takes only the first press of `key`,
+    /// which changes its value.
+    fn ignores_repeat(&self, key: Key) -> bool {
+        let focused = self.focused.and_then(|id| self.root.find(id));
+        let changes_value = key.adjust().is_some() || matches!(key, Key::Activate | Key::Space);
+        changes_value && focused.is_some_and(Element::is_once_per_press)
     }
 
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {

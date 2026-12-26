@@ -220,9 +220,10 @@ its page, with the controls disabled and a note why.
 - Everything that can be clicked can be reached with the keyboard: Tab and
   Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
   Space activates. Arrow keys adjust sliders, Up and Down step a number
-  field. The focused element shows the `focus` ring. It keeps the focus when
-  the page changes around it; when the element itself goes away, no other
-  element gets the focus. Choices and tabs take no arrow keys: each
+  field; a held key goes on, except for a value whose every change costs the
+  device something (`once_per_press`). The focused element shows the `focus`
+  ring. It keeps the focus when the page changes around it; when the element
+  itself goes away, no other element gets the focus. Choices and tabs take no arrow keys: each
   button or tab is a stop of its own. The signs that explain tiles are no stops,
   except that of the chosen one: the right arrow key goes from a tile to its sign, the
   left one back. A `PartMap` to pick on is one stop: the arrow

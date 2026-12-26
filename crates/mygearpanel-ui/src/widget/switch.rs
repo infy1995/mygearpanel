@@ -14,10 +14,13 @@ use crate::widget::HelpButton;
 ///
 /// Clicking it sends its message; the app then shows the new state. A
 /// switch without a message ([`Switch::on_toggle`]) is shown disabled.
+/// Space or Enter toggles it again and again while held, unless
+/// [`Switch::once_per_press`] says otherwise.
 #[derive(Debug, Clone)]
 pub struct Switch<Msg> {
     face: SwitchFace,
     on_toggle: Option<Msg>,
+    once_per_press: bool,
     help: Option<HelpButton<Msg>>,
 }
 
@@ -32,6 +35,7 @@ impl<Msg> Switch<Msg> {
                 is_title: false,
             },
             on_toggle: None,
+            once_per_press: false,
             help: None,
         }
     }
@@ -41,6 +45,14 @@ impl<Msg> Switch<Msg> {
     pub fn on_toggle(mut self, msg: Msg) -> Self {
         self.on_toggle = Some(msg);
         self.face.enabled = true;
+        self
+    }
+
+    /// Returns the switch toggling once per press of a key, however long it is
+    /// held, for a value whose every change costs the device something.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
         self
     }
 
@@ -76,6 +88,11 @@ impl<Msg: 'static> From<Switch<Msg>> for Element<Msg> {
             None => Self::leaf(switch.face),
         }
         .key(key);
+        let element = if switch.once_per_press {
+            element.once_per_press()
+        } else {
+            element
+        };
         match switch.on_toggle {
             Some(msg) => element.on_click(msg),
             None => element,
@@ -187,7 +204,9 @@ impl Draw for SwitchFace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::RecordingCanvas;
     use crate::geometry::Point;
+    use crate::program::{InputEvent, Key, Program};
     use crate::widget::test_support::{measure, message_at, render};
 
     fn knob(canvas: &crate::RecordingCanvas) -> Rect {
@@ -252,6 +271,36 @@ mod tests {
         );
 
         assert_eq!(message_at(&element, Point::new(10.0, 16.0)), Some(4));
+    }
+
+    #[test]
+    fn switch_follows_a_held_key_unless_it_toggles_once_per_press() {
+        for key in [Key::Space, Key::Activate] {
+            for (once, toggles) in [(false, 3), (true, 1)] {
+                let mut text = RecordingCanvas::new();
+                let view = move |count: &usize| {
+                    let switch = Switch::new("Sleep", count % 2 == 1).on_toggle(());
+                    if once {
+                        switch.once_per_press()
+                    } else {
+                        switch
+                    }
+                    .into()
+                };
+                let update = |count: &mut usize, ()| *count += 1;
+                let mut program = Program::new(0, update, view, Theme::dark());
+                program.resize(Size::new(200.0, 32.0), &mut text);
+                program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+                program.handle(InputEvent::Key(key), &mut text);
+                program.handle(InputEvent::KeyRepeat(key), &mut text);
+                program.handle(InputEvent::KeyRepeat(key), &mut text);
+                assert_eq!(*program.model(), toggles, "{key:?}");
+
+                program.handle(InputEvent::Key(key), &mut text);
+                assert_eq!(*program.model(), toggles + 1, "another press counts");
+            }
+        }
     }
 
     #[test]

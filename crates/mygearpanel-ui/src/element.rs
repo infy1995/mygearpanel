@@ -365,6 +365,8 @@ pub struct Element<Msg> {
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
+    /// See [`Element::once_per_press`].
+    once_per_press: bool,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -725,6 +727,22 @@ impl<Msg> Element<Msg> {
             on_edit: Rc::new(on_edit),
         });
         self
+    }
+
+    /// Returns the element changing its value once per press of a key: while
+    /// the key is held, its repeats change nothing. For a value whose every
+    /// change costs the device something. Tab, Backspace and the other keys
+    /// that change no value repeat as everywhere.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
+        self
+    }
+
+    /// Returns whether a held key changes the element only once, see
+    /// [`Element::once_per_press`].
+    pub(crate) const fn is_once_per_press(&self) -> bool {
+        self.once_per_press
     }
 
     /// Returns the stack passing the drag of the adjustable element in it to
@@ -1280,6 +1298,7 @@ impl<Msg> Element<Msg> {
             on_adjust: None,
             on_pick: None,
             edit: None,
+            once_per_press: false,
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,
