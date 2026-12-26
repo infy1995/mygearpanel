@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Imaging::{
     IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapEncoderNoCache,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoUninitialize,
+    CLSCTX_INPROC_SERVER, COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
+    CoInitializeEx, CoUninitialize,
 };
 use windows::core::HSTRING;
 
@@ -111,14 +111,25 @@ pub(crate) struct ComApartment {
 impl ComApartment {
     /// Initialises COM, or uses the apartment the thread is already in.
     pub(crate) fn enter() -> Result<Self, Error> {
+        Self::enter_as(COINIT_APARTMENTTHREADED)
+    }
+
+    /// Like [`ComApartment::enter`], for a thread that reads no window
+    /// messages.
+    pub(crate) fn enter_multithreaded() -> Result<Self, Error> {
+        Self::enter_as(COINIT_MULTITHREADED)
+    }
+
+    fn enter_as(model: COINIT) -> Result<Self, Error> {
         // SAFETY: plain call; balanced by CoUninitialize in `drop` when it
         // succeeds.
-        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let result = unsafe { CoInitializeEx(None, model) };
         if result.is_ok() {
             Ok(Self { initialised: true })
         } else if result == RPC_E_CHANGED_MODE {
-            // The thread already uses another apartment model; WIC and the
-            // shell work in either, and that apartment is not ours to end.
+            // The thread already uses another apartment model; WIC, the shell
+            // and the sound devices work in either, and that apartment is not
+            // ours to end.
             Ok(Self { initialised: false })
         } else {
             Err(windows::core::Error::from(result).into())
@@ -130,7 +141,7 @@ impl Drop for ComApartment {
     fn drop(&mut self) {
         if self.initialised {
             // SAFETY: balances the successful CoInitializeEx in `enter`; all
-            // COM objects of the screenshot are dropped before this guard.
+            // COM objects made in it are dropped before this guard.
             unsafe { CoUninitialize() };
         }
     }

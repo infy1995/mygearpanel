@@ -352,6 +352,24 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`Msg::OledChanged`), only when it is another one. That causes no telemetry, no
   timer and nothing sent to the keyboard; on every other tab a new picture does not
   reach the window.
+- **Sound levels (`sound_levels.rs`, `mygearpanel-win/src/output_sound.rs`):** how
+  loud 20 groups of tones are in what the computer plays, for lights that follow
+  the music; no page uses it yet. `OutputSound` copies the default output through
+  WASAPI (never a microphone) on a thread of its own, which ends when the handle
+  drops. Windows wakes it when something is played; sound then gathers for 50 ms,
+  or for 250 ms after two seconds without any light. In silence no timer runs,
+  except until the levels have fallen. Another default output is opened when
+  Windows reports it, and the end of a stream (format changed, output taken by one
+  program) is reported too. An output that is lost or not ready is tried again
+  after 250 ms, 1 s and 3 s more; then the thread waits for a report without a
+  timer. A stream that was open for five seconds gives these tries back. Windows
+  sends no notice when its audio service crashes: if that happens in silence, the
+  levels stay dark until the output changes or listening is started again.
+  `SoundLevels` is pure and needs no device: levels rise in 0.2 s and fall in
+  0.9 s at the fastest, so none changes between nearly dark (0.1) and nearly
+  bright (0.9) more than three times in a second; what shows them must not make
+  that curve steeper. Samples and levels stay in memory and have no `Debug`
+  output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::can_be_controlled` whether MyGearPanel can run the keyboard
   (`Device::computer_control`). Only the second one brings the tab "Keys", profiles

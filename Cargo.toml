@@ -38,7 +38,8 @@ serde_json = "1.0.157"
 # (listing HID devices), file I/O, events and Security (CreateFileW and
 # CreateEventW need it) for talking to devices; ToolHelp for seeing which
 # programs run; Shell for the tray icon and its notifications; Controls
-# for the hover tooltips of the taskbar widgets. Each
+# for the hover tooltips of the taskbar widgets; Media (with Variant, which
+# its functions name) for the sound that the computer plays. Each
 # API area is a feature; only the ones we call are enabled, which keeps
 # build time and binary size down. The standard library has no GUI, so
 # there is no way around it; it is Microsoft's official crate.
@@ -54,6 +55,9 @@ windows = { version = "0.101.0", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -65,6 +69,7 @@ windows = { version = "0.101.0", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
@@ -75,6 +80,10 @@ windows = { version = "0.101.0", features = [
 # The 2D point type (`Vector2`) that the Direct2D functions of `windows`
 # take. `windows` uses it without re-exporting it; same version as `windows`.
 windows-numerics = "0.101.0"
+# The code that `#[implement]` of `windows` generates names this crate, so it
+# has to be a direct dependency: Windows reports another default output only to
+# a COM object of ours. `windows` brings it in anyway; same version.
+windows-core = "0.101.0"
 # Installer and in-app updates for mygearpanel-app (Setup.exe, delta updates
 # from GitHub Releases). The `vpk` CLI in .github/workflows/release.yml must
 # use the same version.

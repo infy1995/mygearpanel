@@ -46,7 +46,13 @@ impl WakeEvent {
     pub fn set(&self) {
         // SAFETY: the event is open while `self` lives. Setting an open
         // event cannot fail.
-        let _ = unsafe { SetEvent(HANDLE(self.event.as_raw_handle())) };
+        let _ = unsafe { SetEvent(self.raw()) };
+    }
+
+    /// Returns the handle for a Windows call that sets the event itself; valid
+    /// while `self` lives.
+    pub(crate) fn raw(&self) -> HANDLE {
+        HANDLE(self.event.as_raw_handle())
     }
 
     /// Returns the handle to pass to [`wait_for_any`]; valid while `self`

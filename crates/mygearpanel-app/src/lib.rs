@@ -23,6 +23,8 @@
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`simulated`]: simulated mice for the device worker, driven by typed
 //!   commands,
+//! - [`sound_levels`]: how loud the low to high tones are that the computer
+//!   plays,
 //! - [`updates`]: checking GitHub Releases for updates and installing them,
 //! - [`wake`]: the command sender that wakes the sleeping device worker,
 //! - [`watched_source`]: the limit on waiting for a silent update connection.
@@ -65,6 +67,7 @@ pub mod selection;
 mod setting_rows;
 pub mod settings_store;
 pub mod simulated;
+pub mod sound_levels;
 pub mod updates;
 pub mod wake;
 pub mod watched_source;

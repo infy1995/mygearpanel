@@ -13,6 +13,7 @@ mygearpanel-core = { path = "../mygearpanel-core" }
 mygearpanel-ui = { path = "../mygearpanel-ui" }
 thiserror.workspace = true
 windows.workspace = true
+windows-core.workspace = true
 windows-numerics.workspace = true
 
 # Tests stand in a named pipe for a HID collection: the same overlapped

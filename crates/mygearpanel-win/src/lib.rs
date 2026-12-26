@@ -26,6 +26,8 @@
 //! - sleeps until a HID report arrives or another thread sets a
 //!   `WakeEvent` (`wait_for_any`),
 //! - sends keys and scrolling as if the user had made them (`send_input`),
+//! - passes on the sound that the computer plays (`OutputSound`), never that
+//!   of a microphone,
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
 //!   running copy's window to the front (`show_running_window`).
 //!
@@ -62,6 +64,8 @@ mod instance;
 mod layered;
 #[cfg(windows)]
 mod locale;
+#[cfg(windows)]
+mod output_sound;
 #[cfg(windows)]
 mod paint;
 #[cfg(windows)]
@@ -101,6 +105,8 @@ pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 pub use instance::{SingleInstance, show_running_window};
 #[cfg(windows)]
 pub use locale::user_language;
+#[cfg(windows)]
+pub use output_sound::{Activity, OutputSound, SoundBlock};
 #[cfg(windows)]
 pub use process::{FoundProcess, ProcessWatch, any_process_running, is_process_running};
 #[cfg(windows)]
