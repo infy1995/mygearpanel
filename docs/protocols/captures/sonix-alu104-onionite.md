@@ -161,6 +161,21 @@ nothing came:
 < 00 55 fc 04
 ```
 
+The same in two later runs, with the data: charging, asked every 20 seconds, 179 s after
+the last key; and on the battery, asked once a minute, of which only the start and the
+bytes `25..27` were noted:
+
+```text
+< 00 55 fc 04 18 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 28 01 00 00 00 00 00
+< 00 55 fc 04 .. 02 29 00
+```
+
+Waking with a key after each of them, status collection:
+
+```text
+< 05 a6 ff 01
+```
+
 ## Writing the light, receiver
 
 Brightness from 5 to 3 in the effect "Snowfall", then a read:

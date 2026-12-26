@@ -53,7 +53,8 @@ last-packet mark may also stand on the first packet: such a read of the device i
 gets that one packet, and later reads of whole blocks work as before [C] [O]. The
 configurator waits 500 ms for a reply and tries three more times [S1]. A keyboard
 that sleeps does not answer, and a request does not wake it [O]. A read request
-every 20 seconds did not keep it from sleeping after its three minutes [O].
+every 20 seconds did not keep it from sleeping after its three minutes [O]. Two
+questions while it slept got no answer [O].
 
 Every program that has the collection open gets every reply. A reply must
 therefore be checked against the command and the offset that were asked for [O].
@@ -98,8 +99,19 @@ Source: meanings [S1], values [C]. On the receiver the bytes `40..47` repeat
 
 | Offset | Meaning | Values |
 | ------ | ------- | ------ |
-| `3` | sleep after minutes without typing | `1..30`, `0` = never (**single source** [S1]); `3` [C], and the keyboard slept after three minutes [O]; `5` [C] |
+| `3` | sleep after minutes without typing | `1..30`, `0` = never [S1]; `3` and `5` [C]; `1` and `3` made it sleep after that time, see below [O] |
 | `4` | debounce level | `1..5` (**single source** [S1]); `2` [C] |
+
+The sleep time, seen on the receiver [O]:
+
+- `1`: the light went out about a minute after the last key press.
+- `30`: awake after 6 minutes, where `3` had made it sleep. Not tried to the end.
+- `0`: awake after 18 minutes. No key was pressed after the write.
+- On the cable, `1` while it charged: still lit about two minutes after a key press; it
+  answered every read, one every 20 seconds, and reported nothing. So in this one run it did
+  not fall asleep on the cable.
+- `1` written over `0`: still awake after 3 minutes without a key press. It slept only
+  after the next one, so the time seems to count from a key press, not from the write.
 
 The other bytes are kept as they are read. The configurator hides the polling
 rate for this model [S1], so it is not offered.
@@ -170,12 +182,26 @@ that nothing came is [O]:
 | ------------ | ----------------- | ------------------ |
 | the keyboard wakes up or comes back to the receiver | `05 A6 FF 01`, once or twice | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
-| it falls asleep | - | `00 55 FC 04` in one of two runs, else - |
+| it falls asleep | - | `00 55 FC 04` in three of five runs, else - |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
+| the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
 
 Leaving 2.4 GHz came within a second of the new cable device. On the cable,
 moving the switch away removes the device.
+
+Falling asleep was reported in the moment in which the light went out, seen in two runs, once
+179 s after the last key with a sleep time of 3 minutes. In both, waking was reported
+at the key press. The keyboard was asked for something in all three runs with a report, every
+20 seconds or every minute. In one of the two runs without a report it was asked nothing; for
+the other this was not noted. So requests may matter, but that is not known. The owner once
+saw it sleep and wake without any report, but the time is not known, so it is not certain
+that a recording ran.
+
+The report of falling asleep has data. In two runs the bytes at the offsets `16..18` of the
+device info were the place of the switch, the battery and charging: `02 28 01` (receiver,
+40 %, charging) and `02 29 00` (receiver, 41 %, not charging) [C]. The driver does not use
+them.
 
 ## Decisions
 
@@ -219,7 +245,9 @@ moving the switch away removes the device.
 - `Fn+B` lights the keys 1, 2 and 3 at 35 %. Is that one key for every 10 %?
 - How long may a reply take? With a request every 20 seconds, 3 of 9 replies came
   later than 500 ms, so the wait must be longer than that of the configurator.
-- When does the receiver report that the keyboard fell asleep, and when not?
+- When does the receiver report that the keyboard fell asleep, and when not? Only while it is
+  asked for something?
+- Does it ever fall asleep on the cable?
 
 ## Sources
 
