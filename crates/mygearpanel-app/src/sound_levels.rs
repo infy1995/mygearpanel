@@ -1,7 +1,7 @@
 //! How loud the low to high tones are that the computer plays.
 //!
 //! [`SoundLevels`] is pure: it turns samples into [`Levels`] for lights that
-//! follow the music. [`listen`] feeds it with the sound of the default output
+//! follow the music. `listen` (Windows) feeds it with the sound of the default output
 //! while its handle lives, never with that of a microphone.
 //!
 //! The sound of a user is private. Samples and levels stay in memory; neither
