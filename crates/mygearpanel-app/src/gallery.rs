@@ -12,7 +12,7 @@ use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton, Label,
     MapPart, NavItem, PartMap, PixelScreen, ProgressBar, RingGauge, Sidebar, StatTile, Switch,
-    Tabs, Tile, Tiles,
+    Tabs, Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -369,6 +369,17 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                     .clone()
                     .on_toggle(gallery_msg(GalleryMsg::ToggleSwitch)),
             )
+            .child(
+                [
+                    (strings.oled_metric_clock, gallery.switch),
+                    (strings.oled_metric_battery, !gallery.switch),
+                ]
+                .into_iter()
+                .fold(Toggles::new(), |toggles, (label, is_on)| {
+                    let msg = gallery_msg(GalleryMsg::ToggleSwitch);
+                    toggles.toggle(label, is_on, Some(msg))
+                }),
+            )
             .into(),
         Card::new()
             .title(strings.disabled)
@@ -380,6 +391,11 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                     gallery.dpi,
                 )
                 .enabled(false),
+            )
+            .child(
+                Toggles::new()
+                    .toggle(strings.oled_metric_clock, true, None)
+                    .toggle(strings.oled_metric_battery, false, None),
             )
             .into(),
     ])

@@ -1,4 +1,5 @@
-//! Buttons of which one is chosen, e.g. DPI steps.
+//! Buttons of which one is chosen, e.g. DPI steps, or several, e.g. the values on
+//! a display.
 
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
@@ -76,7 +77,60 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
     }
 }
 
-/// One button of [`Choices`].
+/// Buttons side by side, each switched on or off by itself. A check mark or a plus
+/// before the label tells them apart from [`Choices`], where only one is chosen.
+///
+/// Clicking a button sends its message; the app then shows the new state.
+#[derive(Debug, Clone)]
+pub struct Toggles<Msg> {
+    toggles: Vec<(Choice, Option<Msg>)>,
+}
+
+impl<Msg> Toggles<Msg> {
+    /// Creates no buttons yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            toggles: Vec::new(),
+        }
+    }
+
+    /// Returns the buttons with another one, which `is_on` or off. Without
+    /// `on_toggle` it is disabled.
+    #[must_use]
+    pub fn toggle(mut self, label: impl Into<String>, is_on: bool, on_toggle: Option<Msg>) -> Self {
+        let face = Choice {
+            label: label.into(),
+            icon: Some(if is_on { Glyph::CHECK } else { Glyph::ADD }),
+            selected: is_on,
+            enabled: on_toggle.is_some(),
+        };
+        self.toggles.push((face, on_toggle));
+        self
+    }
+}
+
+impl<Msg> Default for Toggles<Msg> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Msg: 'static> From<Toggles<Msg>> for Element<Msg> {
+    fn from(toggles: Toggles<Msg>) -> Self {
+        let buttons = toggles.toggles.into_iter().map(|(face, on_toggle)| {
+            let key = face.label.clone();
+            let button = Self::leaf(face).key(key);
+            match on_toggle {
+                Some(msg) => button.on_click(msg),
+                None => button,
+            }
+        });
+        Self::row(buttons.collect()).spacing(Space::S)
+    }
+}
+
+/// One button of [`Choices`] or [`Toggles`].
 #[derive(Debug, Clone)]
 struct Choice {
     label: String,
@@ -155,6 +209,7 @@ impl Draw for Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::widget::test_support::{message_at, render};
 
     const SIZE: Size = Size::new(400.0, 32.0);
@@ -164,6 +219,16 @@ mod tests {
             [400, 800, 1600, 3200].map(|dpi| (dpi.to_string(), dpi)),
             selected,
         )
+    }
+
+    /// Returns the icons in the order they are painted.
+    fn glyphs(canvas: &RecordingCanvas) -> Vec<Glyph> {
+        let calls = canvas.calls().iter();
+        let icons = calls.filter_map(|call| match call {
+            DrawCall::Icon { glyph, .. } => Some(*glyph),
+            _ => None,
+        });
+        icons.collect()
     }
 
     fn rects(selected: usize) -> Vec<Rect> {
@@ -222,16 +287,36 @@ mod tests {
 
         let (element, canvas) = render(dpi_choices(0).icons(icons), SIZE, None);
 
-        let shown: Vec<Glyph> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                crate::canvas::DrawCall::Icon { glyph, .. } => Some(*glyph),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(shown, icons);
+        assert_eq!(glyphs(&canvas), icons);
         assert!(element.children()[0].rect().width > rects(0)[0].width);
+    }
+
+    #[test]
+    fn toggles_are_on_and_off_each_by_itself_and_do_not_move() {
+        let colors = Theme::dark().colors;
+        let shown = |clock: bool| {
+            let toggles = Toggles::new()
+                .toggle("Clock", clock, Some('c'))
+                .toggle("RAM", true, Some('r'))
+                .toggle("GPU", false, None);
+            let (element, canvas) = render(toggles, SIZE, None);
+            let rects: Vec<Rect> = element.children().iter().map(Element::rect).collect();
+            let messages: Vec<Option<char>> = rects
+                .iter()
+                .map(|rect| message_at(&element, rect.center()))
+                .collect();
+            assert_eq!(messages, [Some('c'), Some('r'), None]);
+            (rects, canvas.fill_colors(), glyphs(&canvas))
+        };
+
+        let (on, off) = (shown(true), shown(false));
+
+        assert_eq!(on.1, [colors.accent, colors.accent, colors.control]);
+        assert_eq!(off.1, [colors.control, colors.accent, colors.control]);
+        let (check, plus) = (Glyph::CHECK, Glyph::ADD);
+        assert_eq!(on.2, [check, check, plus]);
+        assert_eq!(off.2, [plus, check, plus]);
+        assert_eq!(on.0, off.0);
     }
 
     #[test]

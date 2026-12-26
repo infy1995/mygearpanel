@@ -200,6 +200,16 @@ mod tests {
     }
 
     #[test]
+    fn short_names_of_computer_parts_are_the_same_in_both_languages() {
+        for language in [Language::English, Language::Polish] {
+            let strings = language.strings();
+            assert_eq!(strings.oled_metric_cpu_load, "CPU");
+            assert_eq!(strings.oled_metric_ram, "RAM");
+            assert_eq!(strings.oled_metric_gpu_temp, "GPU");
+        }
+    }
+
+    #[test]
     fn gradient_is_the_same_word_in_both_languages() {
         for language in [Language::English, Language::Polish] {
             assert_eq!(language.strings().effect_gradient, "Gradient");
@@ -419,9 +429,6 @@ mod tests {
                 strings.oled_metrics,
                 strings.oled_metric_clock,
                 strings.oled_metric_battery,
-                strings.oled_metric_cpu_load,
-                strings.oled_metric_ram,
-                strings.oled_metric_gpu_temp,
                 strings.oled_stay_light_hint,
             ]
         };

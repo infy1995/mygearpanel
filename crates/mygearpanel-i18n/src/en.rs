@@ -188,11 +188,12 @@ pub(crate) const EN: Strings = Strings {
     oled_refresh_interval: "Refresh interval",
     oled_metrics: "Shown values (up to 4)",
     oled_metric_clock: "Clock",
-    oled_metric_battery: "Connected device battery",
-    oled_metric_cpu_load: "CPU load",
-    oled_metric_ram: "RAM usage",
-    oled_metric_gpu_temp: "NVIDIA GPU temperature",
-    oled_stay_light_hint: "Clock refreshes once a minute, battery follows events, updates pause \
+    oled_metric_battery: "Battery",
+    oled_metric_cpu_load: "CPU",
+    oled_metric_ram: "RAM",
+    oled_metric_gpu_temp: "GPU",
+    oled_stay_light_hint: "Battery is that of a connected device, CPU and RAM show the load, GPU the \
+                           temperature of an NVIDIA card. Clock refreshes once a minute, battery follows events, updates pause \
                            while locked or asleep, and turning it off clears the display to black.",
     keyboard_in_control: "The keyboard controls itself.",
     take_control: "Let MyGearPanel control it",

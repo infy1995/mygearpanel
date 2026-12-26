@@ -182,6 +182,8 @@ impl Glyph {
     pub const RECORD: Self = Self('\u{E7C8}');
     /// An arrow that turns back, for what was there before.
     pub const UNDO: Self = Self('\u{E7A7}');
+    /// A plus, for what can be added.
+    pub const ADD: Self = Self('\u{E710}');
     /// A cross, for nothing.
     pub const CROSS: Self = Self('\u{E711}');
     /// A triangle with an exclamation mark, for warnings.

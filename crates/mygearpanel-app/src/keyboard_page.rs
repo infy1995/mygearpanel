@@ -14,7 +14,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Switch, Tile, Tiles, card_width_around, wide_tiles_width,
+    PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -1172,8 +1172,8 @@ fn channel_control(
     slider_row(label, slider)
 }
 
-/// Returns the OLED live display card: master on/off switch, refresh interval
-/// picker and metric toggles (up to [`MAX_ACTIVE_METRICS`]).
+/// Returns the OLED live display card: master on/off switch, metric toggles
+/// (up to [`MAX_ACTIVE_METRICS`]) and refresh interval picker.
 fn oled_card(
     view: &DeviceView,
     config: &OledConfig,
@@ -1202,37 +1202,30 @@ fn oled_card(
     .enabled(enabled && config.enabled);
 
     let full = config.metrics().len() >= MAX_ACTIVE_METRICS;
-    let mut metrics_column = vec![
+    let mut toggles = Toggles::new();
+    for metric in OledMetric::ALL {
+        let on = config.contains(metric);
+        let can_toggle = enabled && config.enabled && (on || !full);
+        let msg = can_toggle.then_some(Msg::ToggleOledMetric(key, metric));
+        toggles = toggles.toggle(metric_label(metric, strings), on, msg);
+    }
+    let metrics = Element::column(vec![
         Label::new(strings.oled_metrics)
             .role(TextRole::Caption)
             .into(),
-    ];
-    for metric in OledMetric::ALL {
-        let on = config.contains(metric);
-        let switch = Switch::new(metric_label(metric, strings), on);
-        let can_toggle = enabled && config.enabled && (on || !full);
-        metrics_column.push(
-            if can_toggle {
-                switch.on_toggle(Msg::ToggleOledMetric(key, metric))
-            } else {
-                switch
-            }
-            .into(),
-        );
-    }
-
+        toggles.into(),
+    ]);
     let interval = Element::column(vec![
         Label::new(strings.oled_refresh_interval)
             .role(TextRole::Caption)
             .into(),
         interval_picker.into(),
     ]);
-    let metrics = Element::column(metrics_column).spacing(Space::S);
     let card = Card::new()
         .title(strings.oled_display)
         .child(master)
-        .child(interval.spacing(Space::S))
-        .child(metrics);
+        .child(metrics.spacing(Space::S))
+        .child(interval.spacing(Space::S));
     with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 

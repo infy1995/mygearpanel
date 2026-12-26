@@ -191,11 +191,12 @@ pub(crate) const PL: Strings = Strings {
     oled_refresh_interval: "Częstotliwość odświeżania",
     oled_metrics: "Wyświetlane wartości (do 4)",
     oled_metric_clock: "Zegar",
-    oled_metric_battery: "Bateria podłączonego urządzenia",
-    oled_metric_cpu_load: "Obciążenie CPU",
-    oled_metric_ram: "Użycie RAM",
-    oled_metric_gpu_temp: "Temperatura GPU NVIDIA",
-    oled_stay_light_hint: "Zegar odświeża się raz na minutę, bateria reaguje na zdarzenia, \
+    oled_metric_battery: "Bateria",
+    oled_metric_cpu_load: "CPU",
+    oled_metric_ram: "RAM",
+    oled_metric_gpu_temp: "GPU",
+    oled_stay_light_hint: "Bateria dotyczy podłączonego urządzenia, CPU i RAM pokazują obciążenie, \
+                           a GPU temperaturę karty NVIDIA. Zegar odświeża się raz na minutę, bateria reaguje na zdarzenia, \
                            aktualizacje zatrzymują się podczas blokady lub uśpienia, a wyłączenie \
                            czyści ekran do czerni.",
     keyboard_in_control: "Klawiatura steruje się sama.",

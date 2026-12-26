@@ -180,6 +180,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
+| several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts twice as many in a row where they stay readable |
 | a preset RGB color | `ColorSwatch` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |

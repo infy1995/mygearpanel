@@ -460,16 +460,17 @@ pub struct Strings {
     /// OLED metric label for the local clock: "Clock".
     pub oled_metric_clock: &'static str,
     /// OLED metric label for the battery of a connected MyGearPanel device:
-    /// "Connected device battery".
+    /// "Battery".
     pub oled_metric_battery: &'static str,
-    /// OLED metric label for CPU utilization: "CPU load".
+    /// OLED metric label for CPU utilization: "CPU".
     pub oled_metric_cpu_load: &'static str,
-    /// OLED metric label for RAM utilization: "RAM usage".
+    /// OLED metric label for RAM utilization: "RAM".
     pub oled_metric_ram: &'static str,
-    /// OLED metric label for NVIDIA GPU temperature: "NVIDIA GPU temperature".
+    /// OLED metric label for NVIDIA GPU temperature: "GPU".
     pub oled_metric_gpu_temp: &'static str,
-    /// Explanation of the keyboard display and when it refreshes:
-    /// "Clock refreshes once a minute, battery follows events, updates pause
+    /// Explanation of the keyboard display, its values and when it refreshes:
+    /// "Battery is that of a connected device, CPU and RAM show the load, GPU the
+    /// temperature of an NVIDIA card. Clock refreshes once a minute, battery follows events, updates pause
     /// while locked or asleep, and turning it off clears the display to black."
     pub oled_stay_light_hint: &'static str,
     /// The keyboard shows its own colors and does its own work now.

@@ -41,7 +41,7 @@ pub use banner::{Banner, BannerTone};
 pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};
 pub use card::{Card, card_width_around};
-pub use choices::Choices;
+pub use choices::{Choices, Toggles};
 pub use color_swatch::ColorSwatch;
 pub use equalizer::Equalizer;
 pub use help_button::HelpButton;
