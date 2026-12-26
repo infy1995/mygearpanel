@@ -24,7 +24,7 @@ use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
     GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId, RgbColor,
-    Setting, SettingKind,
+    Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::widget::MapPick;
@@ -279,6 +279,45 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-oled-not-connected",
             keyboard(disconnected_keyboard(), vec![Msg::SelectTab(1)]),
+        ),
+    ]
+    .into_iter()
+    .chain(sleep_states(language))
+    .collect()
+}
+
+/// Returns the states of a wireless keyboard that sleeps when it is not used,
+/// by name.
+fn sleep_states(language: Language) -> Vec<(&'static str, Model)> {
+    let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        (
+            "keyboard-sleep",
+            keyboard(keyboard_that_sleeps(sleep_after(30)), Vec::new()),
+        ),
+        (
+            "keyboard-sleep-never",
+            keyboard(keyboard_that_sleeps(SleepTime::NEVER), Vec::new()),
+        ),
+        (
+            "keyboard-sleep-help",
+            keyboard(
+                keyboard_that_sleeps(sleep_after(30)),
+                vec![Msg::ToggleHelp(HelpTopic::Sleep)],
+            ),
+        ),
+        (
+            "keyboard-sleep-not-connected",
+            keyboard(
+                DeviceView {
+                    connection: None,
+                    ..keyboard_that_sleeps(sleep_after(30))
+                },
+                Vec::new(),
+            ),
         ),
     ]
 }
@@ -761,6 +800,25 @@ pub fn steelseries_keyboard() -> DeviceView {
         settings: Vec::new(),
         battery: None,
     }
+}
+
+/// Returns the time of a keyboard that sleeps after `minutes`.
+pub fn sleep_after(minutes: u8) -> SleepTime {
+    SleepTime::after_minutes(minutes).unwrap()
+}
+
+/// Returns a wireless keyboard that keeps its settings itself and has only
+/// its sleep `time`.
+pub fn keyboard_that_sleeps(time: SleepTime) -> DeviceView {
+    let mut keyboard = steelseries_keyboard();
+    keyboard.connection = Some(Connection::Wireless);
+    keyboard.last_connection = Connection::Wireless;
+    keyboard.keeps_settings = true;
+    keyboard.capabilities.oled = None;
+    keyboard.capabilities.lighting = None;
+    keyboard.supported = vec![SettingKind::Sleep];
+    keyboard.settings = vec![Setting::Sleep(time)];
+    keyboard
 }
 
 /// Returns the sample keyboard with one color, whose layout is known.

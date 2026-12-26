@@ -301,6 +301,65 @@ impl fmt::Display for Brightness {
     }
 }
 
+/// How long a device waits without use before it sleeps: never, or
+/// [`SleepTime::MIN`]..=[`SleepTime::MAX`] minutes.
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::SleepTime;
+///
+/// assert_eq!(SleepTime::after_minutes(5)?.minutes(), Some(5));
+/// assert_eq!(SleepTime::NEVER.minutes(), None);
+/// assert!(SleepTime::after_minutes(0).is_err());
+/// # Ok::<(), mygearpanel_core::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SleepTime(Option<u8>);
+
+impl SleepTime {
+    /// The shortest time accepted, in minutes.
+    pub const MIN: u8 = 1;
+    /// The longest time accepted, in minutes.
+    pub const MAX: u8 = 30;
+    /// The device does not sleep on its own.
+    pub const NEVER: Self = Self(None);
+    /// The time to offer when no other one is known (3 minutes).
+    pub const DEFAULT: Self = Self(Some(3));
+
+    /// Creates the time of a device that sleeps after `minutes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`] if `minutes` is outside
+    /// [`SleepTime::MIN`]..=[`SleepTime::MAX`].
+    pub fn after_minutes(minutes: u8) -> Result<Self> {
+        if (Self::MIN..=Self::MAX).contains(&minutes) {
+            Ok(Self(Some(minutes)))
+        } else {
+            Err(Error::InvalidValue {
+                setting: SettingKind::Sleep,
+                reason: format!("{minutes} is outside {}..={}", Self::MIN, Self::MAX),
+            })
+        }
+    }
+
+    /// Returns the time in minutes, or `None` for [`SleepTime::NEVER`].
+    #[must_use]
+    pub const fn minutes(self) -> Option<u8> {
+        self.0
+    }
+}
+
+impl fmt::Display for SleepTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(minutes) => write!(f, "{minutes} min"),
+            None => f.write_str("never"),
+        }
+    }
+}
+
 /// Lighting mode of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lighting {
@@ -355,6 +414,8 @@ pub enum Setting {
     Lighting(Lighting),
     /// Lighting brightness.
     Brightness(Brightness),
+    /// Time without use after which the device sleeps.
+    Sleep(SleepTime),
     /// A setting of a headset.
     Headset(HeadsetSetting),
 }
@@ -370,6 +431,7 @@ impl Setting {
             Self::LiftOff(_) => SettingKind::LiftOff,
             Self::Lighting(_) => SettingKind::Lighting,
             Self::Brightness(_) => SettingKind::Brightness,
+            Self::Sleep(_) => SettingKind::Sleep,
             Self::Headset(setting) => SettingKind::Headset(setting.kind()),
         }
     }
@@ -391,6 +453,8 @@ pub enum SettingKind {
     Lighting,
     /// See [`Setting::Brightness`].
     Brightness,
+    /// See [`Setting::Sleep`].
+    Sleep,
     /// See [`Setting::Headset`].
     Headset(HeadsetSettingKind),
 }
@@ -404,6 +468,7 @@ impl fmt::Display for SettingKind {
             Self::LiftOff => "lift-off distance",
             Self::Lighting => "lighting",
             Self::Brightness => "brightness",
+            Self::Sleep => "sleep time",
             Self::Headset(kind) => return kind.fmt(f),
         };
         f.write_str(name)
@@ -508,6 +573,7 @@ mod tests {
         assert_eq!(SettingKind::LiftOff.to_string(), "lift-off distance");
         assert_eq!(SettingKind::Lighting.to_string(), "lighting");
         assert_eq!(SettingKind::Brightness.to_string(), "brightness");
+        assert_eq!(SettingKind::Sleep.to_string(), "sleep time");
     }
 
     #[test]
@@ -523,6 +589,7 @@ mod tests {
             Setting::Brightness(Brightness::new(50).unwrap()).kind(),
             SettingKind::Brightness
         );
+        assert_eq!(Setting::Sleep(SleepTime::NEVER).kind(), SettingKind::Sleep);
     }
 
     #[test]
@@ -583,6 +650,34 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn sleep_time_takes_1_to_30_minutes() {
+        for minutes in 1..=30 {
+            let time = SleepTime::after_minutes(minutes).unwrap();
+
+            assert_eq!(time.minutes(), Some(minutes));
+        }
+        for minutes in [0, 31, u8::MAX] {
+            assert!(
+                matches!(
+                    SleepTime::after_minutes(minutes),
+                    Err(Error::InvalidValue {
+                        setting: SettingKind::Sleep,
+                        ..
+                    })
+                ),
+                "{minutes}"
+            );
+        }
+    }
+
+    #[test]
+    fn sleep_time_display_is_never_or_minutes() {
+        assert_eq!(SleepTime::NEVER.minutes(), None);
+        assert_eq!(SleepTime::NEVER.to_string(), "never");
+        assert_eq!(SleepTime::after_minutes(5).unwrap().to_string(), "5 min");
     }
 
     #[test]

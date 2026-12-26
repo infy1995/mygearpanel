@@ -282,6 +282,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `with_help` in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
+| a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |
 | DPI | the DPI card in `mouse_page.rs` |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |

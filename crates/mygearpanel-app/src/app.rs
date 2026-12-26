@@ -7,7 +7,7 @@
 
 use mygearpanel_core::{
     Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
-    MicPreset, PartId, RgbColor, Setting, SettingKind,
+    MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -33,7 +33,7 @@ use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
-use crate::keyboard_page::{self, ControlledLights, LightsView, device_page_width};
+use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::low_battery::LowBatteryWatch;
@@ -219,11 +219,16 @@ pub struct Model {
     pub pending_lighting: Vec<(DeviceKey, Lighting)>,
     /// Brightness asked of a device that the worker has not reported yet.
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
+    /// Sleep time asked of a device that the worker has not reported yet.
+    pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
     /// Settings asked of a headset that it has not taken yet.
     pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
     /// Last static RGB color chosen or reported for a device, recalled when
     /// switching back from onboard to static lighting.
     pub last_static_color: Vec<(DeviceKey, RgbColor)>,
+    /// Last time in minutes that a device reported, recalled when it may sleep
+    /// again.
+    pub last_sleep: Vec<(DeviceKey, SleepTime)>,
     /// Index of the selected device in `devices`.
     pub selected_device: usize,
     /// Index of the selected tab for the selected device.
@@ -503,6 +508,8 @@ pub enum HelpTopic {
     LiftOff,
     /// The lighting of a keyboard.
     Lighting,
+    /// When a keyboard sleeps.
+    Sleep,
     /// Who controls a keyboard.
     Control,
     /// What the keys of a keyboard do.
@@ -734,6 +741,9 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     model
         .pending_brightness
         .retain(|&(key, asked)| key != device || Setting::Brightness(asked) != setting);
+    model
+        .pending_sleep
+        .retain(|&(key, asked)| key != device || Setting::Sleep(asked) != setting);
     Effect::None
 }
 
@@ -1108,6 +1118,13 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
                 && keyboard_page::brightness(view) != Some(expected)
         })
     });
+    model.pending_sleep.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && keyboard_page::sleep(view) != Some(expected)
+        })
+    });
     // What it took goes with `Msg::SettingTaken`: the headset may round it.
     model.pending_headset.retain(|&(key, _)| {
         views
@@ -1117,6 +1134,10 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     for view in &views {
         if let Some(Lighting::Static(color)) = keyboard_page::lighting(view) {
             remember_static_color(model, view.key, color);
+        }
+        // Only a reported time: one that was asked for can still be refused.
+        if let Some(time) = keyboard_page::sleep(view).filter(|time| time.minutes().is_some()) {
+            remember_sleep(model, view.key, time);
         }
     }
     let preferences = &model.preferences;
@@ -1219,6 +1240,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
         | Setting::LiftOff(_)
         | Setting::Lighting(_)
         | Setting::Brightness(_)
+        | Setting::Sleep(_)
         | Setting::Headset(_) => {
             return Effect::ApplySetting(device, setting);
         }
@@ -1239,8 +1261,8 @@ fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
         .or_else(|| mouse_page::dpi_xy(view))
 }
 
-/// Records optimistic UI state for lighting/brightness requests and forwards
-/// `setting` to the device worker.
+/// Records optimistic UI state for lighting, brightness and sleep time requests
+/// and forwards `setting` to the device worker.
 fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect {
     match setting {
         Setting::Lighting(lighting) => {
@@ -1253,6 +1275,10 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         Setting::Brightness(brightness) => {
             model.pending_brightness.retain(|&(key, _)| key != device);
             model.pending_brightness.push((device, brightness));
+        }
+        Setting::Sleep(time) => {
+            model.pending_sleep.retain(|&(key, _)| key != device);
+            model.pending_sleep.push((device, time));
         }
         // The chosen button of bands the user set: only the headset picks it.
         Setting::Headset(
@@ -1308,6 +1334,25 @@ fn shown_lighting(model: &Model, view: &DeviceView) -> keyboard_page::LightingSt
     }
 }
 
+/// Remembers `time` as the last one after which `device` slept.
+fn remember_sleep(model: &mut Model, device: DeviceKey, time: SleepTime) {
+    model.last_sleep.retain(|&(key, _)| key != device);
+    model.last_sleep.push((device, time));
+}
+
+/// Returns the sleep time to display for `view`, once it is known.
+fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
+    let find = |times: &[(DeviceKey, SleepTime)]| {
+        let mut times = times.iter();
+        times
+            .find(|(key, _)| *key == view.key)
+            .map(|&(_, time)| time)
+    };
+    let time = find(&model.pending_sleep).or_else(|| keyboard_page::sleep(view))?;
+    let last = find(&model.last_sleep).unwrap_or(SleepTime::DEFAULT);
+    Some(SleepState { time, last })
+}
+
 /// Shows `picture` as what MyGearPanel drew last on the OLED display.
 fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
     model.oled_picture = picture;
@@ -1331,6 +1376,11 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     if matches!(failure.setting, Some(SettingKind::Brightness) | None) {
         model
             .pending_brightness
+            .retain(|&(key, _)| key != failure.device);
+    }
+    if matches!(failure.setting, Some(SettingKind::Sleep) | None) {
+        model
+            .pending_sleep
             .retain(|&(key, _)| key != failure.device);
     }
     model.pending_headset.retain(|&(key, setting)| {
@@ -1877,7 +1927,8 @@ fn tab_content(
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
             let is_controlled = control.map(|control| control.enabled);
-            keyboard_page::device_tab(view, is_controlled, keyboard, strings)
+            let sleep = shown_sleep(model, view);
+            keyboard_page::device_tab(view, is_controlled, sleep, keyboard, strings)
         }
         DeviceTab::Oled => {
             let oled = model.preferences.oled_config(view.key);
@@ -3055,6 +3106,94 @@ mod tests {
     }
 
     #[test]
+    fn sleep_time_to_go_back_to_is_the_last_one_reported() {
+        let minutes = |minutes| SleepTime::after_minutes(minutes).unwrap();
+        let mut keyboard =
+            crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
+        let key = keyboard.key;
+        keyboard.supported = vec![SettingKind::Sleep];
+        keyboard.settings = vec![Setting::Sleep(minutes(10))];
+        let mut model = model_with(keyboard.clone());
+        let ask = |model: &mut Model, time| {
+            update(model, Msg::ApplySetting(key, Setting::Sleep(time)));
+        };
+        let refuse = |model: &mut Model| {
+            let failure = DeviceFailure {
+                device: key,
+                action: FailedAction::Apply,
+                setting: Some(SettingKind::Sleep),
+                reason: crate::devices::FailureReason::TimedOut,
+            };
+            update(model, Msg::ApplyFailed(failure));
+        };
+        let state = |model: &Model| {
+            let state = shown_sleep(model, &model.device_views[0]).unwrap();
+            (state.time, state.last)
+        };
+        assert_eq!(state(&model), (minutes(10), minutes(10)));
+
+        // A time that the keyboard did not take is none to go back to.
+        ask(&mut model, minutes(20));
+        assert_eq!(state(&model).0, minutes(20));
+        refuse(&mut model);
+        assert_eq!(state(&model).0, minutes(10));
+        ask(&mut model, SleepTime::NEVER);
+        assert_eq!(state(&model), (SleepTime::NEVER, minutes(10)));
+
+        // Nor is it when a report arrives before the keyboard refuses it, or
+        // when the switch comes first.
+        update(&mut model, Msg::DevicesChanged(vec![keyboard.clone()]));
+        ask(&mut model, minutes(20));
+        update(&mut model, Msg::DevicesChanged(vec![keyboard.clone()]));
+        refuse(&mut model);
+        assert_eq!(state(&model), (minutes(10), minutes(10)));
+        ask(&mut model, minutes(20));
+        ask(&mut model, SleepTime::NEVER);
+        assert_eq!(state(&model), (SleepTime::NEVER, minutes(10)));
+
+        // An older report does not undo what was asked, and the answer ends it.
+        update(&mut model, Msg::DevicesChanged(vec![keyboard.clone()]));
+        assert_eq!(state(&model), (SleepTime::NEVER, minutes(10)));
+        keyboard.settings = vec![Setting::Sleep(SleepTime::NEVER)];
+        update(&mut model, Msg::DevicesChanged(vec![keyboard]));
+        assert_eq!(model.pending_sleep, []);
+        assert_eq!(state(&model), (SleepTime::NEVER, minutes(10)));
+
+        ask(&mut model, minutes(7));
+        update(
+            &mut model,
+            Msg::SettingTaken(key, Setting::Sleep(minutes(7))),
+        );
+        assert_eq!(model.pending_sleep, []);
+    }
+
+    #[test]
+    fn every_keyboard_goes_back_to_its_own_sleep_time() {
+        let keyboard = |product, time| {
+            let sample = crate::sample::SampleState::Keyboard;
+            let mut view = crate::sample::devices_in(sample).remove(0);
+            view.key = DeviceKey::new(0x1b1c, product);
+            view.settings = vec![Setting::Sleep(time)];
+            view
+        };
+        let minutes = |minutes| SleepTime::after_minutes(minutes).unwrap();
+        let mut model = model_with(keyboard(1, minutes(5)));
+        let both =
+            |first, second| Msg::DevicesChanged(vec![keyboard(1, first), keyboard(2, second)]);
+        let last = |model: &Model| {
+            let mut views = model.device_views.iter();
+            [views.next(), views.next()].map(|view| shown_sleep(model, view.unwrap()).unwrap().last)
+        };
+
+        update(&mut model, both(minutes(5), minutes(20)));
+        update(&mut model, both(SleepTime::NEVER, SleepTime::NEVER));
+        assert_eq!(last(&model), [minutes(5), minutes(20)]);
+
+        update(&mut model, both(minutes(8), SleepTime::NEVER));
+        assert_eq!(last(&model), [minutes(8), minutes(20)]);
+    }
+
+    #[test]
     fn oled_is_in_view_only_while_its_tab_with_a_drawing_is_seen() {
         let state = crate::sample::SampleState::KeyboardOneColor;
         let keyboard = crate::sample::devices_in(state).remove(0);
@@ -4155,6 +4294,15 @@ mod tests {
         );
 
         keyboard.supported.push(SettingKind::PollingRate);
+        assert_eq!(
+            device_tabs(&keyboard),
+            vec![DeviceTab::Lighting, DeviceTab::Oled, DeviceTab::Device]
+        );
+
+        // The sleep time alone is enough for the tab.
+        keyboard.supported.pop();
+        keyboard.supported.push(SettingKind::Sleep);
+        assert!(keyboard_page::has_device_tab(&keyboard));
         assert_eq!(
             device_tabs(&keyboard),
             vec![DeviceTab::Lighting, DeviceTab::Oled, DeviceTab::Device]

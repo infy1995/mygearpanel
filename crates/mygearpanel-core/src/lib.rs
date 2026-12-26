@@ -4,8 +4,8 @@
 //! It defines the shared vocabulary every other crate speaks:
 //!
 //! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
-//!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`]): *what* can be
-//!   changed on a device,
+//!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`], [`SleepTime`]): *what*
+//!   can be changed on a device,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs lights and buttons,
 //! - [`Transport`]: the only way a driver may send and receive bytes,
@@ -49,7 +49,7 @@ pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };
 pub use setting::{
-    Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
+    Brightness, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use transport::MockTransport;

@@ -155,6 +155,7 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             | Setting::DpiXy { .. }
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
+            | Setting::Sleep(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
     }

@@ -29,7 +29,7 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
     Brightness, Dpi, LiftOff, LightFrame, Lighting, PartId, PollingRate, RgbColor, Setting,
-    SettingKind, Shortcut,
+    SettingKind, Shortcut, SleepTime,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
@@ -41,7 +41,9 @@ use mygearpanel_ui::{
     Theme,
 };
 
-use crate::states::{apex_pro, many_mice, mouse, steelseries_keyboard};
+use crate::states::{
+    apex_pro, keyboard_that_sleeps, many_mice, mouse, sleep_after, steelseries_keyboard,
+};
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
 /// one with more room, and a maximized one on a large screen.
@@ -2620,6 +2622,161 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
             Setting::Lighting(Lighting::Static(RgbColor::new(0xFF, 0x01, 0x00)))
         )]
     );
+}
+
+/// Returns the work that sets the sleep `time` of [`keyboard_that_sleeps`].
+fn set_sleep(time: SleepTime) -> Vec<Effect> {
+    let key = keyboard_that_sleeps(time).key;
+    vec![Effect::ApplySetting(key, Setting::Sleep(time))]
+}
+
+#[test]
+fn keyboard_sleep_takes_every_minute_from_1_to_30_in_the_field() {
+    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(30))]);
+
+    for minutes in 1..=30 {
+        app.click_field(0);
+        app.type_text(&minutes.to_string());
+        assert_eq!(app.effects(), Vec::new(), "{minutes}: sent while typing");
+        app.key(Key::Activate);
+
+        assert_eq!(app.effects(), set_sleep(sleep_after(minutes)));
+        assert!(app.shows(&minutes.to_string()));
+    }
+    // The time it has already is not sent, and nothing is out of the range.
+    for (typed, sent) in [("30", None), ("0", Some(1)), ("99", Some(30))] {
+        app.click_field(0);
+        app.type_text(typed);
+        app.key(Key::Activate);
+
+        let expected = sent.map(|minutes| set_sleep(sleep_after(minutes)));
+        assert_eq!(app.effects(), expected.unwrap_or_default(), "{typed}");
+    }
+}
+
+#[test]
+fn keyboard_sleep_slider_takes_every_minute_and_sends_once_when_released() {
+    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(1))]);
+
+    app.focus_element(app.sliders()[0]);
+    for minutes in 2..=30 {
+        app.key(Key::Right);
+        assert_eq!(app.effects(), set_sleep(sleep_after(minutes)));
+    }
+    app.key(Key::Right);
+    assert_eq!(app.effects(), Vec::new());
+
+    app.press_slider(0, 0.9);
+    app.move_slider(0, 0.5);
+    app.move_slider(0, 0.0);
+    assert!(app.shows("1"), "the field follows the thumb");
+    assert_eq!(app.effects(), Vec::new());
+    app.release_slider(0, 0.0);
+    assert_eq!(app.effects(), set_sleep(sleep_after(1)));
+}
+
+#[test]
+fn keyboard_sleep_is_sent_once_while_a_key_is_held() {
+    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(10))]);
+    let hold = |app: &mut TestApp, key| {
+        app.key(key);
+        for _ in 0..5 {
+            app.event(InputEvent::KeyRepeat(key));
+        }
+    };
+
+    app.focus_element(app.sliders()[0]);
+    hold(&mut app, Key::Right);
+    assert_eq!(app.effects(), set_sleep(sleep_after(11)));
+    hold(&mut app, Key::PageDown);
+    assert_eq!(app.effects(), set_sleep(sleep_after(1)));
+
+    app.click_field(0);
+    hold(&mut app, Key::Up);
+    assert_eq!(app.effects(), set_sleep(sleep_after(2)));
+
+    app.focus(|msg| matches!(msg, Msg::ApplySetting(..)));
+    hold(&mut app, Key::Space);
+    assert_eq!(app.effects(), set_sleep(SleepTime::NEVER));
+    hold(&mut app, Key::Activate);
+    assert_eq!(app.effects(), set_sleep(sleep_after(10)));
+}
+
+#[test]
+fn keyboard_brightness_follows_a_held_arrow_key() {
+    let mut app = TestApp::new(devices_in(SampleState::Keyboard));
+
+    app.focus_element(app.sliders()[0]);
+    app.key(Key::Right);
+    app.event(InputEvent::KeyRepeat(Key::Right));
+    app.click_field(0);
+    app.event(InputEvent::KeyRepeat(Key::Up));
+
+    assert_eq!(app.effects().len(), 3);
+    assert!(app.shows("78"), "75 and three steps");
+}
+
+#[test]
+fn keyboard_sleep_card_keeps_its_height_when_it_is_switched() {
+    for window in WINDOWS {
+        for language in Language::ALL {
+            let height = |time| {
+                let mut app = app_in(window, &keyboard_that_sleeps(time), false);
+                app.worker(Msg::SetLanguage(language));
+                app.page_height()
+            };
+
+            assert_eq!(
+                height(sleep_after(12)),
+                height(SleepTime::NEVER),
+                "{language:?}, {window:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keyboard_sleep_switch_brings_back_the_last_time_or_3_minutes() {
+    let mut app = TestApp::new(vec![keyboard_that_sleeps(SleepTime::NEVER)]);
+    let strings = app.strings();
+    assert_eq!(app.sliders(), Vec::new());
+    assert!(app.shows(strings.sleep_never_hint) && !app.shows(strings.sleep_after));
+
+    app.click(strings.sleep);
+    assert_eq!(app.effects(), set_sleep(sleep_after(3)));
+    assert_eq!(app.sliders().len(), 1);
+    assert!(app.shows(strings.sleep_after) && !app.shows(strings.sleep_never_hint));
+
+    // Then it is changed somewhere else, for example with a shortcut.
+    let key = keyboard_that_sleeps(sleep_after(3)).key;
+    app.worker(Msg::SettingTaken(key, Setting::Sleep(sleep_after(3))));
+    app.worker(Msg::DevicesChanged(vec![keyboard_that_sleeps(
+        sleep_after(12),
+    )]));
+    app.click(strings.sleep);
+    assert_eq!(app.effects(), set_sleep(SleepTime::NEVER));
+    assert!(app.shows(strings.sleep_never_hint));
+    app.worker(Msg::DevicesChanged(vec![keyboard_that_sleeps(
+        SleepTime::NEVER,
+    )]));
+
+    app.focus(|msg| matches!(msg, Msg::ApplySetting(..)));
+    app.key(Key::Space);
+    assert_eq!(app.effects(), set_sleep(sleep_after(12)));
+}
+
+#[test]
+fn keyboard_sleep_cannot_be_changed_while_the_keyboard_is_away() {
+    for time in [sleep_after(12), SleepTime::NEVER] {
+        let mut keyboard = keyboard_that_sleeps(time);
+        keyboard.connection = None;
+        let app = TestApp::new(vec![keyboard]);
+        let strings = app.strings();
+
+        assert!(app.shows(strings.sleep) && app.shows(strings.connect_keyboard));
+        assert_eq!(app.clickables(strings.sleep), []);
+        assert_eq!(app.sliders(), Vec::new());
+    }
 }
 
 #[test]

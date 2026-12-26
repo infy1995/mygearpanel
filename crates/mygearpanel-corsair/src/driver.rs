@@ -447,6 +447,7 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
             | Setting::DpiXy { .. }
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
+            | Setting::Sleep(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(setting.kind())),
         }
     }

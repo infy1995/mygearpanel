@@ -32,10 +32,13 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use mygearpanel_core::{
-    Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind,
+    Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind, SleepTime,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
+
+/// The sleep time of a device that never sleeps, in the file.
+const SLEEP_NEVER: &str = "never";
 
 /// What a line of the file is wrong with. Only used to word the message
 /// that goes to stderr.
@@ -223,6 +226,7 @@ const fn kind_name(kind: SettingKind) -> &'static str {
         SettingKind::LiftOff => "lift_off",
         SettingKind::Lighting => "lighting",
         SettingKind::Brightness => "brightness",
+        SettingKind::Sleep => "sleep",
         SettingKind::Headset(_) => "headset",
     }
 }
@@ -254,6 +258,9 @@ fn value_text(setting: Setting) -> String {
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.get().to_string(),
+        Setting::Sleep(time) => time
+            .minutes()
+            .map_or_else(|| SLEEP_NEVER.to_owned(), |minutes| minutes.to_string()),
         // Never in the store, see `SettingsStore::set`.
         Setting::Headset(_) => String::new(),
     }
@@ -308,6 +315,7 @@ fn kind_from_name(name: &str) -> Option<SettingKind> {
         SettingKind::LiftOff,
         SettingKind::Lighting,
         SettingKind::Brightness,
+        SettingKind::Sleep,
     ]
     .into_iter()
     .find(|kind| kind_name(*kind) == name)
@@ -355,6 +363,15 @@ fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
             })?;
             Brightness::new(percent)
                 .map(Setting::Brightness)
+                .map_err(|err| err.to_string())
+        }
+        SettingKind::Sleep if value == SLEEP_NEVER => Ok(Setting::Sleep(SleepTime::NEVER)),
+        SettingKind::Sleep => {
+            let raw = number(value)?;
+            let minutes = u8::try_from(raw)
+                .map_err(|_| format!("{raw} is outside {}..={}", SleepTime::MIN, SleepTime::MAX))?;
+            SleepTime::after_minutes(minutes)
+                .map(Setting::Sleep)
                 .map_err(|err| err.to_string())
         }
         SettingKind::Headset(_) => Err("headset settings are not saved".to_owned()),
@@ -481,6 +498,8 @@ mod tests {
             Setting::Brightness(Brightness::new(75).unwrap()),
             None,
         );
+        let sleep = Setting::Sleep(SleepTime::after_minutes(5).unwrap());
+        store.set(keyboard, sleep, None);
 
         store.save(&mut DataFile::new(dir.file())).unwrap();
         let loaded = SettingsStore::load(&dir.file()).content;
@@ -503,6 +522,7 @@ mod tests {
             loaded.get(keyboard, SettingKind::Brightness, None),
             Some(Setting::Brightness(Brightness::new(75).unwrap()))
         );
+        assert_eq!(loaded.get(keyboard, SettingKind::Sleep, None), Some(sleep));
         assert_no_temp_files(&dir.0);
     }
 
@@ -520,6 +540,21 @@ mod tests {
         store.save(&mut DataFile::new(dir.file())).unwrap();
 
         assert_eq!(SettingsStore::load(&dir.file()).content, store);
+    }
+
+    #[test]
+    fn sleep_time_is_read_as_minutes_or_never() {
+        let parse = |value| parse_value(SettingKind::Sleep, value);
+
+        assert_eq!(parse("never"), Ok(Setting::Sleep(SleepTime::NEVER)));
+        assert_eq!(
+            parse("30"),
+            Ok(Setting::Sleep(SleepTime::after_minutes(30).unwrap()))
+        );
+        assert_eq!(value_text(Setting::Sleep(SleepTime::NEVER)), "never");
+        for bad in ["0", "31", "300", "soon"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

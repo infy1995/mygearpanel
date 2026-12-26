@@ -72,6 +72,7 @@ impl<T: Transport> Device for ExampleMouse<T> {
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
+            | Setting::Sleep(_)
             | Setting::Headset(_)) => Err(Error::UnsupportedSetting(other.kind())),
         }
     }

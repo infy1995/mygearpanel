@@ -1733,6 +1733,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
+            | Setting::Sleep(_)
             | Setting::Headset(_) => None,
         }
         .filter(|other| slot.supported.contains(&other.kind()));
@@ -2843,6 +2844,7 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         | SettingKind::LiftOff
         | SettingKind::Lighting
         | SettingKind::Brightness
+        | SettingKind::Sleep
         | SettingKind::Headset(_) => None,
     }
 }
@@ -2870,7 +2872,7 @@ fn check(
                 reason: format!("{rate} is not offered on this connection"),
             });
         }
-        Setting::LiftOff(_) | Setting::Headset(_) => return Ok(()),
+        Setting::LiftOff(_) | Setting::Sleep(_) | Setting::Headset(_) => return Ok(()),
         Setting::Lighting(lighting) => {
             let Some(caps) = capabilities.lighting else {
                 return Err(Error::UnsupportedSetting(kind));
@@ -8093,6 +8095,20 @@ mod tests {
         assert_eq!(state.lock().unwrap().applied, []);
         harness.worker.finish();
         assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    #[test]
+    fn check_accepts_a_sleep_time_only_for_a_device_that_has_one() {
+        let sleep = Setting::Sleep(mygearpanel_core::SleepTime::NEVER);
+        let state = Arc::new(Mutex::new(KeptState::default()));
+        let capabilities = kept_keyboard(&state).capabilities().unwrap();
+
+        assert!(check(sleep, &capabilities, &[SettingKind::Sleep]).is_ok());
+        assert!(matches!(
+            check(sleep, &capabilities, &[SettingKind::Brightness]),
+            Err(Error::UnsupportedSetting(SettingKind::Sleep))
+        ));
+        assert_eq!(scope(SettingKind::Sleep, Connection::Wireless), None);
     }
 
     impl Harness {

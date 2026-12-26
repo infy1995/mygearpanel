@@ -53,7 +53,7 @@ Without a device it prints `No supported devices found.`
 ### `mygearpanel-cli get <SETTING>`
 
 Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
-`brightness` or `battery`.
+`brightness`, `sleep` or `battery`.
 
 ```text
 > mygearpanel-cli get dpi
@@ -68,7 +68,8 @@ medium
 92%
 ```
 
-A charging battery shows as `92%, charging`. Write-only settings (such as
+`sleep` is the time without typing after which a keyboard sleeps: `3 min`, or
+`never`. A charging battery shows as `92%, charging`. Write-only settings (such as
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
 
@@ -105,6 +106,10 @@ there is one; every other setting uses the first device that has it. On the Gen 
 Apex Pro, where brightness scales static RGB colors in software,
 `mygearpanel-cli set brightness 80` exits with code 1 and asks you to pass color
 and brightness together with `mygearpanel-cli set lighting rrggbb <percent>`.
+
+The sleep time of a keyboard can be read but not set:
+`mygearpanel-cli set sleep 5` exits with code 2. The keyboard stores it, and only
+the app saves a backup of the stored settings before it changes them.
 
 The mouse does not store these values: it is switched to host mode
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so

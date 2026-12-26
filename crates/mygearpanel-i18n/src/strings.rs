@@ -84,6 +84,18 @@ pub struct Strings {
     /// Warning below the polling rates while a high one is chosen: "A high
     /// rate gives the processor more work."
     pub high_rate_hint: &'static str,
+    /// Switch that lets a wireless keyboard sleep when it is not used:
+    /// "Sleep".
+    pub sleep: &'static str,
+    /// Name of the slider for the minutes after which the keyboard sleeps:
+    /// "After no typing for (min)".
+    pub sleep_after: &'static str,
+    /// Explanation of the switch "Sleep": "The keyboard switches its lights
+    /// off and sleeps when nothing is typed for this long. Any key wakes it."
+    pub sleep_help: &'static str,
+    /// Warning while the keyboard never sleeps: "The battery empties faster
+    /// when the keyboard never sleeps."
+    pub sleep_never_hint: &'static str,
     /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
     /// Tab and card with the settings of the microphone: "Microphone".
@@ -311,6 +323,8 @@ pub struct Strings {
     pub setting_lighting: &'static str,
     /// A setting, as named in failure messages: "brightness".
     pub setting_brightness: &'static str,
+    /// A setting, as named in failure messages: "sleep time".
+    pub setting_sleep: &'static str,
     /// Every setting at once, as named in failure messages: "settings".
     pub setting_all: &'static str,
     /// A device did not take a value the user chose, with the setting

@@ -31,8 +31,8 @@ COMMANDS:
     list            List supported devices that are connected, with their
                     connection and battery
     get <SETTING>   Read a setting of the first device that supports it:
-                    dpi, dpi-xy, lift-off, polling-rate, lighting, brightness
-                    or battery
+                    dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
+                    sleep (can only be read, not set) or battery
     set <SETTING> <VALUE>
                     Change a setting of the first device that supports it:
                     set dpi 1600, set dpi-xy 1600 800, set lift-off low,
@@ -54,7 +54,8 @@ OPTIONS:
     -V, --version   Print the version";
 
 /// The settings `get` and `set` know, as typed on the command line.
-const SETTING_NAMES: &str = "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness or battery";
+const SETTING_NAMES: &str =
+    "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness, sleep or battery";
 
 /// Errors the CLI reports to the user.
 #[derive(Debug, PartialEq, Eq)]
@@ -225,6 +226,7 @@ fn parse_get(args: &[String]) -> Result<Query, CliError> {
         "polling-rate" => Ok(Query::Setting(SettingKind::PollingRate)),
         "lighting" => Ok(Query::Setting(SettingKind::Lighting)),
         "brightness" => Ok(Query::Setting(SettingKind::Brightness)),
+        "sleep" => Ok(Query::Setting(SettingKind::Sleep)),
         "battery" => Ok(Query::Battery),
         other => Err(unknown_setting(other)),
     }
@@ -259,6 +261,12 @@ fn parse_set(args: &[String]) -> Result<SetRequest, CliError> {
             }
         }
         ["brightness", value] => SetRequest::One(Setting::Brightness(parse_brightness(value)?)),
+        // Only the app saves a backup of what a device stores first.
+        ["sleep", ..] => {
+            return Err(CliError::Usage(
+                "sleep can only be read here; change the sleep time in the app".to_owned(),
+            ));
+        }
         ["dpi-xy", ..] => {
             return Err(CliError::Usage(
                 "dpi-xy needs two values: X and Y, like `set dpi-xy 1600 800`".to_owned(),
@@ -443,6 +451,7 @@ fn format_setting(setting: Setting) -> String {
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.to_string(),
+        Setting::Sleep(time) => time.to_string(),
         // No command reads or changes a headset setting yet.
         Setting::Headset(setting) => format!("{setting:?}"),
     }
@@ -461,7 +470,7 @@ fn format_battery(battery: Battery) -> String {
 mod tests {
     use std::time::Duration;
 
-    use mygearpanel_core::{Capabilities, DeviceEvent, DeviceInfo, DeviceKind};
+    use mygearpanel_core::{Capabilities, DeviceEvent, DeviceInfo, DeviceKind, SleepTime};
 
     use super::*;
 
@@ -786,6 +795,7 @@ mod tests {
             "polling-rate",
             "lighting",
             "brightness",
+            "sleep",
             "battery",
         ];
 
@@ -800,6 +810,7 @@ mod tests {
                 Query::Setting(SettingKind::PollingRate),
                 Query::Setting(SettingKind::Lighting),
                 Query::Setting(SettingKind::Brightness),
+                Query::Setting(SettingKind::Sleep),
                 Query::Battery,
             ]
         );
@@ -1007,6 +1018,80 @@ mod tests {
         assert_eq!(output, Ok("brightness set to 80%".to_owned()));
         assert!(software_log.lock().unwrap().is_empty());
         assert_eq!(hardware_log.lock().unwrap().len(), 1);
+    }
+
+    /// A keyboard that only has a sleep time.
+    struct SleepyKeyboard {
+        info: DeviceInfo,
+        time: std::sync::Arc<std::sync::Mutex<SleepTime>>,
+    }
+
+    impl Device for SleepyKeyboard {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[SettingKind::Sleep]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            if let Setting::Sleep(time) = setting {
+                *self.time.lock().unwrap() = time;
+            }
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Err(mygearpanel_core::Error::Disconnected)
+        }
+
+        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Ok(Some(Setting::Sleep(*self.time.lock().unwrap())))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn run_get_sleep_prints_the_time_and_set_sleep_is_refused() {
+        let time = std::sync::Arc::new(std::sync::Mutex::new(SleepTime::NEVER));
+        let keyboard = || -> Devices {
+            vec![Box::new(SleepyKeyboard {
+                info: DeviceInfo {
+                    vendor_id: 0x1038,
+                    product_id: 0x1610,
+                    name: "Test Keyboard".to_owned(),
+                    kind: DeviceKind::Keyboard,
+                },
+                time: std::sync::Arc::clone(&time),
+            })]
+        };
+        assert_eq!(run(["get", "sleep"], keyboard), Ok("never".to_owned()));
+        let three = SleepTime::after_minutes(3).unwrap();
+        *time.lock().unwrap() = three;
+        assert_eq!(run(["get", "sleep"], keyboard), Ok("3 min".to_owned()));
+
+        for text in ["set sleep 5", "set sleep never", "set sleep"] {
+            let err = run(words(text), keyboard).unwrap_err();
+
+            assert_eq!(err.exit_code(), ExitCode::from(2), "{text:?}");
+            assert!(err.to_string().contains("in the app"), "{err}");
+        }
+        assert_eq!(*time.lock().unwrap(), three);
     }
 
     #[test]

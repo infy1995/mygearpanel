@@ -69,6 +69,7 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
+            | Setting::Sleep(_)
             | Setting::Headset(_) => {}
         }
     }
@@ -150,6 +151,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         Some(SettingKind::LiftOff) => strings.setting_lift_off,
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
+        Some(SettingKind::Sleep) => strings.setting_sleep,
         Some(SettingKind::Headset(kind)) => headset_page::failure_name(kind, strings),
         None => strings.setting_all,
     };

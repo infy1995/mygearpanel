@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use mygearpanel_core::{
     Brightness, DeviceKind, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind,
-    PartLabel, PartName, Place, RgbColor, Setting, SettingKind,
+    PartLabel, PartName, Place, RgbColor, Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -29,9 +29,10 @@ use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, Oled
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::{
-    device_page, named_row, percent_row, row_groups, slider_row, titled_row, wide_groups_width,
-    with_help,
+    device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
+    wide_groups_width, with_help,
 };
+use crate::settings_store::DeviceKey;
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
@@ -85,6 +86,15 @@ pub(crate) struct LightingState {
     pub brightness: Brightness,
 }
 
+/// When a keyboard sleeps, as displayed on its page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SleepState {
+    /// The time chosen now.
+    pub time: SleepTime,
+    /// The time in minutes to go back to after [`SleepTime::NEVER`].
+    pub last: SleepTime,
+}
+
 /// Returns the saved lighting mode of `view`, if any.
 pub(crate) fn lighting(view: &DeviceView) -> Option<Lighting> {
     view.settings.iter().find_map(|setting| match setting {
@@ -101,6 +111,14 @@ pub(crate) fn brightness(view: &DeviceView) -> Option<Brightness> {
     })
 }
 
+/// Returns the sleep time that `view` reported, if any.
+pub(crate) fn sleep(view: &DeviceView) -> Option<SleepTime> {
+    view.settings.iter().find_map(|setting| match setting {
+        Setting::Sleep(time) => Some(*time),
+        _ => None,
+    })
+}
+
 /// Returns whether `view` supports keyboard lighting controls.
 pub(crate) fn has_lighting(view: &DeviceView) -> bool {
     view.capabilities.lighting.is_some_and(|caps| {
@@ -112,7 +130,11 @@ pub(crate) fn has_lighting(view: &DeviceView) -> bool {
 
 /// Returns whether the keyboard `view` has settings of the device itself.
 pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
-    view.info.kind == DeviceKind::Keyboard && view.supported.contains(&SettingKind::PollingRate)
+    let of_the_device = [SettingKind::PollingRate, SettingKind::Sleep];
+    view.info.kind == DeviceKind::Keyboard
+        && of_the_device
+            .iter()
+            .any(|kind| view.supported.contains(kind))
 }
 
 /// Returns the card that says who controls the keyboard `view`.
@@ -305,16 +327,21 @@ pub(crate) fn lighting_tab(
 }
 
 /// Returns the tab with the settings of the device itself. `is_controlled`
-/// says whether MyGearPanel controls the keyboard, if it can.
+/// says whether MyGearPanel controls the keyboard, if it can; `sleep` when it
+/// sleeps, if that is known.
 pub(crate) fn device_tab(
     view: &DeviceView,
     is_controlled: Option<bool>,
+    sleep: Option<SleepState>,
     state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
     let control = is_controlled.map(|is_on| control_card(view, is_on, state.help, strings));
-    let rate = polling_rate_card(view, view.connection.is_some(), state.help, strings);
-    tab_section(view, control.into_iter().chain(rate), state, strings)
+    let enabled = view.connection.is_some();
+    let rate = polling_rate_card(view, enabled, state.help, strings);
+    let sleep = sleep.map(|sleep| sleep_card(view, sleep, enabled, state.help, strings));
+    let cards = control.into_iter().chain(rate).chain(sleep);
+    tab_section(view, cards, state, strings)
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
@@ -366,6 +393,33 @@ fn brightness_card(
     brightness(view)?;
     let control = brightness_control(view.key, shown, enabled, strings);
     Some(Card::new().title(strings.lighting).child(control).into())
+}
+
+/// Returns the card that says when the keyboard `view` sleeps: a switch and,
+/// while it is on, the minutes. Its height is the same either way.
+fn sleep_card(
+    view: &DeviceView,
+    state: SleepState,
+    enabled: bool,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let sleeps = state.time.minutes().is_some();
+    // What the switch changes to, and what stands below it then.
+    let other = if sleeps { SleepTime::NEVER } else { state.last };
+    let switch = Switch::new(strings.sleep, sleeps).once_per_press();
+    let switch = if enabled {
+        switch.on_toggle(Msg::ApplySetting(view.key, Setting::Sleep(other)))
+    } else {
+        switch
+    };
+    let options = |time: SleepTime| match time.minutes() {
+        Some(minutes) => sleep_control(view.key, minutes, enabled, strings),
+        None => warning(strings.sleep_never_hint),
+    };
+    let options = options(state.time).room_for(vec![options(other)]);
+    let card = Card::new().switch(switch).child(options);
+    with_help(card, HelpTopic::Sleep, strings.sleep_help, help).into()
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
@@ -1123,7 +1177,7 @@ fn channel_controls(
 }
 /// Returns the labelled `0..=100%` brightness slider and number field.
 fn brightness_control(
-    key: crate::settings_store::DeviceKey,
+    key: DeviceKey,
     value: Brightness,
     enabled: bool,
     strings: &Strings,
@@ -1137,6 +1191,44 @@ fn brightness_control(
             Msg::ApplySetting(key, Setting::Brightness(brightness))
         },
     )
+}
+
+/// Returns the labelled slider and number field for the `minutes` after which
+/// a keyboard sleeps. A held key changes them once: every change makes the
+/// keyboard blink and store.
+fn sleep_control(key: DeviceKey, minutes: u8, enabled: bool, strings: &Strings) -> Element<Msg> {
+    let nearest = |asked: u32| {
+        let asked = u8::try_from(asked).unwrap_or(SleepTime::MAX);
+        asked.clamp(SleepTime::MIN, SleepTime::MAX)
+    };
+    // The first position is the shortest time.
+    let at = move |position: usize| {
+        let position = u32::try_from(position).unwrap_or(u32::MAX);
+        nearest(position.saturating_add(u32::from(SleepTime::MIN)))
+    };
+    let set = move |minutes: u8| {
+        let time = SleepTime::after_minutes(minutes).unwrap_or(SleepTime::DEFAULT);
+        Msg::ApplySetting(key, Setting::Sleep(time))
+    };
+    let change = move |asked: u32| {
+        let asked = nearest(asked);
+        (asked != minutes).then(|| set(asked))
+    };
+    let field = NumberField::new(u32::from(minutes))
+        .digits(2)
+        .enabled(enabled)
+        .once_per_press()
+        .on_commit(change)
+        .on_step(move |steps| change(u32::from(minutes).saturating_add_signed(steps)));
+    let slider = Slider::new(
+        usize::from(minutes - SleepTime::MIN),
+        usize::from(SleepTime::MAX - SleepTime::MIN) + 1,
+        move |position| set(at(position)),
+    )
+    .enabled(enabled)
+    .once_per_press()
+    .with_field(field, move |position| u32::from(at(position)));
+    slider_row(strings.sleep_after, slider)
 }
 
 /// Returns a labelled `0..=255` RGB channel slider and number field.
