@@ -27,6 +27,8 @@ const TRIES: usize = 3;
 /// How many reports one [`Device::poll_event`] reads. More than the few late
 /// replies of our own can only be answers to another program.
 const MAX_IGNORED_REPORTS: usize = 64;
+/// How the error for a keyboard that is not in the table of models starts.
+const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 
 /// The blocks in a backup and their names there, in this order. The device info
 /// is not one of them: nothing in it can be changed.
@@ -67,7 +69,7 @@ impl<T: Transport> SonixKeyboard<T> {
             (Ok(contents), _) => {
                 let product_id = decode_info(&contents)?.product_id;
                 let model = model_for(product_id).ok_or_else(|| Error::Protocol {
-                    message: format!("unknown keyboard 0x{product_id:04x}"),
+                    message: format!("{UNKNOWN_KEYBOARD} 0x{product_id:04x}"),
                 })?;
                 channel.is_online = true;
                 (model, false)
@@ -395,6 +397,15 @@ impl<T: Transport> Channel<T> {
             Status::Gone => {}
         }
     }
+}
+
+/// Tells whether `error` means that the keyboard answered but is not a known
+/// model: asking again would not change that.
+///
+/// Core's [`Error`] has no kind of its own for it, because only discovery tells it
+/// from the other protocol errors.
+pub(crate) fn is_unknown_keyboard(error: &Error) -> bool {
+    matches!(error, Error::Protocol { message } if message.starts_with(UNKNOWN_KEYBOARD))
 }
 
 #[cfg(test)]

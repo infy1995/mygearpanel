@@ -6,10 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+mod discovery;
 mod driver;
 mod models;
 mod protocol;
 
+pub use discovery::find_keyboards_noting;
 pub use driver::SonixKeyboard;
 pub use models::{
     Link, MODELS, Model, RECEIVER_PRODUCT_ID, VENDOR_ID, is_status_collection, link_for, model_for,

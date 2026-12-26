@@ -98,7 +98,7 @@ struct OneMouse(Option<Box<dyn Device + Send>>);
 impl Environment for OneMouse {
     fn discover(
         &mut self,
-        _skip: &dyn Fn(u16, u16) -> bool,
+        _skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
         _note: &mut dyn FnMut(String),
         _unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {

@@ -21,6 +21,9 @@ pub use mygearpanel_logitech::VENDOR_APP_PROCESSES as LOGITECH_APP_PROCESSES;
 /// The USB vendor ID of Logitech.
 #[cfg(windows)]
 pub use mygearpanel_logitech::VENDOR_ID as LOGITECH_VENDOR_ID;
+/// The USB vendor ID of Sonix.
+#[cfg(windows)]
+pub use mygearpanel_sonix::VENDOR_ID as SONIX_VENDOR_ID;
 /// The drawing of the SteelSeries Apex Pro, for the sample devices.
 pub use mygearpanel_steelseries::APEX_PRO_LAYOUT;
 /// Executable names of SteelSeries GG processes.
@@ -43,6 +46,7 @@ pub const SUPPORTED_VENDOR_IDS: &[u16] = &[
     STEELSERIES_VENDOR_ID,
     TURTLE_BEACH_VENDOR_ID,
     CORSAIR_VENDOR_ID,
+    SONIX_VENDOR_ID,
 ];
 
 #[cfg(windows)]
@@ -97,23 +101,30 @@ pub fn connected_devices() -> Vec<Box<dyn Device + Send>> {
 /// to a device skips it when it looks for others.
 #[must_use]
 pub fn connected_devices_except(skip: &dyn Fn(u16, u16) -> bool) -> Vec<Box<dyn Device + Send>> {
-    without_waiting(connected_devices_noting(skip, &mut |_| {}, &mut |_| {}))
+    let skip = |vendor_id, product_id, _| skip(vendor_id, product_id);
+    without_waiting(connected_devices_noting(&skip, &mut |_| {}, &mut |_| {}))
 }
 
 /// Returns every supported device that is connected, except those `skip`
 /// names, like [`connected_devices_except`], and calls `note` with one line
 /// for every probe step that failed.
 ///
+/// `skip` also gets the connection on which the device would be asked, or `None`
+/// where that is not known before it answers. Only the driver of a keyboard that is
+/// listed on its cable just while it uses it tells one: such a cable is worth a look
+/// although the keyboard seems to be connected through its receiver.
+///
 /// It also returns the devices that are asleep behind a receiver
 /// ([`Device::is_waiting`]): they hold the receiver open and tell when to
 /// look again, which only a program that keeps running can use. A failed
 /// step (a timeout, an error reply) may have left a device out, so such a
 /// program can also look again later. `unsupported` gets one line for every
-/// device that answered but cannot work with its driver, and why; that is no
-/// failure, and looking again would not change it.
+/// device that answered but cannot work with its driver, and for every receiver
+/// that is asked nothing because its product name is not known or could not be
+/// read, and why. That is no failure, so it is no reason to look again.
 #[must_use]
 pub fn connected_devices_noting(
-    skip: &dyn Fn(u16, u16) -> bool,
+    skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
     note: &mut dyn FnMut(String),
     unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
@@ -150,7 +161,7 @@ fn prefer_cable(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device + Se
 /// every device that cannot work with its driver.
 #[cfg(windows)]
 fn found_devices(
-    skip: &dyn Fn(u16, u16) -> bool,
+    skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
     note: &mut dyn FnMut(String),
     unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
@@ -158,13 +169,14 @@ fn found_devices(
     devices.extend(hid::steelseries_devices(skip, note));
     devices.extend(hid::turtle_beach_devices(skip, note));
     devices.extend(hid::corsair_devices(skip, note));
+    devices.extend(hid::sonix_devices(skip, note, unsupported));
     devices
 }
 
 /// Finds nothing: only Windows is supported for now.
 #[cfg(not(windows))]
 fn found_devices(
-    _skip: &dyn Fn(u16, u16) -> bool,
+    _skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
     _note: &mut dyn FnMut(String),
     _unsupported: &mut dyn FnMut(String),
 ) -> Vec<Box<dyn Device + Send>> {
@@ -265,6 +277,20 @@ mod tests {
         let kept = prefer_cable(devices);
 
         assert_eq!(summary(&kept), [(0x40A9, Connection::Wired)]);
+    }
+
+    #[test]
+    fn prefer_cable_beats_a_waiting_receiver() {
+        let mut asleep = FakeDevice::new(0x80CC, Connection::Wireless);
+        asleep.waiting = true;
+        let devices: Vec<Box<dyn Device + Send>> = vec![
+            Box::new(asleep),
+            FakeDevice::boxed(0x80CC, Connection::Wired),
+        ];
+
+        let kept = prefer_cable(devices);
+
+        assert_eq!(summary(&kept), [(0x80CC, Connection::Wired)]);
     }
 
     #[test]

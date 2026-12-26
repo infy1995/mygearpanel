@@ -17,7 +17,11 @@ mygearpanel-turtlebeach = { path = "../mygearpanel-turtlebeach" }
 
 # Devices are found through the Windows HID API; elsewhere the list is empty.
 [target.'cfg(windows)'.dependencies]
+mygearpanel-sonix = { path = "../mygearpanel-sonix" }
 mygearpanel-win = { path = "../mygearpanel-win" }
+
+[target.'cfg(windows)'.dev-dependencies]
+mygearpanel-core = { path = "../mygearpanel-core", features = ["testing"] }
 
 [lints]
 workspace = true

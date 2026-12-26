@@ -405,15 +405,15 @@ pub enum SaveFailure {
 /// What the worker needs from the system; tests replace it.
 pub trait Environment {
     /// Returns every supported device that is connected and answers, except
-    /// those `skip` names by vendor and product ID; nothing is sent to a
-    /// skipped device. A mouse asleep behind its receiver is returned too
-    /// ([`Device::is_waiting`]). `note` gets one line for every probe step
-    /// that failed, for the diagnostic log; any line makes the rescan count
-    /// as failed. `unsupported` gets one line for every device that answered
+    /// those `skip` names by vendor, product ID and, where it is known before the
+    /// device is asked, connection; nothing is sent to a skipped device. A mouse
+    /// asleep behind its receiver is returned too ([`Device::is_waiting`]). `note`
+    /// gets one line for every probe step that failed, for the diagnostic log; any
+    /// line makes the rescan count as failed. `unsupported` gets one line for every device that answered
     /// but cannot work with its driver; that is no failure.
     fn discover(
         &mut self,
-        skip: &dyn Fn(u16, u16) -> bool,
+        skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
         note: &mut dyn FnMut(String),
         unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>>;
@@ -577,7 +577,7 @@ impl SystemEnvironment {
 impl Environment for SystemEnvironment {
     fn discover(
         &mut self,
-        skip: &dyn Fn(u16, u16) -> bool,
+        skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
         note: &mut dyn FnMut(String),
         unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {
@@ -2027,13 +2027,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.retries.attempts += 1;
         self.retries.last_attempt = Some(self.now);
         self.retries.failed = false;
-        let live: Vec<DeviceKey> = self
+        let held: Vec<(DeviceKey, Connection)> = self
             .slots
             .iter()
             .filter(|slot| slot.is_held())
-            .map(|slot| slot.key)
+            .map(|slot| (slot.key, slot.connection))
             .collect();
-        let skip = |vendor_id, product_id| live.contains(&DeviceKey::new(vendor_id, product_id));
+        let skip = |vendor_id, product_id, connection: Option<Connection>| {
+            let key = DeviceKey::new(vendor_id, product_id);
+            let is_same = |&(other, on)| {
+                other == key && !connection.is_some_and(|connection| moved(on, connection))
+            };
+            held.iter().any(is_same)
+        };
         let mut failures = Vec::new();
         let mut unsupported = Vec::new();
         let found =
@@ -2116,13 +2122,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .find(|app| app.needs_device_alone() && app.vendor_id() == vendor_id)
     }
 
+    /// Tells whether the device in slot `index` is already in use, though it was found
+    /// on `found`. If it moved there, the report that it left its receiver is late or
+    /// lost.
+    fn is_second_handle(&self, index: usize, found: Connection) -> bool {
+        let slot = &self.slots[index];
+        slot.connected && !moved(slot.connection, found)
+    }
+
     /// Takes over a found device and brings it to its saved settings.
     fn attach(&mut self, mut device: Box<dyn Device + Send>) {
         let info = device.info().clone();
         let key = DeviceKey::new(info.vendor_id, info.product_id);
         let index = self.slots.iter().position(|slot| slot.key == key);
-        if index.is_some_and(|index| self.slots[index].connected) {
-            // A second handle to a device already in use.
+        if index.is_some_and(|index| self.is_second_handle(index, device.connection())) {
             return;
         }
         let ask = device
@@ -2953,6 +2966,13 @@ fn check(
     dpis.into_iter().try_for_each(|dpi| range.check(kind, dpi))
 }
 
+/// Tells whether a device that is held on `held` has moved to its cable, because
+/// it was `found` there. Its cable is a device of its own, which is only there while
+/// the keyboard uses it, so it counts more than what its receiver said last.
+const fn moved(held: Connection, found: Connection) -> bool {
+    matches!((held, found), (Connection::Wireless, Connection::Wired))
+}
+
 /// Tells whether `error` means the device stopped answering, so it counts
 /// as disconnected until it connects again.
 const fn is_link_error(error: &Error) -> bool {
@@ -3464,7 +3484,7 @@ mod tests {
     impl Environment for FakeEnvironment {
         fn discover(
             &mut self,
-            skip: &dyn Fn(u16, u16) -> bool,
+            skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
             note: &mut dyn FnMut(String),
             unsupported: &mut dyn FnMut(String),
         ) -> Vec<Box<dyn Device + Send>> {
@@ -3488,7 +3508,12 @@ mod tests {
             // Like the real discovery: a skipped device is never connected.
             found
                 .into_iter()
-                .filter(|device| !skip(device.info().vendor_id, device.info().product_id))
+                .filter(|device| {
+                    let info = device.info();
+                    // Only the driver of this keyboard tells the connection.
+                    let connection = (info.vendor_id == 0x0C45).then(|| device.connection());
+                    !skip(info.vendor_id, info.product_id, connection)
+                })
                 .inspect(|device| self.connects.lock().unwrap().push(device.info().product_id))
                 .collect()
         }
@@ -12875,6 +12900,183 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("settings 03"), "{text}");
+    }
+
+    #[test]
+    fn keyboard_moved_to_the_cable_is_one_wired_device() {
+        // The receiver tells of the move within a second of the arrival, before or
+        // after it, or while a request waits for its answer, or not at all.
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Told {
+            BeforeArrival,
+            AfterArrival,
+            DuringRequest,
+            Never,
+        }
+        for told in [
+            Told::BeforeArrival,
+            Told::AfterArrival,
+            Told::DuringRequest,
+            Told::Never,
+        ] {
+            let dir = TempDir::new("sleeper-moved");
+            let (mut harness, state, _file) = backup_harness(&dir, Connection::Wireless);
+            let on_cable = Arc::new(Mutex::new(SleeperState {
+                brightness: 40,
+                percent: 81,
+                ..SleeperState::default()
+            }));
+            let moved = Duration::from_hours(1);
+            if told == Told::BeforeArrival {
+                fall_asleep_at(&mut harness, &state, moved);
+            }
+            state.lock().unwrap().is_silent = true;
+            if told == Told::DuringRequest {
+                state.lock().unwrap().during_request = vec![DeviceEvent::Disconnected];
+                harness.apply_to_sleeper(brightness(50));
+                harness.turn_at(moved);
+            }
+
+            harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &on_cable)]);
+            harness.device_arrives_at(moved + Duration::from_millis(500));
+            let wired = Some(Connection::Wired);
+            assert_eq!(harness.sleeper_view().connection, wired, "{told:?}");
+            // The old handle is gone, so its report changes nothing.
+            if told == Told::AfterArrival {
+                report(&state, DeviceEvent::Disconnected);
+            }
+            for _ in 0..2 {
+                harness.turn_at(moved + Duration::from_secs(1));
+            }
+            assert_eq!(harness.scans.load(Ordering::SeqCst), 2, "{told:?}");
+
+            assert_eq!(harness.worker.slots.len(), 1, "{told:?}");
+            assert_eq!(harness.last_views().len(), 1, "{told:?}");
+            let view = harness.sleeper_view();
+            assert_eq!(view.connection, Some(Connection::Wired), "{told:?}");
+            assert_eq!(view.settings, [brightness(40)], "{told:?}");
+            assert!(!take_requests(&on_cable).contains(&"apply"), "{told:?}");
+        }
+    }
+
+    #[test]
+    fn keyboard_whose_cable_arrives_twice_stays_on_the_cable() {
+        // Measured: the cable device goes away after a second and comes again, and the
+        // receiver tells of the move only seconds later.
+        let dir = TempDir::new("sleeper-moved-twice");
+        let (mut harness, on_receiver) = sleeper_harness(&dir, Connection::Wireless);
+        on_receiver.lock().unwrap().is_silent = true;
+        let first = Arc::new(Mutex::new(SleeperState::default()));
+        let second = Arc::new(Mutex::new(SleeperState::default()));
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &first)]);
+        harness.device_arrives_at(Duration::from_secs(20));
+        let wired = Some(Connection::Wired);
+        assert_eq!(harness.sleeper_view().connection, wired);
+
+        let gone = Err(Error::Disconnected);
+        first.lock().unwrap().events.push_back(gone);
+        harness.will_find(vec![FakeSleeper::waiting_with(&on_receiver)]);
+        for at in [21, 22] {
+            harness.turn_at_second(at);
+        }
+        assert_eq!(harness.sleeper_view().connection, None);
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &second)]);
+        harness.device_arrives_at(Duration::from_secs(22));
+        assert_eq!(harness.sleeper_view().connection, wired);
+        harness.take_messages();
+        report(&on_receiver, DeviceEvent::Disconnected);
+        for at in 23..60 {
+            harness.turn_at_second(at);
+        }
+
+        assert_eq!(device_lists(&harness.take_messages()), 0, "nothing changed");
+        assert_eq!(harness.worker.slots.len(), 1);
+        assert!(harness.worker.slots[0].connected);
+    }
+
+    #[test]
+    fn keyboard_that_reports_twice_that_it_is_back_on_its_receiver_is_found_once() {
+        let dir = TempDir::new("sleeper-back-twice");
+        let (mut harness, on_cable) = sleeper_harness(&dir, Connection::Wired);
+        let state = Arc::new(Mutex::new(SleeperState::default()));
+        let gone = Err(Error::Disconnected);
+        on_cable.lock().unwrap().events.push_back(gone);
+        harness.will_find(vec![FakeSleeper::waiting_with(&state)]);
+        harness.turn_at_second(20);
+        harness.turn_at_second(21);
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+
+        report(&state, DeviceEvent::Connected);
+        report(&state, DeviceEvent::Connected);
+        for at in 22..60 {
+            harness.turn_at_second(at);
+        }
+
+        assert_eq!(harness.last_views().len(), 1);
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn arrival_of_another_device_asks_a_connected_keyboard_nothing() {
+        let dir = TempDir::new("sleeper-other-arrival");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        let (mouse, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![
+            mouse,
+            FakeSleeper::boxed(Connection::Wireless, &state),
+        ]);
+        harness.connects.lock().unwrap().clear();
+
+        harness.device_arrives_at(Duration::from_secs(20));
+
+        assert_eq!(*harness.connects.lock().unwrap(), [KEY_PRODUCT_ID]);
+        assert_eq!(take_requests(&state), [""; 0]);
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+    }
+
+    #[test]
+    fn keyboard_that_misses_its_first_try_on_the_cable_is_found_by_the_retries() {
+        let dir = TempDir::new("sleeper-moved-missed");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
+        harness.worker.environment.timeouts = vec!["probe timed out".to_owned()];
+        harness.device_arrives_at(Duration::from_secs(20));
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 2);
+        harness.worker.environment.timeouts.clear();
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &state)]);
+
+        for at in 21..60 {
+            harness.turn_at(Duration::from_secs(at));
+        }
+
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 3);
+        assert_eq!(harness.last_views().len(), 1);
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wired));
+    }
+
+    #[test]
+    fn keyboard_moved_back_to_its_receiver_is_one_wireless_device() {
+        let dir = TempDir::new("sleeper-moved-back");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Wired);
+        // As long as the cable answers, the receiver is not asked.
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        harness.device_arrives_at(Duration::from_secs(20));
+        assert_eq!(take_requests(&state), [""; 0]);
+
+        let gone = Err(Error::Disconnected);
+        state.lock().unwrap().events.push_back(gone);
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        for at in 21..60 {
+            harness.turn_at(Duration::from_secs(at));
+        }
+
+        assert_eq!(harness.last_views().len(), 1);
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+        assert_eq!(harness.scans.load(Ordering::SeqCst), 3);
     }
 
     /// Milliseconds after the release of Caps Lock when its state was read.

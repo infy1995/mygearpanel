@@ -19,8 +19,9 @@ is described here. A new or changed command updates this page.
 ## Device settings
 
 `list`, `get` and `set` look for the connected devices first (Windows
-only; elsewhere none are found). A mouse that is asleep or switched off is
-not found: move it and run the command again. When a known model is
+only; elsewhere none are found). A mouse or a wireless keyboard that is
+asleep or switched off is not found: move the mouse or press a key and run the
+command again. When a known model is
 connected by cable and through its receiver, it is listed once, on the
 cable; an unknown model may be listed twice.
 
@@ -32,8 +33,9 @@ switched on; when it is switched off, `list` leaves it out, like a sleeping
 mouse. A Corsair keyboard is left out while Corsair iCUE runs.
 
 `get` and `set` work on the first device in `list` that supports the
-requested setting (or has a battery, for `get battery`; the battery of a
-headset is only in `list`). The live stats on a
+requested setting. `get battery` reads only the battery of a mouse, so that the
+level of another device never passes for it; `list` shows the battery of
+keyboards and headsets too. The live stats on a
 keyboard's OLED display are set only in the app.
 
 ### `mygearpanel-cli list`
@@ -209,9 +211,9 @@ Errors go to stderr, starting with `error:`.
 
 | Message | Why | What to do |
 | ------- | --- | ---------- |
-| `no supported device found` | no device is connected, or the mouse is asleep or off | move or switch on the mouse, check the cable or receiver |
-| `device not connected` | the mouse went to sleep or out of range during the command, or its cable was unplugged | wake the mouse and run the command again |
-| `timed out` | the device did not answer in time, at most one second | run it again; check the connection |
+| `no supported device found` | no device is connected, or the device is asleep or off; for `get battery`: no mouse was found | move or switch on the mouse, press a key on the keyboard, check the cable or receiver |
+| `device not connected` | the device went to sleep or out of range during the command, or its cable was unplugged | wake the device and run the command again |
+| `timed out` | the device did not answer in time: at most one second, the ALU104 Onionite keyboard about five | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
 | `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
 | `setting not supported by this device: ...` | the device cannot change this setting | - |

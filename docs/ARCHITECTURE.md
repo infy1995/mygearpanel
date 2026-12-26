@@ -223,7 +223,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   arrived, a link went down within 5 s of that, a handle was lost or failed,
   a waiting mouse woke up, the window was shown while there is no device, one
   is not connected and will not report when it wakes up, or the last scan failed),
-  skipping connected devices before anything is sent to them. A
+  skipping connected devices before anything is sent to them. Only the cable of a
+  Dark Project keyboard that is connected through its receiver is not skipped: it is there
+  only while the keyboard uses it, and takes the place of the receiver. A
   failure (a lost handle, a rescan that leaves a slot without a handle or
   notes a failed probe step) plans the next rescan from one budget: at once,
   then after 1, 2 and 4 s (`RETRY_DELAYS`), then none. Every rescan uses a

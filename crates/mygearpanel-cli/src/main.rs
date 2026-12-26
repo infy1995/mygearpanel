@@ -32,7 +32,8 @@ COMMANDS:
                     connection and battery
     get <SETTING>   Read a setting of the first device that supports it:
                     dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
-                    sleep (can only be read, not set) or battery
+                    sleep (can only be read, not set) or battery (only of
+                    a mouse; list shows it for every device)
     set <SETTING> <VALUE>
                     Change a setting of the first device that supports it:
                     set dpi 1600, set dpi-xy 1600 800, set lift-off low,
@@ -348,11 +349,11 @@ fn list(devices: &mut Devices) -> String {
 fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
     match query {
         Query::Battery => {
-            // A headset is found also when it is off, and its level would pass
-            // for the one of a mouse that is asleep; `list` names the device.
+            // The level of a headset or a keyboard would pass for the one of a
+            // mouse that is asleep; `list` names the device.
             let devices = devices
                 .iter_mut()
-                .filter(|device| device.info().kind != DeviceKind::Headset);
+                .filter(|device| device.info().kind == DeviceKind::Mouse);
             for device in devices {
                 if let Some(battery) = device.battery()? {
                     return Ok(format_battery(battery));
@@ -1118,6 +1119,16 @@ mod tests {
             output,
             Err(CliError::Failed("no supported device found".to_owned()))
         );
+    }
+
+    #[test]
+    fn run_get_battery_is_only_that_of_a_mouse() {
+        let keyboard = || vec![FakeMouse::of_kind(DeviceKind::Keyboard)];
+        let no_device = Err(CliError::Failed("no supported device found".to_owned()));
+
+        assert_eq!(run(["get", "battery"], keyboard), no_device);
+        let listed = run(["list"], keyboard).unwrap();
+        assert!(listed.contains("battery 80%"), "{listed}");
     }
 
     #[test]

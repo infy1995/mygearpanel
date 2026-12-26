@@ -9,6 +9,9 @@ pub const VENDOR_ID: u16 = 0x0C45;
 /// so only the product name tells which keyboard belongs to it.
 pub const RECEIVER_PRODUCT_ID: u16 = 0xFEFE;
 
+/// How the USB product name of a receiver ends, after the color.
+const RECEIVER_NAME_END: &str = " 2.4G";
+
 /// Usage page of the collection of the receiver that takes requests.
 const RECEIVER_USAGE_PAGE: u16 = 0xFF60;
 
@@ -42,7 +45,7 @@ pub struct Model {
     pub product_id: u16,
     /// What sort of peripheral this is.
     pub kind: DeviceKind,
-    /// How the USB product name of its receiver starts.
+    /// How the USB product name of its receiver starts, before the color.
     pub receiver_name: &'static str,
 }
 
@@ -66,12 +69,21 @@ pub fn model_for(product_id: u16) -> Option<Model> {
 
 /// Returns the known Sonix model whose receiver has the USB product name
 /// `product`, or `None`. Nothing may be sent to a receiver without a model.
+///
+/// The name is that of the model, one word of letters for the color and `2.4G`.
+/// Only the color `WH` was measured. A word that is no color, as in
+/// "ALU104 Onionite II 2.4G", is taken too: that keyboard is asked for its product
+/// ID, and [`SonixKeyboard::connect`](crate::SonixKeyboard::connect) refuses it if
+/// the ID is another one.
 #[must_use]
 pub fn model_for_receiver(product: &str) -> Option<Model> {
-    MODELS
-        .iter()
-        .copied()
-        .find(|model| product.starts_with(model.receiver_name))
+    MODELS.iter().copied().find(|model| {
+        product
+            .strip_prefix(model.receiver_name)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .and_then(|rest| rest.strip_suffix(RECEIVER_NAME_END))
+            .is_some_and(is_word)
+    })
 }
 
 /// Returns the link behind a HID collection, or `None` if it is not one that
@@ -97,16 +109,48 @@ pub fn is_status_collection(vendor_id: u16, usage_page: u16, usage: u16) -> bool
     vendor_id == VENDOR_ID && usage_page == STATUS_USAGE_PAGE && usage == STATUS_USAGE
 }
 
+/// Tells whether `text` is one word of ASCII letters.
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn model_for_receiver_knows_only_the_names_of_models() {
-        let model = model_for_receiver("ALU104 Onionite WH 2.4G").unwrap();
+    fn model_for_receiver_takes_a_known_model_in_any_color() {
+        // The last one is no color; its product ID tells.
+        for product in [
+            "ALU104 Onionite WH 2.4G",
+            "ALU104 Onionite Dark 2.4G",
+            "ALU104 Onionite II 2.4G",
+        ] {
+            let model = model_for_receiver(product);
 
-        assert_eq!(model.product_id, 0x80CC);
-        for product in ["2.4G Wireless Device", "ALU104", "My ALU104 Onionite", ""] {
+            assert_eq!(model.map(|model| model.product_id), Some(0x80CC));
+        }
+    }
+
+    #[test]
+    fn model_for_receiver_refuses_every_other_form_of_the_name() {
+        for product in [
+            "2.4G Wireless Device",
+            "ALU87 Onionite WH 2.4G",
+            "ALU104 Onionite",
+            "ALU104 Onionite 2.4G",
+            "ALU104 Onionite  2.4G",
+            "ALU104 Onionite  WH 2.4G",
+            "ALU104 Onionite WH  2.4G",
+            "ALU104 Onionite Dark Blue 2.4G",
+            "ALU104 Onionite V2 2.4G",
+            "ALU104 Onionite WH 2.4G 2",
+            "ALU104 Onionite WH 2.4G ",
+            "ALU104 Onionite WH",
+            "ALU104 OnioniteWH 2.4G",
+            "My ALU104 Onionite WH 2.4G",
+            "",
+        ] {
             assert_eq!(model_for_receiver(product), None, "{product:?}");
         }
     }

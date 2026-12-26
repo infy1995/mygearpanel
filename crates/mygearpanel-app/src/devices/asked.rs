@@ -438,7 +438,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some() {
             self.save_now();
         }
-        let skip = |vendor_id, product_id| !silent.contains(&DeviceKey::new(vendor_id, product_id));
+        let skip =
+            |vendor_id, product_id, _| !silent.contains(&DeviceKey::new(vendor_id, product_id));
         let mut failures = Vec::new();
         let found = self
             .environment

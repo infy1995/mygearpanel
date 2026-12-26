@@ -27,7 +27,7 @@ were taken from it.
 - Lengths in bytes as Windows counts them, with the report ID: requests 33 in and
   out on the receiver, 65 in and out on the cable; status 4 in, no output [O].
 - The switch on the keyboard has three places: 2.4 GHz, cable, Bluetooth. A cable
-  that is plugged in while it is on a wireless place only charges [S3].
+  that is plugged in while it is on a wireless place only charges [S3] [O].
 - In the places "cable" and "Bluetooth" the receiver stays in Windows and does
   not answer [O].
 
@@ -187,8 +187,13 @@ that nothing came is [O]:
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
 
-Leaving 2.4 GHz came within a second of the new cable device. On the cable,
-moving the switch away removes the device.
+Moving the switch to the cable, in two runs [O]: the report of leaving 2.4 GHz came within a
+second of the new cable device in one, and 6 to 8 seconds after it in the other. There the
+cable device also went away after about a second and came again a second later, to stay.
+On the cable, moving the switch away removes the device; then `05 A6 FF 01` comes twice.
+
+A charging cable that is plugged in with the switch on 2.4 GHz gives no report on `FF60`,
+`FF59` or `FFFF:0001` and no device in Windows [O]. So charging can only be asked for there.
 
 Falling asleep was reported in the moment in which the light went out, seen in two runs, once
 179 s after the last key with a sleep time of 3 minutes. In both, waking was reported
@@ -206,7 +211,14 @@ them.
 ## Decisions
 
 - **One device.** The driver uses `0x0C45:0x80CC` on both connections.
+- **A cable device `0x80CC` in Windows means that the switch is on the cable.** On 2.4 GHz a
+  cable only charges, and this device is not there [O]. The receiver may tell of the
+  move seconds later. So the cable is asked as soon as it is there, also
+  while the keyboard seems to be connected through its receiver.
 - **Only a known receiver is asked.** Without a known product name nothing is sent.
+  Only the color `WH` was measured; other colors are accepted by the form of the name
+  (`ALU104 Onionite`, one word of letters, `2.4G`) and confirmed by the product ID in the
+  device info, but whether they use the same ID is not known.
 - **`55 FC 04` means that the keyboard is gone from the receiver**, not why. With
   `05 A6 FE 02` at the same time (2 ms apart) the switch was moved: not asleep, but on
   another connection. Alone it means asleep. It does not come every time the keyboard
@@ -262,8 +274,8 @@ them.
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code
   for a related keyboard; the writes are confirmed: our recording
-- [S3] the vendor's manual of the Onionite 87; the charging part is not yet
-  confirmed for the 104
+- [S3] the vendor's manual of the Onionite 87;
+  the charging part is confirmed for the 104 [O]
 - [S4] [openwch/ch583](https://github.com/openwch/ch583), example
   `BackupUpgrade_OTA`
 - [S5] [ak35i-v3-max-macos-control-center](https://github.com/Ike-li/ak35i-v3-max-macos-control-center),

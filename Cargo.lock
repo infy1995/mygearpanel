@@ -560,6 +560,7 @@ dependencies = [
  "mygearpanel-core",
  "mygearpanel-corsair",
  "mygearpanel-logitech",
+ "mygearpanel-sonix",
  "mygearpanel-steelseries",
  "mygearpanel-turtlebeach",
  "mygearpanel-win",
