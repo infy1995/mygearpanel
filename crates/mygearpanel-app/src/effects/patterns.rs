@@ -224,7 +224,7 @@ fn noise(layer: u32, (across, width): (u32, u32), along: u32, count: u32) -> u32
 mod tests {
     use std::time::Duration;
 
-    use mygearpanel_core::{LightFrame, PartId};
+    use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId};
     use mygearpanel_devices::K100_LAYOUT as LAYOUT;
 
     use super::super::{
@@ -477,40 +477,59 @@ mod tests {
         assert_ne!(frame(1000), frame(1234));
     }
 
+    /// How long the lights are watched, in milliseconds.
+    const WATCHED: u64 = 5000;
+    /// A light turns when it changes by more than half of the way from dark to
+    /// bright.
+    const HALF: u8 = 128;
+    /// The same for a quarter, which is easy to see on a single key.
+    const QUARTER: u8 = 64;
+
     /// Returns the most times that one light went from dark to bright and back
     /// within one second, while somebody presses keys of `keys` one after the
-    /// other, one each `every` milliseconds.
-    fn most_flashes(effect: LightEffect, own: RgbColor, keys: &[u8], every: u64) -> usize {
+    /// other with these `gaps`.
+    ///
+    /// A flash is two turns of one of the three colors of a light: down by more
+    /// than `limit` from its last peak, and up by as much from the lowest point
+    /// after it, or the other way round.
+    fn most_flashes(
+        layout: &KeyboardLayout,
+        effect: LightEffect,
+        own: RgbColor,
+        keys: &[u8],
+        gaps: &[Duration],
+        limit: u8,
+    ) -> usize {
         let scene = Scene {
-            layout: &LAYOUT,
+            layout,
             effect,
             edge: EdgeLight::LikeKeys,
         };
         let own = LightFrame::filled(own);
-        let count = LAYOUT.parts().count();
+        let count = layout.parts().count();
         // The last extreme, whether it was bright, and when each light turned.
         let turned = || (None::<(u8, bool)>, Vec::new());
         let mut lights: Vec<_> = (0..count).map(|_| [(); 3].map(|()| turned())).collect();
         let mut presses = Vec::new();
         let mut keys = keys.iter().cycle();
-        for millis in (0..8_000_u64).step_by(10) {
+        let mut gaps = gaps.iter().cycle();
+        let mut press_at = Duration::ZERO;
+        for millis in (0..WATCHED).step_by(50) {
             let elapsed = Duration::from_millis(millis);
-            if millis % every == 0 {
-                presses.retain(|&press| effect.shows(press, elapsed));
+            while press_at <= elapsed {
+                presses.retain(|&press| effect.shows(press, press_at));
                 let key = PartId(*keys.next().unwrap());
-                effect.press(&mut presses, key, elapsed);
-            }
-            if millis % 50 != 0 {
-                continue;
+                effect.press(&mut presses, key, press_at);
+                press_at += *gaps.next().unwrap();
             }
             let frame = scene.picture(&own, elapsed, &presses).frame;
-            for (part, light) in LAYOUT.parts().zip(&mut lights) {
+            for (part, light) in layout.parts().zip(&mut lights) {
                 let color = frame.color(part.id);
                 for (level, (last, turns)) in [color.r, color.g, color.b].into_iter().zip(light) {
                     let (extreme, is_up) = last.get_or_insert((level, true));
                     if (level > *extreme) == *is_up {
                         *extreme = level;
-                    } else if level.abs_diff(*extreme) > 128 {
+                    } else if level.abs_diff(*extreme) > limit {
                         *extreme = level;
                         *is_up = !*is_up;
                         turns.push(millis);
@@ -528,18 +547,15 @@ mod tests {
         flashes.max().unwrap()
     }
 
+    /// Returns times of this many milliseconds.
+    fn millis(gaps: &[u64]) -> Vec<Duration> {
+        gaps.iter().copied().map(Duration::from_millis).collect()
+    }
+
     #[test]
     fn no_light_flashes_more_than_three_times_a_second() {
         let white = Some(RgbColor::new(255, 255, 255));
-        // One key, keys side by side and keys all over the keyboard.
-        let typed: [&[u8]; 3] = [&[13], &[9, 10, 11, 13, 14], &[4, 19, 44, 8, 40, 23, 98]];
-        for kind in [
-            EffectKind::Fire,
-            EffectKind::Aurora,
-            EffectKind::Gradient,
-            EffectKind::HeatMap,
-            EffectKind::Sparks,
-        ] {
+        for kind in [EffectKind::Fire, EffectKind::Aurora, EffectKind::Gradient] {
             for speed in Speed::ALL {
                 for colors in [[None; 2], [white; 2]] {
                     let effect = LightEffect {
@@ -548,21 +564,195 @@ mod tests {
                         colors,
                         ..LightEffect::default()
                     };
-                    // The others are the same whatever is typed.
-                    let typed = if kind.follows_keys() {
-                        &typed[..]
-                    } else {
-                        &typed[..1]
-                    };
-                    for keys in typed {
-                        for every in [100, 180, 250, 340] {
-                            let flashes = most_flashes(effect, BLACK, keys, every);
 
-                            assert!(flashes <= 3, "{effect}, {every} ms: {flashes}");
-                        }
-                    }
+                    let gaps = millis(&[250]);
+                    let flashes = most_flashes(&LAYOUT, effect, BLACK, &[13], &gaps, HALF);
+
+                    assert!(flashes <= 3, "{effect}: {flashes}");
                 }
             }
         }
+    }
+
+    /// An effect with this speed on green keys whose color is red: one channel is
+    /// bright on dark keys and another one dark on bright keys.
+    fn red_on_green(kind: EffectKind, speed: Speed) -> LightEffect {
+        LightEffect {
+            kind,
+            speed,
+            colors: [Some(RgbColor::new(255, 0, 0)); 2],
+            ..LightEffect::default()
+        }
+    }
+    const GREEN: RgbColor = RgbColor::new(0, 255, 0);
+
+    /// Checks an effect that follows the keys at two to ten keys a second.
+    fn assert_keys_do_not_flash(kind: EffectKind) {
+        // One key, two in turn that are near and far, some side by side, some
+        // all over the keyboard, and a sentence.
+        let typed: [&[u8]; 6] = [
+            &[13],
+            &[13, 14],
+            &[13, 44],
+            &[9, 10, 11, 13, 14],
+            &[4, 19, 44, 8, 40, 23, 98],
+            &[23, 11, 8, 44, 20, 24, 12, 6, 14, 44, 5, 21, 18, 26, 17, 44],
+        ];
+        let gaps: [&[u64]; 11] = [
+            &[500],
+            &[330],
+            &[300],
+            &[250],
+            &[200],
+            &[160],
+            &[130],
+            &[100],
+            &[100, 360],
+            &[210, 340, 90, 400],
+            &[180, 80, 360],
+        ];
+        let has_speed = |speed: &Speed| kind.has_speed() || *speed == Speed::default();
+        for speed in Speed::ALL.into_iter().filter(has_speed) {
+            let effect = red_on_green(kind, speed);
+            for keys in typed {
+                // A light that one or two keys hit again and again is
+                // looked at more closely.
+                let is_hammered = keys.len() <= 2 && kind != EffectKind::Sparks;
+                let limit = if is_hammered { QUARTER } else { HALF };
+                for gaps in gaps {
+                    let times = millis(gaps);
+                    let flashes = most_flashes(&LAYOUT, effect, GREEN, keys, &times, limit);
+
+                    let count = keys.len();
+                    assert!(flashes <= 3, "{effect}, {count} {gaps:?}: {flashes}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn key_glow_does_not_flash() {
+        assert_keys_do_not_flash(EffectKind::KeyGlow);
+    }
+
+    #[test]
+    fn ripple_does_not_flash() {
+        assert_keys_do_not_flash(EffectKind::Ripple);
+    }
+
+    /// Returns the rows of the keyboard with these keys.
+    fn rows_with(keys: &[u8]) -> KeyboardLayout {
+        let has_key = |row: &&[KeyboardPart]| row.iter().any(|part| keys.contains(&part.id.0));
+        let first = LAYOUT.rows.iter().position(has_key).unwrap();
+        let last = LAYOUT.rows.iter().rposition(has_key).unwrap();
+        KeyboardLayout {
+            rows: &LAYOUT.rows[first..=last],
+            ..LAYOUT
+        }
+    }
+
+    /// Keys side by side that are pressed in turn, all about as far from some
+    /// light: W A D, the arrows but one, F G H, W A S D and "the ".
+    const IN_TURN: [&[u8]; 5] = [
+        &[26, 4, 7],
+        &[80, 82, 79],
+        &[9, 10, 11],
+        &[26, 4, 22, 7],
+        &[23, 11, 8, 44],
+    ];
+
+    #[test]
+    fn rings_of_keys_in_turn_do_not_flash() {
+        for keys in IN_TURN {
+            let layout = rows_with(keys);
+            for speed in Speed::ALL {
+                let ripple = red_on_green(EffectKind::Ripple, speed);
+                for gap in (200..=330).step_by(10) {
+                    let gaps = millis(&[gap]);
+                    let flashes = most_flashes(&layout, ripple, GREEN, keys, &gaps, HALF);
+
+                    assert!(flashes <= 3, "{ripple}, {keys:?} {gap}: {flashes}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rings_of_keys_in_an_uneven_rhythm_do_not_flash() {
+        for run in 0..210 {
+            let keys = IN_TURN[run as usize % 5];
+            let ripple = red_on_green(EffectKind::Ripple, Speed::ALL[run as usize / 5 % 3]);
+            let gaps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+            let gaps = gaps.map(|number| 100 + u64::from(random(run, number) % 31) * 10);
+            let gaps = millis(&gaps);
+
+            let flashes = most_flashes(&rows_with(keys), ripple, GREEN, keys, &gaps, HALF);
+
+            assert!(flashes <= 3, "{ripple}, {keys:?} {gaps:?}: {flashes}");
+        }
+    }
+
+    /// Every second ring comes to a light about one second after another one, so
+    /// parts of a millisecond decide whether it leaves a wake.
+    #[test]
+    fn rings_of_one_key_twice_a_second_do_not_flash() {
+        const F: &[u8] = &[9];
+        let layout = rows_with(F);
+        for speed in Speed::ALL {
+            let ripple = red_on_green(EffectKind::Ripple, speed);
+            for gap in (499_000..=501_000).step_by(100) {
+                let gap = Duration::from_micros(gap);
+
+                let flashes = most_flashes(&layout, ripple, GREEN, F, &[gap], HALF);
+
+                assert!(flashes <= 3, "{ripple}, {gap:?}: {flashes}");
+            }
+        }
+    }
+
+    /// Checks 400 rhythms in which somebody presses `keys` in turn, `gap`
+    /// milliseconds apart, give or take 30.
+    fn assert_uneven_rings_do_not_flash(keys: &[u8], speed: Speed, gap: u32) {
+        let layout = rows_with(keys);
+        let ripple = red_on_green(EffectKind::Ripple, speed);
+        let mut flashing = Vec::new();
+        for run in 0..400 {
+            let gaps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(|number| {
+                let micros = (gap - 30) * 1000 + random(run, number) % 60_000;
+                Duration::from_micros(micros.into())
+            });
+            if most_flashes(&layout, ripple, GREEN, keys, &gaps, HALF) > 3 {
+                flashing.push(run);
+            }
+        }
+        assert_eq!(flashing, [0; 0], "{ripple}, {keys:?} {gap}");
+    }
+
+    #[test]
+    fn uneven_rings_twice_a_second_do_not_flash_when_fast() {
+        assert_uneven_rings_do_not_flash(IN_TURN[0], Speed::Fast, 500);
+        assert_uneven_rings_do_not_flash(IN_TURN[0], Speed::Fast, 560);
+    }
+
+    #[test]
+    fn uneven_rings_twice_a_second_do_not_flash_at_normal_speed() {
+        assert_uneven_rings_do_not_flash(IN_TURN[2], Speed::Normal, 500);
+        assert_uneven_rings_do_not_flash(IN_TURN[2], Speed::Normal, 560);
+    }
+
+    #[test]
+    fn uneven_rings_twice_a_second_do_not_flash_when_slow() {
+        assert_uneven_rings_do_not_flash(IN_TURN[0], Speed::Slow, 500);
+        assert_uneven_rings_do_not_flash(IN_TURN[2], Speed::Slow, 560);
+    }
+
+    #[test]
+    fn heat_map_does_not_flash() {
+        assert_keys_do_not_flash(EffectKind::HeatMap);
+    }
+
+    #[test]
+    fn sparks_do_not_flash() {
+        assert_keys_do_not_flash(EffectKind::Sparks);
     }
 }

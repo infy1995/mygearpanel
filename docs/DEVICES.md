@@ -89,9 +89,9 @@ changed. The colors can stay as they are, breathe, or give way to a gradient, a
 color cycle, an aurora, a wave, a spiral or a fire. Rain, a sweeping line or
 twinkling keys can go over them, and pressed keys can glow, send out a ring or
 throw sparks. For these three MyGearPanel remembers a pressed key until its light
-has faded, for about 2 seconds at most. A heat map shows which keys you press
-often: for it MyGearPanel remembers how warm each key is, until it is cold again
-after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
+cannot change a picture any more, for about 5 seconds at most. A heat map shows
+which keys you press often: for it MyGearPanel remembers how warm each key is, until
+it is cold again after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
 never saved, logged or shown on the page. The edge, the logo and the ring of the
 wheel keep their own colors, do what the keys do, or have a rainbow that runs
 around the keyboard whatever the keys do. The drawing

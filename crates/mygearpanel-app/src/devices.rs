@@ -9170,19 +9170,22 @@ mod tests {
             let dir = TempDir::new("edge-press");
             let (mut harness, state) = effect_harness(&dir, text);
             harness.send_control(with_rainbow(text));
-            run_timers(&mut harness, &state, 2100, 3000);
-            let own = color_of_a(&state);
-            let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
-            let next = next - harness.start;
+            // Also when the last key is dark, but not forgotten yet.
+            for until in [3000, 5000] {
+                run_timers(&mut harness, &state, until - 900, until);
+                let before = color_of_a(&state);
+                let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+                let next = next - harness.start;
 
-            let typed = [InputEvent::Typed(A)];
-            let at = next.saturating_sub(Duration::from_millis(40));
-            play(&mut harness, &state, &typed, at);
+                let typed = [InputEvent::Typed(A)];
+                let at = next.saturating_sub(Duration::from_millis(40));
+                play(&mut harness, &state, &typed, at);
 
-            assert_eq!(color_of_a(&state) != own, is_at_once, "{text}");
-            harness.turn_at(next);
-            harness.turn_at(next + Duration::from_millis(20));
-            assert_ne!(color_of_a(&state), own, "{text}");
+                assert_eq!(color_of_a(&state) != before, is_at_once, "{text}");
+                harness.turn_at(next);
+                harness.turn_at(next + Duration::from_millis(20));
+                assert_ne!(color_of_a(&state), before, "{text}");
+            }
         }
     }
 
@@ -9522,12 +9525,37 @@ mod tests {
 
         assert!((15..=18).contains(&shown), "{shown}");
         assert_eq!(state.lock().unwrap().frame, own);
+        // The ring is over; one more turn forgets the key.
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let forgotten = harness.start + Duration::from_millis(3000 + 2620);
+        assert_eq!(next, Some(forgotten));
+        assert_eq!(run_timers(&mut harness, &state, 5001, 6000), 0);
         let next = harness.worker.slots[0].controlled.wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "the timer ended");
         assert_eq!(harness.take_outputs(), []);
         assert_eq!(harness.take_messages(), []);
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    /// The third ring within a second leaves some of its color behind, also when
+    /// all was dark for a moment before it.
+    #[test]
+    fn ripple_remembers_the_rings_of_the_last_second() {
+        let dir = TempDir::new("ripple-remembers");
+        let (mut harness, state) = effect_harness(&dir, "ripple #ff0000 3");
+        let own = color_of_a(&state);
+        let typed = [InputEvent::Typed(A)];
+        for at in [3000, 3050] {
+            play(&mut harness, &state, &typed, Duration::from_millis(at));
+        }
+        run_timers(&mut harness, &state, 3051, 3985);
+        assert_eq!(color_of_a(&state), own);
+
+        play(&mut harness, &state, &typed, Duration::from_millis(3990));
+        run_timers(&mut harness, &state, 3991, 4300);
+
+        assert_ne!(color_of_a(&state), own);
     }
 
     /// Types A `times` times, starting three seconds after the start.

@@ -277,7 +277,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   reports the keys that type (`ComputerControl::watch_typing`,
   `InputEvent::Typed`), which do nothing else. "Heat map" keeps one number for each
   warm key (`Press`), not when it was pressed before, and drops them with the
-  effect; a profile that has a heat map too goes on with them. "Rain", "Twinkle", "Fire" and "Aurora" look random but
+  effect; a profile that has a heat map too goes on with them. A key that is hit again and again stays lit for a moment before
+  it fades ("Key glow"), and a light that several rings reach within a second keeps
+  some of their color ("Ripple"), so neither flashes. "Rain", "Twinkle", "Fire" and "Aurora" look random but
   follow from fixed numbers and the time, so nothing is remembered between pictures.
   A color or a choice that the user did not make is saved as the usual one of that
   effect, and each effect has its own usual ones; one that the user picked and that is

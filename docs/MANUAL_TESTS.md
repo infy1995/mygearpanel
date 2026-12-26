@@ -239,7 +239,8 @@ still to be done by hand.
     not). G keys, changed keys, a macro and the wheel (brightness) work without a
     noticeable delay during a fast wave. Press the padlock button: it is red in
     every effect. Record a macro during "Key glow": the keys glow but do
-    not type, and after "Stop" they do both. Change speed, direction and color
+    not type, and after "Stop" they do both. Hammer on one
+    key, about five times a second: it stays lit and does not flash. Change speed, direction and color
     of each effect: it goes on without a flash. Give two profiles different
     effects and press the profile button: the other effect starts at once. Lock
     the desktop, let the computer sleep, unplug the keyboard, start iCUE, each in
@@ -248,7 +249,9 @@ still to be done by hand.
 31. **More lighting effects of the Corsair K100 RGB.** As in check 30, choose
     "Ripple", "Rain", "Sweep", "Spiral" and "Twinkle", each at every speed. Type
     quickly with "Ripple": a ring grows from every key, nothing is missing or
-    typed twice, and the lights are still two seconds after the last key. The
+    typed twice, and the lights are still three seconds after the last key. Hammer
+    on one key, on two in turn and on W, A and D in turn: the lights around them do
+    not flash. The
     drops of "Rain" fall towards you in both colors, the line of "Sweep" goes to
     the right and back, "Spiral" turns around the middle of the keyboard, with
     the rainbow and with two colors, and with "Twinkle" single keys softly light

@@ -129,9 +129,10 @@ struct PlayingEffect {
     passed: Duration,
     /// When the rainbow of the edge started. It goes on whatever the effect.
     edge_since: Instant,
-    /// The keys pressed last, as long as they show.
+    /// The keys pressed last, as long as they matter to a picture.
     presses: Vec<Press>,
-    /// When the next picture is due; `None` while nothing moves.
+    /// When the next picture is due; `None` while nothing moves and no key is
+    /// remembered.
     next_at: Option<Instant>,
     /// No picture is due before that, whatever happens.
     not_before: Instant,
@@ -199,16 +200,12 @@ impl PlayingEffect {
             return;
         }
         let at = self.elapsed(now);
-        let is_first = !self
-            .presses
-            .iter()
-            .any(|press| self.effect.shows(*press, at));
         self.effect.press(&mut self.presses, part, at);
         let soonest = now.max(self.not_before);
         let next = self.next_at.get_or_insert(soonest);
         // The timer of the rainbow around the edge may be running, which is too
-        // slow for the first light of a key. A heat map has time.
-        if is_first && self.effect.kind != EffectKind::HeatMap {
+        // slow for a pressed key. A heat map has time.
+        if self.effect.kind != EffectKind::HeatMap {
             *next = soonest.min(*next);
         }
     }
@@ -293,7 +290,11 @@ impl Session {
         };
         let Picture { frame, next_in } =
             config.picture(layout, is_locked, elapsed, &playing.presses);
-        playing.next_at = next_in.map(|time| now + time);
+        // When nothing moves, the rings of the last second still say what the
+        // next one does. One more turn then forgets what was typed.
+        let presses = playing.presses.iter();
+        let left = presses.map(|&press| effect.time_left(press, elapsed.effect));
+        playing.next_at = next_in.or(left.max()).map(|time| now + time);
         frame
     }
 

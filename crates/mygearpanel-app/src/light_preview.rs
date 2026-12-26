@@ -30,9 +30,9 @@ const SAMPLE_LETTERS: u128 = 240;
 /// The time from one sample press to the next.
 const SAMPLE_PRESS: Duration = Duration::from_millis(700);
 
-/// How many presses before the last one are kept: the slowest ring takes two
-/// seconds to fade.
-const SAMPLE_PRESSES: u128 = 3;
+/// How many presses before the last one are kept: the slowest ring matters for
+/// almost five seconds.
+const SAMPLE_PRESSES: u128 = 6;
 
 /// How many keys further each sample press is, so they lie all over the
 /// keyboard. It shares no divisor with the number of keys of a keyboard.

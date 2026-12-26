@@ -68,6 +68,22 @@ const COOLINGS: u32 = 9;
 /// The warmth of the warmest key; one press gives [`WHOLE`].
 const HOTTEST: u32 = 6 * WHOLE;
 
+/// A key that is hit sooner than this after the last time must not get dark and
+/// bright again each time: three times a second is the most.
+const AGAIN: Duration = Duration::from_millis(350);
+
+/// What stays on a light behind a ring that comes so soon after others: this
+/// much of its color, until the ring is `WAKE_REST` further, and fades over
+/// `WAKE_FADE`.
+const WAKE: u32 = WHOLE / 4 * 3;
+const WAKE_REST: u32 = 400;
+const WAKE_FADE: u32 = 200;
+
+/// How many others must have reached a light in this time before a ring leaves a
+/// wake there: slower ones do not flash.
+const BEFORE: usize = 2;
+const LATELY: Duration = Duration::from_millis(1000);
+
 /// Most pressed keys that an effect remembers one by one.
 const MAX_PRESSES: usize = 64;
 
@@ -418,7 +434,8 @@ impl LightEffect {
     /// No strobe: the whole keyboard never gets darker and brighter, or
     /// changes its color, more than once a second. Neither does a single key
     /// in the rain or a twinkle. A key in the fire or among sparks does so less
-    /// than three times a second.
+    /// than three times a second. One that is hit again and again stays lit, see
+    /// [`AGAIN`].
     const fn period(&self) -> Duration {
         match self.kind {
             EffectKind::Static | EffectKind::Gradient => Duration::ZERO,
@@ -474,8 +491,8 @@ impl LightEffect {
         let (old, new) = (before.period().as_nanos().max(1), self.period().as_nanos());
         let scaled =
             |time: u128| Duration::from_nanos(u64::try_from(time * new / old).unwrap_or(u64::MAX));
-        // One period more, so no press was before the start.
-        let now = self.period() + scaled(elapsed.as_nanos() % old);
+        // Two periods more, so no press was before the start.
+        let now = 2 * self.period() + scaled(elapsed.as_nanos() % old);
         for press in presses {
             let age = elapsed.saturating_sub(press.at);
             press.at = now.saturating_sub(scaled(age.as_nanos()));
@@ -493,19 +510,56 @@ impl LightEffect {
                 let left = presses.swap_remove(before).heat_left(at);
                 press.heat = (left + WHOLE).min(HOTTEST);
             }
-        } else if presses.len() == MAX_PRESSES {
-            presses.remove(0);
+        } else {
+            press.is_again = presses
+                .iter()
+                .any(|press| press.part == part && at.saturating_sub(press.at) < AGAIN);
+            if presses.len() == MAX_PRESSES {
+                presses.remove(0);
+            }
         }
         presses.push(press);
     }
 
-    /// Tells whether `press` still shows `elapsed` after the start.
+    /// Returns how long a glow stays full after its key was hit again so soon, as
+    /// a part of the time it needs to fade.
+    const fn glow_rest(&self) -> u32 {
+        match self.speed {
+            Speed::Slow | Speed::Normal => WHOLE / 2,
+            Speed::Fast => WHOLE / 4 * 3,
+        }
+    }
+
+    /// Returns how long `press` matters to the picture.
+    fn lasting(&self, press: Press) -> Duration {
+        let period = self.period();
+        match self.kind {
+            EffectKind::KeyGlow if press.is_again => period + period * self.glow_rest() / WHOLE,
+            // Until it has passed the last light, and the wake is gone of a ring
+            // that came there soon after.
+            EffectKind::Ripple => {
+                let way = RING_REACH + RING_WIDTH + WAKE_REST + WAKE_FADE;
+                period * way / RING_REACH + LATELY
+            }
+            _ => period,
+        }
+    }
+
+    /// Returns how much longer than `elapsed` after the start `press` matters to
+    /// the picture, or to that of a key pressed later.
+    pub(crate) fn time_left(&self, press: Press, elapsed: Duration) -> Duration {
+        let age = elapsed.saturating_sub(press.at);
+        self.lasting(press).saturating_sub(age)
+    }
+
+    /// Tells whether `press` still shows `elapsed` after the start, or changes
+    /// how another one does.
     #[must_use]
     pub fn shows(&self, press: Press, elapsed: Duration) -> bool {
         match self.kind {
             // What is left then cannot be seen.
             EffectKind::HeatMap => press.heat_left(elapsed) > WHOLE / 64,
-            _ => self.kind.follows_keys() && elapsed.saturating_sub(press.at) < self.period(),
+            _ => self.kind.follows_keys() && !self.time_left(press, elapsed).is_zero(),
         }
     }
 }
@@ -610,6 +664,8 @@ pub struct Press {
     seed: u32,
     /// How warm the key was then, for a heat map.
     heat: u32,
+    /// Whether the same key was hit just before.
+    is_again: bool,
 }
 
 impl Press {
@@ -623,7 +679,14 @@ impl Press {
             at,
             seed,
             heat: WHOLE,
+            is_again: false,
         }
+    }
+
+    /// Returns how many times `period` has passed since then, in parts of
+    /// [`WHOLE`].
+    fn age(self, elapsed: Duration, period: Duration) -> u32 {
+        periods(elapsed.saturating_sub(self.at), period)
     }
 
     /// Returns how much of its warmth the key still has.
@@ -799,8 +862,7 @@ impl Scene<'_> {
                 true
             }
             EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::HeatMap | EffectKind::Sparks => {
-                self.paint_keys(&mut frame, own, elapsed, presses);
-                presses.iter().any(|press| effect.shows(*press, elapsed))
+                self.paint_keys(&mut frame, own, elapsed, presses)
             }
         };
         Picture {
@@ -810,37 +872,45 @@ impl Scene<'_> {
     }
 
     /// Paints on `frame` what an effect that follows the keys shows over the
-    /// user's `own` colors.
+    /// user's `own` colors. Tells whether that still changes.
     fn paint_keys(
         &self,
         frame: &mut LightFrame,
         own: &LightFrame,
         elapsed: Duration,
         presses: &[Press],
-    ) {
+    ) -> bool {
         let effect = self.effect;
         let [first, second] = effect.shown_colors();
         let mut paint = |part, color| paint(frame, part, color);
         let parts = self.layout.parts().filter(|part| self.takes_part(part));
+        let mut is_moving = presses.iter().any(|press| effect.shows(*press, elapsed));
         match effect.kind {
             EffectKind::KeyGlow => {
                 for part in parts {
-                    let ages = presses
+                    let glows = presses
                         .iter()
                         .filter(|press| press.part == part.id && effect.shows(**press, elapsed))
-                        .map(|press| elapsed.saturating_sub(press.at));
-                    if let Some(age) = ages.min() {
-                        let left = WHOLE - share_of(age, effect.period());
+                        .map(|press| {
+                            let rest = if press.is_again {
+                                effect.glow_rest()
+                            } else {
+                                0
+                            };
+                            let age = press.age(elapsed, effect.period());
+                            WHOLE.saturating_sub(age.saturating_sub(rest))
+                        });
+                    if let Some(left) = glows.max() {
                         paint(part, blend(own.color(part.id), first, left));
                     }
                 }
             }
             EffectKind::Ripple => {
-                let rings = self.rings(elapsed, presses);
+                let mut rings = self.rings(elapsed, presses);
+                is_moving = rings.are_growing();
                 for part in parts {
-                    let shares = rings.iter().map(|ring| ring.share_at(middle_of(part)));
-                    // The strongest one counts, so rings do not add up.
-                    let share = shares.max().unwrap_or(0);
+                    let share = rings.share_at(middle_of(part));
+                    is_moving |= share > 0;
                     paint(part, blend(own.color(part.id), first, share));
                 }
             }
@@ -869,6 +939,7 @@ impl Scene<'_> {
             }
             _ => {}
         }
+        is_moving
     }
 
     /// Returns the colors of a small still picture of the effect: a row of
@@ -1014,7 +1085,7 @@ impl Scene<'_> {
     }
 
     /// Returns the presses that still show, each with the middle of its key and
-    /// how much of its time has passed.
+    /// its [age](Press::age).
     fn shown_presses<'a>(
         &'a self,
         elapsed: Duration,
@@ -1025,20 +1096,26 @@ impl Scene<'_> {
             .filter(move |press| self.effect.shows(**press, elapsed));
         shown.filter_map(move |press| {
             let part = self.layout.parts().find(|part| part.id == press.part)?;
-            let age = share_of(elapsed.saturating_sub(press.at), self.effect.period());
+            let age = press.age(elapsed, self.effect.period());
             Some((press, middle_of(part), age))
         })
     }
 
-    /// Returns the rings of the pressed keys that still show.
-    fn rings(&self, elapsed: Duration, presses: &[Press]) -> Vec<Ring> {
+    /// Returns the rings of the pressed keys that still matter.
+    fn rings(&self, elapsed: Duration, presses: &[Press]) -> Rings {
         let shown = self.shown_presses(elapsed, presses);
-        let rings = shown.map(|(_, middle, age)| Ring {
+        let now = micros(elapsed);
+        let rings = shown.map(|(press, middle, age)| Ring {
             middle,
+            age: now.saturating_sub(micros(press.at)),
             radius: part_of(age, RING_REACH),
-            strength: WHOLE - age,
+            strength: WHOLE.saturating_sub(age),
         });
-        rings.collect()
+        Rings {
+            shown: rings.collect(),
+            period: micros(self.effect.period()),
+            passed: Vec::new(),
+        }
     }
 
     /// Returns the sparks of the pressed keys that still show.
@@ -1083,24 +1160,94 @@ impl Scene<'_> {
 /// `Debug` output.
 struct Ring {
     middle: (u32, u32),
+    /// The time since the key was pressed, in microseconds.
+    age: u64,
     radius: u32,
-    /// How much of its color is left.
+    /// How much of its color is left; nothing when it has its full size.
     strength: u32,
 }
 
-impl Ring {
-    /// Returns how much of the color of the ring is at `place`.
-    fn share_at(&self, place: (u32, u32)) -> u32 {
+/// A ring that has passed the place looked at. The one that came last is the
+/// least.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Passed {
+    /// The time since then, in microseconds. The radius is rounded for each
+    /// picture; the time between two rings must not be, or a wake would come and
+    /// go.
+    since: u64,
+    /// How far from its key that was.
+    distance: u32,
+    /// How much further the ring is now.
+    further: u32,
+}
+
+/// All rings at one moment. As they tell where the user types, it has no `Debug`
+/// output.
+struct Rings {
+    shown: Vec<Ring>,
+    /// How long a ring needs to its full size, in microseconds.
+    period: u64,
+    /// Those that have passed the place looked at. It is kept between two places
+    /// because each needs one.
+    passed: Vec<Passed>,
+}
+
+impl Rings {
+    /// Tells whether one still grows.
+    fn are_growing(&self) -> bool {
+        self.shown.iter().any(|ring| ring.strength > 0)
+    }
+
+    /// Returns how much of the color of the rings is at `place`. The strongest
+    /// one counts, so rings do not add up.
+    fn share_at(&mut self, place: (u32, u32)) -> u32 {
         let square = |length: u32| u64::from(length) * u64::from(length);
-        let across = square(place.0.abs_diff(self.middle.0));
-        let distance = across + square(place.1.abs_diff(self.middle.1));
-        // Most places are far away and need no root.
-        if distance >= square(self.radius + RING_WIDTH) {
-            return 0;
+        let mut share = 0;
+        self.passed.clear();
+        for ring in &self.shown {
+            let across = square(place.0.abs_diff(ring.middle.0));
+            let distance = across + square(place.1.abs_diff(ring.middle.1));
+            // Most places are far away and need no root.
+            if distance >= square((ring.radius + RING_WIDTH).min(RING_REACH + RING_WIDTH)) {
+                continue;
+            }
+            let distance = u32::try_from(distance.isqrt()).unwrap_or(u32::MAX);
+            let near = nearness(distance.abs_diff(ring.radius), RING_WIDTH);
+            share = share.max(part_of(near, ring.strength));
+            let way = u64::from(distance) * self.period / u64::from(RING_REACH);
+            if let Some(since) = ring.age.checked_sub(way) {
+                self.passed.push(Passed {
+                    since,
+                    distance,
+                    further: ring.radius.saturating_sub(distance),
+                });
+            }
         }
-        let distance = u32::try_from(distance.isqrt()).unwrap_or(u32::MAX);
-        let share = nearness(distance.abs_diff(self.radius), RING_WIDTH);
-        part_of(share, self.strength)
+        self.passed.sort_unstable();
+        share.max(self.wake())
+    }
+
+    /// Returns the rings that leave a wake at the place looked at: those that
+    /// came soon after others, until it has faded.
+    fn waking(&self) -> impl Iterator<Item = &Passed> {
+        let lately = micros(LATELY);
+        let pairs = self.passed.iter().zip(self.passed.iter().skip(BEFORE));
+        pairs
+            .take_while(|(ring, _)| ring.further < WAKE_REST + WAKE_FADE)
+            .filter(move |(ring, before)| before.since - ring.since < lately)
+            .map(|(ring, _)| ring)
+    }
+
+    /// Returns how much of the color stays where the rings have
+    /// [passed](Self::passed): one that came soon after others leaves a wake,
+    /// else the light would go dark and bright again with each of them.
+    fn wake(&self) -> u32 {
+        let wakes = self.waking().map(|ring| {
+            let left = nearness(ring.further.saturating_sub(WAKE_REST), WAKE_FADE);
+            let strength = nearness(ring.distance, RING_REACH);
+            part_of(part_of(strength, WAKE), left)
+        });
+        wakes.max().unwrap_or(0)
     }
 }
 
@@ -1181,6 +1328,17 @@ fn share_of(time: Duration, period: Duration) -> u32 {
     // A period is a few seconds long.
     let millis = |time: u128| u64::try_from(time).unwrap_or(0);
     fraction(millis(passed), millis(period))
+}
+
+/// Returns how many times `period` is in `time`, in parts of [`WHOLE`].
+fn periods(time: Duration, period: Duration) -> u32 {
+    let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+    fraction(millis(time), millis(period))
+}
+
+/// Returns `time` in microseconds.
+fn micros(time: Duration) -> u64 {
+    u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
 }
 
 /// Returns `amount` of `all` as a part of [`WHOLE`].
@@ -1427,6 +1585,105 @@ mod tests {
     }
 
     #[test]
+    fn key_hit_again_soon_rests_before_it_fades() {
+        let typed = |effect: LightEffect, keys: &[(PartId, u64)]| {
+            let mut presses = Vec::new();
+            for &(part, at) in keys {
+                effect.press(&mut presses, part, Duration::from_millis(at));
+            }
+            presses
+        };
+        let glow = effect("glow #ff0000 2");
+        let twice = typed(glow, &[(A, 1000), (A, 1250)]);
+        let color_at = |millis| picture_of(glow, millis, &twice).frame.color(A);
+        let once = picture_of(glow, 1400, &twice[..1]).frame.color(A);
+        assert_eq!(once.g, 50, "{once}");
+        assert_eq!(color_at(1650), RED);
+        assert_eq!(color_at(2050).g, 50);
+
+        // The third ring leaves some of its color behind.
+        let ripple = effect("ripple #ff0000 2");
+        let often = typed(ripple, &[(A, 1000), (A, 1250), (A, 1500)]);
+        assert_eq!(picture_of(ripple, 2000, &often).frame.color(A).g, 25);
+
+        for (effect, presses, end) in [(glow, twice, 2450), (ripple, often, 3740)] {
+            assert!(picture_of(effect, end - 10, &presses).next_in.is_some());
+            let picture = picture_of(effect, end, &presses);
+            assert_eq!(picture.frame, LightFrame::filled(OWN));
+            assert_eq!(picture.next_in, None);
+        }
+    }
+
+    #[test]
+    fn rings_of_slow_typing_leave_no_wake() {
+        let ripple = effect("ripple #ff0000 3");
+        let presses = [press(A, 1000), press(L, 2000), press(A, 3000)];
+        for millis in (1000..4000).step_by(50) {
+            let at = Duration::from_millis(millis);
+            let mut typed = presses.to_vec();
+            typed.retain(|press| press.at <= at);
+            // One is over before the next one starts.
+            let mut last = typed.clone();
+            last.retain(|press| at < press.at + ripple.period());
+            assert!(last.len() <= 1);
+            let expected = picture_of(ripple, millis, &last).frame;
+            let frame = picture_of(ripple, millis, &typed).frame;
+            assert!(frame == expected, "{millis}");
+        }
+    }
+
+    /// Else the wake would come and go from picture to picture. That a press is
+    /// forgotten must not change it either.
+    #[test]
+    fn ring_leaves_its_wake_for_all_its_time_or_not_at_all() {
+        for speed in Speed::ALL {
+            let ripple = LightEffect {
+                speed,
+                ..effect("ripple")
+            };
+            let scene = Scene {
+                layout: &LAYOUT,
+                effect: ripple,
+                edge: EdgeLight::LikeKeys,
+            };
+            // F twice a second, and keys all over the keyboard.
+            let one = (0..12).map(|number| (PartId(9), number * 499_700));
+            let many = (0..24_u8).map(|number| {
+                let at = u64::from(number) * 310_000 + u64::from(random(number.into(), 0) % 90_000);
+                (PartId(4 + number * 7 % 50), at)
+            });
+            for typed in [one.collect::<Vec<_>>(), many.collect()] {
+                let mut decided = std::collections::BTreeMap::new();
+                for now in (0..9_000_000).step_by(17_300) {
+                    let elapsed = Duration::from_micros(now);
+                    let presses = typed
+                        .iter()
+                        .map(|&(part, at)| (part, Duration::from_micros(at)));
+                    let presses: Vec<_> = presses
+                        .filter(|(_, at)| *at <= elapsed)
+                        .map(|(part, at)| Press::new(part, at))
+                        .collect();
+                    let mut rings = scene.rings(elapsed, &presses);
+                    for part in LAYOUT.parts() {
+                        rings.share_at(middle_of(part));
+                        let waking: Vec<u64> = rings.waking().map(|ring| ring.since).collect();
+                        let has_wake = |ring: &&Passed| ring.further < WAKE_REST + WAKE_FADE;
+                        for ring in rings.passed.iter().take_while(has_wake) {
+                            let is_waking = waking.contains(&ring.since);
+                            let came = now - ring.since;
+                            let before = decided.insert((part.id.0, came), is_waking);
+
+                            let is_same = before.is_none_or(|before| before == is_waking);
+                            assert!(is_same, "{ripple}, {now}: {} at {came}", part.id.0);
+                        }
+                    }
+                }
+                assert!(decided.values().any(|&is_waking| is_waking), "{ripple}");
+            }
+        }
+    }
+
+    #[test]
     fn rain_falls_down_in_both_colors() {
         const G1: PartId = PartId(131);
         const G6: PartId = PartId(136);
@@ -1572,7 +1829,7 @@ mod tests {
         // A quarter of the third breath has passed.
         let slow = effect("breathing 1");
         let now = effect("breathing 2").continue_from(&slow, millis(18_000), &mut []);
-        assert_eq!(now, millis(5000 + 1250));
+        assert_eq!(now, millis(2 * 5000 + 1250));
 
         // The key has faded to one half.
         let glow = effect("glow 2");
@@ -1591,7 +1848,10 @@ mod tests {
             for (before, after) in [("1", "3"), ("3", "2"), ("2", "1")] {
                 let before = effect(&format!("{} {before}", kind.as_key()));
                 let after = effect(&format!("{} {after}", kind.as_key()));
-                let mut presses = [press(A, 99_800)];
+                let mut presses = Vec::new();
+                for at in [99_400, 99_600, 99_800] {
+                    before.press(&mut presses, A, Duration::from_millis(at));
+                }
                 let last = picture_of(before, 100_000, &presses).frame;
 
                 let elapsed = Duration::from_secs(100);
