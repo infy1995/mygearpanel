@@ -364,6 +364,7 @@ fn headset_connect_online_reads_battery_and_skips_chatmix_jitter() {
         ]
     );
     assert!(headset.keeps_settings());
+    assert!(!headset.reports_waking());
     assert!(headset.capabilities().unwrap().battery);
     assert_eq!(transport.written().len(), 1);
     assert_eq!(transport.written()[0].len(), HEADSET_REPORT_LEN);

@@ -209,8 +209,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   lists the HID devices again when told to (a device of a supported vendor
   arrived, a link went down within 5 s of that, a handle was lost or failed,
   a waiting mouse woke up, the window was shown while there is no device, one
-  is not connected, or the last scan failed), skipping connected devices before
-  anything is sent to them. A
+  is not connected and will not report when it wakes up, or the last scan failed),
+  skipping connected devices before anything is sent to them. A
   failure (a lost handle, a rescan that leaves a slot without a handle or
   notes a failed probe step) plans the next rescan from one budget: at once,
   then after 1, 2 and 4 s (`RETRY_DELAYS`), then none. Every rescan uses a
@@ -260,7 +260,19 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   change and when the session is unlocked; nothing of it is saved. The keyboard is
   also read half a second after another program, such as `mygearpanel-cli`, last got
   an answer from it (`DeviceEvent::OtherProgram`), only while its page is shown and
-  at most every 5 seconds.
+  at most every 5 seconds. With the settings the worker reads the battery
+  (`Device::battery`), but not after a change and not for a device that must be asked.
+  One that promises to report when it wakes up (`Device::reports_waking`) answers
+  nothing while it sleeps, and every
+  request would hold up the other devices for seconds. Without an answer it is
+  therefore listed as not connected, a change is not sent a second time, and it is
+  asked nothing until it reports `DeviceEvent::Connected`, which reads it again, also
+  when it was not known to sleep. Its handle belongs to the receiver and stays, and
+  nothing looks for it. Only opening its page does so, once and without a retry, because
+  it may be awake and have missed the requests. One that was asleep when it was found is
+  looked for when it reports waking; if it misses that look, the retries after a failed
+  rescan follow, and no more. A rescan for another reason still probes
+  it, because it may be on its cable now. When the receiver is gone, the handle is dropped as usual.
   A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
   `ControlConfig` in `control.rs`) is controlled by the worker
   (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the

@@ -172,6 +172,11 @@ while it is out of date.
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").
+A device that answers nothing while it sleeps, but surely reports
+`DeviceEvent::Connected` every time it wakes up, says so with
+`Device::reports_waking`: after a request without an answer the worker asks it nothing
+until then, and looks for it only when its page is opened. Without that promise it is
+looked for again, as every device that stopped answering.
 
 A keyboard gets the drawing on its page from a `KeyboardLayout` in `layout.rs`,
 returned by `Device::keyboard_layout`:

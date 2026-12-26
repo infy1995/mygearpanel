@@ -207,6 +207,16 @@ pub trait Device {
         false
     }
 
+    /// Tells whether the device answers nothing while it sleeps, and reports
+    /// [`DeviceEvent::Connected`] every time it wakes up, also when it did not
+    /// report that it fell asleep. After a request without an answer the caller
+    /// then keeps the device open and asks it nothing until that report. Only
+    /// for a device that surely reports it, because nothing else brings it back.
+    /// The default is `false`: a device without an answer is looked for again.
+    fn reports_waking(&self) -> bool {
+        false
+    }
+
     /// Reads all settings of the device again; [`Self::read`] then returns
     /// the new values. The default does nothing, for a device that reports
     /// its changes.

@@ -13,14 +13,18 @@
 //! light").
 //!
 //! Also here: devices that keep their settings themselves, whose values are
-//! read again at the same moments, and those that are closed while their
-//! vendor application runs ([`VendorApp::needs_device_alone`]).
+//! read again at the same moments together with their battery, and those that
+//! are closed while their vendor application runs
+//! ([`VendorApp::needs_device_alone`]). One that answers nothing while it sleeps
+//! and reports when it is back ([`Device::reports_waking`]) is asked nothing until
+//! then. It may also be awake and have missed its questions, so opening its page
+//! looks for it once.
 
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{Battery, Device, Error, Setting};
 
-use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, VendorApp, Worker};
+use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, Slot, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
 
 /// How often a device that must be asked is asked for its battery, or, while
@@ -109,11 +113,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Follows what the user sees: reads everything of a device whose page
-    /// was opened, and of all of them when the window was shown.
+    /// was opened, and of all of them when the window was shown. A silent
+    /// keyboard is looked for then too, because its waking may not have been heard.
     pub(super) fn set_shown(&mut self, shown: Shown) {
         let before = std::mem::replace(&mut self.shown, shown);
         if before == shown {
             return;
+        }
+        if before == Shown::Nothing {
+            self.look_for_all_silent();
+        } else if let Shown::Device(key) = shown {
+            self.look_for.push(key);
         }
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
@@ -143,6 +153,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             };
             self.slots[index].ask = Some(next);
         }
+    }
+
+    /// Plans one look in this turn for every silent keyboard.
+    pub(super) fn look_for_all_silent(&mut self) {
+        let silent = self.slots.iter().filter(|slot| slot.is_silent());
+        self.look_for.extend(silent.map(|slot| slot.key));
     }
 
     /// Returns when the device in slot `index`, asked in this turn, is asked
@@ -248,10 +264,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Handles a device that stopped answering: one that must be asked keeps
     /// its handle, which belongs to the transmitter and not to the device,
-    /// unless the transmitter itself is gone.
+    /// unless the transmitter itself is gone. So does one that reports when it
+    /// wakes up; nothing looks for it until then.
     pub(super) fn lose_link(&mut self, index: usize, error: &Error) {
-        if self.slots[index].ask.is_some() && matches!(error, Error::Timeout) {
-            self.slots[index].ask = Some(NextQuestion::everything(self.next_ask(index)));
+        let slot = &self.slots[index];
+        let is_asked = slot.ask.is_some();
+        if matches!(error, Error::Timeout) && (is_asked || slot.reports_waking()) {
+            if is_asked {
+                self.slots[index].ask = Some(NextQuestion::everything(self.next_ask(index)));
+            }
             self.mark_disconnected(index);
         } else {
             self.lose_handle(index, error);
@@ -279,6 +300,40 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 kept.retain(|old| old.kind() != kind);
                 kept.extend(setting);
             }
+        }
+        Ok(())
+    }
+
+    /// Reads the values of a device that keeps its settings again after a change
+    /// that it answered. One that fell asleep since then is not connected any more;
+    /// every other error shows at the next request.
+    pub(super) fn read_after_change(&mut self, index: usize) {
+        if let Err(error @ Error::Timeout) = self.read_kept_settings(index)
+            && self.slots[index].reports_waking()
+        {
+            self.lose_link(index, &error);
+        }
+    }
+
+    /// Reads the battery of a device that keeps its settings, unless it is one
+    /// that must be asked, which has its own times for that. A level that cannot
+    /// be read stays as it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if the device does not answer.
+    pub(super) fn read_kept_battery(&mut self, index: usize) -> mygearpanel_core::Result<()> {
+        let slot = &mut self.slots[index];
+        if slot.kept.is_none() || slot.ask.is_some() {
+            return Ok(());
+        }
+        let Some(device) = slot.device.as_mut() else {
+            return Ok(());
+        };
+        match device.battery() {
+            Ok(Some(battery)) => self.take_battery(index, battery),
+            Err(error) if super::is_link_error(&error) => return Err(error),
+            Ok(None) | Err(_) => {}
         }
         Ok(())
     }
@@ -314,8 +369,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             && self.session_state.is_active()
     }
 
-    /// Reads the values that are wanted again: the user looks at them, the
-    /// session was unlocked, or another program may have changed them.
+    /// Reads the values that are wanted again, and the battery: the user looks at
+    /// them, the session was unlocked, or another program may have changed them.
+    /// One that sleeps is only looked for, when that is planned.
     pub(super) fn read_due_settings(&mut self, vendor_apps_checked: bool) {
         for index in 0..self.slots.len() {
             let company = &mut self.slots[index].company;
@@ -326,24 +382,87 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.slots[index].company.read = Some(self.now);
                 self.kept_due.push(self.slots[index].key);
             }
+            let slot = &mut self.slots[index];
+            // Unlocking looks for it anyway.
+            if slot.look_at.take_if(|at| self.now >= *at).is_some()
+                && self.session_state.is_active()
+            {
+                self.look_for.push(slot.key);
+            }
         }
         let due = std::mem::take(&mut self.kept_due);
-        if due.is_empty() {
+        let mut look_for = std::mem::take(&mut self.look_for);
+        look_for.retain(|key| {
+            let mut slots = self.slots.iter();
+            slots.any(|slot| slot.key == *key && slot.is_silent())
+        });
+        if due.is_empty() && look_for.is_empty() {
             return;
         }
         if !vendor_apps_checked {
             self.check_vendor_apps(self.now);
         }
         for index in 0..self.slots.len() {
-            if due.contains(&self.slots[index].key)
-                && let Err(error) = self.read_kept_settings(index)
-            {
+            let slot = &self.slots[index];
+            if !due.contains(&slot.key) || slot.is_silent() {
+                continue;
+            }
+            let read = self.read_kept_settings(index);
+            if let Err(error) = read.and_then(|()| self.read_kept_battery(index)) {
                 self.lose_link(index, &error);
             }
         }
+        self.look_for_silent(&look_for);
         // Events that came with the answers wake nobody.
         self.events_waiting = true;
         self.publish();
+    }
+
+    /// Looks once for those of the devices `keys` that are silent and takes over
+    /// the ones that answer. The handle of the others stays, to tell when they wake
+    /// up. This is no rescan: no other device is connected, and a failure plans no
+    /// retry.
+    fn look_for_silent(&mut self, keys: &[DeviceKey]) {
+        let silent: Vec<DeviceKey> = self
+            .slots
+            .iter()
+            .filter(|slot: &&Slot| slot.is_silent() && keys.contains(&slot.key))
+            .map(|slot| slot.key)
+            .collect();
+        // A rescan in this turn finds them too.
+        let rescans = self.rescan_due || self.retries.due.is_some_and(|due| self.now >= due);
+        if rescans || silent.is_empty() {
+            return;
+        }
+        // An answer can take seconds, and the app may exit meanwhile.
+        if self.save_due.is_some() {
+            self.save_now();
+        }
+        let skip = |vendor_id, product_id| !silent.contains(&DeviceKey::new(vendor_id, product_id));
+        let mut failures = Vec::new();
+        let found = self
+            .environment
+            .discover(&skip, &mut |note| failures.push(note), &mut |_| {});
+        for note in failures {
+            self.log.note(|| note);
+        }
+        let awake: Vec<_> = found
+            .into_iter()
+            .filter(|device| !device.is_waiting())
+            .collect();
+        for key in &silent {
+            self.log.note(|| {
+                let is_found = awake.iter().any(|device| {
+                    let info = device.info();
+                    DeviceKey::new(info.vendor_id, info.product_id) == *key
+                });
+                let result = if is_found { "found" } else { "no answer" };
+                format!("looked for {key}: {result}")
+            });
+        }
+        for device in awake {
+            self.attach(device);
+        }
     }
 
     fn is_vendor_app_running(&self, index: usize) -> bool {
