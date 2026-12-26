@@ -24,7 +24,8 @@
 //!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
 //!   `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
 //!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
-//!   `keyboard-one-color`) instead of the
+//!   `keyboard-one-color`, `keyboard-wireless`,
+//!   `keyboard-wireless-charging`, `keyboard-asleep`) instead of the
 //!   connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,

@@ -113,8 +113,8 @@ MyGearPanel is built with the help of Claude AI.
 ## Trademarks
 
 MyGearPanel is an independent project. It is not affiliated with, endorsed by or
-sponsored by Logitech, SteelSeries, Corsair, Turtle Beach or any other device
-maker.
+sponsored by Logitech, SteelSeries, Corsair, Turtle Beach, Dark Project or any
+other device maker.
 
 Product and company names are trademarks of their owners. MyGearPanel uses them
 only to name the devices and apps it is about.

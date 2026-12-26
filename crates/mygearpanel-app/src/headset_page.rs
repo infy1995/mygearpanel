@@ -12,7 +12,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Card, Choices, Label, Switch};
+use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::devices::DeviceView;
@@ -214,7 +214,10 @@ pub(crate) fn tab(
         | DeviceTab::Oled
         | DeviceTab::Battery => Vec::new(),
     };
-    device_page(cards.into_iter().flatten().collect(), notice)
+    device_page(
+        cards.into_iter().flatten().collect(),
+        notice.map(Banner::warning),
+    )
 }
 
 /// What the cards of a headset need.

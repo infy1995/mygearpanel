@@ -27,6 +27,8 @@ pub(crate) const EN: Strings = Strings {
     turn_on_headset: "Turn on the headset to change its settings.",
     values_kept_by_headset: "settings stored in the headset",
     connect_keyboard: "The keyboard is not connected.",
+    keyboard_asleep: "The keyboard does not answer: it is asleep, off, out of range, unplugged \
+                      or on another connection. Press any key or check its switch.",
     keyboard_restarts: "The keyboard is restarting…",
     values_kept_by_keyboard: "settings stored in the keyboard",
     keyboard_rate_hint: "After a change the keyboard disconnects for about a second.",
@@ -34,7 +36,7 @@ pub(crate) const EN: Strings = Strings {
     sleep: "Sleep",
     sleep_after: "After no typing for (min)",
     sleep_help: "The keyboard switches its lights off and sleeps when nothing is typed for this \
-                 long. Any key wakes it.",
+                 long. Any key wakes it. A new time counts from the next key press.",
     sleep_never_hint: "The battery empties faster when the keyboard never sleeps.",
     sound: "Sound",
     microphone: "Microphone",

@@ -411,6 +411,54 @@ still to be done by hand.
     change takes effect and stays after switching the headset off and back on. Plug the
     USB-C charging cable in and out: the charging state updates live. With the
     headset on and untouched, MyGearPanel stays at 0 % CPU.
+45. **Dark Project ALU104 Onionite.** Close the web page of its maker and rename
+    `keyboard-backup-0c45-80cc.txt` in `%APPDATA%\MyGearPanel` if it is there. Note the
+    sleep time, to put it back at the end.
+    - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
+      MyGearPanel and plug the receiver in while it runs: within a few seconds the
+      keyboard is listed once, with "Wireless receiver" and its battery, and has a widget
+      on the taskbar. It has the tabs "Battery" and "Device". Nothing on the keyboard
+      changes, and there is no backup file yet.
+    - *Sleep and wake*, on the receiver. Open its page and leave the keyboard alone until
+      its light goes out. The page follows within about 20 seconds, the sidebar on another page
+      within about 40 seconds, and with the window hidden the widget on the taskbar within about
+      a minute and a quarter. Asking must not
+      keep it awake: the light goes out after the sleep time as without MyGearPanel. Change
+      the sleep time right after the light went out: the control goes back and a message
+      says that it failed. If the notice is there already, nothing can be changed: skip the
+      change and repeat the sleep later. The page then says that the keyboard does not
+      answer, with every reason and what to do. The last battery level and the sleep time
+      stay readable, and nothing on the tab "Device" can be changed. The page of another
+      device reacts at once meanwhile. Press a key: within a few seconds the keyboard is
+      back, and the change that failed is not made. Let it sleep again, press a key while
+      the session is locked, and unlock: it is connected within a few seconds.
+    - *Start while it sleeps.* Start MyGearPanel while the keyboard sleeps: it is listed as
+      not connected and both tabs have the notice; the tab "Device" has nothing else. With
+      a battery history from before, the tab "Battery" has the card "Time left" with "Not
+      connected" and the chart. Without one (rename `battery.txt` in the same folder while
+      MyGearPanel is closed, and put it back at the end) that card is missing, and only the
+      one with the low battery level is there. Press a key: the values come.
+    - *Sleep time.* Move the slider and let go once: the new time stays, also after a
+      restart of MyGearPanel. Note how long the first change takes and whether the light
+      blinks. Set 1 minute on the receiver and press a key: the light goes out after about a
+      minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
+      time is back. Hold an arrow key on the slider: it moves one step.
+    - *Backup file.* It appeared with the first change, ends with the line `end`, and holds
+      the values from before the change. A later change does not touch it. The log names
+      it only as saved.
+    - *Cable.* Plug the cable in with the switch on 2.4G: still one keyboard on the
+      receiver, and its page says "charging" within about 5 seconds. Leave the page open
+      and move the switch to the cable: within a few seconds, without a click, the same
+      single keyboard says "Cable" and charges, with the receiver plugged in and without
+      it. Change the sleep time there too: set to 1 minute it stays lit for longer than
+      that and stays connected. Set it back.
+    - *Bluetooth.* Move the switch to Bluetooth with the receiver plugged in: the keyboard
+      is listed as not connected with the notice, not twice. Without the receiver it is
+      not connected too, and gone from the list after ten minutes. Back on 2.4G it is
+      connected again without a click.
+    - With the keyboard awake and untouched, and while it sleeps, MyGearPanel stays at 0 %
+      CPU in Task Manager. Another receiver or keyboard with the vendor ID `0C45`, if there
+      is one, is not listed.
 
 ## Results
 
@@ -465,3 +513,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; not yet run: session locked, sleep switched off, Bluetooth, start without a battery history |

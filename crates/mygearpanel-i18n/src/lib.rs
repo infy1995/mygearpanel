@@ -395,6 +395,7 @@ mod tests {
                 strings.turtle_beach_swarm_running,
                 strings.icue_running,
                 strings.connect_keyboard,
+                strings.keyboard_asleep,
                 strings.keyboard_restarts,
                 strings.values_kept_by_keyboard,
                 strings.keyboard_rate_hint,

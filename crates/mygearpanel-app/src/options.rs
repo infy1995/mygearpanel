@@ -301,7 +301,7 @@ mod tests {
 
         assert_eq!(
             result,
-            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, headset-simple, headset-simple-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-effect-help, keyboard-music, keyboard-indicators, keyboard-macro, keyboard-wheel, keyboard-lock, keyboard-one-color)".to_owned())
+            Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, headset, headset-off, headset-simple, headset-simple-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-effect-help, keyboard-music, keyboard-indicators, keyboard-macro, keyboard-wheel, keyboard-lock, keyboard-one-color, keyboard-wireless, keyboard-wireless-charging, keyboard-asleep)".to_owned())
         );
     }
 

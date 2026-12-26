@@ -313,6 +313,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
 
 fn banners(strings: &Strings) -> Element<Msg> {
     Element::column(vec![
+        Banner::note(strings.keyboard_asleep).into(),
         Banner::warning(strings.g_hub_running).into(),
         Banner::danger(format!(
             "{} {}",

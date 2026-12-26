@@ -7,6 +7,8 @@ use crate::widget::{Button, Icon, IconTone, Label, Surface, SurfaceTone};
 /// What a [`Banner`] tells the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerTone {
+    /// Something usual that explains the page, e.g. a keyboard that sleeps.
+    Note,
     /// Something that needs attention, e.g. another app that may change the
     /// same settings.
     Warning,
@@ -24,6 +26,11 @@ pub struct Banner<Msg> {
 }
 
 impl<Msg> Banner<Msg> {
+    /// Creates a calm banner with `text`, for what needs no attention.
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::new(BannerTone::Note, text.into())
+    }
+
     /// Creates a warning banner with `text`.
     pub fn warning(text: impl Into<String>) -> Self {
         Self::new(BannerTone::Warning, text.into())
@@ -53,6 +60,7 @@ impl<Msg> Banner<Msg> {
 impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
     fn from(banner: Banner<Msg>) -> Self {
         let (glyph, icon_tone, surface_tone) = match banner.tone {
+            BannerTone::Note => (Glyph::INFO, IconTone::Muted, SurfaceTone::Card),
             BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Warning),
             BannerTone::Danger => (Glyph::ERROR, IconTone::Danger, SurfaceTone::Danger),
         };
@@ -96,6 +104,19 @@ mod tests {
             DrawCall::Icon { color, .. } if *color == theme.colors.warning
         )));
         assert_eq!(canvas.texts(), vec!["G HUB is running"]);
+    }
+
+    #[test]
+    fn banner_note_looks_like_a_card_and_not_like_a_warning() {
+        let theme = Theme::dark();
+
+        let (_, canvas) = render(Banner::<u8>::note("Asleep"), Size::new(400.0, 40.0), None);
+
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.surface]);
+        assert!(canvas.calls().iter().any(|call| matches!(
+            call,
+            DrawCall::Icon { glyph: Glyph::INFO, color, .. } if *color == theme.colors.text_muted
+        )));
     }
 
     #[test]

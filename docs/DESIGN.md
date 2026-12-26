@@ -169,10 +169,12 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   e.g. while a high polling rate is chosen.
 - **The Battery tab** of every device with a battery holds all about it, also
   what the app does with the level (when it is low, the taskbar). It works the
-  same while the device is not connected. It stands last, only before the
-  "Device" tab. Its first card always has the same lines (a large text, a note, the
-  chart, two facts), so nothing moves when the battery starts to charge or the
-  device goes away. A number that was not measured on this computer says so.
+  same while the device is not connected. It stands last, only before the "Device"
+  tab. Its first card always has the same lines (a large text, a note, the chart, two
+  facts), so nothing moves when the battery starts to charge or the device goes away.
+  There are two exceptions, both for a keyboard that is not connected: a notice above
+  the cards says why and moves them down, and one whose battery was never read has no
+  first card. A number that was not measured on this computer says so.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`
@@ -196,7 +198,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected |
+| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |

@@ -115,7 +115,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-effect`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
-    `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`; `--tab <number>` picks the tab, `--size 880x520` and
+    `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
+    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`; `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a

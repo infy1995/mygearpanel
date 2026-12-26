@@ -19,13 +19,9 @@ const PERCENT_MAX: u8 = 100;
 
 /// Returns `cards` one below the other. `notice` above them says why they are
 /// disabled.
-pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<&str>) -> Element<Msg> {
-    let mut parts = Vec::new();
-    if let Some(notice) = notice {
-        parts.push(Banner::warning(notice).into());
-    }
-    parts.extend(cards);
-    Element::column(parts).spacing(Space::M)
+pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<Banner<Msg>>) -> Element<Msg> {
+    let notice = notice.map(Element::from);
+    Element::column(notice.into_iter().chain(cards).collect()).spacing(Space::M)
 }
 
 /// Returns `slider` after its name. All names are equally wide, so the

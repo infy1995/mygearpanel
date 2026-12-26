@@ -290,10 +290,29 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
 /// by name.
 fn sleep_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
-        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(1)];
+        model(Page::Main, language, first.into_iter().chain(msgs))
+    };
+    let sample = |state| {
+        let devices = Msg::DevicesChanged(devices_in(state));
+        let msgs = std::iter::once(devices).chain(steps_in(state));
         model(Page::Main, language, msgs)
     };
     vec![
+        ("keyboard-wireless", sample(SampleState::KeyboardWireless)),
+        (
+            "keyboard-wireless-charging",
+            sample(SampleState::KeyboardWirelessCharging),
+        ),
+        ("keyboard-asleep", sample(SampleState::KeyboardAsleep)),
+        (
+            "keyboard-never-read",
+            keyboard(keyboard_never_read(), vec![Msg::SelectTab(0)]),
+        ),
+        (
+            "keyboard-never-read-device",
+            keyboard(keyboard_never_read(), Vec::new()),
+        ),
         (
             "keyboard-sleep",
             keyboard(keyboard_that_sleeps(sleep_after(30)), Vec::new()),
@@ -807,17 +826,19 @@ pub fn sleep_after(minutes: u8) -> SleepTime {
     SleepTime::after_minutes(minutes).unwrap()
 }
 
-/// Returns a wireless keyboard that keeps its settings itself and has only
-/// its sleep `time`.
+/// Returns the sample wireless keyboard with the sleep `time`.
 pub fn keyboard_that_sleeps(time: SleepTime) -> DeviceView {
-    let mut keyboard = steelseries_keyboard();
-    keyboard.connection = Some(Connection::Wireless);
-    keyboard.last_connection = Connection::Wireless;
-    keyboard.keeps_settings = true;
-    keyboard.capabilities.oled = None;
-    keyboard.capabilities.lighting = None;
-    keyboard.supported = vec![SettingKind::Sleep];
+    let mut keyboard = devices_in(SampleState::KeyboardWireless).remove(0);
     keyboard.settings = vec![Setting::Sleep(time)];
+    keyboard
+}
+
+/// Returns the sample wireless keyboard that sleeps since the app was started,
+/// so nothing of it was read yet.
+pub fn keyboard_never_read() -> DeviceView {
+    let mut keyboard = devices_in(SampleState::KeyboardAsleep).remove(0);
+    keyboard.settings = Vec::new();
+    keyboard.battery = None;
     keyboard
 }
 

@@ -10,7 +10,7 @@ use mygearpanel_core::{
     ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment,
     Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight,
     Level, LiftOff, Lighting, LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PartId,
-    PollingRate, RgbColor, Setting, SettingKind, WheelFunction,
+    PollingRate, RgbColor, Setting, SettingKind, SleepTime, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -77,11 +77,17 @@ pub enum SampleState {
     KeyboardLock,
     /// A keyboard with one color for all keys and a small screen, both in use.
     KeyboardOneColor,
+    /// A wireless keyboard on its receiver with 36 %.
+    KeyboardWireless,
+    /// The same keyboard on its cable with 64 %, charging.
+    KeyboardWirelessCharging,
+    /// The same keyboard asleep; it keeps its last 36 %.
+    KeyboardAsleep,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -102,6 +108,9 @@ impl SampleState {
         Self::KeyboardWheel,
         Self::KeyboardLock,
         Self::KeyboardOneColor,
+        Self::KeyboardWireless,
+        Self::KeyboardWirelessCharging,
+        Self::KeyboardAsleep,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -128,6 +137,9 @@ impl SampleState {
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
             Self::KeyboardOneColor => "keyboard-one-color",
+            Self::KeyboardWireless => "keyboard-wireless",
+            Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
+            Self::KeyboardAsleep => "keyboard-asleep",
         }
     }
 
@@ -226,6 +238,19 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             return vec![keyboard_with_settings()];
         }
         SampleState::KeyboardOneColor => return vec![keyboard_of_one_color()],
+        SampleState::KeyboardWireless => return vec![wireless_keyboard()],
+        SampleState::KeyboardWirelessCharging => {
+            let mut keyboard = wireless_keyboard();
+            keyboard.connection = Some(Connection::Wired);
+            keyboard.last_connection = Connection::Wired;
+            keyboard.battery = Battery::new(64, true).ok();
+            return vec![keyboard];
+        }
+        SampleState::KeyboardAsleep => {
+            let mut keyboard = wireless_keyboard();
+            keyboard.connection = None;
+            return vec![keyboard];
+        }
     }
     vec![mouse]
 }
@@ -461,6 +486,24 @@ fn keyboard_of_one_color() -> DeviceView {
     view.settings = std::iter::once(Setting::Lighting(Lighting::Static(color)))
         .chain(Brightness::new(80).ok().map(Setting::Brightness))
         .collect();
+    view
+}
+
+/// A wireless keyboard with a battery that keeps its sleep time itself.
+fn wireless_keyboard() -> DeviceView {
+    let mut view = other_device(
+        0x80cc,
+        "ALU104 Onionite",
+        DeviceKind::Keyboard,
+        Connection::Wireless,
+        true,
+    );
+    view.key = DeviceKey::new(0x0c45, 0x80cc);
+    view.info.vendor_id = 0x0c45;
+    view.keeps_settings = true;
+    view.supported = vec![SettingKind::Sleep];
+    view.settings = vec![Setting::Sleep(SleepTime::DEFAULT)];
+    view.battery = Battery::new(36, false).ok();
     view
 }
 

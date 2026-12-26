@@ -1944,7 +1944,11 @@ fn tab_content(
                 preferences: &model.preferences,
                 help: model.open_help,
             };
-            battery_page::battery_tab(view, state, strings)
+            // This tab opens first, and only a keyboard is away so often that it
+            // needs an explanation there.
+            let is_keyboard = view.info.kind == DeviceKind::Keyboard;
+            let notice = is_keyboard.then(|| keyboard_page::notice(view, app_runs, strings));
+            battery_page::battery_tab(view, state, notice.flatten(), strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
             let asked: Vec<HeadsetSetting> = model

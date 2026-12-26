@@ -28,6 +28,9 @@ pub(crate) const PL: Strings = Strings {
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
     values_kept_by_headset: "ustawienia zapisane w słuchawkach",
     connect_keyboard: "Klawiatura nie jest podłączona.",
+    keyboard_asleep: "Klawiatura nie odpowiada: śpi, jest wyłączona, poza zasięgiem, odłączona \
+                      albo na innym połączeniu. Naciśnij dowolny klawisz lub sprawdź \
+                      przełącznik.",
     keyboard_restarts: "Klawiatura uruchamia się ponownie…",
     values_kept_by_keyboard: "ustawienia zapisane w klawiaturze",
     keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę.",
@@ -35,7 +38,7 @@ pub(crate) const PL: Strings = Strings {
     sleep: "Usypianie",
     sleep_after: "Po bezczynności (min)",
     sleep_help: "Gdy nic nie piszesz przez ten czas, klawiatura gasi światło i zasypia. Budzi ją \
-                 dowolny klawisz.",
+                 dowolny klawisz. Nowy czas liczy się od następnego naciśnięcia klawisza.",
     sleep_never_hint: "Bez usypiania bateria szybciej się rozładuje.",
     sound: "Dźwięk",
     microphone: "Mikrofon",

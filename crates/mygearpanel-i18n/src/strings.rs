@@ -72,6 +72,11 @@ pub struct Strings {
     /// Shown on the page of a keyboard that is not connected:
     /// "The keyboard is not connected."
     pub connect_keyboard: &'static str,
+    /// Shown on the page of a wireless keyboard that does not answer. The app
+    /// cannot tell why, so it names every reason: "The keyboard does not
+    /// answer: it is asleep, off, out of range, unplugged or on another
+    /// connection. Press any key or check its switch."
+    pub keyboard_asleep: &'static str,
     /// Shown on the page of a keyboard that restarts after a change of its
     /// polling rate: "The keyboard is restarting…"
     pub keyboard_restarts: &'static str,
@@ -91,7 +96,8 @@ pub struct Strings {
     /// "After no typing for (min)".
     pub sleep_after: &'static str,
     /// Explanation of the switch "Sleep": "The keyboard switches its lights
-    /// off and sleeps when nothing is typed for this long. Any key wakes it."
+    /// off and sleeps when nothing is typed for this long. Any key wakes it.
+    /// A new time counts from the next key press."
     pub sleep_help: &'static str,
     /// Warning while the keyboard never sleeps: "The battery empties faster
     /// when the keyboard never sleeps."

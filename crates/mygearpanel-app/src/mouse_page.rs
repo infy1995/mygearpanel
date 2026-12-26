@@ -12,7 +12,7 @@ use std::rc::Rc;
 use mygearpanel_core::{Connection, DeviceKind, Dpi, DpiRange, LiftOff, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
@@ -53,7 +53,7 @@ pub(crate) fn settings(
     ];
     device_page(
         cards.into_iter().flatten().collect(),
-        (!enabled).then_some(strings.not_connected_hint),
+        (!enabled).then(|| Banner::warning(strings.not_connected_hint)),
     )
 }
 

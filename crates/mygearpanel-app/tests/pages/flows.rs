@@ -42,7 +42,8 @@ use mygearpanel_ui::{
 };
 
 use crate::states::{
-    apex_pro, keyboard_that_sleeps, many_mice, mouse, sleep_after, steelseries_keyboard,
+    apex_pro, keyboard_never_read, keyboard_that_sleeps, many_mice, mouse, sleep_after,
+    steelseries_keyboard,
 };
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
@@ -2624,6 +2625,13 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
     );
 }
 
+/// Starts the app on the tab "Device" of a keyboard with the sleep `time`.
+fn app_with_sleep_time(time: SleepTime) -> TestApp {
+    let mut app = TestApp::new(vec![keyboard_that_sleeps(time)]);
+    app.click(app.strings().device);
+    app
+}
+
 /// Returns the work that sets the sleep `time` of [`keyboard_that_sleeps`].
 fn set_sleep(time: SleepTime) -> Vec<Effect> {
     let key = keyboard_that_sleeps(time).key;
@@ -2632,7 +2640,7 @@ fn set_sleep(time: SleepTime) -> Vec<Effect> {
 
 #[test]
 fn keyboard_sleep_takes_every_minute_from_1_to_30_in_the_field() {
-    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(30))]);
+    let mut app = app_with_sleep_time(sleep_after(30));
 
     for minutes in 1..=30 {
         app.click_field(0);
@@ -2656,7 +2664,7 @@ fn keyboard_sleep_takes_every_minute_from_1_to_30_in_the_field() {
 
 #[test]
 fn keyboard_sleep_slider_takes_every_minute_and_sends_once_when_released() {
-    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(1))]);
+    let mut app = app_with_sleep_time(sleep_after(1));
 
     app.focus_element(app.sliders()[0]);
     for minutes in 2..=30 {
@@ -2677,7 +2685,7 @@ fn keyboard_sleep_slider_takes_every_minute_and_sends_once_when_released() {
 
 #[test]
 fn keyboard_sleep_is_sent_once_while_a_key_is_held() {
-    let mut app = TestApp::new(vec![keyboard_that_sleeps(sleep_after(10))]);
+    let mut app = app_with_sleep_time(sleep_after(10));
     let hold = |app: &mut TestApp, key| {
         app.key(key);
         for _ in 0..5 {
@@ -2722,6 +2730,7 @@ fn keyboard_sleep_card_keeps_its_height_when_it_is_switched() {
         for language in Language::ALL {
             let height = |time| {
                 let mut app = app_in(window, &keyboard_that_sleeps(time), false);
+                app.worker(Msg::SelectTab(1));
                 app.worker(Msg::SetLanguage(language));
                 app.page_height()
             };
@@ -2737,7 +2746,7 @@ fn keyboard_sleep_card_keeps_its_height_when_it_is_switched() {
 
 #[test]
 fn keyboard_sleep_switch_brings_back_the_last_time_or_3_minutes() {
-    let mut app = TestApp::new(vec![keyboard_that_sleeps(SleepTime::NEVER)]);
+    let mut app = app_with_sleep_time(SleepTime::NEVER);
     let strings = app.strings();
     assert_eq!(app.sliders(), Vec::new());
     assert!(app.shows(strings.sleep_never_hint) && !app.shows(strings.sleep_after));
@@ -2770,13 +2779,135 @@ fn keyboard_sleep_cannot_be_changed_while_the_keyboard_is_away() {
     for time in [sleep_after(12), SleepTime::NEVER] {
         let mut keyboard = keyboard_that_sleeps(time);
         keyboard.connection = None;
-        let app = TestApp::new(vec![keyboard]);
+        let mut app = TestApp::new(vec![keyboard]);
         let strings = app.strings();
+        app.click(strings.device);
 
-        assert!(app.shows(strings.sleep) && app.shows(strings.connect_keyboard));
+        assert!(app.shows(strings.sleep) && app.shows(strings.keyboard_asleep));
         assert_eq!(app.clickables(strings.sleep), []);
         assert_eq!(app.sliders(), Vec::new());
     }
+}
+
+/// Returns the app with the wireless keyboard in `state`, on its first tab.
+fn app_with_wireless_keyboard(state: SampleState, language: Language) -> TestApp {
+    let mut app = TestApp::new(devices_in(state));
+    app.worker(Msg::SetLanguage(language));
+    for msg in steps_in(state) {
+        app.worker(msg);
+    }
+    app.effects();
+    app
+}
+
+#[test]
+fn wireless_keyboard_has_two_tabs_and_says_how_it_is_connected() {
+    for language in Language::ALL {
+        for (state, percent, is_wired) in [
+            (SampleState::KeyboardWireless, 36, false),
+            (SampleState::KeyboardWirelessCharging, 64, true),
+        ] {
+            let mut app = app_with_wireless_keyboard(state, language);
+            let strings = app.strings();
+
+            assert!(app.can_send(&Msg::SelectTab(1)) && !app.can_send(&Msg::SelectTab(2)));
+            let connection = if is_wired {
+                strings.connection_cable
+            } else {
+                strings.connection_wireless
+            };
+            let battery = (strings.battery_level)(percent, is_wired);
+            let kept = strings.values_kept_by_keyboard;
+            assert!(app.shows(&format!("{connection} · {battery} · {kept}")));
+            // The Battery tab opens first.
+            assert!(app.shows(strings.time_left) && !app.shows(strings.keyboard_asleep));
+
+            app.click(strings.device);
+            assert!(app.shows(strings.sleep) && !app.shows(strings.keyboard_asleep));
+            assert_eq!(app.sliders().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn sleeping_keyboard_says_so_on_both_tabs_and_keeps_what_it_said_last() {
+    for language in Language::ALL {
+        let mut app = app_with_wireless_keyboard(SampleState::KeyboardAsleep, language);
+        let strings = app.strings();
+
+        let last = (strings.battery_last)(36);
+        assert!(app.shows(&format!("{} · {last}", strings.not_connected)));
+        assert!(app.shows(strings.keyboard_asleep));
+        assert!(app.shows(strings.time_left) && app.shows(&last));
+
+        app.click(strings.device);
+        assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.connect_keyboard));
+        assert!(app.shows(strings.sleep) && app.shows("3"));
+        assert_eq!(app.sliders(), Vec::new());
+        assert_eq!(app.clickables(strings.sleep), []);
+        assert_eq!(app.effects(), Vec::new());
+    }
+}
+
+#[test]
+fn sleeping_keyboard_is_no_warning() {
+    let mut app = app_with_wireless_keyboard(SampleState::KeyboardAsleep, Language::English);
+    let strings = app.strings();
+
+    for tab in [strings.battery, strings.device] {
+        app.click(tab);
+        let painted = app.painted();
+        assert!(!painted.calls().iter().any(|call| matches!(
+            call,
+            DrawCall::Icon {
+                glyph: Glyph::WARNING | Glyph::ERROR,
+                ..
+            }
+        )));
+    }
+}
+
+#[test]
+fn keyboard_that_was_never_read_shows_the_notice_and_no_empty_card() {
+    let mut app = TestApp::new(vec![keyboard_never_read()]);
+    let strings = app.strings();
+    let key = keyboard_never_read().key;
+
+    assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.time_left));
+    // What the app does with the battery can be chosen before.
+    assert!(app.can_send(&Msg::SetLowBattery(key, 15)));
+
+    app.click(strings.device);
+    assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.sleep));
+
+    // The days before are known from the last run of the app.
+    app.click(strings.battery);
+    for msg in steps_in(SampleState::KeyboardAsleep) {
+        app.worker(msg);
+    }
+    assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.time_left));
+}
+
+#[test]
+fn notice_of_a_sleeping_keyboard_is_only_for_one_with_a_battery() {
+    let away = |mut view: DeviceView| {
+        view.connection = None;
+        view
+    };
+    let wired = away(devices_in(SampleState::Keyboard).remove(0));
+    let mut app = TestApp::new(vec![wired]);
+    let strings = app.strings();
+    for tab in 0..3 {
+        app.worker(Msg::SelectTab(tab));
+        assert!(app.shows(strings.connect_keyboard), "{tab}");
+        assert!(!app.shows(strings.keyboard_asleep), "{tab}");
+    }
+
+    let mut app = TestApp::new(vec![away(mouse())]);
+    assert!(app.shows(strings.not_connected_hint));
+    app.click(strings.battery);
+    assert!(app.shows(strings.time_left) && !app.shows(strings.not_connected_hint));
+    assert!(!app.shows(strings.keyboard_asleep));
 }
 
 #[test]

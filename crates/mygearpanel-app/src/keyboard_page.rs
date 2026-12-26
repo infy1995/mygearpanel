@@ -13,8 +13,9 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
+    Banner, Button, Card, Choices, ColorSwatch, HelpButton, Label, MapPart, MapPick, NumberField,
+    PartMap, PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around,
+    wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -363,23 +364,30 @@ pub(crate) fn oled_tab(
     tab_section(view, screen.into_iter().chain([card]), state, strings)
 }
 
-/// Returns the page with the cards of a keyboard tab. While the vendor
-/// application of a keyboard that keeps its settings runs, the banner about
-/// it says why the cards are disabled.
+/// Returns the page with the cards of a keyboard tab.
 pub(crate) fn tab_section(
     view: &DeviceView,
     cards: impl IntoIterator<Item = Element<Msg>>,
     state: TabState,
     strings: &Strings,
 ) -> Element<Msg> {
-    let notice = match (view.connection, view.keeps_settings) {
-        (Some(_), _) => None,
-        (None, false) => Some(strings.not_connected_hint),
-        (None, true) if state.app_runs => None,
-        (None, true) if view.restarts => Some(strings.keyboard_restarts),
-        (None, true) => Some(strings.connect_keyboard),
-    };
+    let notice = notice(view, state.app_runs, strings);
     device_page(cards.into_iter().collect(), notice)
+}
+
+/// Returns why the cards of the keyboard `view` are disabled, if they are.
+/// While the vendor application of a keyboard that keeps its settings runs,
+/// the banner about it (`app_runs`) says that.
+pub(crate) fn notice(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option<Banner<Msg>> {
+    match (view.connection, view.keeps_settings) {
+        (Some(_), _) => None,
+        (None, true) if app_runs => None,
+        (None, true) if view.restarts => Some(Banner::warning(strings.keyboard_restarts)),
+        // One with a battery sleeps many times a day, so this is no warning.
+        (None, _) if view.capabilities.battery => Some(Banner::note(strings.keyboard_asleep)),
+        (None, false) => Some(Banner::warning(strings.not_connected_hint)),
+        (None, true) => Some(Banner::warning(strings.connect_keyboard)),
+    }
 }
 
 /// Returns the card of a keyboard whose lights only have a brightness, once

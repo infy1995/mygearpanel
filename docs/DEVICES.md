@@ -125,6 +125,43 @@ those keys can still change the lights: the drawing waits for up to about 5 seco
 with a heat map about a minute. What it showed is dropped as soon as you leave the
 window or the page.
 
+### Dark Project
+
+<!-- devices:sonix:start -->
+| Model | Kind | Connections | Settings |
+| ----- | ---- | ----------- | -------- |
+| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`) | battery, sleep time |
+<!-- devices:sonix:end -->
+
+The app has a page with the battery and the time after which the keyboard sleeps; the
+`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read them. The driver is
+`mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
+[protocols/sonix.md](protocols/sonix.md).
+
+It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
+matching place. Bluetooth is not supported yet: MyGearPanel shows the keyboard as not
+connected then, or does not list it. The light and the keys cannot be changed yet either.
+
+Only the white one (`WH` in the name of its receiver) was tested; other colors are found by
+the form of that name and must report the same product ID.
+
+While the keyboard sleeps it answers nothing. Its page then shows what it said last, and
+the sleep time can be changed again after any key was pressed.
+
+The keyboard does not report its battery level, so MyGearPanel reads it when the keyboard
+connects or wakes up, when the window is shown or the session unlocked, and in between once a
+minute while it is awake, on the receiver and on the cable (every 20 seconds while the window is
+shown, every 5 seconds while its page is open). It does not report either that it charges, so
+that shows after the same time. The reads also tell that it fell asleep when it does not report
+it: after about a minute and a quarter, or 20 seconds with its page open. Asking does
+not keep it awake. In our one test on the cable the keyboard did not fall asleep.
+
+The keyboard stores its settings itself, so MyGearPanel reads them and does not save them
+again. Before the first change it saves once what the keyboard had stored, except for the
+color of the light and the macros, in `%APPDATA%\MyGearPanel\keyboard-backup-0c45-80cc.txt`.
+There is one such file per model, so a second keyboard of the same model gets none.
+MyGearPanel cannot write the file back to the keyboard yet.
+
 ## Untested
 
 Any other Logitech mouse that speaks HID++ 2.0 and has the features

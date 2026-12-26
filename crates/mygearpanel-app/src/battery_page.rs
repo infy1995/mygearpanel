@@ -4,7 +4,7 @@
 use mygearpanel_core::{Battery, Connection, PollingRate, Setting};
 use mygearpanel_devices::rated_battery_hours;
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Card, Choices, Icon, IconTone, Label, ProgressBar, Switch};
+use mygearpanel_ui::widget::{Banner, Card, Choices, Icon, IconTone, Label, ProgressBar, Switch};
 use mygearpanel_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -36,16 +36,24 @@ pub(crate) struct BatteryState<'a> {
 }
 
 /// Returns the Battery tab of `view`. Nothing on it needs the device, so it
-/// works the same while that is not connected.
+/// works the same while that is not connected; `notice` above the cards says why
+/// a keyboard is not. With a notice, a battery of which nothing is known yet has
+/// no card for its time.
 pub(crate) fn battery_tab(
     view: &DeviceView,
     state: BatteryState<'_>,
+    notice: Option<Banner<Msg>>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let mut cards = vec![time_card(view, state, strings)];
-    cards.extend(rates_card(view, readings(state.past), strings));
-    cards.push(options_card(view, state.preferences, state.help, strings));
-    device_page(cards, None)
+    let readings = readings(state.past);
+    let is_known = view.battery.is_some() || !readings.is_empty();
+    let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
+    let options = options_card(view, state.preferences, state.help, strings);
+    let cards = time
+        .into_iter()
+        .chain(rates_card(view, readings, strings))
+        .chain([options]);
+    device_page(cards.collect(), notice)
 }
 
 fn readings(past: Option<&BatteryPast>) -> &[Reading] {
