@@ -427,6 +427,6 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 36 Pressed keys on the drawing of the Corsair K100 RGB | not yet run |
 | 37 Indicators of the Corsair K100 RGB | owner (K100 RGB by cable), 2026-12-26: the lights of Caps Lock and of the shortcut lock are right on the keyboard; the drawing and the other steps: not yet run |
 | 38 Music on the Corsair K100 RGB | owner (K100 RGB by cable), 2026-12-26: "Music" plays with real music; the other steps: not yet run |
-| 39 Explanations of the lighting effects | not yet run |
-| 40 Scroll bar | not yet run |
-| 41 Maximized window | not yet run |
+| 39 Explanations of the lighting effects | owner, 2026-12-26: the explanations open and work with a real mouse; the other steps: not yet run |
+| 40 Scroll bar | owner, 2026-12-26: the scroll bar works; the other steps: not yet run |
+| 41 Maximized window | owner, 2026-12-26: the maximized window looks good; the other steps: not yet run |
