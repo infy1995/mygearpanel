@@ -247,7 +247,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   Some devices are the other way round. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach headset and the Corsair keyboard)
   is read on connect, when the window is shown or its page opened, after a
-  change and when the session is unlocked; nothing of it is saved.
+  change and when the session is unlocked; nothing of it is saved. The keyboard is
+  also read half a second after another program, such as `mygearpanel-cli`, last got
+  an answer from it (`DeviceEvent::OtherProgram`), only while its page is shown and
+  at most every 5 seconds.
   A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
   `ControlConfig` in `control.rs`) is controlled by the worker
   (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the

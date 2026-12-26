@@ -161,6 +161,10 @@ const OTHER_PROGRAM_PAUSE: Duration = Duration::from_secs(5);
 /// times are compared when it talks; nothing wakes the worker for it.
 const OTHER_PROGRAM_GONE: Duration = Duration::from_mins(1);
 
+/// How long another program must be silent until the values it may have changed
+/// are read again.
+const OTHER_PROGRAM_QUIET: Duration = Duration::from_millis(500);
+
 /// Size of the diagnostic log past which it is renamed to its old file
 /// and started anew, so both together stay near twice this.
 pub const LOG_LIMIT: u64 = 1024 * 1024;
@@ -817,6 +821,10 @@ struct Restart {
 struct Company {
     /// When it was heard last.
     heard: Option<Instant>,
+    /// When the values that it may have changed are read again.
+    read_at: Option<Instant>,
+    /// When they were read last because of it.
+    read: Option<Instant>,
 }
 
 /// One device the worker knows, connected or not.
@@ -1360,6 +1368,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .chain(self.slots.iter().map(Slot::forget_at))
             .chain(self.slots.iter().map(|slot| slot.oled_next_due))
             .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
+            .chain(self.slots.iter().map(|slot| slot.company.read_at))
             .chain(
                 self.slots
                     .iter()
@@ -1654,6 +1663,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Ok(None) => return false,
             Ok(Some(DeviceEvent::Input(input))) => self.take_input(index, input),
             Ok(Some(DeviceEvent::OtherProgram)) => {
+                self.plan_reading(index);
                 let heard = self.slots[index].company.heard.replace(self.now);
                 let is_known = heard.is_some_and(|heard| {
                     self.now.saturating_duration_since(heard) < OTHER_PROGRAM_GONE
@@ -11128,6 +11138,73 @@ mod tests {
 
         assert_eq!(harness.g_hub_checks(), before + 1);
         assert_eq!(harness.kept_view().connection, Some(Connection::Wired));
+    }
+
+    /// Lets another program get a reply of the keyboard at `offset`.
+    fn talk_to_kept(harness: &mut Harness, state: &Mutex<KeptState>, offset: Duration) {
+        state.lock().unwrap().foreign = 1;
+        harness.turn_at(offset);
+    }
+
+    #[test]
+    fn value_another_program_sets_shows_on_the_open_page() {
+        let dir = TempDir::new("kept-set-elsewhere");
+        let (mut harness, state) = kept_harness(&dir, false);
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.turn_at(Duration::from_secs(1));
+
+        // The tool first asks, then changes, and is gone.
+        talk_to_kept(&mut harness, &state, Duration::from_secs(2));
+        state.lock().unwrap().brightness = 40;
+        talk_to_kept(&mut harness, &state, Duration::from_millis(2300));
+        let due = harness.start + Duration::from_millis(2300) + OTHER_PROGRAM_QUIET;
+        assert_eq!(harness.worker.next_deadline(), Some(due));
+        assert!(harness.kept_view().settings.contains(&brightness(92)));
+        harness.turn_at(due - harness.start);
+
+        assert!(harness.kept_view().settings.contains(&brightness(40)));
+        assert_eq!(harness.worker.next_deadline(), None);
+    }
+
+    #[test]
+    fn values_are_not_read_again_for_a_hidden_page_or_a_program_that_goes_on() {
+        let dir = TempDir::new("kept-set-hidden");
+        let (mut harness, state) = kept_harness(&dir, false);
+        let reads = state.lock().unwrap().reads;
+        talk_to_kept(&mut harness, &state, Duration::from_secs(1));
+        assert_eq!(harness.worker.next_deadline(), None);
+        harness.turn_at(Duration::from_secs(5));
+        assert_eq!(state.lock().unwrap().reads, reads);
+
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.turn_at(Duration::from_secs(6));
+        let reads = state.lock().unwrap().reads;
+        // iCUE talks like this, 25 times a second.
+        for turn in 0..500 {
+            let offset = Duration::from_secs(7) + Duration::from_millis(40) * turn;
+            talk_to_kept(&mut harness, &state, offset);
+        }
+        assert_eq!(state.lock().unwrap().reads, reads);
+    }
+
+    #[test]
+    fn program_that_talks_now_and_then_causes_few_reads() {
+        let dir = TempDir::new("kept-set-often");
+        let (mut harness, state) = kept_harness(&dir, false);
+        harness.show(Shown::Device(KEPT_KEY));
+        harness.turn_at(Duration::from_secs(1));
+        let before = state.lock().unwrap().reads;
+
+        // Once a second, for 20 seconds.
+        for turn in 0..40 {
+            let offset = Duration::from_secs(2) + Duration::from_millis(500) * turn;
+            state.lock().unwrap().foreign = u32::from(turn % 2 == 0);
+            harness.turn_at(offset);
+        }
+
+        // Each time the brightness and the polling rate.
+        let reads = state.lock().unwrap().reads - before;
+        assert!((2..=10).contains(&reads), "{reads}");
     }
 
     #[test]

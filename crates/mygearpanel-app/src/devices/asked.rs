@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{Battery, Device, Error, Setting};
 
-use super::{Environment, Msg, VendorApp, Worker};
+use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
 
 /// How often a device that must be asked is asked for its battery, or, while
@@ -291,9 +291,42 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Reads the values that are wanted again: the user looks at them, or the
-    /// session was unlocked.
+    /// Plans to read the values of the device in slot `index` again, because
+    /// another program, such as the command line tool, talks to it and may
+    /// change them: once that is quiet, and only while its page is shown.
+    pub(super) fn plan_reading(&mut self, index: usize) {
+        if !self.shows_kept_values(index) {
+            return;
+        }
+        let company = &mut self.slots[index].company;
+        let quiet = self.now + OTHER_PROGRAM_QUIET;
+        let soonest = company.read.map(|read| read + OTHER_PROGRAM_PAUSE);
+        company.read_at = Some(soonest.map_or(quiet, |soonest| soonest.max(quiet)));
+    }
+
+    /// Tells whether the user sees the values of the device in slot `index`,
+    /// which it keeps itself.
+    fn shows_kept_values(&self, index: usize) -> bool {
+        let slot = &self.slots[index];
+        slot.kept.is_some()
+            && slot.ask.is_none()
+            && self.shown == Shown::Device(slot.key)
+            && !self.session_paused
+    }
+
+    /// Reads the values that are wanted again: the user looks at them, the
+    /// session was unlocked, or another program may have changed them.
     pub(super) fn read_due_settings(&mut self, vendor_apps_checked: bool) {
+        for index in 0..self.slots.len() {
+            let company = &mut self.slots[index].company;
+            // Opening the page or an unlock reads them anyway.
+            if company.read_at.take_if(|at| self.now >= *at).is_some()
+                && self.shows_kept_values(index)
+            {
+                self.slots[index].company.read = Some(self.now);
+                self.kept_due.push(self.slots[index].key);
+            }
+        }
         let due = std::mem::take(&mut self.kept_due);
         if due.is_empty() {
             return;
