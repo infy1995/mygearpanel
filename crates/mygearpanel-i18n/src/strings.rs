@@ -438,6 +438,12 @@ pub struct Strings {
     /// What happens at that level: a notification, and a red battery on the
     /// taskbar.
     pub low_battery_level_hint: &'static str,
+    /// The line in the chart of a battery where it gets low: "Low".
+    pub battery_low: &'static str,
+    /// The right end of a chart over time: "Now".
+    pub now: &'static str,
+    /// The days of the week below a chart, short, from Monday on: "Mon".
+    pub weekdays: [&'static str; 7],
     /// Title of the card about running in the background: "Background".
     pub background: &'static str,
     /// Switch that keeps the app running after its window is closed: "Keep

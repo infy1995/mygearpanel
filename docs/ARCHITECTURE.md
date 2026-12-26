@@ -67,10 +67,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorSwatch`, `Icon`, `Label`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
+    `Choices`, `ColorSwatch`, `Icon`, `Label`, `LevelChart`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`, `Tiles`, `Toggles`). A line chart (battery history, DPI curves) will be the
-    next widget, `widget/chart.rs`, drawn with `Canvas::polyline` and a gradient.
+    `Switch`, `Tabs`, `Tiles`, `Toggles`). An element that follows the
+    mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
+    with every move over it, and not otherwise.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs.

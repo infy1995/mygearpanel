@@ -6,8 +6,8 @@ use mygearpanel_ui::canvas::{Fill, FontWeight, LinearGradient, Stroke, TextAlign
 use mygearpanel_ui::theme::{Color, Glyph};
 use mygearpanel_ui::{Canvas, Point, Rect, Size, TextMeasure};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
-    D2D1_GRADIENT_STOP,
+    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
@@ -81,6 +81,15 @@ impl StrokeStyles {
 struct StrokeKey {
     round_caps: bool,
     dashes: Option<[u32; 2]>,
+}
+
+/// What a path is for.
+#[derive(Debug, Clone, Copy)]
+enum PathKind {
+    /// Its line is drawn, from its first point to its last.
+    Line,
+    /// Its inside is filled.
+    Area,
 }
 
 /// Draws on a Direct2D render target, between `BeginDraw` and `EndDraw`.
@@ -177,15 +186,29 @@ impl<'a> D2dCanvas<'a> {
         start: Point,
         build: impl FnOnce(&ID2D1GeometrySink),
     ) -> Option<ID2D1PathGeometry> {
+        self.path(start, PathKind::Line, build)
+    }
+
+    /// Builds a path: starts at `start`, then `build` adds segments.
+    fn path(
+        &self,
+        start: Point,
+        kind: PathKind,
+        build: impl FnOnce(&ID2D1GeometrySink),
+    ) -> Option<ID2D1PathGeometry> {
+        let (begin, end) = match kind {
+            PathKind::Line => (D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN),
+            PathKind::Area => (D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED),
+        };
         // SAFETY: plain object creation.
         let geometry = unsafe { self.factory.CreatePathGeometry() }.ok()?;
         // SAFETY: the geometry is new and not yet opened.
         let sink = unsafe { geometry.Open() }.ok()?;
         // SAFETY: the sink is open and receives its first figure.
-        unsafe { sink.BeginFigure(vector(start), D2D1_FIGURE_BEGIN_HOLLOW) };
+        unsafe { sink.BeginFigure(vector(start), begin) };
         build(&sink);
         // SAFETY: closes the figure begun above.
-        unsafe { sink.EndFigure(D2D1_FIGURE_END_OPEN) };
+        unsafe { sink.EndFigure(end) };
         // SAFETY: the sink is open; closing it finishes the geometry.
         unsafe { sink.Close() }.ok()?;
         Some(geometry)
@@ -289,6 +312,23 @@ impl Canvas for D2dCanvas<'_> {
         });
         if let Some(geometry) = geometry {
             self.draw_geometry(&geometry, stroke);
+        }
+    }
+
+    fn fill_area(&mut self, points: &[Point], baseline: f32, fill: Fill) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return;
+        };
+        let start = Point::new(first.x, baseline);
+        let mut rest: Vec<Vector2> = points.iter().copied().map(vector).collect();
+        rest.push(vector(Point::new(last.x, baseline)));
+        let geometry = self.path(start, PathKind::Area, |sink| {
+            // SAFETY: the sink has an open figure; `rest` outlives the call.
+            unsafe { sink.AddLines(&rest) };
+        });
+        if let Some((geometry, brush)) = geometry.zip(self.brush(fill)) {
+            // SAFETY: geometry and brush are live COM objects.
+            unsafe { self.target.FillGeometry(&geometry, &brush, None) };
         }
     }
 

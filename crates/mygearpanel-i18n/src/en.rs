@@ -179,6 +179,9 @@ pub(crate) const EN: Strings = Strings {
     low_battery_level: "Low battery level",
     low_battery_level_hint: "At this level you get a notification, and the battery on the \
                              taskbar turns red.",
+    battery_low: "Low",
+    now: "Now",
+    weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     background: "Background",
     close_to_tray: "Keep running when the window is closed",
     start_with_windows: "Start with Windows",

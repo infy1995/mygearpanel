@@ -5,10 +5,6 @@
 //! leaf that paints itself or a stack composed of other widgets
 //! ([`StatTile`] is a [`Card`] holding [`Icon`]s and [`Label`]s). Widgets
 //! take every color and size from the [`Theme`](crate::Theme).
-//!
-//! A line chart (for battery history, DPI curves) will be the next widget:
-//! `chart.rs` here, drawing with [`Canvas::polyline`](crate::Canvas::polyline)
-//! and a gradient fill.
 
 mod badge;
 mod banner;
@@ -21,6 +17,7 @@ mod equalizer;
 mod help_button;
 mod icon;
 mod label;
+mod level_chart;
 mod nav_item;
 mod number_field;
 mod part_map;
@@ -47,6 +44,7 @@ pub use equalizer::Equalizer;
 pub use help_button::HelpButton;
 pub use icon::{Icon, IconTone};
 pub use label::Label;
+pub use level_chart::{LevelChart, LevelLine, LevelPoint, Readout};
 pub use nav_item::NavItem;
 pub use number_field::NumberField;
 pub use part_map::{MapLights, MapPart, MapPick, PartMap};
@@ -90,6 +88,23 @@ mod test_support {
             ..Interaction::default()
         };
         element.paint(&mut canvas, &theme, &interaction);
+        (element, canvas)
+    }
+
+    /// Does the same as [`render`] with the mouse at `pointer`, for an element
+    /// that follows it.
+    pub(super) fn render_pointed<Msg>(
+        element: impl Into<Element<Msg>>,
+        size: Size,
+        pointer: Point,
+    ) -> (Element<Msg>, RecordingCanvas) {
+        let (element, _) = render(element, size, None);
+        let mut canvas = RecordingCanvas::new();
+        let interaction = Interaction {
+            pointer: Some(pointer),
+            ..Interaction::default()
+        };
+        element.paint(&mut canvas, &Theme::dark(), &interaction);
         (element, canvas)
     }
 

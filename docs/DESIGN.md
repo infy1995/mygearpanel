@@ -195,6 +195,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
+| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. The mouse shows the time and the level |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state of a card that needs attention but is no failure (the microphone is muted) | `Badge`, beside the title with `Card::badge`; when it matters on every page, also `NavItem::note` in the sidebar |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |

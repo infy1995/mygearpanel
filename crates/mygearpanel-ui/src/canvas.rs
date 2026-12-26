@@ -155,6 +155,10 @@ pub trait Canvas: TextMeasure {
     /// Draws connected straight lines through `points`.
     fn polyline(&mut self, points: &[Point], stroke: Stroke);
 
+    /// Fills the area between `points`, connected by straight lines, and the
+    /// horizontal line at `baseline`.
+    fn fill_area(&mut self, points: &[Point], baseline: f32, fill: Fill);
+
     /// Draws part of a circle.
     ///
     /// Angles are in degrees, clockwise, with 0 at the top ("12 o'clock").
@@ -223,6 +227,15 @@ pub enum DrawCall {
         points: Vec<Point>,
         /// Line.
         stroke: Stroke,
+    },
+    /// [`Canvas::fill_area`].
+    FillArea {
+        /// The points of the line above the area.
+        points: Vec<Point>,
+        /// Where the area ends.
+        baseline: f32,
+        /// Paint.
+        fill: Fill,
     },
     /// [`Canvas::arc`].
     Arc {
@@ -353,6 +366,14 @@ impl Canvas for RecordingCanvas {
         self.calls.push(DrawCall::Polyline {
             points: points.to_vec(),
             stroke,
+        });
+    }
+
+    fn fill_area(&mut self, points: &[Point], baseline: f32, fill: Fill) {
+        self.calls.push(DrawCall::FillArea {
+            points: points.to_vec(),
+            baseline,
+            fill,
         });
     }
 

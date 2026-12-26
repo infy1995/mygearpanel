@@ -182,6 +182,9 @@ pub(crate) const PL: Strings = Strings {
     low_battery_level: "Niski poziom baterii",
     low_battery_level_hint: "Przy tym poziomie pojawia się powiadomienie, a bateria na pasku \
                              zadań robi się czerwona.",
+    battery_low: "Niski",
+    now: "Teraz",
+    weekdays: ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
     background: "Praca w tle",
     close_to_tray: "Działaj dalej po zamknięciu okna",
     start_with_windows: "Uruchamiaj razem z Windows",

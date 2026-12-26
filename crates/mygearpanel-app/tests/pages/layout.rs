@@ -114,6 +114,7 @@ impl Ink {
             | DrawCall::StrokeRect { .. }
             | DrawCall::Line { .. }
             | DrawCall::Polyline { .. }
+            | DrawCall::FillArea { .. }
             | DrawCall::Arc { .. }
             | DrawCall::PushClip { .. }
             | DrawCall::PopClip => None,
