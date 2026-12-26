@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_ui::element::Identity;
 use mygearpanel_ui::program::HINT_DELAY;
-use mygearpanel_ui::shell::{ShellState, WidgetId, tray_needed, tray_tooltip};
+use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -653,7 +653,7 @@ fn missed_session_message(timer: usize) -> Option<(u32, WPARAM)> {
     }
 }
 
-/// Tracks desktop lock and system sleep state so pause/resume fires once on transitions.
+/// Tracks desktop lock and system sleep state so each change of the state fires once.
 #[derive(Default)]
 struct SessionPause {
     registered: bool,
@@ -662,8 +662,18 @@ struct SessionPause {
 }
 
 impl SessionPause {
+    const fn state(&self) -> SessionState {
+        if self.suspended {
+            SessionState::Asleep
+        } else if self.locked {
+            SessionState::Locked
+        } else {
+            SessionState::Active
+        }
+    }
+
     const fn is_paused(&self) -> bool {
-        self.locked || self.suspended
+        !self.state().is_active()
     }
 
     /// Returns whether the session runs again after it `was_paused`.
@@ -763,7 +773,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         } else {
             (msg, wparam, None)
         };
-        let was_paused = self.session.is_paused();
+        let before = self.session.state();
         let result = self.session.apply(msg, wparam)?;
         // A directly delivered message supersedes any pending missed timer
         // of the same category.
@@ -778,20 +788,22 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             }
             _ => {}
         }
-        let now_paused = self.session.is_paused();
-        if was_paused != now_paused {
-            let event = self.shell_host.current.as_ref().and_then(|state| {
-                if now_paused {
-                    state.on_session_paused.clone()
-                } else {
-                    state.on_session_resumed.clone()
-                }
-            });
+        let state_now = self.session.state();
+        if before != state_now {
+            let event = self
+                .shell_host
+                .current
+                .as_ref()
+                .and_then(|shell| match state_now {
+                    SessionState::Active => shell.on_session_resumed.clone(),
+                    SessionState::Locked => shell.on_session_locked.clone(),
+                    SessionState::Asleep => shell.on_session_asleep.clone(),
+                });
             if let Some(event) = event {
                 self.dispatch(event);
             }
         }
-        if self.session.has_resumed(was_paused) {
+        if self.session.has_resumed(!before.is_active()) {
             // Only a paint starts the timer for what moves.
             invalidate(hwnd);
         }
@@ -1755,7 +1767,8 @@ mod tests {
             tray_more: Vec::new(),
             on_tray_click: 0,
             on_shown_by_another_copy: 0,
-            on_session_paused: None,
+            on_session_locked: None,
+            on_session_asleep: None,
             on_session_resumed: None,
             on_window_visible: None,
             on_window_hidden: None,
@@ -1900,6 +1913,24 @@ mod tests {
             resumed(&[lock, sleep, wake, unlock]),
             [false, false, false, true]
         );
+    }
+
+    #[test]
+    fn sleep_counts_more_than_a_locked_desktop() {
+        let mut pause = SessionPause::default();
+        let mut state_after = |msg, event: u32| {
+            pause.apply(msg, WPARAM(event as usize)).unwrap();
+            pause.state()
+        };
+
+        let locked = state_after(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        assert_eq!(locked, SessionState::Locked);
+        let asleep = state_after(WM_POWERBROADCAST, PBT_APMSUSPEND);
+        assert_eq!(asleep, SessionState::Asleep);
+        let awake = state_after(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC);
+        assert_eq!(awake, SessionState::Locked);
+        let unlocked = state_after(WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK);
+        assert_eq!(unlocked, SessionState::Active);
     }
 
     #[test]

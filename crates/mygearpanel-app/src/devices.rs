@@ -7,7 +7,7 @@
 //! rescan finds a device again (cable plugged in or out) and when G HUB
 //! stops. When SteelSeries GG stops, the worker sends the saved settings
 //! again and redraws the OLED display on connected SteelSeries devices. On
-//! unlock or wake from sleep (`Command::SetSessionPaused(false)`), the worker
+//! unlock or wake from sleep (`Command::SetSession`), the worker
 //! redraws OLED displays and sends saved settings again to connected devices
 //! with lighting, in case volatile lighting RAM was reset while asleep. The
 //! first time a device is seen it has no saved settings: its current values
@@ -61,6 +61,7 @@ use mygearpanel_core::{
     Lighting, PartId, Setting, SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
+use mygearpanel_ui::shell::SessionState;
 
 use crate::app::Msg;
 use crate::control::{ControlConfig, Output};
@@ -205,10 +206,11 @@ pub enum Command {
     StartRecording(DeviceKey, PartId),
     /// End the recording, if there is one.
     StopRecording,
-    /// Pause (`true`) or resume (`false`) OLED updates while the desktop is
-    /// locked or the computer is asleep; resuming also re-applies saved
-    /// settings to connected devices with lighting.
-    SetSessionPaused(bool),
+    /// The desktop was locked or unlocked, or the computer went to sleep or woke.
+    /// OLED updates rest until the desktop can be used again; then saved settings
+    /// are also applied again to connected devices with lighting. The keyboards that
+    /// MyGearPanel controls show their lights on a locked desktop too.
+    SetSession(SessionState),
     /// The window was shown: look for vendor apps, so the page tells whether
     /// they run, and list the devices again if there is none or one is not
     /// connected.
@@ -1083,8 +1085,8 @@ pub struct Worker<E, S> {
     unsent_ups: Vec<u16>,
     /// Cached OS telemetry sample reused on battery-only redraws between polls.
     last_telemetry: WorkerTelemetrySample,
-    /// Whether the desktop is locked or the computer is asleep (OLED paused).
-    session_paused: bool,
+    /// Whether the desktop is locked or the computer asleep.
+    session_state: SessionState,
     /// What the user sees of the app.
     shown: Shown,
     /// The device whose OLED display the page draws now.
@@ -1144,7 +1146,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             may_listen: true,
             unsent_ups: Vec::new(),
             last_telemetry: WorkerTelemetrySample::default(),
-            session_paused: false,
+            session_state: SessionState::Active,
             shown: Shown::default(),
             oled_in_view: None,
             lights_in_view: None,
@@ -1390,6 +1392,54 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Follows whether the desktop is locked or the computer asleep.
+    fn follow_session(&mut self, state: SessionState) {
+        if self.session_state == SessionState::Locked {
+            // What was pressed on the locked desktop must do nothing after it.
+            self.poll_events();
+        }
+        let before = mem::replace(&mut self.session_state, state);
+        if before != state {
+            // After a failure the unlock is a new chance.
+            self.may_listen |= state.is_active();
+            for index in 0..self.slots.len() {
+                self.slots[index].controlled.forgive();
+                self.slots[index].controlled.refresh();
+                if before.is_active() {
+                    self.end_key_work(index);
+                }
+            }
+        }
+        if before.is_active() != state.is_active() {
+            if before.is_active() {
+                for slot in &mut self.slots {
+                    slot.clear_oled();
+                }
+                self.last_telemetry = WorkerTelemetrySample::default();
+                self.environment.release_telemetry();
+                self.stop_asking();
+            } else {
+                self.send_unsent_ups();
+                self.ask_everything();
+                for index in 0..self.slots.len() {
+                    if self.slots[index].capabilities.oled.is_some() {
+                        self.slots[index].oled_last_frame = None;
+                        self.slots[index].oled_cpu_warmup = true;
+                        self.slots[index].oled_dirty = OledDirty::Full;
+                    }
+                    if self.slots[index].kept.is_some() {
+                        // Its vendor application is looked for first.
+                        self.kept_due.push(self.slots[index].key);
+                    } else if self.slots[index].connected
+                        && self.slots[index].capabilities.lighting.is_some()
+                    {
+                        self.sync(index);
+                    }
+                }
+            }
+        }
+    }
+
     /// Queues `command`; a newer value takes the place of the waiting ones
     /// it [`replaces`].
     fn queue(&mut self, command: Command) {
@@ -1431,39 +1481,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.stop_recording();
                 return;
             }
-            Command::SetSessionPaused(paused) => {
-                if self.session_paused != paused {
-                    self.session_paused = paused;
-                    for slot in &mut self.slots {
-                        slot.controlled.forgive();
-                    }
-                    if paused {
-                        for slot in &mut self.slots {
-                            slot.clear_oled();
-                        }
-                        self.last_telemetry = WorkerTelemetrySample::default();
-                        self.environment.release_telemetry();
-                        self.stop_asking();
-                    } else {
-                        self.send_unsent_ups();
-                        self.ask_everything();
-                        for index in 0..self.slots.len() {
-                            if self.slots[index].capabilities.oled.is_some() {
-                                self.slots[index].oled_last_frame = None;
-                                self.slots[index].oled_cpu_warmup = true;
-                                self.slots[index].oled_dirty = OledDirty::Full;
-                            }
-                            if self.slots[index].kept.is_some() {
-                                // Its vendor application is looked for first.
-                                self.kept_due.push(self.slots[index].key);
-                            } else if self.slots[index].connected
-                                && self.slots[index].capabilities.lighting.is_some()
-                            {
-                                self.sync(index);
-                            }
-                        }
-                    }
-                }
+            Command::SetSession(state) => {
+                self.follow_session(state);
                 return;
             }
             Command::SetShown(shown) => {
@@ -2206,7 +2225,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// clock-only; at most every 2 s for CPU/RAM/GPU; unchanged frames are
     /// never re-sent; battery events reuse the cached OS telemetry sample).
     fn refresh_oleds(&mut self, now: Instant) {
-        if self.session_paused {
+        if !self.session_state.is_active() {
             for slot in &mut self.slots {
                 slot.oled_next_due = None;
                 slot.oled_shift_due = None;
@@ -6287,7 +6306,7 @@ mod tests {
 
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(oled.clears(), 1);
@@ -6300,7 +6319,7 @@ mod tests {
         // because pausing cleared the display (and sleep may reset it too).
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         harness.turn_at(Duration::from_secs(3));
         assert_eq!(oled.frames().len(), 2);
@@ -6339,7 +6358,7 @@ mod tests {
         // Lock / sleep clears the display and keeps zero timer wakeups.
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(oled.clears(), 1);
@@ -6348,7 +6367,7 @@ mod tests {
         // Unlock / wake with the same battery level must re-send the frame.
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         harness.turn_at(Duration::from_secs(3));
         assert_eq!(oled.frames().len(), 2);
@@ -6906,14 +6925,14 @@ mod tests {
 
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         harness.turn_at(Duration::from_secs(1));
         assert!(applied.lock().unwrap().is_empty());
 
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
 
@@ -6928,12 +6947,12 @@ mod tests {
         fresh.worker.start(fresh.start);
         fresh
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         fresh.turn_at(Duration::from_secs(1));
         fresh
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         fresh.turn_at(Duration::from_secs(2));
         assert!(fresh_applied.lock().unwrap().is_empty());
@@ -7199,7 +7218,7 @@ mod tests {
 
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         harness.turn_at(Duration::from_secs(5));
         harness.turn_at(ASK_BATTERY_EVERY * 3);
@@ -7216,7 +7235,7 @@ mod tests {
         assert_eq!(timeout, None, "nothing wakes the worker");
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         harness.turn_at(ASK_BATTERY_EVERY * 3);
 
@@ -7433,12 +7452,12 @@ mod tests {
         harness.show(Shown::Device(HEADSET_KEY));
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         assert_eq!(collected(&mut harness), 0, "locked");
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         state.lock().unwrap().off = true;
         assert_eq!(collected(&mut harness), 0, "switched off");
@@ -7470,7 +7489,7 @@ mod tests {
         take_calls(&state);
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Locked))
             .unwrap();
         harness.turn_at(Duration::from_secs(1));
 
@@ -7994,19 +8013,19 @@ mod tests {
     }
 
     #[test]
-    fn control_is_given_back_when_switched_off_locked_or_at_the_exit() {
+    fn control_is_given_back_when_switched_off_asleep_or_at_the_exit() {
         let dir = TempDir::new("control-stop");
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
 
         harness
             .commands
-            .send(Command::SetSessionPaused(true))
+            .send(Command::SetSession(SessionState::Asleep))
             .unwrap();
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(take_control_calls(&state), ["stop"]);
         harness
             .commands
-            .send(Command::SetSessionPaused(false))
+            .send(Command::SetSession(SessionState::Active))
             .unwrap();
         harness.turn_at(Duration::from_secs(3));
         assert_eq!(take_control_calls(&state), ["start", "show"]);
@@ -8019,6 +8038,202 @@ mod tests {
         harness.worker.finish();
 
         assert_eq!(take_control_calls(&state), ["stop"]);
+    }
+
+    const fn asleep_if(is_asleep: bool) -> SessionState {
+        if is_asleep {
+            SessionState::Asleep
+        } else {
+            SessionState::Active
+        }
+    }
+
+    const fn locked_if(is_locked: bool) -> SessionState {
+        if is_locked {
+            SessionState::Locked
+        } else {
+            SessionState::Active
+        }
+    }
+
+    impl Harness {
+        /// Runs a turn at `offset`, from which the session is in `state`.
+        fn enter_session(&mut self, state: SessionState, offset: Duration) {
+            self.commands.send(Command::SetSession(state)).unwrap();
+            self.worker.environment.refuses_output = !state.is_active();
+            self.turn_at(offset);
+        }
+    }
+
+    #[test]
+    fn locked_desktop_keeps_the_lights_and_every_key_types_as_usual() {
+        let dir = TempDir::new("locked-keys");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(with_key(PartId(4), "key:42"));
+        harness.turn_at(Duration::from_secs(2));
+        assert_eq!(state.lock().unwrap().taken, Some(vec![PartId(4)]));
+        let frame = state.lock().unwrap().frame.clone();
+        take_control_calls(&state);
+
+        harness.enter_session(SessionState::Locked, Duration::from_secs(3));
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+        assert!(!take_control_calls(&state).contains(&"stop"));
+        assert_eq!(state.lock().unwrap().frame, frame);
+        harness.turn_at(Duration::from_secs(1) + SIGN_OF_LIFE);
+        assert_eq!(take_control_calls(&state), ["alive"]);
+
+        harness.enter_session(SessionState::Active, Duration::from_secs(60));
+        assert_eq!(state.lock().unwrap().taken, Some(vec![PartId(4)]));
+        assert!(!take_control_calls(&state).contains(&"stop"));
+    }
+
+    #[test]
+    fn locked_desktop_after_sleep_shows_the_lights_but_takes_no_key() {
+        let dir = TempDir::new("locked-woken");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(with_key(PartId(4), "key:42"));
+        harness.turn_at(Duration::from_secs(2));
+        harness.enter_session(SessionState::Locked, Duration::from_secs(3));
+        take_control_calls(&state);
+
+        harness.enter_session(SessionState::Asleep, Duration::from_secs(4));
+        assert_eq!(take_control_calls(&state), ["stop"]);
+        harness.enter_session(SessionState::Locked, Duration::from_secs(5));
+
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+    }
+
+    #[test]
+    fn locked_desktop_lets_go_of_the_keys_and_gets_no_others() {
+        let dir = TempDir::new("locked-outputs");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Volume);
+        let g1 = [InputEvent::Down(PartId(131)), InputEvent::Up(PartId(131))];
+        play(&mut harness, &state, &g1[..1], Duration::from_secs(2));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0x7C)]);
+
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Locked))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7C)]);
+        play(&mut harness, &state, &g1, Duration::from_secs(4));
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Wheel(3)],
+            Duration::from_secs(5),
+        );
+        harness.turn_at(Duration::from_secs(6));
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn keys_of_the_locked_desktop_do_nothing_when_heard_after_the_unlock() {
+        let dir = TempDir::new("locked-late");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Volume);
+        harness.enter_session(SessionState::Locked, Duration::from_secs(2));
+
+        let g1 = InputEvent::Down(PartId(131));
+        state
+            .lock()
+            .unwrap()
+            .inputs
+            .extend([g1, InputEvent::Wheel(3)]);
+        harness.enter_session(SessionState::Active, Duration::from_secs(3));
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(harness.take_outputs(), []);
+        play(&mut harness, &state, &[g1], Duration::from_secs(5));
+        assert_eq!(harness.take_outputs(), [Output::KeyDown(0x7C)]);
+    }
+
+    #[test]
+    fn nothing_is_recorded_on_a_locked_desktop() {
+        let dir = TempDir::new("locked-record");
+        let (mut harness, state) = macro_harness(&dir, &[]);
+        harness.enter_session(SessionState::Locked, Duration::from_millis(2500));
+
+        start_recording(&mut harness);
+
+        assert_eq!(state.lock().unwrap().taken, Some(vec![]));
+        let is_over = |msg: &Msg| matches!(msg, Msg::MacroRecorded(_, G1, made) if made.is_empty());
+        assert!(harness.take_messages().iter().any(is_over));
+    }
+
+    #[test]
+    fn wheel_changes_the_brightness_on_a_locked_desktop() {
+        let dir = TempDir::new("locked-wheel");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::KeyBrightness);
+        harness.enter_session(SessionState::Locked, Duration::from_secs(2));
+
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Wheel(-1)],
+            Duration::from_secs(3),
+        );
+        harness.turn_at(Duration::from_secs(4));
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(state.lock().unwrap().applied, [brightness(87)]);
+    }
+
+    #[test]
+    fn locked_desktop_hides_from_the_lights_what_is_typed() {
+        for text in ["glow 3", "ripple 3", "sparks 3", "heat"] {
+            let dir = TempDir::new("locked-typed");
+            let (mut harness, state) = effect_harness(&dir, text);
+            assert!(state.lock().unwrap().is_watched, "{text}");
+
+            harness.enter_session(SessionState::Locked, Duration::from_secs(3));
+            assert!(!state.lock().unwrap().is_watched, "{text}");
+            // One that was still on its way.
+            let typed = [InputEvent::Typed(PartId(4))];
+            play(&mut harness, &state, &typed, Duration::from_secs(4));
+            let shown = run_timers(&mut harness, &state, 4001, 6000);
+            assert_eq!(shown, 0, "{text}");
+
+            harness.enter_session(SessionState::Active, Duration::from_secs(7));
+            assert!(state.lock().unwrap().is_watched, "{text}");
+        }
+    }
+
+    #[test]
+    fn wave_and_music_go_on_while_the_desktop_is_locked() {
+        for text in ["wave", "music"] {
+            let dir = TempDir::new("locked-moves");
+            let (mut harness, state) = effect_harness(&dir, text);
+
+            harness.enter_session(SessionState::Locked, Duration::from_secs(3));
+
+            assert_eq!(harness.is_listening(), text == "music");
+            if text == "wave" {
+                assert!(run_timers(&mut harness, &state, 3001, 5000) > 10);
+            }
+        }
+    }
+
+    #[test]
+    fn caps_lock_is_not_shown_on_a_locked_desktop() {
+        let dir = TempDir::new("locked-caps-lock");
+        let (mut harness, state) = caps_lock_harness(&dir, "static");
+        let own = color_of_caps_lock(&state);
+        harness.worker.environment.caps_lock = true;
+        let released = [InputEvent::Released(CAPS_LOCK)];
+        play(&mut harness, &state, &released, Duration::from_secs(3));
+        run_timers(&mut harness, &state, 3001, 4000);
+        assert_ne!(color_of_caps_lock(&state), own);
+        harness.take_caps_lock_reads();
+
+        harness.enter_session(SessionState::Locked, Duration::from_secs(5));
+        assert_eq!(color_of_caps_lock(&state), own);
+        assert_eq!(harness.take_caps_lock_reads(), 0);
+        harness.enter_session(SessionState::Active, Duration::from_secs(6));
+
+        assert_ne!(color_of_caps_lock(&state), own);
     }
 
     #[test]
@@ -8231,7 +8446,7 @@ mod tests {
 
         for paused in [true, false] {
             state.lock().unwrap().locked = None;
-            let command = Command::SetSessionPaused(paused);
+            let command = Command::SetSession(asleep_if(paused));
             harness.commands.send(command).unwrap();
             harness.turn_at(Duration::from_secs(if paused { 4 } else { 5 }));
         }
@@ -8405,7 +8620,7 @@ mod tests {
 
         harness.worker.environment.refuses_output = true;
         for (second, paused) in [(3, true), (4, false)] {
-            let command = Command::SetSessionPaused(paused);
+            let command = Command::SetSession(locked_if(paused));
             harness.commands.send(command).unwrap();
             harness.worker.environment.refuses_output = paused;
             harness.turn_at(Duration::from_secs(second));
@@ -8797,7 +9012,7 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum WayOut {
         SwitchedOff,
-        DesktopLocked,
+        ComputerAsleep,
         KeyboardGone,
         VendorAppStarted,
         ControlLost,
@@ -8807,7 +9022,7 @@ mod tests {
     impl WayOut {
         const ALL: [Self; 6] = [
             Self::SwitchedOff,
-            Self::DesktopLocked,
+            Self::ComputerAsleep,
             Self::KeyboardGone,
             Self::VendorAppStarted,
             Self::ControlLost,
@@ -8818,8 +9033,8 @@ mod tests {
         fn take(self, harness: &mut Harness, state: &Mutex<KeptState>) {
             match self {
                 Self::SwitchedOff => harness.set_control(false, WheelAction::Nothing),
-                Self::DesktopLocked => {
-                    let command = Command::SetSessionPaused(true);
+                Self::ComputerAsleep => {
+                    let command = Command::SetSession(SessionState::Asleep);
                     harness.commands.send(command).unwrap();
                 }
                 Self::KeyboardGone => state.lock().unwrap().gone = true,
@@ -9433,7 +9648,7 @@ mod tests {
         harness.take_outputs();
 
         for (second, paused) in [(4, true), (5, false)] {
-            let command = Command::SetSessionPaused(paused);
+            let command = Command::SetSession(locked_if(paused));
             harness.commands.send(command).unwrap();
             harness.worker.environment.refuses_output = paused;
             harness.turn_at(Duration::from_secs(second));
@@ -10162,7 +10377,7 @@ mod tests {
             }),
             ("locked", |harness| {
                 harness.look_at_lights(true);
-                let command = Command::SetSessionPaused(true);
+                let command = Command::SetSession(SessionState::Locked);
                 harness.commands.send(command).unwrap();
             }),
         ];
@@ -10237,7 +10452,7 @@ mod tests {
                 harness.set_control(false, WheelAction::Nothing);
             }),
             ("locked", |harness| {
-                let command = Command::SetSessionPaused(true);
+                let command = Command::SetSession(SessionState::Locked);
                 harness.commands.send(command).unwrap();
             }),
             ("another window", |harness| {
@@ -10515,10 +10730,10 @@ mod tests {
     }
 
     #[test]
-    fn sound_is_not_listened_to_while_the_session_is_locked() {
-        let dir = TempDir::new("sound-locked");
+    fn sound_is_not_listened_to_while_the_computer_sleeps() {
+        let dir = TempDir::new("sound-asleep");
         let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
-        let pause = |is_paused| Command::SetSessionPaused(is_paused);
+        let pause = |is_paused| Command::SetSession(asleep_if(is_paused));
         harness.commands.send(pause(true)).unwrap();
         harness.send_control(with_effect("music"));
 
@@ -10698,12 +10913,12 @@ mod tests {
             ("the unlock", |harness| {
                 harness
                     .commands
-                    .send(Command::SetSessionPaused(true))
+                    .send(Command::SetSession(SessionState::Asleep))
                     .unwrap();
                 harness.turn_at(Duration::from_secs(41));
                 harness
                     .commands
-                    .send(Command::SetSessionPaused(false))
+                    .send(Command::SetSession(SessionState::Active))
                     .unwrap();
             }),
         ];
@@ -11318,7 +11533,7 @@ mod tests {
     fn kept_keyboard_is_not_read_after_an_unlock_while_icue_runs() {
         let dir = TempDir::new("kept-unlock");
         let (mut harness, state) = kept_harness(&dir, false);
-        let pause = |paused| Command::SetSessionPaused(paused);
+        let pause = |paused| Command::SetSession(locked_if(paused));
         harness.commands.send(pause(true)).unwrap();
         harness.turn_at(Duration::from_secs(1));
         let reads = state.lock().unwrap().reads;
@@ -11455,7 +11670,7 @@ mod tests {
         let dir = TempDir::new("caps-lock-second");
         let (mut harness, state) = caps_lock_harness(&dir, "static");
         let pause = |harness: &mut Harness, is_paused, at| {
-            let command = Command::SetSessionPaused(is_paused);
+            let command = Command::SetSession(asleep_if(is_paused));
             harness.commands.send(command).unwrap();
             harness.turn_at(Duration::from_secs(at));
         };
@@ -11491,7 +11706,7 @@ mod tests {
         let own = color_of_caps_lock(&state);
         harness.take_caps_lock_reads();
         let pause = |harness: &mut Harness, is_paused, at| {
-            let command = Command::SetSessionPaused(is_paused);
+            let command = Command::SetSession(asleep_if(is_paused));
             harness.commands.send(command).unwrap();
             harness.turn_at(Duration::from_secs(at));
         };
@@ -11660,7 +11875,7 @@ mod tests {
         assert_eq!(harness.take_indicators(), [(true, true)]);
         // Without the control nobody knows them.
         let pause = |harness: &mut Harness, is_paused, at| {
-            let command = Command::SetSessionPaused(is_paused);
+            let command = Command::SetSession(asleep_if(is_paused));
             harness.commands.send(command).unwrap();
             harness.turn_at(Duration::from_millis(at));
         };

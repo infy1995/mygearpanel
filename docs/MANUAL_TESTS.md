@@ -178,8 +178,8 @@ still to be done by hand.
     "Keys" pick the wheel on the drawing and try every function of the wheel in a browser with a long page and
     music in the background. Press G1 to G6 in a program that shows key names:
     F13 to F18, each released when you let go. Leave the keyboard for three
-    minutes: the color stays. Lock the desktop: the keyboard shows its own
-    lights; unlock: the color is back. Close MyGearPanel from the tray: its own
+    minutes: the color stays. Lock the desktop: the color stays (check 42).
+    Let the computer sleep and wake it: the color is back. Close MyGearPanel from the tray: its own
     lights are back at once. End it in Task Manager instead: they are back
     within about a minute and the keyboard types all the time. Start iCUE while
     MyGearPanel is in control: iCUE takes over without an error; quit it: the
@@ -379,6 +379,17 @@ still to be done by hand.
     window slowly from narrow to wide and back, once with an explanation open:
     nothing flickers, and what was chosen, focused or open stays so. Do it also
     with a mouse and in the settings.
+42. **Locked desktop with the Corsair K100 RGB.** With MyGearPanel in control, give
+    the letter A other work, choose "Wave" and press Windows + L: the wave goes on.
+    Type the password on the lock screen, also with the letter A: every key writes what
+    is printed on it, and after the unlock A does its other work again. Try the volume
+    roller and the media keys there, and the wheel with "Keyboard brightness". Do it with "Ripple"
+    and "Key glow": no light follows the password. With "Music" the bars go on. With the
+    indicator of Caps Lock on, press Caps Lock on the lock screen: its light stays off,
+    and is right after the unlock. Hold G1 while you lock: no key stays pressed. Let the
+    locked computer sleep and wake it: the lights are back before the unlock. Note
+    whether the computer still goes to sleep by itself with "Wave" and with "Music", and
+    the processor load after ten locked minutes.
 
 ## Results
 
@@ -430,3 +441,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 39 Explanations of the lighting effects | owner, 2026-12-26: the explanations open and work with a real mouse; the other steps: not yet run |
 | 40 Scroll bar | owner, 2026-12-26: the scroll bar works; the other steps: not yet run |
 | 41 Maximized window | owner, 2026-12-26: the maximized window looks good; the other steps: not yet run |
+| 42 Locked desktop with the Corsair K100 RGB | not yet run |

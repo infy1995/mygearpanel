@@ -93,6 +93,9 @@ cannot change a picture any more, for about 5 seconds at most. A heat map shows
 which keys you press often: for it MyGearPanel remembers how warm each key is, until
 it is cold again after about a minute, also when you go to another profile with a heat
 map. All of this stays in memory while the effect is on; it is never saved or logged.
+On a locked desktop the lights go on, but every key does its usual work, so that you
+can type your password: changed keys, the G keys and macros rest, and no light follows
+what you type. While the computer sleeps the keyboard shows its own lights.
 "Music" shows bars over the keys that follow the sound the computer plays, low tones on
 the left and high ones on the right, in two colors or as a rainbow; the keys around them
 have your own colors, dimmed. MyGearPanel listens to the output of the computer for it,

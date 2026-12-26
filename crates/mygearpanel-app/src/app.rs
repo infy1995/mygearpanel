@@ -10,7 +10,9 @@ use mygearpanel_core::{
     MicPreset, PartId, RgbColor, Setting, SettingKind,
 };
 use mygearpanel_i18n::{Language, Strings};
-use mygearpanel_ui::shell::{MenuItem, ShellState, TaskbarWidget, TrayLine, WidgetId};
+use mygearpanel_ui::shell::{
+    MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
+};
 use mygearpanel_ui::widget::{
     Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
     ProgressBar, Sidebar, Switch, Tabs,
@@ -175,8 +177,8 @@ pub struct Model {
     pub window_visible: bool,
     /// Whether the window has the keyboard focus.
     pub window_focused: bool,
-    /// Whether the desktop is locked or the computer is asleep.
-    pub session_paused: bool,
+    /// Whether the desktop is locked or the computer asleep.
+    pub session: SessionState,
     /// The language of every text.
     pub language: Language,
     /// Connected devices, in the order found.
@@ -408,8 +410,8 @@ pub enum Msg {
     /// The recording of the macro of this key ended, for whatever reason. The
     /// macro is empty if no key was pressed.
     MacroRecorded(DeviceKey, PartId, Macro),
-    /// The desktop session locked or went to sleep (`true`), or unlocked and woke (`false`).
-    SessionPaused(bool),
+    /// The desktop was locked or unlocked, or the computer went to sleep or woke.
+    SessionChanged(SessionState),
     /// The window came on the screen (`true`), or was hidden or minimized.
     WindowVisible(bool),
     /// The window got the keyboard focus (`true`) or lost it.
@@ -450,8 +452,8 @@ pub enum Effect {
     /// [`Command::StopRecording`](crate::devices::Command::StopRecording) to the
     /// device worker.
     StopRecording,
-    /// Tell the device worker whether the session is locked or asleep.
-    SetSessionPaused(bool),
+    /// Tell the device worker whether the desktop is locked or the computer asleep.
+    SetSession(SessionState),
     /// Show the window (also when it is hidden) and bring it to the front.
     ShowWindow,
     /// Hide the window if the user works in it, otherwise show it like
@@ -633,7 +635,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ShowLights(shown) => show_lights(model, shown),
         Msg::Keys(msg) => change_keys(model, &msg),
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
-        Msg::SessionPaused(paused) => session_paused(model, paused),
+        Msg::SessionChanged(session) => session_changed(model, session),
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
     }
@@ -664,10 +666,10 @@ fn window_visible(model: &mut Model, visible: bool) -> Effect {
     Effect::None
 }
 
-/// Follows the desktop session, which is locked or asleep while `paused`.
-const fn session_paused(model: &mut Model, paused: bool) -> Effect {
-    model.session_paused = paused;
-    Effect::SetSessionPaused(paused)
+/// Follows whether the desktop is locked or the computer asleep.
+const fn session_changed(model: &mut Model, session: SessionState) -> Effect {
+    model.session = session;
+    Effect::SetSession(session)
 }
 
 /// Notes whether the window is `focused`. What is typed elsewhere must not be
@@ -812,7 +814,7 @@ pub fn lights_in_view(model: &Model) -> Option<DeviceKey> {
 /// Tells whether what the user types goes to this window, and not to another
 /// one or the lock screen.
 const fn is_typed_here(model: &Model) -> bool {
-    model.window_focused && !model.session_paused
+    model.window_focused && model.session.is_active()
 }
 
 /// Describes what the app shows outside its window: one taskbar widget per
@@ -854,8 +856,9 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         on_tray_click: Msg::ShowWindow,
         // Through `update`, so the device worker hears the window was shown.
         on_shown_by_another_copy: Msg::ShowWindow,
-        on_session_paused: Some(Msg::SessionPaused(true)),
-        on_session_resumed: Some(Msg::SessionPaused(false)),
+        on_session_locked: Some(Msg::SessionChanged(SessionState::Locked)),
+        on_session_asleep: Some(Msg::SessionChanged(SessionState::Asleep)),
+        on_session_resumed: Some(Msg::SessionChanged(SessionState::Active)),
         on_window_visible: Some(Msg::WindowVisible(true)),
         on_window_hidden: Some(Msg::WindowVisible(false)),
         on_focus_gained: Some(Msg::WindowFocused(true)),

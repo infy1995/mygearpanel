@@ -13,6 +13,26 @@ pub type WidgetId = u32;
 /// The longest tray tooltip, in UTF-16 units (the `szTip` limit).
 const TOOLTIP_MAX_UTF16: usize = 127;
 
+/// Whether the user can use the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionState {
+    /// The desktop is unlocked and the computer is awake.
+    #[default]
+    Active,
+    /// The desktop is locked and the computer is awake.
+    Locked,
+    /// The computer goes to sleep, whether the desktop is locked or not.
+    Asleep,
+}
+
+impl SessionState {
+    /// Tells whether the user can use the desktop.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
+}
+
 /// One battery widget on the taskbar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskbarWidget<Msg> {
@@ -60,9 +80,11 @@ pub struct ShellState<Msg> {
     pub on_tray_click: Msg,
     /// Sent when a second copy of the app brought the window to the front.
     pub on_shown_by_another_copy: Msg,
-    /// Sent when the desktop session locks or the computer goes to sleep.
-    pub on_session_paused: Option<Msg>,
-    /// Sent when the desktop session unlocks and the computer is awake.
+    /// Sent when the desktop is locked and the computer is awake.
+    pub on_session_locked: Option<Msg>,
+    /// Sent when the computer goes to sleep.
+    pub on_session_asleep: Option<Msg>,
+    /// Sent when the desktop is unlocked and the computer is awake again.
     pub on_session_resumed: Option<Msg>,
     /// Sent when the window comes on the screen, also at start.
     pub on_window_visible: Option<Msg>,

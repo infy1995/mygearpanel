@@ -3,10 +3,16 @@
 //! control, and what follows from the G keys and the wheel.
 //!
 //! It takes the control only when the user switched it on. It gives it back
-//! when that is switched off, when the desktop is locked or the computer goes
-//! to sleep, and at the exit. While the vendor application runs the keyboard
-//! is closed. A keyboard forgotten in the control of the computer takes it
-//! back itself, because nobody tells it any more that the computer is there.
+//! when that is switched off, when the computer goes to sleep, and at the exit.
+//! While the vendor application runs the keyboard is closed. A keyboard forgotten
+//! in the control of the computer takes it back itself, because nobody tells it any
+//! more that the computer is there.
+//!
+//! On a locked desktop the lights go on, but every key types what is printed on it:
+//! Windows takes no keys from a program there, so a changed key could not write a
+//! password. The keyboard then does not tell which keys are typed, and no light
+//! follows them. Caps Lock is not shown, because Windows may not tell its state.
+//! What needs no key of Windows, such as the brightness by the wheel, still works.
 //!
 //! The timers are that sign of life
 //! ([`ComputerControl::keep_alive_every`]) and, for a moment after the user did
@@ -24,8 +30,8 @@
 //! sound shows no keys: the page gets its colors as soon as something plays.
 //!
 //! The sound of the computer is listened to only while a controlled keyboard
-//! shows it, so not while the desktop is locked or the computer sleeps. The worker
-//! gets levels and never the sound, and it writes neither to the log. While a bar
+//! shows it, so not while the computer sleeps. The worker gets levels
+//! and never the sound, and it writes neither to the log. While a bar
 //! moves the timer of the effect looks at them; else their next change wakes the
 //! worker, so that nothing runs in silence.
 //!
@@ -45,6 +51,7 @@ use mygearpanel_core::{
     Brightness, ComputerControl, Error, InputEvent, KeyboardLayout, LightFrame, PartId, Result,
     Setting, Shortcut,
 };
+use mygearpanel_ui::shell::SessionState;
 
 use super::{
     Command, DeviceFailure, Environment, FailedAction, FailureReason, LATE_EVENTS, Msg, Shown,
@@ -665,7 +672,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Whether MyGearPanel should control the keyboard now.
     fn wants_control(&self, index: usize) -> bool {
         let slot = &self.slots[index];
-        !self.session_paused
+        self.session_state != SessionState::Asleep
             && slot.connected
             && slot.device.is_some()
             && self
@@ -877,8 +884,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         ) else {
             return Ok(());
         };
+        let is_shown = self.session_state.is_active() && config.indicators.has(Indicator::CapsLock);
         let key = Indicator::CapsLock.part(layout);
-        let Some(key) = key.filter(|_| config.indicators.has(Indicator::CapsLock)) else {
+        let Some(key) = key.filter(|_| is_shown) else {
             session.caps_lock_at = None;
             if session.caps_lock.take().is_some() {
                 with_control(slot, |control| {
@@ -921,10 +929,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Lets the keyboard report the keys that type while the effect of `config`
-    /// follows them.
+    /// follows them and the desktop is not locked.
     fn follow_typing(&mut self, index: usize, config: &ControlConfig) -> Result<()> {
         let slot = &mut self.slots[index];
-        let wanted = if config.effect.kind.follows_keys() {
+        let wanted = if self.session_state.is_active() && config.effect.kind.follows_keys() {
             Typing::Reported
         } else {
             Typing::Private
@@ -941,7 +949,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Keeps the keys from typing that `config` changes, or all of them for a
-    /// recording. Returns `false` if the keyboard refused it just now.
+    /// recording, or none on a locked desktop. Returns `false` if the keyboard refused
+    /// it just now.
     fn follow_keys_of(
         &mut self,
         index: usize,
@@ -961,7 +970,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.follow_keys(index, config.taken_keys(layout))?;
             return Ok(false);
         }
-        let keys = config.taken_keys(layout);
+        let keys = if self.session_state.is_active() {
+            config.taken_keys(layout)
+        } else {
+            Vec::new()
+        };
         let session = self.slots[index].controlled.session.as_ref();
         if session.is_some_and(|session| session.refused.as_ref() == Some(&keys)) {
             return Ok(true);
@@ -1143,7 +1156,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn start_recording(&mut self, key: DeviceKey, part: PartId) {
         self.stop_recording();
         let index = self.slots.iter().position(|slot| slot.key == key);
-        if let Some(index) = index.filter(|&index| self.slots[index].controlled.session.is_some()) {
+        // What is typed on a locked desktop is a password.
+        let can_record = |&index: &usize| {
+            self.session_state.is_active() && self.slots[index].controlled.session.is_some()
+        };
+        if let Some(index) = index.filter(can_record) {
             // Their releases are recorded and do nothing.
             self.release_keys(index);
             let controlled = &mut self.slots[index].controlled;
@@ -1161,16 +1178,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Ends what the profile in force until now does on the keyboard `key`:
-    /// the keys that are held and the wheel may have other work in the next
-    /// one.
+    /// Ends what the profile in force until now does on the keyboard `key`.
     pub(super) fn switch_profile(&mut self, key: DeviceKey) {
         if let Some(index) = self.slots.iter().position(|slot| slot.key == key) {
-            self.end_recording(index);
-            self.release_keys(index);
-            if let Some(session) = self.slots[index].controlled.session.as_mut() {
-                session.wheel = WheelFilter::default();
-            }
+            self.end_key_work(index);
+        }
+    }
+
+    /// Ends the recording and what the keys and the wheel do: from now on they may
+    /// have other work.
+    pub(super) fn end_key_work(&mut self, index: usize) {
+        self.end_recording(index);
+        self.release_keys(index);
+        if let Some(session) = self.slots[index].controlled.session.as_mut() {
+            session.wheel = WheelFilter::default();
         }
     }
 
@@ -1347,7 +1368,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// that may come late, so Windows is asked too.
     fn is_typing_on_page(&self, index: usize) -> bool {
         self.lights_in_view == Some(self.slots[index].key)
-            && !self.session_paused
+            && self.session_state.is_active()
             && self.environment.is_app_in_front()
     }
 
@@ -1361,14 +1382,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         let index = self.slots.iter().position(|slot| slot.key == key);
         let is_on_page = index.is_some_and(|index| self.is_typing_on_page(index));
-        let is_paused = self.session_paused;
+        let is_active = self.session_state.is_active();
         let session = index.and_then(|index| self.slots[index].controlled.session.as_mut());
         let shows_animations = self.environment.shows_animations();
         let before = self.lights_reported.as_ref();
         let picture = session.and_then(|session| {
             let playing = &mut session.effect;
             // The sound is no secret of another window.
-            let is_for_page = is_on_page || playing.effect.kind.follows_sound() && !is_paused;
+            let is_for_page = is_on_page || playing.effect.kind.follows_sound() && is_active;
             playing.is_answering_page &= is_for_page && shows_animations;
             if !playing.is_answering_page || playing.is_private {
                 return None;
@@ -1415,6 +1436,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // An event does not tell when it happened, and who had the focus then.
         let is_late = self.has_late_events || self.is_late();
         let is_on_page = !is_late && self.is_typing_on_page(index);
+        let is_active = self.session_state.is_active();
         // Also while a macro is recorded, and when the key has other work.
         if let InputEvent::Up(part) | InputEvent::Released(part) = input
             && code_of(part) == Some(CAPS_LOCK)
@@ -1425,7 +1447,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return;
         };
-        if let InputEvent::Down(part) | InputEvent::Typed(part) = input {
+        if let InputEvent::Down(part) | InputEvent::Typed(part) = input
+            && is_active
+        {
             session.effect.press(part, is_on_page, self.now);
         }
         if session.recording.is_some() {
@@ -1438,7 +1462,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .control_configs
                     .get(&slot.key)
                     .and_then(|config| config.action_of(layout, part));
-                let Some(action) = action else {
+                let Some(action) = action.filter(|action| is_active || !action.needs_windows())
+                else {
                     return;
                 };
                 if action != KeyAction::Macro {
@@ -1484,7 +1509,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .control_configs
                     .get(&slot.key)
                     .map_or_else(WheelAction::default, |config| config.wheel);
-                session.wheel.add(steps, self.now, action.gather());
+                if is_active || action == WheelAction::KeyBrightness {
+                    session.wheel.add(steps, self.now, action.gather());
+                }
             }
             // The keyboard types it; only the lights follow.
             InputEvent::Typed(_) | InputEvent::Released(_) => {}

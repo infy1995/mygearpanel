@@ -33,6 +33,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
 use mygearpanel_ui::element::{Interaction, WidgetId};
+use mygearpanel_ui::shell::SessionState;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::{
     Color, Element, InputEvent, Key, Point, Program, RecordingCanvas, Rect, Size, TextMeasure,
@@ -1538,7 +1539,7 @@ fn keyboard_drawing_drops_the_pressed_keys_at_once() {
     let kind = EffectKind::Ripple;
     let ways = [
         (Msg::WindowFocused(false), true),
-        (Msg::SessionPaused(true), true),
+        (Msg::SessionChanged(SessionState::Locked), true),
         (Msg::LightsChanged(None), true),
         (Msg::WindowVisible(false), false),
         (Msg::SelectTab(1), false),
@@ -1571,7 +1572,7 @@ fn keyboard_drawing_takes_no_lights_that_come_too_late() {
     let ways = |key| {
         [
             Msg::WindowFocused(false),
-            Msg::SessionPaused(true),
+            Msg::SessionChanged(SessionState::Locked),
             Msg::WindowVisible(false),
             Msg::SelectTab(1),
             Msg::ShowPage(Page::Settings),
@@ -1602,7 +1603,10 @@ fn worker_hears_of_the_effect_only_in_the_window_with_the_keyboard_focus() {
 
     for (leave, back) in [
         (Msg::WindowFocused(false), Msg::WindowFocused(true)),
-        (Msg::SessionPaused(true), Msg::SessionPaused(false)),
+        (
+            Msg::SessionChanged(SessionState::Locked),
+            Msg::SessionChanged(SessionState::Active),
+        ),
         (Msg::WindowVisible(false), Msg::WindowVisible(true)),
         (Msg::SelectTab(1), Msg::SelectTab(0)),
         (Msg::ShowPage(Page::Settings), Msg::ShowPage(Page::Main)),

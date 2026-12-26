@@ -296,6 +296,16 @@ impl KeyAction {
             Self::Nothing | Self::Function(_) | Self::Macro => None,
         }
     }
+
+    /// Tells whether it sends keys to Windows, which takes none on a locked desktop.
+    #[must_use]
+    pub const fn needs_windows(self) -> bool {
+        match self {
+            Self::Press(_) | Self::Macro => true,
+            Self::Function(function) => function.code().is_some(),
+            Self::Nothing => false,
+        }
+    }
 }
 
 /// As in `app.txt`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the last part is

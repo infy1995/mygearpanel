@@ -321,8 +321,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   sign of life, ten seconds of answered pictures or a new choice of the user. A key-up
   that Windows does not take, as on a locked desktop, is sent again after the unlock and
   before the next output. The worker gives the control back when the user switches it
-  off, on lock and sleep and at the exit; after a crash the keyboard takes it back
-  itself. The events of such a keyboard contain every key press. They stay in the driver
+  off, on sleep and at the exit; after a crash the keyboard takes it back itself. On a
+  locked desktop (`SessionState::Locked`) it keeps the control and the lights, but gives
+  all keys back to the keyboard, so that a password can be typed: Windows takes no
+  output of a program there. The driver then reports no typed keys, no light follows
+  them, and the indicator of Caps Lock is off. Only work that needs no output, such as
+  the brightness, goes on. The events of such a keyboard contain every key press. They stay in the driver
   and the worker, except for a recorded macro, are never logged, and their `Debug`
   output does not show the key. A macro does not show its keys there either. For an
   effect that follows the keys the page gets the colors that the worker sent to the
@@ -410,9 +414,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   loud 20 groups of tones are in what the computer plays, for lights that follow
   the music. The worker listens (`Environment::start_listening`) only while it controls
   a keyboard whose profile in force has the effect "Music". So the capture is closed,
-  not only ignored, with another effect or profile, without the control, on lock and
-  sleep and at the exit. If it cannot start, it is tried again only when the effect or a
-  profile is chosen or the control starts, which it does after an unlock or a wake too;
+  not only ignored, with another effect or profile, without the control, on sleep and
+  at the exit. If it cannot start, it is tried again only when the effect or a
+  profile is chosen or the control starts, and after an unlock or a wake;
   a change of profile also starts it anew if nothing is heard. The levels go to the
   worker through `NewestLevels`: they wake it only while no bar moves, otherwise its
   timer for the pictures looks at them. `OutputSound` copies the default output through

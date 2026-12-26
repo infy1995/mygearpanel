@@ -191,7 +191,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if !is_question && next.wakes_at().is_none_or(|at| now < at) {
                 continue;
             }
-            if self.session_paused || self.is_vendor_app_running(index) {
+            if !self.session_state.is_active() || self.is_vendor_app_running(index) {
                 self.slots[index].ask = Some(NextQuestion { due: None, ..next });
             } else if is_question {
                 self.ask(index);
@@ -311,7 +311,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         slot.kept.is_some()
             && slot.ask.is_none()
             && self.shown == Shown::Device(slot.key)
-            && !self.session_paused
+            && self.session_state.is_active()
     }
 
     /// Reads the values that are wanted again: the user looks at them, the

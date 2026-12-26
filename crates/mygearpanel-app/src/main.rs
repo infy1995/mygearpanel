@@ -475,9 +475,9 @@ fn handle_effect(
                 let _ = commands.send(Command::StopRecording);
             }
         }
-        Effect::SetSessionPaused(paused) => {
+        Effect::SetSession(session) => {
             if let Some(commands) = commands {
-                let _ = commands.send(Command::SetSessionPaused(paused));
+                let _ = commands.send(Command::SetSession(session));
             }
         }
         Effect::ShowWindow => show_window(shell, commands, false),
