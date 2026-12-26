@@ -271,11 +271,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   give a `LightFrame` and when the next one is due) has a timer while it moves:
   5 to 20 pictures a second, sent one at a time and after everything else in a
   turn, and never an unchanged one. A slow keyboard gets as much time between two
-  pictures as it needed for one. "Static" has no timer, "Key glow" and
-  "Ripple" only until the last key or ring has faded; for these two the driver also
+  pictures as it needed for one. "Static" and "Gradient" have no timer, "Key glow",
+  "Ripple", "Sparks" and "Heat map" only until the last key has faded or is cold;
+  for these four the driver also
   reports the keys that type (`ComputerControl::watch_typing`,
-  `InputEvent::Typed`), which do nothing else. "Rain" and "Twinkle" look random but
-  follow from a fixed seed and the time, so nothing is remembered between pictures.
+  `InputEvent::Typed`), which do nothing else. "Heat map" keeps one number for each
+  warm key (`Press`), not when it was pressed before, and drops them with the
+  effect; a profile that has a heat map too goes on with them. "Rain", "Twinkle", "Fire" and "Aurora" look random but
+  follow from fixed numbers and the time, so nothing is remembered between pictures.
+  A color or a choice that the user did not make is saved as the usual one of that
+  effect, and each effect has its own usual ones; one that the user picked and that is
+  the usual one anyway has a "!" after it in `app.txt`, so other effects keep it.
   The sign of life goes on as usual during an effect. A control that fails is
   tried twice more, then the user is told; the failures are forgotten after a sign
   of life, ten seconds of answered pictures or a new choice of the user. A key-up that Windows does not take, as on a

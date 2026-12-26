@@ -9086,6 +9086,11 @@ mod tests {
             ("sweep 3", 20),
             ("spiral 3", 20),
             ("twinkle 3", 10),
+            ("fire 3", 20),
+            ("aurora 3", 10),
+            ("gradient", 0),
+            ("heat", 0),
+            ("sparks 3", 0),
         ] {
             let dir = TempDir::new("effect-rate");
             let (mut harness, state) = effect_harness(&dir, effect);
@@ -9100,7 +9105,9 @@ mod tests {
 
     #[test]
     fn effect_without_movement_has_no_timer() {
-        for effect in ["static", "glow 2", "ripple 2"] {
+        for effect in [
+            "static", "gradient", "glow 2", "ripple 2", "sparks 2", "heat",
+        ] {
             let dir = TempDir::new("effect-still");
             let (mut harness, _state) = effect_harness(&dir, effect);
             harness.turn_at(Duration::from_millis(2010));
@@ -9280,6 +9287,10 @@ mod tests {
             ("spiral 1", "spiral 3", 40),
             ("twinkle 3", "twinkle 2", 64),
             ("twinkle 1", "twinkle 3", 64),
+            ("fire 1", "fire 3", 64),
+            ("fire 3", "fire 2", 64),
+            ("aurora 1", "aurora 3", 16),
+            ("aurora 3", "aurora 1", 16),
         ] {
             for is_profile in [false, true] {
                 let dir = TempDir::new("effect-continues");
@@ -9433,6 +9444,91 @@ mod tests {
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
     }
 
+    /// Types A `times` times, starting three seconds after the start.
+    fn type_a(harness: &mut Harness, state: &Mutex<KeptState>, times: u64) {
+        for time in 0..times {
+            let at = Duration::from_millis(3000 + time * 10);
+            play(harness, state, &[InputEvent::Typed(A)], at);
+        }
+    }
+
+    #[test]
+    fn heat_map_counts_keys_until_they_are_cold_and_tells_nobody() {
+        let dir = TempDir::new("heat-typed");
+        let (mut harness, state) = effect_harness(&dir, "heat #00ff00 #ff0000");
+        let log = dir.0.join("log.txt");
+        harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+        let before = fs::read_to_string(&log).unwrap();
+        harness.take_messages();
+        let own = state.lock().unwrap().frame.clone();
+
+        type_a(&mut harness, &state, 1);
+        assert_eq!(color_of_a(&state), RgbColor::new(0, 255, 0));
+        type_a(&mut harness, &state, 10);
+        let shown = run_timers(&mut harness, &state, 3100, 8100);
+        assert!((20..=26).contains(&shown), "five a second: {shown}");
+        assert!(color_of_a(&state).r > 100, "{}", color_of_a(&state));
+
+        // Also while the keyboard hears a sign of life.
+        run_timers(&mut harness, &state, 8101, 70_000);
+        assert_eq!(state.lock().unwrap().frame, own);
+        assert_eq!(run_timers(&mut harness, &state, 70_001, 90_000), 0);
+        assert_eq!(harness.take_outputs(), []);
+        assert_eq!(harness.take_messages(), []);
+        assert_eq!(fs::read_to_string(&log).unwrap(), before);
+    }
+
+    #[test]
+    fn heat_map_forgets_its_counts_with_another_effect() {
+        let dir = TempDir::new("heat-forgets");
+        let (mut harness, state) = effect_harness(&dir, "heat");
+        type_a(&mut harness, &state, 10);
+
+        for (second, text) in [(4, "static"), (5, "heat")] {
+            harness.send_control(with_effect(text));
+            harness.turn_at(Duration::from_secs(second));
+        }
+
+        assert_eq!(color_of_a(&state), ControlConfig::default().color);
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life));
+    }
+
+    #[test]
+    fn heat_map_keeps_its_counts_in_a_profile_with_a_heat_map() {
+        let dir = TempDir::new("heat-profile");
+        let (mut harness, state) = effect_harness(&dir, "heat #00ff00 #ff0000");
+        type_a(&mut harness, &state, 10);
+        harness.turn_at(Duration::from_millis(3300));
+        let before = color_of_a(&state);
+        assert!(before.r > 200, "{before}");
+
+        let command = Command::SwitchProfile(KEPT_KEY, with_effect("heat #00ff00 #ffff00"));
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_millis(3600));
+
+        let after = color_of_a(&state);
+        assert!(after.r > 200 && after.g > 200, "{after}");
+    }
+
+    #[test]
+    fn sparks_show_a_typed_key_and_their_timer_ends() {
+        let dir = TempDir::new("sparks-typed");
+        let (mut harness, state) = effect_harness(&dir, "sparks #ff0000 #00ff00 3");
+        let own = state.lock().unwrap().frame.clone();
+
+        type_a(&mut harness, &state, 1);
+        assert_eq!(color_of_a(&state), RgbColor::new(255, 0, 0));
+        let shown = run_timers(&mut harness, &state, 3001, 5000);
+
+        assert!((17..=21).contains(&shown), "{shown}");
+        assert_eq!(state.lock().unwrap().frame, own);
+        let next = harness.worker.slots[0].controlled.wakes_at();
+        let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
+        assert_eq!(next, Some(sign_of_life), "the timer ended");
+    }
+
     #[test]
     fn typed_key_with_an_action_of_its_own_does_not_do_it() {
         // The event came just before the user changed the key.
@@ -9470,7 +9566,7 @@ mod tests {
     }
 
     #[test]
-    fn only_key_glow_and_ripple_listen_to_typing() {
+    fn only_effects_that_follow_the_keys_listen_to_typing() {
         let dir = TempDir::new("glow-only");
         let (mut harness, state) = effect_harness(&dir, "glow 2");
         let mut second = 3;
@@ -9490,11 +9586,18 @@ mod tests {
             "sweep",
             "spiral",
             "twinkle",
+            "fire",
+            "aurora",
+            "gradient",
         ] {
             assert!(!is_watched_with(with_effect(text)), "{text}");
             assert!(is_watched_with(with_effect("glow 2")), "{text}");
             assert!(!is_watched_with(with_effect(text)), "{text}");
             assert!(is_watched_with(with_effect("ripple 2")), "{text}");
+            assert!(!is_watched_with(with_effect(text)), "{text}");
+            assert!(is_watched_with(with_effect("sparks 2")), "{text}");
+            assert!(!is_watched_with(with_effect(text)), "{text}");
+            assert!(is_watched_with(with_effect("heat")), "{text}");
         }
     }
 

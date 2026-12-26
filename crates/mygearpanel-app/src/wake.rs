@@ -150,6 +150,10 @@ impl CommandSender {
     /// # Errors
     ///
     /// Returns the command if the worker is gone.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the caller gets its command back, only once the worker is gone"
+    )]
     pub fn send(&self, command: Command) -> Result<(), SendError<Command>> {
         let result = match self.sender.as_ref() {
             Some(sender) => sender.send(command),

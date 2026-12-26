@@ -470,7 +470,7 @@ fn tiles() -> Element<Msg> {
         [
             Tile::new(Glyph::KEYBOARD, "Keyboard"),
             Tile::new(Glyph::MUSIC, "Media"),
-            Tile::colors(colors, "Colors"),
+            Tile::colors(colors, "Colors").marked(Glyph::KEYBOARD),
         ]
         .map(|tile| (tile, gallery_msg(GalleryMsg::SelectTab(0))))
     };

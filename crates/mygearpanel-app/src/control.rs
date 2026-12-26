@@ -568,7 +568,7 @@ mod tests {
                 .with(ControlChange::Effect(effect))
                 .with(ControlChange::EffectAll(true));
             let at = Duration::from_millis(1000);
-            let presses = [Press { part: lock, at }];
+            let presses = [Press::new(lock, at)];
             let color = |is_locked| {
                 let picture = config.picture(layout, is_locked, at, &presses);
                 picture.frame.color(lock)

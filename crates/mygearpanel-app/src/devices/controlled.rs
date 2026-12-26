@@ -35,7 +35,7 @@ use super::{
     is_link_error, outcome,
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
-use crate::effects::{EffectKind, LightEffect, Picture, Press};
+use crate::effects::{LightEffect, Picture, Press};
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
@@ -63,9 +63,6 @@ const PICTURE_PAUSE: Duration = Duration::from_millis(50);
 /// How long the keyboard must answer the pictures of a moving effect until
 /// the failures before are forgotten.
 const PROVED_AFTER: Duration = Duration::from_secs(10);
-
-/// Most pressed keys that an effect remembers.
-const MAX_PRESSES: usize = 64;
 
 /// The control over one keyboard.
 #[derive(Debug, Default)]
@@ -198,11 +195,8 @@ impl PlayingEffect {
         if !self.effect.kind.follows_keys() {
             return;
         }
-        if self.presses.len() == MAX_PRESSES {
-            self.presses.remove(0);
-        }
         let at = self.elapsed(now);
-        self.presses.push(Press { part, at });
+        self.effect.press(&mut self.presses, part, at);
         self.next_at.get_or_insert(now.max(self.not_before));
     }
 }
@@ -578,7 +572,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // A moving effect must first go well for a while: otherwise one whose
         // pictures fail would be tried again without end.
         let has_proved = |session: &Session| {
-            session.effect.effect.kind == EffectKind::Static || session.effect.has_proved()
+            session.effect.effect.kind.is_still() || session.effect.has_proved()
         };
         if slot.controlled.session.as_ref().is_some_and(has_proved) {
             slot.controlled.forgive();

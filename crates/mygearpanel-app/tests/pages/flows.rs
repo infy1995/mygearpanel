@@ -1069,6 +1069,11 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         strings.effect_sweep,
         strings.effect_spiral,
         strings.effect_twinkle,
+        strings.effect_fire,
+        strings.effect_aurora,
+        strings.effect_gradient,
+        strings.effect_heat_map,
+        strings.effect_sparks,
     ];
     let glow = LightEffect {
         kind: EffectKind::KeyGlow,
@@ -1104,6 +1109,11 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         (EffectKind::Sweep, names[7], [true, false, false, true]),
         (EffectKind::Spiral, names[8], [true, false, true, true]),
         (EffectKind::Twinkle, names[9], [true, false, false, true]),
+        (EffectKind::Fire, names[10], [true, false, false, true]),
+        (EffectKind::Aurora, names[11], [true, false, true, true]),
+        (EffectKind::Gradient, names[12], [false, true, false, true]),
+        (EffectKind::HeatMap, names[13], [false, false, false, true]),
+        (EffectKind::Sparks, names[14], [true, false, false, true]),
         (EffectKind::Wave, names[3], [true, true, true, true]),
     ] {
         app.click(name);
@@ -1125,7 +1135,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     app.click(strings.direction_up);
     app.click(strings.wave_two_colors);
     let mut effect = config(&app).effect;
-    effect.colors[1] = RgbColor::new(255, 0, 0);
+    effect.colors[1] = Some(RgbColor::new(255, 0, 0));
     app.focus(|msg| *msg == of(effect));
     app.key(Key::Activate);
     app.focus(|msg| *msg == all);
@@ -1146,7 +1156,24 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert_eq!(config(&app).effect.to_string(), text);
     assert_eq!(app.model().selection.parts().len(), 1);
 
-    // The drawing plays what moves, only where it is shown.
+    // The colors keep the height of the page too.
+    app.worker(Msg::ShowLights(LightsView::Colors));
+    assert_eq!(end(&app), height);
+    assert!(!app.shows(strings.effect_wave));
+}
+
+#[test]
+fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.click(strings.effect);
+    // The effects are at the end of the page.
+    app.event(InputEvent::PointerMoved(Point::new(700.0, 400.0)));
+    app.event(InputEvent::Wheel { notches: -100.0 });
+
     app.click(strings.effect_wave);
     assert!(app.program.next_picture().is_some());
     let shown = app.painted().fill_colors();
@@ -1159,10 +1186,15 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     app.click(strings.effect_static);
     assert_eq!(app.program.next_picture(), None, "nothing moves");
 
-    // The colors keep the height of the page too.
-    app.worker(Msg::ShowLights(LightsView::Colors));
-    assert_eq!(end(&app), height);
-    assert!(!app.shows(strings.effect_wave));
+    // A gradient shows, but does not move.
+    let shown = app.painted().fill_colors();
+    app.click(strings.effect_gradient);
+    assert_ne!(app.painted().fill_colors(), shown);
+    assert_eq!(app.program.next_picture(), None, "it stands still");
+    // A heat map says which color is for which keys.
+    app.click(strings.effect_heat_map);
+    assert!(app.shows(strings.color_of_frequent_keys));
+    assert!(app.program.next_picture().is_some());
 }
 
 #[test]

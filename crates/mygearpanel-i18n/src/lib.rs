@@ -200,6 +200,13 @@ mod tests {
     }
 
     #[test]
+    fn gradient_is_the_same_word_in_both_languages() {
+        for language in [Language::English, Language::Polish] {
+            assert_eq!(language.strings().effect_gradient, "Gradient");
+        }
+    }
+
+    #[test]
     fn strings_pl_and_en_have_key_texts() {
         assert_translated(|strings| {
             [
@@ -285,6 +292,10 @@ mod tests {
                 strings.effect_sweep,
                 strings.effect_spiral,
                 strings.effect_twinkle,
+                strings.effect_fire,
+                strings.effect_aurora,
+                strings.effect_heat_map,
+                strings.effect_sparks,
                 strings.effect_speed,
                 strings.speed_slow,
                 strings.speed_normal,
@@ -299,6 +310,8 @@ mod tests {
                 strings.wave_two_colors,
                 strings.effect_color,
                 strings.effect_second_color,
+                strings.color_of_rare_keys,
+                strings.color_of_frequent_keys,
                 strings.effect_all,
                 strings.part_profile,
                 strings.part_wheel_ring,

@@ -212,7 +212,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardEffect => {
             let wave = LightEffect {
                 kind: EffectKind::Wave,
-                wave: WaveColors::Two,
+                wave: Some(WaveColors::Two),
                 ..LightEffect::default()
             };
             steps.push(Msg::ChangeControl(key, ControlChange::Effect(wave)));

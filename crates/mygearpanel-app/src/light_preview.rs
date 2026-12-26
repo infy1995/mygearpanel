@@ -6,14 +6,26 @@
 
 use std::time::Duration;
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartKind};
+use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{LightEffect, Press, Scene};
+use crate::effects::{EffectKind, LightEffect, Press, Scene};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
 const PREVIEW_START: Duration = Duration::from_millis(1500);
+
+/// The same for a heat map, which somebody has typed on for a while.
+const WARM_START: Duration = Duration::from_secs(60);
+
+/// What the drawing types for a heat map, again and again: it needs keys that
+/// are pressed often and others that are not.
+const SAMPLE_TEXT: &[u8] = b"the rest of the sea sees the last stars and the east wind rises";
+
+/// The time from one of these letters to the next, and how many of them the
+/// heat map still shows.
+const SAMPLE_LETTER: Duration = Duration::from_millis(250);
+const SAMPLE_LETTERS: u128 = 240;
 
 /// The time from one sample press to the next.
 const SAMPLE_PRESS: Duration = Duration::from_millis(700);
@@ -42,12 +54,16 @@ pub(crate) fn preview(
         includes_all,
     };
     move |time| {
-        // The start of most effects shows little.
-        let time = time + PREVIEW_START;
-        let presses = if effect.kind.follows_keys() {
-            sample_presses(layout, time)
-        } else {
-            Vec::new()
+        let (time, presses) = match effect.kind {
+            EffectKind::HeatMap => {
+                let time = time + WARM_START;
+                (time, sample_typing(effect, time))
+            }
+            kind if kind.follows_keys() => {
+                let time = time + PREVIEW_START;
+                (time, sample_presses(layout, effect, time))
+            }
+            _ => (time + PREVIEW_START, Vec::new()),
         };
         let picture = scene.picture(&own, time, &presses);
         let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
@@ -67,29 +83,55 @@ pub(crate) fn preview(
 
 /// Returns the last presses of someone who types one key after the other, at
 /// `time`. Always the same keys: nothing here comes from the keyboard.
-fn sample_presses(layout: &'static KeyboardLayout, time: Duration) -> Vec<Press> {
+fn sample_presses(
+    layout: &'static KeyboardLayout,
+    effect: LightEffect,
+    time: Duration,
+) -> Vec<Press> {
     let keys: Vec<_> = layout
         .parts()
         .filter(|part| part.kind == PartKind::Key && !layout.is_silent(part.id))
         .collect();
     let last = time.as_millis() / SAMPLE_PRESS.as_millis();
-    (last.saturating_sub(SAMPLE_PRESSES)..=last)
-        .filter_map(|press| {
-            let press = usize::try_from(press).ok()?;
-            let part = keys.get((press * SAMPLE_STEP) % keys.len().max(1))?;
-            let at = SAMPLE_PRESS * u32::try_from(press).ok()?;
-            Some(Press { part: part.id, at })
-        })
-        .collect()
+    let mut presses = Vec::new();
+    for press in last.saturating_sub(SAMPLE_PRESSES)..=last {
+        let press = u32::try_from(press).unwrap_or(0);
+        let key = (press as usize * SAMPLE_STEP) % keys.len().max(1);
+        if let Some(part) = keys.get(key) {
+            effect.press(&mut presses, part.id, SAMPLE_PRESS * press);
+        }
+    }
+    presses
+}
+
+/// Returns the warmth of the keys at `time` while somebody types
+/// [`SAMPLE_TEXT`].
+fn sample_typing(effect: LightEffect, time: Duration) -> Vec<Press> {
+    let last = time.as_millis() / SAMPLE_LETTER.as_millis();
+    let mut presses = Vec::new();
+    for letter in last.saturating_sub(SAMPLE_LETTERS)..=last {
+        let letter = u32::try_from(letter).unwrap_or(0);
+        let typed = SAMPLE_TEXT[letter as usize % SAMPLE_TEXT.len()];
+        effect.press(&mut presses, letter_key(typed), SAMPLE_LETTER * letter);
+    }
+    presses
+}
+
+/// Returns the key of a lower-case letter, or the space bar.
+const fn letter_key(letter: u8) -> PartId {
+    match letter {
+        b'a'..=b'z' => PartId(letter - b'a' + 4),
+        _ => PartId(44),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::RgbColor;
     use mygearpanel_devices::K100_LAYOUT;
+    use mygearpanel_ui::Color;
 
     use super::*;
-    use crate::effects::EffectKind;
 
     fn lights(effect: &str) -> impl Fn(Duration) -> MapLights {
         let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
@@ -118,7 +160,7 @@ mod tests {
 
     #[test]
     fn preview_of_effects_that_follow_keys_presses_sample_keys_again_and_again() {
-        for kind in ["glow 3", "ripple 3"] {
+        for kind in ["glow 3", "ripple 3", "sparks 3"] {
             let lights = lights(kind);
             let still = ui_color(RgbColor::new(0, 0xCC, 0xFF));
             let mut time = Duration::ZERO;
@@ -150,14 +192,37 @@ mod tests {
                     .next_in
                     .is_none_or(|next| next >= Duration::from_millis(50))
             );
-            assert_eq!(picture.next_in.is_none(), kind == EffectKind::Static);
+            assert_eq!(picture.next_in.is_none(), kind.is_still());
+        }
+    }
+
+    #[test]
+    fn preview_of_the_heat_map_has_warm_and_cold_keys() {
+        let lights = lights("heat #00ff00 #ff0000");
+        for seconds in [0, 7, 100] {
+            let picture = lights(Duration::from_secs(seconds));
+
+            let count =
+                |is: fn(&Color) -> bool| picture.colors.iter().filter(|one| is(one)).count();
+            assert!(count(|color| color.r > 150) >= 2, "often pressed");
+            assert!(
+                count(|color| color.g > 150 && color.r < 50) >= 5,
+                "seldom pressed"
+            );
+            assert_eq!(picture.next_in, Some(Duration::from_millis(200)));
         }
     }
 
     #[test]
     fn sample_presses_go_over_many_keys() {
         let parts: std::collections::BTreeSet<_> = (0..200_u32)
-            .flat_map(|press| sample_presses(&K100_LAYOUT, SAMPLE_PRESS * press))
+            .flat_map(|press| {
+                let glow = LightEffect {
+                    kind: EffectKind::KeyGlow,
+                    ..LightEffect::default()
+                };
+                sample_presses(&K100_LAYOUT, glow, SAMPLE_PRESS * press)
+            })
             .map(|press| press.part)
             .collect();
 

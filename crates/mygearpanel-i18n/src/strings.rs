@@ -632,6 +632,16 @@ pub struct Strings {
     pub effect_spiral: &'static str,
     /// Lighting effect: single keys softly light up and fade.
     pub effect_twinkle: &'static str,
+    /// Lighting effect: flames rise from the bottom of the keyboard.
+    pub effect_fire: &'static str,
+    /// Lighting effect: wide bands of soft light drift over the keyboard.
+    pub effect_aurora: &'static str,
+    /// Lighting effect: a still passage from one color to another.
+    pub effect_gradient: &'static str,
+    /// Lighting effect: a key gets warmer the more often it is pressed.
+    pub effect_heat_map: &'static str,
+    /// Lighting effect: sparks fly from each pressed key.
+    pub effect_sparks: &'static str,
     /// Name of the speeds of a lighting effect: "Speed".
     pub effect_speed: &'static str,
     /// Speed of an effect: "Slow".
@@ -640,7 +650,7 @@ pub struct Strings {
     pub speed_normal: &'static str,
     /// Speed of an effect: "Fast".
     pub speed_fast: &'static str,
-    /// Name of the directions of a wave: "Direction".
+    /// Name of the directions of a wave or a gradient: "Direction".
     pub effect_direction: &'static str,
     /// A wave goes to the right.
     pub direction_right: &'static str,
@@ -652,14 +662,18 @@ pub struct Strings {
     pub direction_down: &'static str,
     /// Name of the choice between a rainbow and two colors.
     pub effect_colors: &'static str,
-    /// A wave or a spiral with all colors: "Rainbow".
+    /// A wave, a spiral or an aurora with all colors: "Rainbow".
     pub wave_rainbow: &'static str,
-    /// A wave or a spiral of two colors that the user picks.
+    /// A wave, a spiral or an aurora of two colors that the user picks.
     pub wave_two_colors: &'static str,
     /// Caption of the color of an effect with one, and the first of two.
     pub effect_color: &'static str,
     /// Caption of the second color of an effect with two.
     pub effect_second_color: &'static str,
+    /// Caption of the color that a heat map gives to seldom pressed keys.
+    pub color_of_rare_keys: &'static str,
+    /// Caption of the color that a heat map gives to often pressed keys.
+    pub color_of_frequent_keys: &'static str,
     /// Switch: the edge, the logo and the wheel take part in the effect.
     pub effect_all: &'static str,
     /// The profile button on the drawing of a keyboard: "Profile".

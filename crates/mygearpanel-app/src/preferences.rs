@@ -886,6 +886,7 @@ mod tests {
             "control.1b1c:1b7d.p2.effect = glow #ff0000 3\n",
             "control.1b1c:1b7d.p3.effect = rain #ff0000 #0000ff 1\n",
             "control.1b1c:1b7d.p4.effect = spiral rainbow 2\n",
+            "control.1b1c:1b7d.p5.effect = aurora two #00cc44 #ff0000 1\n",
         ];
 
         let preferences = Preferences::parse(&lines.concat());
@@ -902,6 +903,7 @@ mod tests {
                 (EffectKind::KeyGlow, false),
                 (EffectKind::Rain, false),
                 (EffectKind::Spiral, false),
+                (EffectKind::Aurora, false),
             ]
         );
         let text = preferences.to_text();

@@ -17,6 +17,10 @@ use std::time::Duration;
 
 use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor};
 
+mod patterns;
+
+use patterns::{Aurora, Burst, fire_at};
+
 /// A full turn, and a share of 100 %.
 const WHOLE: u32 = 1 << 16;
 
@@ -51,13 +55,25 @@ const SEED: u32 = 0x4B31_3030;
 
 const BLACK: RgbColor = RgbColor::new(0, 0, 0);
 
-/// Colors of the effects with two; the first one is also that of the effects
-/// with one. They differ from the color a keyboard has until the user picks
-/// one.
-const DEFAULT_COLORS: [RgbColor; 2] = [
-    RgbColor::new(0x99, 0x33, 0xFF),
-    RgbColor::new(0xFF, 0x66, 0x00),
-];
+/// How long a key needs to lose half of its warmth, and how often that happens
+/// until the warmest one is cold.
+const HALF_COLD: Duration = Duration::from_millis(6500);
+const COOLINGS: u32 = 9;
+
+/// The warmth of the warmest key; one press gives [`WHOLE`].
+const HOTTEST: u32 = 6 * WHOLE;
+
+/// Most pressed keys that an effect remembers one by one.
+const MAX_PRESSES: usize = 64;
+
+/// Bright colors that several effects start with. All are among the presets of
+/// the page.
+const VIOLET: RgbColor = RgbColor::new(0x99, 0x33, 0xFF);
+const ORANGE: RgbColor = RgbColor::new(0xFF, 0x66, 0x00);
+const YELLOW: RgbColor = RgbColor::new(0xFF, 0xCC, 0x00);
+const GREEN: RgbColor = RgbColor::new(0x00, 0xCC, 0x44);
+const RED: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
+const WHITE: RgbColor = RgbColor::new(0xFF, 0xFF, 0xFF);
 
 /// What the lights do.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -83,21 +99,37 @@ pub enum EffectKind {
     Spiral,
     /// Single keys softly take one of two colors and go back.
     Twinkle,
+    /// Flames rise from the bottom of the keyboard.
+    Fire,
+    /// Wide bands of soft light drift over the keyboard.
+    Aurora,
+    /// A still passage from one color to the other.
+    Gradient,
+    /// The more often a key is pressed, the warmer its color.
+    HeatMap,
+    /// Sparks fly from each pressed key and fade.
+    Sparks,
 }
 
 impl EffectKind {
-    /// Every effect in the order of the page.
-    pub const ALL: [Self; 10] = [
+    /// Every effect in the order of the page: the calm ones, those that move
+    /// over the keyboard, and those that follow the keys.
+    pub const ALL: [Self; 15] = [
         Self::Static,
+        Self::Gradient,
         Self::Breathing,
         Self::ColorCycle,
+        Self::Twinkle,
+        Self::Aurora,
         Self::Wave,
+        Self::Spiral,
+        Self::Sweep,
+        Self::Rain,
+        Self::Fire,
         Self::KeyGlow,
         Self::Ripple,
-        Self::Rain,
-        Self::Sweep,
-        Self::Spiral,
-        Self::Twinkle,
+        Self::Sparks,
+        Self::HeatMap,
     ];
 
     const fn as_key(self) -> &'static str {
@@ -112,19 +144,80 @@ impl EffectKind {
             Self::Sweep => "sweep",
             Self::Spiral => "spiral",
             Self::Twinkle => "twinkle",
+            Self::Fire => "fire",
+            Self::Aurora => "aurora",
+            Self::Gradient => "gradient",
+            Self::HeatMap => "heat",
+            Self::Sparks => "sparks",
         }
     }
 
     /// Tells whether the effect needs to know which keys are pressed.
     #[must_use]
     pub const fn follows_keys(self) -> bool {
-        matches!(self, Self::KeyGlow | Self::Ripple)
+        matches!(
+            self,
+            Self::KeyGlow | Self::Ripple | Self::Sparks | Self::HeatMap
+        )
     }
 
     /// Tells whether the user chooses between a rainbow and two colors.
     #[must_use]
     pub const fn has_rainbow(self) -> bool {
-        matches!(self, Self::Wave | Self::Spiral)
+        matches!(self, Self::Wave | Self::Spiral | Self::Aurora)
+    }
+
+    /// Tells whether the user chooses how fast it is.
+    #[must_use]
+    pub const fn has_speed(self) -> bool {
+        !matches!(self, Self::Static | Self::Gradient | Self::HeatMap)
+    }
+
+    /// Tells whether the user chooses where it goes.
+    #[must_use]
+    pub const fn has_direction(self) -> bool {
+        matches!(self, Self::Wave | Self::Gradient)
+    }
+
+    /// Tells whether its lights never change.
+    #[must_use]
+    pub const fn is_still(self) -> bool {
+        matches!(self, Self::Static | Self::Gradient)
+    }
+
+    /// Tells whether the user's own colors show wherever the effect is not just
+    /// now.
+    const fn starts_from_own_colors(self) -> bool {
+        matches!(
+            self,
+            Self::KeyGlow
+                | Self::Ripple
+                | Self::Rain
+                | Self::Sweep
+                | Self::Twinkle
+                | Self::HeatMap
+                | Self::Sparks
+        )
+    }
+
+    /// Returns the colors it has until the user picks others. They differ from
+    /// the color a keyboard has until then.
+    const fn usual_colors(self) -> [RgbColor; 2] {
+        match self {
+            Self::Fire => [ORANGE, YELLOW],
+            Self::Aurora => [GREEN, VIOLET],
+            Self::HeatMap => [YELLOW, RED],
+            Self::Sparks => [WHITE, VIOLET],
+            _ => [VIOLET, ORANGE],
+        }
+    }
+
+    /// Returns whether it is a rainbow until the user chooses.
+    const fn usual_wave(self) -> WaveColors {
+        match self {
+            Self::Aurora => WaveColors::Two,
+            _ => WaveColors::Rainbow,
+        }
     }
 }
 
@@ -162,7 +255,7 @@ impl Speed {
     }
 }
 
-/// Where a wave goes.
+/// Where a wave or a gradient goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Direction {
     /// To the right.
@@ -190,13 +283,12 @@ impl Direction {
     }
 }
 
-/// Which colors a wave or a spiral has.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Which colors a wave, a spiral or an aurora has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveColors {
     /// All colors of the rainbow.
-    #[default]
     Rainbow,
-    /// The two of [`LightEffect::colors`].
+    /// The two of [`LightEffect::shown_colors`].
     Two,
 }
 
@@ -216,7 +308,8 @@ impl WaveColors {
 /// for the ones that do.
 ///
 /// In `app.txt` it is the name of the effect and its options, and of the other
-/// options those the user changed.
+/// options those the user changed. What the user picked has a `!` after it if
+/// the effect has the same anyway, for the effects that do not.
 ///
 /// # Examples
 ///
@@ -228,54 +321,66 @@ impl WaveColors {
 /// assert_eq!(wave.kind, EffectKind::Wave);
 /// assert_eq!(wave.to_string(), "wave two #ff0000 #0000ff left 3");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LightEffect {
     /// What the lights do.
     pub kind: EffectKind,
-    /// How fast; all but [`EffectKind::Static`] have it.
+    /// How fast, if it [has a speed](EffectKind::has_speed).
     pub speed: Speed,
-    /// Where a wave goes.
+    /// Where a wave or a gradient goes.
     pub direction: Direction,
-    /// Which colors a wave or a spiral has.
-    pub wave: WaveColors,
-    /// The colors of an effect with two; the first one is that of an effect
-    /// with one.
-    pub colors: [RgbColor; 2],
-}
-
-impl Default for LightEffect {
-    fn default() -> Self {
-        Self {
-            kind: EffectKind::default(),
-            speed: Speed::default(),
-            direction: Direction::default(),
-            wave: WaveColors::default(),
-            colors: DEFAULT_COLORS,
-        }
-    }
+    /// Which colors a wave, a spiral or an aurora has; `None` until the user
+    /// chose, because each effect starts with its own.
+    pub wave: Option<WaveColors>,
+    /// The colors that the user picked; `None` for one that each effect still
+    /// has as it likes.
+    pub colors: [Option<RgbColor>; 2],
 }
 
 impl LightEffect {
-    /// Returns how many of the [`colors`](Self::colors) the effect shows.
+    /// Returns the colors of an effect with two; the first one is that of an
+    /// effect with one.
     #[must_use]
-    pub const fn color_count(&self) -> usize {
-        match (self.kind, self.wave) {
-            (EffectKind::Wave | EffectKind::Spiral, WaveColors::Two)
-            | (EffectKind::Rain | EffectKind::Twinkle, _) => 2,
-            (EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::Sweep, _) => 1,
-            _ => 0,
+    pub fn shown_colors(&self) -> [RgbColor; 2] {
+        let usual = self.kind.usual_colors();
+        [0, 1].map(|at| self.colors[at].unwrap_or(usual[at]))
+    }
+
+    /// Returns whether a wave, a spiral or an aurora is a rainbow.
+    #[must_use]
+    pub fn shown_wave(&self) -> WaveColors {
+        self.wave.unwrap_or(self.kind.usual_wave())
+    }
+
+    /// Returns how many of the [colors](Self::shown_colors) the effect shows.
+    #[must_use]
+    pub fn color_count(&self) -> usize {
+        match self.kind {
+            EffectKind::Static | EffectKind::Breathing | EffectKind::ColorCycle => 0,
+            EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::Sweep => 1,
+            EffectKind::Wave | EffectKind::Spiral | EffectKind::Aurora => match self.shown_wave() {
+                WaveColors::Rainbow => 0,
+                WaveColors::Two => 2,
+            },
+            EffectKind::Rain
+            | EffectKind::Twinkle
+            | EffectKind::Fire
+            | EffectKind::Gradient
+            | EffectKind::HeatMap
+            | EffectKind::Sparks => 2,
         }
     }
 
     /// Returns how long the effect takes to come back to its start, or a
-    /// pressed key or its ring to fade.
+    /// pressed key and what comes from it to fade.
     ///
     /// No strobe: the whole keyboard never gets darker and brighter, or
     /// changes its color, more than once a second. Neither does a single key
-    /// in the rain or a twinkle.
+    /// in the rain or a twinkle. A key in the fire or among sparks does so less
+    /// than three times a second.
     const fn period(&self) -> Duration {
         match self.kind {
-            EffectKind::Static => Duration::ZERO,
+            EffectKind::Static | EffectKind::Gradient => Duration::ZERO,
             EffectKind::Breathing | EffectKind::Sweep => self.speed.pick(8000, 5000, 3000),
             EffectKind::ColorCycle => self.speed.pick(40_000, 20_000, 10_000),
             EffectKind::Wave | EffectKind::Spiral => self.speed.pick(10_000, 6000, 3000),
@@ -283,6 +388,10 @@ impl LightEffect {
             EffectKind::Ripple => self.speed.pick(2000, 1400, 900),
             EffectKind::Rain => self.rounds(4000, 3000, 2000),
             EffectKind::Twinkle => self.rounds(6000, 4000, 2500),
+            EffectKind::Fire => self.speed.pick(100_000, 70_000, 50_000),
+            EffectKind::Aurora => self.speed.pick(100_000, 64_000, 40_000),
+            EffectKind::HeatMap => HALF_COLD.saturating_mul(COOLINGS),
+            EffectKind::Sparks => self.speed.pick(1500, 1200, 1000),
         }
     }
 
@@ -296,14 +405,18 @@ impl LightEffect {
     /// needs, because each one is a request to the keyboard.
     const fn frame_time(&self) -> Duration {
         match self.kind {
-            EffectKind::Static => Duration::MAX,
+            EffectKind::Static | EffectKind::Gradient => Duration::MAX,
             EffectKind::Breathing | EffectKind::ColorCycle | EffectKind::Twinkle => {
                 self.speed.pick(200, 150, 100)
             }
             EffectKind::Wave | EffectKind::Rain | EffectKind::Sweep | EffectKind::Spiral => {
                 self.speed.pick(100, 70, 50)
             }
-            EffectKind::KeyGlow | EffectKind::Ripple => self.speed.pick(70, 50, 50),
+            EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::Sparks | EffectKind::Fire => {
+                self.speed.pick(70, 50, 50)
+            }
+            EffectKind::Aurora => Duration::from_millis(100),
+            EffectKind::HeatMap => Duration::from_millis(200),
         }
     }
 
@@ -329,31 +442,62 @@ impl LightEffect {
         now
     }
 
+    /// Adds to `presses` that `part` was pressed `at` this time after the
+    /// start. A heat map only keeps how warm each key is, the others the last
+    /// keys.
+    pub fn press(&self, presses: &mut Vec<Press>, part: PartId, at: Duration) {
+        let mut press = Press::new(part, at);
+        if self.kind == EffectKind::HeatMap {
+            if let Some(before) = presses.iter().position(|press| press.part == part) {
+                let left = presses.swap_remove(before).heat_left(at);
+                press.heat = (left + WHOLE).min(HOTTEST);
+            }
+        } else if presses.len() == MAX_PRESSES {
+            presses.remove(0);
+        }
+        presses.push(press);
+    }
+
     /// Tells whether `press` still shows `elapsed` after the start.
     #[must_use]
     pub fn shows(&self, press: Press, elapsed: Duration) -> bool {
-        self.kind.follows_keys() && elapsed.saturating_sub(press.at) < self.period()
+        match self.kind {
+            // What is left then cannot be seen.
+            EffectKind::HeatMap => press.heat_left(elapsed) > WHOLE / 64,
+            _ => self.kind.follows_keys() && elapsed.saturating_sub(press.at) < self.period(),
+        }
     }
 }
+
+/// Marks an option of an effect in `app.txt` that the user picked, though it is
+/// the usual one of that effect.
+const PICKED: char = '!';
 
 impl fmt::Display for LightEffect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let usual = Self::default();
-        let is_wave = self.kind == EffectKind::Wave;
         f.write_str(self.kind.as_key())?;
-        if self.kind.has_rainbow() || self.wave != usual.wave {
-            write!(f, " {}", self.wave.as_key())?;
+        if self.kind.has_rainbow() || self.wave.is_some() {
+            write!(f, " {}", self.shown_wave().as_key())?;
+            if self.kind.has_rainbow() && self.wave == Some(self.kind.usual_wave()) {
+                write!(f, "{PICKED}")?;
+            }
         }
         // Without the ones before it a color would be read as the first.
-        let is_changed = |at: &usize| self.colors[*at] != usual.colors[*at];
-        let changed = (0..2).rev().find(is_changed).map_or(0, |at| at + 1);
-        for color in &self.colors[..changed.max(self.color_count())] {
-            write!(f, " {color}")?;
+        let colors = self.shown_colors();
+        let picked = self.colors.iter().rposition(Option::is_some);
+        let count = picked.map_or(0, |at| at + 1).max(self.color_count());
+        let usual_colors = self.kind.usual_colors();
+        for at in 0..count {
+            write!(f, " {}", colors[at])?;
+            if self.colors[at] == Some(usual_colors[at]) {
+                write!(f, "{PICKED}")?;
+            }
         }
-        if is_wave || self.direction != usual.direction {
+        if self.kind.has_direction() || self.direction != usual.direction {
             write!(f, " {}", self.direction.as_key())?;
         }
-        if self.kind != EffectKind::Static || self.speed != usual.speed {
+        if self.kind.has_speed() || self.speed != usual.speed {
             write!(f, " {}", self.speed.as_key())?;
         }
         Ok(())
@@ -364,7 +508,8 @@ impl FromStr for LightEffect {
     type Err = ();
 
     /// Reads the name and then the options in any order; what is left out has
-    /// its usual value.
+    /// its usual value. A color that the effect has anyway is not one that the
+    /// user picked, unless it has a `!` after it.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let mut words = text.split_whitespace();
         let name = words.next().ok_or(())?;
@@ -375,15 +520,23 @@ impl FromStr for LightEffect {
             kind: kind.ok_or(())?,
             ..Self::default()
         };
-        let mut colors = effect.colors.iter_mut();
+        let usual_colors = effect.kind.usual_colors();
+        let mut colors = effect.colors.iter_mut().zip(usual_colors);
         for word in words {
+            let (word, is_picked) = match word.strip_suffix(PICKED) {
+                Some(word) => (word, true),
+                None => (word, false),
+            };
             if word.starts_with('#') {
-                *colors.next().ok_or(())? = parse_color(word).ok_or(())?;
+                let read = parse_color(word).ok_or(())?;
+                let (color, usual) = colors.next().ok_or(())?;
+                *color = (is_picked || read != usual).then_some(read);
             } else if let Some(speed) = Speed::ALL.into_iter().find(|one| one.as_key() == word) {
                 effect.speed = speed;
             } else if let Some(wave) = WaveColors::ALL.into_iter().find(|one| one.as_key() == word)
             {
-                effect.wave = wave;
+                let is_usual = effect.kind.has_rainbow() && wave == effect.kind.usual_wave();
+                effect.wave = (is_picked || !is_usual).then_some(wave);
             } else {
                 let mut all = Direction::ALL.into_iter();
                 effect.direction = all.find(|one| one.as_key() == word).ok_or(())?;
@@ -412,6 +565,34 @@ pub struct Press {
     pub part: PartId,
     /// When, since the start of the effect.
     pub at: Duration,
+    /// Says where its sparks fly. Another speed moves `at`, but not them.
+    seed: u32,
+    /// How warm the key was then, for a heat map.
+    heat: u32,
+}
+
+impl Press {
+    /// Creates the first press of `part`, `at` this time since the start.
+    #[must_use]
+    pub fn new(part: PartId, at: Duration) -> Self {
+        // Any number that differs from press to press.
+        let seed = random(part.0.into(), at.subsec_micros());
+        Self {
+            part,
+            at,
+            seed,
+            heat: WHOLE,
+        }
+    }
+
+    /// Returns how much of its warmth the key still has.
+    fn heat_left(self, elapsed: Duration) -> u32 {
+        let age = elapsed.saturating_sub(self.at);
+        let halves = age.as_millis() / HALF_COLD.as_millis();
+        let left = u32::try_from(halves).ok();
+        let left = left.and_then(|halves| self.heat.checked_shr(halves));
+        part_of(WHOLE - share_of(age, HALF_COLD) / 2, left.unwrap_or(0))
+    }
 }
 
 impl fmt::Debug for Press {
@@ -447,16 +628,19 @@ impl Scene<'_> {
     #[must_use]
     pub fn picture(&self, own: &LightFrame, elapsed: Duration, presses: &[Press]) -> Picture {
         let effect = self.effect;
+        let [first, second] = effect.shown_colors();
         let turn = share_of(elapsed, effect.period());
         let mut frame = own.clone();
-        let mut paint = |part: &KeyboardPart, color: RgbColor| {
-            for light in 0..part.lights {
-                frame.set(PartId(part.id.0.saturating_add(light)), color);
-            }
-        };
+        let mut paint = |part, color| paint(&mut frame, part, color);
         let parts = self.layout.parts().filter(|part| self.takes_part(part));
         let is_moving = match effect.kind {
             EffectKind::Static => false,
+            EffectKind::Gradient => {
+                for part in parts {
+                    paint(part, blend(first, second, self.place_on_the_way(part)));
+                }
+                false
+            }
             EffectKind::Breathing => {
                 let dark = part_of(swing(turn), WHOLE - DARKEST);
                 parts.for_each(|part| paint(part, blend(own.color(part.id), BLACK, dark)));
@@ -475,29 +659,6 @@ impl Scene<'_> {
                 }
                 true
             }
-            EffectKind::KeyGlow => {
-                for part in parts {
-                    let ages = presses
-                        .iter()
-                        .filter(|press| press.part == part.id && effect.shows(**press, elapsed))
-                        .map(|press| elapsed.saturating_sub(press.at));
-                    if let Some(age) = ages.min() {
-                        let left = WHOLE - share_of(age, effect.period());
-                        paint(part, blend(own.color(part.id), effect.colors[0], left));
-                    }
-                }
-                presses.iter().any(|press| effect.shows(*press, elapsed))
-            }
-            EffectKind::Ripple => {
-                let rings = self.rings(elapsed, presses);
-                for part in parts {
-                    let shares = rings.iter().map(|ring| ring.share_at(middle_of(part)));
-                    // The strongest one counts, so rings do not add up.
-                    let share = shares.max().unwrap_or(0);
-                    paint(part, blend(own.color(part.id), effect.colors[0], share));
-                }
-                !rings.is_empty()
-            }
             EffectKind::Rain => {
                 for part in parts {
                     let (color, share) = self.drop_on(part, turn);
@@ -510,7 +671,7 @@ impl Scene<'_> {
                 let line = part_of(there_and_back, self.layout.size.0.into());
                 for part in parts {
                     let share = nearness(middle_of(part).0.abs_diff(line), LINE_WIDTH);
-                    paint(part, blend(own.color(part.id), effect.colors[0], share));
+                    paint(part, blend(own.color(part.id), first, share));
                 }
                 true
             }
@@ -537,10 +698,95 @@ impl Scene<'_> {
                 }
                 true
             }
+            EffectKind::Fire => {
+                let size = self.layout.size;
+                parts.for_each(|part| {
+                    paint(part, fire_at(middle_of(part), size, turn, [first, second]));
+                });
+                true
+            }
+            EffectKind::Aurora => {
+                let aurora = Aurora::at(turn);
+                for part in parts {
+                    let light = aurora.light_at(middle_of(part));
+                    let color = match effect.shown_wave() {
+                        WaveColors::Rainbow => rainbow(light.hue),
+                        WaveColors::Two => blend(first, second, light.second),
+                    };
+                    paint(part, blend(BLACK, color, light.share));
+                }
+                true
+            }
+            EffectKind::KeyGlow | EffectKind::Ripple | EffectKind::HeatMap | EffectKind::Sparks => {
+                self.paint_keys(&mut frame, own, elapsed, presses);
+                presses.iter().any(|press| effect.shows(*press, elapsed))
+            }
         };
         Picture {
             frame,
             next_in: is_moving.then(|| effect.frame_time()),
+        }
+    }
+
+    /// Paints on `frame` what an effect that follows the keys shows over the
+    /// user's `own` colors.
+    fn paint_keys(
+        &self,
+        frame: &mut LightFrame,
+        own: &LightFrame,
+        elapsed: Duration,
+        presses: &[Press],
+    ) {
+        let effect = self.effect;
+        let [first, second] = effect.shown_colors();
+        let mut paint = |part, color| paint(frame, part, color);
+        let parts = self.layout.parts().filter(|part| self.takes_part(part));
+        match effect.kind {
+            EffectKind::KeyGlow => {
+                for part in parts {
+                    let ages = presses
+                        .iter()
+                        .filter(|press| press.part == part.id && effect.shows(**press, elapsed))
+                        .map(|press| elapsed.saturating_sub(press.at));
+                    if let Some(age) = ages.min() {
+                        let left = WHOLE - share_of(age, effect.period());
+                        paint(part, blend(own.color(part.id), first, left));
+                    }
+                }
+            }
+            EffectKind::Ripple => {
+                let rings = self.rings(elapsed, presses);
+                for part in parts {
+                    let shares = rings.iter().map(|ring| ring.share_at(middle_of(part)));
+                    // The strongest one counts, so rings do not add up.
+                    let share = shares.max().unwrap_or(0);
+                    paint(part, blend(own.color(part.id), first, share));
+                }
+            }
+            EffectKind::HeatMap => {
+                for part in parts {
+                    let press = presses
+                        .iter()
+                        .find(|press| press.part == part.id && effect.shows(**press, elapsed));
+                    let heat = press.map_or(0, |press| press.heat_left(elapsed));
+                    let more =
+                        fraction(heat.saturating_sub(WHOLE).into(), (HOTTEST - WHOLE).into());
+                    let color = blend(first, second, more);
+                    paint(part, blend(own.color(part.id), color, heat));
+                }
+            }
+            EffectKind::Sparks => {
+                let bursts = self.bursts(elapsed, presses);
+                for part in parts {
+                    let sparks = bursts.iter().map(|burst| burst.spark_at(middle_of(part)));
+                    // The brightest one counts.
+                    let (share, flown) = sparks.max().unwrap_or_default();
+                    // White-hot at the key, so to say.
+                    let color = blend(first, second, soften((2 * flown).min(WHOLE)));
+                    paint(part, blend(own.color(part.id), color, share));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -580,25 +826,34 @@ impl Scene<'_> {
                 // A quarter of the way the line is in the middle and a ring is
                 // still bright.
                 let time = period + period / 4;
-                let press_at = |place: usize, age| {
-                    let part = keys.get(keys.len() * place / 4)?.id;
-                    let at = time.saturating_sub(age);
-                    Some(Press { part, at })
+                let mut presses = Vec::new();
+                let mut press_at = |place: usize, age| {
+                    if let Some(part) = keys.get(place) {
+                        let at = time.saturating_sub(age);
+                        self.effect.press(&mut presses, part.id, at);
+                    }
                 };
-                let presses: Vec<_> = if self.effect.kind == EffectKind::KeyGlow {
-                    // Three keys, one after the other.
-                    let ages = [period / 2, Duration::ZERO, period / 4];
-                    let ages = (1..).zip(ages);
-                    ages.filter_map(|(place, age)| press_at(place, age))
-                        .collect()
-                } else {
-                    press_at(2, period / 4).into_iter().collect()
-                };
+                let quarter = keys.len() / 4;
+                match self.effect.kind {
+                    EffectKind::KeyGlow => {
+                        // Three keys, one after the other.
+                        let ages = [period / 2, Duration::ZERO, period / 4];
+                        for (place, age) in (1..).zip(ages) {
+                            press_at(quarter * place, age);
+                        }
+                    }
+                    EffectKind::HeatMap => {
+                        // As often as somebody types who prefers some keys.
+                        for place in 0..keys.len() {
+                            for _ in 0..[0, 1, 6, 3, 0, 2, 1][place % 7] {
+                                press_at(place, Duration::ZERO);
+                            }
+                        }
+                    }
+                    _ => press_at(quarter * 2, period / 4),
+                }
                 let mut own = own.clone();
-                if !matches!(
-                    self.effect.kind,
-                    EffectKind::Static | EffectKind::Wave | EffectKind::Spiral
-                ) {
+                if self.effect.kind.starts_from_own_colors() {
                     // So small, the effect must stand out from the user's colors.
                     for part in &keys {
                         own.set(part.id, blend(own.color(part.id), BLACK, WHOLE / 2));
@@ -647,28 +902,46 @@ impl Scene<'_> {
     /// Returns the color of a wave or a spiral at `angle`.
     fn wave_color(&self, angle: u32) -> RgbColor {
         let angle = angle % WHOLE;
-        let [first, second] = self.effect.colors;
-        match self.effect.wave {
+        let [first, second] = self.effect.shown_colors();
+        match self.effect.shown_wave() {
             WaveColors::Rainbow => rainbow(angle),
             WaveColors::Two => blend(first, second, swing(angle)),
         }
     }
 
-    /// Returns the rings of the pressed keys that still show.
-    fn rings(&self, elapsed: Duration, presses: &[Press]) -> Vec<Ring> {
+    /// Returns the presses that still show, each with the middle of its key and
+    /// how much of its time has passed.
+    fn shown_presses<'a>(
+        &'a self,
+        elapsed: Duration,
+        presses: &'a [Press],
+    ) -> impl Iterator<Item = (&'a Press, (u32, u32), u32)> {
         let shown = presses
             .iter()
-            .filter(|press| self.effect.shows(**press, elapsed));
+            .filter(move |press| self.effect.shows(**press, elapsed));
+        shown.filter_map(move |press| {
+            let part = self.layout.parts().find(|part| part.id == press.part)?;
+            let age = share_of(elapsed.saturating_sub(press.at), self.effect.period());
+            Some((press, middle_of(part), age))
+        })
+    }
+
+    /// Returns the rings of the pressed keys that still show.
+    fn rings(&self, elapsed: Duration, presses: &[Press]) -> Vec<Ring> {
+        let shown = self.shown_presses(elapsed, presses);
+        let rings = shown.map(|(_, middle, age)| Ring {
+            middle,
+            radius: part_of(age, RING_REACH),
+            strength: WHOLE - age,
+        });
+        rings.collect()
+    }
+
+    /// Returns the sparks of the pressed keys that still show.
+    fn bursts(&self, elapsed: Duration, presses: &[Press]) -> Vec<Burst> {
+        let shown = self.shown_presses(elapsed, presses);
         shown
-            .filter_map(|press| {
-                let part = self.layout.parts().find(|part| part.id == press.part)?;
-                let age = share_of(elapsed.saturating_sub(press.at), self.effect.period());
-                Some(Ring {
-                    middle: middle_of(part),
-                    radius: part_of(age, RING_REACH),
-                    strength: WHOLE - age,
-                })
-            })
+            .map(|(press, middle, age)| Burst::new(middle, press.seed, age))
             .collect()
     }
 
@@ -692,8 +965,8 @@ impl Scene<'_> {
     }
 
     /// Returns the one of the two colors that `round` has.
-    const fn one_color(&self, round: Round) -> RgbColor {
-        let [first, second] = self.effect.colors;
+    fn one_color(&self, round: Round) -> RgbColor {
+        let [first, second] = self.effect.shown_colors();
         if round.number & (1 << 16) == 0 {
             first
         } else {
@@ -746,6 +1019,13 @@ impl Round {
             number: random(which, at / WHOLE % ROUNDS),
             share: at % WHOLE,
         }
+    }
+}
+
+/// Gives all lights of `part` on `frame` this color.
+fn paint(frame: &mut LightFrame, part: &KeyboardPart, color: RgbColor) {
+    for light in 0..part.lights {
+        frame.set(PartId(part.id.0.saturating_add(light)), color);
     }
 }
 
@@ -813,9 +1093,13 @@ fn part_of(share: u32, amount: u32) -> u32 {
 /// Returns a share that goes softly from nothing at the start of a turn to
 /// all in its middle and back.
 fn swing(turn: u32) -> u32 {
-    let up = WHOLE - (2 * turn).abs_diff(WHOLE).min(WHOLE);
-    // 3 up² - 2 up³
-    part_of(part_of(up, up), 3 * WHOLE - 2 * up)
+    soften(WHOLE - (2 * turn).abs_diff(WHOLE).min(WHOLE))
+}
+
+/// Returns `share` with a soft start and a soft end.
+fn soften(share: u32) -> u32 {
+    // 3 share² - 2 share³
+    part_of(part_of(share, share), 3 * WHOLE - 2 * share)
 }
 
 /// Returns `from` with `share` of `to` in it.
@@ -856,7 +1140,6 @@ mod tests {
     use super::*;
 
     const OWN: RgbColor = RgbColor::new(200, 100, 0);
-    const RED: RgbColor = RgbColor::new(255, 0, 0);
     /// A, L, a light of the top edge, the wheel button, its ring and the logo.
     const A: PartId = PartId(4);
     const L: PartId = PartId(15);
@@ -882,7 +1165,7 @@ mod tests {
         for kind in EffectKind::ALL {
             for speed in Speed::ALL {
                 for direction in Direction::ALL {
-                    for wave in WaveColors::ALL {
+                    for wave in WaveColors::ALL.map(Some) {
                         all.push(LightEffect {
                             kind,
                             speed,
@@ -904,10 +1187,7 @@ mod tests {
     }
 
     fn press(part: PartId, millis: u64) -> Press {
-        Press {
-            part,
-            at: Duration::from_millis(millis),
-        }
+        Press::new(part, Duration::from_millis(millis))
     }
 
     #[test]
@@ -1225,7 +1505,7 @@ mod tests {
 
     #[test]
     fn effects_that_come_by_leave_the_lights_that_are_no_keys_alone_unless_told() {
-        for text in ["rain 2", "sweep 2", "twinkle 2"] {
+        for text in ["rain 2", "sweep 2", "twinkle 2", "fire 2", "aurora 2"] {
             for includes_all in [false, true] {
                 let scene = Scene {
                     layout: &LAYOUT,
@@ -1263,6 +1543,9 @@ mod tests {
             "glow 2",
             "ripple 2",
             "spiral 2",
+            "gradient",
+            "heat",
+            "sparks 2",
         ] {
             let mut scene = Scene {
                 layout: &LAYOUT,
@@ -1293,13 +1576,17 @@ mod tests {
         for effect in all_effects() {
             let picture = picture_of(effect, 100, &[press(A, 50)]);
 
-            let is_moving = effect.kind != EffectKind::Static;
+            let is_moving = !effect.kind.is_still();
             assert_eq!(picture.next_in.is_some(), is_moving, "{effect}");
             let time = picture.next_in.unwrap_or(Duration::MAX);
             assert!(time >= Duration::from_millis(50), "{effect}: {time:?}");
             let is_calm = matches!(
                 effect.kind,
-                EffectKind::Breathing | EffectKind::ColorCycle | EffectKind::Twinkle
+                EffectKind::Breathing
+                    | EffectKind::ColorCycle
+                    | EffectKind::Twinkle
+                    | EffectKind::Aurora
+                    | EffectKind::HeatMap
             );
             assert!(!is_calm || time >= Duration::from_millis(100), "{effect}");
         }
@@ -1360,9 +1647,8 @@ mod tests {
     #[test]
     fn no_effect_is_a_strobe() {
         let is_new = |effect: &LightEffect| {
-            let has_direction = effect.kind == EffectKind::Wave;
-            (has_direction || effect.direction == Direction::Right)
-                && (effect.kind.has_rainbow() || effect.wave == WaveColors::Rainbow)
+            (effect.kind.has_direction() || effect.direction == Direction::Right)
+                && (effect.kind.has_rainbow() || effect.wave == Some(WaveColors::Rainbow))
         };
         for effect in all_effects().into_iter().filter(is_new) {
             let turns = turns_of(effect, OWN, 8);
@@ -1381,7 +1667,7 @@ mod tests {
         for speed in Speed::ALL {
             let effect = LightEffect {
                 speed,
-                colors: [white; 2],
+                colors: [Some(white); 2],
                 ..effect("ripple 2")
             };
             for keys_a_second in [1, 2, 4] {
@@ -1396,9 +1682,18 @@ mod tests {
 
     #[test]
     fn effect_text_round_trips_with_the_options_of_other_effects() {
-        let red_and_blue = [RED, RgbColor::new(0, 0, 255)];
+        let blue = Some(RgbColor::new(0, 0, 255));
         for effect in all_effects() {
-            for colors in [effect.colors, red_and_blue] {
+            let usual = effect.kind.usual_colors().map(Some);
+            for colors in [
+                [None; 2],
+                [Some(BLACK), blue],
+                [blue, None],
+                [None, blue],
+                usual,
+                [usual[0], None],
+                [None, usual[1]],
+            ] {
                 let effect = LightEffect { colors, ..effect };
 
                 assert_eq!(effect.to_string().parse(), Ok(effect), "{effect}");
@@ -1416,9 +1711,67 @@ mod tests {
             "spiral rainbow 2",
             "spiral two #ff0000 #0000ff 1",
             "twinkle #9933ff #ff6600 2",
+            "fire #ff6600 #ffcc00 2",
+            "aurora two #00cc44 #9933ff 2",
+            "aurora rainbow 1",
+            "gradient #9933ff #ff6600 right",
+            "heat #ffcc00 #ff0000",
+            "sparks #ffffff #9933ff 3",
         ] {
             assert_eq!(effect(text).to_string(), text);
         }
+    }
+
+    #[test]
+    fn each_effect_has_its_own_colors_until_the_user_picks_some() {
+        let as_kind = |kind, before: LightEffect| LightEffect { kind, ..before };
+        let wave = effect("wave two 2");
+
+        // Another effect and back changes nothing, whatever was chosen.
+        let green = LightEffect {
+            colors: [Some(GREEN), None],
+            wave: Some(WaveColors::Two),
+            ..wave
+        };
+        for kind in EffectKind::ALL {
+            let there = as_kind(kind, green);
+            assert_eq!(there.shown_colors()[0], GREEN);
+            assert_eq!(as_kind(EffectKind::Wave, there), green);
+        }
+        let fire = as_kind(EffectKind::Fire, wave);
+        assert_eq!(fire.shown_colors(), [ORANGE, YELLOW]);
+        assert_eq!(fire.to_string(), "fire two #ff6600 #ffcc00 2");
+        let aurora = as_kind(EffectKind::Aurora, LightEffect::default());
+        assert_eq!(aurora.shown_wave(), WaveColors::Two);
+        let wave = as_kind(EffectKind::Wave, aurora);
+        assert_eq!(wave.shown_wave(), WaveColors::Rainbow);
+    }
+
+    #[test]
+    fn picked_options_are_there_after_a_restart_with_another_effect() {
+        let green = Some(GREEN);
+        let picked = LightEffect {
+            wave: Some(WaveColors::Two),
+            colors: [green, None],
+            ..effect("wave 2")
+        };
+        // An aurora is green and has two colors anyway.
+        let aurora = LightEffect {
+            kind: EffectKind::Aurora,
+            ..picked
+        };
+        assert_eq!(aurora.to_string(), "aurora two! #00cc44! #9933ff 2");
+
+        let read = effect(&aurora.to_string());
+
+        let wave = LightEffect {
+            kind: EffectKind::Wave,
+            ..read
+        };
+        assert_eq!(wave, picked);
+        // Files from before have no such marks.
+        let old = effect("aurora two #00cc44 #9933ff 2");
+        assert_eq!((old.wave, old.colors), (None, [None; 2]));
     }
 
     #[test]

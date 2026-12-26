@@ -11,6 +11,9 @@ const PADDING: Space = Space::Xs;
 /// Height of a strip of colors, in DIPs.
 const STRIP: f32 = 10.0;
 
+/// Size of the sign beside a strip, in DIPs.
+const MARK: f32 = 14.0;
+
 /// Gap between two colors of a strip and their rounding, in DIPs.
 const FIELD_GAP: f32 = 1.0;
 
@@ -18,6 +21,7 @@ const FIELD_GAP: f32 = 1.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile {
     picture: Picture,
+    mark: Option<Glyph>,
     name: String,
 }
 
@@ -34,6 +38,7 @@ impl Tile {
     pub fn new(icon: Glyph, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Icon(icon),
+            mark: None,
             name: name.into(),
         }
     }
@@ -42,8 +47,18 @@ impl Tile {
     pub fn colors(colors: Vec<Color>, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Colors(colors),
+            mark: None,
             name: name.into(),
         }
+    }
+
+    /// Returns the tile with a small `sign` at the right end of its strip of
+    /// colors. It tells apart the tiles of a kind; say in the help of the card
+    /// what it means.
+    #[must_use]
+    pub const fn marked(mut self, sign: Glyph) -> Self {
+        self.mark = Some(sign);
+        self
     }
 }
 
@@ -203,7 +218,16 @@ impl Draw for Face {
             Picture::Icon(icon) => {
                 canvas.icon(*icon, picture, theme.metrics.icon_size, style.color);
             }
-            Picture::Colors(colors) => self.paint_colors(colors, picture, canvas, theme),
+            Picture::Colors(colors) => {
+                let mut strip = picture;
+                if let Some(mark) = self.tile.mark {
+                    let gap = theme.spacing.get(PADDING);
+                    strip.width -= MARK + gap;
+                    let place = Rect::new(strip.right(), picture.y, MARK, picture.height);
+                    canvas.icon(mark, place, MARK, theme.colors.text_muted);
+                }
+                self.paint_colors(colors, strip, canvas, theme);
+            }
         }
         let (_, name) = name.split_top(theme.spacing.get(PADDING));
         canvas.text_trimmed(&self.tile.name, name, &style);
@@ -272,6 +296,25 @@ mod tests {
         assert_eq!(fields.len(), 2);
         assert!(fields[0].0.right() < fields[1].0.x);
         assert!(fields[1].0.right() <= SIZE.width);
+    }
+
+    #[test]
+    fn marked_tile_shows_its_sign_right_of_the_colors() {
+        let color = Color::from_hex(0xFF_00_00);
+        let tile = Tile::colors(vec![color], "Glow").marked(Glyph::KEYBOARD);
+
+        let (_, canvas) = render(Tiles::new([(tile, 0)], 1, 9), SIZE, None);
+
+        let strip = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::FillRect { rect, fill, .. } => (*fill == Fill::Solid(color)).then_some(*rect),
+            _ => None,
+        });
+        let sign = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::Icon { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        let (strip, sign) = (strip.unwrap(), sign.unwrap());
+        assert!(strip.right() < sign.x && sign.right() <= SIZE.width);
     }
 
     #[test]

@@ -32,6 +32,10 @@ use crate::setting_rows::{device_page, named_row, percent_row, slider_row, title
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
 
+/// How many tiles of effects stand side by side: more would be too wide for the
+/// smallest window.
+const EFFECT_COLUMNS: usize = 5;
+
 /// What a small screen on a drawing says, the same in every language.
 const SCREEN: &str = "OLED";
 
@@ -219,14 +223,14 @@ pub(crate) struct ControlledLights<'a> {
 }
 
 impl ControlledLights<'_> {
-    /// Tells whether the lights move.
-    fn moves(&self) -> bool {
+    /// Tells whether the lights show something else than the user's colors.
+    fn has_effect(&self) -> bool {
         self.control.effect.kind != EffectKind::Static
     }
 
     /// Returns the controls that the page shows.
     fn view(&self) -> LightsView {
-        self.shown.unwrap_or(if self.moves() {
+        self.shown.unwrap_or(if self.has_effect() {
             LightsView::Effect
         } else {
             LightsView::Colors
@@ -494,7 +498,7 @@ fn drawing_card(
     let own = control.frame(layout);
     let map = lights_map(layout, Some(&own), picked, strings).enabled(enabled);
     // The user's own colors stand still while they are being chosen.
-    let map = if enabled && lights.view() == LightsView::Effect && lights.moves() {
+    let map = if enabled && lights.view() == LightsView::Effect && lights.has_effect() {
         map.moving(preview(layout, control.effect, control.effect_all, own))
     } else {
         map
@@ -579,7 +583,7 @@ fn lights_card(
         control, selection, ..
     } = lights;
     let enabled = view.connection.is_some();
-    let (moves, shown) = (lights.moves(), lights.view());
+    let (has_effect, shown) = (lights.has_effect(), lights.view());
     let options = [
         (strings.effect_colors, LightsView::Colors),
         (strings.effect, LightsView::Effect),
@@ -596,7 +600,7 @@ fn lights_card(
                 head.push(button_when(enabled, strings.deselect, clear));
             }
         }
-        LightsView::Effect if moves => {
+        LightsView::Effect if has_effect => {
             let all = Switch::new(strings.effect_all, control.effect_all);
             let change = ControlChange::EffectAll(!control.effect_all);
             head.push(if enabled {
@@ -610,7 +614,7 @@ fn lights_card(
     // The wave with two colors has every option there is.
     let tallest = LightEffect {
         kind: EffectKind::Wave,
-        wave: WaveColors::Two,
+        wave: Some(WaveColors::Two),
         ..control.effect
     };
     let colors = || picked_color_rows(view, layout, lights, brightness, strings);
@@ -789,17 +793,17 @@ fn effect_rows(
         };
         let colors = scene.sample(&own).into_iter().map(ui_color).collect();
         let tile = Tile::colors(colors, effect_name(kind, strings));
+        let tile = if kind.follows_keys() {
+            tile.marked(Glyph::KEYBOARD)
+        } else {
+            tile
+        };
         (tile, change(effect))
     });
     let mut all = EffectKind::ALL.iter();
     let chosen = all.position(|&kind| kind == effect.kind);
-    // One row would be too wide for the smallest window.
-    let half = EffectKind::ALL.len().div_ceil(2);
-    let kinds = Tiles::new(kinds, half, chosen.unwrap_or(usize::MAX)).enabled(enabled);
+    let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX)).enabled(enabled);
     let mut rows = vec![Element::from(kinds).key(strings.effect)];
-    if effect.kind == EffectKind::Static {
-        return rows;
-    }
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {
             Speed::Slow => strings.speed_slow,
@@ -813,11 +817,13 @@ fn effect_rows(
         let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()
     };
-    rows.push(named_row(
-        strings.effect_speed,
-        choices(Vec::from(speeds), speed),
-    ));
-    if effect.kind == EffectKind::Wave {
+    if effect.kind.has_speed() {
+        rows.push(named_row(
+            strings.effect_speed,
+            choices(Vec::from(speeds), speed),
+        ));
+    }
+    if effect.kind.has_direction() {
         let directions = Direction::ALL.map(|direction| {
             let name = match direction {
                 Direction::Right => strings.direction_right,
@@ -844,19 +850,25 @@ fn effect_rows(
                 WaveColors::Rainbow => strings.wave_rainbow,
                 WaveColors::Two => strings.wave_two_colors,
             };
+            let wave = Some(wave);
             (name.to_owned(), change(LightEffect { wave, ..effect }))
         });
-        let wave = WaveColors::ALL.iter().position(|&wave| wave == effect.wave);
+        let shown = effect.shown_wave();
+        let wave = WaveColors::ALL.iter().position(|&wave| wave == shown);
         rows.push(named_row(
             strings.effect_colors,
             choices(waves.into(), wave),
         ));
     }
-    let names = [strings.effect_color, strings.effect_second_color];
+    let names = if effect.kind == EffectKind::HeatMap {
+        [strings.color_of_rare_keys, strings.color_of_frequent_keys]
+    } else {
+        [strings.effect_color, strings.effect_second_color]
+    };
     for (at, name) in names.into_iter().enumerate().take(effect.color_count()) {
-        let row = swatches(Some(effect.colors[at]), enabled, move |color| {
+        let row = swatches(Some(effect.shown_colors()[at]), enabled, move |color| {
             let mut colors = effect.colors;
-            colors[at] = color;
+            colors[at] = Some(color);
             change(LightEffect { colors, ..effect })
         });
         rows.push(named_row(name, row));
@@ -876,6 +888,11 @@ const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
         EffectKind::Sweep => strings.effect_sweep,
         EffectKind::Spiral => strings.effect_spiral,
         EffectKind::Twinkle => strings.effect_twinkle,
+        EffectKind::Fire => strings.effect_fire,
+        EffectKind::Aurora => strings.effect_aurora,
+        EffectKind::Gradient => strings.effect_gradient,
+        EffectKind::HeatMap => strings.effect_heat_map,
+        EffectKind::Sparks => strings.effect_sparks,
     }
 }
 

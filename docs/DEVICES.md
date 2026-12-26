@@ -85,10 +85,14 @@ macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
 profiles of its own, each with its colors, effect, keys, macros, wheel function and
 shortcuts to lock. You choose one on the page or go to the next one with the
 profile button, and that function can be given to any other key that can be
-changed. The colors can stay as they are, breathe, or give way to a color cycle,
-a wave or a spiral. Rain, a sweeping line or twinkling keys can go over them, and
-pressed keys can glow or send out a ring. For these two MyGearPanel remembers a
-pressed key until its light has faded, for about 2 seconds at most. The drawing
+changed. The colors can stay as they are, breathe, or give way to a gradient, a
+color cycle, an aurora, a wave, a spiral or a fire. Rain, a sweeping line or
+twinkling keys can go over them, and pressed keys can glow, send out a ring or
+throw sparks. For these three MyGearPanel remembers a pressed key until its light
+has faded, for about 2 seconds at most. A heat map shows which keys you press
+often: for it MyGearPanel remembers how warm each key is, until it is cold again
+after about a minute, also when you go to another profile with a heat map. All of this stays in memory while the effect is on; it is
+never saved, logged or shown on the page. The drawing
 on the tab "Lighting" shows the colors and the chosen effect as they move; for the
 effects that follow the keys it shows sample keys, never those you press.
 

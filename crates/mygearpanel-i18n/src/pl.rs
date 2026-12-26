@@ -270,7 +270,8 @@ pub(crate) const PL: Strings = Strings {
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
         Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”. \
-        Zmiana kolorów, Fala i Spirala zasłaniają Twoje kolory, pozostałe efekty z nich korzystają.",
+        Gradient, Zmiana kolorów, Zorza, Fala, Spirala i Ogień zasłaniają Twoje kolory, pozostałe efekty z nich korzystają. \
+        Efekty z małą klawiaturą reagują na naciskane klawisze.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
     several_colors: "różne kolory",
@@ -285,6 +286,11 @@ pub(crate) const PL: Strings = Strings {
     effect_sweep: "Przelot",
     effect_spiral: "Spirala",
     effect_twinkle: "Migotanie",
+    effect_fire: "Ogień",
+    effect_aurora: "Zorza",
+    effect_gradient: "Gradient",
+    effect_heat_map: "Mapa ciepła",
+    effect_sparks: "Iskry",
     effect_speed: "Szybkość",
     speed_slow: "Wolno",
     speed_normal: "Średnio",
@@ -299,6 +305,8 @@ pub(crate) const PL: Strings = Strings {
     wave_two_colors: "Dwa kolory",
     effect_color: "Kolor efektu",
     effect_second_color: "Drugi kolor efektu",
+    color_of_rare_keys: "Rzadko naciskane",
+    color_of_frequent_keys: "Często naciskane",
     effect_all: "Także krawędź, logo i pokrętło",
     part_profile: "Profil",
     part_wheel_ring: "Obwódka",

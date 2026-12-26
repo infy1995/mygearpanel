@@ -257,11 +257,25 @@ still to be done by hand.
     colors. Change the speed and the colors of each: it goes on without a jump. "Include edge, logo and
     wheel" works with each. Note the processor load of MyGearPanel in Task
     Manager with a fast rain and while you type quickly with "Ripple".
-32. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
+32. **Fire, aurora, gradient, heat map and sparks of the Corsair K100 RGB.** As in
+    check 30, choose "Fire", "Aurora", "Gradient", "Heat map" and "Sparks", each
+    at every speed it has. The flames of "Fire" rise from the space bar and get
+    darker on the way, the bands of "Aurora" drift slowly, with two colors and with
+    the rainbow, and "Gradient" stands still in all four directions. No key
+    flashes, also not when you hammer on one with "Sparks". Type a text with
+    "Heat map": the keys you press often take the second color, and a minute after
+    the last key all have your own colors again. Choose "Static" and "Heat map"
+    again: it starts cold. Go to another profile with "Heat map": the keys stay
+    warm. Nothing is missing or typed twice. Pick a color for
+    "Fire", choose "Aurora" and go back: each effect has its own colors until you
+    pick one, and then keeps yours, also after a restart with another effect. Note the processor load of MyGearPanel in Task
+    Manager with a fast fire and while you type quickly with "Sparks", and that it
+    is 0 % with "Gradient" and with a cold heat map. The log names no key.
+33. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
     control, open the tab "Lighting" and compare the drawing with the keyboard:
     colors, edge, logo and ring agree. Choose each effect: the drawing moves
-    like the keyboard; with "Key glow" and "Ripple" it shows sample keys, not the
-    ones you press. Note the processor load of MyGearPanel in Task Manager with a
+    like the keyboard; with the effects that have a small keyboard on their tile it
+    shows sample keys, not the ones you press. Note the processor load of MyGearPanel in Task Manager with a
     fast wave while the page is in view, and that it falls with the tab "Keys",
     behind another active window, minimized, and with "Static" to 0 %. Turn
     "Animation effects" off in the settings of Windows: the drawing stands still,
@@ -269,7 +283,7 @@ still to be done by hand.
     the computer sleep and wake it, each with a moving effect in view: the
     drawing goes on without a click. Repeat at 125 % and 150 % scaling: every
     sign on the keys can be read.
-33. **Drawing of the Apex Pro.** With a US SteelSeries Apex Pro plugged in and
+34. **Drawing of the Apex Pro.** With a US SteelSeries Apex Pro plugged in and
     SteelSeries GG closed, open the tab "Lighting" and choose "Static color". Compare
     the drawing with the keyboard: every key, the screen, the roller and the media
     key with its lit line are where they are on it, and color and brightness look
@@ -319,5 +333,6 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 29 Profiles of the Corsair K100 RGB | not yet run |
 | 30 Lighting effects of the Corsair K100 RGB | not yet run |
 | 31 More lighting effects of the Corsair K100 RGB | not yet run |
-| 32 Lights on the drawing of the Corsair K100 RGB | not yet run |
-| 33 Drawing of the Apex Pro | not yet run |
+| 32 Fire, aurora, gradient, heat map and sparks of the Corsair K100 RGB | not yet run |
+| 33 Lights on the drawing of the Corsair K100 RGB | not yet run |
+| 34 Drawing of the Apex Pro | not yet run |

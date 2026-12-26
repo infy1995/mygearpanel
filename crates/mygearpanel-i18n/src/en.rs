@@ -265,7 +265,8 @@ pub(crate) const EN: Strings = Strings {
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
         keyboard and replaces the colors of single keys. \
         Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\". \
-        Color cycle, Wave and Spiral cover your colors, all other effects start from them.",
+        Gradient, Color cycle, Aurora, Wave, Spiral and Fire cover your colors, all other effects start from them. \
+        The effects with a small keyboard answer to the keys you press.",
     whole_keyboard: "Whole keyboard",
     parts_selected,
     several_colors: "several colors",
@@ -280,6 +281,11 @@ pub(crate) const EN: Strings = Strings {
     effect_sweep: "Sweep",
     effect_spiral: "Spiral",
     effect_twinkle: "Twinkle",
+    effect_fire: "Fire",
+    effect_aurora: "Aurora",
+    effect_gradient: "Gradient",
+    effect_heat_map: "Heat map",
+    effect_sparks: "Sparks",
     effect_speed: "Speed",
     speed_slow: "Slow",
     speed_normal: "Normal",
@@ -294,6 +300,8 @@ pub(crate) const EN: Strings = Strings {
     wave_two_colors: "Two colors",
     effect_color: "Effect color",
     effect_second_color: "Second effect color",
+    color_of_rare_keys: "Pressed rarely",
+    color_of_frequent_keys: "Pressed often",
     effect_all: "Include edge, logo and wheel",
     part_profile: "Profile",
     part_wheel_ring: "Ring",
