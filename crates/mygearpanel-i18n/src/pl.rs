@@ -271,7 +271,10 @@ pub(crate) const PL: Strings = Strings {
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
         Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”. \
         Gradient, Zmiana kolorów, Zorza, Fala, Spirala i Ogień zasłaniają Twoje kolory, pozostałe efekty z nich korzystają. \
-        Efekty z małą klawiaturą reagują na naciskane klawisze.",
+        Efekty z małą klawiaturą reagują na naciskane klawisze. Rysunek pokazuje przykładowe naciśnięcia, \
+        dopóki nie naciśniesz klawisza, gdy to okno jest aktywne. Potem świeci tak jak klawiatura. \
+        Nigdy nie pokazuje tego, co piszesz w innych oknach, i niczego nie zapisuje. \
+        Po takim pisaniu czeka do około 5 sekund, a Mapa ciepła około minuty.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
     several_colors: "różne kolory",

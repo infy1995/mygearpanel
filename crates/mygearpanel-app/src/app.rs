@@ -22,12 +22,14 @@ use crate::data_file::FileProblem;
 use crate::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown, VendorApp,
 };
+use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::key_actions::{KeyAction, KeyPress};
 use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page::{self, ControlledLights, LightsView};
 use crate::keys_page;
+use crate::light_preview::Presses;
 use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
@@ -159,12 +161,20 @@ impl UpdateState {
 }
 
 /// Everything the app shows.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
     /// The page shown.
     pub page: Page,
     /// Whether the window is on the screen: not hidden and not minimized.
     pub window_visible: bool,
+    /// Whether the window has the keyboard focus.
+    pub window_focused: bool,
+    /// Whether the desktop is locked or the computer is asleep.
+    pub session_paused: bool,
     /// The language of every text.
     pub language: Language,
     /// Connected devices, in the order found.
@@ -214,6 +224,13 @@ pub struct Model {
     /// Which controls of the lights of the selected keyboard the user asked
     /// for.
     pub lights_view: Option<LightsView>,
+    /// The keyboard and the effect in view whose sample presses ended, because
+    /// the user pressed a key. It goes when something else is in view.
+    pub pressed_effect: Option<(DeviceKey, EffectKind)>,
+    /// The lights that the keyboard shows after the last key. They tell what the
+    /// user typed, so they go as soon as the effect is not in view or the
+    /// window loses the keyboard focus.
+    pub lights_picture: Option<LightsPicture>,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
     /// The key whose macro is being recorded. Only the device worker knows
@@ -367,6 +384,9 @@ pub enum Msg {
     /// MyGearPanel drew this last on the OLED display the page draws; `None`
     /// if it draws nothing on it.
     OledChanged(Option<OledPicture>),
+    /// A keyboard shows this after a key was pressed while its effect is in
+    /// view; `None` if that does not follow the keys any more.
+    LightsChanged(Option<LightsPicture>),
     /// The user changed whether or how MyGearPanel controls a keyboard.
     ChangeControl(DeviceKey, ControlChange),
     /// The user did something with the profiles of a keyboard, on the page or
@@ -385,8 +405,8 @@ pub enum Msg {
     SessionPaused(bool),
     /// The window came on the screen (`true`), or was hidden or minimized.
     WindowVisible(bool),
-    /// The window lost the keyboard focus while a macro was recorded.
-    FocusLost,
+    /// The window got the keyboard focus (`true`) or lost it.
+    WindowFocused(bool),
 }
 
 /// Work that [`update`] asks the caller to start.
@@ -482,6 +502,27 @@ pub enum HelpTopic {
 
 /// Changes `model` for `msg`.
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
+    let effect = change(model, msg);
+    forget_pressed_keys(model);
+    effect
+}
+
+/// Drops what tells of pressed keys and may not be shown any more.
+fn forget_pressed_keys(model: &mut Model) {
+    if model.pressed_effect.is_none() && model.lights_picture.is_none() {
+        return;
+    }
+    let in_view = effect_in_view(model);
+    model
+        .pressed_effect
+        .take_if(|pressed| Some(*pressed) != in_view);
+    let is_typed_here = is_typed_here(model);
+    model
+        .lights_picture
+        .take_if(|picture| !is_typed_here || Some((picture.device, picture.kind)) != in_view);
+}
+
+fn change(model: &mut Model, msg: Msg) -> Effect {
     match msg {
         Msg::CheckForUpdates => check_for_updates(model),
         Msg::UpdateChecked(result) => {
@@ -571,16 +612,15 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
             update_oled(model, device, |cfg| cfg.toggle_metric(metric))
         }
         Msg::OledChanged(picture) => show_oled(model, picture),
+        Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
         Msg::Profile(device, msg) => change_profile(model, device, msg),
         Msg::Drawing(msg) => change_drawing(model, &msg),
         Msg::ShowLights(shown) => show_lights(model, shown),
         Msg::Keys(msg) => change_keys(model, &msg),
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
-        Msg::SessionPaused(paused) => Effect::SetSessionPaused(paused),
-        // What is typed elsewhere must not be recorded.
-        Msg::FocusLost if model.recording.is_some() => Effect::StopRecording,
-        Msg::FocusLost => Effect::None,
+        Msg::SessionPaused(paused) => session_paused(model, paused),
+        Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
     }
 }
@@ -595,6 +635,34 @@ fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
 fn window_visible(model: &mut Model, visible: bool) -> Effect {
     model.window_visible = visible;
     close_what_is_open(model);
+    Effect::None
+}
+
+/// Follows the desktop session, which is locked or asleep while `paused`.
+const fn session_paused(model: &mut Model, paused: bool) -> Effect {
+    model.session_paused = paused;
+    Effect::SetSessionPaused(paused)
+}
+
+/// Notes whether the window is `focused`. What is typed elsewhere must not be
+/// recorded.
+const fn window_focused(model: &mut Model, focused: bool) -> Effect {
+    model.window_focused = focused;
+    if !focused && model.recording.is_some() {
+        return Effect::StopRecording;
+    }
+    Effect::None
+}
+
+/// Shows `picture`, the lights of a keyboard after a key was pressed, unless
+/// something else came into view meanwhile.
+fn show_pressed_keys(model: &mut Model, picture: Option<LightsPicture>) -> Effect {
+    let in_view = effect_in_view(model).filter(|_| is_typed_here(model));
+    let picture = picture.filter(|picture| Some((picture.device, picture.kind)) == in_view);
+    if picture.is_some() {
+        model.pressed_effect = in_view;
+    }
+    model.lights_picture = picture;
     Effect::None
 }
 
@@ -644,7 +712,7 @@ fn select_device(model: &mut Model, index: usize) {
 }
 
 /// Shows the tab at `index` of the selected device. A recording ends when its
-/// tab is left or the window loses the focus ([`Msg::FocusLost`]); the device
+/// tab is left or the window loses the focus ([`Msg::WindowFocused`]); the device
 /// worker sees itself when the page is left or the window hidden.
 fn select_tab(model: &mut Model, index: usize) -> Effect {
     if index >= selected_device_tab_count(model) {
@@ -682,6 +750,37 @@ pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
     let view = model.device_views.get(model.selected_device)?;
     let tab = device_tabs(view).get(model.selected_tab).copied();
     (tab == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
+}
+
+/// Returns the keyboard whose effect the user sees on its page, and the effect.
+fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
+    let Shown::Device(key) = shown(model) else {
+        return None;
+    };
+    let view = model.device_views.get(model.selected_device)?;
+    let tab = device_tabs(view).get(model.selected_tab).copied();
+    if tab != Some(DeviceTab::Lighting) || view.connection.is_none() {
+        return None;
+    }
+    view.controlled_layout()?;
+    let control = model.preferences.control_config(key);
+    let is_shown = control.enabled && controlled_lights(model, &control).shows_effect();
+    is_shown.then_some((key, control.effect.kind))
+}
+
+/// Returns the keyboard whose lights the page may show as they follow the
+/// pressed keys, for the device worker: its effect is in view, and what the user
+/// types goes to this window anyway.
+#[must_use]
+pub fn lights_in_view(model: &Model) -> Option<DeviceKey> {
+    let (key, _) = effect_in_view(model).filter(|_| is_typed_here(model))?;
+    Some(key)
+}
+
+/// Tells whether what the user types goes to this window, and not to another
+/// one or the lock screen.
+const fn is_typed_here(model: &Model) -> bool {
+    model.window_focused && !model.session_paused
 }
 
 /// Describes what the app shows outside its window: one taskbar widget per
@@ -727,8 +826,8 @@ pub fn shell_state(model: &Model) -> ShellState<Msg> {
         on_session_resumed: Some(Msg::SessionPaused(false)),
         on_window_visible: Some(Msg::WindowVisible(true)),
         on_window_hidden: Some(Msg::WindowVisible(false)),
-        // Nobody else needs it, so nothing happens on the other changes.
-        on_focus_lost: model.recording.map(|_| Msg::FocusLost),
+        on_focus_gained: Some(Msg::WindowFocused(true)),
+        on_focus_lost: Some(Msg::WindowFocused(false)),
         menu: vec![
             MenuItem {
                 label: strings.tray_open.to_owned(),
@@ -1581,6 +1680,22 @@ fn main_page(model: &Model) -> Element<Msg> {
     shell(model, sections)
 }
 
+/// Returns what the page shows of the lights of the selected keyboard, which
+/// `control` is for.
+fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> ControlledLights<'a> {
+    let presses = match &model.lights_picture {
+        Some(picture) => Presses::Real(picture),
+        None if model.pressed_effect.is_some() => Presses::Over,
+        None => Presses::Samples,
+    };
+    ControlledLights {
+        control,
+        selection: &model.selection,
+        shown: model.lights_view,
+        presses,
+    }
+}
+
 /// Returns what the tab `active` of `view` shows.
 fn tab_content(
     model: &Model,
@@ -1603,11 +1718,9 @@ fn tab_content(
         }
         DeviceTab::Lighting => {
             let lighting = shown_lighting(model, view);
-            let lights = control.as_ref().map(|control| ControlledLights {
-                control,
-                selection: &model.selection,
-                shown: model.lights_view,
-            });
+            let lights = control
+                .as_ref()
+                .map(|control| controlled_lights(model, control));
             keyboard_page::lighting_tab(view, lighting, lights, keyboard, strings)
         }
         DeviceTab::Keys => {

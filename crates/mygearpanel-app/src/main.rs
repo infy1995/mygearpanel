@@ -106,7 +106,6 @@ fn main() -> ExitCode {
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
     use mygearpanel_app::data_file::FileProblem;
-    use mygearpanel_app::devices::Shown;
     use mygearpanel_app::preferences::Preferences;
     use mygearpanel_app::wake;
     use mygearpanel_ui::Theme;
@@ -176,8 +175,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     model.searching = true;
     let (commands, worker_input) = split_channel(wake::channel());
     let mut worker = None;
-    let mut shown = Shown::default();
-    let mut oled_in_view = None;
+    let mut told = ToldView::default();
     let initial_oled = model.preferences.oled_configs().clone();
     let initial_control = model.preferences.control_configs();
     let result = mygearpanel_win::run_app(
@@ -205,7 +203,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 simulated,
             );
             if let Some(commands) = &commands {
-                report_view(model, commands, &mut shown, &mut oled_in_view);
+                report_view(model, commands, &mut told);
             }
         },
         app::view,
@@ -218,27 +216,36 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     Ok(result?)
 }
 
-/// Tells the device worker what the user sees when that is no longer what it
-/// was told last: `shown` and `oled_in_view`.
+/// What the device worker was told last of what the user sees.
 #[cfg(windows)]
-fn report_view(
-    model: &mygearpanel_app::app::Model,
-    commands: &CommandSender,
-    shown: &mut mygearpanel_app::devices::Shown,
-    oled_in_view: &mut Option<mygearpanel_app::settings_store::DeviceKey>,
-) {
+#[derive(Default)]
+struct ToldView {
+    shown: mygearpanel_app::devices::Shown,
+    oled: Option<mygearpanel_app::settings_store::DeviceKey>,
+    lights: Option<mygearpanel_app::settings_store::DeviceKey>,
+}
+
+/// Tells the device worker what the user sees when that is no longer what it
+/// was `told` last.
+#[cfg(windows)]
+fn report_view(model: &mygearpanel_app::app::Model, commands: &CommandSender, told: &mut ToldView) {
     use mygearpanel_app::app;
     use mygearpanel_app::devices::Command;
 
     let now_shown = app::shown(model);
-    if now_shown != *shown {
-        *shown = now_shown;
+    if now_shown != told.shown {
+        told.shown = now_shown;
         let _ = commands.send(Command::SetShown(now_shown));
     }
     let now_in_view = app::oled_in_view(model);
-    if now_in_view != *oled_in_view {
-        *oled_in_view = now_in_view;
+    if now_in_view != told.oled {
+        told.oled = now_in_view;
         let _ = commands.send(Command::SetOledInView(now_in_view));
+    }
+    let now_in_view = app::lights_in_view(model);
+    if now_in_view != told.lights {
+        told.lights = now_in_view;
+        let _ = commands.send(Command::SetLightsInView(now_in_view));
     }
 }
 

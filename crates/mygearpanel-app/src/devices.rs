@@ -65,6 +65,7 @@ use mygearpanel_ui::Proxy;
 use crate::app::Msg;
 use crate::control::{ControlConfig, Output};
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::effects::LightsPicture;
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
     OledInterval, OledMetric, OledPicture, OledSnapshot, render_oled_frame_shifted,
@@ -168,6 +169,12 @@ const RESTART_TIME: Duration = Duration::from_secs(5);
 /// others or the commands.
 const DRAIN_LIMIT: usize = 32;
 
+/// When the worker did not look at the keys for longer than this, a key may
+/// have been pressed in another window or on the desktop of an administrator
+/// prompt, though ours is in front again: nobody goes there, types and comes
+/// back faster.
+const LATE_EVENTS: Duration = Duration::from_millis(100);
+
 /// Something the UI asks the worker to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -197,6 +204,9 @@ pub enum Command {
     SetShown(Shown),
     /// The page draws the OLED display of this device now, or none.
     SetOledInView(Option<DeviceKey>),
+    /// The page shows the effect of this keyboard now, in the window with the
+    /// keyboard focus, or of none.
+    SetLightsInView(Option<DeviceKey>),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -394,6 +404,22 @@ pub trait Environment {
         true
     }
 
+    /// Tells whether what the user types goes to a window of this program. The
+    /// default does not know, so it says no.
+    fn is_app_in_front(&self) -> bool {
+        false
+    }
+
+    /// Tells whether the user lets Windows show animations.
+    fn shows_animations(&self) -> bool {
+        true
+    }
+
+    /// Tells how long the worker is busy with the turn that began at `start`.
+    fn time_since(&self, start: Instant) -> Duration {
+        start.elapsed()
+    }
+
     /// Reads the requested OS telemetry metrics for active OLED displays.
     fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
         WorkerTelemetrySample::default()
@@ -548,6 +574,16 @@ impl Environment for SystemEnvironment {
             .collect();
         // The log must not tell of keys, so the error goes no further.
         mygearpanel_win::send_input(&inputs).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn is_app_in_front(&self) -> bool {
+        mygearpanel_win::is_app_in_front()
+    }
+
+    #[cfg(windows)]
+    fn shows_animations(&self) -> bool {
+        mygearpanel_win::shows_animations()
     }
 
     #[cfg(windows)]
@@ -948,6 +984,14 @@ pub struct Worker<E, S> {
     shown: Shown,
     /// The device whose OLED display the page draws now.
     oled_in_view: Option<DeviceKey>,
+    /// The keyboard whose effect the page shows now, in the window with the
+    /// keyboard focus.
+    lights_in_view: Option<DeviceKey>,
+    /// The picture of its lights that the page has.
+    lights_reported: Option<LightsPicture>,
+    /// Whether its waiting events may be from before its effect came into view,
+    /// or from a time when the worker was busy. They are not for the page then.
+    has_late_events: bool,
     /// The time of the current turn.
     now: Instant,
     log: EventLog,
@@ -994,6 +1038,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             session_paused: false,
             shown: Shown::default(),
             oled_in_view: None,
+            lights_in_view: None,
+            lights_reported: None,
+            has_late_events: false,
             now,
             log: EventLog::off(now),
             unsupported: BTreeSet::new(),
@@ -1152,6 +1199,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.refresh_oleds(now);
         self.run_controls();
         self.report_oled();
+        self.report_lights();
+        self.has_late_events |= self.is_late();
         if self.stopped {
             // The UI may have sent a last change while the worker was busy.
             self.take_commands(commands);
@@ -1175,7 +1224,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .filter_map(|&(_, watch)| watch),
         );
         let vendor_app_end = handles.len();
-        let timeout = if self.events_waiting || self.rescan_due {
+        let looks_again = self.events_waiting || self.rescan_due || self.expects_late_events();
+        let timeout = if looks_again {
             Some(Duration::ZERO)
         } else {
             self.next_deadline()
@@ -1309,6 +1359,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::SetOledInView(device) => {
                 self.oled_in_view = device;
+                return;
+            }
+            Command::SetLightsInView(device) => {
+                self.set_lights_in_view(device);
                 return;
             }
             Command::WindowShown => {
@@ -1460,6 +1514,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for index in 0..self.slots.len() {
             let drained = (0..DRAIN_LIMIT).any(|_| !self.poll_device(index));
             self.events_waiting |= !drained;
+            if drained && self.lights_in_view == Some(self.slots[index].key) {
+                self.has_late_events = false;
+            }
         }
     }
 
@@ -3017,6 +3074,12 @@ mod tests {
         outputs: Vec<Output>,
         /// Whether Windows takes nothing.
         refuses_output: bool,
+        /// Whether another program has the keyboard focus.
+        is_behind: bool,
+        /// Whether Windows shows no animations.
+        stands_still: bool,
+        /// How long every turn takes.
+        turn_time: Duration,
     }
 
     impl Environment for FakeEnvironment {
@@ -3105,6 +3168,18 @@ mod tests {
                 self.outputs.extend_from_slice(outputs);
             }
             !self.refuses_output
+        }
+
+        fn is_app_in_front(&self) -> bool {
+            !self.is_behind
+        }
+
+        fn shows_animations(&self) -> bool {
+            !self.stands_still
+        }
+
+        fn time_since(&self, _start: Instant) -> Duration {
+            self.turn_time
         }
 
         fn sample_telemetry(&mut self, _request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
@@ -9641,6 +9716,376 @@ mod tests {
         let next = harness.worker.slots[0].controlled.wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "the timer ended");
+    }
+
+    impl Harness {
+        /// Tells the worker whether the page shows the effect, in the window
+        /// with the keyboard focus, from its next turn on.
+        fn look_at_lights(&self, is_in_view: bool) {
+            let command = Command::SetLightsInView(is_in_view.then_some(KEPT_KEY));
+            self.commands.send(command).unwrap();
+        }
+
+        /// Takes the lights reported for the page since the last call.
+        fn take_lights(&self) -> Vec<Option<LightFrame>> {
+            let messages = self.take_messages().into_iter();
+            let pictures = messages.filter_map(|msg| match msg {
+                Msg::LightsChanged(picture) => Some(picture.map(|picture| *picture.frame)),
+                _ => None,
+            });
+            pictures.collect()
+        }
+    }
+
+    /// Starts a worker whose keyboard shows the effect `text`, with that on the
+    /// page, and presses A at three seconds.
+    fn pressed_harness(dir: &TempDir, text: &str) -> (Harness, Arc<Mutex<KeptState>>) {
+        let (mut harness, state) = effect_harness(dir, text);
+        harness.look_at_lights(true);
+        harness.turn_at(Duration::from_millis(2500));
+        type_a(&mut harness, &state, 1);
+        assert_eq!(harness.take_lights().len(), 1);
+        (harness, state)
+    }
+
+    #[test]
+    fn page_gets_the_lights_of_the_keyboard_after_a_press() {
+        for text in ["glow 3", "ripple 1", "sparks 2", "heat #00ff00 #ff0000"] {
+            let dir = TempDir::new("page-lights");
+            let (mut harness, state) = effect_harness(&dir, text);
+            let log = dir.0.join("log.txt");
+            harness.worker.log_to(&log, LOG_LIMIT).unwrap();
+            let before = fs::read_to_string(&log).unwrap();
+            let own = state.lock().unwrap().frame.clone();
+            harness.look_at_lights(true);
+            run_timers(&mut harness, &state, 2100, 2900);
+            assert_eq!(harness.take_lights(), [], "{text}: no key was pressed");
+
+            type_a(&mut harness, &state, 1);
+
+            assert_eq!(harness.take_lights(), [state.lock().unwrap().frame.clone()]);
+            let mut pictures = 0;
+            for step in 1..1400 {
+                let shown = run_timers(&mut harness, &state, 3000 + step * 50, 3001 + step * 50);
+                let lights = harness.take_lights();
+                assert_eq!(lights.len(), shown, "{text}: only what is new");
+                if let Some(last) = lights.last() {
+                    assert_eq!(*last, state.lock().unwrap().frame, "{text}");
+                }
+                pictures += shown;
+            }
+            assert!(pictures > 5, "{text}: {pictures}");
+            assert_eq!(state.lock().unwrap().frame, own, "{text}");
+            assert_eq!(fs::read_to_string(&log).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn page_gets_no_lights_while_the_user_does_not_type_on_it() {
+        type Prepare = fn(&mut Harness);
+        let ways: [(&str, Prepare); 6] = [
+            ("nothing in view", |_| {}),
+            ("another tab, page or window", |harness| {
+                harness.show(Shown::Device(KEPT_KEY));
+                harness.look_at_lights(true);
+                harness.turn_at(Duration::from_millis(2100));
+                harness.look_at_lights(false);
+            }),
+            ("another keyboard", |harness| {
+                let command = Command::SetLightsInView(Some(OLED_KEY));
+                harness.commands.send(command).unwrap();
+            }),
+            ("the focus is lost, but not yet reported", |harness| {
+                harness.look_at_lights(true);
+                harness.worker.environment.is_behind = true;
+            }),
+            ("no animations in Windows", |harness| {
+                harness.look_at_lights(true);
+                harness.worker.environment.stands_still = true;
+            }),
+            ("locked", |harness| {
+                harness.look_at_lights(true);
+                let command = Command::SetSessionPaused(true);
+                harness.commands.send(command).unwrap();
+            }),
+        ];
+        for (way, prepare) in ways {
+            for text in ["glow 3", "ripple 3", "sparks 3", "heat"] {
+                let dir = TempDir::new("page-no-lights");
+                let (mut harness, state) = effect_harness(&dir, text);
+                prepare(&mut harness);
+                harness.turn_at(Duration::from_millis(2200));
+
+                type_a(&mut harness, &state, 5);
+                run_timers(&mut harness, &state, 3100, 4000);
+
+                assert_eq!(harness.take_lights(), [], "{text}: {way}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_gets_no_lights_of_effects_that_do_not_follow_the_keys() {
+        for text in ["static", "wave", "rain", "twinkle"] {
+            let dir = TempDir::new("page-other-lights");
+            let (mut harness, state) = effect_harness(&dir, text);
+            harness.look_at_lights(true);
+            harness.turn_at(Duration::from_millis(2500));
+
+            type_a(&mut harness, &state, 3);
+            run_timers(&mut harness, &state, 3100, 4000);
+
+            assert_eq!(harness.take_lights(), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn lights_for_the_page_stop_at_once_and_wait_for_the_next_press_there() {
+        let dir = TempDir::new("page-lights-stop");
+        let (mut harness, state) = pressed_harness(&dir, "ripple 1");
+
+        harness.look_at_lights(false);
+        type_a(&mut harness, &state, 2);
+        assert!(run_timers(&mut harness, &state, 3050, 3500) > 3);
+        assert_eq!(harness.take_lights(), [None]);
+        assert_eq!(harness.worker.lights_reported, None);
+
+        // Back before the rings are gone: they were made elsewhere.
+        harness.look_at_lights(true);
+        run_timers(&mut harness, &state, 3500, 3600);
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_millis(3700),
+        );
+        run_timers(&mut harness, &state, 3750, 4900);
+        assert_eq!(harness.take_lights(), []);
+        run_timers(&mut harness, &state, 5100, 9000);
+        harness.take_lights();
+        play(
+            &mut harness,
+            &state,
+            &[InputEvent::Typed(A)],
+            Duration::from_secs(9),
+        );
+        assert_eq!(harness.take_lights(), [state.lock().unwrap().frame.clone()]);
+    }
+
+    #[test]
+    fn lights_for_the_page_are_taken_back_when_they_end_in_view() {
+        type End = fn(&mut Harness);
+        let ways: [(&str, End); 4] = [
+            ("control given back", |harness| {
+                harness.set_control(false, WheelAction::Nothing);
+            }),
+            ("locked", |harness| {
+                let command = Command::SetSessionPaused(true);
+                harness.commands.send(command).unwrap();
+            }),
+            ("another window", |harness| {
+                harness.worker.environment.is_behind = true;
+            }),
+            ("another effect", |harness| {
+                harness.send_control(with_effect("glow 1"));
+            }),
+        ];
+        for (way, end) in ways {
+            let dir = TempDir::new("page-lights-end");
+            let (mut harness, state) = pressed_harness(&dir, "ripple 1");
+
+            end(&mut harness);
+            run_timers(&mut harness, &state, 3100, 4000);
+
+            assert_eq!(harness.take_lights(), [None], "{way}");
+        }
+    }
+
+    #[test]
+    fn lights_for_the_page_never_tell_what_was_typed_elsewhere() {
+        let dir = TempDir::new("page-lights-elsewhere");
+        let (mut harness, state) = effect_harness(&dir, "heat");
+        type_a(&mut harness, &state, 10);
+        harness.look_at_lights(true);
+        harness.turn_at(Duration::from_millis(3900));
+        let other = [InputEvent::Typed(PartId(5))];
+
+        play(&mut harness, &state, &other, Duration::from_secs(4));
+        run_timers(&mut harness, &state, 4050, 30_000);
+        assert_eq!(harness.take_lights(), []);
+
+        // The keys from elsewhere are cold.
+        run_timers(&mut harness, &state, 30_001, 62_000);
+        harness.take_lights();
+        play(&mut harness, &state, &other, Duration::from_secs(63));
+        let shown = harness.take_lights().pop().flatten().unwrap();
+        assert_eq!(shown.color(A), ControlConfig::default().color);
+        assert_ne!(shown.color(PartId(5)), ControlConfig::default().color);
+    }
+
+    #[test]
+    fn keys_typed_elsewhere_stay_private_at_a_slower_speed() {
+        let dir = TempDir::new("page-lights-speed");
+        let (mut harness, state) = effect_harness(&dir, "ripple 3");
+        type_a(&mut harness, &state, 1);
+        harness.look_at_lights(true);
+        harness.send_control(with_effect("ripple 1"));
+        harness.turn_at(Duration::from_millis(3050));
+        let typed = [InputEvent::Typed(PartId(5))];
+        play(&mut harness, &state, &typed, Duration::from_millis(3100));
+
+        run_timers(&mut harness, &state, 3150, 5200);
+        play(&mut harness, &state, &typed, Duration::from_millis(5200));
+        run_timers(&mut harness, &state, 5201, 7500);
+
+        assert_eq!(harness.take_lights(), []);
+    }
+
+    #[test]
+    fn keys_typed_elsewhere_stay_private_as_long_as_they_change_a_picture() {
+        // With the time after which the first key does not show by itself.
+        for (text, faded) in [
+            ("glow 1", 1500),
+            ("glow 2", 800),
+            ("glow 3", 400),
+            ("ripple 1", 2000),
+            ("ripple 2", 1400),
+            ("ripple 3", 900),
+        ] {
+            let dir = TempDir::new("page-lights-wake");
+            let (mut harness, state) = effect_harness(&dir, text);
+            harness.look_at_lights(true);
+            harness.turn_at(Duration::from_millis(2500));
+            harness.worker.environment.is_behind = true;
+            let other = [InputEvent::Typed(PartId(5))];
+            play(&mut harness, &state, &other, Duration::from_secs(3));
+            harness.worker.environment.is_behind = false;
+            let typed = [InputEvent::Typed(A)];
+            let limit = with_effect(text).effect.press_time();
+            let limit = 3000 + u64::try_from(limit.as_millis()).unwrap();
+
+            let early = 3000 + faded + 50;
+            play(&mut harness, &state, &typed, Duration::from_millis(early));
+            run_timers(&mut harness, &state, early + 1, limit - 1);
+            assert_eq!(harness.take_lights(), [], "{text}");
+
+            play(
+                &mut harness,
+                &state,
+                &typed,
+                Duration::from_millis(limit + 60),
+            );
+            assert!(!harness.take_lights().is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn keys_typed_before_the_page_came_into_view_stay_private() {
+        for (was_in_view, presses) in [
+            (false, 1),
+            (false, DRAIN_LIMIT + 1),
+            (true, 1),
+            (true, DRAIN_LIMIT + 1),
+        ] {
+            let dir = TempDir::new("page-lights-late");
+            let (mut harness, state) = effect_harness(&dir, "ripple 1");
+            harness.look_at_lights(was_in_view);
+            harness.turn_at(Duration::from_millis(2500));
+            let typed = vec![InputEvent::Typed(PartId(5)); presses];
+
+            // The worker was busy while the user typed in another window and
+            // came back.
+            harness.look_at_lights(false);
+            harness.look_at_lights(true);
+            play(&mut harness, &state, &typed, Duration::from_secs(3));
+            run_timers(&mut harness, &state, 3001, 9000);
+
+            let way = format!("{presses} presses, in view before: {was_in_view}");
+            assert_eq!(harness.take_lights(), [], "{way}");
+            let typed = [InputEvent::Typed(A)];
+            play(&mut harness, &state, &typed, Duration::from_secs(9));
+            assert_eq!(harness.take_lights().len(), 1, "{way}");
+        }
+    }
+
+    #[test]
+    fn keys_typed_while_the_worker_was_busy_stay_private() {
+        let busy = LATE_EVENTS + Duration::from_millis(1);
+        for is_same_turn in [false, true] {
+            let dir = TempDir::new("page-lights-busy");
+            let (mut harness, state) = effect_harness(&dir, "ripple 1");
+            harness.look_at_lights(true);
+            harness.turn_at(Duration::from_millis(2500));
+            harness.worker.environment.turn_time = busy;
+            if !is_same_turn {
+                harness.turn_at(Duration::from_millis(2900));
+                harness.worker.environment.turn_time = Duration::ZERO;
+            }
+
+            type_a(&mut harness, &state, 1);
+            harness.worker.environment.turn_time = Duration::ZERO;
+            run_timers(&mut harness, &state, 3001, 9000);
+
+            assert_eq!(harness.take_lights(), [], "same turn: {is_same_turn}");
+            let typed = [InputEvent::Typed(A)];
+            play(&mut harness, &state, &typed, Duration::from_secs(9));
+            assert_eq!(harness.take_lights().len(), 1);
+        }
+    }
+
+    #[test]
+    fn worker_that_was_busy_looks_for_late_keys_before_it_sleeps() {
+        let dir = TempDir::new("page-lights-no-sleep");
+        let (mut harness, _state) = effect_harness(&dir, "ripple 1");
+        let last_timeout = |harness: &Harness| {
+            let waits = harness.worker.environment.waits.lock().unwrap();
+            waits.last().unwrap().timeout
+        };
+        harness.worker.environment.turn_time = LATE_EVENTS + Duration::from_millis(1);
+        harness.turn_at(Duration::from_millis(2100));
+        assert_ne!(last_timeout(&harness), Some(Duration::ZERO), "no page");
+
+        harness.look_at_lights(true);
+        harness.turn_at(Duration::from_millis(2200));
+        assert_eq!(last_timeout(&harness), Some(Duration::ZERO));
+
+        harness.worker.environment.turn_time = Duration::ZERO;
+        harness.turn_at(Duration::from_millis(2300));
+        assert_ne!(last_timeout(&harness), Some(Duration::ZERO));
+
+        // A page of a keyboard that is gone keeps nobody awake.
+        let command = Command::SetLightsInView(Some(OLED_KEY));
+        harness.commands.send(command).unwrap();
+        harness.turn_at(Duration::from_millis(2400));
+        assert_ne!(last_timeout(&harness), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn lights_are_taken_back_when_the_page_was_left_for_a_moment() {
+        let dir = TempDir::new("page-lights-moment");
+        let (mut harness, state) = pressed_harness(&dir, "ripple 1");
+
+        harness.look_at_lights(false);
+        harness.look_at_lights(true);
+        harness.turn_at(Duration::from_millis(3100));
+        run_timers(&mut harness, &state, 3150, 4000);
+
+        assert_eq!(harness.take_lights(), [None]);
+    }
+
+    #[test]
+    fn lights_for_the_page_go_on_with_other_options_and_hide_their_colors() {
+        let dir = TempDir::new("page-lights-options");
+        let (mut harness, _state) = pressed_harness(&dir, "ripple 1");
+
+        harness.send_control(with_effect("ripple #00ff00 1"));
+        harness.turn_at(Duration::from_millis(3200));
+
+        let messages = harness.take_messages();
+        assert_eq!(
+            format!("{messages:?}"),
+            "[LightsChanged(Some(LightsPicture))]"
+        );
     }
 
     #[test]

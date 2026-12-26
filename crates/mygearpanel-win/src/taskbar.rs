@@ -828,7 +828,7 @@ fn cloaked(hwnd: HWND) -> bool {
 }
 
 /// Returns the id of the process that made `hwnd`.
-fn process_of(hwnd: HWND) -> u32 {
+pub(crate) fn process_of(hwnd: HWND) -> u32 {
     let mut process = 0;
     // SAFETY: `process` is a valid place for the result.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process)) };

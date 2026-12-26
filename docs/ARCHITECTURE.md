@@ -294,7 +294,27 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   and at the exit; after a crash the keyboard takes it back itself. The events of
   such a keyboard contain every key press. They stay in the driver and the worker,
   except for a recorded macro, are never logged, and their `Debug` output does not
-  show the key. A macro does not show its keys there either.
+  show the key. A macro does not show its keys there either. For an effect that
+  follows the keys the page gets the colors that the worker sent to the keyboard
+  (`Msg::LightsChanged`), which tell of the keys too, so the worker sends them only
+  while the user types on that page: MyGearPanel controls the keyboard, its effect is
+  in view in the window with the keyboard focus (`app::lights_in_view`,
+  `Command::SetLightsInView`), the desktop is not locked, and Windows says that
+  the window in front is ours (`Environment::is_app_in_front`), because the report of a lost
+  focus may come late. On Windows that also asks whether the user's input goes to our
+  desktop, because an administrator prompt has one of its own and Windows does not document
+  what is in front then. An event does not tell when it happened, so the
+  events that wait when the effect comes into view, or after the worker was busy for more
+  than `LATE_EVENTS`, count as typed elsewhere until the keyboard was drained once. The
+  view starts with the first key pressed there and waits
+  while a key pressed elsewhere may still change a picture, even when it does not
+  show itself (`LightEffect::press_time`: up to 5 seconds, with a heat map
+  about a minute). With animations off in Windows it does not start, and the drawing
+  stands still. The app drops the last picture (`Model::lights_picture`) as soon as the
+  focus or the view is lost, takes none that comes later, and `Debug` output hides the colors. That needs
+  no timer, no second run of the engine and nothing more sent to the keyboard: the
+  drawing gets a picture only when the keyboard got one. Until the first
+  key it plays sample presses itself (`light_preview.rs`).
   The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
   iCUE, up to 25 a second. If iCUE runs as administrator or for another user,

@@ -266,7 +266,10 @@ pub(crate) const EN: Strings = Strings {
         keyboard and replaces the colors of single keys. \
         Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\". \
         Gradient, Color cycle, Aurora, Wave, Spiral and Fire cover your colors, all other effects start from them. \
-        The effects with a small keyboard answer to the keys you press.",
+        The effects with a small keyboard answer to the keys you press. The drawing shows sample presses \
+        until you press a key while this window is active, then the lights of the keyboard. \
+        It never shows what you type in other windows, and saves nothing of it. \
+        After such typing it waits for up to about 5 seconds, with Heat map about a minute.",
     whole_keyboard: "Whole keyboard",
     parts_selected,
     several_colors: "several colors",

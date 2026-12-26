@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use mygearpanel_ui::shell::{ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
@@ -20,6 +20,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
+use windows::Win32::System::StationsAndDesktops::{
+    GetThreadDesktop, GetUserObjectInformationW, UOI_IO,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     SetProcessDpiAwarenessContext,
@@ -51,7 +55,7 @@ use crate::paint::{
     PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, window_dpi,
 };
 use crate::taskbar::{
-    TaskbarWidgets, WM_APP_WIDGET, WidgetAction, is_taskbar_created, taskbar_created,
+    TaskbarWidgets, WM_APP_WIDGET, WidgetAction, is_taskbar_created, process_of, taskbar_created,
 };
 use crate::taskbar_watch::{Settling, TaskbarWatch, WM_APP_TASKBAR_CHANGED};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
@@ -340,6 +344,7 @@ where
         let mut state = state.borrow_mut();
         state.update_shell();
         state.follow_visibility(hwnd);
+        state.follow_focus(hwnd);
     }
 
     let result = message_loop();
@@ -694,6 +699,8 @@ struct WindowState<Model, Msg> {
     session: SessionPause,
     /// Whether the app was last told that the window is on the screen.
     visible: bool,
+    /// Whether the app was last told that the window has the keyboard focus.
+    focused: bool,
     /// When [`PICTURE_TIMER`] was started, while it runs.
     picture_since: Option<Instant>,
 }
@@ -722,6 +729,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             tracking_mouse: false,
             session: SessionPause::default(),
             visible: false,
+            focused: false,
             picture_since: None,
         })
     }
@@ -779,6 +787,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         // borrowed; lay out again here instead.
         self.resize(hwnd);
         self.follow_visibility(hwnd);
+        self.follow_focus(hwnd);
     }
 
     /// Hides the window; the app keeps running.
@@ -787,6 +796,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         // visibility, not an error.
         let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
         self.follow_visibility(hwnd);
+        self.follow_focus(hwnd);
     }
 
     /// Tells the app when the window came on the screen or left it.
@@ -822,17 +832,35 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.input(hwnd, event);
         }
         if msg == WM_KILLFOCUS {
-            self.tell_focus_lost();
+            self.tell_focus(hwnd, false);
         }
     }
 
-    /// Tells the app that the window lost the keyboard focus, if it asked.
-    fn tell_focus_lost(&mut self) {
-        let state = self.shell_host.current.as_ref();
-        if !self.hooks.closed.get()
-            && let Some(event) = state.and_then(|state| state.on_focus_lost.clone())
-        {
+    /// Tells the app when the window got or lost the keyboard focus. The
+    /// messages about it are missed while the window is busy, e.g. while it is
+    /// being shown or a menu is open.
+    fn follow_focus(&mut self, hwnd: HWND) {
+        self.tell_focus(hwnd, has_focus(hwnd));
+    }
+
+    /// Tells the app whether the window is `focused`, unless it knows.
+    fn tell_focus(&mut self, hwnd: HWND, focused: bool) {
+        if focused == self.focused || self.hooks.closed.get() {
+            return;
+        }
+        // As in `follow_visibility`.
+        let Some(state) = &self.shell_host.current else {
+            return;
+        };
+        self.focused = focused;
+        let event = if focused {
+            state.on_focus_gained.clone()
+        } else {
+            state.on_focus_lost.clone()
+        };
+        if let Some(event) = event {
             self.dispatch(event);
+            invalidate(hwnd);
         }
     }
 
@@ -863,6 +891,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     /// Handles the messages sent through the [`Proxy`] and paints again,
     /// unless one of them (or an earlier one) closed the window for good.
     fn read_proxy(&mut self, hwnd: HWND) {
+        // Some messages are only for a window with the keyboard focus.
+        self.follow_focus(hwnd);
         while !self.hooks.closed.get()
             && let Ok(msg) = self.receiver.try_recv()
         {
@@ -1132,8 +1162,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         };
         // Unlike the foreground window it is known during an unlock, and
         // `WM_SETFOCUS` tells when it comes back.
-        // SAFETY: plain query without arguments.
-        let is_active = unsafe { GetFocus() } == hwnd;
+        let is_active = has_focus(hwnd);
         let is_running = self.picture_since.is_some();
         if is_running || !is_active || self.session.is_paused() || !shows_animations() {
             return;
@@ -1159,6 +1188,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 true
             }
             WM_SETFOCUS => {
+                self.follow_focus(hwnd);
                 invalidate(hwnd);
                 true
             }
@@ -1167,9 +1197,56 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 }
 
+/// Tells whether `hwnd`, a window of this thread, has the keyboard focus.
+fn has_focus(hwnd: HWND) -> bool {
+    // SAFETY: plain query without arguments.
+    unsafe { GetFocus() == hwnd }
+}
+
+/// Tells whether the window the user works in belongs to this program. Any
+/// thread may ask, and unlike the focus messages of a window the answer is
+/// never late.
+///
+/// Windows does not say which window is in front while an administrator prompt
+/// or the lock screen covers the desktop, so the answer is no then.
+#[must_use]
+pub fn is_app_in_front() -> bool {
+    if !is_input_desktop() {
+        return false;
+    }
+    // SAFETY: plain query without arguments.
+    let hwnd = unsafe { GetForegroundWindow() };
+    process_of(hwnd) == std::process::id()
+}
+
+/// Tells whether the user's input goes to the desktop of the calling thread, and
+/// not to the one of an administrator prompt or the lock screen. When Windows
+/// does not tell, the answer is no.
+fn is_input_desktop() -> bool {
+    // SAFETY: plain query without arguments.
+    let thread = unsafe { GetCurrentThreadId() };
+    // SAFETY: plain query; the handle needs no closing.
+    let Ok(desktop) = (unsafe { GetThreadDesktop(thread) }) else {
+        return false;
+    };
+    let mut is_input = BOOL::default();
+    // SAFETY: `UOI_IO` writes one BOOL, for which `is_input` has room.
+    let result = unsafe {
+        GetUserObjectInformationW(
+            HANDLE(desktop.0),
+            UOI_IO,
+            Some((&raw mut is_input).cast()),
+            size_of_u32::<BOOL>(),
+            None,
+        )
+    };
+    result.is_ok() && is_input.as_bool()
+}
+
 /// Tells whether the user lets Windows show animations ("Animation effects"
 /// in the settings of Windows).
-fn shows_animations() -> bool {
+#[must_use]
+pub fn shows_animations() -> bool {
     let mut is_on = BOOL::default();
     let answer = (&raw mut is_on).cast();
     // SAFETY: this query writes one BOOL, for which `answer` has room.

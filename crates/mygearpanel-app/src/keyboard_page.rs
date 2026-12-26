@@ -22,7 +22,7 @@ use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
 use crate::effects::{Direction, EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
-use crate::light_preview::preview;
+use crate::light_preview::{Presses, preview};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::profiles::{ControlProfiles, ProfileMsg};
@@ -220,12 +220,20 @@ pub(crate) struct ControlledLights<'a> {
     /// The controls the user asked for; without that, those of what the
     /// lights do now.
     pub shown: Option<LightsView>,
+    /// The pressed keys that an effect on the drawing answers.
+    pub presses: Presses<'a>,
 }
 
 impl ControlledLights<'_> {
     /// Tells whether the lights show something else than the user's colors.
     fn has_effect(&self) -> bool {
         self.control.effect.kind != EffectKind::Static || self.control.edge == EdgeLight::Rainbow
+    }
+
+    /// Tells whether the drawing shows the effect: the user's own colors stand
+    /// still while they are being chosen.
+    pub fn shows_effect(&self) -> bool {
+        self.view() == LightsView::Effect && self.has_effect()
     }
 
     /// Returns the controls that the page shows.
@@ -496,13 +504,26 @@ fn drawing_card(
     let enabled = view.connection.is_some();
     let picked = selection.parts();
     let own = control.frame(layout);
-    let map = lights_map(layout, Some(&own), picked, strings).enabled(enabled);
-    // The user's own colors stand still while they are being chosen.
-    let map = if enabled && lights.view() == LightsView::Effect && lights.has_effect() {
-        map.moving(preview(layout, control.effect, control.edge, own))
-    } else {
-        map
-    };
+    let map = match lights.presses {
+        // The device worker sends the next picture.
+        Presses::Real(picture) => lights_map(layout, Some(&picture.frame), picked, strings),
+        presses => {
+            let map = lights_map(layout, Some(&own), picked, strings);
+            if enabled && lights.shows_effect() {
+                let has_samples = matches!(presses, Presses::Samples);
+                map.moving(preview(
+                    layout,
+                    control.effect,
+                    control.edge,
+                    own,
+                    has_samples,
+                ))
+            } else {
+                map
+            }
+        }
+    }
+    .enabled(enabled);
     let map = if enabled {
         let is_empty = picked.is_empty();
         map.cursor(selection.cursor())

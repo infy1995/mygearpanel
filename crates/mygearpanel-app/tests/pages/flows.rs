@@ -14,7 +14,7 @@ use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
 };
-use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect};
+use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
@@ -26,8 +26,8 @@ use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
-    Brightness, Dpi, LiftOff, Lighting, PartId, PollingRate, RgbColor, Setting, SettingKind,
-    Shortcut,
+    Brightness, Dpi, LiftOff, LightFrame, Lighting, PartId, PollingRate, RgbColor, Setting,
+    SettingKind, Shortcut,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
@@ -1220,6 +1220,153 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     assert!(app.program.next_picture().is_some());
 }
 
+/// Starts the app with a controlled keyboard that shows the effect `kind`, on
+/// its page in the window with the keyboard focus.
+fn app_with_effect(kind: EffectKind) -> (TestApp, DeviceKey) {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    app.worker(Msg::WindowVisible(true));
+    app.worker(Msg::WindowFocused(true));
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(choose_effect(key, kind));
+    (app, key)
+}
+
+fn choose_effect(key: DeviceKey, kind: EffectKind) -> Msg {
+    let effect = LightEffect {
+        kind,
+        ..LightEffect::default()
+    };
+    Msg::ChangeControl(key, ControlChange::Effect(effect))
+}
+
+/// Returns the lights of the keyboard `device`, all green.
+fn green_lights(device: DeviceKey, kind: EffectKind) -> LightsPicture {
+    let frame = Box::new(LightFrame::filled(RgbColor::new(0, 255, 0)));
+    LightsPicture {
+        device,
+        kind,
+        frame,
+    }
+}
+
+#[test]
+fn keyboard_drawing_shows_the_lights_of_the_keyboard_after_a_press() {
+    for kind in EffectKind::ALL
+        .into_iter()
+        .filter(|kind| kind.follows_keys())
+    {
+        let (mut app, key) = app_with_effect(kind);
+        assert!(app.program.next_picture().is_some(), "sample presses");
+        let samples = app.painted().fill_colors();
+
+        let lights = green_lights(key, kind);
+        app.worker(Msg::LightsChanged(Some(lights.clone())));
+
+        let pressed = app.painted().fill_colors();
+        assert_ne!(pressed, samples);
+        assert_eq!(app.model().lights_picture, Some(lights));
+        assert_eq!(app.program.next_picture(), None, "the worker has the timer");
+        app.program.advance(Duration::from_secs(1));
+        assert_eq!(app.painted().fill_colors(), pressed);
+
+        // Another effect starts with its samples.
+        app.worker(choose_effect(key, EffectKind::Wave));
+        assert_eq!(app.model().lights_picture, None);
+        app.worker(choose_effect(key, kind));
+        assert!(app.program.next_picture().is_some());
+        assert_eq!(app.painted().fill_colors().len(), samples.len());
+    }
+}
+
+#[test]
+fn keyboard_drawing_drops_the_pressed_keys_at_once() {
+    let kind = EffectKind::Ripple;
+    let ways = [
+        (Msg::WindowFocused(false), true),
+        (Msg::SessionPaused(true), true),
+        (Msg::LightsChanged(None), true),
+        (Msg::WindowVisible(false), false),
+        (Msg::SelectTab(1), false),
+        (Msg::ShowPage(Page::Settings), false),
+        (Msg::ShowLights(LightsView::Colors), false),
+        (Msg::DevicesChanged(Vec::new()), false),
+    ];
+    for (way, stays_on_page) in ways {
+        let (mut app, key) = app_with_effect(kind);
+        app.worker(Msg::LightsChanged(Some(green_lights(key, kind))));
+
+        app.worker(way.clone());
+
+        assert_eq!(app.model().lights_picture, None, "{way:?}");
+        // The samples come back only on a page that is opened again.
+        assert_eq!(
+            app.model().pressed_effect.is_some(),
+            stays_on_page,
+            "{way:?}"
+        );
+        if stays_on_page {
+            assert_eq!(app.program.next_picture(), None, "{way:?}");
+        }
+    }
+}
+
+#[test]
+fn keyboard_drawing_takes_no_lights_that_come_too_late() {
+    let kind = EffectKind::Ripple;
+    let ways = |key| {
+        [
+            Msg::WindowFocused(false),
+            Msg::SessionPaused(true),
+            Msg::WindowVisible(false),
+            Msg::SelectTab(1),
+            Msg::ShowPage(Page::Settings),
+            Msg::ShowLights(LightsView::Colors),
+            Msg::ChangeControl(key, ControlChange::Enabled(false)),
+            choose_effect(key, EffectKind::KeyGlow),
+        ]
+    };
+    let (_, key) = app_with_effect(kind);
+    for way in ways(key) {
+        let (mut app, _) = app_with_effect(kind);
+        app.worker(way.clone());
+
+        app.worker(Msg::LightsChanged(Some(green_lights(key, kind))));
+
+        assert_eq!(app.model().lights_picture, None, "{way:?}");
+        assert_eq!(app.model().pressed_effect, None, "{way:?}");
+    }
+}
+
+#[test]
+fn worker_hears_of_the_effect_only_in_the_window_with_the_keyboard_focus() {
+    let (mut app, key) = app_with_effect(EffectKind::Ripple);
+    let mut in_view_after = |msg| {
+        app.worker(msg);
+        app::lights_in_view(app.model())
+    };
+
+    for (leave, back) in [
+        (Msg::WindowFocused(false), Msg::WindowFocused(true)),
+        (Msg::SessionPaused(true), Msg::SessionPaused(false)),
+        (Msg::WindowVisible(false), Msg::WindowVisible(true)),
+        (Msg::SelectTab(1), Msg::SelectTab(0)),
+        (Msg::ShowPage(Page::Settings), Msg::ShowPage(Page::Main)),
+        (
+            Msg::ShowLights(LightsView::Colors),
+            Msg::ShowLights(LightsView::Effect),
+        ),
+        (
+            Msg::ChangeControl(key, ControlChange::Enabled(false)),
+            Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        ),
+    ] {
+        assert_eq!(in_view_after(leave.clone()), None, "{leave:?}");
+        assert_eq!(in_view_after(back.clone()), Some(key), "{back:?}");
+    }
+}
+
 #[test]
 fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
@@ -1457,17 +1604,19 @@ fn keyboard_macro_stays_when_nothing_is_recorded() {
 #[test]
 fn keyboard_macro_recording_ends_when_the_window_loses_the_focus() {
     let (mut app, key) = app_with_macro();
-    let on_focus_lost = |app: &TestApp| app::shell_state(app.model()).on_focus_lost;
-    assert_eq!(on_focus_lost(&app), None, "only a recording cares");
+    let focus_lost = app::shell_state(app.model()).on_focus_lost.unwrap();
+    app.worker(focus_lost.clone());
+    assert_eq!(app.effects(), [], "only a recording cares");
     app.focus(|msg| *msg == Msg::Keys(KeysMsg::Record));
     app.key(Key::Activate);
     app.effects();
 
-    app.worker(on_focus_lost(&app).unwrap());
+    app.worker(focus_lost.clone());
 
     assert_eq!(app.effects(), [Effect::StopRecording]);
     app.worker(Msg::MacroRecorded(key, PartId(57), Macro::default()));
-    assert_eq!(on_focus_lost(&app), None);
+    app.worker(focus_lost);
+    assert_eq!(app.effects(), []);
 }
 
 #[test]

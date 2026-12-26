@@ -2,14 +2,16 @@
 //!
 //! The pictures come from the engine that lights the keyboard
 //! ([`crate::effects`]), at the time of the page: nothing is asked of the
-//! keyboard and it tells nothing.
+//! keyboard and it tells nothing. Only while an effect answers the keys that
+//! the user presses, the device worker sends the pictures of the keyboard
+//! instead ([`crate::effects::LightsPicture`]).
 
 use std::time::Duration;
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{EdgeLight, EffectKind, Elapsed, LightEffect, Press, Scene};
+use crate::effects::{EdgeLight, EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
@@ -38,32 +40,46 @@ const SAMPLE_PRESSES: u128 = 6;
 /// keyboard. It shares no divisor with the number of keys of a keyboard.
 const SAMPLE_STEP: usize = 37;
 
+/// The pressed keys that an effect on the drawing answers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Presses<'a> {
+    /// Sample presses, so somebody who chooses an effect sees what it does.
+    Samples,
+    /// None: the user pressed a key, so the samples are over, but what came of
+    /// it may not be shown any more.
+    Over,
+    /// Those of the user: the keyboard shows these colors.
+    Real(&'a LightsPicture),
+}
+
 /// Returns what the lights of a keyboard with `layout` show with `effect` over
 /// the colors `own`, for the drawing: the pictures of the same engine that
-/// lights the keyboard. The drawing is not told which keys are pressed, so
-/// effects that follow them show sample presses.
+/// lights the keyboard. An effect that follows the keys shows sample presses if
+/// it `has_samples`, else no key is pressed.
 pub(crate) fn preview(
     layout: &'static KeyboardLayout,
     effect: LightEffect,
     edge: EdgeLight,
     own: LightFrame,
+    has_samples: bool,
 ) -> impl Fn(Duration) -> MapLights {
     let scene = Scene {
         layout,
         effect,
         edge,
     };
+    let has_samples = has_samples && effect.kind.follows_keys();
     move |shown| {
         let (time, presses) = match effect.kind {
+            _ if !has_samples => (shown + PREVIEW_START, Vec::new()),
             EffectKind::HeatMap => {
                 let time = shown + WARM_START;
                 (time, sample_typing(effect, time))
             }
-            kind if kind.follows_keys() => {
+            _ => {
                 let time = shown + PREVIEW_START;
                 (time, sample_presses(layout, effect, time))
             }
-            _ => (shown + PREVIEW_START, Vec::new()),
         };
         let picture = scene.picture(
             &own,
@@ -76,7 +92,7 @@ pub(crate) fn preview(
         let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
         let next_press = u64::try_from(since_press)
             .ok()
-            .filter(|_| effect.kind.follows_keys())
+            .filter(|_| has_samples)
             .map(|passed| SAMPLE_PRESS.saturating_sub(Duration::from_millis(passed)));
         MapLights {
             colors: layout
@@ -142,7 +158,13 @@ mod tests {
 
     fn lights(effect: &str) -> impl Fn(Duration) -> MapLights {
         let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
-        preview(&K100_LAYOUT, effect.parse().unwrap(), EdgeLight::Own, own)
+        preview(
+            &K100_LAYOUT,
+            effect.parse().unwrap(),
+            EdgeLight::Own,
+            own,
+            true,
+        )
     }
 
     #[test]
@@ -184,6 +206,21 @@ mod tests {
     }
 
     #[test]
+    fn preview_without_samples_stands_still_in_the_own_colors() {
+        for kind in ["glow 3", "ripple 3", "sparks 3", "heat"] {
+            let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+            let effect = kind.parse().unwrap();
+            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Own, own, false);
+
+            let picture = lights(Duration::from_secs(1));
+
+            assert_eq!(picture.next_in, None, "{kind}");
+            let still = ui_color(RgbColor::new(0, 0xCC, 0xFF));
+            assert!(picture.colors.iter().all(|&color| color == still), "{kind}");
+        }
+    }
+
+    #[test]
     fn preview_has_at_most_20_pictures_a_second() {
         for kind in EffectKind::ALL {
             let effect = LightEffect {
@@ -192,7 +229,8 @@ mod tests {
                 ..LightEffect::default()
             };
             let own = LightFrame::filled(RgbColor::new(9, 9, 9));
-            let picture = preview(&K100_LAYOUT, effect, EdgeLight::LikeKeys, own)(Duration::ZERO);
+            let lights = preview(&K100_LAYOUT, effect, EdgeLight::LikeKeys, own, true);
+            let picture = lights(Duration::ZERO);
 
             assert!(
                 picture
@@ -225,7 +263,7 @@ mod tests {
         for text in ["static", "gradient"] {
             let own = LightFrame::filled(RgbColor::new(9, 9, 9));
             let effect = text.parse().unwrap();
-            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Rainbow, own);
+            let lights = preview(&K100_LAYOUT, effect, EdgeLight::Rainbow, own, true);
 
             let (start, later) = (lights(Duration::ZERO), lights(Duration::from_secs(3)));
 

@@ -288,8 +288,8 @@ still to be done by hand.
 34. **Lights on the drawing of the Corsair K100 RGB.** With MyGearPanel in
     control, open the tab "Lighting" and compare the drawing with the keyboard:
     colors, edge, logo and ring agree. Choose each effect: the drawing moves
-    like the keyboard; with the effects that have a small keyboard on their tile it
-    shows sample keys, not the ones you press. Note the processor load of MyGearPanel in Task Manager with a
+    like the keyboard; those that have a small keyboard on their tile start with
+    sample keys (check 36). Note the processor load of MyGearPanel in Task Manager with a
     fast wave while the page is in view, and that it falls with the tab "Keys",
     behind another active window, minimized, and with "Static" to 0 %. Turn
     "Animation effects" off in the settings of Windows: the drawing stands still,
@@ -306,6 +306,22 @@ still to be done by hand.
     the live stats on: the drawing shows the same as the screen and changes with it.
     Turn them off: both are dark. Lock and unlock the desktop with them on:
     both show them again.
+36. **Pressed keys on the drawing of the Corsair K100 RGB.** With MyGearPanel in
+    control, choose "Key glow", "Ripple", "Sparks" and "Heat map" in turn on the tab
+    "Lighting" under "Effect". Sample keys light up on the drawing. Press keys on
+    the K100: the samples stop, and the drawing shows the same as the keyboard,
+    without a noticeable delay. Choose another effect: samples again. Start
+    typing, then click into an editor beside the window: the drawing is empty at
+    once and stays so while you type there. Click back on MyGearPanel: nothing of
+    what you typed shows, also with "Heat map", which follows the keys again only
+    when those from the editor are cold (about a minute), and with the other
+    effects after up to about 5 seconds. Do the same with
+    Alt+Tab, the Start menu, a UAC prompt (type in its password field, then cancel), a minimized window, the menu of the
+    tray icon and a locked desktop. Open another tab and come back: samples again.
+    "Colors" and the control switched off show no pressed keys, and with "Animation
+    effects" off in the settings of Windows the drawing stands still. Note the processor load of
+    MyGearPanel in Task Manager while you type quickly with "Ripple", in this window and in
+    another one. The log names no key.
 
 ## Results
 
@@ -351,3 +367,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 33 Rainbow around the edge of the Corsair K100 RGB | not yet run |
 | 34 Lights on the drawing of the Corsair K100 RGB | not yet run |
 | 35 Drawing of the Apex Pro | not yet run |
+| 36 Pressed keys on the drawing of the Corsair K100 RGB | not yet run |

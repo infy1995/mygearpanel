@@ -18,6 +18,10 @@
 //! The pictures of an effect are sent last in a turn and one at a time, and what
 //! the user did during a request is looked at before the next one.
 //!
+//! While the page shows an effect that follows the keys, it gets the colors that
+//! the keyboard shows after a key was pressed there, never the keys. Nothing of
+//! what was typed into another window is in them.
+//!
 //! While a macro is recorded all keys that type are taken from the keyboard, so
 //! nothing is typed into Windows, and no key does its other work.
 
@@ -31,11 +35,11 @@ use mygearpanel_core::{
 };
 
 use super::{
-    Command, DeviceFailure, Environment, FailedAction, FailureReason, Msg, Shown, Slot, Worker,
-    is_link_error, outcome,
+    Command, DeviceFailure, Environment, FailedAction, FailureReason, LATE_EVENTS, Msg, Shown,
+    Slot, Worker, is_link_error, outcome,
 };
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
-use crate::effects::{EffectKind, Elapsed, LightEffect, Picture, Press};
+use crate::effects::{EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
 use crate::macros::{Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
@@ -140,6 +144,13 @@ struct PlayingEffect {
     is_late: bool,
     /// The first and the last answered picture since one was not answered.
     answered: Option<(Instant, Instant)>,
+    /// Whether a key was pressed on the page since it shows this effect.
+    is_answering_page: bool,
+    /// Until then a key may change the picture that was pressed while the user did
+    /// not look at the page or typed elsewhere.
+    private_until: Option<Instant>,
+    /// Whether the last picture may show such a key.
+    is_private: bool,
 }
 
 impl PlayingEffect {
@@ -154,6 +165,9 @@ impl PlayingEffect {
             not_before: now,
             is_late: false,
             answered: None,
+            is_answering_page: false,
+            private_until: None,
+            is_private: false,
         }
     }
 
@@ -171,9 +185,14 @@ impl PlayingEffect {
         if effect.kind == self.effect.kind {
             let elapsed = self.elapsed(now);
             self.passed = effect.continue_from(&self.effect, elapsed, &mut self.presses);
+            if effect.press_time() != self.effect.press_time() {
+                self.private_until = self.private_until.map(|_| now + effect.press_time());
+            }
         } else {
             self.passed = Duration::ZERO;
             self.presses.clear();
+            self.is_answering_page = false;
+            self.private_until = None;
         }
         self.since = now;
         self.effect = effect;
@@ -194,10 +213,16 @@ impl PlayingEffect {
             .is_some_and(|(first, last)| last.saturating_duration_since(first) >= PROVED_AFTER)
     }
 
-    /// Lets an effect that follows the keys show that `part` was pressed.
-    fn press(&mut self, part: PartId, now: Instant) {
+    /// Lets an effect that follows the keys show that `part` was pressed, on
+    /// the page or not.
+    fn press(&mut self, part: PartId, is_on_page: bool, now: Instant) {
         if !self.effect.kind.follows_keys() {
             return;
+        }
+        if is_on_page {
+            self.is_answering_page = true;
+        } else {
+            self.private_until = Some(now + self.effect.press_time());
         }
         let at = self.elapsed(now);
         self.effect.press(&mut self.presses, part, at);
@@ -275,6 +300,8 @@ impl Session {
     ) -> LightFrame {
         let playing = &mut self.effect;
         playing.follow(config.effect, now);
+        playing.private_until.take_if(|until| now >= *until);
+        playing.is_private = playing.private_until.is_some();
         let elapsed = playing.elapsed(now);
         let effect = playing.effect;
         playing
@@ -1057,14 +1084,90 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Follows whose effect the page shows. The page gets nothing until a key is
+    /// pressed on it. A picture it has is taken back, because the page does not
+    /// notice when it was left only for a moment.
+    pub(super) fn set_lights_in_view(&mut self, device: Option<DeviceKey>) {
+        self.lights_in_view = device;
+        self.has_late_events = true;
+        if self.lights_reported.take().is_some() {
+            self.report(Msg::LightsChanged(None));
+        }
+        for slot in &mut self.slots {
+            if let Some(session) = slot.controlled.session.as_mut() {
+                session.effect.is_answering_page = false;
+            }
+        }
+    }
+
+    /// Tells whether this turn takes so long that the user may have typed
+    /// elsewhere since it began.
+    pub(super) fn is_late(&self) -> bool {
+        self.environment.time_since(self.now) > LATE_EVENTS
+    }
+
+    /// Tells whether the keyboard whose effect the page shows may still have
+    /// events that are not for the page.
+    pub(super) fn expects_late_events(&self) -> bool {
+        let in_view = self.lights_in_view;
+        self.has_late_events && self.slots.iter().any(|slot| Some(slot.key) == in_view)
+    }
+
+    /// Tells whether what the user types goes to the page that shows the effect
+    /// of the keyboard at `index`. The window reports the loss of the focus, but
+    /// that may come late, so Windows is asked too.
+    fn is_typing_on_page(&self, index: usize) -> bool {
+        self.lights_in_view == Some(self.slots[index].key)
+            && !self.session_paused
+            && self.environment.is_app_in_front()
+    }
+
+    /// Reports the lights of the keyboard whose effect the page shows, as they
+    /// were sent to it, when they changed after a key was pressed on the page.
+    /// Nothing is computed, sent to the keyboard or waited for because of that.
+    pub(super) fn report_lights(&mut self) {
+        let Some(key) = self.lights_in_view else {
+            return;
+        };
+        let index = self.slots.iter().position(|slot| slot.key == key);
+        let is_on_page = index.is_some_and(|index| self.is_typing_on_page(index));
+        let session = index.and_then(|index| self.slots[index].controlled.session.as_mut());
+        let shows_animations = self.environment.shows_animations();
+        let before = self.lights_reported.as_ref();
+        let picture = session.and_then(|session| {
+            let playing = &mut session.effect;
+            playing.is_answering_page &= is_on_page && shows_animations;
+            if !playing.is_answering_page || playing.is_private {
+                return None;
+            }
+            // Without an answer nobody knows what the keyboard shows.
+            let frame = session.shown.as_ref();
+            let frame = frame.or_else(|| before.map(|before| &*before.frame))?;
+            Some((playing.effect.kind, frame))
+        });
+        if picture == before.map(|before| (before.kind, &*before.frame)) {
+            return;
+        }
+        let picture = picture.map(|(kind, frame)| LightsPicture {
+            device: key,
+            kind,
+            frame: Box::new(frame.clone()),
+        });
+        self.lights_reported.clone_from(&picture);
+        self.report(Msg::LightsChanged(picture));
+    }
+
     /// Does what the user wants from a button or the wheel, or records it.
     pub(super) fn take_input(&mut self, index: usize, input: InputEvent) {
+        // An event does not tell when it happened, and who had the focus then.
+        let is_late = self.has_late_events || self.is_late();
+        let is_on_page = !is_late && self.is_typing_on_page(index);
         let slot = &mut self.slots[index];
         let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return;
         };
         if let InputEvent::Down(part) | InputEvent::Typed(part) = input {
-            session.effect.press(part, self.now);
+            session.effect.press(part, is_on_page, self.now);
         }
         if session.recording.is_some() {
             self.record(index, input);

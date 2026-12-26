@@ -118,4 +118,4 @@ pub use user_input::{UserInput, send_input};
 #[cfg(windows)]
 pub use wake::{WakeEvent, wait_for_any};
 #[cfg(windows)]
-pub use window::{Shell, WindowConfig, run_app};
+pub use window::{Shell, WindowConfig, is_app_in_front, run_app, shows_animations};

@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor};
 
+use crate::settings_store::DeviceKey;
+
 mod patterns;
 
 use patterns::{Aurora, Burst, fire_at};
@@ -530,11 +532,12 @@ impl LightEffect {
         }
     }
 
-    /// Returns how long `press` matters to the picture.
-    fn lasting(&self, press: Press) -> Duration {
+    /// Returns how long a press matters to the picture; `is_again` tells whether
+    /// the same key was hit just before.
+    fn lasting(&self, is_again: bool) -> Duration {
         let period = self.period();
         match self.kind {
-            EffectKind::KeyGlow if press.is_again => period + period * self.glow_rest() / WHOLE,
+            EffectKind::KeyGlow if is_again => period + period * self.glow_rest() / WHOLE,
             // Until it has passed the last light, and the wake is gone of a ring
             // that came there soon after.
             EffectKind::Ripple => {
@@ -549,7 +552,7 @@ impl LightEffect {
     /// the picture, or to that of a key pressed later.
     pub(crate) fn time_left(&self, press: Press, elapsed: Duration) -> Duration {
         let age = elapsed.saturating_sub(press.at);
-        self.lasting(press).saturating_sub(age)
+        self.lasting(press.is_again).saturating_sub(age)
     }
 
     /// Tells whether `press` still shows `elapsed` after the start, or changes
@@ -702,6 +705,39 @@ impl Press {
 impl fmt::Debug for Press {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Press")
+    }
+}
+
+/// What the lights of a keyboard show after a key was pressed on its page. It
+/// tells what the user types: only the page gets it, only while it is in view
+/// in the window with the keyboard focus, and its `Debug` output leaves out the
+/// colors.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LightsPicture {
+    /// The keyboard.
+    pub device: DeviceKey,
+    /// The effect, which may have changed on the page meanwhile.
+    pub kind: EffectKind,
+    /// The colors as the keyboard got them.
+    pub frame: Box<LightFrame>,
+}
+
+impl fmt::Debug for LightsPicture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LightsPicture")
+    }
+}
+
+impl LightEffect {
+    /// Returns how long any press can matter to the pictures at most, also when
+    /// it does not show itself.
+    pub(crate) fn press_time(&self) -> Duration {
+        let longest = self.lasting(true);
+        match self.kind {
+            // It makes the glow longer of the same key hit just after it.
+            EffectKind::KeyGlow => AGAIN + longest,
+            _ => longest,
+        }
     }
 }
 
@@ -1629,6 +1665,39 @@ mod tests {
             let expected = picture_of(ripple, millis, &last).frame;
             let frame = picture_of(ripple, millis, &typed).frame;
             assert!(frame == expected, "{millis}");
+        }
+    }
+
+    #[test]
+    fn no_press_matters_longer_than_the_press_time() {
+        for kind in EffectKind::ALL {
+            for speed in Speed::ALL {
+                let effect = LightEffect {
+                    kind,
+                    speed,
+                    ..LightEffect::default()
+                };
+                // Hit so often that the key is as warm as can be.
+                let mut presses = Vec::new();
+                let mut at = Duration::ZERO;
+                for count in 1..=20 {
+                    at += Duration::from_millis(100);
+                    effect.press(&mut presses, A, at);
+                    let over = at + effect.press_time();
+                    let is_kept = presses.iter().any(|&press| effect.shows(press, over));
+                    assert!(!is_kept, "{effect}, {count} presses");
+                }
+
+                // The first one makes a glow longer that starts just after it.
+                if kind == EffectKind::KeyGlow {
+                    let mut presses = Vec::new();
+                    effect.press(&mut presses, A, Duration::ZERO);
+                    let soon = AGAIN.saturating_sub(Duration::from_millis(1));
+                    effect.press(&mut presses, A, soon);
+                    let is_kept = |press: &Press| effect.shows(*press, effect.press_time());
+                    assert!(!presses.iter().any(is_kept), "{effect}");
+                }
+            }
         }
     }
 
