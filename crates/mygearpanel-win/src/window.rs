@@ -104,6 +104,10 @@ const MISSED_SESSION_UNLOCK_TIMER: usize = 6;
 const MISSED_SUSPEND_TIMER: usize = 7;
 /// Id of the timer that stands for a missed system resume while busy.
 const MISSED_RESUME_TIMER: usize = 8;
+/// Id of the timer that stands for a keyboard focus lost while busy.
+const MISSED_FOCUS_TIMER: usize = 11;
+/// How long it waits, in milliseconds: until then a recording goes on.
+const MISSED_FOCUS_MS: u32 = 50;
 /// The app window's timer that tries to add the tray icon again.
 pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 /// The timer for the next picture of something that moves in the window.
@@ -567,10 +571,16 @@ impl<Msg: Clone> ShellHost<Msg> {
     }
 }
 
-/// Starts the timer `id` of window `hwnd`; it fires every [`SETTLE_MS`].
+/// Starts the timer `id` of window `hwnd`; it fires every [`SETTLE_MS`], or
+/// every [`MISSED_FOCUS_MS`] for a missed loss of the keyboard focus.
 fn start_timer(hwnd: HWND, id: usize) {
+    let pause = if id == MISSED_FOCUS_TIMER {
+        MISSED_FOCUS_MS
+    } else {
+        SETTLE_MS
+    };
     // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
-    unsafe { SetTimer(Some(hwnd), id, SETTLE_MS, None) };
+    unsafe { SetTimer(Some(hwnd), id, pause, None) };
 }
 
 /// Stops the timer `id` of window `hwnd`.
@@ -587,13 +597,14 @@ fn missed_timer(msg: u32) -> Option<usize> {
     match msg {
         WM_APP_TASKBAR_CHANGED => Some(SETTLE_TIMER),
         WM_DISPLAYCHANGE => Some(MISSED_DISPLAY_TIMER),
+        WM_KILLFOCUS => Some(MISSED_FOCUS_TIMER),
         _ if is_taskbar_created(msg) => Some(MISSED_TASKBAR_TIMER),
         _ => None,
     }
 }
 
-/// Returns the message that `timer` remembers. [`SETTLE_TIMER`] has none:
-/// it does the work itself.
+/// Returns the message for the shell that `timer` remembers. [`SETTLE_TIMER`]
+/// and [`MISSED_FOCUS_TIMER`] have none: they do the work themselves.
 fn missed_message(timer: usize) -> Option<u32> {
     match timer {
         MISSED_TASKBAR_TIMER => Some(taskbar_created()),
@@ -850,15 +861,35 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
     }
 
+    /// Handles the timer for a keyboard focus that was lost while the window
+    /// was busy, also if the focus is back since. Returns whether `msg` is it.
+    fn handle_missed_focus(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
+        let is_missed = msg == WM_TIMER && wparam.0 == MISSED_FOCUS_TIMER;
+        if is_missed {
+            self.cancel(hwnd, WM_KILLFOCUS);
+            self.follow_focus(hwnd);
+        }
+        is_missed
+    }
+
     /// Tells the app when the window got or lost the keyboard focus. The
     /// messages about it are missed while the window is busy, e.g. while it is
     /// being shown or a menu is open.
     fn follow_focus(&mut self, hwnd: HWND) {
-        self.tell_focus(hwnd, has_focus(hwnd));
+        if has_focus(hwnd) {
+            self.tell_focus(hwnd, true);
+        } else if self.focused && !self.hooks.closed.get() {
+            // The program has not heard of the loss either.
+            self.cancel(hwnd, WM_KILLFOCUS);
+        }
     }
 
     /// Tells the app whether the window is `focused`, unless it knows.
     fn tell_focus(&mut self, hwnd: HWND, focused: bool) {
+        if !focused {
+            // A missed loss is told now, or was before.
+            stop_timer(hwnd, MISSED_FOCUS_TIMER);
+        }
         if focused == self.focused || self.hooks.closed.get() {
             return;
         }
@@ -967,6 +998,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 self.paint(hwnd);
                 Some(LRESULT(0))
             }
+            _ if self.handle_missed_focus(hwnd, msg, wparam) => Some(LRESULT(0)),
             _ if self.handle_picture_message(hwnd, msg, wparam) => Some(LRESULT(0)),
             // The whole client area is painted by Direct2D; erasing it
             // first would only flicker. Until the first frame the default
@@ -1523,9 +1555,9 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
             }
             // E.g. while a context menu is open. A change must not get
             // lost: no other WM_APP_TASKBAR_CHANGED is posted before this one
-            // is acknowledged, and Windows tells about a new taskbar and a
-            // changed display once. The timer repeats until the state is
-            // free.
+            // is acknowledged, and Windows tells about a new taskbar, a
+            // changed display and a lost keyboard focus once. The timer
+            // repeats until the state is free.
             Err(_) => {
                 if let Some((timer, opposing)) = missed_session_timer(msg, wparam) {
                     stop_timer(hwnd, opposing);
@@ -1670,7 +1702,180 @@ mod tests {
         );
         assert_eq!(missed_timer(WM_PAINT), None);
         assert_eq!(missed_message(SETTLE_TIMER), None);
+        assert_eq!(missed_message(MISSED_FOCUS_TIMER), None);
         assert_eq!(missed_message(NOTIFY_TIMER), None);
+    }
+
+    /// Returns the state of a window that knows it has the keyboard focus, and
+    /// where its messages go: 1 for a lost focus, 2 for one it got, 3 for a click
+    /// anywhere.
+    fn focused_state(hwnd: HWND) -> (WindowState<(), u8>, Rc<RefCell<Vec<u8>>>) {
+        let theme = Theme::dark();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let update = {
+            let told = Rc::clone(&told);
+            move |(): &mut (), msg| told.borrow_mut().push(msg)
+        };
+        let view = |(): &()| Element::column(vec![Element::spacer()]).on_click(3);
+        let hooks = ShellHooks {
+            shell: Box::new(|()| shell_state()),
+            close_to_background: Box::new(|()| false),
+            updated: Rc::default(),
+            closed: Rc::default(),
+        };
+        let shell_host = ShellHost {
+            hwnd,
+            current: Some(shell_state()),
+            tray: None,
+            widgets: TaskbarWidgets::new(hwnd, &theme),
+            fitted: Vec::new(),
+            watch: TaskbarWatch::new(hwnd),
+            settling: Settling::default(),
+        };
+        let config = WindowConfig {
+            title: "test".to_owned(),
+            size: Size::new(200.0, 100.0),
+            min_size: Size::new(100.0, 50.0),
+            theme: theme.clone(),
+            icon: None,
+            start_hidden: true,
+        };
+        let program = Program::new((), update, view, theme);
+        let receiver = mpsc::channel().1;
+        let mut state = WindowState::new(program, receiver, hooks, shell_host, &config).unwrap();
+        state.focused = true;
+        (state, told)
+    }
+
+    fn shell_state() -> ShellState<u8> {
+        ShellState {
+            widgets: Vec::new(),
+            tray_title: String::new(),
+            tray_lines: Vec::new(),
+            tray_more: Vec::new(),
+            on_tray_click: 0,
+            on_shown_by_another_copy: 0,
+            on_session_paused: None,
+            on_session_resumed: None,
+            on_window_visible: None,
+            on_window_hidden: None,
+            on_focus_gained: Some(2),
+            on_focus_lost: Some(1),
+            menu: Vec::new(),
+        }
+    }
+
+    /// Runs `test` with a hidden window that lost the keyboard focus while it was
+    /// busy, its state and where its messages go (see [`focused_state`]).
+    fn with_missed_focus(
+        test: impl FnOnce(HWND, &RefCell<WindowState<(), u8>>, &RefCell<Vec<u8>>),
+    ) {
+        // SAFETY: a hidden window of a class of Windows; destroyed below.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let (state, told) = focused_state(hwnd);
+        let state = Box::new(RefCell::new(state));
+        let address = std::ptr::from_ref(&*state).expose_provenance();
+        // SAFETY: `state` outlives the window.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address.cast_signed()) };
+        let busy = state.borrow_mut();
+        send_to(hwnd, WM_KILLFOCUS, 0);
+        // Still busy when the timer fires first.
+        send_to(hwnd, WM_TIMER, MISSED_FOCUS_TIMER);
+        drop(busy);
+        assert_eq!(*told.borrow(), [0; 0]);
+
+        test(hwnd, &state, &told);
+
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    fn send_to(hwnd: HWND, msg: u32, wparam: usize) {
+        window_proc::<(), u8>(hwnd, msg, WPARAM(wparam), LPARAM(0));
+    }
+
+    /// Tells whether the timer for a missed loss of the focus runs, and stops it.
+    fn take_focus_timer(hwnd: HWND) -> bool {
+        // SAFETY: `hwnd` is our window.
+        unsafe { KillTimer(Some(hwnd), MISSED_FOCUS_TIMER) }.is_ok()
+    }
+
+    #[test]
+    fn focus_lost_while_busy_is_told_once_the_window_is_free() {
+        with_missed_focus(|hwnd, _, told| {
+            send_to(hwnd, WM_TIMER, MISSED_FOCUS_TIMER);
+
+            assert_eq!(*told.borrow(), [1]);
+            assert!(!take_focus_timer(hwnd));
+        });
+    }
+
+    #[test]
+    fn focus_lost_while_busy_is_not_made_up_for_once_it_was_told() {
+        with_missed_focus(|hwnd, state, told| {
+            // As when the window reads its messages: it has no focus.
+            state.borrow_mut().follow_focus(hwnd);
+
+            assert_eq!(*told.borrow(), [1]);
+            assert!(!take_focus_timer(hwnd));
+        });
+    }
+
+    #[test]
+    fn focus_lost_while_busy_takes_a_held_press_away() {
+        for is_lost in [false, true] {
+            with_missed_focus(|hwnd, state, told| {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                let point = Point::new(5.0, 5.0);
+                let text = state.painter.text();
+                state.program.resize(Size::new(200.0, 100.0), text);
+                state
+                    .program
+                    .handle(InputEvent::PointerPressed(point), text);
+
+                if is_lost {
+                    state.follow_focus(hwnd);
+                }
+                let text = state.painter.text();
+                state
+                    .program
+                    .handle(InputEvent::PointerReleased(point), text);
+
+                let expected = if is_lost { 1 } else { 3 };
+                assert_eq!(*told.borrow(), [expected]);
+            });
+        }
+    }
+
+    #[test]
+    fn focus_lost_while_busy_is_made_up_for_quickly() {
+        with_missed_focus(|hwnd, _, _| {
+            let missed = Instant::now();
+            let mut msg = MSG::default();
+            // SAFETY: `msg` is a valid place for the next message.
+            let _ = unsafe { GetMessageW(&raw mut msg, Some(hwnd), WM_TIMER, WM_TIMER) };
+
+            assert_eq!(msg.wParam, WPARAM(MISSED_FOCUS_TIMER));
+            let waited = missed.elapsed();
+            assert!(waited < Duration::from_millis(500), "{waited:?}");
+        });
     }
 
     #[test]
