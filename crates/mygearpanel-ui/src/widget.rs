@@ -12,6 +12,8 @@ mod battery_badge;
 mod button;
 mod card;
 mod choices;
+mod color_field;
+mod color_strip;
 mod color_swatch;
 mod equalizer;
 mod help_button;
@@ -41,6 +43,8 @@ pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, i
 pub use button::{Button, ButtonVariant};
 pub use card::{Card, card_width_around};
 pub use choices::{Choices, Toggles};
+pub use color_field::{ColorField, Picking};
+pub use color_strip::ColorStrip;
 pub use color_swatch::ColorSwatch;
 pub use equalizer::Equalizer;
 pub use help_button::HelpButton;

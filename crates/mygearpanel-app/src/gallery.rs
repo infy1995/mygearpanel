@@ -10,11 +10,12 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton,
-    HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem, PartMap, PixelScreen,
-    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
+    Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem,
+    PartMap, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
+    Tile, Tiles, Toggles,
 };
-use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{Msg, page};
 use crate::mouse_page;
@@ -73,6 +74,8 @@ pub struct Gallery {
     pub help: bool,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
+    /// Color of the sample color field and strip.
+    pub picked: Hsv,
     /// Color of the sample hex field, as `0xrrggbb`.
     pub code: u32,
     /// Gains of the sample equalizer, in tenths of a decibel.
@@ -91,6 +94,7 @@ impl Default for Gallery {
             switch: false,
             help: false,
             swatch: 3,
+            picked: Hsv::new(195, 85, 90),
             code: 0x00_cc_ff,
             gains: [60, 35, 0, -20, -45],
         }
@@ -118,6 +122,8 @@ pub enum GalleryMsg {
     ToggleHelp,
     /// A color swatch was picked.
     SelectSwatch(usize),
+    /// A color was chosen on the sample field or strip.
+    PickColor(Hsv),
     /// A color code was typed into the sample hex field.
     SetCode(u32),
     /// A band of the sample equalizer (its index) was set to a gain.
@@ -129,6 +135,10 @@ pub enum GalleryMsg {
 /// Changes `gallery` for `msg`; indexes out of range are ignored.
 pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
     let (index, count, field) = match msg {
+        GalleryMsg::PickColor(color) => {
+            gallery.picked = color;
+            return;
+        }
         GalleryMsg::SetCode(code) => {
             gallery.code = code;
             return;
@@ -204,6 +214,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
             section("ColorSwatch", color_swatches(gallery)),
+            section("ColorField, ColorStrip", color_fields(gallery)),
             section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
             section("PixelScreen", pixel_screens()),
@@ -456,6 +467,24 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             )
             .into(),
     ])
+}
+
+/// Returns a color field with its strip and their disabled look.
+fn color_fields(gallery: &Gallery) -> Element<Msg> {
+    let pair = |enabled: bool| {
+        let pick = |color, _| gallery_msg(GalleryMsg::PickColor(color));
+        let field = ColorField::new(gallery.picked)
+            .enabled(enabled)
+            .on_pick(pick);
+        let strip = ColorStrip::new(gallery.picked)
+            .enabled(enabled)
+            .on_pick(pick);
+        // Both pairs are on one row, so they need keys of their own.
+        Element::row(vec![field.into(), strip.into()])
+            .spacing(Space::M)
+            .key(enabled)
+    };
+    equal_row(vec![pair(true), pair(false)])
 }
 
 /// Returns a hex field and its disabled look.
@@ -711,6 +740,16 @@ mod tests {
         update(&mut gallery, GalleryMsg::SelectSwatch(1));
 
         assert_eq!(gallery.swatch, 1);
+    }
+
+    #[test]
+    fn gallery_update_picks_color() {
+        let mut gallery = Gallery::default();
+        let color = Hsv::new(30, 40, 50);
+
+        update(&mut gallery, GalleryMsg::PickColor(color));
+
+        assert_eq!(gallery.picked, color);
     }
 
     #[test]

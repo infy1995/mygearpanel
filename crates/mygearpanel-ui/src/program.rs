@@ -466,7 +466,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             Some((id, fraction))
         });
         self.interaction.area = self.interaction.pressed.and_then(|id| {
-            let from = self.root.position_in(id, point)?;
+            let from = self.root.position_in(id, point, &self.theme)?;
             let area = Area { from, to: from };
             self.root.is_pickable(id).then_some((id, area))
         });
@@ -868,7 +868,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     fn drag_to(&mut self, point: Point) -> bool {
         let point = self.place_of(point);
         if let Some((id, area)) = self.interaction.area {
-            if let Some(to) = self.root.position_in(id, point) {
+            if let Some(to) = self.root.position_in(id, point, &self.theme) {
                 self.interaction.area = Some((id, Area { to, ..area }));
             }
             return true;

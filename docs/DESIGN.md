@@ -193,6 +193,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts twice as many in a row where they stay readable |
 | a preset RGB color | `ColorSwatch` |
+| any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; both mark the color with a white ring with a dark edge, filled with the color it points at. The device gets one change per drag |
 | an exact color as its code, `#rrggbb` | `HexField` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | what a small screen of dots on a device shows | `PixelScreen` |
@@ -224,7 +225,8 @@ its page, with the controls disabled and a note why.
   color token or a text on a new surface is added to those tests.
 - Everything that can be clicked can be reached with the keyboard: Tab and
   Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
-  Space activates. Arrow keys adjust sliders, Up and Down step a number
+  Space activates. Arrow keys adjust sliders and move on a color field and
+  strip (the strip also takes the Page keys), Up and Down step a number
   field; a held key goes on, except for a value whose every change costs the
   device something (`once_per_press`). The focused element shows the `focus`
   ring. It keeps the focus when the page changes around it; when the element

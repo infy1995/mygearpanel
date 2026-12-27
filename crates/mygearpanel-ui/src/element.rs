@@ -428,7 +428,8 @@ pub trait Draw {
     }
 
     /// Returns the part of `rect` along which the mouse picks a value, for
-    /// adjustable elements (see [`Element::on_adjust`]).
+    /// adjustable elements (see [`Element::on_adjust`]) and those
+    /// whose parts are picked (see [`Element::on_pick`]).
     fn track(&self, rect: Rect, theme: &Theme) -> Rect {
         let _ = theme;
         rect
@@ -1346,10 +1347,15 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns where `point` lies in element `id`, from (0, 0) to (1, 1);
-    /// a point outside counts as the nearest one inside.
+    /// a point outside counts as the nearest one inside
+    /// (for a leaf: inside its [`Draw::track`]).
     #[must_use]
-    pub fn position_in(&self, id: WidgetId, point: Point) -> Option<Point> {
-        let rect = self.find(id)?.rect;
+    pub fn position_in(&self, id: WidgetId, point: Point, theme: &Theme) -> Option<Point> {
+        let element = self.find(id)?;
+        let rect = match &element.content {
+            Content::Leaf(draw) => draw.track(element.rect, theme),
+            Content::Stack(_) => element.rect,
+        };
         let part = |distance: f32, length: f32| {
             if length > 0.0 {
                 (distance / length).clamp(0.0, 1.0)
