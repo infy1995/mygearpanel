@@ -118,7 +118,7 @@ still to be done by hand.
     the update is installed.
 21. **OLED live stats, lock and sleep.** With a SteelSeries Apex Pro plugged
     in and SteelSeries GG closed, open the keyboard page, switch to the OLED
-    tab, turn "Show live stats on OLED" on and pick values (e.g. Clock,
+    tab, turn "Show clock, battery and load on the display" on and pick values (e.g. Clock,
     Battery, CPU, RAM or GPU).
     The OLED updates at the chosen interval. Lock the session (`Win+L`) or put
     the computer to sleep: the display clears to black and stops updating.

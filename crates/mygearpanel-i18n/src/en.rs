@@ -314,7 +314,7 @@ pub(crate) const EN: Strings = Strings {
     low_battery_title: "Low battery",
     oled: "OLED",
     oled_display: "OLED display",
-    oled_live_stats: "Show live stats on OLED",
+    oled_live_stats: "Show clock, battery and load on the display",
     oled_refresh_interval: "Refresh interval",
     oled_metrics: "Shown values (up to 4)",
     oled_metric_clock: "Clock",
@@ -322,9 +322,9 @@ pub(crate) const EN: Strings = Strings {
     oled_metric_cpu_load: "CPU",
     oled_metric_ram: "RAM",
     oled_metric_gpu_temp: "GPU",
-    oled_stay_light_hint: "Battery is that of a connected device, CPU and RAM show the load, GPU the \
-                           temperature of an NVIDIA card. Clock refreshes once a minute, battery follows events, updates pause \
-                           while locked or asleep, and turning it off clears the display to black.",
+    oled_stay_light_hint: "\"Battery\" is that of a connected device, \"CPU\" and \"RAM\" show how busy the \
+                           computer is, \"GPU\" the temperature of an NVIDIA card.\nThe display is \
+                           black while the computer is locked or asleep, and when you switch this off.",
     keyboard_in_control: "The keyboard controls itself.",
     take_control: "Let MyGearPanel control it",
     controlled_by: "Controlled by",

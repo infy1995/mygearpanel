@@ -320,7 +320,7 @@ pub(crate) const PL: Strings = Strings {
     low_battery_title: "Niski poziom baterii",
     oled: "OLED",
     oled_display: "Ekran OLED",
-    oled_live_stats: "Pokazuj statystyki na ekranie OLED",
+    oled_live_stats: "Pokazuj zegar, baterię i obciążenie na ekranie",
     oled_refresh_interval: "Częstotliwość odświeżania",
     oled_metrics: "Wyświetlane wartości (do 4)",
     oled_metric_clock: "Zegar",
@@ -328,10 +328,9 @@ pub(crate) const PL: Strings = Strings {
     oled_metric_cpu_load: "CPU",
     oled_metric_ram: "RAM",
     oled_metric_gpu_temp: "GPU",
-    oled_stay_light_hint: "Bateria dotyczy podłączonego urządzenia, CPU i RAM pokazują obciążenie, \
-                           a GPU temperaturę karty NVIDIA. Zegar odświeża się raz na minutę, bateria reaguje na zdarzenia, \
-                           aktualizacje zatrzymują się podczas blokady lub uśpienia, a wyłączenie \
-                           czyści ekran do czerni.",
+    oled_stay_light_hint: "„Bateria” dotyczy podłączonego urządzenia, „CPU” i „RAM” pokazują obciążenie \
+                           komputera, a „GPU” temperaturę karty NVIDIA.\nEkran jest czarny, gdy \
+                           komputer jest zablokowany lub uśpiony oraz po wyłączeniu tej opcji.",
     keyboard_in_control: "Klawiatura steruje się sama.",
     take_control: "Przejmij sterowanie",
     controlled_by: "Sterowanie klawiaturą",

@@ -697,7 +697,7 @@ pub struct Strings {
     /// Title of the OLED card on a keyboard page: "OLED display".
     pub oled_display: &'static str,
     /// Switch that turns live stats on the keyboard's OLED display on or off:
-    /// "Show live stats on OLED".
+    /// "Show clock, battery and load on the display".
     pub oled_live_stats: &'static str,
     /// Caption above the OLED refresh interval picker: "Refresh interval".
     pub oled_refresh_interval: &'static str,
@@ -714,10 +714,8 @@ pub struct Strings {
     pub oled_metric_ram: &'static str,
     /// OLED metric label for NVIDIA GPU temperature: "GPU".
     pub oled_metric_gpu_temp: &'static str,
-    /// Explanation of the keyboard display, its values and when it refreshes:
-    /// "Battery is that of a connected device, CPU and RAM show the load, GPU the
-    /// temperature of an NVIDIA card. Clock refreshes once a minute, battery follows events, updates pause
-    /// while locked or asleep, and turning it off clears the display to black."
+    /// Explanation of the keyboard display: what its values are, and in the second line
+    /// when it is black.
     pub oled_stay_light_hint: &'static str,
     /// The keyboard shows its own colors and does its own work now.
     pub keyboard_in_control: &'static str,
