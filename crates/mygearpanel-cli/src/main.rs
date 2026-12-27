@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Brightness, Connection, Device, DeviceKind, Dpi, LiftOff, Lighting, PollingRate,
@@ -154,8 +155,24 @@ fn connected_devices() -> Devices {
     connected_devices_except(&|vendor_id, _| skipped.contains(&vendor_id))
 }
 
+/// How long after a look that found nothing the devices are looked for again.
+/// Windows needs a moment after a cable was plugged in or pulled out.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(1);
+
+/// Returns the devices that `discover` finds; when there are none, it looks once
+/// more after `pause`.
+fn look_twice(discover: impl Fn() -> Devices, pause: impl FnOnce()) -> Devices {
+    let devices = discover();
+    if !devices.is_empty() {
+        return devices;
+    }
+    pause();
+    discover()
+}
+
 fn main() -> ExitCode {
-    match run(std::env::args().skip(1), connected_devices) {
+    let discover = || look_twice(connected_devices, || std::thread::sleep(LOOK_AGAIN_AFTER));
+    match run(std::env::args().skip(1), discover) {
         Ok(output) => {
             println!("{output}");
             ExitCode::SUCCESS
@@ -566,7 +583,7 @@ fn format_battery(battery: Battery) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::cell::Cell;
 
     use mygearpanel_core::{Capabilities, DeviceEvent, DeviceInfo, DeviceKind, SleepTime};
 
@@ -1445,6 +1462,27 @@ mod tests {
     fn parse_vid_pid_rejects_missing_colon() {
         assert!(matches!(parse_vid_pid("046dc54d"), Err(CliError::Usage(_))));
         assert!(matches!(parse_vid_pid("046d:xyz"), Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn devices_are_looked_for_once_more_only_when_there_are_none() {
+        for (found_at, looks, count) in [(1, 1, 1), (2, 2, 1), (3, 2, 0)] {
+            let look = Cell::new(0);
+            let pauses = Cell::new(0);
+            let discover = || {
+                look.set(look.get() + 1);
+                if look.get() >= found_at {
+                    one_mouse()
+                } else {
+                    no_devices()
+                }
+            };
+
+            let devices = look_twice(discover, || pauses.set(pauses.get() + 1));
+
+            assert_eq!((look.get(), devices.len()), (looks, count), "{found_at}");
+            assert_eq!(pauses.get(), looks - 1, "{found_at}");
+        }
     }
 
     #[test]
