@@ -220,7 +220,7 @@ pub enum Pick {
     Clear,
 }
 
-/// One request to an editable element (a number field), see
+/// One request to an editable element (a typed field), see
 /// [`Element::on_edit`] and [`Element::on_edit_hex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edit {
@@ -229,6 +229,47 @@ pub enum Edit {
     Commit(u32),
     /// Move by this many steps from the value shown (arrow up and down).
     Step(i32),
+}
+
+/// Where a drag that is still going on is, see [`Element::on_drag`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Drag {
+    /// On an adjustable element: the position along its track, as in
+    /// [`Adjust::To`], from 0.0 (start) to 1.0 (end).
+    Along(f32),
+    /// On an element whose parts are picked: where the mouse is, as in
+    /// [`Area::to`], from (0, 0), its top left corner, to (1, 1).
+    At(Point),
+}
+
+/// What an element tells while it is dragged, see [`Element::on_drag`].
+struct DragPreview<Msg> {
+    preview: Rc<dyn Fn(Drag) -> Option<Msg>>,
+    cancelled: Msg,
+}
+
+/// What the program keeps of an element with [`Element::on_drag`] from the
+/// press on: the view its preview rebuilds knows nothing of where the drag
+/// started.
+pub(crate) struct DragStart<Msg> {
+    pub(crate) identity: Option<Identity>,
+    pub(crate) cancelled: Msg,
+    on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
+    on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+}
+
+impl<Msg> DragStart<Msg> {
+    /// Returns the message for `adjust` as the element was at the press.
+    pub(crate) fn adjustment(&self, adjust: Adjust) -> Option<Msg> {
+        self.on_adjust
+            .as_ref()
+            .and_then(|on_adjust| on_adjust(adjust))
+    }
+
+    /// Returns the message for `pick` as the element was at the press.
+    pub(crate) fn pick(&self, pick: Pick) -> Option<Msg> {
+        self.on_pick.as_ref().and_then(|on_pick| on_pick(pick))
+    }
 }
 
 /// The digits typed into an editable element so far, at most its limit
@@ -408,6 +449,7 @@ pub struct Element<Msg> {
     on_click: Option<Msg>,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+    on_drag: Option<DragPreview<Msg>>,
     edit: Option<Editable<Msg>>,
     /// See [`Element::once_per_press`].
     once_per_press: bool,
@@ -636,7 +678,7 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns the page sending `msg` when Escape is pressed outside a
-    /// number field (e.g. back to the main page). Set it on the root of the
+    /// typed field (e.g. back to the main page). Set it on the root of the
     /// page; elsewhere it is ignored.
     #[must_use]
     pub fn on_escape(mut self, msg: Msg) -> Self {
@@ -736,6 +778,31 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn on_pick(mut self, on_pick: impl Fn(Pick) -> Option<Msg> + 'static) -> Self {
         self.on_pick = Some(Rc::new(on_pick));
+        self
+    }
+
+    /// Returns the element telling where a drag is before it ends, so the
+    /// app can show the value without sending it on. Only for elements with
+    /// [`Element::on_adjust`] or [`Element::on_pick`].
+    ///
+    /// `preview` gets the press and every move. The drag then ends with one
+    /// message. A release sends what `on_adjust` or `on_pick`, as they were
+    /// at the press, make of it. `cancelled` is sent instead when that is
+    /// nothing (released at the value it started from), or when there is no
+    /// release: Escape, the press taken away, or the element moved or gone
+    /// after a rebuild or a resize. An element is gone when its identity is:
+    /// give it an [`Element::key`] of its own, and name what it edits with that
+    /// key or with one around it.
+    #[must_use]
+    pub fn on_drag(
+        mut self,
+        preview: impl Fn(Drag) -> Option<Msg> + 'static,
+        cancelled: Msg,
+    ) -> Self {
+        self.on_drag = Some(DragPreview {
+            preview: Rc::new(preview),
+            cancelled,
+        });
         self
     }
 
@@ -1242,6 +1309,35 @@ impl<Msg> Element<Msg> {
         on_pick(pick)
     }
 
+    /// Returns the message for a drag that is at `drag` on element `id`.
+    pub(crate) fn drag_preview(&self, id: WidgetId, drag: Drag) -> Option<Msg> {
+        let on_drag = self.find(id)?.on_drag.as_ref()?;
+        (on_drag.preview)(drag)
+    }
+
+    /// Returns what to keep of element `id` while it is dragged; `None` if
+    /// it has no [`Element::on_drag`].
+    pub(crate) fn drag_start(&self, id: WidgetId) -> Option<DragStart<Msg>>
+    where
+        Msg: Clone,
+    {
+        let element = self.find(id)?;
+        Some(DragStart {
+            identity: self.identity(id),
+            cancelled: element.on_drag.as_ref()?.cancelled.clone(),
+            on_adjust: element.on_adjust.clone(),
+            on_pick: element.on_pick.clone(),
+        })
+    }
+
+    /// Returns whether element `id` is still the one `start` was taken from.
+    pub(crate) fn is_dragged_from(&self, id: WidgetId, start: &DragStart<Msg>) -> bool {
+        let has_preview = self
+            .find(id)
+            .is_some_and(|element| element.on_drag.is_some());
+        has_preview && self.identity(id) == start.identity
+    }
+
     /// Returns whether the parts of element `id` can be picked.
     #[must_use]
     pub fn is_pickable(&self, id: WidgetId) -> bool {
@@ -1373,6 +1469,7 @@ impl<Msg> Element<Msg> {
             on_click: None,
             on_adjust: None,
             on_pick: None,
+            on_drag: None,
             edit: None,
             once_per_press: false,
             on_escape: None,

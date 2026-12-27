@@ -155,6 +155,7 @@ still to be done by hand.
     listed with its brightness and polling rate, and nothing on it changes. Drag
     the brightness slider and let go: the lights change once, without a flicker,
     and the keyboard keeps typing.
+    Drag it again and press Escape before you let go: the old brightness is back.
     Choose another polling rate: the page says for a moment that the keyboard
     is restarting, then it comes back with the new rate and types; from 2000 Hz
     on a line under the rates says that the processor has more work. Unplug it:
