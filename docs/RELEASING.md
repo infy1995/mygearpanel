@@ -13,14 +13,18 @@ A release is made by pushing a version tag. Building and publishing happen in
   ever moved or renamed, change it; the release workflow fails while it
   points elsewhere.
 - The Velopack package id is `MyGearPanel` (`PACK_ID` in the workflow). It can
-  never change afterwards: installed copies only accept updates with the
-  same id.
+  never change afterwards: it names the folder MyGearPanel is installed in,
+  and the updater does not compare it, so nothing would stop a wrong one.
 - On GitHub, once the repository is pushed (repository settings, no files):
   - **Branch protection** for `main`: changes only through pull requests,
     and the CI jobs must pass before merging.
   - **CodeQL**: Settings → Code security → CodeQL analysis → "Default
     setup". It detects Rust and GitHub Actions by itself. Free for public
     repositories; private ones need GitHub Code Security.
+  - **Immutable releases**: a published release keeps its files and its tag
+    for good.
+  - **Tag rules** (the ruleset "Release tags"): a pushed `v*` tag cannot be
+    moved or deleted.
 
 ## Changelog and release notes
 
@@ -49,8 +53,9 @@ release goes out without it. A preview, which changes nothing:
 
 The first normal release has no normal release before it, so GitHub counts from
 the start of the project, but only when there is no test release either. Before
-0.1.0, delete the releases and the tags of its test versions; this cannot be
-undone.
+0.1.0, delete the releases and the tags of its test versions (switch the
+ruleset "Release tags" off meanwhile); this cannot be undone, and their tag
+names can never be used again.
 
 Install git-cliff once (it is a Rust program, like MyGearPanel):
 
@@ -89,7 +94,8 @@ through one too. The tag comes after the merge.
    and merge it when CI passes.
 6. Tag the release commit on `main`, not the one on the branch: the merge
    gives it a new hash. Check that the newest commit is the release commit,
-   then push the tag. This publishes the release:
+   then push the tag. This publishes the release, and nothing about it can be
+   changed afterwards except its text:
 
    ```powershell
    git switch main
@@ -101,12 +107,36 @@ through one too. The tag comes after the merge.
 
 7. The workflow checks that the tag equals the version (`v` + version) and
    that CHANGELOG.md has a section for it, tests, builds, packs with
-   Velopack (with that section as release notes) and publishes the GitHub
-   Release with the update packages, the same notes and the new contributors.
-   Last, it renames the installer from `MyGearPanel-win-Setup.exe`, the name
-   Velopack gives it, to `MyGearPanel-Setup.exe`. If only this last step fails,
-   rename the file by hand on the release page and do not run the job again:
-   the release already exists.
+   Velopack (with that section as release notes) and signs an attestation for
+   the files. It uploads them to a draft, renames the installer from
+   `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
+   `MyGearPanel-Setup.exe`, sets the notes with the new contributors and, with
+   its last request, publishes the release.
+
+## When the release workflow fails
+
+Nothing is public until the last request of the workflow, so a failed run
+leaves at most a draft that only maintainers see.
+
+- **The cause is outside the repository** (GitHub or a download did not
+  answer): run the failed job again. It deletes the draft and starts over.
+- **The cause is in the repository**: the tag names the wrong commit. Delete
+  the draft on the release page, switch the ruleset "Release tags" off,
+  delete the tag (`git push origin --delete v0.2.0`, `git tag -d v0.2.0`),
+  switch the ruleset on again, merge the fix and tag the new commit.
+- **The release is already published**: it cannot be replaced. Fix the
+  problem in the next version.
+
+## Checking a file
+
+Everyone can check that a downloaded file was built by the release workflow
+of this repository, with the [GitHub CLI](https://cli.github.com):
+
+```powershell
+gh attestation verify MyGearPanel-Setup.exe --repo infy1995/mygearpanel
+```
+
+This is not a code signature: Windows SmartScreen does not know about it.
 
 ## Test releases
 

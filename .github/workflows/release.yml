@@ -2,8 +2,9 @@
 #
 # Builds MyGearPanel on Windows, packs it with Velopack (Setup.exe, full and
 # delta update packages) with this version's CHANGELOG.md section as the
-# release notes, and uploads everything to GitHub Releases, where
-# the app's "Check for updates" button looks for it. A version with a hyphen
+# release notes, and uploads everything to a draft on GitHub Releases. The
+# last step publishes it; only then the app's "Check for updates" button finds
+# it. After a failure the job can run again: it starts by deleting the draft. A version with a hyphen
 # (v1.2.3-rc.1) is a test version and becomes a GitHub pre-release. How to
 # cut a release: docs/RELEASING.md.
 name: Release
@@ -23,10 +24,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Must equal the `velopack` version in Cargo.toml.
+  # Must equal the `velopack` version in Cargo.lock; the test
+  # crates/mygearpanel-app/tests/velopack_version.rs checks it.
   VPK_VERSION: 1.2.161
-  # The Velopack package id. Never change it after the first release:
-  # installed copies only accept updates with the same id.
+  # The Velopack package id. Never change it after the first release: it names
+  # the folder MyGearPanel is installed in, and the updater does not notice a
+  # different id.
   PACK_ID: MyGearPanel
   # This version's section of CHANGELOG.md, written by "Extract release
   # notes" and used by "Pack" and "Set release notes".
@@ -37,9 +40,11 @@ jobs:
     name: build, pack and upload (Windows)
     runs-on: windows-latest
     timeout-minutes: 45
-    # Creating a GitHub release needs write access to the repository contents.
     permissions:
       contents: write # create the release and upload its files
+      id-token: write # sign the attestation as this workflow
+      attestations: write # store the attestation
+      artifact-metadata: write # link the attestation to the files
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -70,6 +75,34 @@ jobs:
           $prerelease = ($version -match '^[^+]*-').ToString().ToLowerInvariant()
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+
+      # A run that failed leaves its draft behind, and vpk refuses to upload to
+      # a tag that has one. A published release is never touched.
+      - name: Delete the draft of a failed run
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $releases = gh api --paginate --slurp "repos/$env:REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "cannot list the releases (gh exit code $LASTEXITCODE)"
+            exit 1
+          }
+          $found = $releases | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object tag_name -eq $env:TAG
+          foreach ($release in $found) {
+            if (-not $release.draft) {
+              Write-Error "the release $env:TAG is already published"
+              exit 1
+            }
+            gh api --method DELETE "repos/$env:REPOSITORY/releases/$($release.id)" --silent
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "cannot delete the draft of $env:TAG (gh exit code $LASTEXITCODE)"
+              exit 1
+            }
+            Write-Host "deleted the draft of $env:TAG"
+          }
 
       # The reviewed CHANGELOG.md section of this version becomes the
       # release notes: the GitHub Release text and the notes inside the
@@ -169,8 +202,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if ($section) { Add-Content -Path $env:NOTES_FILE -Value (@('') + $section) -Encoding utf8NoBOM }
 
+      # Lets everyone check that a file was built by this workflow from this
+      # repository: gh attestation verify <file> --repo infy1995/mygearpanel
+      - name: Attest the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            Releases/*.exe
+            Releases/*.nupkg
+            Releases/*.zip
+
+      # Without --publish the release is a draft that only maintainers see.
       # --pre marks a test version as a GitHub pre-release.
-      - name: Upload to GitHub Releases
+      - name: Upload a draft to GitHub Releases
         shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
@@ -182,28 +226,21 @@ jobs:
           $options = @(
             '--repoUrl', "https://github.com/$env:REPOSITORY"
             '--token', $env:GITHUB_TOKEN
-            '--publish'
             '--tag', $env:TAG
             '--releaseName', "MyGearPanel $env:VERSION"
           )
           if ($env:PRERELEASE -eq 'true') { $options += '--pre' }
           vpk upload github @options
 
-      # The Velopack docs do not say whether `vpk upload github` fills the
-      # release text, so set it explicitly from the same notes. gh is
-      # preinstalled on GitHub runners and reads the token from GH_TOKEN.
-      - name: Set release notes
-        env:
-          REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: gh release edit "$env:TAG" --repo "$env:REPOSITORY" --notes-file "$env:NOTES_FILE"
-
+      # Completes the draft and makes it public with the last request, so a
+      # failure never leaves an incomplete public release. A published release
+      # is immutable: its files cannot be changed afterwards.
+      #
+      # The notes are set here because vpk only knows those inside the package.
       # vpk always calls the installer MyGearPanel-win-Setup.exe, and people read
       # this name. Renaming it is safe: the app updates from the .nupkg
       # packages listed in releases.win.json and never downloads the installer.
-      # The last step, so that a failure leaves a complete release behind.
-      - name: Rename the installer
+      - name: Complete and publish the release
         shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
@@ -212,18 +249,35 @@ jobs:
           OLD_NAME: MyGearPanel-win-Setup.exe
           NEW_NAME: MyGearPanel-Setup.exe
         run: |
-          $release = gh api "repos/$env:REPOSITORY/releases/tags/$env:TAG"
+          # A draft cannot be read by its tag, only found in the list.
+          $releases = gh api --paginate --slurp "repos/$env:REPOSITORY/releases?per_page=100"
           if ($LASTEXITCODE -ne 0) {
-            Write-Error "cannot read the release $env:TAG (gh exit code $LASTEXITCODE)"
+            Write-Error "cannot list the releases (gh exit code $LASTEXITCODE)"
             exit 1
           }
-          $asset = ($release | ConvertFrom-Json).assets | Where-Object name -eq $env:OLD_NAME
+          $draft = @($releases | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.draft -and $_.tag_name -eq $env:TAG })
+          if ($draft.Count -ne 1) {
+            Write-Error "expected one draft of $env:TAG, found $($draft.Count)"
+            exit 1
+          }
+          $asset = $draft[0].assets | Where-Object name -eq $env:OLD_NAME
           if (-not $asset) {
-            Write-Error "the release $env:TAG has no file $env:OLD_NAME"
+            Write-Error "the draft of $env:TAG has no file $env:OLD_NAME"
             exit 1
           }
           gh api --method PATCH "repos/$env:REPOSITORY/releases/assets/$($asset.id)" --raw-field "name=$env:NEW_NAME" --silent
           if ($LASTEXITCODE -ne 0) {
             Write-Error "cannot rename $env:OLD_NAME to $env:NEW_NAME (gh exit code $LASTEXITCODE)"
+            exit 1
+          }
+          $release = "repos/$env:REPOSITORY/releases/$($draft[0].id)"
+          gh api --method PATCH $release --field "body=@$env:NOTES_FILE" --silent
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "cannot set the release notes (gh exit code $LASTEXITCODE)"
+            exit 1
+          }
+          gh api --method PATCH $release --field draft=false --silent
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "cannot publish the release $env:TAG (gh exit code $LASTEXITCODE)"
             exit 1
           }
