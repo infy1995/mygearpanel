@@ -17,8 +17,9 @@
 //! connection, the connection. Empty lines and lines starting with `#` are
 //! ignored. A line with an unknown setting name, an unknown connection or
 //! extra parts may come from a newer version: it is not corruption, it is
-//! kept as it is and written back on the next save. A value that is not
-//! understood counts as damaged, also the name of a newer version's effect.
+//! kept as it is and written back on the next save. So is a known setting with a
+//! value that is not understood, e.g. the name of a newer version's effect, until
+//! the user changes that setting.
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
@@ -30,15 +31,12 @@
 //! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use mygearpanel_core::{
-    Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind, SleepTime,
-    StoredLight,
-};
+use mygearpanel_core::{Brightness, Connection, Dpi, PollingRate, Setting, SettingKind, SleepTime};
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
 
@@ -134,6 +132,9 @@ pub struct SettingsStore {
     /// The text left of ` = ` (`046d:40a9.polling_rate.wired`) -> value.
     /// Sorted, so the file is written in a stable order.
     entries: BTreeMap<String, Setting>,
+    /// The same for values this version does not understand, as they were read.
+    /// They are written back rather than what `entries` holds.
+    unknown_values: BTreeMap<String, String>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -202,17 +203,36 @@ impl SettingsStore {
             return;
         }
         let key = entry_key(device, setting.kind(), connection);
+        self.unknown_values.remove(&key);
         self.entries.insert(key, setting);
+    }
+
+    /// Remembers `setting` as [`set`](Self::set) does, but as what `device` has
+    /// now and not as a choice of the user: a value in the file that this version
+    /// does not understand stays there.
+    pub fn set_read(
+        &mut self,
+        device: DeviceKey,
+        setting: Setting,
+        connection: Option<Connection>,
+    ) {
+        let key = entry_key(device, setting.kind(), connection);
+        let unknown = self.unknown_values.remove(&key);
+        self.set(device, setting, connection);
+        self.unknown_values
+            .extend(unknown.map(|value| (key, value)));
     }
 
     /// Renders the file text.
     fn to_text(&self) -> String {
         let mut text = String::new();
-        for (key, setting) in &self.entries {
-            text.push_str(key);
-            text.push_str(" = ");
-            text.push_str(&value_text(*setting));
-            text.push('\n');
+        let known = self.entries.iter();
+        let known = known.filter(|(key, _)| !self.unknown_values.contains_key(*key));
+        for (key, setting) in known {
+            let _ = writeln!(text, "{key} = {}", value_text(*setting));
+        }
+        for (key, value) in &self.unknown_values {
+            let _ = writeln!(text, "{key} = {value}");
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -312,9 +332,16 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         store.unknown_lines.push(line.to_owned());
         return Ok(());
     };
-    store.set(device, parse_value(kind, value)?, connection);
+    if let Some(setting) = parse_value(kind, value) {
+        store.set(device, setting, connection);
+    } else {
+        let key = entry_key(device, kind, connection);
+        store.entries.remove(&key);
+        store.unknown_values.insert(key, value.to_owned());
+    }
     Ok(())
 }
+
 fn kind_from_name(name: &str) -> Option<SettingKind> {
     [
         SettingKind::Dpi,
@@ -340,64 +367,41 @@ fn connection_from_name(name: &str) -> Option<Connection> {
     .find(|connection| connection_name(*connection) == name)
 }
 
-fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
-    let number = |text: &str| {
-        text.trim()
-            .parse::<u32>()
-            .map_err(|_| format!("{text:?} is not a number"))
-    };
-    let dpi = |text: &str| Dpi::new(number(text)?).map_err(|err| err.to_string());
+/// Parses the value of a setting; `None` if this version does not understand it.
+fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
+    let dpi = |text: &str| Dpi::new(text.trim().parse().ok()?).ok();
     match kind {
-        SettingKind::Dpi => Ok(Setting::Dpi(dpi(value)?)),
+        SettingKind::Dpi => dpi(value).map(Setting::Dpi),
         SettingKind::DpiXy => {
-            let (x, y) = value
-                .split_once(',')
-                .ok_or_else(|| format!("{value:?} is not x,y"))?;
-            Ok(Setting::DpiXy {
+            let (x, y) = value.split_once(',')?;
+            Some(Setting::DpiXy {
                 x: dpi(x)?,
                 y: dpi(y)?,
             })
         }
-        SettingKind::PollingRate => PollingRate::from_hz(number(value)?)
-            .map(Setting::PollingRate)
-            .map_err(|err| err.to_string()),
-        SettingKind::LiftOff => value
-            .parse::<LiftOff>()
-            .map(Setting::LiftOff)
-            .map_err(|err| err.to_string()),
-        SettingKind::Lighting => value
-            .parse::<Lighting>()
-            .map(Setting::Lighting)
-            .map_err(|err| err.to_string()),
-        SettingKind::Brightness => {
-            let raw = number(value)?;
-            let percent = u8::try_from(raw).map_err(|_| {
-                format!("{raw} is outside {}..={}", Brightness::MIN, Brightness::MAX)
-            })?;
-            Brightness::new(percent)
-                .map(Setting::Brightness)
-                .map_err(|err| err.to_string())
-        }
-        SettingKind::Sleep if value == SLEEP_NEVER => Ok(Setting::Sleep(SleepTime::NEVER)),
-        SettingKind::Sleep => {
-            let raw = number(value)?;
-            let minutes = u8::try_from(raw)
-                .map_err(|_| format!("{raw} is outside {}..={}", SleepTime::MIN, SleepTime::MAX))?;
-            SleepTime::after_minutes(minutes)
-                .map(Setting::Sleep)
-                .map_err(|err| err.to_string())
-        }
-        SettingKind::StoredLight => value
-            .parse::<StoredLight>()
-            .map(Setting::StoredLight)
-            .map_err(|err| err.to_string()),
-        SettingKind::Headset(_) => Err("headset settings are not saved".to_owned()),
+        SettingKind::PollingRate => PollingRate::from_hz(value.parse().ok()?)
+            .ok()
+            .map(Setting::PollingRate),
+        SettingKind::LiftOff => value.parse().ok().map(Setting::LiftOff),
+        SettingKind::Lighting => value.parse().ok().map(Setting::Lighting),
+        SettingKind::Brightness => Brightness::new(value.parse().ok()?)
+            .ok()
+            .map(Setting::Brightness),
+        SettingKind::Sleep if value == SLEEP_NEVER => Some(Setting::Sleep(SleepTime::NEVER)),
+        SettingKind::Sleep => SleepTime::after_minutes(value.parse().ok()?)
+            .ok()
+            .map(Setting::Sleep),
+        SettingKind::StoredLight => value.parse().ok().map(Setting::StoredLight),
+        // Never in the file, see `SettingsStore::set`.
+        SettingKind::Headset(_) => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use mygearpanel_core::{LiftOff, Lighting};
 
     use super::*;
     use crate::data_file::with_suffix;
@@ -574,29 +578,66 @@ mod tests {
     fn sleep_time_is_read_as_minutes_or_never() {
         let parse = |value| parse_value(SettingKind::Sleep, value);
 
-        assert_eq!(parse("never"), Ok(Setting::Sleep(SleepTime::NEVER)));
+        assert_eq!(parse("never"), Some(Setting::Sleep(SleepTime::NEVER)));
         assert_eq!(
             parse("30"),
-            Ok(Setting::Sleep(SleepTime::after_minutes(30).unwrap()))
+            Some(Setting::Sleep(SleepTime::after_minutes(30).unwrap()))
         );
         assert_eq!(value_text(Setting::Sleep(SleepTime::NEVER)), "never");
         for bad in ["0", "31", "300", "soon"] {
-            assert!(parse(bad).is_err(), "{bad}");
+            assert!(parse(bad).is_none(), "{bad}");
         }
     }
 
     #[test]
-    fn stored_light_with_an_effect_of_a_newer_version_is_damaged() {
-        let light = "0c45:80cc.stored_light = off - 60 3 - 00ccff";
-        let newer = "0c45:80cc.stored_light = on laser 100 3 right rainbow";
+    fn value_of_a_newer_version_is_kept_until_the_setting_changes() {
+        let dir = TempDir::new("newer-value");
+        for (line, setting, connection) in [
+            (
+                "046d:40a9.polling_rate.wired = 16000",
+                Setting::PollingRate(PollingRate::Hz1000),
+                Some(Connection::Wired),
+            ),
+            (
+                "046d:40a9.lighting = rainbow",
+                Setting::Lighting(Lighting::Onboard),
+                None,
+            ),
+            (
+                "046d:40a9.stored_light = on laser 100 3 right rainbow",
+                Setting::StoredLight("on wave 100 3 right 00ccff".parse().unwrap()),
+                None,
+            ),
+        ] {
+            let text = format!("046d:40a9.dpi = 1600\n{line}\n");
 
-        let (store, errors) = parse(&format!("{light}\n{newer}\n"));
+            let (loaded, copy) = load_and_save(&dir, text.as_bytes());
 
-        assert_eq!(store.to_text(), format!("{light}\n"));
-        assert_eq!(
-            errors,
-            ["line 2: invalid value for light effect: \"laser\" is not an effect"]
-        );
+            assert_eq!((loaded.problem, copy), (None, None), "{line}");
+            assert_eq!(fs::read_to_string(dir.file()).unwrap(), text);
+            let mut store = loaded.content;
+            assert_eq!(store.get(KEY, setting.kind(), connection), None);
+
+            // What the device has now is used, and the line stays.
+            store.set_read(KEY, setting, connection);
+            assert_eq!(store.get(KEY, setting.kind(), connection), Some(setting));
+            assert_eq!(store.to_text(), text);
+
+            store.set(KEY, setting, connection);
+            assert!(!store.to_text().contains(line), "{}", store.to_text());
+            assert!(store.to_text().contains(&value_text(setting)));
+        }
+    }
+
+    #[test]
+    fn last_line_of_a_setting_wins_also_with_an_unknown_value() {
+        let (known, newer) = ("046d:40a9.lift_off = low", "046d:40a9.lift_off = tiny");
+        for (first, last) in [(known, newer), (newer, known)] {
+            let (store, errors) = parse(&format!("{first}\n{last}\n"));
+
+            assert_eq!(store.to_text(), format!("{last}\n"));
+            assert_eq!(errors, [""; 0]);
+        }
     }
 
     #[test]
@@ -660,10 +701,8 @@ mod tests {
     #[test]
     fn damaged_line_costs_only_itself_and_the_file_is_copied() {
         for damage in [
-            &b"046d:40a9.polling_rate.wired = fast"[..],
-            b"1038:1610.lighting = rainbow",
-            b"1038:1610.brightness = 150",
-            b"garbage",
+            &b"garbage"[..],
+            b"046d.dpi = 1600",
             b"\xff\xfe\x00\x80",
             b"\0\0\0\0",
         ] {

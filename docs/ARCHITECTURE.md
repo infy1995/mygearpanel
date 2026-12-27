@@ -165,7 +165,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)
     and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
-    copied to `.bad` before it is written over)
+    copied to `.bad` before it is written over; a known setting of
+    a device with a value of a newer version stays in `settings.txt` until the
+    user changes it)
     and `low_battery.rs` (one notification per drop, also with the widget off).
     `battery_history.rs` keeps `battery.txt` beside them: one line per change of a
     battery (time, device, percent, power, seconds in use since the line before,

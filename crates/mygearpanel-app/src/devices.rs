@@ -2527,7 +2527,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         FailedAction::Read,
                         result.map(|setting| {
                             if let Some(setting) = setting {
-                                self.store.set(key, setting, scope);
+                                self.store.set_read(key, setting, scope);
                                 changed = true;
                             }
                         }),
@@ -4624,6 +4624,37 @@ mod tests {
             harness.on_disk(SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2050)))
         );
+    }
+
+    #[test]
+    fn value_of_a_newer_version_stays_until_the_user_changes_the_setting() {
+        let dir = TempDir::new("newer-value-connect");
+        let newer = "046d:40a9.lift_off = tiny";
+        fs::write(dir.file(), format!("{newer}\n")).unwrap();
+        let mut harness = Harness::new(&dir.file(), SettingsStore::load(&dir.file()).content);
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+
+        // The device has a value of its own, which is shown but not saved.
+        harness.worker.start(harness.start);
+        harness.worker.finish();
+
+        let shown = harness.last_view().unwrap().settings;
+        let lift_off = |setting: &&Setting| setting.kind() == SettingKind::LiftOff;
+        assert!(shown.iter().any(|setting| lift_off(&setting)), "{shown:?}");
+        assert_eq!(applied(&script), []);
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(text.contains(newer), "{text}");
+
+        harness.apply(Setting::LiftOff(LiftOff::High));
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(
+            harness.saved(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::High))
+        );
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(!text.contains(newer), "{text}");
     }
 
     #[test]
