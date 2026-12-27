@@ -2,25 +2,27 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs`, `lighting.rs` and `key_colors.rs`; the facts
-//! behind them, in `docs/protocols/sonix.md`.
+//! layouts live in `protocol.rs`, `lighting.rs`, `key_colors.rs` and `key_pairs.rs`;
+//! the facts behind them, in `docs/protocols/sonix.md`.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    AskSchedule, Battery, BrightnessControl, Capabilities, Connection, Device, DeviceEvent,
-    DeviceInfo, Error, KeyColors, KeyboardLayout, LightingCapabilities, Result, Setting,
-    SettingKind, SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
+    AskSchedule, Battery, BrightnessControl, Capabilities, Connection, DebounceLevel, Device,
+    DeviceEvent, DeviceInfo, Error, KeyColors, KeyPair, KeyPairs, KeyboardLayout,
+    LightingCapabilities, PairOutcome, PartId, Result, Setting, SettingKind, StoredColor,
+    StoredLight, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
+use crate::key_pairs::{MAX_PAIRS, check_keys, decode_key_pairs, with_key_pair, without_key_pair};
 use crate::layout::ALU104_LAYOUT;
 use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
-    Block, MAX_REPORT_LEN, Status, decode_info, decode_reply, decode_status, encode_read,
-    encode_write, sleep_minutes, with_sleep_minutes,
+    Block, MAX_REPORT_LEN, Status, debounce_level, decode_info, decode_reply, decode_status,
+    encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };
 
 /// How long after its start one try of a request stops reading. Some replies
@@ -52,8 +54,11 @@ pub(crate) const ASK_SCHEDULE: AskSchedule = AskSchedule {
     page: Duration::from_secs(5),
 };
 /// What can be changed, on the receiver and on the cable.
-pub(crate) const SUPPORTED_SETTINGS: &[SettingKind] =
-    &[SettingKind::Sleep, SettingKind::StoredLight];
+pub(crate) const SUPPORTED_SETTINGS: &[SettingKind] = &[
+    SettingKind::Sleep,
+    SettingKind::Debounce,
+    SettingKind::StoredLight,
+];
 /// How the error for a keyboard that is not in the table of models starts.
 const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 
@@ -121,17 +126,41 @@ impl<T: Transport> SonixKeyboard<T> {
         Ok(&mut self.channel)
     }
 
-    /// Sets the sleep time and keeps everything else as the keyboard has it now.
-    fn set_sleep_time(&mut self, time: SleepTime) -> Result<()> {
+    /// Changes one value of the settings with `change`, which keeps everything else as
+    /// the keyboard has it now.
+    fn change_settings(&mut self, change: impl Fn(&[u8]) -> Result<Vec<u8>>) -> Result<()> {
         self.awake_channel()?.change_block(
             Block::Settings,
             |current| {
-                let wanted = with_sleep_minutes(current, time)?;
+                let wanted = change(current)?;
                 let is_needed = wanted != current;
-                Ok(Change { wanted, is_needed })
+                Ok(Some(Change { wanted, is_needed }))
             },
             |stored, wanted| stored == wanted,
         )
+    }
+
+    /// Changes the table of keys to what `change` returns for the one that the keyboard
+    /// has now. `None` means that its keys are not what they were any more. The table
+    /// is written whole, and all of it is compared.
+    fn change_keys(
+        &mut self,
+        change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
+    ) -> Result<PairOutcome> {
+        let mut outcome = PairOutcome::Stored;
+        self.awake_channel()?.change_block(
+            Block::Keys,
+            |current| {
+                let Some(wanted) = change(current)? else {
+                    outcome = PairOutcome::ChangedMeanwhile;
+                    return Ok(None);
+                };
+                let is_needed = wanted != current;
+                Ok(Some(Change { wanted, is_needed }))
+            },
+            |stored, wanted| stored == wanted,
+        )?;
+        Ok(outcome)
     }
 
     /// Sets the whole light. What the keyboard has already is not sent, because
@@ -144,7 +173,7 @@ impl<T: Transport> SonixKeyboard<T> {
             |current| {
                 let wanted = with_light(current, light)?;
                 let is_needed = is_color_untold || !has_light(current, &wanted);
-                Ok(Change { wanted, is_needed })
+                Ok(Some(Change { wanted, is_needed }))
             },
             has_light,
         )
@@ -162,7 +191,12 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn apply(&mut self, setting: Setting) -> Result<()> {
         match setting {
-            Setting::Sleep(time) => self.set_sleep_time(time),
+            Setting::Sleep(time) => {
+                self.change_settings(|current| with_sleep_minutes(current, time))
+            }
+            Setting::Debounce(level) => {
+                self.change_settings(|current| with_debounce_level(current, level))
+            }
             Setting::StoredLight(light) => self.set_light(&light),
             _ => Err(Error::UnsupportedSetting(setting.kind())),
         }
@@ -184,6 +218,10 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             SettingKind::Sleep => {
                 let settings = self.awake_channel()?.read_block(Block::Settings, TRIES)?;
                 Setting::Sleep(sleep_minutes(&settings)?)
+            }
+            SettingKind::Debounce => {
+                let settings = self.awake_channel()?.read_block(Block::Settings, TRIES)?;
+                return Ok(debounce_level(&settings)?.map(Setting::Debounce));
             }
             SettingKind::StoredLight => {
                 let lighting = self.awake_channel()?.read_block(Block::Lighting, TRIES)?;
@@ -251,10 +289,25 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             |current| {
                 let wanted = with_key_colors(current, colors)?;
                 let is_needed = !has_key_colors(current, colors);
-                Ok(Change { wanted, is_needed })
+                Ok(Some(Change { wanted, is_needed }))
             },
             |stored, wanted| stored == wanted,
         )
+    }
+
+    fn key_pairs(&mut self) -> Result<KeyPairs> {
+        let contents = self.awake_channel()?.read_block(Block::Keys, TRIES)?;
+        decode_key_pairs(&contents)
+    }
+
+    fn set_key_pair(&mut self, pair: &KeyPair) -> Result<PairOutcome> {
+        check_keys(pair.first, pair.second)?;
+        self.change_keys(|current| with_key_pair(current, *pair))
+    }
+
+    fn separate_keys(&mut self, first: PartId, second: PartId) -> Result<PairOutcome> {
+        check_keys(first, second)?;
+        self.change_keys(|current| without_key_pair(current, first, second))
     }
 
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
@@ -303,8 +356,8 @@ pub(crate) const fn capabilities() -> Capabilities {
             brightness: BrightnessControl::None,
             stored: Some(ONIONITE_LIGHT),
         }),
-        key_pairs: None,
-        debounce_levels: None,
+        key_pairs: Some(MAX_PAIRS),
+        debounce_levels: Some(DebounceLevel::MAX),
         level_steps: Vec::new(),
         equalizers: Vec::new(),
     }
@@ -389,9 +442,9 @@ impl<T: Transport> Channel<T> {
     }
 
     /// Changes `block` as the keyboard has it now: a shortcut on it or another
-    /// computer may have changed it. `change` returns the whole new contents;
-    /// `is_stored` tells whether what is read back is what was written. Nothing is
-    /// sent when the keyboard has it already.
+    /// computer may have changed it. `change` returns the whole new contents, or
+    /// `None` if the block must stay as it is now; `is_stored` tells whether what is
+    /// read back is what was written. Nothing is sent when the keyboard has it already.
     ///
     /// A write that breaks off is sent whole once more. The block is read again first,
     /// because seconds have passed since then. It is sent also when it reads as wanted
@@ -399,13 +452,15 @@ impl<T: Transport> Channel<T> {
     fn change_block(
         &mut self,
         block: Block,
-        change: impl Fn(&[u8]) -> Result<Change>,
+        mut change: impl FnMut(&[u8]) -> Result<Option<Change>>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let mut is_second = false;
         let written = loop {
             let current = self.read_block(block, TRIES)?;
-            let Change { wanted, is_needed } = change(&current)?;
+            let Some(Change { wanted, is_needed }) = change(&current)? else {
+                return Ok(());
+            };
             if !is_needed && !is_second {
                 return Ok(());
             }
@@ -554,16 +609,16 @@ impl<T: Transport> Channel<T> {
     }
 
     /// Keeps an event if `report`, which answers no request of ours any more, is a
-    /// reply and proves that the keyboard is awake.
+    /// reply or tells that the pairs were switched, and proves that the keyboard is
+    /// awake.
     fn take_proof(&mut self, report: &[u8]) {
-        let Some(reply) = decode_reply(report) else {
-            return;
-        };
+        let reply = decode_reply(report);
+        let is_switch = matches!(decode_status(report), Some(Status::PairsSwitched(_)));
         let is_proof = match self.proof {
             Proof::NotNeeded | Proof::Given => false,
-            Proof::Wanted => true,
+            Proof::Wanted => reply.is_some() || is_switch,
             Proof::AnswerWanted => encode_read(self.link, Block::Info, 0)
-                .is_ok_and(|request| reply.data_for(&request).is_some()),
+                .is_ok_and(|request| reply.is_some_and(|it| it.data_for(&request).is_some())),
         };
         if is_proof {
             self.proof = Proof::Given;
@@ -579,15 +634,22 @@ impl<T: Transport> Channel<T> {
     /// Read as `Gone`, `Moved` they give two [`DeviceEvent::Disconnected`]. That
     /// is harmless: the second changes nothing in a caller that knows the first,
     /// and may only make it look for the keyboard on the cable, as it should.
+    ///
+    /// `PairsSwitched` says nothing about the connection. Like a reply, it can only
+    /// [prove](Self::take_proof) that the keyboard is awake.
     fn take_status(&mut self, status: Status) {
-        self.is_unanswered = false;
-        self.is_told_gone = status != Status::Awake;
         // Replies and `Gone` come in order, on one collection. `Moved` comes on the
         // other one, so a reply that is read after it may be older.
         self.proof = match status {
+            Status::PairsSwitched(are_on) => {
+                self.events.push_back(DeviceEvent::PairsSwitched(are_on));
+                return;
+            }
             Status::Gone => Proof::Wanted,
             Status::Moved | Status::Awake => Proof::NotNeeded,
         };
+        self.is_unanswered = false;
+        self.is_told_gone = status != Status::Awake;
         let was_online = std::mem::replace(&mut self.is_online, status == Status::Awake);
         match status {
             // Also when the keyboard was asleep before: falling asleep is often
@@ -597,7 +659,7 @@ impl<T: Transport> Channel<T> {
             // the caller look for it on the cable.
             Status::Moved => self.events.push_back(DeviceEvent::Disconnected),
             Status::Gone if was_online => self.events.push_back(DeviceEvent::Disconnected),
-            Status::Gone => {}
+            Status::Gone | Status::PairsSwitched(_) => {}
         }
     }
 }
@@ -612,12 +674,12 @@ pub(crate) fn is_unknown_keyboard(error: &Error) -> bool {
 }
 
 /// Returns the error message for a `block` that is `stored` instead of `written`. Of
-/// the long table of key colors it names only the first byte that differs.
+/// a long table it names only the first byte that differs.
 fn difference_after_write(block: Block, stored: &[u8], written: &[u8]) -> String {
     let mut pairs = stored.iter().zip(written).enumerate();
     let difference = pairs.find(|(_, (is, wanted))| is != wanted);
     match (block, difference) {
-        (Block::KeyColors, Some((offset, (is, wanted)))) => format!(
+        (Block::Keys | Block::KeyColors, Some((offset, (is, wanted)))) => format!(
             "block {block:?} has 0x{is:02x} instead of 0x{wanted:02x} at offset {offset} after a write"
         ),
         _ => format!("block {block:?} is {stored:02x?} after a write"),

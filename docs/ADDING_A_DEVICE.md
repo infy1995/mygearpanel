@@ -233,6 +233,13 @@ returned by `Device::keyboard_layout`:
     name and an explanation in `mygearpanel-i18n`.
   - Test the whole way from the page to the bytes, and that connecting writes nothing, like
     `crates/mygearpanel-app/tests/onionite_light.rs`.
+- A keyboard that stores pairs of keys which cancel each other says how many in
+  `Capabilities::key_pairs` and implements `Device::key_pairs`, `Device::set_key_pair` and
+  `Device::separate_keys`. A key that does something else already is `KeyPairs::taken`, never
+  overwritten. The keys are read again right before every write; if they are not what they were,
+  they are not written and the outcome is `PairOutcome::ChangedMeanwhile`, not an error.
+- A keyboard with a debounce level lists `SettingKind::Debounce` and says how many levels it has
+  in `Capabilities::debounce_levels`. A level that is not known is read as `None`.
 - Effects that MyGearPanel computes, other work for keys and profiles show only
   with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
   them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says

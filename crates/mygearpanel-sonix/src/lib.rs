@@ -10,6 +10,7 @@ mod bluetooth;
 mod discovery;
 mod driver;
 mod key_colors;
+mod key_pairs;
 mod layout;
 mod lighting;
 mod models;
@@ -25,6 +26,6 @@ pub use models::{
     model_for_bluetooth, model_for_receiver,
 };
 pub use protocol::{
-    Block, Info, Reply, Status, decode_info, decode_reply, decode_status, encode_read,
-    encode_write, sleep_minutes, with_sleep_minutes,
+    Block, Info, Reply, Status, debounce_level, decode_info, decode_reply, decode_status,
+    encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };

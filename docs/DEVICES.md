@@ -142,9 +142,9 @@ These can be changed: the light and the time after which the keyboard sleeps. Th
 shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, and the tab
 "Lighting" chooses the effect, its speed, direction and color, and the brightness. It also
 gives each key a color of its own, which the keyboard stores beside the effect. The
-`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the sleep time and the
-battery, not the colors of the keys. The driver is `mygearpanel-sonix`, after the maker of
-the controller. The protocol behind it:
+`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the sleep time, the
+debounce level and the battery, not the colors of the keys. The driver is
+`mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the

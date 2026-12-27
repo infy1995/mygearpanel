@@ -413,7 +413,11 @@ mod tests {
         assert!(keyboard.capabilities().unwrap().battery);
         assert!(keyboard.keeps_settings() && keyboard.reports_waking());
         assert!(!keyboard.takes_settings() && !keyboard.has_backup());
-        let kinds = [SettingKind::Sleep, SettingKind::StoredLight];
+        let kinds = [
+            SettingKind::Sleep,
+            SettingKind::Debounce,
+            SettingKind::StoredLight,
+        ];
         assert_eq!(keyboard.supported_settings(), kinds);
         for kind in kinds {
             let read = keyboard.read(kind);

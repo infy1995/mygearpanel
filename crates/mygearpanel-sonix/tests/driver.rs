@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Connection, Device, DeviceEvent, Error, KeyColors,
-    LightingCapabilities, MockTransport, PartId, Result, RgbColor, Setting, SettingKind, SleepTime,
-    Transport, WaitHandle, is_whole_backup,
+    Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error, KeyColors,
+    KeyPair, LightingCapabilities, MockTransport, PairOutcome, PairRule, PartId, Result, RgbColor,
+    Setting, SettingKind, SleepTime, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
@@ -22,10 +22,18 @@ const READ_SETTINGS: u8 = 0x11;
 const WRITE_SETTINGS: u8 = 0x21;
 const READ_LIGHTING: u8 = 0x13;
 const WRITE_LIGHTING: u8 = 0x23;
+const READ_KEYS: u8 = 0x12;
+const WRITE_KEYS: u8 = 0x22;
 const READ_KEY_COLORS: u8 = 0x14;
 const WRITE_KEY_COLORS: u8 = 0x24;
 /// The commands that read what a backup holds, in its order.
-const READ_BACKUP: [u8; 5] = [READ_SETTINGS, READ_LIGHTING, 0x12, 0x16, READ_KEY_COLORS];
+const READ_BACKUP: [u8; 5] = [
+    READ_SETTINGS,
+    READ_LIGHTING,
+    READ_KEYS,
+    0x16,
+    READ_KEY_COLORS,
+];
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
 // receiver: its first packet, the only one that is read
@@ -72,6 +80,12 @@ const D: PartId = PartId(0x07);
 const AWAKE: [u8; 4] = [0x05, 0xA6, 0xFF, 0x01];
 const MOVED: [u8; 4] = [0x05, 0xA6, 0xFE, 0x02];
 const GONE: [u8; 4] = [0x00, 0x55, 0xFC, 0x04];
+const PAIRS_ON: [u8; 33] = pairs_report(0x01);
+const PAIRS_OFF: [u8; 33] = pairs_report(0x00);
+
+/// The record of a pair of W and S with the mode 3, and with the mode 4.
+const LATEST: [u8; 4] = [0x0B, 0x03, W.0, S.0];
+const NEITHER: [u8; 4] = [0x0B, 0x04, W.0, S.0];
 
 /// A [`MockTransport`] of which the test keeps a clone, so it can queue more
 /// and look at what was written after the driver took the transport.
@@ -141,6 +155,38 @@ impl Transport for SharedTransport {
 
     fn wait_handles(&self) -> Vec<WaitHandle> {
         vec![WaitHandle(7)]
+    }
+}
+
+/// A change of the pair of W and S, whose records are in different packets on both
+/// links.
+#[derive(Debug, Clone, Copy)]
+enum PairChange {
+    New,
+    OtherRule,
+    Separation,
+}
+
+impl PairChange {
+    const ALL: [Self; 3] = [Self::New, Self::OtherRule, Self::Separation];
+
+    /// Returns the table of keys before and after the change.
+    fn tables(self) -> (Vec<u8>, Vec<u8>) {
+        let plain = key_table(&[(34, [0x02, 0x00, W.0, 0x00]), (50, [0x02, 0x00, S.0, 0x00])]);
+        match self {
+            Self::New => (plain, w_and_s(LATEST)),
+            Self::OtherRule => (w_and_s(LATEST), w_and_s(NEITHER)),
+            Self::Separation => (w_and_s(LATEST), plain),
+        }
+    }
+
+    /// Asks `keyboard` for the change.
+    fn send(self, keyboard: &mut SonixKeyboard<SharedTransport>) -> Result<PairOutcome> {
+        match self {
+            Self::New => keyboard.set_key_pair(&pair(PairRule::Latest)),
+            Self::OtherRule => keyboard.set_key_pair(&pair(PairRule::Neither)),
+            Self::Separation => keyboard.separate_keys(W, S),
+        }
     }
 }
 
@@ -249,6 +295,45 @@ fn table_without_colors() -> Vec<u8> {
     table
 }
 
+/// Returns a table of keys with `records` at their positions. A and D are plain keys
+/// and every other one has a record of its own that is no plain key.
+fn key_table(records: &[(usize, [u8; 4])]) -> Vec<u8> {
+    let mut table: Vec<u8> = (0..128)
+        .flat_map(|position| [0x03, 0, position, 0])
+        .collect();
+    let plain = [(49, [0x02, 0x00, A.0, 0x00]), (51, [0x02, 0x00, D.0, 0x00])];
+    for (position, record) in plain.iter().chain(records) {
+        table[position * 4..][..4].copy_from_slice(record);
+    }
+    table
+}
+
+/// Returns a table of keys in which W and S hold `record`.
+fn w_and_s(record: [u8; 4]) -> Vec<u8> {
+    key_table(&[(34, record), (50, record)])
+}
+
+/// Returns the pair of W and S with `rule`.
+const fn pair(rule: PairRule) -> KeyPair {
+    KeyPair {
+        first: W,
+        second: S,
+        rule,
+    }
+}
+
+/// Returns the report that Fn+S switched the pairs of keys, as captured.
+const fn pairs_report(state: u8) -> [u8; 33] {
+    let mut report = [0; 33];
+    report[1] = 0x55;
+    report[2] = 0xFA;
+    report[3] = 0x07;
+    report[4] = state;
+    report[5] = 0x01;
+    report[7] = 0x01;
+    report
+}
+
 /// Returns `color` for W, A, S and D, and the records of these keys.
 fn wasd(color: RgbColor) -> (KeyColors, [[u8; 4]; 4]) {
     let RgbColor { r, g, b } = color;
@@ -260,7 +345,12 @@ fn wasd(color: RgbColor) -> (KeyColors, [[u8; 4]; 4]) {
 
 /// Returns the data of the packets that write key colors, one after the other.
 fn written_key_colors(transport: &SharedTransport) -> Vec<u8> {
-    let writes = transport.writes(WRITE_KEY_COLORS);
+    written_data(transport, WRITE_KEY_COLORS)
+}
+
+/// Returns the data of the packets with `command`, which writes a block.
+fn written_data(transport: &SharedTransport, command: u8) -> Vec<u8> {
+    let writes = transport.writes(command);
     let data = writes
         .iter()
         .flat_map(|report| &report[9..9 + usize::from(report[3])]);
@@ -273,6 +363,10 @@ fn light(text: &str) -> Result<Setting> {
 
 fn sleep_after(minutes: u8) -> Result<Setting> {
     SleepTime::after_minutes(minutes).map(Setting::Sleep)
+}
+
+fn debounce(level: u8) -> Result<Setting> {
+    DebounceLevel::new(level).map(Setting::Debounce)
 }
 
 /// Returns a connected keyboard and its transport, with an empty script and
@@ -351,7 +445,11 @@ fn keyboard_offers_the_light_it_stores_and_its_layout_without_asking() {
         waiting().unwrap(),
     ];
     for (mut keyboard, transport) in keyboards {
-        let settings = [SettingKind::Sleep, SettingKind::StoredLight];
+        let settings = [
+            SettingKind::Sleep,
+            SettingKind::Debounce,
+            SettingKind::StoredLight,
+        ];
         assert_eq!(keyboard.supported_settings(), settings);
         // It is only changed as a whole, never like a light that a program runs.
         let expected = LightingCapabilities {
@@ -360,7 +458,10 @@ fn keyboard_offers_the_light_it_stores_and_its_layout_without_asking() {
             brightness: BrightnessControl::None,
             stored: Some(ONIONITE_LIGHT),
         };
-        let lighting = keyboard.capabilities().unwrap().lighting;
+        let capabilities = keyboard.capabilities().unwrap();
+        assert_eq!(capabilities.key_pairs, Some(40));
+        assert_eq!(capabilities.debounce_levels, Some(5));
+        let lighting = capabilities.lighting;
         assert_eq!(lighting, Some(expected));
         let stored = lighting.and_then(|lighting| lighting.stored);
         assert!(stored.is_some_and(|stored| stored.key_colors));
@@ -1682,4 +1783,349 @@ fn key_colors_of_a_keyboard_that_sleeps_are_a_timeout_and_write_nothing() {
     }
     assert_eq!(unasked.requests(), []);
     assert_eq!(asked.requests(), [(READ_KEY_COLORS, 0); 3]);
+}
+
+#[test]
+fn debounce_level_is_read_on_both_links() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_block(link, READ_SETTINGS, &settings(3, 2));
+
+        let setting = keyboard.read(SettingKind::Debounce).unwrap();
+
+        assert_eq!(setting, Some(debounce(2).unwrap()));
+    }
+}
+
+#[test]
+fn debounce_level_that_is_not_known_is_read_as_none() {
+    for level in [0, 6, 0xFF] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, level));
+
+        let setting = keyboard.read(SettingKind::Debounce).unwrap();
+
+        assert_eq!(setting, None, "{level}");
+    }
+}
+
+#[test]
+fn debounce_level_is_written_as_a_whole_block_and_read_back() {
+    // capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing tables,
+    // receiver: the levels 5 and 1
+    for level in [5, 1] {
+        for link in LINKS {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            transport.push_block(link, READ_SETTINGS, &settings(3, 2));
+            transport.push_block(link, WRITE_SETTINGS, &settings(3, level));
+            transport.push_block(link, READ_SETTINGS, &settings(3, level));
+
+            keyboard.apply(debounce(level).unwrap()).unwrap();
+
+            let written = written_data(&transport, WRITE_SETTINGS);
+            assert_eq!(written, settings(3, level));
+        }
+    }
+}
+
+#[test]
+fn debounce_level_that_is_already_set_writes_nothing() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+
+    keyboard.apply(debounce(2).unwrap()).unwrap();
+
+    assert_eq!(transport.requests(), [(READ_SETTINGS, 0)]);
+}
+
+#[test]
+fn key_pairs_are_read_on_both_links() {
+    for (link, request_count) in [(Link::Receiver, 22), (Link::Cable, 10)] {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        push_long_block(&transport, link, READ_KEYS, &w_and_s(LATEST));
+
+        let pairs = keyboard.key_pairs().unwrap();
+
+        assert_eq!(pairs.pairs, [pair(PairRule::Latest)]);
+        assert_eq!(pairs.halves, []);
+        assert!(!pairs.taken.contains(&A) && pairs.taken.contains(&ESC));
+        assert_eq!(transport.requests().len(), request_count);
+    }
+}
+
+#[test]
+fn key_pair_is_written_as_a_whole_table_and_read_back() {
+    for link in LINKS {
+        for change in PairChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (current, wanted) = change.tables();
+            push_long_block(&transport, link, READ_KEYS, &current);
+            push_long_block(&transport, link, WRITE_KEYS, &wanted);
+            push_long_block(&transport, link, READ_KEYS, &wanted);
+
+            let outcome = change.send(&mut keyboard).unwrap();
+
+            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(written_data(&transport, WRITE_KEYS), wanted, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn key_pair_that_is_already_stored_writes_nothing() {
+    for link in LINKS {
+        for change in PairChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (_, wanted) = change.tables();
+            push_long_block(&transport, link, READ_KEYS, &wanted);
+
+            let outcome = change.send(&mut keyboard).unwrap();
+
+            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(transport.writes(WRITE_KEYS).len(), 0, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn key_pair_whose_keys_were_changed_meanwhile_writes_nothing() {
+    // S is a media key now, or in a pair with A.
+    let with_a = [0x0B, 0x03, A.0, S.0];
+    for (s, a) in [
+        ([0x03, 0xE2, 0x00, 0x00], [0x02, 0x00, A.0, 0x00]),
+        (with_a, with_a),
+    ] {
+        let table = key_table(&[(34, [0x02, 0x00, W.0, 0x00]), (49, a), (50, s)]);
+        for link in LINKS {
+            for change in PairChange::ALL {
+                let (mut keyboard, transport) = connected(link).unwrap();
+                push_long_block(&transport, link, READ_KEYS, &table);
+
+                let outcome = change.send(&mut keyboard).unwrap();
+
+                assert_eq!(outcome, PairOutcome::ChangedMeanwhile, "{change:?}");
+                assert_eq!(transport.writes(WRITE_KEYS).len(), 0, "{change:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn key_pair_of_parts_that_can_never_be_one_sends_nothing() {
+    // The same key twice, Fn, the calculator, no usage, and the right Windows key,
+    // which only the table names.
+    for second in [W, PartId(0xF0), PartId(0xF1), PartId(0x00), PartId(0xE7)] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        let rule = PairRule::Latest;
+        let first = W;
+
+        let results = [
+            keyboard.set_key_pair(&KeyPair {
+                first,
+                second,
+                rule,
+            }),
+            keyboard.separate_keys(first, second),
+        ];
+
+        for result in results {
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+        }
+        assert_eq!(transport.requests(), []);
+    }
+}
+
+#[test]
+fn key_pair_that_breaks_off_between_its_keys_is_written_whole_once_more() {
+    for (link, taken_len) in [(Link::Receiver, 144), (Link::Cable, 168)] {
+        for change in PairChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (current, wanted) = change.tables();
+            // The packets up to the one with W arrive, the one with S does not.
+            let taken = &wanted[..taken_len];
+            let mixed = [taken, &current[taken_len..]].concat();
+            assert!(mixed != current && mixed != wanted);
+            push_long_block(&transport, link, READ_KEYS, &current);
+            push_long_block(&transport, link, WRITE_KEYS, taken);
+            transport.push_silence(3);
+            push_long_block(&transport, link, READ_KEYS, &mixed);
+            push_long_block(&transport, link, WRITE_KEYS, &wanted);
+            push_long_block(&transport, link, READ_KEYS, &wanted);
+
+            let outcome = change.send(&mut keyboard).unwrap();
+
+            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            let written = written_data(&transport, WRITE_KEYS);
+            assert_eq!(written[written.len() - 512..], wanted, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn key_pair_that_reads_as_wanted_after_a_write_that_broke_off_is_written_whole_again() {
+    // The packets with W and S arrive. A later one does not, but what it would write is
+    // in the table already.
+    for (link, taken_len, taken_count, packet_count) in
+        [(Link::Receiver, 216, 9, 22), (Link::Cable, 504, 9, 10)]
+    {
+        for change in PairChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (current, wanted) = change.tables();
+            push_long_block(&transport, link, READ_KEYS, &current);
+            push_long_block(&transport, link, WRITE_KEYS, &wanted[..taken_len]);
+            transport.push_silence(3);
+            push_long_block(&transport, link, READ_KEYS, &wanted);
+            push_long_block(&transport, link, WRITE_KEYS, &wanted);
+            push_long_block(&transport, link, READ_KEYS, &wanted);
+
+            let outcome = change.send(&mut keyboard).unwrap();
+
+            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            let write_count = transport.writes(WRITE_KEYS).len();
+            assert_eq!(write_count, taken_count + 3 + packet_count, "{change:?}");
+            let written = written_data(&transport, WRITE_KEYS);
+            assert_eq!(written[written.len() - 512..], wanted, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn key_pair_that_breaks_off_before_a_key_gets_other_work_is_not_written_again() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let (current, wanted) = PairChange::New.tables();
+        // W holds its half of the pair, S is a media key by now.
+        let taken = key_table(&[(34, LATEST), (50, [0x03, 0xE2, 0x00, 0x00])]);
+        push_long_block(&transport, link, READ_KEYS, &current);
+        push_long_block(&transport, link, WRITE_KEYS, &wanted[..168]);
+        transport.push_silence(3);
+        push_long_block(&transport, link, READ_KEYS, &taken);
+
+        let outcome = PairChange::New.send(&mut keyboard).unwrap();
+
+        assert_eq!(outcome, PairOutcome::ChangedMeanwhile);
+        let taken_count = match link {
+            Link::Receiver => 7,
+            Link::Cable => 3,
+        };
+        assert_eq!(transport.writes(WRITE_KEYS).len(), taken_count + 3);
+    }
+}
+
+#[test]
+fn key_pair_that_is_read_back_differently_is_an_error_without_the_table() {
+    // In a key of the pair, and in one that nobody asked to change.
+    let (first, second) = ((34, NEITHER), (0, [0x03, 0x01, 0x00, 0x00]));
+    for (link, differing, difference) in [
+        (Link::Receiver, first, "0x04 instead of 0x03 at offset 137"),
+        (Link::Cable, second, "0x01 instead of 0x00 at offset 1"),
+    ] {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let (current, wanted) = PairChange::New.tables();
+        let stored = key_table(&[(34, LATEST), (50, LATEST), differing]);
+        push_long_block(&transport, link, READ_KEYS, &current);
+        push_long_block(&transport, link, WRITE_KEYS, &wanted);
+        push_long_block(&transport, link, READ_KEYS, &stored);
+
+        let result = PairChange::New.send(&mut keyboard);
+
+        let Err(Error::Protocol { message }) = result else {
+            panic!("unexpected result: {result:?}");
+        };
+        let expected = format!("block Keys has {difference} after a write");
+        assert_eq!(message, expected);
+    }
+}
+
+#[test]
+fn key_pairs_of_a_keyboard_that_sleeps_are_a_timeout_and_write_nothing() {
+    let (mut waiting, unasked) = waiting().unwrap();
+    let read = waiting.key_pairs();
+    assert!(matches!(read, Err(Error::Timeout)), "{read:?}");
+    for change in PairChange::ALL {
+        let result = change.send(&mut waiting);
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+
+        let (mut silent, asked) = connected(Link::Receiver).unwrap();
+        asked.push_silence(3);
+        let result = change.send(&mut silent);
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(asked.requests(), [(READ_KEYS, 0); 3]);
+    }
+    assert_eq!(unasked.requests(), []);
+}
+
+#[test]
+fn switching_the_pairs_on_the_keyboard_is_reported_and_nothing_else() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push(&PAIRS_ON);
+        transport.push(&PAIRS_OFF);
+
+        let events = events(&mut keyboard, &transport).unwrap();
+
+        let expected = [true, false].map(DeviceEvent::PairsSwitched);
+        assert_eq!(events, expected);
+        assert_eq!(transport.requests(), []);
+    }
+}
+
+#[test]
+fn switching_the_pairs_during_a_request_is_kept_and_the_reply_still_counts() {
+    for (report, are_on) in [(PAIRS_ON, true), (PAIRS_OFF, false)] {
+        for link in LINKS {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let replies = replies(link, READ_SETTINGS, &settings(3, 2));
+            // Before the first request, and between a request and its reply.
+            transport.push(&report);
+            for reply in &replies {
+                transport.push_timeout();
+                transport.push(&report);
+                transport.push(reply);
+            }
+
+            let setting = keyboard.read(SettingKind::Sleep).unwrap();
+
+            assert_eq!(setting, Some(sleep_after(3).unwrap()));
+            assert_eq!(transport.requests().len(), replies.len());
+            let events = events(&mut keyboard, &transport).unwrap();
+            let count = replies.len() + 1;
+            assert_eq!(events, vec![DeviceEvent::PairsSwitched(are_on); count]);
+        }
+    }
+}
+
+#[test]
+fn switching_the_pairs_proves_that_a_silent_keyboard_is_awake() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_silence(1);
+    keyboard.try_battery().unwrap_err();
+    transport.push(&PAIRS_OFF);
+    transport.push(&PAIRS_ON);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(
+        events,
+        [
+            DeviceEvent::PairsSwitched(false),
+            DeviceEvent::Heard,
+            DeviceEvent::PairsSwitched(true),
+        ]
+    );
+}
+
+#[test]
+fn other_report_of_the_same_kind_reports_nothing() {
+    let mut other_state = PAIRS_ON;
+    other_state[4] = 0x02;
+    let mut other_kind = PAIRS_ON;
+    other_kind[3] = 0x06;
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&other_state);
+    transport.push(&other_kind);
+
+    let events = events(&mut keyboard, &transport).unwrap();
+
+    assert_eq!(events, []);
 }

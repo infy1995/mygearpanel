@@ -7,11 +7,11 @@ use std::path::PathBuf;
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
-    ButtonFunction, Capabilities, Connection, ControlCapabilities, DeviceInfo, DeviceKind, Dpi,
-    DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind,
-    HearingBoostMode, HubLight, KeyColors, Level, LiftOff, Lighting, LightingCapabilities,
-    MicPreset, MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor, Setting, SettingKind,
-    SleepTime, WheelFunction,
+    ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
+    DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting,
+    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, Level, LiftOff, Lighting,
+    LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor,
+    Setting, SettingKind, SleepTime, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -586,8 +586,8 @@ fn keyboard_of_one_color() -> DeviceView {
     view
 }
 
-/// A wireless keyboard with a battery that keeps its sleep time itself and
-/// computes the `light` itself.
+/// A wireless keyboard with a battery that keeps its sleep time and its debounce level
+/// itself and computes the `light` itself.
 fn keyboard_with_light(light: &str) -> DeviceView {
     let mut view = other_device(
         0x80cc,
@@ -607,8 +607,16 @@ fn keyboard_with_light(light: &str) -> DeviceView {
         brightness: BrightnessControl::None,
         stored: Some(mygearpanel_devices::ONIONITE_LIGHT),
     });
-    view.supported = vec![SettingKind::Sleep, SettingKind::StoredLight];
+    view.capabilities.key_pairs = Some(40);
+    view.capabilities.debounce_levels = Some(DebounceLevel::MAX);
+    view.supported = vec![
+        SettingKind::Sleep,
+        SettingKind::Debounce,
+        SettingKind::StoredLight,
+    ];
     view.settings = vec![Setting::Sleep(SleepTime::DEFAULT)];
+    let level = DebounceLevel::new(2).ok().map(Setting::Debounce);
+    view.settings.extend(level);
     let light = light.parse().ok().map(Setting::StoredLight);
     view.settings.extend(light);
     view.key_colors = Some(sample_key_colors());

@@ -3,7 +3,7 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/sonix.md`.
 
-use mygearpanel_core::{Battery, Error, Result, SleepTime};
+use mygearpanel_core::{Battery, DebounceLevel, Error, Result, SleepTime};
 
 use crate::models::Link;
 
@@ -13,6 +13,9 @@ const REQUEST: u8 = 0xAA;
 const REPLY: u8 = 0x55;
 /// Command of the report that the keyboard is gone; it answers no request.
 const COMMAND_GONE: u8 = 0xFC;
+/// Command of the report that the pairs of keys were switched on or off; it answers
+/// no request either.
+const COMMAND_PAIRS_SWITCHED: u8 = 0xFA;
 /// Bytes before the data in a request or a reply, with the report ID.
 const HEADER_LEN: usize = 9;
 /// Bytes at the start of [`Block::Info`] that hold everything the app needs.
@@ -135,7 +138,7 @@ impl<'a> Reply<'a> {
     }
 }
 
-/// What the keyboard reports on its own about its connection to the receiver.
+/// What the keyboard reports on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
     /// The switch on the keyboard has left 2.4 GHz.
@@ -145,6 +148,8 @@ pub enum Status {
     Gone,
     /// The keyboard woke up or came back to the receiver.
     Awake,
+    /// All pairs of keys were switched on (`true`) or off with Fn+S.
+    PairsSwitched(bool),
 }
 
 /// What the device info says.
@@ -200,7 +205,8 @@ pub fn encode_write(link: Link, block: Block, contents: &[u8], offset: usize) ->
 #[must_use]
 pub fn decode_reply(report: &[u8]) -> Option<Reply<'_>> {
     let (header, data) = report.split_at_checked(HEADER_LEN)?;
-    if header[0] != 0x00 || header[1] != REPLY || header[2] == COMMAND_GONE {
+    let is_own_report = matches!(header[2], COMMAND_GONE | COMMAND_PAIRS_SWITCHED);
+    if header[0] != 0x00 || header[1] != REPLY || is_own_report {
         return None;
     }
     Some(Reply {
@@ -214,12 +220,21 @@ pub fn decode_reply(report: &[u8]) -> Option<Reply<'_>> {
 /// collection, or `None` if it is another report.
 // status collection: [0] report id 0x05  [1] 0xa6  [2..4] status
 // request collection: [0] report id 0x00  [1] 0x55  [2] 0xfc  [3] 0x04
+// or: [0] report id 0x00  [1] 0x55  [2] 0xfa  [3] 0x07  [4] 1 pairs on, 0 off
 #[must_use]
 pub const fn decode_status(report: &[u8]) -> Option<Status> {
     match report {
         [0x05, 0xA6, 0xFF, 0x01, ..] => Some(Status::Awake),
         [0x05, 0xA6, 0xFE, 0x02, ..] => Some(Status::Moved),
         [0x00, REPLY, COMMAND_GONE, 0x04, ..] => Some(Status::Gone),
+        [
+            0x00,
+            REPLY,
+            COMMAND_PAIRS_SWITCHED,
+            0x07,
+            state @ (0 | 1),
+            ..,
+        ] => Some(Status::PairsSwitched(*state == 1)),
         _ => None,
     }
 }
@@ -268,6 +283,32 @@ pub fn with_sleep_minutes(settings: &[u8], time: SleepTime) -> Result<Vec<u8>> {
     check_len(Block::Settings, settings)?;
     let mut changed = settings.to_vec();
     changed[3] = time.minutes().unwrap_or(0);
+    Ok(changed)
+}
+
+/// Returns the debounce level in the contents of [`Block::Settings`], or `None` if
+/// the number there is not a known level.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if `settings` is not the whole block.
+// [4] level
+pub fn debounce_level(settings: &[u8]) -> Result<Option<DebounceLevel>> {
+    check_len(Block::Settings, settings)?;
+    Ok(DebounceLevel::new(settings[4]).ok())
+}
+
+/// Returns the contents of [`Block::Settings`] with `level` as the debounce level
+/// and everything else as it is in `settings`.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if `settings` is not the whole block.
+// [4] level
+pub fn with_debounce_level(settings: &[u8], level: DebounceLevel) -> Result<Vec<u8>> {
+    check_len(Block::Settings, settings)?;
+    let mut changed = settings.to_vec();
+    changed[4] = level.get();
     Ok(changed)
 }
 
@@ -739,6 +780,18 @@ mod tests {
     }
 
     #[test]
+    fn decode_status_reads_the_captured_switch_of_the_pairs_which_is_no_reply() {
+        // capture: docs/protocols/captures/sonix-alu104-onionite.md, Reports sent on
+        // their own, receiver: Fn+S
+        for (state, are_on) in [(0x01, true), (0x00, false)] {
+            let report = receiver_report(&[0x00, 0x55, 0xFA, 0x07, state, 0x01, 0x00, 0x01, 0x00]);
+
+            assert_eq!(decode_status(&report), Some(Status::PairsSwitched(are_on)));
+            assert_eq!(decode_reply(&report), None);
+        }
+    }
+
+    #[test]
     fn decode_status_of_another_report_is_none() {
         for report in [
             &[][..],
@@ -746,6 +799,9 @@ mod tests {
             &[0x05, 0xA6, 0xFF, 0x02],
             &[0x05, 0xA6, 0xFE, 0x01],
             &[0x00, 0x55, 0xFC, 0x05],
+            &[0x00, 0x55, 0xFA, 0x07, 0x02],
+            &[0x00, 0x55, 0xFA, 0x01, 0x01],
+            &[0x00, 0x55, 0xFA, 0x07],
             &[0x00, 0x55, 0x11, 0x18],
         ] {
             assert_eq!(decode_status(report), None);
@@ -830,6 +886,54 @@ mod tests {
             assert_eq!(changed[..3], settings[..3]);
             assert_eq!(changed[4..], settings[4..]);
             assert_eq!(sleep_minutes(&changed).unwrap(), time);
+        }
+    }
+
+    #[test]
+    fn debounce_level_outside_1_to_5_is_not_known() {
+        let mut settings = settings(3);
+        for (byte, level) in [
+            (0, None),
+            (1, Some(1)),
+            (5, Some(5)),
+            (6, None),
+            (0xFF, None),
+        ] {
+            settings[4] = byte;
+
+            let read = debounce_level(&settings).unwrap();
+
+            assert_eq!(read.map(DebounceLevel::get), level, "{byte}");
+        }
+    }
+
+    #[test]
+    fn debounce_keeps_every_other_byte() {
+        let mut settings = [0; 56];
+        for (byte, value) in settings.iter_mut().zip(100..) {
+            *byte = value;
+        }
+
+        for level in 1..=5 {
+            let level = DebounceLevel::new(level).unwrap();
+
+            let changed = with_debounce_level(&settings, level).unwrap();
+
+            assert_eq!(changed[4], level.get());
+            assert_eq!(changed[..4], settings[..4]);
+            assert_eq!(changed[5..], settings[5..]);
+        }
+    }
+
+    #[test]
+    fn debounce_level_with_wrong_length_is_rejected() {
+        let level = DebounceLevel::new(1).unwrap();
+        for contents in [&[][..], &settings(3)[..24], &[0; 57]] {
+            let read = debounce_level(contents);
+            let changed = with_debounce_level(contents, level);
+
+            assert!(matches!(read, Err(Error::Protocol { .. })));
+            assert!(matches!(changed, Err(Error::Protocol { .. })));
         }
     }
 

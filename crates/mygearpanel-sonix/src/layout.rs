@@ -96,6 +96,14 @@ pub(crate) fn part_at(position: u8) -> Option<PartId> {
     (id != NO_PART).then_some(PartId(id))
 }
 
+/// Tells whether `part` can be in a pair of keys, which names a key by its usage:
+/// its number must be one. Fn and the keys above the number pad have none.
+pub(crate) fn can_be_paired(part: PartId) -> bool {
+    let is_key = |it: &KeyboardPart| it.id == part && it.kind == PartKind::Key;
+    let is_above_numbers = ABOVE_NUMBERS.iter().any(|it| it.id == part);
+    !is_above_numbers && ALU104_LAYOUT.parts().any(is_key)
+}
+
 /// Returns a key above the number pad, which has a sign on it instead of letters.
 const fn named(id: u8, name: PartName, x: u16) -> KeyboardPart {
     KeyboardPart {

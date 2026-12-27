@@ -247,6 +247,7 @@ orders [O]:
   and back [O].
 - A pair is taken apart by writing the plain key `02 00 <usage> 00` to both; they type as usual
   then [O]. The configurator writes zeros, the factory default (**single source** [S1]).
+- The configurator stores at most 40 pairs (**single source** [S1]). More were not tried.
 - A write of the whole table took 0.46 s on the receiver [O].
 
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
@@ -435,6 +436,22 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **A block whose write broke off is written whole once more**, also when it reads as wanted by
   then: the packets that did not arrive may hold nothing new, but the last one of them has the
   mark that ends the block. What the keyboard does without that mark is not known.
+- **A pair is the same record on both keys, which it names.** A record that names its own
+  key while the other key does not hold the same one is half of a pair: a write that broke
+  off can leave it. It can be made whole or taken apart, and its other key gets no other pair.
+- **A key that does something else is never put into a pair**, because the app cannot show or
+  bring back that work yet. That is every record but the plain key of its own usage, zeros and
+  a pair: also a pair with an unknown mode, one that does not name its key, and one whose other
+  key is not on this keyboard. Fn and the four keys above the number pad can never be in a pair.
+- **A change of a pair touches only its two records.** They are looked at in the table that is
+  read right before the write. If a key has other work or another pair by then, or 40 pairs are
+  stored already, nothing is written and the caller is told that the keys were changed. When a
+  first write broke off before that, it may have left half of the pair. All 512 bytes must read
+  back as written. Nothing is written when the pair is stored already, also with its keys in the
+  other order when that means the same. Taking a pair apart writes the plain key, not zeros, and
+  only to the keys that hold the pair.
+- **A debounce level outside `1..5` is shown as unknown**, not as an error. A change keeps all
+  other bytes of the settings.
 - **Key colors are written before the light that shows them**, so that the old ones never
   show. The light is read after them and written only if it does not show the key colors
   yet, because Fn may have changed it. Its brightness, speed and known color stay.

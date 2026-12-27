@@ -21,8 +21,8 @@ use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
 use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
 use mygearpanel_core::{
-    Connection, Device, Error, KeyColors, PartId, Result, RgbColor, Setting, StoredLight,
-    Transport, WaitHandle, is_whole_backup,
+    Connection, DebounceLevel, Device, Error, KeyColors, PartId, Result, RgbColor, Setting,
+    SettingKind, StoredLight, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_sonix::{Link, ONIONITE_LIGHT, SonixKeyboard};
@@ -336,7 +336,7 @@ fn page_gets_from_the_driver_what_its_sample_has() {
     let view = run.view();
 
     // So the checks of the page with the sample hold for the keyboard too.
-    assert_eq!(view.capabilities.lighting, sample.capabilities.lighting);
+    assert_eq!(view.capabilities, sample.capabilities);
     assert_eq!(view.supported, sample.supported);
     assert_eq!(view.layout, sample.layout);
     assert_eq!(view.settings, sample.settings);
@@ -378,6 +378,23 @@ fn connecting_looking_and_unlocking_write_nothing() {
         assert_eq!(keyboard.take_writes(), NOTHING, "{saved:?}");
         assert!(!dir.backup().exists());
     }
+}
+
+#[test]
+fn saved_debounce_level_is_not_sent_to_a_keyboard_with_another_one() {
+    let dir = TempDir::new("debounce");
+    fs::create_dir_all(&dir.0).unwrap();
+    fs::write(dir.settings(), "0c45:80cc.debounce = 5\n").unwrap();
+    let saved = SettingsStore::load(&dir.settings()).content;
+    let level = |level| Setting::Debounce(DebounceLevel::new(level).unwrap());
+    let read = saved.get(KEY, SettingKind::Debounce, None);
+    assert_eq!(read, Some(level(5)));
+    let keyboard = FakeKeyboard::new(WAVE);
+
+    let run = Run::start(&dir, &keyboard).unwrap();
+
+    assert_eq!(keyboard.take_writes(), NOTHING);
+    assert!(run.view().settings.contains(&level(2)));
 }
 
 #[test]
