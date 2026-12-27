@@ -9,9 +9,9 @@ use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DeviceInfo, DeviceKind, Dpi,
     DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind,
-    HearingBoostMode, HubLight, Level, LiftOff, Lighting, LightingCapabilities, MicPreset,
-    MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
-    WheelFunction,
+    HearingBoostMode, HubLight, KeyColors, Level, LiftOff, Lighting, LightingCapabilities,
+    MicPreset, MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor, Setting, SettingKind,
+    SleepTime, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -96,6 +96,10 @@ pub enum SampleState {
     KeyboardLightOff,
     /// The same keyboard with colors of single keys.
     KeyboardLightKeys,
+    /// The same keyboard with those colors in view, while it shows a wave.
+    KeyboardLightKeysNote,
+    /// The same keyboard with those colors on, and W, A, S and D picked.
+    KeyboardLightKeysPicked,
     /// The same keyboard asleep, with a color that it did not tell.
     KeyboardLightAsleep,
     /// The same keyboard on Bluetooth, where its settings cannot be changed.
@@ -104,7 +108,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -134,6 +138,8 @@ impl SampleState {
         Self::KeyboardLightUnknown,
         Self::KeyboardLightOff,
         Self::KeyboardLightKeys,
+        Self::KeyboardLightKeysNote,
+        Self::KeyboardLightKeysPicked,
         Self::KeyboardLightAsleep,
         Self::KeyboardLightBluetooth,
     ];
@@ -171,6 +177,8 @@ impl SampleState {
             Self::KeyboardLightUnknown => "keyboard-light-unknown",
             Self::KeyboardLightOff => "keyboard-light-off",
             Self::KeyboardLightKeys => "keyboard-light-keys",
+            Self::KeyboardLightKeysNote => "keyboard-light-keys-note",
+            Self::KeyboardLightKeysPicked => "keyboard-light-keys-picked",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
         }
@@ -288,7 +296,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.connection = None;
             return vec![keyboard];
         }
-        SampleState::KeyboardLight => {
+        SampleState::KeyboardLight | SampleState::KeyboardLightKeysNote => {
             return vec![keyboard_with_light("on wave 100 3 right rainbow")];
         }
         SampleState::KeyboardLightColor => {
@@ -300,8 +308,8 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardLightOff => {
             return vec![keyboard_with_light("off wave 50 3 right rainbow")];
         }
-        SampleState::KeyboardLightKeys => {
-            return vec![keyboard_with_light("on key_colors 50 3 - unknown")];
+        SampleState::KeyboardLightKeys | SampleState::KeyboardLightKeysPicked => {
+            return vec![keyboard_with_light("on key_colors 75 3 - unknown")];
         }
         SampleState::KeyboardLightAsleep => {
             let mut keyboard = keyboard_with_light("on fountain 100 3 - unknown");
@@ -381,6 +389,12 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
             let play = ControlChange::Key(g1, Some(KeyAction::Macro));
             steps.push(Msg::ChangeControl(key, play));
             steps.extend(pick(g1));
+        }
+        SampleState::KeyboardLightKeysNote => {
+            return vec![Msg::ShowLights(LightsView::Colors)];
+        }
+        SampleState::KeyboardLightKeysPicked => {
+            return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
@@ -591,7 +605,26 @@ fn keyboard_with_light(light: &str) -> DeviceView {
     view.settings = vec![Setting::Sleep(SleepTime::DEFAULT)];
     let light = light.parse().ok().map(Setting::StoredLight);
     view.settings.extend(light);
+    view.key_colors = Some(sample_key_colors());
     view
+}
+
+/// Returns a color for each key of the wireless keyboard, by groups.
+fn sample_key_colors() -> KeyColors {
+    let layout = &mygearpanel_devices::ALU104_LAYOUT;
+    let all = layout.parts().map(|part| part.id);
+    let mut colors: KeyColors = all
+        .map(|part| (part, RgbColor::new(0x00, 0xCC, 0xFF)))
+        .collect();
+    for (group, color) in [
+        (PartGroup::FunctionKeys, RgbColor::new(0x99, 0x33, 0xFF)),
+        (PartGroup::Arrows, RgbColor::new(0xFF, 0xCC, 0x00)),
+        (PartGroup::Wasd, RgbColor::new(0xE8, 0x3B, 0x3B)),
+    ] {
+        let parts = group.parts(layout).into_iter();
+        colors.merge(parts.map(|part| (part, color)).collect());
+    }
+    colors
 }
 
 /// The same keyboard with still light in one color.

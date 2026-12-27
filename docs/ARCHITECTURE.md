@@ -125,8 +125,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`,
-    `keyboard-light-bluetooth`;
+    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
+    `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -548,15 +548,20 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Debug` output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::control` whether MyGearPanel can run the keyboard
-  (`Device::computer_control`). Only the second one brings colors for single keys,
-  profiles and effects; a layout alone brings a drawing that is only looked at. A
+  (`Device::computer_control`). Only the second one brings profiles and the effects that
+  MyGearPanel computes; a layout alone brings a drawing that is only looked at. A
   keyboard that computes its effects itself (`LightingCapabilities::stored`) gets another tab
   "Lighting" (`stored_light_page.rs`). It does not tell what its keys show, so the
   drawing moves by our own pictures of these effects (`effects/stored.rs`, pure: the layout,
   the light and the time give a picture), always with sample keys for those that follow the
   keys. A control previews there and sends the whole light once, when it is let go, and
   only if something differs, because the keyboard blinks at every write; only a click on a
-  color always sends, because it may have been changed elsewhere. What
+  color always sends, because it may have been changed elsewhere. If such a keyboard stores a
+  color for each key too (`StoredEffects::key_colors`), keys can be picked on its drawing and the
+  tab has the views "Colors" and "Effect". The model keeps what was asked for until the keyboard
+  answers (`stored_keys.rs`); a failed change goes back and takes its step of "Undo" with it,
+  and a failed "Undo" can be done again (`Msg::KeyColorsRefused` tells which colors failed;
+  later ones still wait). What
   the keyboard has besides lights is told by `ControlCapabilities`: `typing` brings
   the effects that follow the keys and the indicator of Caps Lock, `keys` the tab
   "Keys" with the macros, and `shortcut_lock` the lock and its indicator.

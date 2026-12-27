@@ -512,9 +512,21 @@ still to be done by hand.
       Change one thing in the app: the others stay. A
       color that was changed with Fn is not noticed: the page shows the old one until you
       choose one.
-    - *Light, key colors.* If the keyboard can show its own colors for single keys (with Fn or
-      through the page of its maker), switch to them: the page says so, no effect is chosen, the
-      brightness can be changed without leaving them, and an effect replaces them.
+    - *Light, key colors.* While an effect runs, open "Colors": the drawing shows the stored
+      colors, a note names the effect, and the keyboard does not blink. Click "Turn on": the
+      keyboard shows what the drawing shows, and the note is gone. Pick W, A, S and D, by a
+      frame and by the button, and choose a color: only these keys change. Drag on the color
+      field: the drawing follows, and the keyboard changes once, when you let go. Hold an arrow
+      key on the field: one step. Click "Deselect", choose a color: every key has it. "Undo"
+      brings back one change after the other. Change the brightness, also to 0 % and back: the
+      view stays, and so do the colors. Choose an effect under "Effect", then "Undo" under
+      "Colors": the drawing changes, the effect goes on. Choose a color: the colors are on
+      again. Restart MyGearPanel: the page shows the same colors. Do one color and "Turn on" on
+      the cable too. Change a color right after the keyboard fell asleep: the drawing goes back
+      and a message says that it failed. With a second keyboard that MyGearPanel controls
+      connected, type on it and run a macro with it while you choose a color here: note
+      whether a key or the macro is late or lost, as a change holds the device worker for
+      about 1 s.
     - *Light while it falls asleep.* Change the light right after the keyboard went dark by
       itself: the control goes back and a message says that it failed. After a key press the
       keyboard has its light from before. If another color was chosen, the page may ask for the
@@ -625,7 +637,7 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
 | 47 Sign-out and shutdown | not yet run |
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

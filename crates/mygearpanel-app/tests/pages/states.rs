@@ -299,8 +299,10 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
     let help = |effect| vec![Msg::ToggleHelp(HelpTopic::StoredEffect(effect))];
     let mut never_read = devices_in(SampleState::KeyboardLightAsleep).remove(0);
     never_read.settings = Vec::new();
+    never_read.key_colors = None;
     let mut new_on_bluetooth = devices_in(SampleState::KeyboardLightBluetooth).remove(0);
     new_on_bluetooth.settings = Vec::new();
+    new_on_bluetooth.key_colors = None;
     new_on_bluetooth.battery = None;
     vec![
         ("keyboard-light", sample(SampleState::KeyboardLight)),
@@ -316,6 +318,14 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-light-keys",
             sample(SampleState::KeyboardLightKeys),
+        ),
+        (
+            "keyboard-light-keys-note",
+            sample(SampleState::KeyboardLightKeysNote),
+        ),
+        (
+            "keyboard-light-keys-picked",
+            sample(SampleState::KeyboardLightKeysPicked),
         ),
         (
             "keyboard-light-asleep",

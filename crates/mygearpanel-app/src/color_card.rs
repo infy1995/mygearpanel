@@ -33,7 +33,7 @@ const PRESETS: [RgbColor; 8] = [
 ];
 
 /// The color of a light that is off.
-const BLACK: RgbColor = RgbColor::new(0, 0, 0);
+pub(crate) const BLACK: RgbColor = RgbColor::new(0, 0, 0);
 
 /// Tells whether the card offers `color` by itself: a ready color, or the one
 /// for no light.
@@ -68,6 +68,9 @@ pub enum ColorPlace {
     Static,
     /// The light that a keyboard stores and computes itself.
     StoredLight,
+    /// These keys of a keyboard that stores their colors, or all of them if there are
+    /// none. Shared like [`Self::Parts`].
+    StoredKeys(Arc<BTreeSet<PartId>>),
 }
 
 /// A color that the user chose.

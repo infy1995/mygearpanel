@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
+use mygearpanel_core::{KeyColors, KeyboardLayout, PartId, PartKind, RgbColor};
 use mygearpanel_ui::widget::{MapPick, Picking};
 
 use crate::control::{ControlChange, ControlConfig};
+use crate::stored_keys::{KeyChange, ShownKeys, is_answered};
 
 /// How many color changes can be taken back.
 const UNDO_LIMIT: usize = 50;
@@ -78,11 +79,59 @@ impl PartGroup {
     }
 }
 
-/// The colors of a keyboard before a change.
+/// What takes a color change back.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Colors {
-    base: RgbColor,
-    own: BTreeMap<PartId, RgbColor>,
+enum Undo {
+    /// The colors before it of a keyboard that MyGearPanel controls.
+    Controlled {
+        base: RgbColor,
+        own: BTreeMap<PartId, RgbColor>,
+    },
+    /// A change of the colors that a keyboard stores.
+    Stored(StoredChange),
+}
+
+/// A change of the colors that a keyboard stores. The keyboard can refuse it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoredChange {
+    /// The colors before it, only of the keys that it changed.
+    before: BTreeMap<PartId, RgbColor>,
+    /// What was asked for, while the keyboard has taken nothing of it.
+    asked: Vec<KeyColors>,
+}
+
+impl StoredChange {
+    /// Tells whether the keyboard has taken it, or a part of it.
+    const fn is_taken(&self) -> bool {
+        self.asked.is_empty()
+    }
+
+    /// Tells whether it waits to give `part` a color.
+    fn asks_for(&self, part: PartId) -> bool {
+        let mut asked = self.asked.iter();
+        asked.any(|colors| colors.color(part).is_some())
+    }
+
+    /// Returns how many of the waiting colors `answered` belongs to.
+    fn answered(&self, answered: &KeyColors) -> usize {
+        let mut asked = self.asked.iter();
+        let newest = asked.rposition(|asked| is_answered(asked, answered));
+        newest.map_or(0, |at| at + 1)
+    }
+}
+
+/// A change of stored colors that is being taken back. The keyboard can refuse that
+/// too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Undoing {
+    /// The change, which goes back to its place then.
+    change: StoredChange,
+    /// How many changes were before it.
+    place: usize,
+    /// The colors sent.
+    asked: KeyColors,
+    /// The colors that these keys had until then.
+    replaced: BTreeMap<PartId, RgbColor>,
 }
 
 /// What the user picked on the drawing of the selected keyboard.
@@ -90,7 +139,9 @@ struct Colors {
 pub struct Selection {
     parts: BTreeSet<PartId>,
     cursor: Option<usize>,
-    undo: Vec<Colors>,
+    undo: Vec<Undo>,
+    /// The changes of stored colors that are being taken back, the oldest wish first.
+    undoing: Vec<Undoing>,
     /// What the last change colored if it was a step with a key: these parts, none
     /// for the whole keyboard.
     stepped: Option<BTreeSet<PartId>>,
@@ -168,31 +219,173 @@ impl Selection {
             | ControlChange::Indicator(..)
             | ControlChange::Shortcut(..) => return,
         };
+        if !self.goes_on(parts, how) {
+            self.push(Undo::Controlled {
+                base: config.color,
+                own: config.colors.clone(),
+            });
+        }
+    }
+
+    /// Remembers `change` of the colors that a keyboard stores, of the parts of
+    /// `picked`. The steps of a key are taken back together, like in
+    /// [`Self::remember`].
+    pub(crate) fn remember_stored(
+        &mut self,
+        picked: &BTreeSet<PartId>,
+        change: KeyChange,
+        how: Picking,
+    ) {
+        let KeyChange { colors, before } = change;
+        if self.goes_on(picked.clone(), how)
+            && let Some(Undo::Stored(last)) = self.undo.last_mut()
+        {
+            for (part, color) in before {
+                last.before.entry(part).or_insert(color);
+            }
+            if !last.is_taken() {
+                last.asked.push(colors);
+            }
+            return;
+        }
+        self.push(Undo::Stored(StoredChange {
+            before,
+            asked: vec![colors],
+        }));
+    }
+
+    /// Tells whether a change of `parts` is one more step of the last one.
+    fn goes_on(&mut self, parts: BTreeSet<PartId>, how: Picking) -> bool {
         let stepped = (how == Picking::Stepped).then_some(parts);
         let goes_on = stepped.is_some() && self.stepped == stepped;
         self.stepped = stepped;
-        if goes_on {
-            return;
-        }
-        if self.undo.len() == UNDO_LIMIT {
+        goes_on
+    }
+
+    fn push(&mut self, undo: Undo) {
+        if self.undo.len() >= UNDO_LIMIT {
             self.undo.remove(0);
         }
-        self.undo.push(Colors {
-            base: config.color,
-            own: config.colors.clone(),
+        self.undo.push(undo);
+    }
+
+    /// Notes that the keyboard has `taken` these colors, and with them every change
+    /// before: a waiting change goes out together with the next one.
+    pub(crate) fn stored_taken(&mut self, taken: &KeyColors) {
+        self.undoing.drain(..self.answered_undoing(taken));
+        for undoing in &mut self.undoing {
+            if undoing.change.answered(taken) > 0 {
+                undoing.change.asked.clear();
+            }
+        }
+        let newest = self.newest_answered(taken);
+        for undo in self.undo.iter_mut().take(newest.map_or(0, |at| at + 1)) {
+            if let Undo::Stored(change) = undo {
+                change.asked.clear();
+            }
+        }
+    }
+
+    /// Forgets the changes of stored colors that the keyboard has `refused`, and puts
+    /// back those that it did not take back. Later ones still wait.
+    pub(crate) fn stored_refused(&mut self, refused: &KeyColors) {
+        self.stepped = None;
+        // A change that is being taken back, but was refused itself, never was.
+        self.undoing.retain_mut(|undoing| {
+            let change = &mut undoing.change;
+            let answered = change.answered(refused);
+            change.asked.drain(..answered);
+            answered == 0 || !change.asked.is_empty()
         });
+        let newest = self.newest_answered(refused);
+        for at in (0..newest.map_or(0, |at| at + 1)).rev() {
+            let Undo::Stored(change) = &mut self.undo[at] else {
+                continue;
+            };
+            if change.is_taken() {
+                continue;
+            }
+            change.asked.drain(..change.answered(refused));
+            if change.asked.is_empty() || newest != Some(at) {
+                let before = change.before.clone();
+                self.undo.remove(at);
+                self.go_on_from(at, &before);
+            }
+        }
+        let answered = self.answered_undoing(refused);
+        let back: Vec<_> = self.undoing.drain(..answered).collect();
+        for undoing in back.into_iter().rev() {
+            // One that the keyboard never took is no step.
+            if undoing.change.is_taken() {
+                let at = undoing.place.min(self.undo.len());
+                self.undo.insert(at, Undo::Stored(undoing.change));
+                self.go_on_from(at + 1, &undoing.replaced);
+            }
+        }
+    }
+
+    /// Returns the place of the newest change of stored colors that `colors` answer.
+    fn newest_answered(&self, colors: &KeyColors) -> Option<usize> {
+        self.undo
+            .iter()
+            .rposition(|undo| matches!(undo, Undo::Stored(change) if change.answered(colors) > 0))
+    }
+
+    /// Returns how many of the changes being taken back `colors` answer.
+    fn answered_undoing(&self, colors: &KeyColors) -> usize {
+        let mut undoing = self.undoing.iter();
+        let newest = undoing.rposition(|undoing| is_answered(&undoing.asked, colors));
+        newest.map_or(0, |at| at + 1)
+    }
+
+    /// Lets the waiting changes from the place `at` on start from `colors`: what was
+    /// asked for before them did not come.
+    fn go_on_from(&mut self, at: usize, colors: &BTreeMap<PartId, RgbColor>) {
+        for (&part, &color) in colors {
+            let mut later = self.undo[at..].iter_mut();
+            let next = later.find_map(|undo| match undo {
+                Undo::Stored(change) if change.asks_for(part) => Some(change),
+                _ => None,
+            });
+            if let Some(change) = next {
+                change.before.insert(part, color);
+            }
+        }
     }
 
     /// Returns `config` with the colors before the last change, if there was
     /// one.
     pub fn undo(&mut self, config: &ControlConfig) -> Option<ControlConfig> {
-        let colors = self.undo.pop()?;
         self.stepped = None;
+        let Undo::Controlled { base, own } = self.undo.pop()? else {
+            return None;
+        };
         Some(ControlConfig {
-            color: colors.base,
-            colors: colors.own,
+            color: base,
+            colors: own,
             ..config.clone()
         })
+    }
+
+    /// Takes back the last change of the colors that a keyboard stores, if one still
+    /// makes a difference to the shown `keys`. Returns the colors to send.
+    pub(crate) fn undo_stored(&mut self, keys: &ShownKeys) -> Option<KeyColors> {
+        self.stepped = None;
+        while let Some(undo) = self.undo.pop() {
+            let Undo::Stored(change) = undo else {
+                continue;
+            };
+            if let Some(back) = keys.back_to(&change.before) {
+                self.undoing.push(Undoing {
+                    change,
+                    place: self.undo.len(),
+                    asked: back.colors.clone(),
+                    replaced: back.before,
+                });
+                return Some(back.colors);
+            }
+        }
+        None
     }
 }
 

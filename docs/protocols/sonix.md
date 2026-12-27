@@ -410,9 +410,19 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **Key colors are written before the light that shows them**, so that the old ones never
   show. The light is read after them and written only if it does not show the key colors
   yet, because Fn may have changed it. Its brightness, speed and known color stay.
-- **At the exit a waiting change of key colors is still sent.** The app waits 2 s for it, and a
-  whole change took 1.05 s on the receiver [O]. One that breaks off and is repeated may not
-  fit; then some keys can keep their old colors, which the page shows when it reads them.
+- **At the exit a waiting change of key colors is still sent**, unless there is no backup yet.
+  The app waits 2 s for it, and a whole change took 1.05 s on the receiver [O]. One that comes
+  right after another, or breaks off and is repeated, may not fit; then some keys can keep
+  their old colors, which the page shows when it reads them.
+- **Only the user turns the key colors on**: with a new color or with the button for it. Looking
+  at them on the page writes nothing, and taking a color back writes the table alone, so an
+  effect goes on.
+- **One choice is one write of the table.** A drag shows its colors on the page and is written
+  when the mouse is let go; a held key makes one step. The reason: a change takes about 1 s on
+  the receiver and may blink [O]. A color that all the asked keys have already writes no table.
+  A key whose record holds no color counts as dark there: the driver would write black to it,
+  but the page takes it for dark already and does not ask for that alone.
+- **The view of the key colors has the brightness too**, because it works on them [O].
 - **The key colors are read only for the page that shows them**: when it comes into view, when
   the keyboard is back while it is, and after a failed change. That is the whole table, 22
   requests on the receiver and 10 on the cable, so never on a timer. A read that

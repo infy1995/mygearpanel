@@ -436,7 +436,14 @@ pub(crate) const PL: Strings = Strings {
     stored_example_hint: "Rysunek pokazuje przykład, a nie to, co piszesz.",
     stored_effects_hint: "Te efekty działają w samej klawiaturze, także bez MyGearPanel, a przy każdej zmianie klawiatura raz mrugnie. Przy jasności 0% podświetlenie jest wyłączone.\nKlawiatura nie podaje swojego koloru. Jeśli zmienisz go skrótem z Fn albo na innym komputerze, tutaj zobaczysz stary, dopóki nie wybierzesz koloru.\nMała klawiatura na kafelku oznacza, że efekt reaguje na klawisze, które naciskasz. Najedź na znaczek albo go kliknij, aby przeczytać opis efektu. Bez myszy: na kafelku naciśnij strzałkę w prawo, a potem spację.",
     stored_color_unknown: "Klawiatura nie podaje swojego koloru. Wybierz kolor, a pozostałe opcje znów zadziałają.",
-    stored_key_colors: "Klawiatura pokazuje własne kolory pojedynczych klawiszy. Efekt je zastąpi. Wrócą, gdy wybierzesz je ponownie na stronie producenta albo skrótem z Fn.",
+    stored_key_colors: "Klawiatura świeci teraz kolorami klawiszy. Efekt je zastąpi, ale zostaną w pamięci klawiatury: włączysz je ponownie pod „Kolory”.",
+    stored_shows_effect,
+    stored_shows_nothing: "Klawiatura ma teraz wyłączone podświetlenie.",
+    stored_shows_unknown: "Klawiatura świeci teraz w sposób, którego MyGearPanel nie zna.",
+    stored_colors_wait: "Te kolory pokaże, gdy je włączysz albo wybierzesz nowy kolor.",
+    stored_no_colors: "Żaden klawisz nie ma jeszcze koloru. Wybierz kolor, a klawiatura go pokaże.",
+    stored_color_lost: "Kolor efektu wtedy przepadnie, bo klawiatura go nie podaje.",
+    turn_on: "Włącz kolory",
     stored_light_unknown: "Klawiatura świeci w sposób, którego MyGearPanel nie zna. Aby to zmienić, wybierz efekt albo kolor.",
     stored_one_color: "Jeden kolor",
     direction_counterclockwise: "Przeciwnie do zegara",
@@ -489,6 +496,10 @@ pub(crate) const PL: Strings = Strings {
 
 fn ask_delete_profile(number: usize) -> String {
     format!("Usunąć profil {number}?")
+}
+
+fn stored_shows_effect(effect: &str) -> String {
+    format!("Klawiatura świeci teraz efektem „{effect}”.")
 }
 
 fn parts_selected(count: usize) -> String {

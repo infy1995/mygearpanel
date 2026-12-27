@@ -138,11 +138,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn change_key_colors(&mut self, key: DeviceKey, change: KeyColorChange) {
         let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
             let reason = FailureReason::NotConnected;
-            self.report(if change.has_colors() {
-                colors_failed(key, reason)
+            if change.has_colors() {
+                self.report_refused_colors(key, change.colors, reason);
             } else {
-                light_failed(key, reason)
-            });
+                self.report(light_failed(key, reason));
+            }
             return;
         };
         if change.has_colors() {
@@ -150,7 +150,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.log
                 .note(|| format!("change key colors: {}", outcome(&result)));
             if let Err(error) = result {
-                self.report(colors_failed(key, error.reason()));
+                self.report_refused_colors(key, change.colors, error.reason());
                 self.follow_failed_colors(index, &error);
                 return;
             }
@@ -165,6 +165,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if change.turns_on {
             self.turn_key_colors_on(index, change.brightness);
         }
+    }
+
+    /// Reports that the keyboard `key` did not take `colors`, and why.
+    fn report_refused_colors(&mut self, key: DeviceKey, colors: KeyColors, reason: FailureReason) {
+        self.report(Msg::KeyColorsRefused(key, colors));
+        self.report(colors_failed(key, reason));
     }
 
     /// Sends `change` like [`Self::change_key_colors`], but reports and reads nothing

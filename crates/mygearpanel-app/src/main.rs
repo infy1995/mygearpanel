@@ -27,8 +27,8 @@
 //!   `keyboard-one-color`, `keyboard-wireless`,
 //!   `keyboard-wireless-charging`, `keyboard-asleep`,
 //!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`,
-//!   `keyboard-light-bluetooth`)
+//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
+//!   `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`)
 //!   instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
@@ -536,6 +536,21 @@ fn handle_effect(
         Effect::SaveAndApply(device, setting) => {
             background.save_preferences(model);
             background.send(Command::Apply(device, setting));
+        }
+        Effect::ChangeKeyColors {
+            device,
+            colors,
+            turns_on,
+            saves,
+        } => {
+            if saves {
+                background.save_preferences(model);
+            }
+            background.send(Command::ChangeKeyColors {
+                device,
+                colors,
+                turns_on,
+            });
         }
         Effect::UpdateOled(device, oled) => {
             background.save_preferences(model);

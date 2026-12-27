@@ -205,7 +205,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color |
+| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on" |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |

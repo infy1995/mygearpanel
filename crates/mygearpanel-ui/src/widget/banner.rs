@@ -17,12 +17,13 @@ pub enum BannerTone {
 }
 
 /// A full-width message with an icon, tinted by its [`BannerTone`], and an
-/// optional action at its end (e.g. "Dismiss").
+/// optional action at its end: a link (e.g. "Dismiss"), or a button for the one thing
+/// to do about it (e.g. "Turn on").
 #[derive(Debug, Clone)]
 pub struct Banner<Msg> {
     tone: BannerTone,
     text: String,
-    action: Option<(String, Msg)>,
+    action: Option<Button<Msg>>,
 }
 
 impl<Msg> Banner<Msg> {
@@ -44,7 +45,15 @@ impl<Msg> Banner<Msg> {
     /// Returns the banner with a link `label` at its end that sends `msg`.
     #[must_use]
     pub fn action(mut self, label: impl Into<String>, msg: Msg) -> Self {
-        self.action = Some((label.into(), msg));
+        self.action = Some(Button::link(label).on_click(msg));
+        self
+    }
+
+    /// Returns the banner with a filled button `label` at its end that sends `msg`,
+    /// for what the user most likely wants to do about it.
+    #[must_use]
+    pub fn button(mut self, label: impl Into<String>, msg: Msg) -> Self {
+        self.action = Some(Button::primary(label).on_click(msg));
         self
     }
 
@@ -68,9 +77,7 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             Icon::new(glyph).tone(icon_tone).into(),
             Element::from(Label::new(banner.text)).width(Length::Fill),
         ];
-        if let Some((label, msg)) = banner.action {
-            children.push(Button::link(label).on_click(msg).into());
-        }
+        children.extend(banner.action.map(Element::from));
         Self::row(children)
             .padding(Space::L, Space::M)
             .spacing(Space::M)
@@ -126,6 +133,19 @@ mod tests {
         let (_, canvas) = render(Banner::<u8>::danger("Failed"), Size::new(400.0, 40.0), None);
 
         assert_eq!(canvas.fill_colors(), vec![theme.colors.danger_subtle]);
+    }
+
+    #[test]
+    fn banner_button_is_filled_and_sends_its_message() {
+        let theme = Theme::dark();
+        let banner = Banner::note("Not shown now").button("Turn on", 7);
+
+        let (element, canvas) = render(banner, Size::new(400.0, 40.0), None);
+
+        assert!(canvas.fill_colors().contains(&theme.colors.accent));
+        let button = element.children()[2].rect().center();
+        assert_eq!(message_at(&element, button), Some(7));
+        assert_eq!(message_at(&element, Point::new(5.0, 5.0)), None);
     }
 
     #[test]

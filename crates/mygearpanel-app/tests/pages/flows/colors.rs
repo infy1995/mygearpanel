@@ -9,12 +9,14 @@ use mygearpanel_ui::widget::{MapPick, Picking};
 use super::*;
 
 const BLUE: RgbColor = RgbColor::new(0x00, 0x00, 0xFF);
+/// The color of every key at first on a keyboard that stores them.
+const STORED: RgbColor = RgbColor::new(0xFF, 0xCC, 0x00);
 
 /// How far inside its edges the ends of a field are.
 const END: f32 = 1.0;
 
 /// The pages with a color.
-const PLACES: [Place; 7] = [
+const PLACES: [Place; 8] = [
     Place::Keys,
     Place::Effect("glow"),
     Place::Effect("gradient"),
@@ -22,6 +24,7 @@ const PLACES: [Place; 7] = [
     Place::OneColor,
     Place::Plain,
     Place::Stored,
+    Place::StoredKeys,
 ];
 
 /// A page that asks for a color.
@@ -37,6 +40,8 @@ enum Place {
     Plain,
     /// The light that a keyboard stores.
     Stored,
+    /// The colors of single keys that such a keyboard stores.
+    StoredKeys,
 }
 
 impl Place {
@@ -50,6 +55,12 @@ impl Place {
                 ..apex_pro()
             },
             Self::Stored => keyboard_with_light("on static 100 3 - ff0000"),
+            Self::StoredKeys => {
+                let mut keyboard = keyboard_with_light("on key_colors 100 3 - rainbow");
+                let parts = keyboard.layout.unwrap().parts();
+                keyboard.key_colors = Some(parts.map(|part| (part.id, STORED)).collect());
+                keyboard
+            }
         }
     }
 
@@ -88,7 +99,7 @@ fn click_number(app: &mut TestApp, index: usize) {
 }
 
 /// Returns the field to choose a color on.
-fn field(app: &TestApp) -> WidgetId {
+pub(super) fn field(app: &TestApp) -> WidgetId {
     let root = app.program.root();
     let mut ids = root.clickable_ids().into_iter();
     // The drawing of the keys is above it.
@@ -109,7 +120,7 @@ fn strip(app: &TestApp) -> WidgetId {
 }
 
 /// Returns where `across` and `down`, parts of 1, are on element `id`.
-fn point_on(app: &TestApp, id: WidgetId, across: f32, down: f32) -> Point {
+pub(super) fn point_on(app: &TestApp, id: WidgetId, across: f32, down: f32) -> Point {
     let rect = app.program.root().find(id).unwrap().rect().inset(END, END);
     Point::new(rect.x + rect.width * across, rect.y + rect.height * down)
 }
@@ -119,7 +130,7 @@ fn hue(app: &TestApp, degrees: f32) -> Point {
     point_on(app, field(app), degrees / 359.0, 1.0)
 }
 
-fn press(app: &mut TestApp, at: Point) {
+pub(super) fn press(app: &mut TestApp, at: Point) {
     app.event(InputEvent::PointerMoved(at));
     app.event(InputEvent::PointerPressed(at));
 }
@@ -139,7 +150,7 @@ fn drag_to_hue(app: &mut TestApp, degrees: f32) {
     drag_to(app, at);
 }
 
-fn release(app: &mut TestApp, at: Point) {
+pub(super) fn release(app: &mut TestApp, at: Point) {
     app.event(InputEvent::PointerReleased(at));
 }
 
@@ -201,6 +212,12 @@ fn sent_color(effect: &Effect) -> RgbColor {
             config.effect.shown_colors()[0]
         }
         Effect::UpdateControl(_, config) => config.color,
+        Effect::ChangeKeyColors { colors, .. } => {
+            let mut colors = colors.iter().map(|(_, color)| color);
+            let first = colors.next().expect("a color");
+            assert!(colors.all(|color| color == first));
+            first
+        }
         other => panic!("unexpected work: {other:?}"),
     }
 }
@@ -613,7 +630,12 @@ fn drag_is_drawn_over_what_the_keyboard_shows() {
 
 #[test]
 fn color_changes_once_while_a_key_is_held_where_each_change_blinks() {
-    for (place, count) in [(Place::Keys, 6), (Place::OneColor, 6), (Place::Stored, 1)] {
+    for (place, count) in [
+        (Place::Keys, 6),
+        (Place::OneColor, 6),
+        (Place::Stored, 1),
+        (Place::StoredKeys, 1),
+    ] {
         for key in [Key::Left, Key::Up] {
             let mut app = place.app();
             app.click_at(point_on(&app, field(&app), 0.5, 0.5));
@@ -910,6 +932,7 @@ fn saves(app: &mut TestApp) -> bool {
     };
     match effect {
         Effect::SaveAndApply(..) | Effect::UpdateControl(..) => true,
+        Effect::ChangeKeyColors { saves, .. } => *saves,
         Effect::ApplySetting(..) => false,
         other => panic!("unexpected work: {other:?}"),
     }
@@ -1083,7 +1106,10 @@ fn preview_arrow_and_cancel_add_no_color() {
 
         assert_eq!(last_colors(&app), [], "{place:?}");
         assert!(
-            !matches!(effects[..], [Effect::SaveAndApply(..)]),
+            !matches!(
+                effects[..],
+                [Effect::SaveAndApply(..) | Effect::ChangeKeyColors { saves: true, .. }]
+            ),
             "{place:?}: {effects:?}"
         );
     }

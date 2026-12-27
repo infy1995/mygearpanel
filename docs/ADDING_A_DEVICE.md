@@ -219,7 +219,8 @@ returned by `Device::keyboard_layout`:
   - One that also stores a color for every key says so with `StoredEffects::key_colors` and
     implements `Device::key_colors` and `Device::change_key_colors`. Nothing is written
     if the asked keys hold their colors already, and what was written is read back. A key
-    whose record holds no color is read as black, but black is still written to it.
+    whose record holds no color is read as dark. Black is still written to it when asked, but
+    the page takes it for dark already and does not ask for that alone.
   - `Device::read` returns the whole `StoredLight`. What the keyboard does not tell is
     `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last.
   - `Device::apply` gets the whole light too. Check it with `StoredEffects::check`, send it
@@ -230,8 +231,9 @@ returned by `Device::keyboard_layout`:
     name and an explanation in `mygearpanel-i18n`.
   - Test the whole way from the page to the bytes, and that connecting writes nothing, like
     `crates/mygearpanel-app/tests/onionite_light.rs`.
-- Colors for single keys, effects, other work for keys and profiles show only
-  with a `Device::computer_control`. `ComputerControl::control_capabilities` says
+- Effects that MyGearPanel computes, other work for keys and profiles show only
+  with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
+  them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says
   what the keyboard has besides lights, and the pages follow: the effects that follow
   the keys and the indicator of Caps Lock (`typing`), the tab "Keys" with the macros
   (`keys`), the shortcut lock (`shortcut_lock`). A keyboard with lights alone
@@ -344,8 +346,9 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
 | a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
-| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors |
+| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
+| something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, `KeyAction`, `Macro` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |

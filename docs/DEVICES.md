@@ -140,9 +140,11 @@ window or the page.
 
 These can be changed: the light and the time after which the keyboard sleeps. The battery is
 shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, and the tab
-"Lighting" chooses the effect, its speed, direction and color, and the brightness. The
-`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read all this. The driver is
-`mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
+"Lighting" chooses the effect, its speed, direction and color, and the brightness. It also
+gives each key a color of its own, which the keyboard stores beside the effect. The
+`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the sleep time and the
+battery, not the colors of the keys. The driver is `mygearpanel-sonix`, after the maker of
+the controller. The protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
@@ -156,16 +158,22 @@ on Bluetooth whether it charges, so the page never says that it does; the chart 
 by 3 points or more as a charge. The
 `mygearpanel-cli` command does not list it on Bluetooth.
 
-Not possible yet: colors for single keys, other work for keys, and macros. The keyboard
-keeps what it has of these.
+The tab "Lighting" has two views. "Colors" shows the stored colors of the keys, "Effect" the
+effects. Going from one to the other changes nothing on the keyboard: it shows its colors when
+you choose one or click "Turn on", and an effect when you choose that. The colors stay stored
+while an effect runs.
+
+Not possible yet: other work for keys, and macros. The keyboard keeps what it has of these.
 
 Every change of the light makes the keyboard blink once. It does not tell its color, so
 MyGearPanel remembers the one that it has set last. While the light has one color and
 MyGearPanel has set none yet, the page asks for a color before anything else of the light can be
 changed. A color that was changed with Fn or on another computer is not noticed: the page
-shows the old one until you choose a color. Any other change of the light with Fn shows only
-when the page is opened again, the window is shown or the session is unlocked. A change on an
-open page before that may put the old light back.
+shows the old one until you choose a color. If the color of the effect is not known when the
+key colors are turned on, that color is lost. The colors of single keys are read from the
+keyboard. Any other change of the light with Fn shows only when the page is opened again, the
+window is shown or the session is unlocked. A change on an open page before that may put the
+old light back.
 
 Only the white one (`WH` in the name of its receiver) was tested; other colors are found by
 the form of that name and must report the same product ID.

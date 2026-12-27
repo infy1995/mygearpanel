@@ -430,7 +430,14 @@ pub(crate) const EN: Strings = Strings {
     stored_example_hint: "The drawing shows an example, not what you type.",
     stored_effects_hint: "The keyboard runs these effects itself, also without MyGearPanel, and blinks once at every change. At a brightness of 0% the light is off.\nThe keyboard does not tell its color. If you change it with Fn or on another computer, you see the old one here until you choose a color.\nThe small keyboard on a tile means that the effect answers the keys you press. Rest the mouse on a sign or click it to read about the effect. Without a mouse: press the right arrow key on a tile, then Space.",
     stored_color_unknown: "The keyboard does not tell its color. Choose one, and the other options work again.",
-    stored_key_colors: "The keyboard shows its own colors for single keys. An effect replaces them until you choose them again on the maker's page or with Fn.",
+    stored_key_colors: "The keyboard shows the colors of its keys now. An effect takes their place, but they stay stored: turn them on again under \"Colors\".",
+    stored_shows_effect,
+    stored_shows_nothing: "The light of the keyboard is off now.",
+    stored_shows_unknown: "The keyboard shows a light now that MyGearPanel does not know.",
+    stored_colors_wait: "It shows these colors when you turn them on or choose a color.",
+    stored_no_colors: "No key has a color yet. Choose one, and the keyboard shows it.",
+    stored_color_lost: "The color of the effect is then lost, because the keyboard does not tell it.",
+    turn_on: "Turn on",
     stored_light_unknown: "The keyboard shows a light that MyGearPanel does not know. Choose an effect or a color to replace it.",
     stored_one_color: "One color",
     direction_counterclockwise: "Counterclockwise",
@@ -483,6 +490,10 @@ pub(crate) const EN: Strings = Strings {
 
 fn ask_delete_profile(number: usize) -> String {
     format!("Delete profile {number}?")
+}
+
+fn stored_shows_effect(effect: &str) -> String {
+    format!("The keyboard shows the effect \"{effect}\" now.")
 }
 
 fn parts_selected(count: usize) -> String {

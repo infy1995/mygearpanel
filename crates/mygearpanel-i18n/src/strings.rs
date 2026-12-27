@@ -932,9 +932,27 @@ pub struct Strings {
     /// Note on the page of a keyboard whose light has one color, but nobody knows
     /// which. Only the colors can be used then.
     pub stored_color_unknown: &'static str,
-    /// Note on the page of a keyboard that shows the colors its user gave to single
-    /// keys.
+    /// Note beside the effects of a keyboard that shows the colors of its single keys
+    /// now. "Colors" is [`Self::effect_colors`].
     pub stored_key_colors: &'static str,
+    /// Start of the note beside the colors of single keys while the keyboard shows
+    /// the effect with this name in place of them.
+    pub stored_shows_effect: fn(&str) -> String,
+    /// Start of the same note while the light is off.
+    pub stored_shows_nothing: &'static str,
+    /// Start of the same note while the keyboard shows a light that the app does not
+    /// know.
+    pub stored_shows_unknown: &'static str,
+    /// After one of the three sentences before: when the keyboard shows the colors on
+    /// the drawing. [`Self::turn_on`] stands beside it.
+    pub stored_colors_wait: &'static str,
+    /// In place of that sentence while every key is dark, without the button.
+    pub stored_no_colors: &'static str,
+    /// After these sentences if the effect shown now has one color, but nobody knows
+    /// which.
+    pub stored_color_lost: &'static str,
+    /// Button beside that note: the keyboard shows the colors of its keys.
+    pub turn_on: &'static str,
     /// Note on the page of a keyboard that shows an effect which the app does not
     /// know.
     pub stored_light_unknown: &'static str,

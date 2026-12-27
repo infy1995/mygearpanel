@@ -50,6 +50,7 @@ use crate::states::{
 };
 
 mod colors;
+mod stored_keys;
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
 /// one with more room, and a maximized one on a large screen.
@@ -3969,12 +3970,16 @@ fn stored_light_shows_only_the_options_of_its_effect() {
         ("on key_colors 100 3 - ff0000", false, false, false, false),
         ("on - 100 3 - ff0000", false, false, true, true),
     ] {
-        let app = app_with_light(light);
+        let mut app = app_with_light(light);
+        app.worker(Msg::ShowLights(LightsView::Effect));
 
         assert!(app.shows("Brightness (%)"), "{light}");
         assert_eq!(app.shows(strings.effect_speed), speed, "{light}");
         assert_eq!(app.shows(strings.effect_direction), direction, "{light}");
-        assert_eq!(app.shows(strings.effect_colors), colors, "{light}");
+        // The view beside it has the same name.
+        let names = app.texts();
+        let names = names.iter().filter(|text| **text == strings.effect_colors);
+        assert_eq!(names.count(), 1 + usize::from(colors), "{light}");
         assert_eq!(app.shows(strings.lighting_presets), one_color, "{light}");
         assert_eq!(shows_code(&app), one_color, "{light}");
     }
@@ -4110,6 +4115,7 @@ fn stored_light_that_was_never_known_comes_back_as_a_rainbow_wave() {
 fn stored_light_with_key_colors_is_dimmed_without_leaving_them() {
     let mut app = app_with_light("on key_colors 50 3 - unknown");
     let strings = app.strings();
+    app.click(strings.effect);
     assert!(app.shows(strings.stored_key_colors));
     let accent = app.program.theme().colors.accent;
     let has_outline = |app: &TestApp| {

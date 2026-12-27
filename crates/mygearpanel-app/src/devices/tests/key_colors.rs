@@ -101,6 +101,9 @@ fn answer(msg: &Msg) -> Option<String> {
         Msg::KeyColorsTaken(SLEEPER_KEY, colors) => {
             Some(format!("colors of {}", colors.iter().count()))
         }
+        Msg::KeyColorsRefused(SLEEPER_KEY, colors) => {
+            Some(format!("refused colors of {}", colors.iter().count()))
+        }
         Msg::SettingTaken(SLEEPER_KEY, Setting::StoredLight(light)) => Some(light.to_string()),
         Msg::ApplyFailed(failure) => {
             assert_eq!(failure.device, SLEEPER_KEY);
@@ -438,7 +441,10 @@ fn failed_key_colors_send_no_light_and_are_read_again_in_view() {
         let shown = harness.last_view_for(SLEEPER_KEY);
         let shown = shown.and_then(|view| view.key_colors?.color(A));
         assert_eq!(shown, is_in_view.then_some(RED));
-        assert_eq!(harness.take_answers(), ["colors failed: Protocol"]);
+        assert_eq!(
+            harness.take_answers(),
+            ["refused colors of 1", "colors failed: Protocol"]
+        );
     }
 }
 
@@ -460,7 +466,10 @@ fn keyboard_that_falls_asleep_during_a_change_is_asked_nothing_more() {
     // Not sent a second time either: the driver has done that.
     assert_eq!(take_requests(&state), ["change key colors"]);
     harness.assert_waits_for_sleeper(1);
-    assert_eq!(harness.take_answers(), ["colors failed: TimedOut"]);
+    assert_eq!(
+        harness.take_answers(),
+        ["refused colors of 1", "colors failed: TimedOut"]
+    );
 }
 
 #[test]
@@ -521,7 +530,10 @@ fn change_of_key_colors_is_refused_before_anything_is_sent() {
             let requests = take_requests(&state);
             let is_change = |it: &&str| ["change key colors", "apply"].contains(it);
             assert!(!requests.iter().any(is_change), "{requests:?}");
-            assert_eq!(harness.take_answers(), [format!("{what} failed: {reason}")]);
+            let refused = (what == "colors").then(|| "refused colors of 1".to_owned());
+            let failed = format!("{what} failed: {reason}");
+            let expected: Vec<_> = refused.into_iter().chain([failed]).collect();
+            assert_eq!(harness.take_answers(), expected);
             assert!(harness.worker.slots[0].device.is_some(), "handle kept");
         }
     }
@@ -539,7 +551,11 @@ fn key_colors_of_a_keyboard_without_them_are_unsupported_and_never_read() {
     harness.send_at([turn_on()], 3);
 
     assert_eq!(take_requests(&state), [""; 0]);
-    let expected = ["colors failed: Unsupported", "light failed: Unsupported"];
+    let expected = [
+        "refused colors of 1",
+        "colors failed: Unsupported",
+        "light failed: Unsupported",
+    ];
     assert_eq!(harness.take_answers(), expected);
 }
 
@@ -551,7 +567,11 @@ fn key_colors_of_a_device_that_is_not_known_are_not_connected() {
     harness.send_at([color(&[(A, RED)], true), turn_on()], 1);
     harness.send_at([turn_on()], 2);
 
-    let expected = ["colors failed: NotConnected", "light failed: NotConnected"];
+    let expected = [
+        "refused colors of 1",
+        "colors failed: NotConnected",
+        "light failed: NotConnected",
+    ];
     assert_eq!(harness.take_answers(), expected);
 }
 
