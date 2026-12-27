@@ -1,11 +1,12 @@
 //! The tab with what the keys and the control wheel of a keyboard do.
 //!
-//! The drawing is the menu: the card below it shows only what belongs to the
-//! part picked there. It is always as tall as its tallest content.
+//! It draws a [`KeysView`] and does not know who keeps what the keys do. The
+//! drawing is the menu: the card below it shows only what belongs to the part
+//! picked there. It is always as tall as its tallest content.
 
-use mygearpanel_core::{
-    KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, PartName, Shortcut,
-};
+use std::collections::BTreeSet;
+
+use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
@@ -13,50 +14,110 @@ use mygearpanel_ui::widget::{Button, Card, Choices, HelpButton, Label, Switch, T
 use mygearpanel_ui::{Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
-use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
+use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, keyboard_map, map_part, part_label, tab_section,
+    PickingMap, TabState, button_when, keyboard_map, map_part, tab_section,
 };
-use crate::macros::{Macro, PlayMode};
 use crate::setting_rows::{named_row, short_row, titled_row};
 
-/// Most keys of a macro that the page names.
-const NAMED_KEYS: usize = 8;
-
-/// How many functions of the wheel or of a key stand in one row.
-const WHEEL_COLUMNS: usize = 4;
-const MEDIA_COLUMNS: usize = 3;
-const KEYBOARD_COLUMNS: usize = 2;
-
-/// What the tab shows of the keys.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct KeysState<'a> {
-    /// The choices of the user.
-    pub control: &'a ControlConfig,
-    /// The key being changed.
-    pub editor: &'a KeyEditor,
-    /// Whether a macro is being recorded.
+/// What the tab shows of the keys. Whoever keeps what they do makes one, so
+/// that the tab is the same for every keyboard.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeysView {
+    /// Whether the keyboard takes a change now.
+    pub can_change: bool,
+    /// Whether a macro is being recorded. Then only its end can be chosen.
     pub is_recording: bool,
+    /// The parts with a dot: those with work of their own.
+    pub marked: BTreeSet<PartId>,
+    /// What is told of the picked part.
+    pub picked: Option<PickedKey>,
+    /// The rows of the tallest cards, which always have room.
+    pub tallest: Vec<Vec<KeyRow>>,
 }
 
-/// Returns the tab with the keys and the control wheel of a keyboard that
-/// MyGearPanel controls.
+/// What the tab tells of the picked part.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PickedKey {
+    /// Its name.
+    pub name: String,
+    /// What it does now, in words; empty if the rows say it.
+    pub work: String,
+    /// For a wheel, whether this is about pressing it (`true`) or turning it.
+    pub is_pressing: Option<bool>,
+    /// What can be chosen for it, from top to bottom.
+    pub rows: Vec<KeyRow>,
+}
+
+/// One group of choices for the picked part.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum KeyRow {
+    /// A line that says why there is no choice.
+    Note(&'static str),
+    /// The kinds of work, each with what it sends.
+    Kinds {
+        /// Those that can be chosen, from left to right.
+        kinds: Vec<(ActionKind, Msg)>,
+        /// The one whose options are below.
+        chosen: ActionKind,
+    },
+    /// Buttons of which one is chosen, in rows of `columns`.
+    Buttons {
+        /// The buttons.
+        options: Vec<KeyOption>,
+        /// How many stand in one row.
+        columns: usize,
+    },
+    /// The shortcut that is pressed.
+    Press {
+        /// What can be held with the key; empty while there is none to hold it
+        /// with.
+        modifiers: Vec<KeyOption>,
+        /// The name of the key, once it is chosen.
+        key: Option<String>,
+    },
+    /// The macro that is played.
+    Macro {
+        /// The names of its keys; empty before it is recorded.
+        keys: String,
+        /// How long it plays.
+        modes: Vec<KeyOption>,
+        /// Whether it keeps its recorded pauses.
+        pauses: KeyOption,
+    },
+    /// The shortcuts that the lock on this key is for.
+    LockedShortcuts(Vec<KeyOption>),
+}
+
+/// One choice for the picked part.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyOption {
+    /// Its name.
+    pub name: &'static str,
+    /// Its sign, if a common one exists.
+    pub icon: Option<Glyph>,
+    /// Whether it is chosen now.
+    pub is_chosen: bool,
+    /// What a click on it sends.
+    pub msg: Msg,
+}
+
+/// Returns the tab with the `keys` of the keyboard `view`. `editor` says where
+/// the user is on their drawing, `layout`.
 pub(crate) fn keys_tab(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
-    keys: KeysState<'_>,
+    keys: &KeysView,
+    editor: &KeyEditor,
     state: TabState<'_>,
     strings: &'static Strings,
 ) -> Element<Msg> {
     let page = KeysPage {
-        view,
         layout,
-        control: keys.control,
-        editor: keys.editor,
-        is_recording: keys.is_recording,
+        keys,
+        editor,
         help: state.help,
         strings,
     };
@@ -67,28 +128,20 @@ pub(crate) fn keys_tab(
 /// Everything the cards of the tab are made from.
 #[derive(Clone, Copy)]
 struct KeysPage<'a> {
-    view: &'a DeviceView,
     layout: &'static KeyboardLayout,
-    control: &'a ControlConfig,
+    keys: &'a KeysView,
     editor: &'a KeyEditor,
-    is_recording: bool,
     help: Option<HelpTopic>,
     strings: &'static Strings,
 }
 
 impl KeysPage<'_> {
-    /// Returns whether something can be chosen. During a recording only its
-    /// end can be.
+    /// Returns whether something can be chosen.
     const fn is_enabled(&self) -> bool {
-        self.view.connection.is_some() && !self.is_recording
+        self.keys.can_change && !self.keys.is_recording
     }
 
-    fn change(&self, part: PartId, action: Option<KeyAction>) -> Msg {
-        Msg::ChangeControl(self.view.key, ControlChange::Key(part, action))
-    }
-
-    /// Returns the card with the drawing of the keys, with a dot on those the
-    /// user changed.
+    /// Returns the card with the drawing of the keys.
     fn drawing_card(&self) -> Element<Msg> {
         let editor = self.editor;
         // The ring is no key: here the wheel is as large as with it.
@@ -101,7 +154,7 @@ impl KeysPage<'_> {
                     .filter(|_| is_wheel)
                     .map_or(part.place, |ring| ring.place);
                 map_part(&KeyboardPart { place, ..*part }, self.strings)
-                    .marked(self.is_changed(part.id))
+                    .marked(self.keys.marked.contains(&part.id))
                     .selected(editor.part() == Some(part.id))
             })
             .collect();
@@ -115,47 +168,25 @@ impl KeysPage<'_> {
         Card::new().child(map).into()
     }
 
-    /// Returns whether the user changed anything that is found at `part`.
-    fn is_changed(&self, part: PartId) -> bool {
-        let usual = ControlConfig::default();
-        let control = self.control;
-        control.keys.contains_key(&part)
-            || (self.is_wheel(part) && control.wheel != usual.wheel)
-            || (self.is_lock(part) && control.shortcuts != usual.shortcuts)
-    }
-
-    /// Returns whether `part` is the wheel, which is also turned.
-    fn is_wheel(&self, part: PartId) -> bool {
-        self.layout.has_wheel && self.layout.wheel_button == Some(part)
-    }
-
-    /// Returns whether the keyboard can lock the shortcuts.
-    fn can_lock(&self) -> bool {
-        self.view.control.is_some_and(|can| can.shortcut_lock)
-    }
-
-    /// Returns whether `part` locks the shortcuts.
-    fn is_lock(&self, part: PartId) -> bool {
-        let lock = KeyAction::Function(KeyFunction::ShortcutLock);
-        self.can_lock() && self.control.action_of(self.layout, part) == Some(lock)
-    }
-
     /// Returns the card with what the picked part does.
     fn key_card(&self) -> Element<Msg> {
-        let picked = key_parts(self.layout).find(|part| Some(part.id) == self.editor.part());
-        let shown = picked.map_or_else(|| self.nothing_picked(), |part| self.editor_of(part));
-        // The tallest options of a key are among these.
-        let sample = PartId(0);
-        let others = [ActionKind::Press, ActionKind::Macro, ActionKind::Keyboard]
-            .map(|kind| self.key_choices(sample, kind, self.can_lock()));
-        let others = others
-            .into_iter()
-            .map(|choices| Self::card_body(self.title_row("", String::new(), None), choices));
+        let picked = self.keys.picked.as_ref();
+        let shown = picked.map_or_else(
+            || self.nothing_picked(),
+            |picked| {
+                let title = self.title_row(&picked.name, &picked.work, picked.is_pressing);
+                self.card_body(title, &picked.rows)
+            },
+        );
+        let tallest = self.keys.tallest.iter();
+        let others = tallest.map(|rows| self.card_body(self.title_row("", "", None), rows));
         Card::new().child(shown.room_for(others.collect())).into()
     }
 
-    fn card_body(title: Element<Msg>, rest: Element<Msg>) -> Element<Msg> {
-        Element::column(vec![title, rest]).spacing(Space::M)
+    fn card_body(&self, title: Element<Msg>, rows: &[KeyRow]) -> Element<Msg> {
+        let mut all = vec![title];
+        all.extend(rows.iter().flat_map(|row| self.elements_of(row)));
+        Element::column(all).spacing(Space::M)
     }
 
     /// Returns the line that says what can be picked.
@@ -176,32 +207,9 @@ impl KeysPage<'_> {
         HelpButton::new(self.strings.keys_hint, is_open, Msg::ToggleHelp(topic)).into()
     }
 
-    fn editor_of(&self, part: &KeyboardPart) -> Element<Msg> {
-        let name = part_label(part.label, self.strings);
-        // Fn can be picked to read why it cannot be changed.
-        if part.kind == PartKind::Fixed {
-            let title = self.title_row(name, String::new(), None);
-            return Self::card_body(title, Label::new(self.strings.key_is_fixed).into());
-        }
-        let is_wheel = self.is_wheel(part.id);
-        if is_wheel && !self.editor.is_pressing() {
-            // The chosen button below says what it does.
-            let title = self.title_row(name, String::new(), Some(false));
-            return Self::card_body(title, self.wheel_choices());
-        }
-        let title = self.title_row(name, self.action_name(part.id), is_wheel.then_some(true));
-        let own = self.control.keys.get(&part.id).copied();
-        let opened = self.editor.opened();
-        let kind = opened.unwrap_or_else(|| ActionKind::of(own));
-        Self::card_body(
-            title,
-            self.key_choices(part.id, kind, self.is_lock(part.id)),
-        )
-    }
-
-    /// Returns the line with the `name` of the picked part and what it does
-    /// now. For the wheel it chooses between turning and pressing (`true`).
-    fn title_row(&self, name: &str, action: String, pressing: Option<bool>) -> Element<Msg> {
+    /// Returns the line with the `name` of the picked part and its `work` of
+    /// now. For a wheel it chooses between turning and pressing (`true`).
+    fn title_row(&self, name: &str, work: &str, is_pressing: Option<bool>) -> Element<Msg> {
         let strings = self.strings;
         let sides = |is_pressing| {
             let sides = [
@@ -209,164 +217,109 @@ impl KeysPage<'_> {
                 (strings.wheel_pressing, true),
             ]
             .map(|(name, side)| (name.to_owned(), Msg::Keys(KeysMsg::ShowPressing(side))));
-            Element::from(Choices::new(sides, usize::from(is_pressing)).enabled(!self.is_recording))
+            let sides = Choices::new(sides, usize::from(is_pressing));
+            Element::from(sides.enabled(!self.keys.is_recording))
         };
         let mut row = vec![
             Label::new(name).role(TextRole::SectionTitle).into(),
             self.help_button(),
-            Element::from(
-                Label::new(action)
-                    .role(TextRole::Muted)
-                    .align(TextAlign::End),
-            )
-            .width(Length::Fill),
+            Element::from(Label::new(work).role(TextRole::Muted).align(TextAlign::End))
+                .width(Length::Fill),
         ];
-        row.extend(pressing.map(sides));
+        row.extend(is_pressing.map(sides));
         titled_row(row).room_for(vec![sides(false)])
     }
 
-    /// Returns what turning the wheel can do. The names do not fit in one
-    /// row.
-    fn wheel_choices(&self) -> Element<Msg> {
-        let options = WheelAction::ALL.map(|action| {
-            (
-                wheel_action_name(action, self.strings),
-                Msg::ChangeControl(self.view.key, ControlChange::Wheel(action)),
-                self.control.wheel == action,
-                None,
-            )
-        });
-        choice_rows(&options, WHEEL_COLUMNS, self.is_enabled())
-    }
-
-    /// Returns the kinds of work for `part`, with `kind` chosen, over the
-    /// options it has.
-    fn key_choices(&self, part: PartId, kind: ActionKind, is_lock: bool) -> Element<Msg> {
-        let strings = self.strings;
-        let tiles = ActionKind::ALL.map(|kind| {
-            let (icon, name, msg) = match kind {
-                ActionKind::Usual => (Glyph::UNDO, strings.key_default, self.change(part, None)),
-                ActionKind::Press => (
-                    Glyph::SHORTCUT,
-                    strings.key_or_shortcut,
-                    Msg::Keys(KeysMsg::Choose(true)),
-                ),
-                ActionKind::Macro => (
-                    Glyph::RECORD,
-                    strings.key_macro,
-                    self.change(part, Some(KeyAction::Macro)),
-                ),
-                ActionKind::Media => (
-                    Glyph::MUSIC,
-                    strings.key_media,
-                    Msg::Keys(KeysMsg::Open(kind)),
-                ),
-                ActionKind::Keyboard => (
-                    Glyph::KEYBOARD,
-                    strings.key_keyboard,
-                    Msg::Keys(KeysMsg::Open(kind)),
-                ),
-                ActionKind::Nothing => (
-                    Glyph::CROSS,
-                    strings.wheel_nothing,
-                    self.change(part, Some(KeyAction::Nothing)),
-                ),
-            };
-            (Tile::new(icon, name), msg)
-        });
-        let chosen = ActionKind::ALL.iter().position(|&one| one == kind);
-        let tiles = Tiles::new(tiles, ActionKind::ALL.len(), chosen.unwrap_or(usize::MAX))
-            .enabled(self.is_enabled());
-        let mut rows = vec![tiles.into()];
-        match kind {
-            ActionKind::Press => rows.extend(self.press_rows(part)),
-            ActionKind::Macro => rows.extend(self.macro_rows(part)),
-            ActionKind::Media => {
-                rows.push(self.functions(part, &KeyFunction::MEDIA, MEDIA_COLUMNS));
+    /// Returns the lines of `row`.
+    fn elements_of(&self, row: &KeyRow) -> Vec<Element<Msg>> {
+        match row {
+            KeyRow::Note(text) => vec![Label::new(*text).into()],
+            KeyRow::Kinds { kinds, chosen } => vec![self.kind_tiles(kinds, *chosen)],
+            KeyRow::Buttons { options, columns } => {
+                let rows = options.chunks(*columns);
+                let rows = rows.map(|options| self.choices(options)).collect();
+                vec![Element::column(rows).spacing(Space::S)]
             }
-            ActionKind::Keyboard => {
-                rows.push(self.functions(part, &KeyFunction::KEYBOARD, KEYBOARD_COLUMNS));
-            }
-            ActionKind::Usual | ActionKind::Nothing => {}
-        }
-        if is_lock && matches!(kind, ActionKind::Usual | ActionKind::Keyboard) {
-            rows.push(self.lock_row());
-        }
-        Element::column(rows).spacing(Space::M)
-    }
-
-    /// Returns the name of what `part` does now.
-    fn action_name(&self, part: PartId) -> String {
-        let strings = self.strings;
-        match self.control.action_of(self.layout, part) {
-            Some(KeyAction::Press(press)) => press.name(self.layout),
-            Some(KeyAction::Function(KeyFunction::ShortcutLock)) if !self.can_lock() => {
-                strings.wheel_nothing.to_owned()
-            }
-            Some(KeyAction::Function(function)) => function_name(function, strings).to_owned(),
-            Some(KeyAction::Nothing) => strings.wheel_nothing.to_owned(),
-            Some(KeyAction::Macro) => strings.key_macro.to_owned(),
-            None if self.layout.is_silent(part) => strings.wheel_nothing.to_owned(),
-            None => strings.key_as_usual.to_owned(),
+            KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
+            KeyRow::Macro {
+                keys,
+                modes,
+                pauses,
+            } => vec![
+                self.recording_line(keys),
+                named_row(self.strings.macro_playback, self.choices(modes)),
+                short_row(self.switch(pauses)),
+            ],
+            KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
         }
     }
 
-    /// Returns the buttons with those of `functions` that work on the keyboard,
-    /// for `part`.
-    fn functions(&self, part: PartId, functions: &[KeyFunction], columns: usize) -> Element<Msg> {
-        let own = self.control.keys.get(&part);
-        let works =
-            |function: &&KeyFunction| **function != KeyFunction::ShortcutLock || self.can_lock();
-        let options: Vec<_> = functions
+    /// Returns `options` side by side, of which one is chosen.
+    fn choices(&self, options: &[KeyOption]) -> Element<Msg> {
+        let selected = options.iter().position(|option| option.is_chosen);
+        let names = options
             .iter()
-            .filter(works)
-            .map(|&function| {
-                let action = KeyAction::Function(function);
-                (
-                    function_name(function, self.strings),
-                    self.change(part, Some(action)),
-                    own == Some(&action),
-                    Some(function_glyph(function)),
-                )
-            })
-            .collect();
-        choice_rows(&options, columns, self.is_enabled())
+            .map(|option| (option.name.to_owned(), option.msg.clone()));
+        Choices::new(names, selected.unwrap_or(usize::MAX))
+            .icons(options.iter().filter_map(|option| option.icon))
+            .enabled(self.is_enabled())
+            .into()
     }
 
-    /// Returns the rows with the modifiers and the key of the shortcut of
-    /// `part`, and what to do while its key is chosen.
-    fn press_rows(&self, part: PartId) -> Vec<Element<Msg>> {
+    fn switch(&self, option: &KeyOption) -> Switch<Msg> {
+        let switch = Switch::new(option.name, option.is_chosen);
+        if self.is_enabled() {
+            switch.on_toggle(option.msg.clone())
+        } else {
+            switch
+        }
+    }
+
+    /// Returns one tile for each of `kinds`, with `chosen` filled.
+    fn kind_tiles(&self, kinds: &[(ActionKind, Msg)], chosen: ActionKind) -> Element<Msg> {
+        let strings = self.strings;
+        let tiles = kinds.iter().map(|(kind, msg)| {
+            let (icon, name) = match kind {
+                ActionKind::Usual => (Glyph::UNDO, strings.key_default),
+                ActionKind::Press => (Glyph::SHORTCUT, strings.key_or_shortcut),
+                ActionKind::Macro => (Glyph::RECORD, strings.key_macro),
+                ActionKind::Media => (Glyph::MUSIC, strings.key_media),
+                ActionKind::Keyboard => (Glyph::KEYBOARD, strings.key_keyboard),
+                ActionKind::Nothing => (Glyph::CROSS, strings.wheel_nothing),
+            };
+            (Tile::new(icon, name), msg.clone())
+        });
+        let chosen = kinds.iter().position(|(kind, _)| *kind == chosen);
+        Tiles::new(tiles, kinds.len(), chosen.unwrap_or(usize::MAX))
+            .enabled(self.is_enabled())
+            .into()
+    }
+
+    /// Returns the lines with the `modifiers` and the `key` of a shortcut, and
+    /// what to do while its key is chosen.
+    fn press_lines(&self, modifiers: &[KeyOption], key: Option<&str>) -> Vec<Element<Msg>> {
         let strings = self.strings;
         let editor = self.editor;
-        let press = match self.control.keys.get(&part) {
-            Some(KeyAction::Press(press)) => Some(*press),
-            _ => None,
-        };
-        let mut rows = Vec::new();
-        // Without a key there is nothing to hold them with.
-        if let Some(press) = press {
-            let modifiers = Modifier::ALL.map(|modifier| {
-                let button = if press.has(modifier) {
-                    Button::primary(modifier.name())
+        let mut lines = Vec::new();
+        if !modifiers.is_empty() {
+            let modifiers = modifiers.iter().map(|option| {
+                let button = if option.is_chosen {
+                    Button::primary(option.name)
                 } else {
-                    Button::secondary(modifier.name())
+                    Button::secondary(option.name)
                 };
                 if self.is_enabled() {
-                    let action = KeyAction::Press(press.toggled(modifier));
-                    button.on_click(self.change(part, Some(action)))
+                    button.on_click(option.msg.clone())
                 } else {
                     button
                 }
                 .into()
             });
-            let modifiers = Element::row(modifiers.into()).spacing(Space::S);
-            rows.push(named_row(strings.press_modifiers, modifiers));
+            let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
+            lines.push(named_row(strings.press_modifiers, modifiers));
         }
-        let mut key: Vec<Element<Msg>> = Vec::new();
-        if let Some(press) = press {
-            let name = KeyPress::new(press.code()).name(self.layout);
-            key.push(Label::new(name).role(TextRole::SectionTitle).into());
-        }
+        let name = key.map(|name| Label::new(name).role(TextRole::SectionTitle).into());
+        let mut key: Vec<Element<Msg>> = name.into_iter().collect();
         key.push(if editor.is_choosing() {
             button_when(true, strings.cancel, Msg::Keys(KeysMsg::Choose(false)))
         } else {
@@ -374,32 +327,29 @@ impl KeysPage<'_> {
             button_when(self.is_enabled(), strings.choose_key, msg)
         });
         let key = Element::row(key).spacing(Space::M);
-        rows.push(named_row(strings.press_key, key));
+        lines.push(named_row(strings.press_key, key));
         if editor.is_choosing() {
             let hint = if editor.has_missed() {
                 strings.key_cannot_be_chosen
             } else {
                 strings.choose_key_hint
             };
-            rows.push(Label::new(hint).into());
+            lines.push(Label::new(hint).into());
         }
-        rows
+        lines
     }
 
-    /// Returns the rows that record the macro of `part` and choose how it
-    /// plays.
-    fn macro_rows(&self, part: PartId) -> Vec<Element<Msg>> {
+    /// Returns the line with the `keys` of a macro that records them again.
+    fn recording_line(&self, keys: &str) -> Element<Msg> {
         let strings = self.strings;
-        let played = self.control.macros.get(&part);
-        let keys = played.map_or_else(String::new, |played| macro_keys(played, self.layout));
-        let keys = if self.is_recording {
-            strings.recording_hint.to_owned()
+        let keys = if self.keys.is_recording {
+            strings.recording_hint
         } else if keys.is_empty() {
-            strings.macro_is_empty.to_owned()
+            strings.macro_is_empty
         } else {
             keys
         };
-        let button = if self.is_recording {
+        let button = if self.keys.is_recording {
             Button::primary(strings.stop_recording)
                 .icon(Glyph::STOP)
                 .on_click(Msg::Keys(KeysMsg::StopRecording))
@@ -417,60 +367,17 @@ impl KeysPage<'_> {
         ])
         .spacing(Space::M)
         .width(Length::Fill);
-
-        let key = self.view.key;
-        let options = PlayMode::ALL.map(|mode| {
-            let name = match mode {
-                PlayMode::Once => strings.macro_once,
-                PlayMode::WhileHeld => strings.macro_while_held,
-                PlayMode::UntilPressed => strings.macro_until_pressed,
-            };
-            let msg = Msg::ChangeControl(key, ControlChange::MacroMode(part, mode));
-            (name.to_owned(), msg)
-        });
-        let current = played.map_or_default(|played| played.mode);
-        let selected = PlayMode::ALL.iter().position(|&mode| mode == current);
-        let modes =
-            Choices::new(options, selected.unwrap_or(usize::MAX)).enabled(self.is_enabled());
-
-        let has_pauses = played.is_some_and(|played| played.has_pauses);
-        let pauses = Switch::new(strings.macro_pauses, has_pauses);
-        let pauses = if self.is_enabled() {
-            let change = ControlChange::MacroPauses(part, !has_pauses);
-            pauses.on_toggle(Msg::ChangeControl(key, change))
-        } else {
-            pauses
-        };
-        vec![
-            short_row(named_row(strings.macro_recording, recording)),
-            named_row(strings.macro_playback, modes.into()),
-            short_row(pauses),
-        ]
+        short_row(named_row(strings.macro_recording, recording))
     }
 
-    /// Returns the switches for the shortcuts that the lock is for.
-    fn lock_row(&self) -> Element<Msg> {
+    /// Returns the switches for the `shortcuts` that the lock is for.
+    fn locked_shortcuts(&self, shortcuts: &[KeyOption]) -> Element<Msg> {
         let strings = self.strings;
-        let switches = Shortcut::ALL.map(|shortcut| {
-            let name = match shortcut {
-                Shortcut::WindowsKey => strings.windows_key,
-                Shortcut::AltTab => "Alt + Tab",
-                Shortcut::AltF4 => "Alt + F4",
-                Shortcut::ShiftTab => "Shift + Tab",
-            };
-            let is_on = self.control.shortcuts.contains(&shortcut);
-            let switch = Switch::new(name, is_on);
-            let switch = if self.is_enabled() {
-                let change = ControlChange::Shortcut(shortcut, !is_on);
-                switch.on_toggle(Msg::ChangeControl(self.view.key, change))
-            } else {
-                switch
-            };
-            Element::from(switch).width(Length::Fill)
-        });
-        let mut switches = switches.into_iter();
-        let rows = [2, 2].map(|count| {
-            Element::row(switches.by_ref().take(count).collect())
+        let rows = shortcuts.chunks(2).map(|shortcuts| {
+            let switches = shortcuts.iter();
+            let switches =
+                switches.map(|shortcut| Element::from(self.switch(shortcut)).width(Length::Fill));
+            Element::row(switches.collect())
                 .spacing(Space::Xl)
                 .width(Length::Fill)
         });
@@ -494,76 +401,99 @@ impl KeysPage<'_> {
     }
 }
 
-/// Returns buttons in rows of `columns`: their name, what they send, whether
-/// they are chosen and their icon.
-fn choice_rows(
-    options: &[(&'static str, Msg, bool, Option<Glyph>)],
-    columns: usize,
-    enabled: bool,
-) -> Element<Msg> {
-    let rows = options.chunks(columns).map(|options| {
-        let selected = options.iter().position(|&(_, _, is_chosen, _)| is_chosen);
-        let names = options
+#[cfg(test)]
+mod tests {
+    use mygearpanel_i18n::Language;
+    use mygearpanel_ui::canvas::DrawCall;
+    use mygearpanel_ui::theme::Theme;
+    use mygearpanel_ui::{Program, RecordingCanvas, Size};
+
+    use super::*;
+    use crate::sample::{SampleState, devices_in};
+
+    #[test]
+    fn tab_shows_only_the_kinds_and_options_of_the_view() {
+        let option = |name| KeyOption {
+            name,
+            icon: None,
+            is_chosen: false,
+            msg: Msg::Keys(KeysMsg::StopRecording),
+        };
+        let kinds = [ActionKind::Usual, ActionKind::Media];
+        let rows = vec![
+            KeyRow::Kinds {
+                kinds: kinds
+                    .map(|kind| (kind, Msg::Keys(KeysMsg::Open(kind))))
+                    .into(),
+                chosen: ActionKind::Media,
+            },
+            KeyRow::Buttons {
+                options: vec![option("one"), option("two")],
+                columns: 1,
+            },
+        ];
+        let keys = KeysView {
+            can_change: true,
+            is_recording: false,
+            marked: BTreeSet::new(),
+            picked: Some(PickedKey {
+                name: "Fn + G".to_owned(),
+                work: "work of now".to_owned(),
+                is_pressing: None,
+                rows,
+            }),
+            tallest: Vec::new(),
+        };
+        let strings = Language::English.strings();
+
+        let show = move |(): &()| {
+            // Any keyboard with a drawing will do.
+            let device = devices_in(SampleState::Keyboard).remove(0);
+            let state = TabState {
+                app_runs: false,
+                help: None,
+                pick: None,
+                last_colors: &[],
+            };
+            let layout = &mygearpanel_devices::ALU104_LAYOUT;
+            keys_tab(
+                &device,
+                layout,
+                &keys,
+                &KeyEditor::default(),
+                state,
+                strings,
+            )
+        };
+        let mut program = Program::new((), |(), _: Msg| {}, show, Theme::dark());
+        let mut canvas = RecordingCanvas::new();
+        program.resize(Size::new(1200.0, 900.0), &mut canvas);
+        program.paint(&mut canvas);
+
+        let texts: Vec<_> = canvas
+            .calls()
             .iter()
-            .map(|(name, msg, ..)| ((*name).to_owned(), msg.clone()));
-        Choices::new(names, selected.unwrap_or(usize::MAX))
-            .icons(options.iter().filter_map(|option| option.3))
-            .enabled(enabled)
-            .into()
-    });
-    Element::column(rows.collect()).spacing(Space::S)
-}
-
-/// Returns the names of the first keys of `recorded`, e.g. `Ctrl · C`.
-fn macro_keys(recorded: &Macro, layout: &KeyboardLayout) -> String {
-    let mut pressed = recorded
-        .pressed()
-        .map(|code| KeyPress::new(code).name(layout));
-    let mut names: Vec<String> = pressed.by_ref().take(NAMED_KEYS).collect();
-    if pressed.next().is_some() {
-        names.push("...".to_owned());
-    }
-    names.join(" · ")
-}
-
-const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'static str {
-    match action {
-        WheelAction::KeyBrightness => strings.wheel_key_brightness,
-        WheelAction::Volume => strings.wheel_volume,
-        WheelAction::Tracks => strings.wheel_tracks,
-        WheelAction::Scroll => strings.wheel_scroll,
-        WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
-        WheelAction::Zoom => strings.wheel_zoom,
-        WheelAction::Nothing => strings.wheel_nothing,
-    }
-}
-
-const fn function_name(function: KeyFunction, strings: &'static Strings) -> &'static str {
-    match function {
-        KeyFunction::ShortcutLock => strings.shortcut_lock,
-        KeyFunction::VolumeUp => strings.volume_up,
-        KeyFunction::VolumeDown => strings.volume_down,
-        KeyFunction::Mute => strings.part_mute,
-        KeyFunction::PlayPause => strings.play_pause,
-        KeyFunction::PreviousTrack => strings.previous_track,
-        KeyFunction::NextTrack => strings.next_track,
-        KeyFunction::BrighterKeys => strings.brighter_keys,
-        KeyFunction::DimmerKeys => strings.dimmer_keys,
-        KeyFunction::NextProfile => strings.next_profile,
-    }
-}
-
-const fn function_glyph(function: KeyFunction) -> Glyph {
-    match function {
-        KeyFunction::ShortcutLock => Glyph::LOCK,
-        KeyFunction::VolumeUp => Glyph::VOLUME_UP,
-        KeyFunction::VolumeDown => Glyph::VOLUME_DOWN,
-        KeyFunction::Mute => Glyph::MUTE,
-        KeyFunction::PlayPause => Glyph::PLAY,
-        KeyFunction::PreviousTrack => Glyph::PREVIOUS,
-        KeyFunction::NextTrack => Glyph::NEXT,
-        KeyFunction::BrighterKeys => Glyph::BRIGHTER,
-        KeyFunction::DimmerKeys => Glyph::DIMMER,
-        KeyFunction::NextProfile => Glyph::PROFILE,
+            .filter_map(|call| match call {
+                DrawCall::Text { text, .. } => Some(&**text),
+                _ => None,
+            })
+            .collect();
+        for shown in [
+            "Fn + G",
+            "work of now",
+            strings.key_default,
+            strings.key_media,
+            "one",
+            "two",
+        ] {
+            assert!(texts.contains(&shown), "{shown}: {texts:?}");
+        }
+        for hidden in [
+            strings.key_macro,
+            strings.wheel_nothing,
+            strings.wheel_pressing,
+        ] {
+            assert!(!texts.contains(&hidden), "{hidden}: {texts:?}");
+        }
     }
 }

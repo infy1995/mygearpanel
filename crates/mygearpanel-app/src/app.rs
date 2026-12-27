@@ -27,6 +27,7 @@ use crate::battery_page::{self, BatteryState};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
+use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
@@ -2733,12 +2734,16 @@ fn tab_content(
                 let card = keyboard_page::take_over_card(view, model.open_help, strings);
                 return keyboard_page::tab_section(view, [card], keyboard, strings);
             };
-            let keys = keys_page::KeysState {
+            let keys = ControlledKeys {
+                device: view,
+                layout,
                 control: &control,
                 editor: &model.key_editor,
                 is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
+                strings,
             };
-            keys_page::keys_tab(view, layout, keys, keyboard, strings)
+            let editor = &model.key_editor;
+            keys_page::keys_tab(view, layout, &keys.view(), editor, keyboard, strings)
         }
         DeviceTab::Typing => {
             let state = TypingState {

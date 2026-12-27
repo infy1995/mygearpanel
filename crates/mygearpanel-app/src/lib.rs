@@ -53,6 +53,7 @@ mod calendar;
 pub mod charged;
 pub mod color_card;
 pub mod control;
+mod controlled_keys;
 pub mod crash_log;
 pub mod data_file;
 pub mod devices;
