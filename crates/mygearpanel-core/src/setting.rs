@@ -380,6 +380,9 @@ impl fmt::Display for SleepTime {
 pub struct DebounceLevel(u8);
 
 impl DebounceLevel {
+    /// The level with the lowest number.
+    pub const LOWEST: Self = Self(Self::MIN);
+
     /// The lowest level accepted.
     pub const MIN: u8 = 1;
     /// The highest level accepted.

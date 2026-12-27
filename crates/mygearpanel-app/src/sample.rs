@@ -9,9 +9,9 @@ use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
     DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting,
-    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, Level, LiftOff, Lighting,
-    LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor,
-    Setting, SettingKind, SleepTime, WheelFunction,
+    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyPair, KeyPairs, Level, LiftOff,
+    Lighting, LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PairRule, PartId,
+    PartKind, PartLabel, PollingRate, RgbColor, Setting, SettingKind, SleepTime, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -25,6 +25,7 @@ use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::keyboard_page::LightsView;
 use crate::oled::{OledConfig, OledPicture, OledSnapshot, render_oled_frame_shifted};
+use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
@@ -35,6 +36,20 @@ pub(crate) const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
 const NOVA7_FREQUENCIES: [u16; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 /// The highest gain of each band, in tenths of a decibel.
 const NOVA7_MAX_GAIN: i8 = 120;
+
+/// The keys of the pairs of the wireless keyboard, and one that does something else.
+const KEY_A: PartId = PartId(4);
+const KEY_D: PartId = PartId(7);
+const KEY_S: PartId = PartId(22);
+const KEY_W: PartId = PartId(26);
+const KEY_PAUSE: PartId = PartId(72);
+
+/// Two free keys of that keyboard.
+const ARROW_RIGHT: PartId = PartId(79);
+const ARROW_LEFT: PartId = PartId(80);
+
+/// The place of the tab "Typing" of that keyboard, after its light.
+const TYPING_TAB: usize = 1;
 
 /// What the sample devices look like (`--sample-devices <state>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,11 +123,19 @@ pub enum SampleState {
     KeyboardLightAsleep,
     /// The same keyboard on Bluetooth, where its settings cannot be changed.
     KeyboardLightBluetooth,
+    /// The same keyboard with two pairs of keys, one of them picked.
+    KeyboardTyping,
+    /// The same keyboard with two arrow keys picked for a new pair.
+    KeyboardTypingNewPair,
+    /// The same keyboard asleep, before its pairs of keys were read.
+    KeyboardTypingNotRead,
+    /// The same keyboard with its pairs switched off by Fn+S.
+    KeyboardTypingPairsOff,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 37] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -146,6 +169,10 @@ impl SampleState {
         Self::KeyboardLightKeysPicked,
         Self::KeyboardLightAsleep,
         Self::KeyboardLightBluetooth,
+        Self::KeyboardTyping,
+        Self::KeyboardTypingNewPair,
+        Self::KeyboardTypingNotRead,
+        Self::KeyboardTypingPairsOff,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -185,6 +212,10 @@ impl SampleState {
             Self::KeyboardLightKeysPicked => "keyboard-light-keys-picked",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
+            Self::KeyboardTyping => "keyboard-typing",
+            Self::KeyboardTypingNewPair => "keyboard-typing-new-pair",
+            Self::KeyboardTypingNotRead => "keyboard-typing-not-read",
+            Self::KeyboardTypingPairsOff => "keyboard-typing-pairs-off",
         }
     }
 
@@ -299,7 +330,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.battery = Battery::new(64, true).ok();
             return vec![keyboard];
         }
-        SampleState::KeyboardAsleep => {
+        SampleState::KeyboardAsleep | SampleState::KeyboardTypingNotRead => {
             let mut keyboard = wireless_keyboard();
             keyboard.connection = None;
             return vec![keyboard];
@@ -331,6 +362,10 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.takes_settings = false;
             return vec![keyboard];
         }
+        SampleState::KeyboardTyping | SampleState::KeyboardTypingNewPair => {
+            return vec![keyboard_with_pairs(None)];
+        }
+        SampleState::KeyboardTypingPairsOff => return vec![keyboard_with_pairs(Some(false))],
     }
     vec![mouse]
 }
@@ -404,6 +439,15 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardLightKeysPicked => {
             return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
+        SampleState::KeyboardTyping | SampleState::KeyboardTypingPairsOff => {
+            let pair = PairsMsg::PickPair([KEY_A, KEY_D]);
+            return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(pair)];
+        }
+        SampleState::KeyboardTypingNewPair => {
+            let arrows = PairsMsg::PickPair([ARROW_LEFT, ARROW_RIGHT]);
+            return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(arrows)];
+        }
+        SampleState::KeyboardTypingNotRead => return vec![Msg::SelectTab(TYPING_TAB)],
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
         _ => {
@@ -622,6 +666,31 @@ fn keyboard_with_light(light: &str) -> DeviceView {
     let light = light.parse().ok().map(Setting::StoredLight);
     view.settings.extend(light);
     view.key_colors = Some(sample_key_colors());
+    view
+}
+
+/// The same keyboard with still light, A and D as a pair, and W and S as another one;
+/// `pairs_on` tells whether they are switched on. The keys that can never be in a pair
+/// are taken, and so is Pause, which does something else.
+fn keyboard_with_pairs(pairs_on: Option<bool>) -> DeviceView {
+    let mut view = wireless_keyboard();
+    let layout = &mygearpanel_devices::ALU104_LAYOUT;
+    let never = key_parts(layout)
+        .filter(|part| part.kind != PartKind::Key || matches!(part.label, PartLabel::Named(_)));
+    let pair = |first, second, rule| KeyPair {
+        first,
+        second,
+        rule,
+    };
+    view.key_pairs = Some(KeyPairs {
+        pairs: vec![
+            pair(KEY_A, KEY_D, PairRule::Latest),
+            pair(KEY_W, KEY_S, PairRule::First),
+        ],
+        halves: Vec::new(),
+        taken: never.map(|part| part.id).chain([KEY_PAUSE]).collect(),
+    });
+    view.pairs_on = pairs_on;
     view
 }
 

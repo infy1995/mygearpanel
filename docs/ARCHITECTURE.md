@@ -110,8 +110,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
     tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
-    `headset_page.rs` and `battery_page.rs` build them from the parts in
-    `setting_rows.rs`.
+    `typing_page.rs` (pairs of keys and the debounce level), `headset_page.rs` and
+    `battery_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a
@@ -126,7 +126,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
-    `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`;
+    `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
+    `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
+    `keyboard-typing-pairs-off`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -312,7 +314,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   key colors the keyboard shows what was asked for last. Pairs of keys (`Device::key_pairs`,
   `devices/key_pairs.rs`) are read at the same times and never saved here either. They are read
   again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
-  by a newer one for the same two keys.
+  by a newer one for the same two keys. The page (`typing_page.rs`) shows what was read with the
+  changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the picked pair follows
+  that.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

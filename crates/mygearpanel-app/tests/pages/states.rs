@@ -16,6 +16,7 @@ use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::Macro;
+use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
 use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
@@ -23,9 +24,11 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    Equalizer, GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId,
-    RgbColor, Setting, SettingKind, SleepTime, StoredEffect,
+    Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyPair, KeyPairs, Lighting,
+    LightingCapabilities, OledSpec, PairRule, PartId, RgbColor, Setting, SettingKind, SleepTime,
+    StoredEffect,
 };
+use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::widget::MapPick;
 
@@ -284,6 +287,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .into_iter()
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
+    .chain(typing_states(language))
     .chain(last_color_states(language))
     .collect()
 }
@@ -366,9 +370,116 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
     ]
 }
 
+/// Returns the states of the pairs of keys and the debounce of a keyboard, by name.
+fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
+    let shown = |view: DeviceView, msgs: Vec<Msg>| {
+        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(TYPING_TAB)];
+        model(Page::Main, language, first.into_iter().chain(msgs))
+    };
+    let sample = |state| shown(devices_in(state).remove(0), steps_in(state));
+    let keyboard = || devices_in(SampleState::KeyboardTyping).remove(0);
+    let changed = |change: fn(&mut DeviceView), msgs| {
+        let mut view = keyboard();
+        change(&mut view);
+        shown(view, msgs)
+    };
+    let click = |key| {
+        let mut parts = key_parts(&ALU104_LAYOUT);
+        let index = parts.position(|part| part.id == PartId(key)).unwrap();
+        Msg::Pairs(PairsMsg::Pick(MapPick::Part(index)))
+    };
+    let help = |topic| shown(keyboard(), vec![Msg::ToggleHelp(topic)]);
+    vec![
+        ("keyboard-typing", sample(SampleState::KeyboardTyping)),
+        (
+            "keyboard-typing-new-pair",
+            sample(SampleState::KeyboardTypingNewPair),
+        ),
+        (
+            "keyboard-typing-not-read",
+            sample(SampleState::KeyboardTypingNotRead),
+        ),
+        (
+            "keyboard-typing-pairs-off",
+            sample(SampleState::KeyboardTypingPairsOff),
+        ),
+        ("keyboard-typing-no-pick", shown(keyboard(), Vec::new())),
+        // Q, and the two Shift keys, whose names are the longest on the tiles.
+        (
+            "keyboard-typing-one-key",
+            shown(keyboard(), vec![click(20)]),
+        ),
+        (
+            "keyboard-typing-long-names",
+            shown(keyboard(), vec![click(0xE1), click(0xE5)]),
+        ),
+        ("keyboard-typing-taken", shown(keyboard(), vec![click(72)])),
+        (
+            "keyboard-typing-half",
+            changed(
+                |view| {
+                    let pairs = view.key_pairs.as_mut().unwrap();
+                    pairs.pairs.clear();
+                    pairs.halves = vec![HalfPair {
+                        key: PartId(4),
+                        partner: PartId(7),
+                    }];
+                },
+                vec![click(4)],
+            ),
+        ),
+        (
+            "keyboard-typing-full",
+            changed(fill_pairs, vec![click(0x65)]),
+        ),
+        (
+            "keyboard-typing-empty",
+            changed(
+                |view| {
+                    view.key_pairs = Some(KeyPairs::default());
+                    view.settings.clear();
+                },
+                Vec::new(),
+            ),
+        ),
+        (
+            "keyboard-typing-bluetooth",
+            changed(
+                |view| {
+                    view.connection = Some(Connection::Bluetooth);
+                    view.takes_settings = false;
+                },
+                vec![Msg::Pairs(PairsMsg::PickPair([PartId(4), PartId(7)]))],
+            ),
+        ),
+        ("keyboard-typing-pairs-help", help(HelpTopic::KeyPairs)),
+        ("keyboard-typing-debounce-help", help(HelpTopic::Debounce)),
+    ]
+}
+
+/// Gives the keyboard `view` as many pairs as it stores.
+fn fill_pairs(view: &mut DeviceView) {
+    let most = usize::from(view.capabilities.key_pairs.unwrap());
+    let stored = view.key_pairs.as_mut().unwrap();
+    let free = key_parts(&ALU104_LAYOUT).filter(|part| !stored.taken.contains(&part.id));
+    let free: Vec<_> = free.map(|part| part.id).collect();
+    let pairs = free
+        .as_chunks()
+        .0
+        .iter()
+        .take(most)
+        .map(|&[first, second]| KeyPair {
+            first,
+            second,
+            rule: PairRule::Latest,
+        });
+    stored.pairs = pairs.collect();
+}
+
 /// The tabs of the wireless keyboard after the one with its light.
-const BATTERY_TAB: usize = 1;
-const DEVICE_TAB: usize = 2;
+const TYPING_TAB: usize = 1;
+const BATTERY_TAB: usize = 2;
+const DEVICE_TAB: usize = 3;
 
 /// Returns the states of a wireless keyboard that sleeps when it is not used,
 /// by name.

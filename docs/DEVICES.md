@@ -135,16 +135,16 @@ window or the page.
 <!-- devices:sonix:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`); Bluetooth (battery only) | battery, light, sleep time |
+| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`); Bluetooth (battery only) | battery, light, sleep time, debounce, key pairs |
 <!-- devices:sonix:end -->
 
-These can be changed: the light and the time after which the keyboard sleeps. The battery is
-shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, and the tab
-"Lighting" chooses the effect, its speed, direction and color, and the brightness. It also
-gives each key a color of its own, which the keyboard stores beside the effect. The
-`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the sleep time, the
-debounce level and the battery, not the colors of the keys. The driver is
-`mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
+These can be changed: the light, the pairs of keys, the debounce level and the time after which
+the keyboard sleeps. The battery is shown. The keyboard runs its 19 light effects itself, also
+without MyGearPanel, and the tab "Lighting" chooses the effect, its speed, direction and color,
+and the brightness. It also gives each key a color of its own, which the keyboard stores beside
+the effect. The `mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the
+sleep time, the debounce level and the battery, not the colors or the pairs of the keys. The
+driver is `mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
@@ -162,6 +162,18 @@ The tab "Lighting" has two views. "Colors" shows the stored colors of the keys, 
 effects. Going from one to the other changes nothing on the keyboard: it shows its colors when
 you choose one or click "Turn on", and an effect when you choose that. The colors stay stored
 while an effect runs.
+
+The tab "Typing" has the pairs of keys, elsewhere called Snap Tap or SOCD. While both keys of a
+pair are held, only the one pressed last works, always the same one, or neither. Click two keys
+on the drawing and choose which; the choice is stored in the keyboard. It has room for 40 pairs,
+and a key can be in one. Fn, the four keys above the number pad and a key that does something
+else cannot be paired. Fn+S on the keyboard switches all pairs off and on. The keyboard tells
+that only at that moment, so until then the page does not know it. Some games and tournaments
+forbid such pairs. The pairs are read when the tab is opened.
+
+The same tab has the debounce level: a worn switch can report one press twice, and a higher
+level is meant to filter that. What the five levels do exactly is not known, and on quick taps
+no difference between them could be measured.
 
 Not possible yet: other work for keys, and macros. The keyboard keeps what it has of these.
 

@@ -44,6 +44,42 @@ pub(crate) const PL: Strings = Strings {
     sleep_help: "Gdy nic nie piszesz przez ten czas, klawiatura gasi światło i zasypia. Budzi ją \
                  dowolny klawisz. Nowy czas liczy się od następnego naciśnięcia klawisza.",
     sleep_never_hint: "Bez usypiania bateria szybciej się rozładuje.",
+    typing: "Pisanie",
+    key_pairs: "Pary klawiszy",
+    key_pairs_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
+                     żaden. W grach pozwala to szybciej zmienić kierunek. Gdzie indziej nazywa \
+                     się to Snap Tap albo SOCD. Kliknij dwa klawisze, żeby je połączyć, albo \
+                     klawisz z kropką, żeby zmienić jego parę.",
+    no_key_pairs: "Nie ma jeszcze par",
+    key_pair,
+    while_both_are_held: "Gdy trzymasz oba, działa:",
+    separate_keys: "Rozłącz",
+    pair_latest: "Ostatni",
+    pair_always,
+    pair_neither: "Żaden",
+    pair_warning: "Niektóre gry i turnieje zabraniają takich par.",
+    pick_two_keys: "Kliknij dwa klawisze, które mają się wykluczać.",
+    pick_second_key: "i … kliknij drugi klawisz.",
+    key_does_something_else,
+    key_cannot_be_paired,
+    no_room_for_pairs,
+    pairs_not_read: "Pary nie są jeszcze odczytane.",
+    pairs_not_read_open_again: "Pary nie są jeszcze odczytane. Jeśli się nie pojawią, otwórz tę \
+                                zakładkę jeszcze raz.",
+    pairs_not_read_asleep: "Pary nie są jeszcze odczytane. Naciśnij klawisz, żeby obudzić \
+                            klawiaturę.",
+    pair_stored_in_part: "Ta para zapisała się tylko częściowo. Rozłącz klawisze i połącz je \
+                          jeszcze raz.",
+    pairs_are_off: "Pary są wyłączone na klawiaturze. Włącza je Fn+S.",
+    pairs_may_be_off: "Nie działa? Fn+S włącza i wyłącza pary.",
+    left_key,
+    right_key,
+    debounce: "Filtr drgań",
+    debounce_help: "Zużyty przełącznik może zgłosić jedno naciśnięcie dwa razy. Wyższy poziom ma \
+                    to odfiltrować, ale klawisze mogą reagować odrobinę później. Poziomy ustalił \
+                    producent; przy krótkich naciśnięciach nie udało się zmierzyć różnicy.",
+    debounce_faster: "Szybciej",
+    debounce_safer: "Pewniej",
     sound: "Dźwięk",
     microphone: "Mikrofon",
     controls: "Sterowanie",
@@ -606,6 +642,34 @@ fn charged_to(day: &str, percent: u8) -> String {
 
 fn percent_per_hour(tenths: u32) -> String {
     format!("{}% na godz.", crate::decimal(tenths, ','))
+}
+
+fn key_pair(first: &str, second: &str) -> String {
+    format!("{first} i {second}")
+}
+
+fn pair_always(key: &str) -> String {
+    format!("Zawsze {key}")
+}
+
+fn key_does_something_else(key: &str) -> String {
+    format!("Klawisz {key} robi coś innego, więc nie może być w parze.")
+}
+
+fn key_cannot_be_paired(key: &str) -> String {
+    format!("Klawisz {key} nie może być w parze.")
+}
+
+fn no_room_for_pairs(most: u8) -> String {
+    format!("Klawiatura mieści najwyżej {most} par. Rozłącz jedną, żeby dodać nową.")
+}
+
+fn left_key(key: &str) -> String {
+    format!("Lewy {key}")
+}
+
+fn right_key(key: &str) -> String {
+    format!("Prawy {key}")
 }
 
 fn short_hours(hours: u32) -> String {

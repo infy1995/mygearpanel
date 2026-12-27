@@ -441,7 +441,7 @@ still to be done by hand.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
       keyboard is listed once, with "Wireless receiver" and its battery, and has a widget
-      on the taskbar. It has the tabs "Lighting", "Battery" and "Device". Nothing on the keyboard
+      on the taskbar. It has the tabs "Lighting", "Typing", "Battery" and "Device". Nothing on the keyboard
       changes, it does not blink, and there is no backup file yet.
     - *Sleep and wake*, on the receiver. Open its page and leave the keyboard alone until
       its light goes out. The page follows within about 20 seconds, the sidebar on another page
@@ -468,6 +468,24 @@ still to be done by hand.
       blinks. Set 1 minute on the receiver and press a key: the light goes out after about a
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
+    - *Pairs of keys.* Open the tab "Typing" on the receiver: the pairs are there within a
+      second, each with a dot on its keys and a button. Click a free key and then another one:
+      nothing is sent, and no tile is chosen. Click "Latest": the tile is chosen at once. In a
+      text field hold the first key, press and let go of the second: the letters change as the
+      picture shows. Do it for all four tiles. Click "Separate": both keys work again
+      together. Click Fn, a key above the number pad and a key that does something else: a line
+      says why it cannot be paired, and nothing moves. Restart MyGearPanel: the pairs are the
+      same. Do one pair on the cable too.
+    - *Pairs, Fn+S.* With a stored pair picked, a line says that Fn+S switches pairs on and
+      off. Press Fn+S: within a second a note says that the pairs are off, and they are. Press
+      it again: the note is gone, and the pair works.
+    - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
+      is back, a message says that it failed, and the pairs stay in view, muted. Press a key:
+      they are read again and can be changed. Start MyGearPanel while the keyboard sleeps:
+      the tab says that the pairs were not read yet, not that there are none. Press a key:
+      they come.
+    - *Debounce.* Drag over the bars and let go: the level stays, also after a restart of
+      MyGearPanel. Hold an arrow key: it moves one step. Note whether the light blinks.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
       `settings.ini` in `%APPDATA%\MyGearPanel` if it is there, and give the light one color, not the
       rainbow, with Fn on the keyboard or on the page of its maker (close that again). Start
@@ -637,7 +655,7 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, the pairs of keys and the debounce level on the page, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
 | 47 Sign-out and shutdown | not yet run |
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

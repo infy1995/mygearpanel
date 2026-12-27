@@ -89,6 +89,7 @@ crates/
                         OLED tabs)
     src/stored_light_page.rs  the Lighting tab of a keyboard that computes its
                         effects itself
+    src/typing_page.rs  the Typing tab: pairs of keys and the debounce level
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
     src/sample.rs       sample devices in named states: screenshots and tests
     src/simulated.rs    simulated mice for the device worker (`--sample-devices`)

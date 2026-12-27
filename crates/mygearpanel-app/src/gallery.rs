@@ -7,13 +7,13 @@
 
 use std::rc::Rc;
 
-use mygearpanel_core::PollingRate;
+use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
     Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem,
-    PartMap, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, Span, SpanRow, StatTile, Steps,
-    Switch, Tabs, Tile, Tiles, Toggles,
+    PartMap, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
+    Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
@@ -21,6 +21,7 @@ use crate::app::{Msg, page};
 use crate::mouse_page;
 use crate::sample::{MOUSE_NAME, sample_dpi};
 use crate::setting_rows::warning;
+use crate::typing_page::rule_tile;
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
@@ -630,64 +631,16 @@ fn tiles() -> Element<Msg> {
 /// Returns tiles that show what comes of two keys held one after the other, with
 /// the first one chosen, and disabled ones.
 fn span_tiles() -> Element<Msg> {
-    // Times as parts of the picture: "A" goes first on the left, "D" on the right.
-    const FIRST: [(f32, f32); 2] = [(0.0, 0.45), (0.69, 0.84)];
-    const SECOND: [(f32, f32); 2] = [(0.15, 0.3), (0.54, 1.0)];
-    type Keys = &'static [(f32, f32, &'static str)];
-    const RESULTS: [(&str, Keys); 4] = [
-        (
-            "Latest",
-            &[
-                (0.0, 0.15, "A"),
-                (0.15, 0.3, "D"),
-                (0.3, 0.45, "A"),
-                (0.54, 0.69, "D"),
-                (0.69, 0.84, "A"),
-                (0.84, 1.0, "D"),
-            ],
-        ),
-        (
-            "Always A",
-            &[
-                (0.0, 0.45, "A"),
-                (0.54, 0.69, "D"),
-                (0.69, 0.84, "A"),
-                (0.84, 1.0, "D"),
-            ],
-        ),
-        (
-            "Always D",
-            &[
-                (0.0, 0.15, "A"),
-                (0.15, 0.3, "D"),
-                (0.3, 0.45, "A"),
-                (0.54, 1.0, "D"),
-            ],
-        ),
-        (
-            "Neither",
-            &[
-                (0.0, 0.15, "A"),
-                (0.3, 0.45, "A"),
-                (0.54, 0.69, "D"),
-                (0.84, 1.0, "D"),
-            ],
-        ),
-    ];
-    let held = |name, times: [(f32, f32); 2]| {
-        SpanRow::new(times.map(|(start, end)| Span::new(start, end)).into()).name(name)
-    };
     let tiles = || {
-        RESULTS.map(|(name, spans)| {
-            let spans = spans.iter();
-            let result = spans.map(|&(start, end, key)| Span::new(start, end).text(key));
-            let rows = vec![
-                held("A", FIRST),
-                held("D", SECOND),
-                SpanRow::new(result.collect()).result(),
-            ];
+        [
+            (PairRule::Latest, "Latest"),
+            (PairRule::First, "Always A"),
+            (PairRule::Second, "Always D"),
+            (PairRule::Neither, "Neither"),
+        ]
+        .map(|(rule, name)| {
             let msg = gallery_msg(GalleryMsg::SelectTab(0));
-            (Tile::spans(rows, name), msg)
+            (rule_tile(rule, ["A", "D"], name), msg)
         })
     };
     Element::column(vec![

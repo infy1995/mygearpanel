@@ -450,8 +450,14 @@ the first one, and leaves out the levels of the first 15 seconds.
   back as written. Nothing is written when the pair is stored already, also with its keys in the
   other order when that means the same. Taking a pair apart writes the plain key, not zeros, and
   only to the keys that hold the pair.
+- **Whether the pairs are switched on is unknown until Fn+S is pressed**, because nothing asks
+  for it. So the page never says that they work: it says that they are off after the report of
+  that, and otherwise only what Fn+S does. What it told last is kept while the keyboard is
+  away. If they were switched on another computer or connection meanwhile, the note on the page
+  is wrong until Fn+S is pressed again.
 - **A debounce level outside `1..5` is shown as unknown**, not as an error. A change keeps all
-  other bytes of the settings.
+  other bytes of the settings. The page shows the levels without a number of milliseconds,
+  because none is known.
 - **Key colors are written before the light that shows them**, so that the old ones never
   show. The light is read after them and written only if it does not show the key colors
   yet, because Fn may have changed it. Its brightness, speed and known color stay.

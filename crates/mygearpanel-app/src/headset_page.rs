@@ -193,6 +193,7 @@ pub(crate) fn tab(
         DeviceTab::Sensor
         | DeviceTab::Lighting
         | DeviceTab::Keys
+        | DeviceTab::Typing
         | DeviceTab::Oled
         | DeviceTab::Battery => Vec::new(),
     };

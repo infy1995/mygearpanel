@@ -8,8 +8,9 @@
 use std::collections::BTreeSet;
 
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyColors, Lighting, PartId,
-    RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
+    Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyColors,
+    Lighting, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
+    StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -44,12 +45,14 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
+use crate::pair_pick::{PairPick, PairsMsg, ShownPairs, are_same_keys};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
 use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
+use crate::typing_page::{self, TypingState};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
@@ -86,6 +89,8 @@ pub enum DeviceTab {
     Lighting,
     /// The G keys and the control wheel of a keyboard.
     Keys,
+    /// What helps to type and to play: pairs of keys and the debounce of the keys.
+    Typing,
     /// Monochrome OLED display.
     Oled,
     /// What the wearer of a headset hears.
@@ -227,6 +232,11 @@ pub struct Model {
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
     /// Sleep time asked of a device that the worker has not reported yet.
     pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
+    /// Debounce level asked of a keyboard that the worker has not reported yet.
+    pub pending_debounce: Vec<(DeviceKey, DebounceLevel)>,
+    /// What was asked of keyboards to do with their pairs of keys and is not answered
+    /// yet, the oldest first: the last change for each two keys.
+    pub pending_key_pairs: Vec<(DeviceKey, PairChange)>,
     /// Light asked of a keyboard that stores it, and not reported yet.
     pub pending_stored_light: Vec<(DeviceKey, StoredLight)>,
     /// Colors of single keys asked of a keyboard that stores them, and not taken
@@ -269,6 +279,8 @@ pub struct Model {
     pub indicators: Option<(DeviceKey, IndicatorStates)>,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
+    /// The keys picked on the drawing of the selected keyboard for a pair.
+    pub pair_pick: PairPick,
     /// The key whose macro is being recorded. Only the device worker knows
     /// when that ends, so this stays until it says so.
     pub recording: Option<(DeviceKey, PartId)>,
@@ -475,6 +487,10 @@ pub enum Msg {
     ShowLights(LightsView),
     /// Picked a key to change on the drawing of the selected keyboard.
     Keys(KeysMsg),
+    /// The user picked something among the pairs of keys of the selected keyboard.
+    Pairs(PairsMsg),
+    /// The user asked a keyboard to do this with its pairs of keys.
+    ChangeKeyPair(DeviceKey, PairChange),
     /// The recording of the macro of this key ended, for whatever reason. The
     /// macro is empty if no key was pressed.
     MacroRecorded(DeviceKey, PartId, Macro),
@@ -518,6 +534,9 @@ pub enum Effect {
         /// used last.
         saves: bool,
     },
+    /// Send [`Command::ChangeKeyPair`](crate::devices::Command::ChangeKeyPair) to the
+    /// device worker.
+    ChangeKeyPair(DeviceKey, PairChange),
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
@@ -582,6 +601,10 @@ pub enum HelpTopic {
     Keys,
     /// The lock of the Windows shortcuts.
     ShortcutLock,
+    /// The pairs of keys of a keyboard.
+    KeyPairs,
+    /// How a keyboard filters double presses.
+    Debounce,
     /// Picking keys on the drawing of a keyboard.
     KeyColors,
     /// The indicators of a keyboard.
@@ -641,10 +664,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             model.language = language;
             Effect::None
         }
-        Msg::ShowPage(page) => {
-            show_page(model, page);
-            Effect::None
-        }
+        Msg::ShowPage(page) => show_page(model, page),
         Msg::OpenLogFolder => Effect::OpenLogFolder,
         Msg::SelectDevice(index) => {
             select_device(model, index);
@@ -674,12 +694,12 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
         Msg::KeyColorsTaken(device, colors) => key_colors_taken(model, device, &colors),
         Msg::KeyColorsRefused(device, colors) => key_colors_refused(model, device, &colors),
-        // No page asks for pairs yet.
-        Msg::KeyPairTaken(..) | Msg::KeyPairRefused(..) => Effect::None,
-        Msg::ApplyFailed(failure) => {
-            apply_failed(model, failure);
-            Effect::None
+        Msg::KeyPairTaken(device, change) | Msg::KeyPairRefused(device, change) => {
+            key_pair_answered(model, device, change)
         }
+        Msg::Pairs(msg) => pick_pair(model, &msg),
+        Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
+        Msg::ApplyFailed(failure) => apply_failed(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
         Msg::DeviceWorkerFailed(kind) => {
             model.searching = false;
@@ -821,6 +841,9 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         .pending_sleep
         .retain(|&(key, asked)| key != device || Setting::Sleep(asked) != setting);
     model
+        .pending_debounce
+        .retain(|&(key, asked)| key != device || Setting::Debounce(asked) != setting);
+    model
         .pending_stored_light
         .retain(|&(key, asked)| key != device || Setting::StoredLight(asked) != setting);
     change_pending_key_colors(model, device, |pending| pending.setting_taken(setting));
@@ -845,6 +868,24 @@ fn key_colors_refused(model: &mut Model, device: DeviceKey, colors: &KeyColors) 
         model.selection.stored_refused(colors);
     }
     Effect::None
+}
+
+/// Forgets that `device` was asked for this `change` of its pairs of keys: it has done
+/// it, or not. What was asked for after it still waits.
+fn key_pair_answered(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
+    model
+        .pending_key_pairs
+        .retain(|&asked| asked != (device, change));
+    follow_pairs(model);
+    Effect::None
+}
+
+/// Keeps the pick true to the pairs of keys that the selected keyboard shows now.
+fn follow_pairs(model: &mut Model) {
+    let view = model.device_views.get(model.selected_device);
+    if let Some(pairs) = view.and_then(|view| shown_key_pairs(model, view)) {
+        model.pair_pick.follow(&pairs);
+    }
 }
 
 /// Tells whether the page of `device` is the one that is or was open last.
@@ -887,9 +928,10 @@ fn forget_color(model: &mut Model) {
 }
 
 /// Shows `page` without what was open on the last one.
-const fn show_page(model: &mut Model, page: Page) {
+const fn show_page(model: &mut Model, page: Page) -> Effect {
     model.page = page;
     close_what_is_open(model);
+    Effect::None
 }
 
 /// Shows the page of the device at `index`, on its first tab if another one
@@ -904,6 +946,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.lights_view = None;
             forget_color(model);
             model.key_editor = KeyEditor::default();
+            model.pair_pick = PairPick::default();
             close_what_is_open(model);
         }
     }
@@ -976,6 +1019,14 @@ pub fn stored_light_in_view(model: &Model) -> Option<DeviceKey> {
     let is_light = |setting: &Setting| setting.kind() == SettingKind::StoredLight;
     let has_light = view.settings.iter().any(is_light);
     (has_light && is_typed_here(model)).then_some(view.key)
+}
+
+/// Returns the keyboard whose pairs of keys the page shows, for the device worker, if
+/// the user is at this window: reading them keeps the keyboard awake.
+#[must_use]
+pub fn key_pairs_in_view(model: &Model) -> Option<DeviceKey> {
+    let view = tab_in_view(model, DeviceTab::Typing)?;
+    (typing_page::pairs_layout(view).is_some() && is_typed_here(model)).then_some(view.key)
 }
 
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
@@ -1239,6 +1290,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         model.lights_view = None;
         forget_color(model);
         model.key_editor = KeyEditor::default();
+        model.pair_pick = PairPick::default();
     }
     // Without the keyboard nothing can be answered.
     model.asks_delete_profile.take_if(|key| {
@@ -1278,6 +1330,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     let tabs = views.get(model.selected_device).map(device_tabs);
     let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
+    follow_pairs(model);
     // A device can get or lose a tab before the open one, so its place changes.
     if let Some(open_tab) = open_tab.filter(|_| is_same_device) {
         let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
@@ -1328,6 +1381,13 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
                 && keyboard_page::sleep(view) != Some(expected)
         })
     });
+    model.pending_debounce.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && typing_page::debounce(view) != Some(expected)
+        })
+    });
     model.pending_stored_light.retain(|&(key, expected)| {
         views.iter().any(|view| {
             view.key == key
@@ -1339,6 +1399,11 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
     model.pending_key_colors.retain(|(key, _)| {
         let mut views = views.iter();
         views.any(|view| view.key == *key && view.can_change())
+    });
+    // What it did goes with `Msg::KeyPairTaken`.
+    model.pending_key_pairs.retain(|&(key, _)| {
+        let mut views = views.iter();
+        views.any(|view| view.key == key && view.can_change())
     });
     // What it took goes with `Msg::SettingTaken`: the headset may round it.
     model.pending_headset.retain(|&(key, _)| {
@@ -1464,6 +1529,16 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_sleep.retain(|&(key, _)| key != device);
             model.pending_sleep.push((device, time));
         }
+        Setting::Debounce(level) => {
+            let mut views = model.device_views.iter();
+            let view = views.find(|view| view.key == device);
+            // A click on the chosen level.
+            if view.and_then(|view| shown_debounce(model, view)) == Some(level) {
+                return Effect::None;
+            }
+            model.pending_debounce.retain(|&(key, _)| key != device);
+            model.pending_debounce.push((device, level));
+        }
         Setting::StoredLight(light) => {
             model.pending_stored_light.retain(|&(key, _)| key != device);
             model.pending_stored_light.push((device, light));
@@ -1484,11 +1559,8 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
             model.pending_headset.push((device, setting));
         }
-        Setting::Dpi(_)
-        | Setting::DpiXy { .. }
-        | Setting::PollingRate(_)
-        | Setting::LiftOff(_)
-        | Setting::Debounce(_) => {}
+        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
+        }
     }
     Effect::ApplySetting(device, setting)
 }
@@ -1823,6 +1895,15 @@ fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
     Some(SleepState { time, last })
 }
 
+/// Returns the debounce level to display for `view`, once it is known.
+fn shown_debounce(model: &Model, view: &DeviceView) -> Option<DebounceLevel> {
+    let mut asked = model.pending_debounce.iter();
+    let asked = asked.find(|(key, _)| *key == view.key);
+    asked
+        .map(|&(_, level)| level)
+        .or_else(|| typing_page::debounce(view))
+}
+
 /// Shows `picture` as what MyGearPanel drew last on the OLED display.
 fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
     model.oled_picture = picture;
@@ -1836,7 +1917,7 @@ fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
 }
 
 /// Records a failed device action, clearing stale pending values.
-fn apply_failed(model: &mut Model, failure: DeviceFailure) {
+fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
     if matches!(
         failure.action,
         FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair
@@ -1844,7 +1925,7 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
         // It names no setting, but is about none of those that wait either. The
         // change itself went with `Msg::KeyColorsRefused` or `Msg::KeyPairRefused`.
         model.device_problem = Some(DeviceProblem::Failed(failure));
-        return;
+        return Effect::None;
     }
     let dpi_failed = matches!(
         failure.setting,
@@ -1868,6 +1949,11 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
             .pending_sleep
             .retain(|&(key, _)| key != failure.device);
     }
+    if matches!(failure.setting, Some(SettingKind::Debounce) | None) {
+        model
+            .pending_debounce
+            .retain(|&(key, _)| key != failure.device);
+    }
     if matches!(failure.setting, Some(SettingKind::StoredLight) | None) {
         model
             .pending_stored_light
@@ -1883,6 +1969,7 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     if !is_link_failure_of_worker(failure) {
         model.device_problem = Some(DeviceProblem::Failed(failure));
     }
+    Effect::None
 }
 
 /// Shows `problem` of a saved file, unless a worse one is shown; `None` hides
@@ -2073,6 +2160,56 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     change_control(model, device, &change)
 }
 
+/// Changes which pair of keys of the selected keyboard is picked.
+fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
+    let Some(view) = model.device_views.get(model.selected_device) else {
+        return Effect::None;
+    };
+    let (Some(layout), Some(pairs)) = (
+        typing_page::pairs_layout(view),
+        shown_key_pairs(model, view),
+    ) else {
+        return Effect::None;
+    };
+    match msg {
+        PairsMsg::Pick(pick) => model.pair_pick.pick(layout, &pairs, pick),
+        PairsMsg::PickPair(keys) => {
+            model.pair_pick.pick_pair(*keys);
+            model.pair_pick.follow(&pairs);
+        }
+    }
+    Effect::None
+}
+
+/// Asks the keyboard `device` for a `change` of its pairs of keys, and shows it at
+/// once.
+fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device && view.can_change());
+    let pairs = view.and_then(|view| shown_key_pairs(model, view));
+    if pairs.is_none_or(|pairs| pairs.has_already(change)) {
+        return Effect::None;
+    }
+    // The device worker drops an older change of the same keys, without an answer.
+    model
+        .pending_key_pairs
+        .retain(|(key, asked)| *key != device || !are_same_keys(asked.keys(), change.keys()));
+    model.pending_key_pairs.push((device, change));
+    if matches!(change, PairChange::Separate(..)) && is_selected(model, device) {
+        model.pair_pick.clear();
+    }
+    Effect::ChangeKeyPair(device, change)
+}
+
+/// Returns the pairs of keys that the page of `view` shows, once they are read.
+fn shown_key_pairs(model: &Model, view: &DeviceView) -> Option<ShownPairs> {
+    let most = view.capabilities.key_pairs?;
+    let asked = model.pending_key_pairs.iter();
+    let asked = asked.filter(|(key, _)| *key == view.key);
+    let asked = asked.map(|&(_, change)| change);
+    Some(ShownPairs::new(view.key_pairs.as_ref()?, most, asked))
+}
+
 /// Keeps the macro `recorded` for `part` of `device`, unless no key was
 /// pressed or it was for another profile.
 fn macro_recorded(model: &mut Model, device: DeviceKey, part: PartId, recorded: Macro) -> Effect {
@@ -2127,6 +2264,7 @@ const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
         DeviceTab::Sensor => strings.sensor,
         DeviceTab::Lighting => strings.lighting,
         DeviceTab::Keys => strings.keys,
+        DeviceTab::Typing => strings.typing,
         DeviceTab::Oled => strings.oled,
         DeviceTab::Sound => strings.sound,
         DeviceTab::Microphone => strings.microphone,
@@ -2146,6 +2284,9 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     }
     if view.control.is_some_and(|can| can.keys) {
         tabs.push(DeviceTab::Keys);
+    }
+    if typing_page::has_typing_tab(view) {
+        tabs.push(DeviceTab::Typing);
     }
     if view.capabilities.oled.is_some() {
         tabs.push(DeviceTab::Oled);
@@ -2453,6 +2594,14 @@ fn tab_content(
                 is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
             };
             keys_page::keys_tab(view, layout, keys, keyboard, strings)
+        }
+        DeviceTab::Typing => {
+            let state = TypingState {
+                pairs: shown_key_pairs(model, view),
+                pick: model.pair_pick,
+                debounce: shown_debounce(model, view),
+            };
+            typing_page::typing_tab(view, &state, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
             let is_controlled = control.map(|control| control.enabled);
@@ -3749,6 +3898,32 @@ mod tests {
 
         update(&mut model, both(minutes(8), SleepTime::NEVER));
         assert_eq!(last(&model), [minutes(8), minutes(20)]);
+    }
+
+    #[test]
+    fn key_pairs_are_in_view_only_while_their_tab_is_seen() {
+        let state = crate::sample::SampleState::KeyboardTyping;
+        let keyboard = crate::sample::devices_in(state).remove(0);
+        let key = keyboard.key;
+        let tabs = device_tabs(&keyboard);
+        let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
+        let mut model = model_with(keyboard.clone());
+        model.selected_tab = tab(DeviceTab::Typing);
+        assert_eq!(key_pairs_in_view(&model), None, "the window starts hidden");
+
+        update(&mut model, Msg::WindowVisible(true));
+        assert_eq!(key_pairs_in_view(&model), None, "another window is used");
+        update(&mut model, Msg::WindowFocused(true));
+        assert_eq!(key_pairs_in_view(&model), Some(key));
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Lighting)));
+        assert_eq!(key_pairs_in_view(&model), None);
+
+        // A keyboard with only a debounce level has nothing to read there.
+        let mut without = keyboard;
+        without.capabilities.key_pairs = None;
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Typing)));
+        update(&mut model, Msg::DevicesChanged(vec![without]));
+        assert_eq!(key_pairs_in_view(&model), None);
     }
 
     #[test]

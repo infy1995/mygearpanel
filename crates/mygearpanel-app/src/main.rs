@@ -28,7 +28,9 @@
 //!   `keyboard-wireless-charging`, `keyboard-asleep`,
 //!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
 //!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
-//!   `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`)
+//!   `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
+//!   `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
+//!   `keyboard-typing-pairs-off`)
 //!   instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
@@ -284,6 +286,7 @@ struct ToldView {
     lights: Option<mygearpanel_app::settings_store::DeviceKey>,
     battery: Option<mygearpanel_app::settings_store::DeviceKey>,
     stored_light: Option<mygearpanel_app::settings_store::DeviceKey>,
+    key_pairs: Option<mygearpanel_app::settings_store::DeviceKey>,
 }
 
 /// Tells the device worker what the user sees when that is no longer what it
@@ -322,6 +325,11 @@ fn report_view(model: &mygearpanel_app::app::Model, background: &Background, tol
     if now_in_view != told.stored_light {
         told.stored_light = now_in_view;
         background.send(Command::SetStoredLightInView(now_in_view));
+    }
+    let now_in_view = app::key_pairs_in_view(model);
+    if now_in_view != told.key_pairs {
+        told.key_pairs = now_in_view;
+        background.send(Command::SetKeyPairsInView(now_in_view));
     }
 }
 
@@ -527,6 +535,9 @@ fn handle_effect(
         Effect::SaveAndApply(device, setting) => {
             background.save_preferences(model);
             background.send(Command::Apply(device, setting));
+        }
+        Effect::ChangeKeyPair(device, change) => {
+            background.send(Command::ChangeKeyPair { device, change });
         }
         Effect::ChangeKeyColors {
             device,

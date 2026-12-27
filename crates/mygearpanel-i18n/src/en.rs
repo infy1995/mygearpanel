@@ -42,6 +42,41 @@ pub(crate) const EN: Strings = Strings {
     sleep_help: "The keyboard switches its lights off and sleeps when nothing is typed for this \
                  long. Any key wakes it. A new time counts from the next key press.",
     sleep_never_hint: "The battery empties faster when the keyboard never sleeps.",
+    typing: "Typing",
+    key_pairs: "Key pairs",
+    key_pairs_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
+                     or neither. In games this lets you change direction faster. Elsewhere it is \
+                     called Snap Tap or SOCD. Click two keys to pair them, or a key with a dot to \
+                     change its pair.",
+    no_key_pairs: "No pairs yet",
+    key_pair,
+    while_both_are_held: "While you hold both, this works:",
+    separate_keys: "Separate",
+    pair_latest: "Latest",
+    pair_always,
+    pair_neither: "Neither",
+    pair_warning: "Some games and tournaments forbid such pairs.",
+    pick_two_keys: "Click two keys that should not work together.",
+    pick_second_key: "and … click the second key.",
+    key_does_something_else,
+    key_cannot_be_paired,
+    no_room_for_pairs,
+    pairs_not_read: "The pairs were not read yet.",
+    pairs_not_read_open_again: "The pairs were not read yet. If they do not appear, open this tab \
+                                again.",
+    pairs_not_read_asleep: "The pairs were not read yet. Press a key to wake the keyboard.",
+    pair_stored_in_part: "This pair was stored only in part. Separate the keys, then pair them \
+                          again.",
+    pairs_are_off: "Pairs are switched off on the keyboard. Fn+S switches them on.",
+    pairs_may_be_off: "No effect? Fn+S switches pairs on and off.",
+    left_key,
+    right_key,
+    debounce: "Debounce",
+    debounce_help: "A worn switch can report one press twice. A higher level is meant to filter \
+                    that, but keys may react a little later. The levels are those of the maker; \
+                    no difference could be measured on short taps.",
+    debounce_faster: "Faster",
+    debounce_safer: "Safer",
     sound: "Sound",
     microphone: "Microphone",
     controls: "Controls",
@@ -596,6 +631,34 @@ fn charged_to(day: &str, percent: u8) -> String {
 
 fn percent_per_hour(tenths: u32) -> String {
     format!("{}% per hour", crate::decimal(tenths, '.'))
+}
+
+fn key_pair(first: &str, second: &str) -> String {
+    format!("{first} and {second}")
+}
+
+fn pair_always(key: &str) -> String {
+    format!("Always {key}")
+}
+
+fn key_does_something_else(key: &str) -> String {
+    format!("The key {key} does something else, so it cannot be in a pair.")
+}
+
+fn key_cannot_be_paired(key: &str) -> String {
+    format!("The key {key} cannot be in a pair.")
+}
+
+fn no_room_for_pairs(most: u8) -> String {
+    format!("The keyboard stores no more than {most} pairs. Separate one to make a new one.")
+}
+
+fn left_key(key: &str) -> String {
+    format!("Left {key}")
+}
+
+fn right_key(key: &str) -> String {
+    format!("Right {key}")
 }
 
 fn short_hours(hours: u32) -> String {

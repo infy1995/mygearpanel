@@ -110,6 +110,63 @@ pub struct Strings {
     /// Warning while the keyboard never sleeps: "The battery empties faster
     /// when the keyboard never sleeps."
     pub sleep_never_hint: &'static str,
+    /// Tab of a keyboard with what helps to type and to play: "Typing".
+    pub typing: &'static str,
+    /// Title of the card with the pairs of keys: "Key pairs".
+    pub key_pairs: &'static str,
+    /// What a pair of keys is and how to make one.
+    pub key_pairs_help: &'static str,
+    /// In place of the buttons of the pairs while there are none: "No pairs yet".
+    pub no_key_pairs: &'static str,
+    /// Two keys that are a pair: "A and D".
+    pub key_pair: fn(&str, &str) -> String,
+    /// After the names of a pair, over the choices for it: "While you hold both, this
+    /// works:"
+    pub while_both_are_held: &'static str,
+    /// Button that takes a pair of keys apart: "Separate".
+    pub separate_keys: &'static str,
+    /// The key of a pair that was pressed last works: "Latest".
+    pub pair_latest: &'static str,
+    /// This key of a pair always works: "Always A".
+    pub pair_always: fn(&str) -> String,
+    /// No key of a pair works: "Neither".
+    pub pair_neither: &'static str,
+    /// Warning about games, below the choices for a pair.
+    pub pair_warning: &'static str,
+    /// What to do to make a pair of keys.
+    pub pick_two_keys: &'static str,
+    /// After the name of the first key of a new pair: "and … click the second key."
+    pub pick_second_key: &'static str,
+    /// Why this key, which does something else, cannot be in a pair.
+    pub key_does_something_else: fn(&str) -> String,
+    /// Why this key, such as Fn, can never be in a pair.
+    pub key_cannot_be_paired: fn(&str) -> String,
+    /// Why there can be no new pair, with how many the keyboard stores.
+    pub no_room_for_pairs: fn(u8) -> String,
+    /// In place of the pairs before they were read, on a connection without settings.
+    pub pairs_not_read: &'static str,
+    /// The same where they are being read, or could not be read.
+    pub pairs_not_read_open_again: &'static str,
+    /// The same while the keyboard does not answer.
+    pub pairs_not_read_asleep: &'static str,
+    /// Of a pair that is stored on one of its keys only, or not the same on both.
+    pub pair_stored_in_part: &'static str,
+    /// Note while the pairs are switched off on the keyboard itself.
+    pub pairs_are_off: &'static str,
+    /// Below a pair while it is not known whether the pairs are switched on.
+    pub pairs_may_be_off: &'static str,
+    /// The left one of two keys with this name: "Left Ctrl".
+    pub left_key: fn(&str) -> String,
+    /// The right one of two keys with this name: "Right Ctrl".
+    pub right_key: fn(&str) -> String,
+    /// Title of the card with the level that filters double presses: "Debounce".
+    pub debounce: &'static str,
+    /// What the levels of the filter do.
+    pub debounce_help: &'static str,
+    /// Before the lowest level of the filter: "Faster".
+    pub debounce_faster: &'static str,
+    /// After the highest level of the filter: "Safer".
+    pub debounce_safer: &'static str,
     /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
     /// Tab and card with the settings of the microphone: "Microphone".

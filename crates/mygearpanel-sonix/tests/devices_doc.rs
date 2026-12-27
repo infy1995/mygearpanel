@@ -14,7 +14,7 @@ use mygearpanel_sonix::{MODELS, Model, RECEIVER_PRODUCT_ID, VENDOR_ID};
 
 const START: &str = "<!-- devices:sonix:start -->";
 const END: &str = "<!-- devices:sonix:end -->";
-const SETTINGS: &str = "battery, light, sleep time";
+const SETTINGS: &str = "battery, light, sleep time, debounce, key pairs";
 
 fn devices_md() -> &'static Path {
     Path::new(concat!(
