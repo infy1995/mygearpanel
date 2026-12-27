@@ -13,7 +13,7 @@ use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::color_card::CurrentColor;
-use crate::keyboard_page::{LightsView, button_when, help_button, part_label};
+use crate::keyboard_page::{LightsView, PickingMap, button_when, help_button, part_label};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::titled_row;
 
@@ -39,18 +39,13 @@ impl PickingCard<'_> {
     /// Returns the card.
     pub fn view(self, strings: &Strings) -> Element<Msg> {
         let enabled = self.enabled;
-        let map = self.map.enabled(enabled);
-        let map = if enabled {
-            let is_empty = self.selection.parts().is_empty();
-            map.cursor(self.selection.cursor())
-                .on_pick(move |pick| {
-                    (pick != MapPick::Clear || !is_empty)
-                        .then_some(Msg::Drawing(DrawingMsg::Pick(pick)))
-                })
-                .key("keyboard")
-        } else {
-            map.into()
+        let map = PickingMap {
+            map: self.map,
+            cursor: self.selection.cursor(),
+            has_pick: !self.selection.parts().is_empty(),
+            enabled,
         };
+        let map = map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)));
         // Both keep their place, so no group goes to another line when one comes.
         let button = |is_shown: bool, name, msg| {
             let button = button_when(enabled, name, Msg::Drawing(msg));

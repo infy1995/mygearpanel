@@ -14,8 +14,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Choices, HelpButton, Label, MapPart, NumberField, PartMap, PixelScreen,
-    Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
+    Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
+    PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -554,6 +554,34 @@ pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> Part
     match layout.screen {
         Some(screen) => map.screen(map_rect(screen), SCREEN),
         None => map,
+    }
+}
+
+/// A drawing to pick parts on.
+#[derive(Debug)]
+pub(crate) struct PickingMap {
+    /// The drawing, with the picked parts outlined.
+    pub map: PartMap,
+    /// Where the arrow keys are on it.
+    pub cursor: Option<usize>,
+    /// Whether Escape has something to drop.
+    pub has_pick: bool,
+    /// Whether parts can be picked now.
+    pub enabled: bool,
+}
+
+impl PickingMap {
+    /// Returns the drawing as the element `key`, which sends what `msg` makes of each
+    /// pick.
+    pub fn view(self, key: &str, msg: fn(MapPick) -> Msg) -> Element<Msg> {
+        let map = self.map.enabled(self.enabled);
+        if !self.enabled {
+            return map.into();
+        }
+        let has_pick = self.has_pick;
+        map.cursor(self.cursor)
+            .on_pick(move |pick| (pick != MapPick::Clear || has_pick).then(|| msg(pick)))
+            .key(key)
     }
 }
 

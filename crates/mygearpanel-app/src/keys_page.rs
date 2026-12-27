@@ -9,9 +9,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Label, MapPick, Switch, Tile, Tiles,
-};
+use mygearpanel_ui::widget::{Button, Card, Choices, HelpButton, Label, Switch, Tile, Tiles};
 use mygearpanel_ui::{Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -20,7 +18,7 @@ use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    TabState, button_when, keyboard_map, map_part, part_label, tab_section,
+    PickingMap, TabState, button_when, keyboard_map, map_part, part_label, tab_section,
 };
 use crate::macros::{Macro, PlayMode};
 use crate::setting_rows::{named_row, short_row, titled_row};
@@ -107,18 +105,13 @@ impl KeysPage<'_> {
                     .selected(editor.part() == Some(part.id))
             })
             .collect();
-        let enabled = self.is_enabled();
-        let map = keyboard_map(self.layout, parts).enabled(enabled);
-        let map = if enabled {
-            let is_empty = editor.part().is_none();
-            map.cursor(editor.cursor())
-                .on_pick(move |pick| {
-                    (pick != MapPick::Clear || !is_empty).then_some(Msg::Keys(KeysMsg::Pick(pick)))
-                })
-                .key("keys")
-        } else {
-            map.into()
+        let map = PickingMap {
+            map: keyboard_map(self.layout, parts),
+            cursor: editor.cursor(),
+            has_pick: editor.part().is_some(),
+            enabled: self.is_enabled(),
         };
+        let map = map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)));
         Card::new().child(map).into()
     }
 

@@ -938,6 +938,13 @@ pub fn shown(model: &Model) -> Shown {
     }
 }
 
+/// Returns the selected device if the user sees its tab `tab`.
+fn tab_in_view(model: &Model, tab: DeviceTab) -> Option<&DeviceView> {
+    let is_seen = matches!(shown(model), Shown::Device(_)) && open_tab(model) == Some(tab);
+    let view = model.device_views.get(model.selected_device);
+    view.filter(|_| is_seen)
+}
+
 /// Returns the devices that the user wants on the taskbar, for the device worker. One
 /// without a level yet has no widget, but gets one as soon as it is found.
 #[must_use]
@@ -951,49 +958,33 @@ pub fn on_taskbar(model: &Model) -> BTreeSet<DeviceKey> {
 /// for the device worker: its tab is open and its layout is known.
 #[must_use]
 pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
-    let Shown::Device(key) = shown(model) else {
-        return None;
-    };
-    let view = model.device_views.get(model.selected_device)?;
-    (open_tab(model) == Some(DeviceTab::Oled) && view.layout.is_some()).then_some(key)
+    let view = tab_in_view(model, DeviceTab::Oled)?;
+    view.layout.map(|_| view.key)
 }
 
 /// Returns the device whose battery the page shows, for the device worker.
 #[must_use]
 pub fn battery_in_view(model: &Model) -> Option<DeviceKey> {
-    let Shown::Device(key) = shown(model) else {
-        return None;
-    };
-    (open_tab(model) == Some(DeviceTab::Battery)).then_some(key)
+    tab_in_view(model, DeviceTab::Battery).map(|view| view.key)
 }
 
 /// Returns the keyboard whose stored light the page shows, for the device worker, if
 /// the user is at this window: reading it keeps the keyboard awake.
 #[must_use]
 pub fn stored_light_in_view(model: &Model) -> Option<DeviceKey> {
-    let Shown::Device(key) = shown(model) else {
-        return None;
-    };
-    let view = model.device_views.get(model.selected_device)?;
+    let view = tab_in_view(model, DeviceTab::Lighting)?;
     let is_light = |setting: &Setting| setting.kind() == SettingKind::StoredLight;
     let has_light = view.settings.iter().any(is_light);
-    let is_open = open_tab(model) == Some(DeviceTab::Lighting) && is_typed_here(model);
-    (is_open && has_light).then_some(key)
+    (has_light && is_typed_here(model)).then_some(view.key)
 }
 
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
 fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
-    let Shown::Device(key) = shown(model) else {
-        return None;
-    };
-    let view = model.device_views.get(model.selected_device)?;
-    if open_tab(model) != Some(DeviceTab::Lighting) || view.connection.is_none() {
-        return None;
-    }
-    view.controlled_layout()?;
-    let control = model.preferences.control_config(key);
+    let view = tab_in_view(model, DeviceTab::Lighting)?;
+    view.connection.and(view.controlled_layout())?;
+    let control = model.preferences.control_config(view.key);
     let is_shown = control.enabled && controlled_lights(model, &control).shows_effect();
-    is_shown.then_some((key, control.effect.kind))
+    is_shown.then_some((view.key, control.effect.kind))
 }
 
 /// Returns the keyboard whose lights the page may show as they follow the
