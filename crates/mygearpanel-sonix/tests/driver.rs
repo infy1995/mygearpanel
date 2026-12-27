@@ -9,9 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error, KeyColors,
-    KeyPair, LightingCapabilities, MockTransport, PairRule, PartId, Result, RgbColor, Setting,
-    SettingKind, SleepTime, TableOutcome, Transport, WaitHandle, is_whole_backup,
+    Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error, KeyChange,
+    KeyColors, KeyLayer, KeyPair, KeyUsage, KeyWork, KeyboardFunction, LightingCapabilities,
+    MediaKey, MockTransport, Modifiers, PairRule, PartId, Result, RgbColor, Setting, SettingKind,
+    SleepTime, StoredWork, TableOutcome, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
@@ -24,6 +25,8 @@ const READ_LIGHTING: u8 = 0x13;
 const WRITE_LIGHTING: u8 = 0x23;
 const READ_KEYS: u8 = 0x12;
 const WRITE_KEYS: u8 = 0x22;
+const READ_FN_KEYS: u8 = 0x16;
+const WRITE_FN_KEYS: u8 = 0x26;
 const READ_KEY_COLORS: u8 = 0x14;
 const WRITE_KEY_COLORS: u8 = 0x24;
 /// The commands that read what a backup holds, in its order.
@@ -31,7 +34,7 @@ const READ_BACKUP: [u8; 5] = [
     READ_SETTINGS,
     READ_LIGHTING,
     READ_KEYS,
-    0x16,
+    READ_FN_KEYS,
     READ_KEY_COLORS,
 ];
 
@@ -186,6 +189,86 @@ impl PairChange {
             Self::New => keyboard.set_key_pair(&pair(PairRule::Latest)),
             Self::OtherRule => keyboard.set_key_pair(&pair(PairRule::Neither)),
             Self::Separation => keyboard.separate_keys(W, S),
+        }
+    }
+}
+
+/// A change of one key, in the table that it is in.
+#[derive(Debug, Clone, Copy)]
+enum WorkChange {
+    /// W, which types itself, gets a shortcut.
+    Shortcut,
+    /// Pause, which does something unknown, gets its default back.
+    DefaultWithoutFn,
+    /// S loses the shortcut that it has from the factory.
+    MediaWithFn,
+    /// Del stops resetting the keyboard.
+    NoReset,
+}
+
+impl WorkChange {
+    const ALL: [Self; 4] = [
+        Self::Shortcut,
+        Self::DefaultWithoutFn,
+        Self::MediaWithFn,
+        Self::NoReset,
+    ];
+
+    /// Returns the position of the key, and its record before and after the change.
+    // capture: docs/protocols/captures/sonix-alu104-onionite.md, Other work on keys,
+    // receiver, and Keys with Fn, whole table, receiver: all but the usage of the
+    // shortcut and the unknown record, which is a macro as the notes describe it
+    fn records(self) -> (usize, [u8; 4], [u8; 4]) {
+        match self {
+            Self::Shortcut => (34, [0x02, 0x00, W.0, 0x00], [0x02, 0x07, S.0, 0x00]),
+            Self::DefaultWithoutFn => (102, [0x06, 0x01, 0x01, 0x01], [0x02, 0x00, 0x48, 0x00]),
+            Self::MediaWithFn => (50, [0x0D, 0x00, 0x00, 0x66], [0x03, 0xE2, 0x00, 0x00]),
+            Self::NoReset => (106, [0x0D, 0x00, 0x00, 0x01], [0x02, 0x00, 0x4C, 0x00]),
+        }
+    }
+
+    /// Returns the table before and after the change.
+    fn tables(self) -> (Vec<u8>, Vec<u8>) {
+        let (position, before, after) = self.records();
+        (
+            key_table(&[(position, before)]),
+            key_table(&[(position, after)]),
+        )
+    }
+
+    /// Returns the commands that read and write its table.
+    const fn commands(self) -> (u8, u8) {
+        match self {
+            Self::Shortcut | Self::DefaultWithoutFn => (READ_KEYS, WRITE_KEYS),
+            Self::MediaWithFn | Self::NoReset => (READ_FN_KEYS, WRITE_FN_KEYS),
+        }
+    }
+
+    fn change(self) -> KeyChange {
+        let (layer, part, seen, wanted) = match self {
+            Self::Shortcut => {
+                let modifiers = Modifiers::CTRL
+                    .toggled(Modifiers::SHIFT)
+                    .toggled(Modifiers::ALT);
+                let key = KeyUsage(S.0);
+                let wanted = Some(KeyWork::Press { modifiers, key });
+                (KeyLayer::Plain, W, StoredWork::Default, wanted)
+            }
+            Self::DefaultWithoutFn => {
+                let seen = StoredWork::Other(self.records().1);
+                (KeyLayer::Plain, PartId(0x48), seen, None)
+            }
+            Self::MediaWithFn => {
+                let wanted = Some(KeyWork::Media(MediaKey::Mute));
+                (KeyLayer::WithFn, S, StoredWork::Default, wanted)
+            }
+            Self::NoReset => (KeyLayer::WithFn, PartId(0x4C), StoredWork::Reset, None),
+        };
+        KeyChange {
+            layer,
+            part,
+            seen,
+            wanted,
         }
     }
 }
@@ -2016,10 +2099,7 @@ fn key_pair_that_breaks_off_before_a_key_gets_other_work_is_not_written_again() 
 fn key_pair_that_is_read_back_differently_is_an_error_without_the_table() {
     // In a key of the pair, and in one that nobody asked to change.
     let (first, second) = ((34, NEITHER), (0, [0x03, 0x01, 0x00, 0x00]));
-    for (link, differing, difference) in [
-        (Link::Receiver, first, "0x04 instead of 0x03 at offset 137"),
-        (Link::Cable, second, "0x01 instead of 0x00 at offset 1"),
-    ] {
+    for (link, differing, position) in [(Link::Receiver, first, 34), (Link::Cable, second, 0)] {
         let (mut keyboard, transport) = connected(link).unwrap();
         let (current, wanted) = PairChange::New.tables();
         let stored = key_table(&[(34, LATEST), (50, LATEST), differing]);
@@ -2032,7 +2112,7 @@ fn key_pair_that_is_read_back_differently_is_an_error_without_the_table() {
         let Err(Error::Protocol { message }) = result else {
             panic!("unexpected result: {result:?}");
         };
-        let expected = format!("block Keys has {difference} after a write");
+        let expected = format!("block Keys differs at position {position} after a write");
         assert_eq!(message, expected);
     }
 }
@@ -2053,6 +2133,225 @@ fn key_pairs_of_a_keyboard_that_sleeps_are_a_timeout_and_write_nothing() {
         assert_eq!(asked.requests(), [(READ_KEYS, 0); 3]);
     }
     assert_eq!(unasked.requests(), []);
+}
+
+#[test]
+fn stored_keys_are_read_on_both_links() {
+    for (link, request_count) in [(Link::Receiver, 22), (Link::Cable, 10)] {
+        for change in WorkChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let KeyChange {
+                layer, part, seen, ..
+            } = change.change();
+            let read = change.commands().0;
+            push_long_block(&transport, link, read, &change.tables().0);
+
+            let keys = keyboard.stored_keys(layer).unwrap();
+
+            assert_eq!(keys.works.len(), ALU104_LAYOUT.parts().count());
+            assert_eq!(keys.works[&part], seen, "{change:?}");
+            let requests = transport.requests();
+            assert_eq!(requests.len(), request_count);
+            assert!(requests.iter().all(|&(command, _)| command == read));
+        }
+    }
+}
+
+#[test]
+fn stored_key_is_written_as_a_whole_table_and_read_back() {
+    for link in LINKS {
+        for change in WorkChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let ((read, write), (current, wanted)) = (change.commands(), change.tables());
+            push_long_block(&transport, link, read, &current);
+            push_long_block(&transport, link, write, &wanted);
+            push_long_block(&transport, link, read, &wanted);
+
+            let outcome = keyboard.change_key(&change.change()).unwrap();
+
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
+            assert_eq!(written_data(&transport, write), wanted, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn stored_key_that_does_it_already_writes_nothing() {
+    for link in LINKS {
+        for change in WorkChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let ((read, write), (_, wanted)) = (change.commands(), change.tables());
+            push_long_block(&transport, link, read, &wanted);
+
+            let outcome = keyboard.change_key(&change.change()).unwrap();
+
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
+            assert_eq!(transport.writes(write).len(), 0, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn stored_key_that_was_changed_meanwhile_writes_nothing() {
+    // Another function on each of them, and for W without Fn a pair with S.
+    let play = [0x03, 0xCD, 0x00, 0x00];
+    let others = WorkChange::ALL.map(|change| (change, key_table(&[(change.records().0, play)])));
+    let paired = (WorkChange::Shortcut, w_and_s(LATEST));
+    for link in LINKS {
+        for (change, table) in others.iter().chain([&paired]) {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (read, write) = change.commands();
+            push_long_block(&transport, link, read, table);
+
+            let outcome = keyboard.change_key(&change.change()).unwrap();
+
+            assert_eq!(outcome, TableOutcome::ChangedMeanwhile, "{change:?}");
+            assert_eq!(transport.writes(write).len(), 0, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn stored_key_that_cannot_be_changed_sends_nothing() {
+    let nothing = Some(KeyWork::Nothing);
+    let shortcut = WorkChange::Shortcut.change();
+    let reconnect = Some(KeyWork::Keyboard(KeyboardFunction::ConnectAgain));
+    for change in [
+        // Fn, F1 with Fn, a part that is not there, a key of a pair, and a function
+        // that is not offered.
+        KeyChange {
+            part: PartId(0xF0),
+            ..shortcut
+        },
+        KeyChange {
+            layer: KeyLayer::WithFn,
+            part: PartId(0x3A),
+            ..shortcut
+        },
+        KeyChange {
+            part: PartId(0xE7),
+            ..shortcut
+        },
+        KeyChange {
+            seen: StoredWork::Paired(S),
+            wanted: nothing,
+            ..shortcut
+        },
+        KeyChange {
+            wanted: reconnect,
+            ..shortcut
+        },
+    ] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+
+        let result = keyboard.change_key(&change);
+
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+        assert_eq!(transport.requests(), []);
+    }
+}
+
+#[test]
+fn stored_key_whose_write_breaks_off_is_written_whole_once_more() {
+    for (link, packet_len, packet_count) in [(Link::Receiver, 24, 22), (Link::Cable, 56, 10)] {
+        for change in WorkChange::ALL {
+            // The packets before the one with the key arrive, or that one too. Then the
+            // table reads as wanted already.
+            for has_arrived in [false, true] {
+                let (mut keyboard, transport) = connected(link).unwrap();
+                let ((read, write), (current, wanted)) = (change.commands(), change.tables());
+                let taken_count = change.records().0 * 4 / packet_len + usize::from(has_arrived);
+                let taken = &wanted[..taken_count * packet_len];
+                let mixed = if has_arrived { &wanted } else { &current };
+                push_long_block(&transport, link, read, &current);
+                push_long_block(&transport, link, write, taken);
+                transport.push_silence(3);
+                push_long_block(&transport, link, read, mixed);
+                push_long_block(&transport, link, write, &wanted);
+                push_long_block(&transport, link, read, &wanted);
+
+                let outcome = keyboard.change_key(&change.change()).unwrap();
+
+                assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
+                let write_count = transport.writes(write).len();
+                assert_eq!(write_count, taken_count + 3 + packet_count, "{change:?}");
+                let written = written_data(&transport, write);
+                assert_eq!(written[written.len() - 512..], wanted, "{change:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn stored_key_that_gets_other_work_after_a_write_that_broke_off_is_left_alone() {
+    let play = [0x03, 0xCD, 0x00, 0x00];
+    for link in LINKS {
+        for change in WorkChange::ALL {
+            let (mut keyboard, transport) = connected(link).unwrap();
+            let (read, write) = change.commands();
+            let table = key_table(&[(change.records().0, play)]);
+            push_long_block(&transport, link, read, &change.tables().0);
+            transport.push_silence(3);
+            push_long_block(&transport, link, read, &table);
+
+            let outcome = keyboard.change_key(&change.change()).unwrap();
+
+            assert_eq!(outcome, TableOutcome::ChangedMeanwhile, "{change:?}");
+            // The first packet, three times.
+            assert_eq!(transport.writes(write).len(), 3, "{change:?}");
+        }
+    }
+}
+
+#[test]
+fn stored_key_that_is_read_back_differently_is_an_error_without_its_bytes() {
+    // In the key itself, and in one that nobody asked to change.
+    for link in LINKS {
+        for change in WorkChange::ALL {
+            let own = change.records().0;
+            for differing in [own, 0] {
+                let (mut keyboard, transport) = connected(link).unwrap();
+                let ((read, write), (current, wanted)) = (change.commands(), change.tables());
+                let mut stored = wanted.clone();
+                stored[differing * 4 + 2] ^= 0x01;
+                push_long_block(&transport, link, read, &current);
+                push_long_block(&transport, link, write, &wanted);
+                push_long_block(&transport, link, read, &stored);
+
+                let result = keyboard.change_key(&change.change());
+
+                let Err(Error::Protocol { message }) = result else {
+                    panic!("unexpected result: {result:?}");
+                };
+                let block = if read == READ_KEYS { "Keys" } else { "FnKeys" };
+                let expected =
+                    format!("block {block} differs at position {differing} after a write");
+                assert_eq!(message, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn stored_keys_of_a_keyboard_that_sleeps_are_a_timeout_and_write_nothing() {
+    for work in WorkChange::ALL {
+        let change = work.change();
+        let (mut waiting, unasked) = waiting().unwrap();
+        let (mut silent, asked) = connected(Link::Receiver).unwrap();
+        asked.push_silence(3);
+
+        let results = [
+            waiting.stored_keys(change.layer).map(|_| ()),
+            waiting.change_key(&change).map(|_| ()),
+            silent.change_key(&change).map(|_| ()),
+        ];
+
+        for result in results {
+            assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        }
+        assert_eq!(unasked.requests(), []);
+        assert_eq!(asked.requests(), [(work.commands().0, 0); 3]);
+    }
 }
 
 #[test]

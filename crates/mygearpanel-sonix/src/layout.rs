@@ -96,9 +96,15 @@ pub(crate) fn part_at(position: u8) -> Option<PartId> {
     (id != NO_PART).then_some(PartId(id))
 }
 
-/// Tells whether `part` can be in a pair of keys, which names a key by its usage:
-/// its number must be one. Fn and the keys above the number pad have none.
-pub(crate) fn can_be_paired(part: PartId) -> bool {
+/// Tells whether the keyboard has `part`.
+pub(crate) fn has_part(part: PartId) -> bool {
+    ALU104_LAYOUT.parts().any(|it| it.id == part)
+}
+
+/// Tells whether the number of `part` is the usage of a key on this keyboard, so that a
+/// record can name it: that of a pair, or that of another key which types it. Fn and the
+/// keys above the number pad have none.
+pub(crate) fn has_usage(part: PartId) -> bool {
     let is_key = |it: &KeyboardPart| it.id == part && it.kind == PartKind::Key;
     let is_above_numbers = ABOVE_NUMBERS.iter().any(|it| it.id == part);
     !is_above_numbers && ALU104_LAYOUT.parts().any(is_key)

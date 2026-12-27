@@ -692,6 +692,7 @@ fn keyboard_with_light(light: &str) -> DeviceView {
         stored: Some(mygearpanel_devices::ONIONITE_LIGHT),
     });
     view.capabilities.key_pairs = Some(40);
+    view.capabilities.stored_keys = Some(mygearpanel_devices::ONIONITE_KEYS);
     view.capabilities.debounce_levels = Some(DebounceLevel::MAX);
     view.supported = vec![
         SettingKind::Sleep,

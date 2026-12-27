@@ -491,6 +491,27 @@ the first one, and leaves out the levels of the first 15 seconds.
   back as written. Nothing is written when the pair is stored already, also with its keys in the
   other order when that means the same. Taking a pair apart writes the plain key, not zeros, and
   only to the keys that hold the pair.
+- **What a key does is changed in one record of one table**, looked at in the table that is read
+  right before the write. If the key does something else by then than the page showed, nothing is
+  written and the caller is told; for a record that we do not know, its four bytes are compared.
+  When a first write broke off, the wanted record may be there already, and the table is still sent
+  whole once more. All 512 bytes must read back as written. Nothing is written when the key
+  does the wanted work already.
+- **The default of a key is written as its record of the factory table, never as zeros**, which are
+  only read as the default. For Del with Fn it is the plain Del, not the reset.
+- **No change puts the factory reset on a key**: not `0D 00 00 01` and not zeros, in both tables.
+  It is no work that can be asked for, and right before every write of a table of keys or pairs the
+  driver compares it with the one it read and refuses it if a position would get one of the two
+  records anew. Those that the keyboard holds already are written back as they are.
+- **A record is known only in the exact form that we would write**, for the keys, media keys, mouse
+  and functions in "Keys". Any other keeps its bytes and is shown as unknown: right modifiers,
+  usages that no key of this keyboard has, macros, `05 03 00 00`, and a pair in the table with Fn.
+  `0D 00 00 01` is read as the reset on every key.
+- **Refused before anything is sent:** Fn in both tables, F1 to F12 with Fn, a key of a pair (it is
+  taken apart first), and the functions `05`, `4B` and `9E` as a choice. They are named when they
+  are read, and come back to their own key as its default.
+- **Of a table of keys that reads back wrong the error names only the position**, because its bytes
+  tell what the user types.
 - **Whether the pairs are switched on is unknown until Fn+S is pressed**, because nothing asks
   for it. So the page never says that they work: it says that they are off after the report of
   that, and otherwise only what Fn+S does. What it told last is kept while the keyboard is
@@ -535,7 +556,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 
 - `AA 0F` (factory reset) and `AA 80` to `AA 86` (firmware, bootloader, serial
   number) [S1]. "Restore defaults" must write normal settings instead.
-- The key record `0D 00 00 01` for any position that did not have it, and zeros for Del with Fn.
+- In both tables of keys, the record `0D 00 00 01` or zeros for any position that did not have just that.
 - `0x1C`: it can be read, but the app does not need it, because the factory table is known.
 - A lighting block as it was read, see "Lighting".
 - Any command that is not in the table above.

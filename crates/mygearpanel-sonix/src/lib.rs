@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 mod bluetooth;
+#[cfg(test)]
+mod captured;
 mod discovery;
 mod driver;
 mod key_colors;
@@ -15,6 +17,8 @@ mod layout;
 mod lighting;
 mod models;
 mod protocol;
+mod records;
+mod stored_keys;
 
 pub use bluetooth::BluetoothKeyboard;
 pub use discovery::find_keyboards_noting;
@@ -29,3 +33,4 @@ pub use protocol::{
     Block, Info, Reply, Status, debounce_level, decode_info, decode_reply, decode_status,
     encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };
+pub use stored_keys::ONIONITE_KEYS;

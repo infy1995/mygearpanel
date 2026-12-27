@@ -5,7 +5,7 @@
 
 use mygearpanel_core::{Error, KeyColors, Result, RgbColor};
 
-use crate::layout::{ALU104_LAYOUT, part_at};
+use crate::layout::{has_part, part_at};
 use crate::protocol::{Block, check_len};
 
 /// Length of the record of one position.
@@ -79,8 +79,7 @@ pub(crate) fn has_key_colors(contents: &[u8], colors: &KeyColors) -> bool {
 ///
 /// Returns [`Error::Protocol`] if it does not have one of them.
 pub(crate) fn check_parts(colors: &KeyColors) -> Result<()> {
-    let is_missing = |id| ALU104_LAYOUT.parts().all(|part| part.id != id);
-    match colors.iter().find(|&(part, _)| is_missing(part)) {
+    match colors.iter().find(|&(part, _)| !has_part(part)) {
         Some((part, _)) => Err(Error::Protocol {
             message: format!("the keyboard has no part 0x{:02x}", part.0),
         }),

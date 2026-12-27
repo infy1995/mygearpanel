@@ -5,18 +5,12 @@
 
 use mygearpanel_core::{Error, HalfPair, KeyPair, KeyPairs, PairRule, PartId, Result};
 
-use crate::layout::{can_be_paired, part_at};
+use crate::layout::has_usage;
 use crate::protocol::{Block, check_len};
+use crate::records::{EMPTY, PAIR, PLAIN, Record, plain_record, records, set_record};
 
 /// How many pairs are stored at most, the limit of the maker's configurator.
 pub(crate) const MAX_PAIRS: u8 = 40;
-
-/// Length of the record of one position.
-const RECORD_LEN: usize = 4;
-/// First byte of the record of a plain key.
-const PLAIN: u8 = 0x02;
-/// First byte of the record of a pair.
-const PAIR: u8 = 0x0B;
 
 /// What the record of a key says, as far as pairs go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,14 +31,8 @@ enum Work {
 /// Returns [`Error::Protocol`] if `contents` is not the whole block.
 pub(crate) fn decode_key_pairs(contents: &[u8]) -> Result<KeyPairs> {
     check_len(Block::Keys, contents)?;
-    let (records, _) = contents.as_chunks::<RECORD_LEN>();
-    let works: Vec<_> = records
-        .iter()
-        .zip(0_u8..)
-        .filter_map(|(&record, position)| {
-            let key = part_at(position)?;
-            Some((key, decode_work(record, key)))
-        })
+    let works: Vec<_> = records(contents)
+        .map(|(key, record)| (key, decode_work(record, key)))
         .collect();
 
     let mut pairs = KeyPairs::default();
@@ -126,7 +114,7 @@ pub(crate) fn without_key_pair(
     for (key, partner) in [(first, second), (second, first)] {
         if holds(&pairs, key, partner) {
             is_held = true;
-            set_record(&mut changed, key, [PLAIN, 0x00, key.0, 0x00]);
+            set_record(&mut changed, key, plain_record(key));
         }
     }
     let are_plain = is_plain(&pairs, first) && is_plain(&pairs, second);
@@ -145,7 +133,7 @@ pub(crate) fn check_keys(first: PartId, second: PartId) -> Result<()> {
             message: format!("part 0x{:02x} cannot be a pair with itself", first.0),
         });
     }
-    match [first, second].into_iter().find(|&key| !can_be_paired(key)) {
+    match [first, second].into_iter().find(|&key| !has_usage(key)) {
         Some(key) => Err(Error::Protocol {
             message: format!("part 0x{:02x} cannot be in a pair", key.0),
         }),
@@ -156,12 +144,12 @@ pub(crate) fn check_keys(first: PartId, second: PartId) -> Result<()> {
 /// Returns what `record`, at the position of `key`, says.
 // a plain key: [0] 0x02  [1] 0x00  [2] usage  [3] 0x00, or only zeros
 // a pair: [0] 0x0b  [1] mode  [2] usage 1  [3] usage 2
-fn decode_work(record: [u8; RECORD_LEN], key: PartId) -> Work {
-    if !can_be_paired(key) {
+fn decode_work(record: Record, key: PartId) -> Work {
+    if !has_usage(key) {
         return Work::Other;
     }
     match record {
-        [0x00, 0x00, 0x00, 0x00] => Work::Plain,
+        EMPTY => Work::Plain,
         [PLAIN, 0x00, usage, 0x00] if usage == key.0 => Work::Plain,
         [PAIR, mode, first, second] => {
             let (first, second) = (PartId(first), PartId(second));
@@ -244,16 +232,6 @@ fn can_join(pairs: &KeyPairs, key: PartId, partner: PartId) -> bool {
     holds(pairs, key, partner) || (is_plain(pairs, key) && !is_wanted)
 }
 
-/// Writes `record` at the position of `key` in `contents`.
-fn set_record(contents: &mut [u8], key: PartId, record: [u8; RECORD_LEN]) {
-    let (records, _) = contents.as_chunks_mut::<RECORD_LEN>();
-    for (stored, position) in records.iter_mut().zip(0_u8..) {
-        if part_at(position) == Some(key) {
-            *stored = record;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -261,7 +239,8 @@ mod tests {
     use mygearpanel_core::HalfPair;
 
     use super::*;
-    use crate::layout::ALU104_LAYOUT;
+    use crate::captured;
+    use crate::layout::{ALU104_LAYOUT, part_at};
 
     const A: PartId = PartId(0x04);
     const D: PartId = PartId(0x07);
@@ -277,47 +256,9 @@ mod tests {
     const LATEST: [u8; 4] = [0x0B, 0x03, 0x04, 0x07];
     const NEITHER: [u8; 4] = [0x0B, 0x04, 0x04, 0x07];
 
-    // capture: docs/protocols/captures/sonix-alu104-onionite.md, Positions of the
-    // keys, receiver. The media keys are 00 here, see `captured_table`.
-    const USAGES: [u8; 120] = [
-        0x29, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, //
-        0x43, 0x44, 0x45, 0x00, 0x00, 0x00, 0x35, 0x1E, 0x1F, 0x20, //
-        0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x53, //
-        0x54, 0x55, 0x2B, 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, //
-        0x0C, 0x12, 0x13, 0x2F, 0x30, 0x5F, 0x60, 0x61, 0x39, 0x04, //
-        0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, //
-        0x31, 0x5C, 0x5D, 0x5E, 0xE1, 0x1D, 0x1B, 0x06, 0x19, 0x05, //
-        0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0x28, 0x59, 0x5A, 0x5B, //
-        0xE0, 0xE3, 0xE2, 0x2C, 0xE6, 0xAF, 0x65, 0xE4, 0x50, 0x51, //
-        0x52, 0x4F, 0x2A, 0x62, 0x63, 0x58, 0x00, 0x32, 0x64, 0x46, //
-        0x47, 0xE7, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x56, //
-        0x57, 0xAE, 0x85, 0x87, 0x89, 0x88, 0x8A, 0x8B, 0x90, 0x91,
-    ];
-
-    /// Returns the table of keys as it was before any change, with the pair of A
-    /// and D.
-    fn captured_table() -> Vec<u8> {
-        let mut table: Vec<u8> = USAGES
-            .iter()
-            .flat_map(|&usage| [0x02, 0x00, usage, 0x00])
-            .collect();
-        table.resize(512, 0);
-        for (position, record) in [
-            (13, [0x03, 0xE9, 0x00, 0x00]),
-            (14, [0x03, 0xEA, 0x00, 0x00]),
-            (15, [0x03, 0xE2, 0x00, 0x00]),
-            (96, [0x03, 0x92, 0x01, 0x00]),
-            (49, LATEST),
-            (51, LATEST),
-        ] {
-            table[position * 4..][..4].copy_from_slice(&record);
-        }
-        table
-    }
-
     /// Returns the captured table with other records for some keys.
     fn table(records: &[(PartId, [u8; 4])]) -> Vec<u8> {
-        let mut table = captured_table();
+        let mut table = captured::keys();
         for &(key, record) in records {
             table[start_of(key)..][..4].copy_from_slice(&record);
         }
@@ -363,7 +304,7 @@ mod tests {
 
     #[test]
     fn key_pairs_of_the_capture_are_a_and_d() {
-        let pairs = decode_key_pairs(&captured_table()).unwrap();
+        let pairs = decode_key_pairs(&captured::keys()).unwrap();
 
         assert_eq!(pairs.pairs, [pair(A, D, PairRule::Latest)]);
         assert_eq!(pairs.halves, []);
@@ -371,10 +312,10 @@ mod tests {
     }
 
     #[test]
-    fn keys_that_can_be_paired_are_plain_in_the_capture_under_their_part_number() {
-        let table = captured_table();
+    fn keys_with_a_usage_are_plain_in_the_capture_under_their_part_number() {
+        let table = captured::keys();
         let keys = ALU104_LAYOUT.parts().map(|part| part.id);
-        let keys: Vec<_> = keys.filter(|&key| can_be_paired(key)).collect();
+        let keys: Vec<_> = keys.filter(|&key| has_usage(key)).collect();
 
         assert_eq!(keys.len(), 103);
         for key in keys.into_iter().filter(|key| ![A, D].contains(key)) {
@@ -393,7 +334,7 @@ mod tests {
             let stored = table(&[(A, record), (D, record)]);
 
             let pairs = decode_key_pairs(&stored).unwrap();
-            let changed = with_key_pair(&captured_table(), pair(A, D, rule)).unwrap();
+            let changed = with_key_pair(&captured::keys(), pair(A, D, rule)).unwrap();
 
             assert_eq!(pairs.pairs, [pair(A, D, rule)]);
             assert_eq!(changed, Some(stored));
@@ -417,7 +358,7 @@ mod tests {
     fn a_new_pair_changes_two_records_only() {
         let record = [0x0B, 0x04, 0x1B, 0x16];
 
-        let changed = with_key_pair(&captured_table(), pair(X, S, PairRule::Neither)).unwrap();
+        let changed = with_key_pair(&captured::keys(), pair(X, S, PairRule::Neither)).unwrap();
 
         assert_eq!(changed, Some(table(&[(X, record), (S, record)])));
     }
@@ -466,7 +407,7 @@ mod tests {
     fn separating_gives_plain_keys_back() {
         // In both orders, whatever the pair has.
         for (first, second) in [(A, D), (D, A)] {
-            let changed = without_key_pair(&captured_table(), first, second).unwrap();
+            let changed = without_key_pair(&captured::keys(), first, second).unwrap();
 
             assert_eq!(changed, Some(plain_table(&[])));
         }
@@ -512,7 +453,7 @@ mod tests {
         let whole = with_key_pair(&stored, pair(A, D, PairRule::Latest)).unwrap();
         let other = with_key_pair(&stored, pair(D, F, PairRule::Latest)).unwrap();
 
-        assert_eq!(whole, Some(captured_table()));
+        assert_eq!(whole, Some(captured::keys()));
         assert_eq!(other, None);
     }
 
@@ -594,8 +535,8 @@ mod tests {
         for (first, second) in [(A, S), (S, D)] {
             let new = pair(first, second, PairRule::Latest);
 
-            let paired = with_key_pair(&captured_table(), new).unwrap();
-            let separated = without_key_pair(&captured_table(), first, second).unwrap();
+            let paired = with_key_pair(&captured::keys(), new).unwrap();
+            let separated = without_key_pair(&captured::keys(), first, second).unwrap();
 
             assert_eq!(paired, None);
             assert_eq!(separated, None);
@@ -605,7 +546,7 @@ mod tests {
     #[test]
     fn no_more_than_40_pairs_are_stored() {
         let keys = ALU104_LAYOUT.parts().map(|part| part.id);
-        let keys: Vec<_> = keys.filter(|&key| can_be_paired(key)).collect();
+        let keys: Vec<_> = keys.filter(|&key| has_usage(key)).collect();
         let (couples, _) = keys.as_chunks::<2>();
         let mut stored = plain_table(&[]);
         for &[first, second] in &couples[..40] {
@@ -646,7 +587,7 @@ mod tests {
 
     #[test]
     fn table_with_wrong_length_is_rejected() {
-        for contents in [&[][..], &captured_table()[..508]] {
+        for contents in [&[][..], &captured::keys()[..508]] {
             let results = [
                 decode_key_pairs(contents).map(|_| ()),
                 with_key_pair(contents, pair(A, D, PairRule::Latest)).map(|_| ()),

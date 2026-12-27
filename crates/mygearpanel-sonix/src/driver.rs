@@ -2,17 +2,17 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs`, `lighting.rs`, `key_colors.rs` and `key_pairs.rs`;
-//! the facts behind them, in `docs/protocols/sonix.md`.
+//! layouts live in `protocol.rs`, `lighting.rs`, `key_colors.rs`, `key_pairs.rs` and
+//! `stored_keys.rs`; the facts behind them, in `docs/protocols/sonix.md`.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Battery, BrightnessControl, Capabilities, Connection, DebounceLevel, Device,
-    DeviceEvent, DeviceInfo, Error, KeyColors, KeyPair, KeyPairs, KeyboardLayout,
-    LightingCapabilities, PartId, Result, Setting, SettingKind, StoredColor, StoredLight,
-    TableOutcome, Transport, WaitHandle, backup_text,
+    DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs,
+    KeyboardLayout, LightingCapabilities, PartId, Result, Setting, SettingKind, StoredColor,
+    StoredKeys, StoredLight, TableOutcome, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
@@ -23,6 +23,10 @@ use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
     Block, MAX_REPORT_LEN, Status, debounce_level, decode_info, decode_reply, decode_status,
     encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
+};
+use crate::records::{check_no_new_reset, first_difference};
+use crate::stored_keys::{
+    ONIONITE_KEYS, block_of, check_change, decode_stored_keys, with_key_change,
 };
 
 /// How long after its start one try of a request stops reading. Some replies
@@ -140,21 +144,24 @@ impl<T: Transport> SonixKeyboard<T> {
         )
     }
 
-    /// Changes the table of keys to what `change` returns for the one that the keyboard
-    /// has now. `None` means that its keys are not what they were any more. The table
-    /// is written whole, and all of it is compared.
-    fn change_keys(
+    /// Changes `block`, a table of keys, to what `change` returns for the one that the
+    /// keyboard has now. `None` means that its keys are not what they were any more. The
+    /// table is written whole, and all of it is compared. One in which another key gets
+    /// the factory reset is refused.
+    fn change_table(
         &mut self,
+        block: Block,
         change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
     ) -> Result<TableOutcome> {
         let mut outcome = TableOutcome::Stored;
         self.awake_channel()?.change_block(
-            Block::Keys,
+            block,
             |current| {
                 let Some(wanted) = change(current)? else {
                     outcome = TableOutcome::ChangedMeanwhile;
                     return Ok(None);
                 };
+                check_no_new_reset(current, &wanted)?;
                 let is_needed = wanted != current;
                 Ok(Some(Change { wanted, is_needed }))
             },
@@ -302,12 +309,26 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn set_key_pair(&mut self, pair: &KeyPair) -> Result<TableOutcome> {
         check_keys(pair.first, pair.second)?;
-        self.change_keys(|current| with_key_pair(current, *pair))
+        self.change_table(Block::Keys, |current| with_key_pair(current, *pair))
     }
 
     fn separate_keys(&mut self, first: PartId, second: PartId) -> Result<TableOutcome> {
         check_keys(first, second)?;
-        self.change_keys(|current| without_key_pair(current, first, second))
+        self.change_table(Block::Keys, |current| {
+            without_key_pair(current, first, second)
+        })
+    }
+
+    fn stored_keys(&mut self, layer: KeyLayer) -> Result<StoredKeys> {
+        let contents = self.awake_channel()?.read_block(block_of(layer), TRIES)?;
+        decode_stored_keys(layer, &contents)
+    }
+
+    fn change_key(&mut self, change: &KeyChange) -> Result<TableOutcome> {
+        check_change(change)?;
+        self.change_table(block_of(change.layer), |current| {
+            with_key_change(current, change)
+        })
     }
 
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
@@ -357,7 +378,7 @@ pub(crate) const fn capabilities() -> Capabilities {
             stored: Some(ONIONITE_LIGHT),
         }),
         key_pairs: Some(MAX_PAIRS),
-        stored_keys: None,
+        stored_keys: Some(ONIONITE_KEYS),
         debounce_levels: Some(DebounceLevel::MAX),
         level_steps: Vec::new(),
         equalizers: Vec::new(),
@@ -675,12 +696,17 @@ pub(crate) fn is_unknown_keyboard(error: &Error) -> bool {
 }
 
 /// Returns the error message for a `block` that is `stored` instead of `written`. Of
-/// a long table it names only the first byte that differs.
+/// a long table it names only the first byte that differs, and of one that tells what
+/// the user types only its position.
 fn difference_after_write(block: Block, stored: &[u8], written: &[u8]) -> String {
     let mut pairs = stored.iter().zip(written).enumerate();
     let difference = pairs.find(|(_, (is, wanted))| is != wanted);
     match (block, difference) {
-        (Block::Keys | Block::KeyColors, Some((offset, (is, wanted)))) => format!(
+        (Block::Keys | Block::FnKeys, _) => {
+            let position = first_difference(stored, written);
+            format!("block {block:?} differs at position {position} after a write")
+        }
+        (Block::KeyColors, Some((offset, (is, wanted)))) => format!(
             "block {block:?} has 0x{is:02x} instead of 0x{wanted:02x} at offset {offset} after a write"
         ),
         _ => format!("block {block:?} is {stored:02x?} after a write"),
@@ -691,7 +717,12 @@ fn difference_after_write(block: Block, stored: &[u8], written: &[u8]) -> String
 mod tests {
     use std::thread;
 
+    use mygearpanel_core::{KeyWork, MediaKey, MockTransport, StoredWork};
+
     use super::*;
+    use crate::captured;
+    use crate::models::MODELS;
+    use crate::records::{EMPTY, RESET, set_record};
 
     /// A transport on which replies to other programs do not end. A driver without
     /// a deadline fails the test after `MAX_READS` instead of hanging.
@@ -731,6 +762,32 @@ mod tests {
         }
     }
 
+    /// Queues the replies on the cable to the requests that read or write `table`.
+    fn push_replies(transport: &mut MockTransport, block: Block, table: &[u8], is_write: bool) {
+        for offset in block.offsets(Link::Cable) {
+            let mut reply = if is_write {
+                encode_write(Link::Cable, block, table, offset).unwrap()
+            } else {
+                encode_read(Link::Cable, block, offset).unwrap()
+            };
+            reply[1] = 0x55;
+            for (byte, value) in reply[9..].iter_mut().zip(&table[offset..]) {
+                *byte = *value;
+            }
+            transport.push_timeout();
+            transport.push_response(reply);
+        }
+    }
+
+    /// Returns a keyboard on the cable that is awake.
+    fn keyboard_on(transport: MockTransport) -> SonixKeyboard<MockTransport> {
+        SonixKeyboard {
+            channel: Channel::new(transport, Link::Cable),
+            info: info_of(MODELS[0]),
+            is_waiting: false,
+        }
+    }
+
     #[test]
     fn try_request_in_a_stream_of_other_replies_ends_at_the_deadline() {
         // In the second case the replies never stop, so nothing may be sent: the
@@ -752,5 +809,64 @@ mod tests {
             assert!(Instant::now() >= deadline);
             assert_eq!(channel.transport.written, written);
         }
+    }
+
+    #[test]
+    fn change_table_that_would_reset_the_keyboard_is_refused_before_the_write() {
+        for (block, table) in [
+            (Block::Keys, captured::keys()),
+            (Block::FnKeys, captured::fn_keys()),
+        ] {
+            for (key, record) in [
+                (PartId(0x04), RESET),
+                (PartId(0x04), EMPTY),
+                (PartId(0x4C), EMPTY),
+            ] {
+                let mut transport = MockTransport::new();
+                push_replies(&mut transport, block, &table, false);
+                let mut keyboard = keyboard_on(transport);
+
+                let result = keyboard.change_table(block, |current| {
+                    let mut wanted = current.to_vec();
+                    set_record(&mut wanted, key, record);
+                    Ok(Some(wanted))
+                });
+
+                assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+                // It was only read.
+                assert_eq!(keyboard.channel.transport.written().len(), 10);
+            }
+        }
+    }
+
+    #[test]
+    fn change_key_writes_the_captured_table_with_one_other_record() {
+        // S is at position 50 and becomes the mute key.
+        let captured = captured::fn_keys();
+        let mut wanted = captured.clone();
+        wanted[200..204].copy_from_slice(&[0x03, 0xE2, 0x00, 0x00]);
+        let mut transport = MockTransport::new();
+        push_replies(&mut transport, Block::FnKeys, &captured, false);
+        push_replies(&mut transport, Block::FnKeys, &wanted, true);
+        push_replies(&mut transport, Block::FnKeys, &wanted, false);
+        let mut keyboard = keyboard_on(transport);
+
+        let outcome = keyboard
+            .change_key(&KeyChange {
+                layer: KeyLayer::WithFn,
+                part: PartId(0x16),
+                seen: StoredWork::Default,
+                wanted: Some(KeyWork::Media(MediaKey::Mute)),
+            })
+            .unwrap();
+
+        assert_eq!(outcome, TableOutcome::Stored);
+        let reports = keyboard.channel.transport.written();
+        let writes = reports.iter().filter(|report| report[2] == 0x26);
+        let written: Vec<u8> = writes
+            .flat_map(|report| &report[9..9 + usize::from(report[3])])
+            .copied()
+            .collect();
+        assert_eq!(written, wanted);
     }
 }
