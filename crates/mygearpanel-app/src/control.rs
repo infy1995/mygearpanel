@@ -83,7 +83,7 @@ impl WheelAction {
         Self::Nothing,
     ];
 
-    /// Returns the name in `app.txt`.
+    /// Returns the name in `app.ini`.
     #[must_use]
     pub const fn as_key(self) -> &'static str {
         match self {

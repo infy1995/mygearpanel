@@ -163,39 +163,39 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window instead of closing it, and removes the tray icon before the window is
     destroyed on exit; at the end of the Windows session the app does its exit work
     before the window answers (`on_session_end`). `mygearpanel-app` keeps `preferences.rs`
-    (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
+    (`%APPDATA%\MyGearPanel\app.ini`: `close_to_tray`, `start_with_windows`,
     `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `oled.<vid:pid>.*`,
     `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)
-    and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
+    and `data_file.rs` (`app.ini` and `settings.ini` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over; a known setting of
-    a device with a value of a newer version stays in `settings.txt` until the
+    a device with a value of a newer version stays in `settings.ini` until the
     user changes it)
     and `low_battery.rs` (one notification per drop, also with the widget off).
-    `battery_history.rs` keeps `battery.txt` beside them: one line per change of a
+    `battery_history.rs` keeps `battery.dat` beside them: one line per change of a
     battery (time, device, percent, power, seconds in use since the line before,
     polling rate), only appended while the app runs and shortened at the start.
     From these lines it works out how fast a battery drains and charges, and when
     it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
     until enough was measured the page takes the hours that a test or the maker gives
     (`rated_battery_hours` in `mygearpanel-devices`) and says so.
-    A device that has a backup to make (`Device::backup`) gets one file more in the
-    same folder, `keyboard-backup-<vid>-<pid>.txt` or `headset-backup-...`: what it had stored before the app
-    changed it for the first time (`devices/backup.rs`). It is written whole or not
-    at all, and without it the change is refused. The first line names the format and the
-    device, the last one is `end`, and each line between is a block and its contents in
+    A device that has a backup to make (`Device::backup`) gets one file more in
+    the folder `backups` beside them, `keyboard-<vid>-<pid>.bak` or `headset-...`: what
+    it had stored before the app changed it for the first time (`devices/backup.rs`). It is
+    written whole or not at all, and without it the change is refused. The first line
+    names the format and the device, the last one is `end`, and each line between is a block and its contents in
     hexadecimal digits, with no serial number or address (`backup.rs` in `mygearpanel-core`).
     Only a file with the right first and last line counts. Another one is left alone, and
-    the backup goes under the next free name (`-2`, `-3`, ... before `.txt`). There is one
+    the backup goes under the next free name (`-2`, `-3`, ... before `.bak`). There is one
     backup per model, so a second device of the same model on the same computer gets
     none of its own. At the exit there is no time for a backup: a change that still needs
     one is left out.
-    The curve that a user made on a headset without room for one goes into `settings.txt`
+    The curve that a user made on a headset without room for one goes into `settings.ini`
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
     goes back only when the user chooses "Custom". While it is written to the headset, the
     file marks it as `unfinished`, so that a part of it never replaces the whole.
-    So the folder holds `app.txt`, `settings.txt`, `battery.txt`, the backups and
-    the log (see "UI flow").
+    So the folder holds `app.ini`, `settings.ini`, `battery.dat` and the folders
+    `backups` and `logs` (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -279,7 +279,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a vendor app runs, the worker holds its process open
   (`mygearpanel_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
-  `%APPDATA%\MyGearPanel\mygearpanel.log` (`devices::log_path`: raw
+  `%APPDATA%\MyGearPanel\logs\mygearpanel.log` (`devices::log_path`: raw
   bytes of the notifications of features MyGearPanel uses, once per connection
   the index of each other feature that sends some, device events, rescans,
   once per run why a device that answered is not supported, every value sent
@@ -378,7 +378,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a bar is not yet where the levels want it. A color or a choice that the user did
   not make is saved as the usual one of that effect, and each effect has its own usual
   ones; one that the user picked and that is the usual one anyway has a "!" after it in
-  `app.txt`, so other effects keep it. The rainbow around the edge (`EdgeLight`) has a
+  `app.ini`, so other effects keep it. The rainbow around the edge (`EdgeLight`) has a
   clock of its own, so it does not jump with another effect or speed; it needs a timer
   (10 pictures a second) also around keys that stand still. Over all of that lie the
   indicators (`indicators.rs`, pure): `ControlConfig::picture` paints them last, so the
@@ -502,7 +502,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and
-  `oled.<vid:pid>.metrics` in `app.txt` (`preferences.rs`). The device worker
+  `oled.<vid:pid>.metrics` in `app.ini` (`preferences.rs`). The device worker
   renders 128×40 monochrome bitmaps in `oled.rs` and sends them through
   `Device::write_oled` only when the pixel buffer changes, shifting the image
   by 1–2 pixels inside the free margins every 5 minutes (`OLED_SHIFT_INTERVAL`)

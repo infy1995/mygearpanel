@@ -76,8 +76,8 @@ impl Backups {
         let folder = self.folder.as_ref();
         let folder = folder.ok_or_else(|| io::Error::other("there is no folder for it"))?;
         let kind = info.kind.name();
-        let name = format!("{kind}-backup-{}", key.to_string().replace(':', "-"));
-        let mut path = folder.join(format!("{name}.txt"));
+        let name = format!("{kind}-{}", key.to_string().replace(':', "-"));
+        let mut path = folder.join(format!("{name}.bak"));
         let mut number = 1;
         loop {
             match read_patiently(&path) {
@@ -89,7 +89,7 @@ impl Backups {
                 Err(error) => return Err(error),
             }
             number += 1;
-            path = folder.join(format!("{name}-{number}.txt"));
+            path = folder.join(format!("{name}-{number}.bak"));
         }
     }
 }

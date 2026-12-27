@@ -237,11 +237,11 @@ impl TempDir {
     }
 
     fn settings(&self) -> PathBuf {
-        self.0.join("settings.txt")
+        self.0.join("settings.ini")
     }
 
     fn backup(&self) -> PathBuf {
-        self.0.join("keyboard-backup-0c45-80cc.txt")
+        self.0.join("keyboard-0c45-80cc.bak")
     }
 }
 

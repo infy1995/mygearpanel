@@ -1,6 +1,6 @@
 //! The settings MyGearPanel remembers for each device.
 //!
-//! They live in a small text file, `%APPDATA%\MyGearPanel\settings.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\settings.ini`, one
 //! setting per line:
 //!
 //! ```text
@@ -35,7 +35,7 @@
 //! from starting: a line that cannot be understood costs only itself, and the damaged
 //! file is kept as a copy ([`crate::data_file`]).
 //! Temporary files an interrupted save of an earlier run left next to it
-//! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
+//! (`settings.ini.<pid>.<n>.tmp`) are removed when the file is loaded.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
@@ -158,11 +158,11 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
-    /// Returns the path of the settings file, `%APPDATA%\MyGearPanel\settings.txt`,
+    /// Returns the path of the settings file, `%APPDATA%\MyGearPanel\settings.ini`,
     /// or `None` if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        app_data_file("settings.txt")
+        app_data_file("settings.ini")
     }
 
     /// Loads the settings file.
@@ -519,7 +519,7 @@ mod tests {
         }
 
         fn file(&self) -> PathBuf {
-            self.0.join("settings.txt")
+            self.0.join("settings.ini")
         }
     }
 
@@ -611,14 +611,14 @@ mod tests {
     fn load_removes_temp_files_of_earlier_runs_only() {
         let dir = TempDir::new("sweep");
         let path = dir.file();
-        let stale = dir.0.join("settings.txt.4000000001.7.tmp");
+        let stale = dir.0.join("settings.ini.4000000001.7.tmp");
         let own = dir
             .0
-            .join(format!("settings.txt.{}.7.tmp", std::process::id()));
+            .join(format!("settings.ini.{}.7.tmp", std::process::id()));
         let unrelated = [
             dir.0.join("other.txt.4000000001.7.tmp"),
-            dir.0.join("settings.txt.notes.tmp"),
-            dir.0.join("settings.txt.bad"),
+            dir.0.join("settings.ini.notes.tmp"),
+            dir.0.join("settings.ini.bad"),
         ];
         for file in std::iter::once(&stale).chain([&own]).chain(&unrelated) {
             fs::write(file, "").unwrap();
@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn save_replaces_an_existing_file_and_creates_the_folder() {
         let dir = TempDir::new("replace");
-        let path = dir.0.join("MyGearPanel").join("settings.txt");
+        let path = dir.0.join("MyGearPanel").join("settings.ini");
         let mut store = SettingsStore::default();
         store.set(KEY, Setting::Dpi(dpi(800)), None);
         store.save(&mut DataFile::new(&path)).unwrap();

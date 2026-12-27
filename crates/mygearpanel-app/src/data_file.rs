@@ -262,7 +262,7 @@ fn write_synced(path: &Path, text: &str) -> io::Result<()> {
     file.sync_all()
 }
 
-/// `settings.txt` -> `settings.txt.bad`
+/// `settings.ini` -> `settings.ini.bad`
 pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);

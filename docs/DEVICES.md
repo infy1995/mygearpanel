@@ -38,9 +38,9 @@ Change keyboard lighting and brightness in the app or with the
 `mygearpanel-cli` command ([CLI.md](CLI.md)); OLED live stats and headset
 settings are changed in the app. The Arctis Nova 7 Wireless stores its settings
 itself, so MyGearPanel reads them. Before it changes one for the first time, it saves both
-equalizers of the headset in `%APPDATA%\MyGearPanel\headset-backup-1038-22a1.txt`. A
+equalizers of the headset in `%APPDATA%\MyGearPanel\backups\headset-1038-22a1.bak`. A
 preset overwrites the equalizer in the headset, so MyGearPanel saves your own curve in
-`settings.txt` when you choose one. "Custom" brings the last one back. The protocol behind
+`settings.ini` when you choose one. "Custom" brings the last one back. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
@@ -59,7 +59,7 @@ The app has a page with all of them. The protocol behind them:
 [protocols/turtle-beach.md](protocols/turtle-beach.md).
 
 The headset stores its settings itself, so MyGearPanel reads them. Only
-your own curve of an equalizer goes into `settings.txt` when you choose a preset,
+your own curve of an equalizer goes into `settings.ini` when you choose a preset,
 which overwrites it in the headset. "Custom" brings the last one back. While
 Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
 of the two programs can get its answers.
@@ -88,7 +88,7 @@ an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
 That is off until you choose it on the page of the keyboard ("Let MyGearPanel control
 it"). MyGearPanel then receives every key press from the keyboard; it does not store,
 log or send them. The exception is a macro that you record: its keys are saved as text
-in `%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and
+in `%APPDATA%\MyGearPanel\app.ini`, so do not record passwords. The profiles and
 macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
 profiles of its own, each with its colors, effect, keys, macros, wheel function and
 shortcuts to lock. You choose one on the page or go to the next one with the
@@ -194,7 +194,7 @@ not keep it awake. In our one test on the cable the keyboard did not fall asleep
 The keyboard stores its settings itself, so MyGearPanel reads them. It saves only the light that
 it has set last, for what the keyboard does not tell, and never sends it on its own. Before the
 first change it saves once what the keyboard had stored, except for the color of the light and
-the macros, in `%APPDATA%\MyGearPanel\keyboard-backup-0c45-80cc.txt`.
+the macros, in `%APPDATA%\MyGearPanel\backups\keyboard-0c45-80cc.bak`.
 There is one such file per model, so a second keyboard of the same model gets none.
 MyGearPanel cannot write the file back to the keyboard yet.
 

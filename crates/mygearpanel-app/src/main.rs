@@ -444,7 +444,7 @@ fn open_log_folder() {
 #[cfg(windows)]
 fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
     if simulated {
-        Some(mygearpanel_app::sample::folder().join("app.txt"))
+        Some(mygearpanel_app::sample::folder().join("app.ini"))
     } else {
         mygearpanel_app::preferences::Preferences::default_path()
     }

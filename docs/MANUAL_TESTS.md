@@ -86,7 +86,7 @@ still to be done by hand.
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
     as before. Script: `device-lost`, without the tooltip; judge its screenshot.
 16. **Log folder.** In Settings click "Open log folder". File Explorer opens
-    `%APPDATA%\MyGearPanel` with `mygearpanel.log` in it; if the folder was
+    `%APPDATA%\MyGearPanel\logs` with `mygearpanel.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
     does nothing.
 17. **Install an update.** Install a version older than the newest release and
@@ -190,7 +190,7 @@ still to be done by hand.
     within about a minute and the keyboard types all the time. Start iCUE while
     MyGearPanel is in control: iCUE takes over without an error; quit it: the
     color is back. Unplug the keyboard with a G key held down, and lock the
-    desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel` names no key. Choose "The
+    desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel\logs` names no key. Choose "The
     keyboard" at the end.
 27. **Keys and shortcut lock of the Corsair K100 RGB.** With MyGearPanel in
     control, open the tab "Keys". Give Caps Lock the shortcut Ctrl + C: it
@@ -433,10 +433,10 @@ still to be done by hand.
     Move a few bands of an equalizer, then choose a preset: "Custom" stays beside the
     presets. Close MyGearPanel, start it again and choose "Custom": the bands are where you
     left them and it sounds as before. The same for the other equalizer. In
-    `%APPDATA%\MyGearPanel` is `headset-backup-1038-22a1.txt` with what the headset had
+    `%APPDATA%\MyGearPanel\backups` is `headset-1038-22a1.bak` with what the headset had
     stored before the first change.
 45. **Dark Project ALU104 Onionite.** Close the web page of its maker and rename
-    `keyboard-backup-0c45-80cc.txt` in `%APPDATA%\MyGearPanel` if it is there. Note the
+    `keyboard-0c45-80cc.bak` in `%APPDATA%\MyGearPanel\backups` if it is there. Note the
     sleep time and the light (effect, brightness, speed, color), to put them back at the end.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
@@ -460,7 +460,7 @@ still to be done by hand.
       not connected and all tabs have the notice; the tab "Device" has nothing else, and on the
       tab "Lighting" the drawing is dark and no effect is chosen. With
       a battery history from before, the tab "Battery" has the card "Time left" with "Not
-      connected" and the chart. Without one (rename `battery.txt` in the same folder while
+      connected" and the chart. Without one (rename `battery.dat` in `%APPDATA%\MyGearPanel` while
       MyGearPanel is closed, and put it back at the end) that card is missing, and only the
       one with the low battery level is there. Press a key: the values come.
     - *Sleep time.* Move the slider and let go once: the new time stays, also after a
@@ -469,7 +469,7 @@ still to be done by hand.
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
-      `settings.txt` in the same folder if it is there, and give the light one color, not the
+      `settings.ini` in `%APPDATA%\MyGearPanel` if it is there, and give the light one color, not the
       rainbow, with Fn on the keyboard or on the page of its maker (close that again). Start
       MyGearPanel and open the tab "Lighting": it asks for a color, none is chosen, and the
       effects, the brightness, the speed and the direction cannot be changed. The keyboard

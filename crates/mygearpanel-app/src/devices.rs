@@ -838,10 +838,20 @@ const fn local_time(unix: u64) -> u64 {
     unix
 }
 
-/// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\mygearpanel.log`,
+/// The name of the folder for the backups.
+const BACKUP_FOLDER: &str = "backups";
+
+/// Returns the folder for the backups, `%APPDATA%\MyGearPanel\backups`, or `None` if
+/// `APPDATA` is not set or empty.
+fn backup_folder() -> Option<PathBuf> {
+    app_data_folder().map(|folder| folder.join(BACKUP_FOLDER))
+}
+
+/// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\logs\mygearpanel.log`,
 /// or `None` if `APPDATA` is not set or empty.
 ///
-/// It lies next to the settings and not in `%LOCALAPPDATA%\MyGearPanel`: that is
+/// The logs have a folder of their own, which is opened for a bug report. It lies
+/// next to the settings and not in `%LOCALAPPDATA%\MyGearPanel`: that is
 /// the install folder, and the installer takes any file in it for an installed
 /// MyGearPanel.
 ///
@@ -849,7 +859,7 @@ const fn local_time(unix: u64) -> u64 {
 /// one before, and started anew.
 #[must_use]
 pub fn log_path() -> Option<PathBuf> {
-    app_data_file("mygearpanel.log")
+    app_data_folder().map(|folder| folder.join("logs").join("mygearpanel.log"))
 }
 
 /// The diagnostic log: one line per device event, rescan result and
@@ -3173,8 +3183,8 @@ pub fn spawn(
         inbox,
         Files {
             settings: path,
-            batteries: app_data_file("battery.txt"),
-            backups: app_data_folder(),
+            batteries: app_data_file("battery.dat"),
+            backups: backup_folder(),
             log: log_path(),
         },
         (oled_configs, control_configs),
@@ -3198,9 +3208,9 @@ pub fn spawn_simulated(
         proxy,
         inbox,
         Files {
-            settings: Some(folder.join("settings.txt")),
-            batteries: Some(folder.join("battery.txt")),
-            backups: Some(folder.to_owned()),
+            settings: Some(folder.join("settings.ini")),
+            batteries: Some(folder.join("battery.dat")),
+            backups: Some(folder.join(BACKUP_FOLDER)),
             log: None,
         },
         (BTreeMap::new(), BTreeMap::new()),
@@ -4104,7 +4114,7 @@ mod tests {
         }
 
         fn file(&self) -> PathBuf {
-            self.0.join("settings.txt")
+            self.0.join("settings.ini")
         }
     }
 
@@ -4538,15 +4548,18 @@ mod tests {
     }
 
     #[test]
-    fn log_lies_in_the_folder_of_the_preferences() {
+    fn log_and_backups_have_folders_of_their_own_beside_the_preferences() {
         let preferences = Preferences::default_path();
+        let folder = preferences.as_deref().and_then(Path::parent);
 
         let log = log_path();
+        let backups = backup_folder();
 
         assert_eq!(
-            log.as_deref().and_then(Path::parent),
-            preferences.as_deref().and_then(Path::parent)
+            log,
+            folder.map(|it| it.join("logs").join("mygearpanel.log"))
         );
+        assert_eq!(backups, folder.map(|it| it.join("backups")));
     }
 
     #[test]
@@ -5227,7 +5240,7 @@ mod tests {
         // A file where the folder of the settings file should be.
         let blocker = dir.0.join("blocker");
         fs::write(&blocker, "").unwrap();
-        let mut harness = Harness::new(&blocker.join("settings.txt"), saved_store());
+        let mut harness = Harness::new(&blocker.join("settings.ini"), saved_store());
         let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
         harness.will_find(vec![device]);
         harness.worker.start(harness.start);
@@ -5273,7 +5286,7 @@ mod tests {
     /// folder of the settings file should be; returned with the time of the try.
     fn harness_after_a_failed_save(blocker: &Path) -> (Harness, Duration) {
         fs::write(blocker, "").unwrap();
-        let mut harness = Harness::new(&blocker.join("settings.txt"), saved_store());
+        let mut harness = Harness::new(&blocker.join("settings.ini"), saved_store());
         let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
         harness.will_find(vec![device]);
         harness.worker.start(harness.start);
@@ -14614,7 +14627,7 @@ mod tests {
         state.lock().unwrap().stored = Some(STORED);
         let folder = dir.0.join("backups");
         harness.worker.set_backup_folder(folder.clone());
-        let file = folder.join("keyboard-backup-0c45-80cc.txt");
+        let file = folder.join("keyboard-0c45-80cc.bak");
         (harness, state, file)
     }
 
@@ -14692,8 +14705,8 @@ mod tests {
             let dir = TempDir::new("backup-damaged");
             let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
-            let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
-            let third = file.with_file_name("keyboard-backup-0c45-80cc-3.txt");
+            let second = file.with_file_name("keyboard-0c45-80cc-2.bak");
+            let third = file.with_file_name("keyboard-0c45-80cc-3.bak");
             fs::write(&file, content).unwrap();
             fs::write(&second, content).unwrap();
 
@@ -14712,7 +14725,7 @@ mod tests {
         let dir = TempDir::new("backup-second-file");
         let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
+        let second = file.with_file_name("keyboard-0c45-80cc-2.bak");
         fs::write(&file, "").unwrap();
         fs::write(&second, STORED).unwrap();
 
@@ -15647,7 +15660,7 @@ mod tests {
     fn battery_read_at_the_exit_is_in_the_file_for_the_next_run() {
         let dir = TempDir::new("battery-exit");
         let (mut harness, _) = battery_harness(&dir);
-        let path = dir.0.join("battery.txt");
+        let path = dir.0.join("battery.dat");
         harness
             .worker
             .set_battery_history(BatteryHistory::load(&path, 0));

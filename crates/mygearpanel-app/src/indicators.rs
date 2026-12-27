@@ -2,7 +2,7 @@
 //! over the user's colors and effects.
 //!
 //! Pure rules: which key an indicator is on, its color and how the choice is
-//! written in `app.txt`. The device worker knows the states.
+//! written in `app.ini`. The device worker knows the states.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -154,7 +154,7 @@ impl Default for Indicators {
     }
 }
 
-/// As in `app.txt`: `caps_lock shortcut_lock`, or nothing.
+/// As in `app.ini`: `caps_lock shortcut_lock`, or nothing.
 impl fmt::Display for Indicators {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let chosen = self.chosen.iter().map(|indicator| indicator.as_key());

@@ -1,6 +1,6 @@
 //! The options of the app itself, as opposed to the settings of a device.
 //!
-//! They live in a small text file, `%APPDATA%\MyGearPanel\app.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\app.ini`, one
 //! `key = value` per line:
 //!
 //! ```text
@@ -138,11 +138,11 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    /// Returns the path of the file, `%APPDATA%\MyGearPanel\app.txt`, or `None`
+    /// Returns the path of the file, `%APPDATA%\MyGearPanel\app.ini`, or `None`
     /// if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        app_data_file("app.txt")
+        app_data_file("app.ini")
     }
 
     /// Loads the file. A missing or unreadable file gives the defaults, a
@@ -1367,7 +1367,7 @@ mod tests {
         fs::write(&blocker, "").unwrap();
         let (failures, failed) = mpsc::channel();
         let (sender, receiver) = mpsc::channel();
-        let file = DataFile::new(blocker.join("app.txt"));
+        let file = DataFile::new(blocker.join("app.ini"));
 
         let handle = spawn_saver(file, receiver, move |kind| failures.send(kind).unwrap()).unwrap();
         sender.send(Preferences::default()).unwrap();
@@ -1384,7 +1384,7 @@ mod tests {
         let blocker =
             std::env::temp_dir().join(format!("mygearpanel-{name}-{}", std::process::id()));
         fs::write(&blocker, "").unwrap();
-        let path = blocker.join("app.txt");
+        let path = blocker.join("app.ini");
         let (failures, failed) = mpsc::channel();
         let (sender, receiver) = mpsc::channel();
         let preferences = Preferences {
@@ -1439,7 +1439,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("mygearpanel-prefs-saver-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let path = folder.join("app.txt");
+        let path = folder.join("app.ini");
         let mut preferences = Preferences::default();
 
         let (sender, receiver) = mpsc::channel();
@@ -1487,7 +1487,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("mygearpanel-prefs-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let path = folder.join("MyGearPanel").join("app.txt");
+        let path = folder.join("MyGearPanel").join("app.ini");
         let mut preferences = Preferences::parse("future = 1\n");
         preferences.close_to_tray = false;
         preferences.set_show_on_taskbar(MOUSE, false);
