@@ -872,6 +872,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         connection: Some(Connection::Wired),
         last_connection: Connection::Wired,
         keeps_settings: false,
+        takes_settings: true,
         restarts: false,
         layout: None,
         control: None,

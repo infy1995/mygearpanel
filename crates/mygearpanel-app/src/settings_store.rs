@@ -241,6 +241,7 @@ const fn kind_name(kind: SettingKind) -> &'static str {
 const fn connection_name(connection: Connection) -> &'static str {
     match connection {
         Connection::Wireless => "wireless",
+        Connection::Bluetooth => "bluetooth",
         Connection::Wired => "wired",
     }
 }
@@ -330,9 +331,13 @@ fn kind_from_name(name: &str) -> Option<SettingKind> {
 }
 
 fn connection_from_name(name: &str) -> Option<Connection> {
-    [Connection::Wireless, Connection::Wired]
-        .into_iter()
-        .find(|connection| connection_name(*connection) == name)
+    [
+        Connection::Wireless,
+        Connection::Bluetooth,
+        Connection::Wired,
+    ]
+    .into_iter()
+    .find(|connection| connection_name(*connection) == name)
 }
 
 fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
@@ -496,6 +501,11 @@ mod tests {
             KEY,
             Setting::PollingRate(PollingRate::Hz4000),
             Some(Connection::Wired),
+        );
+        store.set(
+            KEY,
+            Setting::PollingRate(PollingRate::Hz1000),
+            Some(Connection::Bluetooth),
         );
         let keyboard = DeviceKey::new(0x1038, 0x1610);
         store.set(

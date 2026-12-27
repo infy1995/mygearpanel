@@ -225,7 +225,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let power = match slot.connection {
                 _ if battery.charging => PowerState::Charging,
                 Connection::Wired => PowerState::Cable,
-                Connection::Wireless => PowerState::Battery,
+                Connection::Wireless | Connection::Bluetooth => PowerState::Battery,
             };
             (battery.percent, power)
         });

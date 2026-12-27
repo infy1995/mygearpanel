@@ -97,7 +97,7 @@ pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
             Some((strings.battery_level)(battery.percent, battery.charging))
         }
         (Some(Connection::Wired), None) => Some(strings.connection_cable.to_owned()),
-        (Some(Connection::Wireless), None) => None,
+        (Some(Connection::Wireless | Connection::Bluetooth), None) => None,
     }
 }
 
@@ -116,6 +116,7 @@ pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
         }
         Some(Connection::Wired) => strings.connection_cable,
         Some(Connection::Wireless) => strings.connection_wireless,
+        Some(Connection::Bluetooth) => strings.connection_bluetooth,
     };
     let battery = view
         .battery

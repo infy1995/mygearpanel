@@ -450,6 +450,8 @@ pub struct Strings {
     /// Connection of a device through the wireless receiver, under its name:
     /// "Wireless receiver".
     pub connection_wireless: &'static str,
+    /// Connection of a device over Bluetooth, under its name: "Bluetooth".
+    pub connection_bluetooth: &'static str,
     /// Connection of a device with a cable, in the sidebar and under its
     /// name: "Cable".
     pub connection_cable: &'static str,

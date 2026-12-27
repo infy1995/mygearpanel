@@ -40,7 +40,9 @@ fn render(models: &[Model]) -> String {
         let pid = model.product_id;
         let connection = match model.connection {
             Connection::Wired => format!("cable (USB `1038:{pid:04X}`)"),
-            Connection::Wireless => format!("USB transmitter (USB `1038:{pid:04X}`)"),
+            Connection::Wireless | Connection::Bluetooth => {
+                format!("USB transmitter (USB `1038:{pid:04X}`)")
+            }
         };
         let settings = match model.kind {
             DeviceKind::Keyboard => KEYBOARD_SETTINGS,

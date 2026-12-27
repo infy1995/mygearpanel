@@ -318,6 +318,9 @@ pub struct DeviceView {
     pub last_connection: Connection,
     /// Whether it stores its settings itself.
     pub keeps_settings: bool,
+    /// Whether its settings can be changed on `last_connection`
+    /// ([`Device::takes_settings`]).
+    pub takes_settings: bool,
     /// Whether it is away because of a change of its polling rate, and is
     /// expected back in a moment.
     pub restarts: bool,
@@ -337,6 +340,12 @@ pub struct DeviceView {
 }
 
 impl DeviceView {
+    /// Tells whether its settings can be changed now.
+    #[must_use]
+    pub const fn can_change(&self) -> bool {
+        self.connection.is_some() && self.takes_settings
+    }
+
     /// Returns the layout of a keyboard that MyGearPanel can control.
     #[must_use]
     pub fn controlled_layout(&self) -> Option<&'static KeyboardLayout> {
@@ -916,6 +925,26 @@ struct Company {
     read: Option<Instant>,
 }
 
+/// What a device allows with its settings on its connection
+/// ([`Device::takes_settings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsAccess {
+    /// They can be read and changed.
+    Open,
+    /// They can only be shown as they were read on another connection.
+    Closed,
+}
+
+impl SettingsAccess {
+    fn of(device: &dyn Device) -> Self {
+        if device.takes_settings() {
+            Self::Open
+        } else {
+            Self::Closed
+        }
+    }
+}
+
 /// One device the worker knows, connected or not.
 struct Slot {
     key: DeviceKey,
@@ -936,6 +965,8 @@ struct Slot {
     /// `None`: its settings are saved here. Only a light that it stores is saved
     /// too.
     kept: Option<Vec<Setting>>,
+    /// Whether its settings can be changed on this connection.
+    access: SettingsAccess,
     /// The next question for a device that must be asked, or for the level that a
     /// device does not report; `None`: it reports everything.
     ask: Option<NextQuestion>,
@@ -999,6 +1030,23 @@ impl Slot {
     fn is_silent(&self) -> bool {
         !self.connected
             && (self.reports_waking() || self.device.is_some() && self.is_asked_for_level())
+    }
+
+    /// Takes over a new handle of the device while it is still asleep: it keeps what
+    /// it told when it was awake.
+    fn take_silent(
+        &mut self,
+        device: Box<dyn Device + Send>,
+        ask: Option<NextQuestion>,
+        look_at: Option<Instant>,
+    ) {
+        if self.device.is_none() {
+            // Found anew, not by another look.
+            self.look_at = look_at;
+        }
+        self.device = Some(device);
+        self.lost_since = None;
+        self.ask = ask;
     }
 
     /// Tells whether some keys of a keyboard may not type.
@@ -1782,6 +1830,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn check_change(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
         check(setting, &slot.capabilities, &slot.supported)?;
+        if slot.connected && slot.access == SettingsAccess::Closed {
+            return Err(Error::UnsupportedSetting(setting.kind()));
+        }
         // Its vendor application would lose its answers to us.
         if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
             self.check_vendor_apps(self.now);
@@ -2212,16 +2263,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let may_be_awake = device.is_waiting() && device.reports_waking();
         let look_at = may_be_awake.then(|| self.now + LOOK_AGAIN_AFTER);
         if waiting && let Some(index) = index {
-            // Still asleep: only the handle changes, the device keeps what
-            // it told when it was awake.
-            let slot = &mut self.slots[index];
-            if slot.device.is_none() {
-                // Found anew, not by another look.
-                slot.look_at = look_at;
-            }
-            slot.device = Some(device);
-            slot.lost_since = None;
-            slot.ask = ask;
+            self.slots[index].take_silent(device, ask, look_at);
             self.events_waiting = true;
             return;
         }
@@ -2257,6 +2299,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // A failed read says nothing: keep what the slot knew.
                 Some(Err(_)) => index.and_then(|index| self.slots[index].battery),
             },
+            access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
             kept: device.keeps_settings().then(|| {
                 index
@@ -2716,6 +2759,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
                 keeps_settings: slot.kept.is_some(),
+                takes_settings: slot.access == SettingsAccess::Open,
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
                 layout: slot.layout,
@@ -3091,11 +3135,18 @@ fn check(
     dpis.into_iter().try_for_each(|dpi| range.check(kind, dpi))
 }
 
-/// Tells whether a device that is held on `held` has moved to its cable, because
-/// it was `found` there. Its cable is a device of its own, which is only there while
-/// the keyboard uses it, so it counts more than what its receiver said last.
+/// Tells whether a device that is held on `held` has moved, because it was `found`
+/// on another connection. On the cable and on Bluetooth it is a device of its own,
+/// which is only there while the keyboard uses it, so it counts more than what its
+/// receiver said last. The cable counts more than Bluetooth, whose end may be told late.
 const fn moved(held: Connection, found: Connection) -> bool {
-    matches!((held, found), (Connection::Wireless, Connection::Wired))
+    matches!(
+        (held, found),
+        (
+            Connection::Wireless,
+            Connection::Wired | Connection::Bluetooth
+        ) | (Connection::Bluetooth, Connection::Wired)
+    )
 }
 
 /// Tells whether `error` means the device stopped answering, so it counts
@@ -3305,7 +3356,7 @@ mod tests {
                 ),
                 polling_rates: match self.connection {
                     Connection::Wireless => vec![PollingRate::Hz1000, PollingRate::Hz8000],
-                    Connection::Wired => vec![PollingRate::Hz1000],
+                    Connection::Wired | Connection::Bluetooth => vec![PollingRate::Hz1000],
                 },
                 battery: true,
                 oled: None,
@@ -4007,7 +4058,7 @@ mod tests {
     fn saved_settings(connection: Connection) -> Vec<Setting> {
         let rate = match connection {
             Connection::Wireless => PollingRate::Hz8000,
-            Connection::Wired => PollingRate::Hz1000,
+            Connection::Wired | Connection::Bluetooth => PollingRate::Hz1000,
         };
         vec![
             Setting::DpiXy {
@@ -12353,6 +12404,10 @@ mod tests {
             self.state.lock().unwrap().stored.is_some()
         }
 
+        fn takes_settings(&self) -> bool {
+            self.connection != Connection::Bluetooth
+        }
+
         fn is_waiting(&self) -> bool {
             self.waiting
         }
@@ -14686,6 +14741,14 @@ mod tests {
     /// Starts a worker with the file in `dir` as an earlier run left it, and with
     /// an awake keyboard that shows `light`.
     fn light_harness(dir: &TempDir, light: &str) -> (Harness, Arc<Mutex<SleeperState>>) {
+        light_harness_on(Connection::Wireless, dir, light)
+    }
+
+    fn light_harness_on(
+        connection: Connection,
+        dir: &TempDir,
+        light: &str,
+    ) -> (Harness, Arc<Mutex<SleeperState>>) {
         let state = Arc::new(Mutex::new(SleeperState {
             percent: 80,
             light: Some(light.parse().unwrap()),
@@ -14694,7 +14757,7 @@ mod tests {
         }));
         let store = SettingsStore::load(&dir.file()).content;
         let mut harness = Harness::new(&dir.file(), store);
-        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        harness.will_find(vec![FakeSleeper::boxed(connection, &state)]);
         harness.worker.start(harness.start);
         harness.turn_at(Duration::ZERO);
         (harness, state)
@@ -14742,6 +14805,49 @@ mod tests {
             let store = SettingsStore::load(&self.path).content;
             store.get(SLEEPER_KEY, SettingKind::StoredLight, None)
         }
+    }
+
+    #[test]
+    fn change_is_not_sent_where_settings_cannot_be_changed() {
+        let dir = TempDir::new("light-bluetooth");
+        let (mut harness, _state) = light_harness(&dir, "on snow 100 3 - rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+        harness.turn_at_second(60);
+        drop(harness);
+        let saved = std::fs::read_to_string(dir.file()).unwrap();
+        assert!(saved.contains("00ccff"), "{saved}");
+        let (mut harness, state) =
+            light_harness_on(Connection::Bluetooth, &dir, "on wave 100 3 right 00ccff");
+        take_requests(&state);
+        let view = harness.last_view().unwrap();
+        assert!(view.connection.is_some() && !view.can_change());
+        harness.take_messages();
+
+        harness.change_light("on wave 100 3 right ff0000", 1);
+        harness.turn_at_second(60);
+
+        assert!(!take_requests(&state).contains(&"apply"));
+        let reasons: Vec<FailureReason> = failures(&harness.take_messages())
+            .iter()
+            .map(|failure| failure.reason)
+            .collect();
+        assert_eq!(reasons, [FailureReason::Unsupported]);
+        assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), saved);
+    }
+
+    #[test]
+    fn moved_goes_from_the_receiver_over_bluetooth_to_the_cable() {
+        use Connection::{Bluetooth, Wired, Wireless};
+        let all = [Wireless, Bluetooth, Wired];
+
+        let moves: Vec<_> = all
+            .into_iter()
+            .flat_map(|held| all.map(|found| (held, found)))
+            .filter(|&(held, found)| moved(held, found))
+            .collect();
+
+        let wanted = [(Wireless, Bluetooth), (Wireless, Wired), (Bluetooth, Wired)];
+        assert_eq!(moves, wanted);
     }
 
     #[test]

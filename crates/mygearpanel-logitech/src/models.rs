@@ -93,7 +93,7 @@ pub fn is_hidpp_long_collection(vendor_id: u16, usage_page: u16, usage: u16) -> 
 pub fn model_for(product_id: u16, connection: Connection) -> Model {
     let known = MODELS.iter().find(|model| match connection {
         Connection::Wired => model.wired_pid == Some(product_id),
-        Connection::Wireless => model.wireless_pid == Some(product_id),
+        Connection::Wireless | Connection::Bluetooth => model.wireless_pid == Some(product_id),
     });
     match (known, connection) {
         (Some(model), _) => *model,
@@ -101,7 +101,7 @@ pub fn model_for(product_id: u16, connection: Connection) -> Model {
             wired_pid: Some(product_id),
             ..UNTESTED_MOUSE
         },
-        (None, Connection::Wireless) => Model {
+        (None, Connection::Wireless | Connection::Bluetooth) => Model {
             wireless_pid: Some(product_id),
             ..UNTESTED_MOUSE
         },

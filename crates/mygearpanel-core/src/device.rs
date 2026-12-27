@@ -36,6 +36,8 @@ pub struct DeviceInfo {
 pub enum Connection {
     /// Through a radio receiver.
     Wireless,
+    /// Over Bluetooth, without a receiver of its own.
+    Bluetooth,
     /// Through a cable.
     Wired,
 }
@@ -213,6 +215,14 @@ pub trait Device {
     /// is `false`.
     fn keeps_settings(&self) -> bool {
         false
+    }
+
+    /// Tells whether settings can be changed on the connection it has now. If not,
+    /// the caller sends none, and [`Self::read`] fails with
+    /// [`Error::Protocol`](crate::Error::Protocol): what was read on another
+    /// connection still holds. The default is `true`.
+    fn takes_settings(&self) -> bool {
+        true
     }
 
     /// Reads what the device has stored in the blocks that this driver knows how

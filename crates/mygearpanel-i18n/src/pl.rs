@@ -189,6 +189,7 @@ pub(crate) const PL: Strings = Strings {
     gallery_subtitle: "Wszystkie wspólne elementy mygearpanel-ui z przykładowymi wartościami",
     gallery_tabs: ["Przegląd", "Wydajność", "Podświetlenie", "Przyciski"],
     connection_wireless: "Odbiornik bezprzewodowy",
+    connection_bluetooth: "Bluetooth",
     connection_cable: "Kabel",
     sensitivity: "Czułość",
     exact_value: "Dokładna wartość",

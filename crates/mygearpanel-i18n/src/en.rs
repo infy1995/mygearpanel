@@ -185,6 +185,7 @@ pub(crate) const EN: Strings = Strings {
     gallery_subtitle: "Every reusable element of mygearpanel-ui, with sample values",
     gallery_tabs: ["Overview", "Performance", "Lighting", "Buttons"],
     connection_wireless: "Wireless receiver",
+    connection_bluetooth: "Bluetooth",
     connection_cable: "Cable",
     sensitivity: "Sensitivity",
     exact_value: "Exact value",

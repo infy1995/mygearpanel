@@ -567,7 +567,7 @@ pub fn decode_rate(params: &[u8]) -> Result<PollingRate> {
 pub fn encode_get_rate(connection: Connection) -> [u8; 1] {
     match connection {
         Connection::Wired => [RATE_CONNECTION_WIRED],
-        Connection::Wireless => [RATE_CONNECTION_WIRELESS],
+        Connection::Wireless | Connection::Bluetooth => [RATE_CONNECTION_WIRELESS],
     }
 }
 

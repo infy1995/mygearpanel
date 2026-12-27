@@ -335,6 +335,7 @@ fn list(devices: &mut Devices) -> String {
             let connection = match device.connection() {
                 Connection::Wired => "wired",
                 Connection::Wireless => "wireless",
+                Connection::Bluetooth => "bluetooth",
             };
             format!(
                 "{:04x}:{:04x}  {:?}  {}  {connection}  {battery}",
