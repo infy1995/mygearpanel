@@ -14,8 +14,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
+    Banner, Button, Card, Choices, HelpButton, Label, MapPart, NumberField, PartMap, PixelScreen,
+    Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -28,8 +28,9 @@ use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, preview as moving_lights};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
+use crate::part_colors::{PickingCard, common_color, picked_head_end, views_head};
 use crate::profiles::{ControlProfiles, ProfileMsg};
-use crate::selection::{DrawingMsg, PartGroup, Selection};
+use crate::selection::Selection;
 use crate::setting_rows::{
     HeldKey, device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
     wide_groups_width, with_help,
@@ -631,29 +632,17 @@ pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static 
     }
 }
 
-/// Returns the color of the parts of `picked` on the keyboard, or of all if there
-/// are none. The card starts from the first of several colors, for all parts from
-/// the one that they have without a color of their own.
+/// Returns the color of the parts of `picked` on a keyboard that MyGearPanel
+/// controls, or of all if there are none.
 pub(crate) fn color_of_parts(
     layout: &KeyboardLayout,
     control: &ControlConfig,
     picked: &BTreeSet<PartId>,
 ) -> CurrentColor {
-    let mut colors = layout
-        .parts()
-        .filter(|part| picked.is_empty() || picked.contains(&part.id))
-        .map(|part| control.color_of(part.id));
-    let first = colors.next();
-    let selected = first.filter(|first| colors.all(|color| color == *first));
-    let start = selected.unwrap_or_else(|| {
-        let first = picked.first();
-        first.map_or(control.color, |&part| control.color_of(part))
-    });
-    CurrentColor { selected, start }
+    common_color(layout, picked, control.color, |part| control.color_of(part))
 }
 
-/// Returns the card with the drawing and what helps to pick on it: the parts
-/// often picked together, and the way back from a color.
+/// Returns the card with the drawing of the lights, to pick parts on it.
 fn drawing_card(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
@@ -698,39 +687,15 @@ fn drawing_card(
                 map
             }
         }
-    }
-    .enabled(enabled);
-    let map = if enabled {
-        let is_empty = picked.is_empty();
-        map.cursor(selection.cursor())
-            .on_pick(move |pick| {
-                (pick != MapPick::Clear || !is_empty)
-                    .then_some(Msg::Drawing(DrawingMsg::Pick(pick)))
-            })
-            .key("keyboard")
-    } else {
-        map.into()
     };
-    let mut row: Vec<Element<Msg>> = PartGroup::ALL
-        .into_iter()
-        .map(|group| {
-            let name = match group {
-                PartGroup::Wasd => "WASD",
-                PartGroup::Letters => strings.group_letters,
-                PartGroup::Arrows => strings.group_arrows,
-                PartGroup::GKeys => strings.g_keys,
-                PartGroup::Edge => strings.group_edge,
-            };
-            button_when(enabled, name, Msg::Drawing(DrawingMsg::PickGroup(group)))
-        })
-        .collect();
-    row.push(Element::spacer());
-    if selection.can_undo() && lights.view() == LightsView::Colors {
-        let undo = Msg::Drawing(DrawingMsg::UndoColor);
-        row.push(button_when(enabled, strings.undo, undo));
-    }
-    row.push(help_button(HelpTopic::KeyColors, strings.key_colors_hint, state.help).into());
-    Card::new().child(map).child(titled_row(row)).into()
+    let card = PickingCard {
+        map,
+        selection,
+        shows_undo: selection.can_undo() && lights.view() == LightsView::Colors,
+        enabled,
+        help: state.help,
+    };
+    card.view(strings)
 }
 
 /// Returns the choices of the user with the color that is being dragged, only for the
@@ -761,27 +726,6 @@ fn drawn_choice(
     })
 }
 
-/// Returns the line that says what a color is for.
-fn selection_text(
-    layout: &KeyboardLayout,
-    control: &ControlConfig,
-    selection: &Selection,
-    strings: &Strings,
-) -> String {
-    let picked = selection.parts();
-    let name = layout.parts().find(|part| picked.contains(&part.id));
-    let text = match (picked.len(), name) {
-        (0, _) | (_, None) => strings.whole_keyboard.to_owned(),
-        (1, Some(part)) if part.kind == PartKind::Edge => strings.group_edge.to_owned(),
-        (1, Some(part)) => part_label(part.label, strings).to_owned(),
-        (count, _) => (strings.parts_selected)(count),
-    };
-    if color_of_parts(layout, control, picked).selected.is_none() {
-        return format!("{text} · {}", strings.several_colors);
-    }
-    text
-}
-
 /// Returns a button that works while `enabled`.
 pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
     let button = Button::secondary(name);
@@ -810,41 +754,27 @@ fn lights_card(
     let help = state.help;
     let enabled = view.connection.is_some();
     let shown = lights.view();
-    let mut views = vec![
-        (strings.effect_colors, LightsView::Colors),
-        (strings.effect, LightsView::Effect),
-    ];
-    if offered_indicators(view, layout).next().is_some() {
-        views.push((strings.indicators, LightsView::Indicators));
-    }
-    let selected = views.iter().position(|&(_, view)| view == shown);
-    let options = views
-        .into_iter()
-        .map(|(name, view)| (name.to_owned(), Msg::ShowLights(view)));
-    let mut head = vec![
-        Choices::new(options, selected.unwrap_or(usize::MAX)).into(),
-        Element::spacer(),
-    ];
-    match shown {
+    let indicators = offered_indicators(view, layout).next();
+    let indicators = indicators.map(|_| LightsView::Indicators);
+    let views = [LightsView::Colors, LightsView::Effect];
+    let views = views.into_iter().chain(indicators);
+    let end = match shown {
         LightsView::Colors => {
-            let text = selection_text(layout, control, selection, strings);
-            head.push(Label::new(text).role(TextRole::Muted).into());
-            if !selection.parts().is_empty() {
-                let clear = Msg::Drawing(DrawingMsg::Pick(MapPick::Clear));
-                head.push(button_when(enabled, strings.deselect, clear));
-            }
+            let picked = selection.parts();
+            let is_mixed = color_of_parts(layout, control, picked).selected.is_none();
+            picked_head_end(layout, picked, is_mixed, enabled, strings)
         }
         LightsView::Effect => {
             let button = help_button(HelpTopic::Effects, strings.effects_hint, help);
             // The card above has such a button too.
-            head.push(Element::from(button).key("effects help"));
+            vec![Element::from(button).key("effects help")]
         }
         LightsView::Indicators => {
             let button = help_button(HelpTopic::Indicators, strings.indicators_hint, help);
             // The card above has such a button too.
-            head.push(Element::from(button).key("indicators help"));
+            vec![Element::from(button).key("indicators help")]
         }
-    }
+    };
     let body = match shown {
         LightsView::Colors => picked_color_rows(view, layout, lights, brightness, state, strings),
         LightsView::Effect => {
@@ -859,7 +789,8 @@ fn lights_card(
         }
         LightsView::Indicators => indicator_rows(view, layout, control, strings),
     };
-    Card::new().child(titled_row(head)).child(body).into()
+    let head = views_head(views, shown, end, strings);
+    Card::new().child(head).child(body).into()
 }
 
 /// Returns the indicators that work on the keyboard `view`.
@@ -945,23 +876,9 @@ fn picked_color_rows(
         enabled: view.can_change(),
         held: HeldKey::Repeats,
     };
-    let shown = brightness(view).map(|_| shown);
-    color_rows(view.key, &card, shown, strings)
-}
-
-/// Returns the rows of `card` and the `brightness` of the keyboard `key`, if there
-/// is one. It stands above the ready colors, as the card grows with the first color
-/// used last.
-fn color_rows(
-    key: DeviceKey,
-    card: &ColorCard<'_>,
-    brightness: Option<Brightness>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let brightness = brightness.map(|shown| brightness_control(key, shown, card.enabled, strings));
-    let rows = brightness.into_iter().chain(card.swatches(strings));
-    let rows = rows.collect();
-    row_groups(vec![vec![card.picker()], rows])
+    let brightness =
+        brightness(view).map(|_| brightness_control(view.key, shown, card.enabled, strings));
+    card.groups(brightness, strings)
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.
@@ -1013,8 +930,11 @@ fn lighting_card(
         caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
     let modes = Choices::new(modes, selected_mode).enabled(enabled);
     if view.layout.is_some() && caps.static_color {
-        let brightness = has_brightness.then_some(state.brightness);
-        let rows = || color_rows(key, &colors, brightness, strings);
+        let brightness = || {
+            has_brightness
+                .then(|| brightness_control(key, state.brightness, colors.enabled, strings))
+        };
+        let rows = || colors.groups(brightness(), strings);
         let mut head = vec![modes.into(), Element::spacer()];
         let body = if is_static {
             rows()

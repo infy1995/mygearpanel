@@ -2514,6 +2514,38 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
 }
 
 #[test]
+fn keyboard_drawing_of_a_lost_keyboard_shows_the_selection_and_takes_no_picks() {
+    let mut keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard.clone()]);
+    let strings = app.strings();
+    let drawing = |app: &TestApp| {
+        let root = app.program.root();
+        let ids = root.clickable_ids().into_iter();
+        let sends = |id| matches!(root.message(id), Some(Msg::Drawing(_)));
+        ids.filter(|&id| sends(id) || root.is_pickable(id)).count()
+    };
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.click("W");
+    app.click("A");
+    let paint = ControlChange::Paint(
+        app.model().selection.parts().clone(),
+        RgbColor::new(255, 0, 0),
+    );
+    app.worker(Msg::ChangeControl(key, paint));
+    assert_eq!(app.clickables("W").len(), 1);
+    assert!(drawing(&app) > 0);
+
+    keyboard.connection = None;
+    app.worker(Msg::DevicesChanged(vec![keyboard]));
+
+    assert!(app.shows(strings.undo) && app.shows(strings.deselect));
+    assert!(app.shows(&(strings.parts_selected)(2)));
+    assert_eq!(app.clickables("W"), []);
+    assert_eq!(drawing(&app), 0, "no button and no part of the drawing");
+}
+
+#[test]
 fn keyboard_oled_switch_toggles_by_mouse_and_keyboard() {
     let keyboard = steelseries_keyboard();
     let key = keyboard.key;

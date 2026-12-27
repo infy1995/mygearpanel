@@ -17,7 +17,7 @@ use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
-use crate::setting_rows::{HeldKey, named_row, titled_row};
+use crate::setting_rows::{HeldKey, named_row, row_groups, titled_row};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -345,5 +345,13 @@ impl ColorCard<'_> {
         let mut rows = vec![self.picker()];
         rows.extend(self.swatches(strings));
         rows
+    }
+
+    /// Returns all rows of the card in two groups, with the row for the `brightness`
+    /// if there is one. It stands above the ready colors, as the card grows with the
+    /// first color used last.
+    pub fn groups(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
+        let rows = brightness.into_iter().chain(self.swatches(strings));
+        row_groups(vec![vec![self.picker()], rows.collect()])
     }
 }

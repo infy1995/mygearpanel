@@ -68,6 +68,7 @@ pub mod macros;
 pub mod mouse_page;
 pub mod oled;
 pub mod options;
+mod part_colors;
 pub mod preferences;
 pub mod profiles;
 pub mod sample;
