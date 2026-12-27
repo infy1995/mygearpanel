@@ -133,6 +133,22 @@ pub(crate) fn titled_row(parts: Vec<Element<Msg>>) -> Element<Msg> {
     Element::row(parts).spacing(Space::S).align(Align::Center)
 }
 
+/// Returns `text` as an explanation or a note.
+pub(crate) fn muted(text: &str) -> Element<Msg> {
+    Label::new(text).role(TextRole::Muted).into()
+}
+
+/// Returns `line` in the middle of the place it gets.
+pub(crate) fn centered(line: Vec<Element<Msg>>) -> Element<Msg> {
+    let ends = |mut line: Vec<Element<Msg>>| {
+        line.insert(0, Element::spacer());
+        line.push(Element::spacer());
+        line
+    };
+    let line = titled_row(ends(line));
+    Element::column(ends(vec![line]))
+}
+
 /// Returns a slider with a number field for a `value` from 0 to 100, after
 /// its `name` and the unit. The unit is there and not in the field, so all
 /// fields of a card are equally wide.

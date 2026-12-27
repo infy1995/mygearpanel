@@ -2435,7 +2435,14 @@ fn keyboard_wheel_is_turned_and_pressed_and_nothing_moves() {
 
     app.click(strings.wheel_pressing);
     assert!(!app.shows(strings.wheel_zoom));
-    for kind in ActionKind::ALL {
+    for kind in [
+        ActionKind::Usual,
+        ActionKind::Press,
+        ActionKind::Macro,
+        ActionKind::Media,
+        ActionKind::Keyboard,
+        ActionKind::Nothing,
+    ] {
         app.worker(Msg::Keys(KeysMsg::Open(kind)));
         assert_eq!(height(&app), before, "{kind:?}");
     }

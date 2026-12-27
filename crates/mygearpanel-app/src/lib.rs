@@ -63,6 +63,7 @@ mod headset_page;
 pub mod indicators;
 pub mod key_actions;
 pub mod key_editor;
+mod key_names;
 pub mod keyboard_page;
 mod keys_page;
 mod light_preview;

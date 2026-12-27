@@ -6,8 +6,7 @@
 //! tallest content. Only a choice there is sent to the keyboard.
 
 use mygearpanel_core::{
-    DebounceLevel, KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId, PartKind, PartLabel,
-    Setting,
+    DebounceLevel, KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId, Setting,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Banner, Button, Card, Label, Span, SpanRow, Steps, Tile, Tiles};
@@ -16,12 +15,13 @@ use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 use crate::app::{HelpTopic, Msg};
 use crate::devices::{DeviceView, PairChange};
 use crate::key_actions::key_parts;
+use crate::key_names::{full_name, is_typing_key, key_part};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
     settings_notice,
 };
 use crate::pair_pick::{PairPick, PairsMsg, PickedKeys, Refusal, ShownPair, ShownPairs};
-use crate::setting_rows::{device_page, titled_row, warning, with_help};
+use crate::setting_rows::{centered, device_page, muted, titled_row, warning, with_help};
 
 /// The rules in the order of their tiles.
 const RULES: [PairRule; 4] = [
@@ -30,9 +30,6 @@ const RULES: [PairRule; 4] = [
     PairRule::Second,
     PairRule::Neither,
 ];
-
-/// The keys of the number pad, whose labels are on other keys too.
-const NUMBER_PAD: std::ops::RangeInclusive<u8> = 84..=99;
 
 /// When two keys are held on the picture of a rule, as parts of its width: one goes
 /// down before the other and up after it. First the one, then the other is earlier.
@@ -145,33 +142,6 @@ fn working(rule: PairRule) -> Vec<(usize, f32, f32)> {
         }
     }
     works
-}
-
-/// Returns the name of `part` in a sentence: a label that is short to fit on a key is
-/// spelled out, and one that is on two keys says which of them it is.
-fn full_name(layout: &KeyboardLayout, part: &KeyboardPart, strings: &Strings) -> String {
-    let label = match part_label(part.label, strings) {
-        "Prt" => "Print Screen",
-        "Scr" => "Scroll Lock",
-        "Pau" => "Pause",
-        "Caps" => "Caps Lock",
-        "Back" => "Backspace",
-        "Num" => "Num Lock",
-        "Ent" => "Enter",
-        label => label,
-    };
-    if NUMBER_PAD.contains(&part.id.0) {
-        return format!("Num {label}");
-    }
-    let mut parts = key_parts(layout);
-    let twin = parts.find(|other| {
-        other.id != part.id && other.label == part.label && !NUMBER_PAD.contains(&other.id.0)
-    });
-    match twin {
-        Some(twin) if part.place.x < twin.place.x => (strings.left_key)(label),
-        Some(_) => (strings.right_key)(label),
-        None => label.to_owned(),
-    }
 }
 
 /// Returns the card with how strictly the keyboard `view` filters double presses, with
@@ -384,12 +354,8 @@ impl PairsPage<'_> {
                 (strings.no_room_for_pairs)(most)
             }
             Refusal::Key(key) => {
-                let part = self.part(key);
                 // Fn and the media keys have no record of their own.
-                let is_plain = part.is_some_and(|part| {
-                    part.kind == PartKind::Key && matches!(part.label, PartLabel::Printed(_))
-                });
-                let why = if is_plain {
+                let why = if self.part(key).is_some_and(is_typing_key) {
                     strings.key_does_something_else
                 } else {
                     strings.key_cannot_be_paired
@@ -400,7 +366,7 @@ impl PairsPage<'_> {
     }
 
     fn part(&self, key: PartId) -> Option<&'static KeyboardPart> {
-        key_parts(self.layout).find(|part| part.id == key)
+        key_part(self.layout, key)
     }
 
     /// Returns the name of `key` in a sentence.
@@ -430,27 +396,8 @@ impl PairsPage<'_> {
     }
 }
 
-fn muted(text: &str) -> Element<Msg> {
-    Label::new(text).role(TextRole::Muted).into()
-}
-
-/// Returns `line` in the middle of the place it gets.
-fn centered(line: Vec<Element<Msg>>) -> Element<Msg> {
-    let ends = |mut line: Vec<Element<Msg>>| {
-        line.insert(0, Element::spacer());
-        line.push(Element::spacer());
-        line
-    };
-    let line = titled_row(ends(line));
-    Element::column(ends(vec![line]))
-}
-
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::PartName;
-    use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
-    use mygearpanel_i18n::Language;
-
     use super::*;
 
     #[test]
@@ -470,30 +417,5 @@ mod tests {
         // The one that always works is not interrupted.
         assert_eq!(working(PairRule::First)[0], (0, 0.0, 0.45));
         assert_eq!(working(PairRule::Second)[3], (1, 0.54, 1.0));
-    }
-
-    #[test]
-    fn full_name_is_different_for_every_key() {
-        let strings = Language::English.strings();
-        let name = |part: &KeyboardPart| full_name(&LAYOUT, part, strings);
-        let name_of = |key| key_parts(&LAYOUT).find(|it| it.id == PartId(key)).map(name);
-
-        let mut names: Vec<_> = key_parts(&LAYOUT).map(name).collect();
-        names.sort_unstable();
-        let count = names.len();
-        names.dedup();
-        assert_eq!(names.len(), count);
-        for (key, expected) in [
-            (0xE0, "Left Ctrl"),
-            (0xE4, "Right Ctrl"),
-            (0xE3, "Win"),
-            (89, "Num 1"),
-            (30, "1"),
-            (72, "Pause"),
-        ] {
-            assert_eq!(name_of(key).as_deref(), Some(expected));
-        }
-        let mute = key_parts(&LAYOUT).find(|it| it.label == PartLabel::Named(PartName::Mute));
-        assert_eq!(mute.map(name).as_deref(), Some(strings.part_mute));
     }
 }

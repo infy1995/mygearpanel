@@ -3,7 +3,7 @@
 use mygearpanel_core::{KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
-use crate::key_actions::{KeyAction, KeyFunction, key_parts};
+use crate::key_actions::key_parts;
 
 /// The kinds of work a key can do. Some need one more choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,33 +20,6 @@ pub enum ActionKind {
     Keyboard,
     /// Nothing.
     Nothing,
-}
-
-impl ActionKind {
-    /// Every kind in the order of the page.
-    pub const ALL: [Self; 6] = [
-        Self::Usual,
-        Self::Press,
-        Self::Macro,
-        Self::Media,
-        Self::Keyboard,
-        Self::Nothing,
-    ];
-
-    /// Returns the kind of what the user chose for a key, if anything.
-    #[must_use]
-    pub fn of(own: Option<KeyAction>) -> Self {
-        match own {
-            None => Self::Usual,
-            Some(KeyAction::Press(_)) => Self::Press,
-            Some(KeyAction::Macro) => Self::Macro,
-            Some(KeyAction::Function(function)) if KeyFunction::MEDIA.contains(&function) => {
-                Self::Media
-            }
-            Some(KeyAction::Function(_)) => Self::Keyboard,
-            Some(KeyAction::Nothing) => Self::Nothing,
-        }
-    }
 }
 
 /// Something the user did on the drawing of the keys.

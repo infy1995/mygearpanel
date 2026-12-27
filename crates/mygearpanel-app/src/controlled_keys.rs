@@ -22,6 +22,16 @@ const WHEEL_COLUMNS: usize = 4;
 const MEDIA_COLUMNS: usize = 3;
 const KEYBOARD_COLUMNS: usize = 2;
 
+/// The kinds of work that a key can get, in the order of the page.
+const KINDS: [ActionKind; 6] = [
+    ActionKind::Usual,
+    ActionKind::Press,
+    ActionKind::Macro,
+    ActionKind::Media,
+    ActionKind::Keyboard,
+    ActionKind::Nothing,
+];
+
 /// Everything the view of the keys is made from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ControlledKeys<'a> {
@@ -113,7 +123,7 @@ impl ControlledKeys<'_> {
         }
         let own = self.control.keys.get(&part.id).copied();
         let opened = self.editor.opened();
-        let kind = opened.unwrap_or_else(|| ActionKind::of(own));
+        let kind = opened.unwrap_or_else(|| kind_of(own));
         PickedKey {
             name,
             work: self.work_name(part.id),
@@ -140,7 +150,7 @@ impl ControlledKeys<'_> {
     /// Returns the kinds of work for `part`, with `kind` chosen, and the
     /// options it has.
     fn key_rows(&self, part: PartId, kind: ActionKind, is_lock: bool) -> Vec<KeyRow> {
-        let kinds = ActionKind::ALL.map(|kind| {
+        let kinds = KINDS.map(|kind| {
             let msg = match kind {
                 ActionKind::Usual => self.change_key(part, None),
                 ActionKind::Press => Msg::Keys(KeysMsg::Choose(true)),
@@ -272,6 +282,20 @@ impl ControlledKeys<'_> {
             }
         });
         KeyRow::LockedShortcuts(shortcuts.into())
+    }
+}
+
+/// Returns the kind of what the user chose for a key, if anything.
+fn kind_of(own: Option<KeyAction>) -> ActionKind {
+    match own {
+        None => ActionKind::Usual,
+        Some(KeyAction::Press(_)) => ActionKind::Press,
+        Some(KeyAction::Macro) => ActionKind::Macro,
+        Some(KeyAction::Function(function)) if KeyFunction::MEDIA.contains(&function) => {
+            ActionKind::Media
+        }
+        Some(KeyAction::Function(_)) => ActionKind::Keyboard,
+        Some(KeyAction::Nothing) => ActionKind::Nothing,
     }
 }
 
@@ -410,7 +434,7 @@ mod tests {
             panic!("{:?}", picked.rows);
         };
         assert_eq!(*chosen, ActionKind::Nothing);
-        assert!(kinds.iter().map(|(kind, _)| *kind).eq(ActionKind::ALL));
+        assert!(kinds.iter().map(|(kind, _)| *kind).eq(KINDS));
         assert_eq!(change_in(&kinds[0].1), &ControlChange::Key(A, None));
         assert_eq!(kinds[1].1, Msg::Keys(KeysMsg::Choose(true)));
     }
