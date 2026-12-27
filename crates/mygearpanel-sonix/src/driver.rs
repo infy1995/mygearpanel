@@ -107,33 +107,16 @@ impl<T: Transport> SonixKeyboard<T> {
         Ok(&mut self.channel)
     }
 
-    /// Sets the sleep time and keeps everything else as the keyboard has it now:
-    /// a shortcut on it or another computer may have changed it.
-    ///
-    /// A write that breaks off is sent once more, as it may be stored in part. The
-    /// block is read again first, because seconds have passed since then.
+    /// Sets the sleep time and keeps everything else as the keyboard has it now.
     fn set_sleep_time(&mut self, time: SleepTime) -> Result<()> {
-        let channel = self.awake_channel()?;
-        let mut is_second = false;
-        let wanted = loop {
-            let current = channel.read_block(Block::Settings, TRIES)?;
-            let wanted = with_sleep_minutes(&current, time)?;
-            if wanted == current {
-                return Ok(());
-            }
-            match channel.write_block(Block::Settings, &wanted) {
-                Ok(()) => break wanted,
-                Err(Error::Timeout) if !is_second && !channel.is_told_gone => is_second = true,
-                Err(error) => return Err(error),
-            }
-        };
-        let stored = channel.read_block(Block::Settings, TRIES)?;
-        if stored != wanted {
-            return Err(Error::Protocol {
-                message: format!("the keyboard has the settings {stored:02x?} after a write"),
-            });
-        }
-        Ok(())
+        self.awake_channel()?.change_block(
+            Block::Settings,
+            |current| {
+                let wanted = with_sleep_minutes(current, time)?;
+                Ok((wanted != current).then_some(wanted))
+            },
+            |stored, wanted| stored == wanted,
+        )
     }
 }
 
@@ -296,6 +279,40 @@ impl<T: Transport> Channel<T> {
         for offset in block.offsets(self.link) {
             let request = encode_write(self.link, block, contents, offset)?;
             self.request(&request, TRIES)?;
+        }
+        Ok(())
+    }
+
+    /// Changes `block` as the keyboard has it now: a shortcut on it or another
+    /// computer may have changed it. `change` returns the whole new contents, or
+    /// `None` if nothing has to be sent; `is_stored` tells whether what is read
+    /// back is what was written.
+    ///
+    /// A write that breaks off is sent once more, as it may be stored in part. The
+    /// block is read again first, because seconds have passed since then.
+    fn change_block(
+        &mut self,
+        block: Block,
+        change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
+        is_stored: impl Fn(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        let mut is_second = false;
+        let written = loop {
+            let current = self.read_block(block, TRIES)?;
+            let Some(wanted) = change(&current)? else {
+                return Ok(());
+            };
+            match self.write_block(block, &wanted) {
+                Ok(()) => break wanted,
+                Err(Error::Timeout) if !is_second && !self.is_told_gone => is_second = true,
+                Err(error) => return Err(error),
+            }
+        };
+        let stored = self.read_block(block, TRIES)?;
+        if !is_stored(&stored, &written) {
+            return Err(Error::Protocol {
+                message: format!("block {block:?} is {stored:02x?} after a write"),
+            });
         }
         Ok(())
     }
