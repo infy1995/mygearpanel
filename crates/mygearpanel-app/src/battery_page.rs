@@ -9,7 +9,9 @@ use mygearpanel_ui::{Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::battery_chart::{BatteryRange, battery_chart};
-use crate::battery_history::{Pace, PowerState, Reading, charging, drain, last_charge};
+use crate::battery_history::{
+    Pace, PowerState, Reading, charging, drain, last_charge, load_on_battery,
+};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::{BatteryPast, DeviceView};
 use crate::preferences::Preferences;
@@ -90,9 +92,8 @@ impl Outlook {
             let pace = charging(readings);
             return Self::Charging(pace.map(|pace| pace.hours_for(100 - percent)));
         }
-        let rate = rate_on_battery(view, readings);
-        let measured = drain(readings, rate);
-        match measured.or_else(|| rated(view, rate)) {
+        let measured = drain_now(readings);
+        match measured.or_else(|| rated(view, rate_on_battery(view, readings))) {
             Some(pace) => Self::Lasts {
                 hours: pace.hours_for(percent),
                 is_measured: measured.is_some(),
@@ -137,7 +138,7 @@ fn rate_on_battery(view: &DeviceView, readings: &[Reading]) -> Option<PollingRat
     let mut on_battery = readings.iter().rev();
     let last = on_battery.find(|reading| reading.power == PowerState::Battery);
     last.filter(|_| is_wired)
-        .and_then(|reading| reading.rate)
+        .and_then(|reading| reading.load.rate)
         .or_else(|| polling_rate(view))
 }
 
@@ -153,6 +154,12 @@ fn polling_rate(view: &DeviceView) -> Option<PollingRate> {
 fn rated(view: &DeviceView, rate: Option<PollingRate>) -> Option<Pace> {
     let hours = rated_battery_hours(view.info.vendor_id, view.info.product_id, rate)?;
     Some(Pace::of_full_battery(hours))
+}
+
+/// Returns how fast the battery drains with the settings it has now, or had before
+/// the cable was plugged in.
+fn drain_now(readings: &[Reading]) -> Option<Pace> {
+    drain(readings, load_on_battery(readings)?)
 }
 
 /// Returns `number` as a whole one; nothing here is negative or large.
@@ -193,7 +200,7 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
         .child(
             Element::row(vec![
                 fact(strings.last_charge, charge_text(state.past, strings)),
-                fact(strings.drain_rate, drain_text(view, readings, strings)),
+                fact(strings.drain_rate, drain_text(readings, strings)),
             ])
             .spacing(Space::L),
         )
@@ -227,8 +234,8 @@ fn charge_text(past: Option<&BatteryPast>, strings: &Strings) -> String {
 }
 
 /// Returns how fast the battery drains, as measured here.
-fn drain_text(view: &DeviceView, readings: &[Reading], strings: &Strings) -> String {
-    drain(readings, rate_on_battery(view, readings)).map_or_else(
+fn drain_text(readings: &[Reading], strings: &Strings) -> String {
+    drain_now(readings).map_or_else(
         || strings.not_enough_data.to_owned(),
         |pace| (strings.percent_per_hour)(whole(pace.points_per_hour() * 10.0).max(1)),
     )
@@ -265,6 +272,7 @@ mod tests {
 
     use super::*;
     use crate::app::Msg as AppMsg;
+    use crate::battery_history::Load;
     use crate::sample::{SampleState, sample_mouse, steps_in};
 
     /// 2026-12-29, a Tuesday, 20:00.
@@ -366,15 +374,24 @@ mod tests {
     #[test]
     fn drain_on_the_cable_is_that_of_the_rate_before() {
         let strings = Language::English.strings();
-        let past = sample_past(SampleState::Connected);
-        let wireless = mouse(85, PollingRate::Hz2000);
-        let mut wired = mouse(85, PollingRate::Hz1000);
-        wired.connection = Some(Connection::Wired);
-        wired.last_connection = Connection::Wired;
+        let mut readings = sample_past(SampleState::Connected).readings;
+        let before = drain_text(&readings, strings);
+        let last = *readings.last().unwrap();
+        for power in [PowerState::Cable, PowerState::Charging] {
+            let load = Load {
+                rate: Some(PollingRate::Hz1000),
+                light: None,
+            };
+            readings.push(Reading {
+                power,
+                used: Some(0),
+                load,
+                ..last
+            });
+        }
 
-        let drain = |view: &DeviceView| drain_text(view, &past.readings, strings);
-        assert_eq!(drain(&wired), drain(&wireless));
-        assert_ne!(drain(&wired), strings.not_enough_data);
+        assert_eq!(drain_text(&readings, strings), before);
+        assert_ne!(before, strings.not_enough_data);
     }
 
     #[test]
@@ -385,7 +402,7 @@ mod tests {
                 percent,
                 power,
                 used: Some(3600),
-                rate: None,
+                load: Load::default(),
             };
             let end = NOW - hours * 3600;
             let past = BatteryPast {

@@ -13332,7 +13332,10 @@ mod tests {
             })
         }
 
-        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            if !self.takes_settings() {
+                return Err(Error::UnsupportedSetting(kind));
+            }
             let mut state = self.state.lock().unwrap();
             state.ask("read")?;
             Ok(Some(state.light.map_or_else(
@@ -14706,7 +14709,7 @@ mod tests {
         // It slept from some moment after the read at 120 s and told nothing.
         let readings = readings_after_waking(&mut harness, &state, 170);
 
-        assert_eq!(readings, ["0 80 battery - -", "170 79 battery 120 -"]);
+        assert_eq!(readings, ["0 80 battery - - 92", "170 79 battery 120 - 92"]);
     }
 
     #[test]
@@ -14720,7 +14723,7 @@ mod tests {
 
         let readings = readings_after_waking(&mut harness, &state, 5000);
 
-        assert_eq!(readings[1], "5000 79 battery 60 -");
+        assert_eq!(readings[1], "5000 79 battery 60 - 92");
     }
 
     #[test]
@@ -14731,7 +14734,7 @@ mod tests {
 
         let readings = readings_after_waking(&mut harness, &state, 1000);
 
-        assert_eq!(readings[1], "1000 79 battery - -");
+        assert_eq!(readings[1], "1000 79 battery - - 92");
     }
 
     #[test]
@@ -14744,7 +14747,7 @@ mod tests {
 
         let readings = readings_after_waking(&mut harness, &state, 5000);
 
-        assert_eq!(readings[1], "5000 79 battery 100 -");
+        assert_eq!(readings[1], "5000 79 battery 100 - 92");
     }
 
     #[test]
@@ -14761,9 +14764,9 @@ mod tests {
         assert_eq!(
             readings,
             [
-                "0 80 battery - -",
-                "90 80 battery 60 -",
-                "5000 79 battery - -"
+                "0 80 battery - - 92",
+                "90 80 battery 60 - 92",
+                "5000 79 battery - - 92"
             ]
         );
     }
@@ -16369,6 +16372,60 @@ mod tests {
         fn light_on_disk(&self) -> Option<Setting> {
             let store = SettingsStore::load(&self.path).content;
             store.get(SLEEPER_KEY, SettingKind::StoredLight, None)
+        }
+    }
+
+    #[test]
+    fn changed_light_is_written_down_with_the_battery() {
+        let dir = TempDir::new("light-battery");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right 00ccff");
+        harness.change_light("on wave 40 3 right 00ccff", 10);
+        // The color does not matter.
+        harness.change_light("on wave 40 3 right ff0000", 20);
+        harness.change_light("off wave 40 3 right ff0000", 30);
+        take_requests(&state);
+
+        let readings = harness.readings(SLEEPER_KEY);
+
+        let lights: Vec<_> = readings
+            .iter()
+            .filter_map(|line| line.split(' ').nth(5))
+            .collect();
+        assert_eq!(lights, ["100", "40", "0"], "{readings:?}");
+        assert_eq!(take_requests(&state), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn light_stays_known_on_bluetooth() {
+        // No settings can be read there. The last reading is newer than what the
+        // app saved.
+        for (history, light) in [("", "100"), ("0 0c45:80cc 81 battery - - 40\n", "40")] {
+            let dir = TempDir::new("light-battery-bluetooth");
+            let mut store = SettingsStore::default();
+            store.set(
+                SLEEPER_KEY,
+                stored_light("on wave 100 3 right 00ccff"),
+                None,
+            );
+            let state = Arc::new(Mutex::new(SleeperState {
+                percent: 80,
+                light: Some("on wave 100 3 right 00ccff".parse().unwrap()),
+                ..SleeperState::default()
+            }));
+            let path = dir.0.join("battery.dat");
+            fs::write(&path, history).unwrap();
+            let mut harness = Harness::new(&dir.file(), store);
+            harness
+                .worker
+                .set_battery_history(BatteryHistory::load(&path, 100));
+            harness.will_find(vec![FakeSleeper::boxed(Connection::Bluetooth, &state)]);
+            harness.worker.start(harness.start);
+            harness.turn_at_second(0);
+
+            let readings = harness.readings(SLEEPER_KEY);
+
+            let last = readings.last().unwrap();
+            assert_eq!(last, &format!("0 80 battery - - {light}"));
         }
     }
 

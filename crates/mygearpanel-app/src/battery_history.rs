@@ -14,10 +14,11 @@
 //! percent, where its power comes from (`battery`, `cable` or `charging`), for
 //! how many seconds it was in use since its line before, and its polling rate
 //! in hertz. A `-` for the use says that nobody measured since the line before;
-//! a `-` for the rate, that the device has none.
+//! a `-` for the rate, that the device has none. For a device with a light its
+//! brightness in percent follows, 0 while it is off.
 //!
-//! What a line says of the power and the rate holds until the next line of the
-//! device. Lines that are not understood stay in the file.
+//! What a line says of the power, the rate and the light holds until the next
+//! line of the device. Lines that are not understood stay in the file.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
@@ -54,7 +55,7 @@ const UNSEEN_CHARGE: u8 = 3;
 const RECENT_POINTS: u32 = 60;
 
 /// How many points must have changed, in how many steps, before a rate is told.
-const ENOUGH_POINTS: u32 = 5;
+pub const ENOUGH_POINTS: u32 = 5;
 const ENOUGH_STEPS: usize = 2;
 
 /// How long a device must have been in use for that.
@@ -84,7 +85,17 @@ impl PowerState {
     }
 }
 
-/// The level of a battery when it, the power or the polling rate changed.
+/// The settings of a device that change how fast its battery drains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Load {
+    /// The polling rate, if the device has one.
+    pub rate: Option<PollingRate>,
+    /// The brightness of its light from 0 (off) to 100; `None` if it has none or
+    /// nobody knows.
+    pub light: Option<u8>,
+}
+
+/// The level of a battery when it, the power or the load changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
     /// When that was, in seconds since 1970.
@@ -96,8 +107,8 @@ pub struct Reading {
     /// For how many seconds the device was in use since the reading before;
     /// `None` if nobody measured in between.
     pub used: Option<u64>,
-    /// The polling rate from now on, if the device has one.
-    pub rate: Option<PollingRate>,
+    /// What drains the battery from now on.
+    pub load: Load,
 }
 
 impl fmt::Display for Reading {
@@ -108,10 +119,13 @@ impl fmt::Display for Reading {
             Some(used) => write!(f, "{used} ")?,
             None => f.write_str("- ")?,
         }
-        match self.rate {
-            Some(rate) => write!(f, "{}", rate.as_hz()),
-            None => f.write_str("-"),
+        match self.load.rate {
+            Some(rate) => write!(f, "{}", rate.as_hz())?,
+            None => f.write_str("-")?,
         }
+        self.load
+            .light
+            .map_or(Ok(()), |light| write!(f, " {light}"))
     }
 }
 
@@ -133,12 +147,15 @@ fn parse_line(line: &str) -> Option<(DeviceKey, Reading)> {
         "-" => None,
         rate => Some(PollingRate::from_hz(rate.parse().ok()?).ok()?),
     };
+    // Older versions did not write the light.
+    let light = words.next().and_then(|light| light.parse().ok());
+    let light = light.filter(|&light| light <= 100);
     let reading = Reading {
         time,
         percent: percent?,
         power,
         used,
-        rate,
+        load: Load { rate, light },
     };
     Some((device, reading))
 }
@@ -222,6 +239,12 @@ impl BatteryHistory {
         self.is_line_open = result.is_err();
     }
 
+    /// Returns the light that `device` had last.
+    #[must_use]
+    pub fn last_light(&self, device: DeviceKey) -> Option<u8> {
+        self.readings.get(&device)?.last()?.load.light
+    }
+
     /// Returns the readings of `device` until `now`, the oldest first.
     ///
     /// The clock of the computer can be set, so a reading from the future is
@@ -301,25 +324,47 @@ impl Pace {
     }
 }
 
-/// Returns how fast the battery drained at the polling rate `rate`, or `None`
-/// while too little was measured.
+/// Returns the load of the battery when it was in use last: on the cable a device
+/// may have other settings.
 #[must_use]
-pub fn drain(readings: &[Reading], rate: Option<PollingRate>) -> Option<Pace> {
-    let steps = whole_steps(readings, PowerState::Battery, rate, |percent| percent);
-    newest_pace(&steps).filter(|pace| pace.seconds >= ENOUGH_USE)
+pub fn load_on_battery(readings: &[Reading]) -> Option<Load> {
+    let mut newest = readings.iter().rev();
+    let last = newest.find(|reading| reading.power == PowerState::Battery)?;
+    Some(last.load)
+}
+
+/// Returns how fast the battery drained with `load`, or `None` while too little
+/// was measured.
+#[must_use]
+pub fn drain(readings: &[Reading], load: Load) -> Option<Pace> {
+    newest_pace(&drain_steps(readings, load)).filter(|pace| pace.seconds >= ENOUGH_USE)
+}
+
+/// Returns how many of the [`ENOUGH_POINTS`] were measured with `load`, fewer than
+/// all of them as long as [`drain`] is not known.
+#[must_use]
+pub fn drain_progress(readings: &[Reading], load: Load) -> u32 {
+    let steps = drain_steps(readings, load);
+    let points: u32 = steps.iter().map(|step| step.points).sum();
+    points.min(ENOUGH_POINTS - 1)
+}
+
+fn drain_steps(readings: &[Reading], load: Load) -> Vec<Pace> {
+    // The time of a charge that the device did not tell is no use.
+    let readings = with_unseen_charges(readings);
+    falls(&readings, PowerState::Battery, Some(load), |percent| {
+        percent
+    })
 }
 
 /// Returns how fast the battery charged, or `None` while too little was
 /// measured.
 #[must_use]
 pub fn charging(readings: &[Reading]) -> Option<Pace> {
-    // The polling rate does not matter: the cable gives the power.
-    let mut readings = readings.to_vec();
-    for reading in &mut readings {
-        reading.rate = None;
-    }
-    let level = |percent| 100 - percent;
-    newest_pace(&whole_steps(&readings, PowerState::Charging, None, level))
+    // The load does not matter: the cable gives the power.
+    newest_pace(&falls(readings, PowerState::Charging, None, |percent| {
+        100 - percent
+    }))
 }
 
 /// Returns the pace of the newest `steps` together, if they are enough.
@@ -335,67 +380,53 @@ fn newest_pace(steps: &[Pace]) -> Option<Pace> {
         }
         pace.points += step.points;
         pace.seconds = pace.seconds.saturating_add(step.seconds);
-        count += 1;
+        count += usize::from(step.points > 0);
     }
     (pace.points >= ENOUGH_POINTS && count >= ENOUGH_STEPS && pace.seconds > 0).then_some(pace)
 }
 
 /// Returns the falls of the level (as `level` makes it from the percent) that
-/// were measured from one fall to the next, all of that time with `power` and
-/// `rate`.
+/// were measured with `power` and `load` (`None`: with any), each with the time in
+/// use before it. The last one has the time since then, and no points.
 ///
-/// Where a measurement begins, the level may be about to fall, and where it
-/// ends, it may have just fallen. Such parts say nothing about the pace and are
-/// left out.
-fn whole_steps(
+/// The time adds up over breaks, in which the app did not run or the device was
+/// away. What fell in a break counts as little as the use in it, which nobody
+/// measured. The end of one break may cost a part of a point, the start of
+/// another gains as much.
+fn falls(
     readings: &[Reading],
     power: PowerState,
-    rate: Option<PollingRate>,
+    load: Option<Load>,
     level: impl Fn(u8) -> u8,
 ) -> Vec<Pace> {
-    /// What was measured since the last fall.
-    struct Part {
-        low: u8,
-        seconds: u64,
-        is_whole: bool,
-    }
-
     let mut steps = Vec::new();
-    let mut part: Option<Part> = None;
+    let mut seconds: u64 = 0;
+    // The lowest level since the last charge: one that swings falls only once.
+    let mut low = readings.first().map_or(0, |first| level(first.percent));
     for pair in readings.windows(2) {
         let (before, after) = (pair[0], pair[1]);
-        let Some(used) = after.used.filter(|_| before.power == power) else {
-            part = None;
+        let now = level(after.percent);
+        if before.power != power || now >= low.saturating_add(UNSEEN_CHARGE) {
+            low = now;
+            continue;
+        }
+        let points = low.saturating_sub(now);
+        low = low.min(now);
+        // The level of a full battery stays where it is while it charges.
+        let is_full = power == PowerState::Charging && before.percent == 100;
+        let is_other = load.is_some_and(|load| load != before.load);
+        let Some(used) = after.used.filter(|_| !is_full && !is_other) else {
             continue;
         };
-        let part = part.get_or_insert_with(|| Part {
-            low: level(before.percent),
-            seconds: 0,
-            is_whole: false,
-        });
-        part.seconds = part.seconds.saturating_add(used);
-        part.is_whole &= before.rate == rate;
-        let now = level(after.percent);
-        if now < part.low {
-            if part.is_whole {
-                steps.push(Pace {
-                    points: u32::from(part.low - now),
-                    seconds: part.seconds,
-                });
-            }
-            *part = Part {
-                low: now,
-                seconds: 0,
-                is_whole: true,
-            };
-        } else if now - part.low >= UNSEEN_CHARGE {
-            *part = Part {
-                low: now,
-                seconds: 0,
-                is_whole: false,
-            };
+        seconds = seconds.saturating_add(used);
+        if points > 0 {
+            steps.push(Pace {
+                points: points.into(),
+                seconds: mem::take(&mut seconds),
+            });
         }
     }
+    steps.push(Pace { points: 0, seconds });
     steps
 }
 
@@ -477,6 +508,12 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
     const HOUR: u64 = 3600;
 
+    /// Of a device without a polling rate and a light.
+    const ANY: Load = Load {
+        rate: None,
+        light: None,
+    };
+
     /// A file in a folder of its own; removed on drop.
     struct TempFile(PathBuf);
 
@@ -513,15 +550,24 @@ mod tests {
             percent,
             power: PowerState::Battery,
             used: used.map(|hours| hours * HOUR),
-            rate: None,
+            load: ANY,
         }
     }
 
     fn at_rate(rate: PollingRate, reading: Reading) -> Reading {
-        Reading {
+        let load = Load {
             rate: Some(rate),
-            ..reading
-        }
+            ..reading.load
+        };
+        Reading { load, ..reading }
+    }
+
+    fn at_light(light: u8, reading: Reading) -> Reading {
+        let load = Load {
+            light: Some(light),
+            ..reading.load
+        };
+        Reading { load, ..reading }
     }
 
     fn with_power(power: PowerState, reading: Reading) -> Reading {
@@ -666,11 +712,37 @@ mod tests {
     }
 
     #[test]
-    fn drain_needs_five_whole_points() {
-        // The first point fell after an unknown time, so it does not count.
-        assert_eq!(drain(&falling(80, 5, 2), None), None);
+    fn line_with_and_without_the_light_is_read() {
+        for (end, light) in [
+            ("", None),
+            (" 60", Some(60)),
+            (" 0", Some(0)),
+            (" 101", None),
+            (" more", None),
+        ] {
+            let line = format!("{NOW} {MOUSE} 71 battery - 2000{end}");
+            let (_, reading) = parse_line(&line).unwrap();
 
-        let pace = drain(&falling(80, 6, 2), None).unwrap();
+            let load = Load {
+                rate: Some(PollingRate::Hz2000),
+                light,
+            };
+            assert_eq!(reading.load, load, "{line}");
+        }
+        let lit = at_light(60, on_battery(71, None));
+        assert_eq!(lit.to_string(), "71 battery - - 60");
+    }
+
+    #[track_caller]
+    fn assert_pace(pace: Option<Pace>, points: u32, seconds: u64) {
+        assert_eq!(pace, Some(Pace { points, seconds }));
+    }
+
+    #[test]
+    fn drain_needs_five_points() {
+        assert_eq!(drain(&falling(80, 4, 2), ANY), None);
+
+        let pace = drain(&falling(80, 5, 2), ANY).unwrap();
 
         assert!((pace.hours_for(1) - 2.0).abs() < 1e-9);
         assert!((pace.hours_for(74) - 148.0).abs() < 1e-9);
@@ -681,24 +753,40 @@ mod tests {
     fn drain_one_big_step_is_not_enough() {
         let readings = [
             on_battery(80, None),
-            on_battery(79, Some(1)),
+            on_battery(60, Some(1)),
             on_battery(60, Some(1)),
         ];
 
-        assert_eq!(drain(&readings, None), None);
+        assert_eq!(drain(&readings, ANY), None);
     }
 
     #[test]
-    fn drain_leaves_out_what_was_not_measured_to_the_end() {
-        let mut readings = falling(80, 6, 2);
-        // The app was closed for a while: the parts around that do not count.
-        readings.push(on_battery(74, Some(1)));
+    fn drain_counts_across_gaps() {
+        let mut readings = falling(80, 3, 2);
+        readings.push(on_battery(77, None));
+        readings.push(on_battery(76, Some(2)));
+        readings.push(on_battery(75, Some(2)));
+
+        assert_pace(drain(&readings, ANY), 5, 10 * HOUR);
+    }
+
+    #[test]
+    fn drain_leaves_out_what_fell_in_a_gap() {
+        let mut readings = falling(80, 5, 2);
         readings.push(on_battery(60, None));
-        readings.push(on_battery(59, Some(100)));
+        readings.push(on_battery(59, Some(2)));
 
-        let pace = drain(&readings, None).unwrap();
+        assert_pace(drain(&readings, ANY), 6, 12 * HOUR);
+    }
 
-        assert!((pace.hours_for(1) - 2.0).abs() < 1e-9);
+    #[test]
+    fn drain_a_swing_over_a_gap_is_no_fall() {
+        let mut readings = falling(36, 5, 2);
+        // The same point again, after the app was closed.
+        readings.push(on_battery(32, None));
+        readings.push(on_battery(31, Some(2)));
+
+        assert_pace(drain(&readings, ANY), 5, 12 * HOUR);
     }
 
     #[test]
@@ -708,25 +796,66 @@ mod tests {
             readings.push(on_battery(percent, Some(hours)));
         }
 
-        let pace = drain(&readings, None).unwrap();
-
-        assert_eq!(pace.points, 5);
-        assert!((pace.hours_for(1) - 2.0).abs() < 1e-9);
+        assert_pace(drain(&readings, ANY), 6, 12 * HOUR);
     }
 
     #[test]
     fn drain_an_unseen_charge_starts_anew() {
         let mut readings = falling(80, 4, 2);
         // Charged elsewhere while the mouse was not connected.
-        readings.push(on_battery(95, Some(1)));
-        readings.push(on_battery(94, Some(1)));
-        readings.push(on_battery(93, Some(2)));
-        readings.push(on_battery(92, Some(2)));
+        readings.push(on_battery(95, None));
+        for hours in [1, 2, 2] {
+            let percent = readings.last().unwrap().percent - 1;
+            readings.push(on_battery(percent, Some(hours)));
+        }
 
-        let pace = drain(&readings, None).unwrap();
+        assert_pace(drain(&readings, ANY), 7, 13 * HOUR);
+    }
 
-        assert_eq!(pace.points, 5);
-        assert!((pace.hours_for(1) - 2.0).abs() < 1e-9);
+    #[test]
+    fn drain_leaves_out_a_slow_charge_that_nobody_saw() {
+        let mut readings = falling(80, 6, 2);
+        readings.extend((75..=80).map(|percent| on_battery(percent, Some(1))));
+
+        assert_pace(drain(&readings, ANY), 6, 12 * HOUR);
+    }
+
+    #[test]
+    fn drain_progress_counts_up_to_the_threshold() {
+        let quick = |percent| Reading {
+            used: Some(360),
+            ..on_battery(percent, None)
+        };
+        let too_quick: Vec<Reading> = (74..=80).rev().map(quick).collect();
+
+        assert_eq!(drain_progress(&[], ANY), 0);
+        assert_eq!(drain_progress(&falling(80, 3, 2), ANY), 3);
+        assert_eq!(drain_progress(&too_quick, ANY), ENOUGH_POINTS - 1);
+        assert_eq!(drain(&too_quick, ANY), None);
+    }
+
+    #[test]
+    fn drain_is_told_apart_by_the_light() {
+        let mut readings = falling(90, 12, 10);
+        for (index, reading) in readings.iter_mut().enumerate() {
+            *reading = at_light(if index < 6 { 100 } else { 0 }, *reading);
+            if (1..=6).contains(&index) {
+                reading.used = Some(HOUR);
+            }
+        }
+
+        let bright = Load {
+            light: Some(100),
+            ..ANY
+        };
+        let dark = Load {
+            light: Some(0),
+            ..ANY
+        };
+        assert_pace(drain(&readings, bright), 6, 6 * HOUR);
+        assert_pace(drain(&readings, dark), 6, 60 * HOUR);
+        assert_eq!(drain(&readings, ANY), None);
+        assert_eq!(load_on_battery(&readings), Some(dark));
     }
 
     #[test]
@@ -738,7 +867,7 @@ mod tests {
             .map(|reading| at_rate(PollingRate::Hz1000, reading))
             .collect();
         // The rate changed between two points.
-        readings.last_mut().unwrap().rate = Some(PollingRate::Hz2000);
+        readings.last_mut().unwrap().load.rate = Some(PollingRate::Hz2000);
         readings.extend(
             fast.into_iter()
                 .skip(1)
@@ -746,10 +875,14 @@ mod tests {
         );
 
         for (rate, hours) in [(PollingRate::Hz1000, 200.0), (PollingRate::Hz2000, 100.0)] {
-            let pace = drain(&readings, Some(rate)).unwrap();
+            let load = Load {
+                rate: Some(rate),
+                ..ANY
+            };
+            let pace = drain(&readings, load).unwrap();
             assert!((pace.hours_for(100) - hours).abs() < 0.5, "{pace:?}");
         }
-        assert_eq!(drain(&readings, None), None);
+        assert_eq!(drain(&readings, ANY), None);
     }
 
     #[test]
@@ -758,7 +891,7 @@ mod tests {
         readings.push(on_battery(100, None));
         readings.extend(falling(100, 62, 3).into_iter().skip(1));
 
-        let pace = drain(&readings, None).unwrap();
+        let pace = drain(&readings, ANY).unwrap();
 
         assert!((pace.hours_for(1) - 3.0).abs() < 1e-9);
     }
@@ -805,7 +938,20 @@ mod tests {
         let pace = super::charging(&readings).unwrap();
 
         assert!((pace.hours_for(4) - 1.0).abs() < 0.2, "{pace:?}");
-        assert!((drain(&readings, None).unwrap().hours_for(1) - 5.0).abs() < 1e-9);
+        assert_pace(drain(&readings, ANY), 6, 31 * HOUR);
+    }
+
+    #[test]
+    fn charging_leaves_out_the_time_when_full() {
+        let charging = |percent, seconds| Reading {
+            used: Some(seconds),
+            ..with_power(PowerState::Charging, on_battery(percent, None))
+        };
+        let mut readings: Vec<Reading> =
+            (4..=10).map(|step| charging(step * 10, HOUR / 2)).collect();
+        readings.push(charging(100, 8 * HOUR));
+
+        assert_pace(super::charging(&readings), 60, 3 * HOUR);
     }
 
     #[test]

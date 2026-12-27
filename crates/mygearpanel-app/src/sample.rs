@@ -16,7 +16,7 @@ use mygearpanel_core::{
 use mygearpanel_ui::widget::MapPick;
 
 use crate::app::{HelpTopic, Msg, Page};
-use crate::battery_history::{PowerState, Reading};
+use crate::battery_history::{Load, PowerState, Reading};
 use crate::control::ControlChange;
 use crate::devices::{BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason};
 use crate::effects::{EffectKind, LightEffect, WaveColors};
@@ -499,10 +499,14 @@ fn battery_past(view: &DeviceView) -> Option<Msg> {
     const NOW: u64 = 20_816 * 24 * HOUR + 20 * HOUR;
 
     let battery = view.battery?;
-    let rate = view.settings.iter().find_map(|setting| match setting {
-        Setting::PollingRate(rate) => Some(*rate),
-        _ => None,
-    });
+    let mut load = Load::default();
+    for setting in &view.settings {
+        match setting {
+            Setting::PollingRate(rate) => load.rate = Some(*rate),
+            Setting::StoredLight(light) => load.light = Some(light.brightness.get()),
+            _ => {}
+        }
+    }
     let mut readings = Vec::new();
     let mut time = NOW;
     let mut percent = battery.percent;
@@ -532,7 +536,7 @@ fn battery_past(view: &DeviceView) -> Option<Msg> {
             percent,
             power: power_after,
             used: Some(used),
-            rate,
+            load,
         });
         time -= passed;
         percent = before;

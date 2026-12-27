@@ -18,11 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{Connection, PollingRate, Setting, SettingKind};
+use mygearpanel_core::{Connection, Setting, SettingKind};
 use mygearpanel_ui::shell::SessionState;
 
 use super::{Environment, Msg, Slot, Worker, scope};
-use crate::battery_history::{BatteryHistory, PowerState, Reading};
+use crate::battery_history::{BatteryHistory, Load, PowerState, Reading};
 use crate::settings_store::DeviceKey;
 
 /// How long a sleep may be without changing what is known of a charge.
@@ -78,7 +78,7 @@ struct Meter {
     /// What was written down last.
     percent: u8,
     power: PowerState,
-    rate: Option<PollingRate>,
+    load: Load,
     /// The time in use since then; `None` if a part of it is not known.
     used: Option<Duration>,
     /// Whether the device may fall asleep without telling, so that its time counts
@@ -145,7 +145,7 @@ impl Meter {
             percent: self.percent,
             power: self.power,
             used: self.used.map(|used| used.as_secs()),
-            rate: self.rate,
+            load: self.load,
         }
     }
 }
@@ -161,6 +161,16 @@ impl Slot {
 
     fn is_in_use(&self, session: SessionState) -> bool {
         self.connected && self.device.is_some() && session != SessionState::Asleep
+    }
+}
+
+/// Returns how bright `setting` makes the light, from 0 (off) to 100.
+fn light_of(setting: Setting) -> Option<u8> {
+    match setting {
+        Setting::StoredLight(light) if light.is_on => Some(light.brightness.get()),
+        Setting::StoredLight(_) => Some(0),
+        Setting::Brightness(brightness) => Some(brightness.get()),
+        _ => None,
     }
 }
 
@@ -212,7 +222,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     fn follow_battery(&mut self, index: usize, now: Clocks) {
-        let rate = self.polling_rate(index);
+        let load = self.load(index);
         let slot = &mut self.slots[index];
         let key = slot.key;
         let is_new = self.batteries.fresh.remove(&key);
@@ -240,7 +250,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let meter = Meter {
                     percent,
                     power,
-                    rate,
+                    load,
                     used: None,
                     needs_proof: slot.is_asked_for_level(),
                     unproven: Duration::ZERO,
@@ -261,24 +271,40 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // A level from before says nothing about the power now.
         let known = known.filter(|_| is_new);
         let (percent, power) = known.unwrap_or((meter.percent, meter.power));
-        if (meter.percent, meter.power, meter.rate) != (percent, power, rate) {
-            (meter.percent, meter.power, meter.rate) = (percent, power, rate);
+        if (meter.percent, meter.power, meter.load) != (percent, power, load) {
+            (meter.percent, meter.power, meter.load) = (percent, power, load);
             self.write_down(key);
         }
     }
 
-    /// Returns the polling rate that the device in slot `index` has now.
-    fn polling_rate(&self, index: usize) -> Option<PollingRate> {
+    /// Returns what drains the battery of the device in slot `index` now, as far as
+    /// the app knows it anyway.
+    fn load(&self, index: usize) -> Load {
         let slot = &self.slots[index];
-        let kind = SettingKind::PollingRate;
-        let setting = match &slot.kept {
+        let kept = |kind: SettingKind| match &slot.kept {
             Some(kept) => kept.iter().copied().find(|setting| setting.kind() == kind),
-            None => self.store.get(slot.key, kind, scope(kind, slot.connection)),
+            None => self.saved(slot, kind),
         };
-        match setting? {
-            Setting::PollingRate(rate) => Some(rate),
+        let rate = match kept(SettingKind::PollingRate) {
+            Some(Setting::PollingRate(rate)) => Some(rate),
             _ => None,
-        }
+        };
+        let light_kinds = [SettingKind::StoredLight, SettingKind::Brightness];
+        // On Bluetooth no settings can be read, so what was known before holds.
+        let light = light_kinds
+            .into_iter()
+            .find_map(|kind| light_of(kept(kind)?))
+            .or_else(|| self.batteries.history.last_light(slot.key))
+            .or_else(|| {
+                let mut kinds = light_kinds.into_iter();
+                kinds.find_map(|kind| light_of(self.saved(slot, kind)?))
+            });
+        Load { rate, light }
+    }
+
+    /// Returns the setting `kind` that the app saved for `slot`.
+    fn saved(&self, slot: &Slot, kind: SettingKind) -> Option<Setting> {
+        self.store.get(slot.key, kind, scope(kind, slot.connection))
     }
 
     /// Writes down what the meter of `key` shows and starts its time anew.

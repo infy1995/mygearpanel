@@ -207,6 +207,7 @@ mod tests {
     use mygearpanel_i18n::Language;
 
     use super::*;
+    use crate::battery_history::Load;
 
     /// Midnight before a Thursday.
     const START: u64 = 700 * SECONDS_PER_DAY;
@@ -218,7 +219,7 @@ mod tests {
             percent,
             power,
             used: used.map(|used| used * HOUR),
-            rate: None,
+            load: Load::default(),
         }
     }
 
