@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use mygearpanel_core::{Connection, Device, PollingRate};
+use mygearpanel_core::{Connection, Device};
 /// The drawing of the Corsair K100 RGB, for the sample devices.
 pub use mygearpanel_corsair::K100_LAYOUT;
 /// Executable names of Corsair iCUE processes.
@@ -58,34 +58,6 @@ pub const BLUETOOTH_VENDOR_IDS: &[u16] = &[SONIX_VENDOR_ID];
 
 #[cfg(windows)]
 mod hid;
-
-/// Returns for how many hours a full battery of a model lasts at `rate`
-/// (`None` for a device without polling rates), as a test or the maker
-/// says, or `None` if nobody does.
-#[must_use]
-pub fn rated_battery_hours(
-    vendor_id: u16,
-    product_id: u16,
-    rate: Option<PollingRate>,
-) -> Option<u32> {
-    match vendor_id {
-        mygearpanel_logitech::VENDOR_ID => {
-            let mut models = mygearpanel_logitech::MODELS.iter();
-            let model = models.find(|model| model.product_id() == product_id)?;
-            let mut hours = model.battery_hours.iter();
-            hours
-                .find(|(measured, _)| Some(*measured) == rate)
-                .map(|(_, hours)| *hours)
-        }
-        mygearpanel_steelseries::VENDOR_ID => {
-            mygearpanel_steelseries::model_for(product_id)?.battery_hours
-        }
-        mygearpanel_turtlebeach::VENDOR_ID => {
-            mygearpanel_turtlebeach::model_for(product_id)?.battery_hours
-        }
-        _ => None,
-    }
-}
 
 /// Returns every supported device that is connected and answers.
 ///
@@ -363,11 +335,5 @@ mod tests {
         let kept = prefer_cable(devices);
 
         assert_eq!(summary(&kept), [(0x40A9, Connection::Wireless)]);
-    }
-
-    #[test]
-    fn rated_battery_hours_returns_steelseries_headset_hours() {
-        assert_eq!(rated_battery_hours(0x1038, 0x22A1, None), Some(38));
-        assert_eq!(rated_battery_hours(0x1038, 0x1610, None), None);
     }
 }

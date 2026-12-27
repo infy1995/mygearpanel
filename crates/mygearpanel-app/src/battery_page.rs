@@ -1,8 +1,7 @@
 //! The Battery tab of a device: how long its battery lasts, its last days, and
 //! what the app does with it.
 
-use mygearpanel_core::{Battery, Connection, PollingRate, Setting};
-use mygearpanel_devices::rated_battery_hours;
+use mygearpanel_core::{Battery, Connection};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Banner, Card, Choices, Label, Switch};
 use mygearpanel_ui::{Element, Length, Space, TextRole};
@@ -10,7 +9,7 @@ use mygearpanel_ui::{Element, Length, Space, TextRole};
 use crate::app::{HelpTopic, Msg};
 use crate::battery_chart::{BatteryRange, battery_chart};
 use crate::battery_history::{
-    Pace, PowerState, Reading, charging, drain, last_charge, load_on_battery,
+    ENOUGH_POINTS, Pace, Reading, charging, drain, drain_progress, last_charge, load_on_battery,
 };
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::{BatteryPast, DeviceView};
@@ -67,10 +66,11 @@ enum Outlook {
     /// It lasts so many hours of use.
     Lasts {
         hours: f64,
-        /// Whether that follows from what was measured here.
-        is_measured: bool,
+        /// A full battery lasts so many.
+        full: f64,
     },
-    Unknown,
+    /// So many of the points that are needed were measured, if any can be.
+    Unknown(Option<u32>),
 }
 
 impl Outlook {
@@ -83,7 +83,7 @@ impl Outlook {
             charging: is_charging,
         }) = view.battery
         else {
-            return Self::Unknown;
+            return Self::Unknown(None);
         };
         if percent >= FULL && (connection == Connection::Wired || is_charging && percent == 100) {
             return Self::Full;
@@ -92,14 +92,16 @@ impl Outlook {
             let pace = charging(readings);
             return Self::Charging(pace.map(|pace| pace.hours_for(100 - percent)));
         }
-        let measured = drain_now(readings);
-        match measured.or_else(|| rated(view, rate_on_battery(view, readings))) {
-            Some(pace) => Self::Lasts {
-                hours: pace.hours_for(percent),
-                is_measured: measured.is_some(),
+        drain_now(readings).map_or_else(
+            || {
+                let load = load_on_battery(readings).unwrap_or_default();
+                Self::Unknown(Some(drain_progress(readings, load)))
             },
-            None => Self::Unknown,
-        }
+            |pace| Self::Lasts {
+                hours: pace.hours_for(percent),
+                full: pace.hours_for(100),
+            },
+        )
     }
 
     /// Returns the large text.
@@ -109,7 +111,7 @@ impl Outlook {
             Self::Charging(_) => strings.battery_charges.to_owned(),
             Self::Full => strings.battery_full.to_owned(),
             Self::Lasts { hours, .. } => (strings.hours_of_use)(whole(hours)),
-            Self::Unknown => strings.not_enough_data.to_owned(),
+            Self::Unknown(_) => strings.not_enough_data.to_owned(),
         }
     }
 
@@ -124,36 +126,11 @@ impl Outlook {
                 level.map_or_default(|level| (strings.battery_level)(level, false))
             }
             Self::Full => strings.battery_full_hint.to_owned(),
-            Self::Lasts { is_measured, .. } if is_measured => strings.measured_here.to_owned(),
-            Self::Lasts { .. } => strings.model_estimate.to_owned(),
-            Self::Unknown => strings.not_enough_data_hint.to_owned(),
+            Self::Lasts { full, .. } => (strings.full_battery)(whole(full).max(1)),
+            Self::Unknown(Some(points)) => (strings.measured_of)(points, ENOUGH_POINTS),
+            Self::Unknown(None) => strings.not_enough_data_hint.to_owned(),
         }
     }
-}
-
-/// Returns the polling rate that `view` has on its battery: the one now, or while
-/// it is on the cable, which has a rate of its own, the last one before.
-fn rate_on_battery(view: &DeviceView, readings: &[Reading]) -> Option<PollingRate> {
-    let is_wired = view.last_connection == Connection::Wired;
-    let mut on_battery = readings.iter().rev();
-    let last = on_battery.find(|reading| reading.power == PowerState::Battery);
-    last.filter(|_| is_wired)
-        .and_then(|reading| reading.load.rate)
-        .or_else(|| polling_rate(view))
-}
-
-/// Returns the polling rate that `view` has now, if it has one.
-fn polling_rate(view: &DeviceView) -> Option<PollingRate> {
-    view.settings.iter().find_map(|setting| match setting {
-        Setting::PollingRate(rate) => Some(*rate),
-        _ => None,
-    })
-}
-
-/// Returns how fast others found the battery of this model to drain at `rate`.
-fn rated(view: &DeviceView, rate: Option<PollingRate>) -> Option<Pace> {
-    let hours = rated_battery_hours(view.info.vendor_id, view.info.product_id, rate)?;
-    Some(Pace::of_full_battery(hours))
 }
 
 /// Returns how fast the battery drains with the settings it has now, or had before
@@ -268,11 +245,12 @@ fn options_card(
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_core::{PollingRate, Setting};
     use mygearpanel_i18n::Language;
 
     use super::*;
     use crate::app::Msg as AppMsg;
-    use crate::battery_history::Load;
+    use crate::battery_history::{Load, PowerState};
     use crate::sample::{SampleState, sample_mouse, steps_in};
 
     /// 2026-12-29, a Tuesday, 20:00.
@@ -306,34 +284,37 @@ mod tests {
     }
 
     #[test]
-    fn outlook_estimates_until_enough_was_measured() {
-        let english = Language::English;
-        for (rate, texts_shown) in [
+    fn outlook_tells_the_progress_until_enough_was_measured() {
+        let view = mouse(50, PollingRate::Hz2000);
+        let mut readings = sample_past(SampleState::Connected).readings;
+        let known = Outlook::of(&view, &readings);
+        readings.truncate(2);
+        readings[1].percent = readings[0].percent - 3;
+
+        for (outlook, language, shown) in [
             (
-                PollingRate::Hz1000,
-                pair("About 48 h of use", "Estimate for this model"),
+                Outlook::of(&view, &[]),
+                Language::English,
+                pair("Not enough data yet", "Measured 0 of 5% of use"),
             ),
             (
-                PollingRate::Hz2000,
-                pair("About 26 h of use", "Estimate for this model"),
+                Outlook::of(&view, &readings),
+                Language::Polish,
+                pair("Za mało danych", "Zmierzono 3 z 5% zużycia"),
             ),
             (
-                PollingRate::Hz8000,
-                pair("Not enough data yet", "It shows after a few hours of use"),
+                known,
+                Language::English,
+                pair("About 23 h of use", "Full battery: about 45 h"),
+            ),
+            (
+                known,
+                Language::Polish,
+                pair("Ok. 23 h używania", "Pełna bateria: ok. 45 h"),
             ),
         ] {
-            let view = mouse(50, rate);
-            let outlook = Outlook::of(&view, &[]);
-
-            assert_eq!(texts(outlook, &view, english), texts_shown, "{rate:?}");
+            assert_eq!(texts(outlook, &view, language), shown);
         }
-        let view = mouse(85, PollingRate::Hz2000);
-        let past = sample_past(SampleState::Connected);
-        let outlook = Outlook::of(&view, &past.readings);
-        assert!(
-            matches!(outlook, Outlook::Lasts { hours, is_measured: true } if hours < 45.0),
-            "{outlook:?}"
-        );
     }
 
     #[test]
@@ -353,9 +334,11 @@ mod tests {
         assert_eq!(now(&view, &[]), pair("Brak połączenia", "ostatnio 100%"));
         view.connection = Some(Connection::Wireless);
         view.battery = None;
-        assert_eq!(now(&view, &[]).0, "Za mało danych");
+        let unknown = pair("Za mało danych", "Pokaże się po kilku godzinach używania");
+        assert_eq!(now(&view, &[]), unknown);
         view.battery = Battery::new(0, false).ok();
-        assert_eq!(now(&view, &[]).0, "Mniej niż 1 h używania");
+        let readings = sample_past(SampleState::Connected).readings;
+        assert_eq!(now(&view, &readings).0, "Mniej niż 1 h używania");
     }
 
     #[test]
@@ -363,7 +346,7 @@ mod tests {
         let mut view = mouse(30, PollingRate::Hz1000);
         view.connection = Some(Connection::Wired);
         view.last_connection = Connection::Wired;
-        assert!(matches!(Outlook::of(&view, &[]), Outlook::Lasts { .. }));
+        assert!(matches!(Outlook::of(&view, &[]), Outlook::Unknown(_)));
 
         // A headset says that it charges as long as the cable is there.
         view.connection = Some(Connection::Wireless);

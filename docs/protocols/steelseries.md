@@ -434,8 +434,8 @@ Source: [S4] (**single source**)
 ### Battery life (Arctis Nova 7)
 
 Not part of the protocol: a full battery of the Arctis Nova 7 Wireless lasts
-up to 38 hours over 2.4 GHz wireless [S8]. The Battery tab estimates with it
-until enough was measured there.
+up to 38 hours over 2.4 GHz wireless [S8]. MyGearPanel does not use this: the
+Battery tab shows only what it measured itself.
 
 ### Decisions (Arctis Nova 7)
 

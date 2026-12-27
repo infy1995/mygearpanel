@@ -27,7 +27,6 @@ pub const MODELS: &[Model] = &[Model {
     product_id: 0x2287,
     kind: DeviceKind::Headset,
     tested: true,
-    battery_hours: Some(40),
 }];
 
 /// One known Turtle Beach model.
@@ -41,9 +40,6 @@ pub struct Model {
     pub kind: DeviceKind,
     /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
-    /// How many hours a full battery lasts
-    /// (`docs/protocols/turtle-beach.md`, "Battery life").
-    pub battery_hours: Option<u32>,
 }
 
 /// Tells whether a HID collection is the one that takes the messages.

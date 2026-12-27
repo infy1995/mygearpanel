@@ -272,8 +272,8 @@ pub(crate) const EN: Strings = Strings {
     battery_full_hint: "It is on the cable",
     not_enough_data: "Not enough data yet",
     not_enough_data_hint: "It shows after a few hours of use",
-    model_estimate: "Estimate for this model",
-    measured_here: "Measured here",
+    measured_of,
+    full_battery,
     last_day: "24 hours",
     last_week: "7 days",
     last_month: "30 days",
@@ -627,6 +627,14 @@ fn hours_of_use(hours: u32) -> String {
         0 => "Less than 1 h of use".to_owned(),
         _ => format!("About {hours} h of use"),
     }
+}
+
+fn measured_of(points: u32, needed: u32) -> String {
+    format!("Measured {points} of {needed}% of use")
+}
+
+fn full_battery(hours: u32) -> String {
+    format!("Full battery: about {hours} h")
 }
 
 fn full_in(hours: u32) -> String {

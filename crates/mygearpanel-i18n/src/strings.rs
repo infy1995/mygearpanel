@@ -627,10 +627,11 @@ pub struct Strings {
     pub not_enough_data: &'static str,
     /// Below it: when it will be known.
     pub not_enough_data_hint: &'static str,
-    /// Below hours that others measured: "Estimate for this model".
-    pub model_estimate: &'static str,
-    /// Below or beside hours that follow from the own use: "Measured here".
-    pub measured_here: &'static str,
+    /// In place of that hint once it began: how much of the use that is needed was
+    /// measured, "Measured 3 of 5% of use".
+    pub measured_of: fn(u32, u32) -> String,
+    /// Below the hours that are left: "Full battery: about 45 h".
+    pub full_battery: fn(u32) -> String,
     /// The chart shows the last "24 hours".
     pub last_day: &'static str,
     /// The chart shows the last "7 days".

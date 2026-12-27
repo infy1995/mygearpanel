@@ -298,15 +298,6 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// Returns the pace of a battery that lasts `hours` from full to empty.
-    #[must_use]
-    pub fn of_full_battery(hours: u32) -> Self {
-        Self {
-            points: 100,
-            seconds: u64::from(hours) * 3600,
-        }
-    }
-
     /// Returns how many hours `points` percent take.
     #[must_use]
     #[expect(

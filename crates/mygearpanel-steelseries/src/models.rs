@@ -54,7 +54,6 @@ pub const MODELS: &[Model] = &[
         kind: DeviceKind::Keyboard,
         connection: Connection::Wired,
         battery: false,
-        battery_hours: None,
         oled: Some(OledSpec {
             width: 128,
             height: 40,
@@ -75,7 +74,6 @@ pub const MODELS: &[Model] = &[
         kind: DeviceKind::Headset,
         connection: Connection::Wireless,
         battery: true,
-        battery_hours: Some(38),
         oled: None,
         lighting: None,
         lighting_key_ranges: &[],
@@ -123,9 +121,6 @@ pub struct Model {
     pub connection: Connection,
     /// Whether this model reports a battery level.
     pub battery: bool,
-    /// How many hours a full battery lasts
-    /// (`docs/protocols/steelseries.md`, "Battery life (Arctis Nova 7)").
-    pub battery_hours: Option<u32>,
     /// Dimensions of the OLED display, if present.
     pub oled: Option<OledSpec>,
     /// RGB lighting controls supported on this model, if any.

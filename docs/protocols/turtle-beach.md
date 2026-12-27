@@ -191,8 +191,8 @@ Observed but not understood. Never send these to a device.
 ## Battery life
 
 Not part of the protocol: a full battery of the Stealth Pro II lasts about
-40 hours [S4]. The Battery tab estimates with it until enough was measured
-there.
+40 hours [S4]. MyGearPanel does not use this: the Battery tab shows only
+what it measured itself.
 
 ## Decisions
 

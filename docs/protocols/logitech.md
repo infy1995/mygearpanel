@@ -558,9 +558,9 @@ Notes:
 ## Battery life
 
 Not part of the protocol: how long a full battery of the PRO X Superlight 2
-lasts, for the estimate on the Battery tab until enough was measured there.
-95 hours at 1000 Hz and 51 hours at 2000 Hz [S13]. We have no trustworthy
-number for 4000 and 8000 Hz, so there is none in the table.
+lasts. 95 hours at 1000 Hz and 51 hours at 2000 Hz [S13]. We have no
+trustworthy number for 4000 and 8000 Hz. MyGearPanel does not use these hours:
+the Battery tab shows only what it measured itself.
 
 ## Decisions
 
