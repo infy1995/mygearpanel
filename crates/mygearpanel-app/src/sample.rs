@@ -96,11 +96,13 @@ pub enum SampleState {
     KeyboardLightKeys,
     /// The same keyboard asleep, with a color that it did not tell.
     KeyboardLightAsleep,
+    /// The same keyboard on Bluetooth, where its settings cannot be changed.
+    KeyboardLightBluetooth,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -130,6 +132,7 @@ impl SampleState {
         Self::KeyboardLightOff,
         Self::KeyboardLightKeys,
         Self::KeyboardLightAsleep,
+        Self::KeyboardLightBluetooth,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -165,6 +168,7 @@ impl SampleState {
             Self::KeyboardLightOff => "keyboard-light-off",
             Self::KeyboardLightKeys => "keyboard-light-keys",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
+            Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
         }
     }
 
@@ -294,6 +298,13 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardLightAsleep => {
             let mut keyboard = keyboard_with_light("on fountain 100 3 - unknown");
             keyboard.connection = None;
+            return vec![keyboard];
+        }
+        SampleState::KeyboardLightBluetooth => {
+            let mut keyboard = keyboard_with_light("on wave 100 3 right rainbow");
+            keyboard.connection = Some(Connection::Bluetooth);
+            keyboard.last_connection = Connection::Bluetooth;
+            keyboard.takes_settings = false;
             return vec![keyboard];
         }
     }

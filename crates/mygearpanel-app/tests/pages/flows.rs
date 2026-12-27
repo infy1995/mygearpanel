@@ -4120,6 +4120,60 @@ fn stored_light_of_a_sleeping_keyboard_is_shown_and_cannot_be_changed() {
 }
 
 #[test]
+fn keyboard_on_bluetooth_shows_its_settings_but_none_can_be_changed() {
+    for language in Language::ALL {
+        let state = SampleState::KeyboardLightBluetooth;
+        let mut app = app_with_wireless_keyboard(state, language);
+        let strings = app.strings();
+        let is_noted = |app: &TestApp| app.shows(strings.keyboard_on_bluetooth);
+
+        let connection = strings.connection_bluetooth;
+        let battery = (strings.battery_level)(36, false);
+        let kept = strings.values_kept_by_keyboard;
+        assert!(app.shows(&format!("{connection} · {battery} · {kept}")));
+        assert!(is_noted(&app) && app.shows("100"));
+        assert_eq!(offered_lights(&app), []);
+        app.program.advance(Duration::from_secs(1));
+        assert!(app.program.next_picture().is_some(), "its light goes on");
+
+        app.click(strings.battery);
+        assert!(!is_noted(&app) && app.shows(strings.time_left));
+
+        app.click(strings.device);
+        assert!(is_noted(&app) && app.shows(strings.sleep));
+        assert_eq!(app.sliders(), Vec::new());
+        assert_eq!(app.clickables(strings.sleep), []);
+    }
+}
+
+#[test]
+fn keyboard_asleep_on_bluetooth_says_only_that_it_sleeps() {
+    let mut keyboard = devices_in(SampleState::KeyboardLightBluetooth).remove(0);
+    keyboard.connection = None;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+
+    for tab in [strings.lighting, strings.device] {
+        app.click(tab);
+        assert!(app.shows(strings.keyboard_asleep));
+        assert!(!app.shows(strings.keyboard_on_bluetooth));
+    }
+}
+
+#[test]
+fn keyboard_that_was_not_read_before_bluetooth_shows_no_value() {
+    let mut keyboard = devices_in(SampleState::KeyboardLightBluetooth).remove(0);
+    keyboard.settings = Vec::new();
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+
+    assert!(app.shows(strings.keyboard_on_bluetooth) && app.shows(strings.effect));
+    assert_eq!(offered_lights(&app), []);
+    app.click(strings.device);
+    assert!(app.shows(strings.keyboard_on_bluetooth) && !app.shows(strings.sleep));
+}
+
+#[test]
 fn stored_light_goes_back_when_the_keyboard_does_not_take_it() {
     let mut app = app_with_light("on wave 100 3 right ff0000");
     let strings = app.strings();

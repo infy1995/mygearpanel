@@ -77,6 +77,10 @@ pub struct Strings {
     /// answer: it is asleep, off, out of range, unplugged or on another
     /// connection. Press any key or check its switch."
     pub keyboard_asleep: &'static str,
+    /// Shown above the settings of a keyboard that is on Bluetooth, where they can be
+    /// neither read nor changed: "Connect the cable or the receiver to change
+    /// settings. What the keyboard has stored keeps working."
+    pub keyboard_on_bluetooth: &'static str,
     /// Shown on the page of a keyboard that restarts after a change of its
     /// polling rate: "The keyboard is restarting…"
     pub keyboard_restarts: &'static str,

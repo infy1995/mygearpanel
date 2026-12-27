@@ -27,7 +27,8 @@
 //!   `keyboard-one-color`, `keyboard-wireless`,
 //!   `keyboard-wireless-charging`, `keyboard-asleep`,
 //!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`)
+//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`,
+//!   `keyboard-light-bluetooth`)
 //!   instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,

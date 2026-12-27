@@ -29,6 +29,8 @@ pub(crate) const EN: Strings = Strings {
     connect_keyboard: "The keyboard is not connected.",
     keyboard_asleep: "The keyboard does not answer: it is asleep, off, out of range, unplugged \
                       or on another connection. Press any key or check its switch.",
+    keyboard_on_bluetooth: "Connect the cable or the receiver to change settings. What the \
+                            keyboard has stored keeps working.",
     keyboard_restarts: "The keyboard is restarting…",
     values_kept_by_keyboard: "settings stored in the keyboard",
     keyboard_rate_hint: "After a change the keyboard disconnects for about a second.",

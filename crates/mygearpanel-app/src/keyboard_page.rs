@@ -345,11 +345,12 @@ pub(crate) fn device_tab(
     strings: &Strings,
 ) -> Element<Msg> {
     let control = is_controlled.map(|is_on| control_card(view, is_on, state.help, strings));
-    let enabled = view.connection.is_some();
+    let enabled = view.can_change();
     let rate = polling_rate_card(view, enabled, state.help, strings);
     let sleep = sleep.map(|sleep| sleep_card(view, sleep, enabled, state.help, strings));
     let cards = control.into_iter().chain(rate).chain(sleep);
-    tab_section(view, cards, state, strings)
+    let notice = settings_notice(view, state.app_runs, strings);
+    device_page(cards.collect(), notice)
 }
 
 /// Returns the OLED tab content of `view`, with the not-connected note when
@@ -395,6 +396,19 @@ pub(crate) fn notice(view: &DeviceView, app_runs: bool, strings: &Strings) -> Op
         (None, false) => Some(Banner::warning(strings.not_connected_hint)),
         (None, true) => Some(Banner::warning(strings.connect_keyboard)),
     }
+}
+
+/// Returns why the settings of the keyboard `view` cannot be changed, if they
+/// cannot: it is away ([`notice`]), or it takes none on its connection.
+pub(crate) fn settings_notice(
+    view: &DeviceView,
+    app_runs: bool,
+    strings: &Strings,
+) -> Option<Banner<Msg>> {
+    let needs_other_connection = view.connection.is_some() && !view.takes_settings;
+    needs_other_connection
+        .then(|| Banner::note(strings.keyboard_on_bluetooth))
+        .or_else(|| notice(view, app_runs, strings))
 }
 
 /// Returns the card of a keyboard whose lights only have a brightness, once

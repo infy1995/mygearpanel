@@ -22,8 +22,8 @@ use crate::app::{HelpTopic, Msg};
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
 use crate::keyboard_page::{
-    TabState, channel_controls, effect_grid, help_button, lights_map, notice, plain_drawing_card,
-    swatches, ui_color,
+    TabState, channel_controls, effect_grid, help_button, lights_map, plain_drawing_card,
+    settings_notice, swatches, ui_color,
 };
 use crate::light_preview::{stored_picture, stored_preview};
 use crate::setting_rows::{
@@ -209,14 +209,15 @@ pub(crate) fn stored_light_tab(
         layout: view.layout,
         effects,
         is_connected: view.connection.is_some(),
+        can_change: view.can_change(),
         last_color: state.last_color,
         help: tab.help,
         strings,
     };
-    let notice = if page.is_connected {
+    let notice = if page.can_change {
         shown.and_then(|shown| note(shown, strings))
     } else {
-        notice(view, tab.app_runs, strings)
+        settings_notice(view, tab.app_runs, strings)
     };
     let drawing = view.layout.map(|layout| page.drawing(layout, shown));
     // The card ends below its last row; the room it may need for others stays
@@ -248,6 +249,8 @@ struct Page {
     layout: Option<&'static KeyboardLayout>,
     effects: StoredEffects,
     is_connected: bool,
+    /// Whether its settings can be changed now.
+    can_change: bool,
     last_color: RgbColor,
     help: Option<HelpTopic>,
     strings: &'static Strings,
@@ -338,7 +341,7 @@ impl Page {
     /// `shown`, but are always bright.
     fn tiles(self, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
-        let works = self.is_connected && shown.is_some_and(|shown| !shown.asks_for_color());
+        let works = self.can_change && shown.is_some_and(|shown| !shown.asks_for_color());
         let chosen = shown.and_then(|shown| shown.light.effect);
         let shown = shown.unwrap_or(ShownLight::new(NEVER_READ, self.effects));
         let effects = self.effects.effects;
@@ -380,7 +383,7 @@ impl Page {
     /// light has the first one, so it is always at the same place.
     fn movement_rows(self, shown: ShownLight) -> Vec<Element<Msg>> {
         let strings = self.strings;
-        let works = self.is_connected && !shown.asks_for_color();
+        let works = self.can_change && !shown.asks_for_color();
         let mut rows = vec![stepped_percent_row(
             strings.lighting_brightness,
             shown.percent(),
@@ -442,7 +445,7 @@ impl Page {
             StoredColor::One(_) => 1,
             StoredColor::Unknown => usize::MAX,
         };
-        let kinds = Choices::new(kinds, at).enabled(self.is_connected);
+        let kinds = Choices::new(kinds, at).enabled(self.can_change);
         let kinds = HeldKey::MovesOnce.choices(kinds);
         let mut rows = vec![named_row(strings.effect_colors, kinds.into())];
         if color == StoredColor::Rainbow {
@@ -453,12 +456,12 @@ impl Page {
             StoredColor::One(color) => Some(color),
             _ => None,
         };
-        let presets = swatches(one, self.is_connected, HeldKey::MovesOnce, on_color);
+        let presets = swatches(one, self.can_change, HeldKey::MovesOnce, on_color);
         rows.push(named_row(strings.lighting_presets, presets));
         if let Some(color) = one {
             rows.extend(channel_controls(
                 color,
-                self.is_connected,
+                self.can_change,
                 HeldKey::MovesOnce,
                 &on_color,
                 strings,

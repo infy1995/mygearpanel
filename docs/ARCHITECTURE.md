@@ -120,7 +120,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`;
+    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`,
+    `keyboard-light-bluetooth`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated

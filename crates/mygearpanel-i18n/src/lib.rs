@@ -448,6 +448,7 @@ mod tests {
                 strings.icue_running,
                 strings.connect_keyboard,
                 strings.keyboard_asleep,
+                strings.keyboard_on_bluetooth,
                 strings.keyboard_restarts,
                 strings.values_kept_by_keyboard,
                 strings.keyboard_rate_hint,
