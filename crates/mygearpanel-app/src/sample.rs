@@ -15,7 +15,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_ui::widget::MapPick;
 
-use crate::app::{HelpTopic, Msg};
+use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{PowerState, Reading};
 use crate::control::ControlChange;
 use crate::devices::{BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason};
@@ -67,6 +67,8 @@ pub enum SampleState {
     Several,
     /// The same devices after the headset did not take a value.
     Failure,
+    /// The settings page when Windows blocks the start with Windows.
+    StartBlocked,
     /// A headset with every setting.
     Headset,
     /// The same headset with a muted microphone and a low battery.
@@ -139,13 +141,14 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
         Self::Several,
         Self::Failure,
+        Self::StartBlocked,
         Self::Headset,
         Self::HeadsetAttention,
         Self::HeadsetOff,
@@ -191,6 +194,7 @@ impl SampleState {
             Self::NotConnected => "not-connected",
             Self::Several => "several",
             Self::Failure => "failure",
+            Self::StartBlocked => "start-blocked",
             Self::Headset => "headset",
             Self::HeadsetAttention => "headset-attention",
             Self::HeadsetOff => "headset-off",
@@ -301,7 +305,7 @@ pub fn sample_devices() -> Vec<DeviceView> {
 pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
     let mut mouse = sample_mouse();
     match state {
-        SampleState::Connected => {}
+        SampleState::Connected | SampleState::StartBlocked => {}
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
@@ -394,6 +398,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
     if state == SampleState::KeyboardOneColor {
         return oled_steps();
+    }
+    if state == SampleState::StartBlocked {
+        return vec![Msg::ShowPage(Page::Settings), Msg::StartBlocked(true)];
     }
     if state == SampleState::Failure {
         return vec![Msg::ApplyFailed(DeviceFailure {

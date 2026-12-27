@@ -1138,6 +1138,10 @@ fn settings_states(language: Language) -> Vec<(&'static str, Model)> {
     vec![
         ("settings-idle", settings(Vec::new())),
         (
+            "settings-start-blocked",
+            settings(vec![Msg::StartBlocked(true)]),
+        ),
+        (
             "settings-portable",
             Model {
                 portable: true,

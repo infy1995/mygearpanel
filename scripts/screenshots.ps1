@@ -45,6 +45,7 @@ $pages = [ordered]@{
     'headset-simple-device' = @('--sample-devices', 'headset-simple', '--tab', '3')
     'headset-simple-off' = @('--sample-devices', 'headset-simple-off')
     settings = @('--settings')
+    'settings-start-blocked' = @('--sample-devices', 'start-blocked')
     gallery = @('--gallery')
 }
 $failed = $false

@@ -118,6 +118,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`, `failure`,
+    `start-blocked`,
     `headset`, `headset-attention`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,

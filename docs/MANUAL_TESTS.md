@@ -81,6 +81,10 @@ still to be done by hand.
     After an update the entry still works. Uninstalling removes it. A build
     started with `cargo run` never adds an entry, and neither does the portable
     copy, whose Settings page has no such switch.
+    Switch MyGearPanel off in Task Manager, Startup apps, and open Settings: below the
+    switch, which stays on, a warning says that Windows does not start it. Its button
+    opens the Windows settings; switch MyGearPanel on there and go back: the warning is
+    gone.
 15. **Device not connected.** Switch the mouse off. Its widget stays in its
     place, turns muted without a fill and keeps its last level. Its tooltip
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is

@@ -678,6 +678,11 @@ pub struct Strings {
     /// Switch that starts the app, hidden, when the user signs in to Windows:
     /// "Start with Windows".
     pub start_with_windows: &'static str,
+    /// Warning below that switch when it is on, but the user has switched the app off
+    /// among the startup apps of Windows.
+    pub start_blocked: &'static str,
+    /// Button below it that opens that page: "Open Windows settings".
+    pub open_startup_apps: &'static str,
     /// Tray menu item that shows the window: "Open".
     pub tray_open: &'static str,
     /// Tray menu item that ends the app: "Exit".

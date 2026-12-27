@@ -592,6 +592,13 @@ fn handle_effect(
                 open_log_folder();
             }
         }
+        Effect::ReadStartBlock => {
+            if !simulated {
+                let name = mygearpanel_app::autostart::AUTOSTART_NAME;
+                let blocked = mygearpanel_win::autostart_blocked(name);
+                let _ = proxy.send(mygearpanel_app::app::Msg::StartBlocked(blocked));
+            }
+        }
         Effect::OpenLink(link) => {
             if !simulated && let Err(err) = mygearpanel_win::open_link(link.uri()) {
                 eprintln!("error: cannot open {}: {err}", link.uri());

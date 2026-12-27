@@ -312,6 +312,8 @@ pub(crate) const PL: Strings = Strings {
     close_to_tray_hint: "MyGearPanel zostaje przy zegarze: jako bateria urządzeń albo jako ikona. \
                          Aby zakończyć, kliknij prawym przyciskiem.",
     start_with_windows: "Uruchamiaj razem z Windows",
+    start_blocked: "Windows nie uruchamia MyGearPanel: jest wyłączony w ustawieniach Windows.",
+    open_startup_apps: "Otwórz ustawienia Windows",
     tray_open: "Otwórz",
     tray_exit: "Zakończ",
     tray_more,

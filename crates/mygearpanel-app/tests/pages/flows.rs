@@ -368,8 +368,11 @@ fn timed_out() -> DeviceFailure {
 
 fn go_to_settings(app: &mut TestApp) {
     let settings = app.strings().settings;
+    let mut before = app.effects();
     app.click(settings);
     assert_eq!(app.model().page, Page::Settings);
+    assert_eq!(app.effects(), vec![Effect::ReadStartBlock]);
+    app.effects.borrow_mut().append(&mut before);
 }
 
 #[test]
@@ -432,7 +435,8 @@ fn settings_and_back_by_keyboard() {
     app.key(Key::Activate);
     assert_eq!(app.model().page, Page::Main);
     assert!(app.shows(strings.exact_value));
-    assert_eq!(app.effects(), Vec::new());
+    let read_twice = vec![Effect::ReadStartBlock, Effect::ReadStartBlock];
+    assert_eq!(app.effects(), read_twice);
 }
 
 #[test]
@@ -973,6 +977,20 @@ fn supported_devices_button_opens_their_list() {
     app.click(strings.supported_devices);
 
     let link = Effect::OpenLink(Link::SupportedDevices);
+    assert_eq!(app.effects(), vec![link]);
+}
+
+#[test]
+fn blocked_start_button_opens_the_windows_settings() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    go_to_settings(&mut app);
+    app.effects();
+    app.worker(Msg::StartBlocked(true));
+
+    app.click(strings.open_startup_apps);
+
+    let link = Effect::OpenLink(Link::StartupApps);
     assert_eq!(app.effects(), vec![link]);
 }
 

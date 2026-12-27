@@ -306,6 +306,8 @@ pub(crate) const EN: Strings = Strings {
     close_to_tray_hint: "MyGearPanel stays near the clock: as the battery of your devices or as an \
                          icon. Right-click it to exit.",
     start_with_windows: "Start with Windows",
+    start_blocked: "Windows does not start MyGearPanel: it is switched off in the Windows settings.",
+    open_startup_apps: "Open Windows settings",
     tray_open: "Open",
     tray_exit: "Exit",
     tray_more,

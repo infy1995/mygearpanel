@@ -5,6 +5,8 @@
 pub enum Link {
     /// The list of supported devices in the repository.
     SupportedDevices,
+    /// The page of the Windows settings with the apps that start with Windows.
+    StartupApps,
 }
 
 impl Link {
@@ -15,6 +17,7 @@ impl Link {
             Self::SupportedDevices => {
                 "https://github.com/infy1995/mygearpanel/blob/main/docs/DEVICES.md"
             }
+            Self::StartupApps => "ms-settings:startupapps",
         }
     }
 }

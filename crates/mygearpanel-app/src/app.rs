@@ -50,6 +50,7 @@ use crate::pair_pick::{PairPick, PairsMsg, ShownPairs, are_same_keys};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
+use crate::setting_rows::warning;
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
 use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
@@ -212,6 +213,9 @@ pub struct Model {
     pub searching: bool,
     /// Whether this is the portable copy, which never starts with Windows.
     pub portable: bool,
+    /// Whether the user switched the start with Windows off in Windows itself, as it was
+    /// when the settings page came into view.
+    pub start_blocked: bool,
     /// Running vendor apps that may overwrite settings or OLED output.
     pub running_vendor_apps: Vec<VendorApp>,
     /// Devices whose X and Y sensitivity the user chose to set separately.
@@ -462,6 +466,8 @@ pub enum Msg {
     SetCloseToTray(bool),
     /// The user switched "Start with Windows" on or off.
     SetStartWithWindows(bool),
+    /// Whether Windows blocks the start with Windows ([`Effect::ReadStartBlock`]).
+    StartBlocked(bool),
     /// The user asked for the folder of the diagnostic log.
     OpenLogFolder,
     /// The user asked for this page outside the app.
@@ -584,6 +590,9 @@ pub enum Effect {
     /// Write the preferences, then register the app to start at sign-in
     /// (`true`) or remove that registration (`false`).
     SetStartWithWindows(bool),
+    /// Read whether Windows blocks the start with Windows and send
+    /// [`Msg::StartBlocked`].
+    ReadStartBlock,
     /// Open the folder of the diagnostic log
     /// ([`log_path`](crate::devices::log_path)) in File Explorer.
     OpenLogFolder,
@@ -674,6 +683,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::ShowPage(page) => show_page(model, page),
+        Msg::StartBlocked(blocked) => start_blocked(model, blocked),
         Msg::OpenLogFolder => Effect::OpenLogFolder,
         Msg::OpenLink(link) => Effect::OpenLink(link),
         Msg::SelectDevice(index) => {
@@ -712,11 +722,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
         Msg::FailureOver(failure) => failure_over(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
-        Msg::DeviceWorkerFailed(kind) => {
-            model.searching = false;
-            model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
-            Effect::None
-        }
+        Msg::DeviceWorkerFailed(kind) => worker_failed(model, kind),
         Msg::VendorAppsRunning(apps) => {
             model.running_vendor_apps = apps;
             Effect::None
@@ -767,6 +773,17 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
     }
 }
 
+const fn start_blocked(model: &mut Model, blocked: bool) -> Effect {
+    model.start_blocked = blocked;
+    Effect::None
+}
+
+fn worker_failed(model: &mut Model, kind: std::io::ErrorKind) -> Effect {
+    model.searching = false;
+    model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
+    Effect::None
+}
+
 fn show_battery_past(model: &mut Model, past: BatteryPast) -> Effect {
     model.battery_past = Some(past);
     Effect::None
@@ -803,6 +820,18 @@ fn close_help_of_lights(model: &mut Model) {
 fn window_visible(model: &mut Model, visible: bool) -> Effect {
     model.window_visible = visible;
     close_what_is_open(model);
+    if visible {
+        return read_start_block(model);
+    }
+    Effect::None
+}
+
+/// Asks whether Windows blocks the start with Windows, if the settings page is shown.
+/// Nothing tells when the user changes that, but the user leaves the window to do it.
+const fn read_start_block(model: &Model) -> Effect {
+    if matches!(model.page, Page::Settings) && !model.portable {
+        return Effect::ReadStartBlock;
+    }
     Effect::None
 }
 
@@ -818,6 +847,9 @@ const fn window_focused(model: &mut Model, focused: bool) -> Effect {
     model.window_focused = focused;
     if !focused && model.recording.is_some() {
         return Effect::StopRecording;
+    }
+    if focused {
+        return read_start_block(model);
     }
     Effect::None
 }
@@ -942,7 +974,7 @@ fn forget_color(model: &mut Model) {
 const fn show_page(model: &mut Model, page: Page) -> Effect {
     model.page = page;
     close_what_is_open(model);
-    Effect::None
+    read_start_block(model)
 }
 
 /// Shows the page of the device at `index`, on its first tab if another one
@@ -2772,6 +2804,16 @@ fn settings_page(model: &Model) -> Element<Msg> {
             Switch::new(strings.start_with_windows, start_with_windows)
                 .on_toggle(Msg::SetStartWithWindows(!start_with_windows)),
         );
+        if start_with_windows && model.start_blocked {
+            background = background
+                .child(warning(strings.start_blocked))
+                // In a row, so the button keeps the width of its label.
+                .child(Element::row(vec![
+                    Button::secondary(strings.open_startup_apps)
+                        .on_click(Msg::OpenLink(Link::StartupApps))
+                        .into(),
+                ]));
+        }
     }
     let about = Card::new()
         .title(strings.about)
@@ -3277,7 +3319,7 @@ mod tests {
 
         let effect = update(&mut model, Msg::ShowPage(Page::Settings));
 
-        assert_eq!(effect, Effect::None);
+        assert_eq!(effect, Effect::ReadStartBlock);
         assert_eq!(model.page, Page::Settings);
     }
 
@@ -5895,6 +5937,49 @@ mod tests {
         assert!(!while_searching.contains(&link));
         assert!(messages(&model).contains(&link));
         assert_eq!(effect, Effect::OpenLink(Link::SupportedDevices));
+    }
+
+    #[test]
+    fn settings_page_tells_that_windows_blocks_the_start() {
+        for (is_on, is_blocked, portable, is_told) in [
+            (true, true, false, true),
+            (true, false, false, false),
+            (false, true, false, false),
+            (true, true, true, false),
+        ] {
+            let mut model = settings_model();
+            model.portable = portable;
+            update(&mut model, Msg::SetStartWithWindows(is_on));
+            update(&mut model, Msg::StartBlocked(is_blocked));
+
+            let text = model.strings().start_blocked.to_owned();
+            let case = (is_on, is_blocked, portable);
+            assert_eq!(texts(&model).contains(&text), is_told, "{case:?}");
+            let link = Msg::OpenLink(Link::StartupApps);
+            assert_eq!(messages(&model).contains(&link), is_told, "{case:?}");
+            assert_eq!(model.preferences.start_with_windows, is_on);
+        }
+    }
+
+    #[test]
+    fn start_block_is_read_when_the_settings_come_into_view() {
+        let mut model = Model::default();
+        for msg in [Msg::WindowVisible(true), Msg::WindowFocused(true)] {
+            assert_eq!(update(&mut model, msg), Effect::None, "another page");
+        }
+
+        for msg in [
+            Msg::ShowPage(Page::Settings),
+            Msg::WindowVisible(true),
+            Msg::WindowFocused(true),
+        ] {
+            let effect = update(&mut model, msg.clone());
+            assert_eq!(effect, Effect::ReadStartBlock, "{msg:?}");
+        }
+        for msg in [Msg::WindowFocused(false), Msg::WindowVisible(false)] {
+            assert_eq!(update(&mut model, msg), Effect::None);
+        }
+        assert_eq!(update(&mut model, Msg::ShowPage(Page::Main)), Effect::None);
     }
 
     #[test]

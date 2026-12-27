@@ -787,6 +787,11 @@ fn drag_leaves_nothing_behind_when_something_else_comes_into_view() {
             let before = drawn(&app);
             press_hue(&mut app, 240.0);
             app.worker(there.clone());
+            let on_the_way: &[Effect] = match there {
+                Msg::ShowPage(_) => &[Effect::ReadStartBlock],
+                _ => &[],
+            };
+            assert_eq!(app.effects(), on_the_way);
             app.worker(back);
             // Another tab closes what was open on the first one.
             if matches!(place, Place::Effect(_)) {

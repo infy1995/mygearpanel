@@ -505,6 +505,8 @@ mod tests {
                 strings.close_to_tray_hint,
                 strings.supported_devices,
                 strings.start_with_windows,
+                strings.start_blocked,
+                strings.open_startup_apps,
                 strings.open_log_folder,
                 strings.tray_open,
                 strings.tray_exit,
