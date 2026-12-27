@@ -117,7 +117,10 @@ impl Environment for OneMouse {
     }
 }
 
-/// Queues the replies of a connect over the receiver, mouse in host mode.
+/// Onboard profiles (0x8100, index 0x0D) Function 2: host, from the capture.
+const HOST_MODE: [u8; 5] = [0x11, 0x01, 0x0d, 0x2a, 0x02];
+
+/// Queues the replies of a connect over the receiver.
 fn push_connect(transport: &ScriptedTransport) {
     // capture: Root (0x0000) getFeature 0x2202, 0x8061, 0x1004, 0x8100.
     transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x09]);
@@ -128,8 +131,6 @@ fn push_connect(transport: &ScriptedTransport) {
     // read with getFeatureId (logitech.md, "Features of the PRO X
     // Superlight 2").
     transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x04]);
-    // capture: Onboard profiles (0x8100, index 0x0D) Function 2: host.
-    transport.push(&[0x11, 0x01, 0x0d, 0x2a, 0x02]);
     // capture: Extended adjustable DPI Function 1 (capabilities), sensor 0.
     transport.push(&[0x11, 0x01, 0x09, 0x1a, 0x00, 0x05, 0x0f]);
     // capture: Extended adjustable DPI Function 2 (DPI list), pages 0 to 3.
@@ -151,7 +152,7 @@ fn push_connect(transport: &ScriptedTransport) {
 }
 
 /// Queues the replies to sending the saved settings: DPI X/Y, rate and
-/// lift-off (DPI X/Y and lift-off each read the DPI first).
+/// lift-off (each asks for the mode, DPI X/Y and lift-off then read the DPI).
 fn push_restore(transport: &ScriptedTransport) {
     // capture: Sleep and wake, G HUB closed: our getDpi read after the wake.
     let get_dpi = [
@@ -159,9 +160,12 @@ fn push_restore(transport: &ScriptedTransport) {
     ];
     // Built here: setDpi and setRate replies (only their first four bytes
     // are checked).
+    transport.push(&HOST_MODE);
     transport.push(&get_dpi);
     transport.push(&[0x11, 0x01, 0x09, 0x6a]);
+    transport.push(&HOST_MODE);
     transport.push(&[0x11, 0x01, 0x0c, 0x3a]);
+    transport.push(&HOST_MODE);
     transport.push(&get_dpi);
     transport.push(&[0x11, 0x01, 0x09, 0x6a]);
 }
@@ -215,6 +219,7 @@ fn recorded_sleep_and_wake_sets_host_mode_then_sends_saved_values() {
     // capture: Unified battery (0x1004, index 0x06) getStatus, read when
     // the worker takes the mouse over.
     transport.push(&[0x11, 0x01, 0x06, 0x1a, 0x5b, 0x08, 0x00, 0x00]);
+    transport.push(&HOST_MODE);
     push_restore(&transport);
     let messages = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&messages);

@@ -2458,15 +2458,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.lose_link(index, &Error::Timeout);
         } else if !waiting {
             self.plan_level(index);
-            self.sync(index);
+            // One that keeps its settings has nothing to take from the computer.
+            if self.slots[index].kept.is_some() || self.take_control(index) {
+                self.sync(index);
+            }
         }
         // Notifications read while waiting for the replies stay in the
         // driver; the next turn collects them before the worker sleeps.
         self.events_waiting = true;
     }
 
-    /// Makes a device that reconnected take its settings from the computer
-    /// again (it may have woken up in onboard mode). Returns whether the
+    /// Makes a device that was found or reconnected take its settings from the
+    /// computer (a mouse may be in onboard mode, also after it woke up). Returns whether the
     /// saved settings can be sent now.
     fn take_control(&mut self, index: usize) -> bool {
         let Some(device) = self.slots[index].device.as_mut() else {
@@ -4352,11 +4355,38 @@ mod tests {
             sorted(saved_settings(Connection::Wireless))
         );
         // Host mode first, before any value (the mouse wakes in onboard mode).
-        assert_eq!(script.lock().unwrap().take_control_calls, [0]);
+        assert_eq!(script.lock().unwrap().take_control_calls, [0, 0]);
         assert_eq!(
             harness.last_view().unwrap().connection,
             Some(Connection::Wireless)
         );
+    }
+
+    #[test]
+    fn found_device_takes_control_before_any_value_is_sent() {
+        for (name, error, is_sent) in [
+            ("ok", None, true),
+            (
+                "refused",
+                Some(Error::Protocol {
+                    message: "refused".to_owned(),
+                }),
+                true,
+            ),
+            ("gone", Some(Error::Disconnected), false),
+        ] {
+            let dir = TempDir::new(&format!("found-control-{name}"));
+            let mut harness = Harness::new(&dir.file(), saved_store());
+            let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+            script.lock().unwrap().take_control_errors.extend(error);
+            harness.will_find(vec![device]);
+
+            harness.worker.start(harness.start);
+
+            let script = script.lock().unwrap();
+            assert_eq!(script.take_control_calls, [0], "{name}");
+            assert_eq!(!script.apply_calls.is_empty(), is_sent, "{name}");
+        }
     }
 
     #[test]

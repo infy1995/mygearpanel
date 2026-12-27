@@ -572,11 +572,13 @@ number for 4000 and 8000 Hz, so there is none in the table.
   single flag, which is how Solaar handles this mouse [S5]. MyGearPanel only
   switches to host mode and then uses the 0x2202 and 0x8061 functions; it
   never writes profile memory. Cost: the values are not stored in the mouse,
-  so MyGearPanel sends them again on every connect. On exit MyGearPanel leaves
+  so the app sends them again on every connect. Reading changes nothing: the
+  switch comes right before a value is sent, and the app also makes it when it
+  finds the mouse or the mouse reconnects. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
 - **First run on a mouse in onboard mode.** With no saved settings MyGearPanel
-  reads the mouse's current values and saves them, but the driver switches
-  to host mode while it connects, so it reads them after the switch.
+  reads the mouse's current values and saves them, but it switches
+  to host mode first, so it reads them after the switch.
   Whether getDpi and getRate give the active onboard profile's values or
   the host-mode values is not known, so the first saved values may differ
   from what the mouse used in onboard mode. Reading them before the switch

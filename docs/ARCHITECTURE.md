@@ -255,9 +255,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Connected` sooner than that takes the next step; with none left it gets one
   last rescan 10 s after the previous one, once per budget. A rescan that
   succeeds does not refill it (a device that fails again would loop). This is
-  not periodic scanning: with nothing failed the worker sleeps. On a reconnect
-  it first calls `Device::take_control` (Logitech: back to host mode, the
-  mouse wakes in onboard mode), then sends the values. Requests for the same
+  not periodic scanning: with nothing failed the worker sleeps. When it finds a
+  device and on a reconnect it first calls `Device::take_control` (Logitech: to
+  host mode, the mouse wakes in onboard mode), then sends the values. Requests for the same
   setting are merged, so only the latest value is sent. Between turns the
   worker sleeps until a device's HID read event (`Device::wait_handles`), a
   command (the UI's `wake::CommandSender` sets an event after every send and

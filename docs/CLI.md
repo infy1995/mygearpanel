@@ -130,7 +130,8 @@ the app saves a backup of the stored settings before it changes them. For the sa
 reason `set lighting` leaves out a keyboard that stores its light (the ALU104
 Onionite); without another device it exits with code 1.
 
-The mouse does not store these values: it is switched to host mode
+`list` and `get` change nothing. `set` switches a mouse to host mode, because the
+mouse does not store these values
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
 they last until it is switched off or another program changes them.
 

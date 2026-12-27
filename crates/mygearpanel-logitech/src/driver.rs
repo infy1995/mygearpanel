@@ -215,10 +215,9 @@ impl<T: Transport> LogitechMouse<T> {
         }
     }
 
-    /// Reads everything the driver needs from the mouse.
+    /// Reads everything the driver needs from the mouse, and changes nothing.
     fn set_up(&mut self, model: &Model) -> Result<()> {
         self.features = self.look_up_features()?;
-        self.ensure_host_mode()?;
         self.read_capabilities()?;
         if !MODELS.contains(model) {
             // A name that cannot be read keeps the generic one: the mouse
@@ -398,6 +397,7 @@ impl<T: Transport> LogitechMouse<T> {
                 reason: format!("{rate} is not offered on this connection"),
             });
         }
+        self.ensure_host_mode()?;
         self.request(self.features.rate, RATE_SET, &encode_set_rate(rate))?;
         Ok(())
     }
@@ -504,6 +504,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
         &self.supported
     }
 
+    /// Sends one setting, in host mode: in onboard mode it may have no effect.
     fn apply(&mut self, setting: Setting) -> Result<()> {
         let kind = setting.kind();
         if !self.supported.contains(&kind) {
@@ -512,14 +513,19 @@ impl<T: Transport> Device for LogitechMouse<T> {
         match setting {
             Setting::Dpi(dpi) => {
                 self.check_dpi(kind, &[dpi])?;
+                self.ensure_host_mode()?;
                 self.set_dpi(dpi, dpi)
             }
             Setting::DpiXy { x, y } => {
                 self.check_dpi(kind, &[x, y])?;
+                self.ensure_host_mode()?;
                 self.set_dpi(x, y)
             }
             Setting::PollingRate(rate) => self.set_rate(rate),
-            Setting::LiftOff(lift_off) => self.set_lift_off(lift_off),
+            Setting::LiftOff(lift_off) => {
+                self.ensure_host_mode()?;
+                self.set_lift_off(lift_off)
+            }
             Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)

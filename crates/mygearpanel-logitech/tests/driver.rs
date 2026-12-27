@@ -226,13 +226,7 @@ fn on(device: u8, report: &[u8]) -> Vec<u8> {
 }
 
 // Queues the replies of a whole connect, up to and including the rate list.
-fn push_connect(
-    transport: &ScriptedTransport,
-    device: u8,
-    onboard_mode: u8,
-    dpi_pages: &[&[u8]],
-    rate_list: &[u8],
-) {
+fn push_connect(transport: &ScriptedTransport, device: u8, dpi_pages: &[&[u8]], rate_list: &[u8]) {
     for reply in [
         &FEATURE_DPI[..],
         &FEATURE_RATE,
@@ -241,13 +235,6 @@ fn push_connect(
         &FEATURE_WIRELESS_STATUS,
     ] {
         transport.push(&on(device, reply));
-    }
-    let mut mode = on(device, &ONBOARD_MODE_HOST);
-    mode[4] = onboard_mode;
-    transport.push(&mode);
-    if onboard_mode == 0x01 {
-        // Built here: setOnboardMode echoing its parameter (not yet confirmed).
-        transport.push(&[0x11, device, 0x0d, 0x1a, 0x02]);
     }
     transport.push(&on(device, &SENSOR_CAPABILITIES));
     for page in dpi_pages {
@@ -276,7 +263,7 @@ fn name_requests(device: u8) -> Vec<Vec<u8>> {
 fn connect_receiver() -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTransport)> {
     let transport = ScriptedTransport::default();
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     let mouse = LogitechMouse::connect(
         transport.clone(),
         RECEIVER_SLOT,
@@ -289,12 +276,13 @@ fn connect_receiver() -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTrans
 fn connect_cable() -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTransport)> {
     let transport = ScriptedTransport::default();
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    push_connect(&transport, CABLE, &pages, &RATE_LIST_CABLE);
     let mouse = LogitechMouse::connect(transport.clone(), CABLE, &MODELS[0], Connection::Wired)?;
     Ok((mouse, transport))
 }
 
-// The requests of a connect in host mode, long form of the recorded ones.
+// The requests of a connect, long form of the recorded ones. None is for the
+// onboard profiles: a connect only reads.
 fn connect_requests(device: u8) -> Vec<Vec<u8>> {
     let mut requests = vec![
         long(&[0x11, device, 0x00, 0x0a, 0x22, 0x02]),
@@ -302,7 +290,6 @@ fn connect_requests(device: u8) -> Vec<Vec<u8>> {
         long(&[0x11, device, 0x00, 0x0a, 0x10, 0x04]),
         long(&[0x11, device, 0x00, 0x0a, 0x81, 0x00]),
         long(&[0x11, device, 0x00, 0x0a, 0x1d, 0x4b]),
-        long(&[0x11, device, 0x0d, 0x2a]),
         long(&[0x11, device, 0x09, 0x1a, 0x00]),
     ];
     for page in 0..4 {
@@ -313,27 +300,6 @@ fn connect_requests(device: u8) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn connect_looks_up_features_and_switches_to_host_mode() {
-    let transport = ScriptedTransport::default();
-    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x01, &pages, &RATE_LIST_RECEIVER);
-
-    let mouse = LogitechMouse::connect(
-        transport.clone(),
-        RECEIVER_SLOT,
-        &MODELS[0],
-        Connection::Wireless,
-    )
-    .unwrap();
-
-    let mut expected = connect_requests(RECEIVER_SLOT);
-    // Built here: setOnboardMode (function 1) with 2 = host, logitech.md.
-    expected.insert(6, long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]));
-    assert_eq!(transport.written(), expected);
-    assert_eq!(mouse.connection(), Connection::Wireless);
-}
-
-#[test]
 fn wait_handles_are_the_transports_handles() -> Result<()> {
     let (mouse, _transport) = connect_receiver()?;
     assert_eq!(mouse.wait_handles(), vec![WaitHandle(7), WaitHandle(9)]);
@@ -341,7 +307,7 @@ fn wait_handles_are_the_transports_handles() -> Result<()> {
 }
 
 #[test]
-fn connect_in_host_mode_does_not_write_onboard_mode() {
+fn connect_only_reads_and_leaves_the_onboard_mode_alone() {
     let (mut mouse, transport) = connect_receiver().unwrap();
 
     let capabilities = mouse.capabilities().unwrap();
@@ -415,7 +381,7 @@ fn connect_with_unterminated_dpi_list_stops_after_eight_pages() {
         0x01, 0x01, 0x01, 0x01, 0x01,
     ];
     let pages = [&page[..]; 9];
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
 
     let result = LogitechMouse::connect(
         transport.clone(),
@@ -436,6 +402,7 @@ fn connect_with_unterminated_dpi_list_stops_after_eight_pages() {
 #[test]
 fn apply_dpi_writes_recorded_set_request() {
     let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
     transport.push(&GET_DPI_800);
     // Built here: setDpi echoing its parameters, as in logitech.md [S11].
     transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
@@ -452,6 +419,51 @@ fn apply_dpi_writes_recorded_set_request() {
     assert_eq!(written[written.len() - 1], expected_set);
 }
 
+// One setting of each kind that is sent, with the replies to it.
+#[test]
+fn apply_in_onboard_mode_switches_to_host_mode_first() {
+    let dpi = Dpi::new(800).unwrap();
+    // Built here: setDpi and setRate echoing their parameters.
+    let set_dpi = [0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02];
+    let set_rate = [0x11, 0x01, 0x0c, 0x3a, 0x04];
+    for (setting, replies) in [
+        (Setting::Dpi(dpi), &[&GET_DPI_800[..], &set_dpi][..]),
+        (
+            Setting::DpiXy { x: dpi, y: dpi },
+            &[&GET_DPI_800[..], &set_dpi][..],
+        ),
+        (
+            Setting::LiftOff(LiftOff::Medium),
+            &[&GET_DPI_800[..], &set_dpi][..],
+        ),
+        (
+            Setting::PollingRate(PollingRate::Hz2000),
+            &[&set_rate[..]][..],
+        ),
+    ] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        let before = transport.written_count();
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Sleep and wake, G HUB closed (getOnboardMode read 1 after the wake)
+        transport.push(&[0x11, 0x01, 0x0d, 0x2a, 0x01]);
+        // Built here: setOnboardMode echoing its parameter (not yet confirmed).
+        transport.push(&[0x11, 0x01, 0x0d, 0x1a, 0x02]);
+        for reply in replies {
+            transport.push(reply);
+        }
+
+        mouse.apply(setting).unwrap();
+
+        assert_eq!(
+            transport.written()[before..before + 2],
+            [
+                long(&[0x11, 0x01, 0x0d, 0x2a]),
+                long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]),
+            ],
+            "{setting:?}"
+        );
+    }
+}
+
 #[test]
 fn apply_dpi_off_step_writes_nothing_and_is_invalid_value() {
     let transport = ScriptedTransport::default();
@@ -459,13 +471,7 @@ fn apply_dpi_off_step_writes_nothing_and_is_invalid_value() {
     let page = [
         0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x32, 0xab, 0xe0, 0x00, 0x00,
     ];
-    push_connect(
-        &transport,
-        RECEIVER_SLOT,
-        0x02,
-        &[&page],
-        &RATE_LIST_RECEIVER,
-    );
+    push_connect(&transport, RECEIVER_SLOT, &[&page], &RATE_LIST_RECEIVER);
     let mut mouse = LogitechMouse::connect(
         transport.clone(),
         RECEIVER_SLOT,
@@ -495,6 +501,7 @@ fn apply_dpi_off_the_recorded_steps_writes_nothing_and_on_them_writes() {
     // 10000..=20000 goes in steps of 100 (logitech.md, getDpiList).
     let rejected = mouse.apply(Setting::Dpi(Dpi::new(11_131).unwrap()));
     let written_after_rejected = transport.written_count();
+    transport.push(&ONBOARD_MODE_HOST);
     transport.push(&GET_DPI_800);
     // Built here: setDpi echoing 11100 (0x2B5C) on both axes, lift-off 2.
     transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x2b, 0x5c, 0x2b, 0x5c, 0x02]);
@@ -540,6 +547,7 @@ fn apply_dpi_above_maximum_writes_nothing_and_is_invalid_value() {
 #[test]
 fn apply_dpi_error_reply_is_protocol_error() {
     let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
     transport.push(&GET_DPI_800);
     // Built here: the INVALID_ARGUMENT error of logitech.md [S8], for our
     // setDpi request (function 6, software ID A).
@@ -570,6 +578,7 @@ fn apply_rate_not_in_list_is_invalid_value() {
 #[test]
 fn apply_rate_in_list_writes_set_rate() {
     let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
     // Built here: setRate (function 3) echoing index 4 = 2000 Hz (not yet confirmed).
     transport.push(&[0x11, 0x01, 0x0c, 0x3a, 0x04]);
 
@@ -587,6 +596,7 @@ fn apply_rate_in_list_writes_set_rate() {
 #[test]
 fn apply_lift_off_keeps_current_dpi() {
     let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
     transport.push(&GET_DPI_800);
     // Built here: setDpi echoing 800 / 800 with lift-off 3 = high.
     transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03]);
@@ -840,7 +850,7 @@ fn request_keeps_only_the_newest_sixteen_notifications() {
 fn request_skipping_reports_until_deadline_is_timeout() {
     let script = ScriptedTransport::default();
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&script, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&script, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     let transport = ChattyTransport { script, reads: 0 };
     let mut mouse =
         LogitechMouse::connect(transport, RECEIVER_SLOT, &MODELS[0], Connection::Wireless).unwrap();
@@ -989,7 +999,7 @@ fn find_mice_on_receiver_names_the_model_by_its_wireless_pid() {
     transport.push_short(&RECEIVER_PING_ERROR);
     transport.push(&PAIRING_SLOT_1);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     push_empty_slots(&transport, 2);
 
     let mice = find_mice(RECEIVER_PID, opener(&transport));
@@ -1021,7 +1031,7 @@ fn find_mice_on_receiver_unknown_mouse_is_untested_with_its_own_name_and_pid() {
     // Built here: the recorded reply with a wireless PID no model has.
     transport.push(&pairing_with_pid(0x4099));
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     push_name(&transport, RECEIVER_SLOT);
     push_empty_slots(&transport, 2);
 
@@ -1037,7 +1047,7 @@ fn find_mice_on_cable_connects_device_index_ff() {
     let transport = ScriptedTransport::default();
     transport.push(&CABLE_PING);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    push_connect(&transport, CABLE, &pages, &RATE_LIST_CABLE);
 
     let mice = find_mice(CABLE_PID, opener(&transport));
 
@@ -1149,7 +1159,7 @@ fn find_mice_on_receiver_skips_reply_for_another_slot() {
     transport.push(&other);
     transport.push(&PAIRING_SLOT_1);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     push_empty_slots(&transport, 2);
 
     let mice = find_mice(RECEIVER_PID, opener(&transport));
@@ -1166,7 +1176,7 @@ fn find_mice_on_receiver_asks_again_after_pairing_error() {
     transport.push_short(&PAIRING_EMPTY);
     transport.push(&PAIRING_SLOT_1);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     push_empty_slots(&transport, 2);
 
     let mice = find_mice(RECEIVER_PID, opener(&transport));
@@ -1182,7 +1192,7 @@ fn find_mice_unknown_cable_mouse_is_untested_with_its_own_name_and_pid() {
     let transport = ScriptedTransport::default();
     transport.push(&CABLE_PING);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    push_connect(&transport, CABLE, &pages, &RATE_LIST_CABLE);
     push_name(&transport, CABLE);
 
     let mice = find_mice(0xC0FF, opener(&transport));
@@ -1201,7 +1211,7 @@ fn find_mice_unknown_mouse_whose_name_fails_keeps_generic_name() {
     let transport = ScriptedTransport::default();
     transport.push(&CABLE_PING);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&transport, CABLE, 0x02, &pages, &RATE_LIST_CABLE);
+    push_connect(&transport, CABLE, &pages, &RATE_LIST_CABLE);
     // The name feature is found, then getCount gets no answer.
     transport.push(&on(CABLE, &FEATURE_NAME));
 
@@ -1422,7 +1432,7 @@ fn find_mice_opens_a_paired_slot_once_awake_or_asleep() {
     awake.push_short(&RECEIVER_PING_ERROR);
     awake.push(&PAIRING_SLOT_1);
     let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
-    push_connect(&awake, RECEIVER_SLOT, 0x02, &pages, &RATE_LIST_RECEIVER);
+    push_connect(&awake, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
     push_empty_slots(&awake, 2);
     let asleep = ScriptedTransport::default();
     asleep.push_short(&RECEIVER_PING_ERROR);
@@ -1501,15 +1511,17 @@ fn find_mice_noting_names_a_connect_that_failed_with_a_protocol_error() {
     let transport = ScriptedTransport::default();
     transport.push_short(&RECEIVER_PING_ERROR);
     transport.push(&PAIRING_SLOT_1);
-    // Built here: getOnboardMode answered with 0, which is no mode.
-    push_connect(&transport, RECEIVER_SLOT, 0x00, &[], &RATE_LIST_RECEIVER);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    // Built here: a rate list with a bit above the one of 8000 Hz.
+    let rate_list = [0x11, 0x01, 0x0c, 0x1a, 0x00, 0x80];
+    push_connect(&transport, RECEIVER_SLOT, &pages, &rate_list);
 
     let (mice, notes) = find_with_notes(RECEIVER_PID, opener(&transport));
 
     assert!(mice.is_empty());
     assert_eq!(
         notes[0],
-        "probe of C54D: connect of slot 1 failed: protocol error: unknown onboard mode 0"
+        "probe of C54D: connect of slot 1 failed: protocol error: rate list 0x0080 has unknown bits"
     );
 }
 
