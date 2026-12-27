@@ -4,7 +4,7 @@
 //! Windows only. The parsing and formatting are pure; only `interfaces` and
 //! the `hid_*` commands touch hardware.
 
-use crate::CliError;
+use crate::{CliError, parse_vid_pid};
 
 /// One HID interface, as the `hid` commands see it.
 ///
@@ -304,19 +304,6 @@ fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, CliError> {
         .collect()
 }
 
-/// Parses `046d:c54d` into vendor and product id.
-fn parse_vid_pid(text: &str) -> Result<(u16, u16), CliError> {
-    let usage = || {
-        CliError::Usage(format!(
-            "expected VID:PID in hex, like 046d:c54d, got: {text}"
-        ))
-    };
-    let (vid, pid) = text.split_once(':').ok_or_else(usage)?;
-    let vid = u16::from_str_radix(vid, 16).map_err(|_| usage())?;
-    let pid = u16::from_str_radix(pid, 16).map_err(|_| usage())?;
-    Ok((vid, pid))
-}
-
 /// Parses a usage page in hex with an optional usage, like `ff00` or
 /// `ff00:0002`.
 fn parse_usage(text: &str) -> Result<(u16, Option<u16>), CliError> {
@@ -468,17 +455,6 @@ mod tests {
         assert!(matches!(parse_hex_bytes("10 f"), Err(CliError::Usage(_))));
         assert!(matches!(parse_hex_bytes("10 zz"), Err(CliError::Usage(_))));
         assert!(matches!(parse_hex_bytes(""), Err(CliError::Usage(_))));
-    }
-
-    #[test]
-    fn parse_vid_pid_reads_hex_pair() {
-        assert_eq!(parse_vid_pid("046d:C54d"), Ok((0x046d, 0xc54d)));
-    }
-
-    #[test]
-    fn parse_vid_pid_rejects_missing_colon() {
-        assert!(matches!(parse_vid_pid("046dc54d"), Err(CliError::Usage(_))));
-        assert!(matches!(parse_vid_pid("046d:xyz"), Err(CliError::Usage(_))));
     }
 
     #[test]

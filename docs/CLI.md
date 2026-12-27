@@ -37,7 +37,10 @@ level from time to time, and its settings can be neither read nor changed. Conne
 its cable or its receiver, or use the app, which shows its level.
 
 `get` and `set` work on the first device in `list` that supports the
-requested setting. `get battery` reads only the battery of a mouse, so that the
+requested setting. With several devices, `--device <VID:PID>` picks one by the IDs that
+`list` shows, e.g. `mygearpanel-cli set dpi 1600 --device 046d:40a9`; no other device is
+used then. Two devices of the same model cannot be told apart: only one of them is found.
+Without `--device`, `get battery` reads only the battery of a mouse, so that the
 level of another device never passes for it; `list` shows the battery of
 keyboards and headsets too. The live stats on a
 keyboard's OLED display are set only in the app.
@@ -56,7 +59,7 @@ name; any other mouse shows the name it gives itself.
 
 Without a device it prints `No supported devices found.`
 
-### `mygearpanel-cli get <SETTING>`
+### `mygearpanel-cli get <SETTING> [--device <VID:PID>]`
 
 Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
 `brightness`, `sleep` or `battery`.
@@ -91,9 +94,9 @@ is off.
 on wave 100 3 right rainbow
 ```
 
-### `mygearpanel-cli set <SETTING> <VALUE>`
+### `mygearpanel-cli set <SETTING> <VALUE> [--device <VID:PID>]`
 
-Changes one setting. The value is checked before anything is sent: DPI
+Changes one setting and prints the name of the device it changed. The value is checked before anything is sent: DPI
 must be in the mouse's range and on its step, the polling rate must be one
 the connection in use offers, lift-off is `low`, `medium` or `high`
 (lower case; `Low` is refused), lighting is `onboard` or a 6-digit hex
@@ -103,19 +106,19 @@ and brightness is `0` to `100` on devices with separate hardware brightness.
 
 ```text
 > mygearpanel-cli set dpi 1600
-DPI set to 1600 DPI
+PRO X SUPERLIGHT 2: DPI set to 1600 DPI
 > mygearpanel-cli set dpi-xy 1600 800
-DPI (X/Y) set to X 1600 DPI, Y 800 DPI
+PRO X SUPERLIGHT 2: DPI (X/Y) set to X 1600 DPI, Y 800 DPI
 > mygearpanel-cli set lift-off low
-lift-off distance set to low
+PRO X SUPERLIGHT 2: lift-off distance set to low
 > mygearpanel-cli set polling-rate 2000
-polling rate set to 2000 Hz
+PRO X SUPERLIGHT 2: polling rate set to 2000 Hz
 > mygearpanel-cli set lighting 00aaff
-lighting set to #00aaff
+Apex Pro: lighting set to #00aaff
 > mygearpanel-cli set lighting 00aaff 80
-lighting set to #00aaff at 80%
+Apex Pro: lighting set to #00aaff at 80%
 > mygearpanel-cli set lighting onboard
-lighting set to onboard
+Apex Pro: lighting set to onboard
 ```
 
 `brightness` works on a keyboard with separate hardware brightness (the K100
@@ -231,6 +234,8 @@ Errors go to stderr, starting with `error:`.
 | Message | Why | What to do |
 | ------- | --- | ---------- |
 | `no supported device found` | no device is connected, or the device is asleep or off; for `get battery`: no mouse was found | move or switch on the mouse, press a key on the keyboard, check the cable or receiver |
+| `no supported device ... found` | the device chosen with `--device` is not connected, or it is asleep or off | compare the IDs with `mygearpanel-cli list` |
+| `this device has no battery` | the device chosen with `--device` runs on its cable only | - |
 | `device not connected` | the device went to sleep or out of range during the command, or its cable was unplugged | wake the device and run the command again |
 | `timed out` | the device did not answer in time: at most one second, the ALU104 Onionite keyboard about five | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |

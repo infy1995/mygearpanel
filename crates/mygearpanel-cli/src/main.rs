@@ -30,12 +30,15 @@ USAGE:
 COMMANDS:
     list            List supported devices that are connected, with their
                     connection and battery (not a keyboard on Bluetooth)
-    get <SETTING>   Read a setting of the first device that supports it:
+    get <SETTING> [--device <VID:PID>]
+                    Read a setting of the first device that supports it, or
+                    of the one with these IDs (list shows them):
                     dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
                     sleep (can only be read, not set) or battery (only of
                     a mouse; list shows it for every device)
-    set <SETTING> <VALUE>
-                    Change a setting of the first device that supports it:
+    set <SETTING> <VALUE> [--device <VID:PID>]
+                    Change a setting of the first device that supports it, or
+                    of the one with these IDs:
                     set dpi 1600, set dpi-xy 1600 800, set lift-off low,
                     set polling-rate 2000, set lighting 00aaff [80],
                     set lighting onboard (lift-off takes low, medium or
@@ -122,6 +125,9 @@ enum SetRequest {
 /// The devices a command works on.
 type Devices = Vec<Box<dyn Device + Send>>;
 
+/// The vendor and the product ID of a device.
+type DeviceIds = (u16, u16);
+
 /// Returns the connected devices, without a headset or a Corsair keyboard
 /// whose vendor application runs: that one would lose its answers to us.
 fn connected_devices() -> Devices {
@@ -182,7 +188,7 @@ where
     let Some(command) = args.next() else {
         return Ok(HELP.to_owned());
     };
-    let rest: Vec<String> = args.map(|arg| arg.as_ref().to_owned()).collect();
+    let mut rest: Vec<String> = args.map(|arg| arg.as_ref().to_owned()).collect();
 
     match command.as_ref() {
         "-h" | "--help" => no_arguments(&rest).map(|()| HELP.to_owned()),
@@ -192,16 +198,64 @@ where
             Ok(list(&mut discover()))
         }
         "get" => {
+            let chosen = take_device_option(&mut rest)?;
             let query = parse_get(&rest)?;
-            get(query, &mut discover())
+            get(query, chosen, &mut only_chosen(discover(), chosen)?)
         }
         "set" => {
+            let chosen = take_device_option(&mut rest)?;
             let setting = parse_set(&rest)?;
-            set(setting, &mut discover())
+            set(setting, &mut only_chosen(discover(), chosen)?)
         }
         "hid" => hid(&rest),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
+}
+
+/// Takes `--device <VID:PID>` out of `args` and returns its IDs.
+fn take_device_option(args: &mut Vec<String>) -> Result<Option<DeviceIds>, CliError> {
+    let Some(index) = args.iter().position(|arg| arg == "--device") else {
+        return Ok(None);
+    };
+    let Some(ids) = args.get(index + 1) else {
+        return Err(CliError::Usage(
+            "--device needs VID:PID, as `mygearpanel-cli list` shows them".to_owned(),
+        ));
+    };
+    let ids = parse_vid_pid(ids)?;
+    args.drain(index..=index + 1);
+    Ok(Some(ids))
+}
+
+/// Returns the device with the IDs `chosen` out of `devices`, or all of them if
+/// none was chosen.
+fn only_chosen(mut devices: Devices, chosen: Option<DeviceIds>) -> Result<Devices, CliError> {
+    let Some((vendor_id, product_id)) = chosen else {
+        return Ok(devices);
+    };
+    devices.retain(|device| {
+        let info = device.info();
+        (info.vendor_id, info.product_id) == (vendor_id, product_id)
+    });
+    if devices.is_empty() {
+        return Err(CliError::Failed(format!(
+            "no supported device {vendor_id:04x}:{product_id:04x} found"
+        )));
+    }
+    Ok(devices)
+}
+
+/// Parses `046d:c54d` into vendor and product id.
+fn parse_vid_pid(text: &str) -> Result<DeviceIds, CliError> {
+    let usage = || {
+        CliError::Usage(format!(
+            "expected VID:PID in hex, like 046d:c54d, got: {text}"
+        ))
+    };
+    let (vid, pid) = text.split_once(':').ok_or_else(usage)?;
+    let vid = u16::from_str_radix(vid, 16).map_err(|_| usage())?;
+    let pid = u16::from_str_radix(pid, 16).map_err(|_| usage())?;
+    Ok((vid, pid))
 }
 
 /// Fails on a leftover argument.
@@ -351,15 +405,16 @@ fn has_battery(device: &mut dyn Device) -> bool {
     device.capabilities().is_ok_and(|caps| caps.battery)
 }
 
-/// Reads `query` from the first device that supports it.
-fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
+/// Reads `query` from the first of `devices` that supports it; `chosen` tells
+/// whether the user picked the device.
+fn get(query: Query, chosen: Option<DeviceIds>, devices: &mut Devices) -> Result<String, CliError> {
     match query {
         Query::Battery => {
             // The level of a headset or a keyboard would pass for the one of a
             // mouse that is asleep; `list` names the device.
             let devices = devices
                 .iter_mut()
-                .filter(|device| device.info().kind == DeviceKind::Mouse);
+                .filter(|device| chosen.is_some() || device.info().kind == DeviceKind::Mouse);
             for device in devices {
                 if let Some(battery) = device.battery()? {
                     return Ok(format_battery(battery));
@@ -368,7 +423,14 @@ fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
                     return Ok("unknown".to_owned());
                 }
             }
-            Err(CliError::Failed("no supported device found".to_owned()))
+            Err(CliError::Failed(
+                if chosen.is_some() {
+                    "this device has no battery"
+                } else {
+                    "no supported device found"
+                }
+                .to_owned(),
+            ))
         }
         Query::Setting(kind) => {
             let kind = match kind {
@@ -397,7 +459,7 @@ fn light_kind(devices: &Devices) -> SettingKind {
         .unwrap_or(SettingKind::Lighting)
 }
 
-/// Applies `request` to the first device that supports it.
+/// Applies `request` to the first device that supports it, and says which it was.
 fn set(request: SetRequest, devices: &mut Devices) -> Result<String, CliError> {
     match request {
         SetRequest::One(Setting::Brightness(brightness)) => {
@@ -414,12 +476,18 @@ fn set(request: SetRequest, devices: &mut Devices) -> Result<String, CliError> {
                 ));
             }
             device.apply(Setting::Brightness(brightness))?;
-            Ok(format!("{} set to {brightness}", SettingKind::Brightness))
+            Ok(format!(
+                "{}: {} set to {brightness}",
+                device.info().name,
+                SettingKind::Brightness
+            ))
         }
         SetRequest::One(setting) => {
-            device_for_setting(devices, setting.kind())?.apply(setting)?;
+            let device = device_for_setting(devices, setting.kind())?;
+            device.apply(setting)?;
             Ok(format!(
-                "{} set to {}",
+                "{}: {} set to {}",
+                device.info().name,
                 setting.kind(),
                 format_setting(setting)
             ))
@@ -429,7 +497,8 @@ fn set(request: SetRequest, devices: &mut Devices) -> Result<String, CliError> {
             device.apply(Setting::Brightness(brightness))?;
             device.apply(Setting::Lighting(Lighting::Static(color)))?;
             Ok(format!(
-                "{} set to {color} at {brightness}",
+                "{}: {} set to {color} at {brightness}",
+                device.info().name,
                 SettingKind::Lighting
             ))
         }
@@ -1014,7 +1083,7 @@ mod tests {
         let (discover, log) = WriteOnlyKeyboard::pair(false);
         assert_eq!(
             run(["set", "lighting", "00aaff"], discover),
-            Ok("lighting set to #00aaff".to_owned())
+            Ok("Apex Pro: lighting set to #00aaff".to_owned())
         );
         assert_eq!(
             *log.lock().unwrap(),
@@ -1026,7 +1095,7 @@ mod tests {
         let (discover, log) = WriteOnlyKeyboard::pair(false);
         assert_eq!(
             run(["set", "lighting", "00aaff", "80"], discover),
-            Ok("lighting set to #00aaff at 80%".to_owned())
+            Ok("Apex Pro: lighting set to #00aaff at 80%".to_owned())
         );
         assert_eq!(
             *log.lock().unwrap(),
@@ -1044,7 +1113,7 @@ mod tests {
         let (discover, log) = WriteOnlyKeyboard::pair(true);
         assert_eq!(
             run(["set", "brightness", "80"], discover),
-            Ok("brightness set to 80%".to_owned())
+            Ok("Apex Pro: brightness set to 80%".to_owned())
         );
         assert_eq!(
             *log.lock().unwrap(),
@@ -1061,7 +1130,7 @@ mod tests {
             software().into_iter().chain(hardware()).collect()
         });
 
-        assert_eq!(output, Ok("brightness set to 80%".to_owned()));
+        assert_eq!(output, Ok("Apex Pro: brightness set to 80%".to_owned()));
         assert!(software_log.lock().unwrap().is_empty());
         assert_eq!(hardware_log.lock().unwrap().len(), 1);
     }
@@ -1232,7 +1301,7 @@ mod tests {
     fn run_set_dpi_applies_and_confirms() {
         let output = run(["set", "dpi", "1600"], one_mouse);
 
-        assert_eq!(output, Ok("DPI set to 1600 DPI".to_owned()));
+        assert_eq!(output, Ok("Test Mouse: DPI set to 1600 DPI".to_owned()));
     }
 
     #[test]
@@ -1282,7 +1351,7 @@ mod tests {
         );
         assert_eq!(
             run(["set", "dpi", "1600"], keyboard_and_mouse),
-            Ok("DPI set to 1600 DPI".to_owned())
+            Ok("Test Mouse: DPI set to 1600 DPI".to_owned())
         );
         assert_eq!(
             run(["get", "battery"], keyboard_and_mouse),
@@ -1294,6 +1363,85 @@ mod tests {
                 mygearpanel_core::Error::UnsupportedSetting(SettingKind::LiftOff).to_string()
             ))
         );
+    }
+
+    /// Two mice with a DPI, `046d:40a9` first, and a keyboard with a battery.
+    fn several_devices() -> Devices {
+        let mut second = FakeMouse::new(DeviceKind::Mouse);
+        second.info.product_id = 0xc09b;
+        second.info.name = "Second Mouse".to_owned();
+        second.dpi = Dpi::new(400).unwrap();
+        let mut keyboard = FakeMouse::new(DeviceKind::Keyboard);
+        keyboard.info.product_id = 0x0001;
+        keyboard.battery = Some(Battery::new(30, false).unwrap());
+        vec![FakeMouse::boxed(), Box::new(second), Box::new(keyboard)]
+    }
+
+    #[test]
+    fn device_option_picks_the_device_anywhere_among_the_arguments() {
+        for (text, expected) in [
+            ("get dpi", "800 DPI"),
+            ("get dpi --device 046d:c09b", "400 DPI"),
+            ("get --device 046D:C09B dpi", "400 DPI"),
+            (
+                "set dpi 1600 --device 046d:c09b",
+                "Second Mouse: DPI set to 1600 DPI",
+            ),
+            (
+                "set --device 046d:40a9 dpi 1600",
+                "Test Mouse: DPI set to 1600 DPI",
+            ),
+            ("get battery --device 046d:0001", "30%"),
+        ] {
+            assert_eq!(
+                run(words(text), several_devices),
+                Ok(expected.to_owned()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn device_option_never_falls_back_to_another_device() {
+        let missing = run(words("set dpi 1600 --device 1038:1610"), several_devices);
+
+        assert_eq!(
+            missing,
+            Err(CliError::Failed(
+                "no supported device 1038:1610 found".to_owned()
+            ))
+        );
+        assert_eq!(
+            run(words("get battery --device 1038:1610"), one_keyboard),
+            Err(CliError::Failed("this device has no battery".to_owned()))
+        );
+    }
+
+    #[test]
+    fn device_option_without_proper_ids_is_usage_error() {
+        for text in [
+            "get dpi --device",
+            "get dpi --device mouse",
+            "get dpi --device 046d",
+            "set dpi 1600 --device 046d:xyz",
+            "get dpi --device 046d:40a9 --device 046d:c09b",
+            "list --device 046d:40a9",
+        ] {
+            let result = run(words(text), several_devices);
+
+            assert!(matches!(result, Err(CliError::Usage(_))), "{text}");
+        }
+    }
+
+    #[test]
+    fn parse_vid_pid_reads_hex_pair() {
+        assert_eq!(parse_vid_pid("046d:C54d"), Ok((0x046d, 0xc54d)));
+    }
+
+    #[test]
+    fn parse_vid_pid_rejects_missing_colon() {
+        assert!(matches!(parse_vid_pid("046dc54d"), Err(CliError::Usage(_))));
+        assert!(matches!(parse_vid_pid("046d:xyz"), Err(CliError::Usage(_))));
     }
 
     #[test]
