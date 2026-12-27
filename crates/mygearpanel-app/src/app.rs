@@ -1400,13 +1400,21 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
 }
 
 /// Tells whether `setting`, "Custom" of an equalizer, changes what the page of
-/// `device` shows and a curve is saved for it.
+/// `device` shows, or the headset has only a part of the curve, and one is saved.
 fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool {
     let mut views = model.device_views.iter();
     views.find(|view| view.key == device).is_some_and(|view| {
         let asked = asked_of_headset(model, device);
-        let shown = headset_page::shown_settings(view, &asked);
-        equalizer_of_custom(setting).is_some_and(|it| view.custom_curves.contains(&it))
+        let Some(equalizer) = equalizer_of_custom(setting) else {
+            return false;
+        };
+        // A curve that the headset has only in part can be sent again.
+        let shown = if view.unfinished_curves.contains(&equalizer) {
+            asked
+        } else {
+            headset_page::shown_settings(view, &asked)
+        };
+        view.custom_curves.contains(&equalizer)
             && !shown.into_iter().any(|it| Setting::Headset(it) == setting)
     })
 }
@@ -2903,6 +2911,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3022,6 +3031,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3131,6 +3141,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3215,6 +3226,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3732,6 +3744,20 @@ mod tests {
         );
         assert_eq!(model.pending_headset, [(headset.key, custom)]);
         // It is shown as chosen already.
+        assert_eq!(choose(&mut model), Effect::None);
+
+        // The headset uses a part of the curve: it can be sent again, but not twice.
+        let mut partly = headset.clone();
+        partly.custom_curves = vec![Equalizer::Game];
+        partly.unfinished_curves = vec![Equalizer::Game];
+        for setting in &mut partly.settings {
+            if setting.kind() == Setting::Headset(custom).kind() {
+                *setting = Setting::Headset(custom);
+            }
+        }
+        model.pending_headset.clear();
+        update(&mut model, Msg::DevicesChanged(vec![partly]));
+        assert_ne!(choose(&mut model), Effect::None);
         assert_eq!(choose(&mut model), Effect::None);
     }
 
@@ -4686,6 +4712,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -4751,6 +4778,7 @@ mod tests {
             keeps_settings: false,
             takes_settings: true,
             custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,

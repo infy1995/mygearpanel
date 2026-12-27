@@ -11,6 +11,7 @@
 //! 046d:40a9.lift_off = low
 //! 0c45:80cc.stored_light = on wave 100 3 right rainbow
 //! 1038:22a1.custom_curve.game = 20000100c302...
+//! 1038:22a1.custom_curve.game.unfinished = yes
 //! ```
 //!
 //! The part before the first dot is the device key (`vendor_id:product_id`,
@@ -23,7 +24,8 @@
 //! the user changes that setting.
 //! `custom_curve` is the last equalizer curve of the user's own, for a headset that
 //! forgets it when a preset is chosen: a text of its driver, for the game sound
-//! (`game`) or the microphone (`mic`).
+//! (`game`) or the microphone (`mic`). It is `unfinished` while it is written
+//! to the headset, and after that failed: the headset may have a part of it.
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
@@ -35,7 +37,7 @@
 //! Temporary files an interrupted save of an earlier run left next to it
 //! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,6 +54,8 @@ const SLEEP_NEVER: &str = "never";
 
 /// The name of a curve of the user's own, in the file.
 const CUSTOM_CURVE: &str = "custom_curve";
+/// The last part of the name of the line that a curve is unfinished.
+const UNFINISHED: &str = "unfinished";
 
 /// What a line of the file is wrong with. Only used to word the message
 /// that goes to stderr.
@@ -147,6 +151,8 @@ pub struct SettingsStore {
     unknown_values: BTreeMap<String, String>,
     /// The curves of the user's own, e.g. of `1038:22a1.custom_curve.game`.
     custom_curves: BTreeMap<String, String>,
+    /// Those of them, by the same text, that the headset may have only in part.
+    unfinished_curves: BTreeSet<String>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -257,6 +263,30 @@ impl SettingsStore {
         is_new
     }
 
+    /// Tells whether `device` may have only a part of the curve of `equalizer` that
+    /// is saved. Without a saved one there is nothing to keep.
+    #[must_use]
+    pub fn is_curve_unfinished(&self, device: DeviceKey, equalizer: Equalizer) -> bool {
+        let key = curve_key(device, equalizer);
+        self.custom_curves.contains_key(&key) && self.unfinished_curves.contains(&key)
+    }
+
+    /// Remembers whether `device` may have only a part of the saved curve of
+    /// `equalizer`. Returns whether that is new.
+    pub fn set_curve_unfinished(
+        &mut self,
+        device: DeviceKey,
+        equalizer: Equalizer,
+        is_unfinished: bool,
+    ) -> bool {
+        let key = curve_key(device, equalizer);
+        if is_unfinished {
+            self.unfinished_curves.insert(key)
+        } else {
+            self.unfinished_curves.remove(&key)
+        }
+    }
+
     /// Renders the file text.
     fn to_text(&self) -> String {
         let mut text = String::new();
@@ -270,6 +300,9 @@ impl SettingsStore {
         }
         for (key, curve) in &self.custom_curves {
             let _ = writeln!(text, "{key} = {curve}");
+        }
+        for key in &self.unfinished_curves {
+            let _ = writeln!(text, "{key}.{UNFINISHED} = yes");
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -373,13 +406,19 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
     };
     let device: DeviceKey = device.parse()?;
     if *name == CUSTOM_CURVE
-        && let [name] = rest
+        && let [name, rest @ ..] = rest
         && let Some(equalizer) = Equalizer::ALL
             .into_iter()
             .find(|&it| equalizer_name(it) == *name)
     {
-        store.set_custom_curve(device, equalizer, value.to_owned());
-        return Ok(());
+        if rest.is_empty() {
+            store.set_custom_curve(device, equalizer, value.to_owned());
+            return Ok(());
+        }
+        if *rest == [UNFINISHED] && value == "yes" {
+            store.set_curve_unfinished(device, equalizer, true);
+            return Ok(());
+        }
     }
     // Anything else may be written by a newer version: keep it.
     let known = kind_from_name(name).and_then(|kind| match rest {
@@ -535,6 +574,27 @@ mod tests {
         assert!(!store.set_custom_curve(headset, Equalizer::Game, "2000".to_owned()));
         assert!(store.set_custom_curve(headset, Equalizer::Game, "2100".to_owned()));
         assert_eq!(store.to_text(), text.replace("2000", "2100"));
+    }
+
+    #[test]
+    fn unfinished_curve_is_read_and_written_back() {
+        let headset = DeviceKey::new(0x1038, 0x22a1);
+        let curve = "1038:22a1.custom_curve.game = 2000\n";
+        let text = format!("{curve}1038:22a1.custom_curve.game.unfinished = yes\n");
+
+        let (mut store, errors) = parse(&text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.custom_curve(headset, Equalizer::Game), Some("2000"));
+        assert!(store.is_curve_unfinished(headset, Equalizer::Game));
+        assert!(!store.is_curve_unfinished(headset, Equalizer::Mic));
+        assert_eq!(store.to_text(), text);
+        assert!(!store.set_curve_unfinished(headset, Equalizer::Game, true));
+        assert!(store.set_curve_unfinished(headset, Equalizer::Game, false));
+        assert_eq!(store.to_text(), curve);
+
+        let (store, _) = parse(&text.replace(curve, ""));
+        assert!(!store.is_curve_unfinished(headset, Equalizer::Game));
     }
 
     #[test]

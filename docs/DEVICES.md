@@ -61,7 +61,8 @@ The app has a page with all of them. The protocol behind them:
 The headset stores its settings itself, so MyGearPanel reads them. Only
 your own curve of an equalizer goes into `settings.txt` when you choose a preset,
 which overwrites it in the headset. "Custom" brings the last one back. While
-Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one of the two programs can get its answers.
+Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
+of the two programs can get its answers.
 
 ### Corsair
 

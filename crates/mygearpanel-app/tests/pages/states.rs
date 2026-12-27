@@ -896,6 +896,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         keeps_settings: false,
         takes_settings: true,
         custom_curves: Vec::new(),
+        unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
         control: None,

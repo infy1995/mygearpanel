@@ -346,6 +346,9 @@ pub struct DeviceView {
     pub settings: Vec<Setting>,
     /// The equalizers for which a curve of the user's own is saved.
     pub custom_curves: Vec<Equalizer>,
+    /// Those of them that the device may have only in part, because it did not take
+    /// all of it.
+    pub unfinished_curves: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
 }
@@ -1473,7 +1476,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
-    /// connects. A change that would need a backup first is left out.
+    /// connects. A change that would need a backup first is left out, and so is a saved
+    /// curve, which takes too long to write.
     pub fn finish(&mut self) {
         let unsent = self.remember_pending();
         if self.save_due.is_some() || self.save_retry.is_needed {
@@ -1496,6 +1500,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if self.lacks_backup(index) {
                 self.log
                     .note(|| format!("apply {setting:?} at exit: left out, no backup yet"));
+                continue;
+            }
+            // It can take longer than the app waits, and is one click away.
+            if self.chosen_curve(index, setting).is_some() {
+                self.log
+                    .note(|| format!("apply {setting:?} at exit: left out, takes too long"));
                 continue;
             }
             let result = self.send_change(index, setting);
@@ -1930,6 +1940,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.save_custom_curve(index, setting)?;
         let result = self.send_checked(index, setting);
         self.save_light(index, setting, result.is_ok());
+        // A damaged curve was not sent.
+        if matches!(result, Ok(()) | Err(Error::InvalidValue { .. })) {
+            self.finish_curve(index, setting);
+        }
         Ok(result?)
     }
 
@@ -2982,6 +2996,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 custom_curves: Equalizer::ALL
                     .into_iter()
                     .filter(|&it| self.store.custom_curve(slot.key, it).is_some())
+                    .collect(),
+                unfinished_curves: Equalizer::ALL
+                    .into_iter()
+                    .filter(|&it| self.store.is_curve_unfinished(slot.key, it))
                     .collect(),
                 battery: slot.battery,
             })
@@ -14120,8 +14138,20 @@ mod tests {
         curve: String,
         /// Every change it took, oldest first.
         taken: Vec<String>,
-        /// Whether it does not tell its curve.
-        is_silent: bool,
+        /// How many questions for its curve it does not answer.
+        unanswered: u32,
+        /// Whether it goes off while a curve is written, and keeps "part" of it.
+        breaks_off: bool,
+        /// The settings file, and what it held at every change.
+        file: PathBuf,
+        file_at_change: Vec<String>,
+    }
+
+    impl CurveState {
+        fn note_file(&mut self) {
+            let text = fs::read_to_string(&self.file).unwrap_or_default();
+            self.file_at_change.push(text);
+        }
     }
 
     /// A headset that keeps its settings and forgets its curve when a preset is
@@ -14161,6 +14191,7 @@ mod tests {
             };
             let mut state = self.state.lock().unwrap();
             state.taken.push(format!("{preset:?}"));
+            state.note_file();
             state.preset = preset;
             Ok(())
         }
@@ -14210,8 +14241,9 @@ mod tests {
             &mut self,
             _equalizer: Equalizer,
         ) -> mygearpanel_core::Result<Option<String>> {
-            let state = self.state.lock().unwrap();
-            if state.is_silent {
+            let mut state = self.state.lock().unwrap();
+            if state.unanswered > 0 {
+                state.unanswered -= 1;
                 return Err(Error::Timeout);
             }
             Ok((state.preset == GamePreset::Custom).then(|| state.curve.clone()))
@@ -14231,6 +14263,11 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.taken.push(format!("curve {curve}"));
             state.preset = GamePreset::Custom;
+            state.note_file();
+            if state.breaks_off {
+                "part".clone_into(&mut state.curve);
+                return Err(Error::Timeout);
+            }
             curve.clone_into(&mut state.curve);
             Ok(())
         }
@@ -14251,7 +14288,10 @@ mod tests {
             preset,
             curve: "own".to_owned(),
             taken: Vec::new(),
-            is_silent: false,
+            unanswered: 0,
+            breaks_off: false,
+            file: dir.file(),
+            file_at_change: Vec::new(),
         }));
         let mut store = SettingsStore::default();
         if let Some(curve) = saved {
@@ -14324,14 +14364,115 @@ mod tests {
 
     #[test]
     fn preset_is_not_sent_when_the_curve_cannot_be_read() {
-        let dir = TempDir::new("curve-silent");
+        // One lost answer is asked for again.
+        for (unanswered, taken) in [(1, vec!["Bass"]), (2, vec![])] {
+            let dir = TempDir::new("curve-silent");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+            state.lock().unwrap().unanswered = unanswered;
+
+            harness.choose_preset(GamePreset::Bass, 1);
+
+            assert_eq!(state.lock().unwrap().taken, taken);
+            assert_eq!(
+                failure_reasons(&harness).len(),
+                usize::from(taken.is_empty())
+            );
+        }
+    }
+
+    const SAVED_CURVE: &str = "1038:22a1.custom_curve.game = own\n";
+    const UNFINISHED: &str = "1038:22a1.custom_curve.game.unfinished = yes\n";
+
+    #[test]
+    fn curve_is_in_the_file_before_the_headset_forgets_it() {
+        let dir = TempDir::new("curve-first");
         let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
-        state.lock().unwrap().is_silent = true;
 
         harness.choose_preset(GamePreset::Bass, 1);
+        harness.choose_preset(GamePreset::Custom, 2);
+        harness.turn_at(Duration::from_secs(20));
+
+        let unfinished = format!("{SAVED_CURVE}{UNFINISHED}");
+        assert_eq!(
+            state.lock().unwrap().file_at_change,
+            [SAVED_CURVE, &unfinished]
+        );
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), SAVED_CURVE);
+    }
+
+    #[test]
+    fn part_of_a_curve_never_replaces_the_whole_one() {
+        // Also after a restart of the app.
+        for restarts in [false, true] {
+            let dir = TempDir::new("curve-part");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            state.lock().unwrap().breaks_off = true;
+            harness.choose_preset(GamePreset::Custom, 1);
+            assert_eq!(failure_reasons(&harness).len(), 1);
+            let text = fs::read_to_string(&harness.path).unwrap();
+            assert_eq!(text, format!("{SAVED_CURVE}{UNFINISHED}"));
+            state.lock().unwrap().breaks_off = false;
+            state.lock().unwrap().taken.clear();
+            if restarts {
+                harness = Harness::new(&dir.file(), SettingsStore::load(&dir.file()).content);
+            }
+            harness.will_find(vec![CurveHeadset::boxed(&state)]);
+            harness.worker.start(harness.start);
+            harness.turn_at(Duration::from_secs(2));
+            let view = harness.last_view_for(CURVE_KEY).unwrap();
+            assert_eq!(view.settings, [game_preset(GamePreset::Custom)]);
+            assert_eq!(view.unfinished_curves, [Equalizer::Game]);
+
+            harness.choose_preset(GamePreset::Flat, 3);
+            let view = harness.last_view_for(CURVE_KEY).unwrap();
+            assert_eq!(view.unfinished_curves, []);
+            harness.choose_preset(GamePreset::Custom, 4);
+
+            assert_eq!(state.lock().unwrap().taken, ["Flat", "curve own"]);
+        }
+    }
+
+    #[test]
+    fn change_finishes_the_curve_of_its_own_equalizer_only() {
+        let band = |equalizer| HeadsetSetting::EqualizerBand {
+            equalizer,
+            band: mygearpanel_core::Band::all().next().unwrap(),
+            gain: mygearpanel_core::Gain::ZERO,
+            frequency_hz: None,
+        };
+        let mic_preset = HeadsetSetting::MicPreset(mygearpanel_core::MicPreset::Flat);
+        for (setting, left) in [
+            (mic_preset, Equalizer::Game),
+            (band(Equalizer::Mic), Equalizer::Game),
+            (band(Equalizer::Game), Equalizer::Mic),
+        ] {
+            let dir = TempDir::new("curve-equalizers");
+            let (mut harness, _state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            let store = &mut harness.worker.store;
+            store.set_custom_curve(CURVE_KEY, Equalizer::Mic, "voice".to_owned());
+            for equalizer in Equalizer::ALL {
+                store.set_curve_unfinished(CURVE_KEY, equalizer, true);
+            }
+
+            harness.worker.finish_curve(0, Setting::Headset(setting));
+
+            let store = &harness.worker.store;
+            let mut unfinished = Equalizer::ALL.to_vec();
+            unfinished.retain(|&it| store.is_curve_unfinished(CURVE_KEY, it));
+            assert_eq!(unfinished, [left], "{setting:?}");
+        }
+    }
+
+    #[test]
+    fn custom_chosen_right_before_the_exit_is_left_out() {
+        let dir = TempDir::new("curve-exit-custom");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        let custom = (CURVE_KEY, game_preset(GamePreset::Custom));
+        harness.worker.pending.push(custom);
+
+        harness.worker.finish();
 
         assert_eq!(state.lock().unwrap().taken, [""; 0]);
-        assert_eq!(failure_reasons(&harness).len(), 1);
     }
 
     #[test]

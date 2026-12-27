@@ -193,7 +193,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     one is left out.
     The curve that a user made on a headset without room for one goes into `settings.txt`
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
-    goes back only when the user chooses "Custom".
+    goes back only when the user chooses "Custom". While it is written to the headset, the
+    file marks it as `unfinished`, so that a part of it never replaces the whole.
     So the folder holds `app.txt`, `settings.txt`, `battery.txt`, the backups and
     the log (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
