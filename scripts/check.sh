@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run every quality check of the workspace. Must run on Linux (WSL), never Windows.
+# The step `summaries` of check.ps1 is not here: it needs PowerShell.
 #
 # Usage:
 #   scripts/check.sh         copy the repo to ~/.cache/wsl-builds/mygearpanel and run

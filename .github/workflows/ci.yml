@@ -58,8 +58,20 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # One pipe keeps the lines of cargo and of the tests in order, which
+      # test-summary.ps1 needs. `shell: bash` has pipefail: a failed test still
+      # fails the step. --no-fail-fast so that the numbers are complete.
       - name: test
-        run: cargo test --workspace --locked
+        id: test
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee target/test.log
+
+      # Only shows the results, so it can never change that of the job.
+      - name: test summary
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/test-summary.ps1 -Log target/test.log -Title Linux >> $env:GITHUB_STEP_SUMMARY
 
       - name: doc
         run: cargo doc --workspace --no-deps --locked
@@ -85,8 +97,20 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # One pipe keeps the lines of cargo and of the tests in order, which
+      # test-summary.ps1 needs. `shell: bash` has pipefail: a failed test still
+      # fails the step. --no-fail-fast so that the numbers are complete.
       - name: test
-        run: cargo test --workspace --locked
+        id: test
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee target/test.log
+
+      # Only shows the results, so it can never change that of the job.
+      - name: test summary
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/test-summary.ps1 -Log target/test.log -Title Windows >> $env:GITHUB_STEP_SUMMARY
 
       # On Linux mygearpanel-win is an empty crate, so only this step checks
       # its docs.
@@ -94,6 +118,11 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+
+      # The scripts that write the summaries, with sample logs.
+      - name: summaries
+        shell: pwsh
+        run: ./scripts/summaries-check.ps1
 
       - name: build release executables
         run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli

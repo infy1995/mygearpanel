@@ -24,7 +24,8 @@ follows, and where to find the rest.
 - This project is built, tested and run on Windows (MSVC toolchain), not in
   WSL. This is an exception for MyGearPanel only; it overrides the global
   "test in WSL, nothing on Windows" rule just here. Linux is covered by CI
-  (`scripts/check.sh` has the same steps for Linux machines).
+  (`scripts/check.sh` has the same steps for Linux machines, but for the check of
+  the CI summaries, which needs PowerShell).
 - Never copy code from other projects (HeadsetControl, Solaar, OpenRGB, ...):
   read them to understand, then write our own. Plain facts (VID/PID, command
   numbers) may be used; they go in `docs/protocols/<vendor>.md` with sources.

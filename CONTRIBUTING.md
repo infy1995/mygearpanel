@@ -141,6 +141,8 @@ scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/usage-check.ps1 measures memory and wakeups of the running app
+scripts/test-summary.ps1  writes the test results of a CI job as Markdown
+scripts/summaries-check.ps1  checks the scripts that write CI summaries
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
 scripts/new-contributors.ps1  lists a release's new contributors
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
@@ -706,6 +708,7 @@ problem instead.
 | Check | Where it runs | Run it locally |
 |-------|---------------|----------------|
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
+| The summaries of CI (numbers of tests) are right | pre-commit hook; CI `windows` | `.\scripts\summaries-check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size of `mygearpanel.exe`, only printed | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
 | Memory and wakeups of the app with its window hidden, open and hidden again | nowhere: needs a graphics card | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |

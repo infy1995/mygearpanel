@@ -1,5 +1,6 @@
-# Runs every check on Windows, natively: fmt, clippy, test, doc.
-# Linux has the same steps in scripts/check.sh (CI runs both).
+# Runs every check on Windows, natively: fmt, clippy, test, doc, summaries.
+# Linux has the same steps in scripts/check.sh (CI runs both), but for
+# `summaries`: a Linux machine may have no PowerShell.
 #
 # Usage (from PowerShell, in the repository):
 #   .\scripts\check.ps1          run all checks
@@ -26,6 +27,7 @@ $steps = [ordered]@{
     # Markdown links and docs/DEVICES.md (already part of `test`; named here so
     # a broken link is easy to spot).
     docs   = { cargo test --locked -q -p mygearpanel-core --test markdown_links -p mygearpanel-logitech --test devices_doc -p mygearpanel-steelseries --test devices_doc -p mygearpanel-turtlebeach --test devices_doc }
+    summaries = { & (Join-Path $PSScriptRoot 'summaries-check.ps1') }
 }
 
 foreach ($name in $steps.Keys) {
