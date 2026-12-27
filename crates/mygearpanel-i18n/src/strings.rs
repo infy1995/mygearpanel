@@ -81,6 +81,10 @@ pub struct Strings {
     /// neither read nor changed: "Connect the cable or the receiver to change
     /// settings. What the keyboard has stored keeps working."
     pub keyboard_on_bluetooth: &'static str,
+    /// Shown above the battery of a keyboard that is on Bluetooth: "On Bluetooth the
+    /// keyboard does not tell whether it charges. The chart shows a charge once the level
+    /// has risen."
+    pub charging_not_told: &'static str,
     /// Shown on the page of a keyboard that restarts after a change of its
     /// polling rate: "The keyboard is restarting…"
     pub keyboard_restarts: &'static str,

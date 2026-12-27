@@ -449,6 +449,7 @@ mod tests {
                 strings.connect_keyboard,
                 strings.keyboard_asleep,
                 strings.keyboard_on_bluetooth,
+                strings.charging_not_told,
                 strings.keyboard_restarts,
                 strings.values_kept_by_keyboard,
                 strings.keyboard_rate_hint,

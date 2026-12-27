@@ -7,7 +7,7 @@
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{LevelChart, LevelLine, LevelPoint, Readout};
 
-use crate::battery_history::{PowerState, Reading};
+use crate::battery_history::{PowerState, Reading, with_unseen_charges};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::BatteryPast;
 
@@ -83,7 +83,7 @@ pub(crate) fn battery_chart(
     let now = past.now;
     let start = now.saturating_sub(range.seconds());
     let along = move |time: u64| part(time.saturating_sub(start), range.seconds());
-    let lines = level_lines(&past.readings, start);
+    let lines = level_lines(&with_unseen_charges(&past.readings), start);
     let chart = lines.iter().fold(chart, |chart, line| {
         let points = line.points.iter().map(|&(time, level)| LevelPoint {
             along: along(time),

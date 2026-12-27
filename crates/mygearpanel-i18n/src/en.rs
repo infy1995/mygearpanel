@@ -31,6 +31,8 @@ pub(crate) const EN: Strings = Strings {
                       or on another connection. Press any key or check its switch.",
     keyboard_on_bluetooth: "Connect the cable or the receiver to change settings. What the \
                             keyboard has stored keeps working.",
+    charging_not_told: "On Bluetooth the keyboard does not tell whether it charges. The chart \
+                        shows a charge once the level has risen.",
     keyboard_restarts: "The keyboard is restarting…",
     values_kept_by_keyboard: "settings stored in the keyboard",
     keyboard_rate_hint: "After a change the keyboard disconnects for about a second.",

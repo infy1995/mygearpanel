@@ -89,7 +89,7 @@ a part of the lighting block, see below [C].
 | `6..7` | product ID of the keyboard, little endian | `0x80CC` on both connections |
 | `8..9` | not known; the configurator calls it the firmware version | `25 01` |
 | `16` | place of the switch | `0` cable, `2` receiver |
-| `17` | battery in percent | `0x23` = 35 |
+| `17` | battery in percent; `0` for a few seconds after the switch moves from Bluetooth to 2.4 GHz [O] | `0x23` = 35 |
 | `18` | charging | `1` on the cable, `0` on the battery |
 | `33` | highest profile | `0`: no profiles in the keyboard |
 
@@ -288,6 +288,12 @@ product string of its HID collections is empty. All of this was observed on 2026
   notification at once. Listening does not keep it awake: it fell asleep after its 3 minutes.
 - **After it connects** the level jumps for about 15 seconds (68, 71, 59; 68, 67, 59; 69 after
   58), then it is steady. After waking it does not jump.
+- **Charging is not told.** With a charging cable plugged in on Bluetooth no USB device appears,
+  the notification stays one byte with the level, the system control and `0001:000E`
+  collections report nothing, and of what Windows keeps about the device only the level and
+  its time change. The level rose by one point in two to four minutes with the cable, and
+  stayed the same for some minutes without it. It did not jump when the cable was pulled out,
+  nor within a minute and a half after it was plugged in again.
 - **When the switch leaves Bluetooth** its HID collections are gone from Windows within about
   2 seconds. When it comes back, a listener that was kept gets the notifications again.
 

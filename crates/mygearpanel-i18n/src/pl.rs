@@ -33,6 +33,8 @@ pub(crate) const PL: Strings = Strings {
                       przełącznik.",
     keyboard_on_bluetooth: "Podłącz kabel albo odbiornik, żeby zmienić ustawienia. To, co \
                             klawiatura ma zapisane, dalej działa.",
+    charging_not_told: "Na Bluetooth klawiatura nie podaje, czy się ładuje. Wykres pokaże \
+                        ładowanie, gdy poziom wzrośnie.",
     keyboard_restarts: "Klawiatura uruchamia się ponownie…",
     values_kept_by_keyboard: "ustawienia zapisane w klawiaturze",
     keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę.",

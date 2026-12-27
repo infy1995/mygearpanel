@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Brightness, DeviceKind, Direction, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId,
-    PartKind, PartLabel, PartName, Place, RgbColor, Setting, SettingKind, SleepTime,
+    Brightness, Connection, DeviceKind, Direction, KeyboardLayout, KeyboardPart, LightFrame,
+    Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor, Setting, SettingKind,
+    SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -408,6 +409,19 @@ pub(crate) fn settings_notice(
     let needs_other_connection = view.connection.is_some() && !view.takes_settings;
     needs_other_connection
         .then(|| Banner::note(strings.keyboard_on_bluetooth))
+        .or_else(|| notice(view, app_runs, strings))
+}
+
+/// Returns the notice above the battery of the keyboard `view`: that it is away
+/// ([`notice`]), or that it does not tell on Bluetooth whether it charges.
+pub(crate) fn battery_notice(
+    view: &DeviceView,
+    app_runs: bool,
+    strings: &Strings,
+) -> Option<Banner<Msg>> {
+    let is_on_bluetooth = view.connection == Some(Connection::Bluetooth);
+    is_on_bluetooth
+        .then(|| Banner::note(strings.charging_not_told))
         .or_else(|| notice(view, app_runs, strings))
 }
 

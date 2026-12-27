@@ -4138,9 +4138,11 @@ fn keyboard_on_bluetooth_shows_its_settings_but_none_can_be_changed() {
 
         app.click(strings.battery);
         assert!(!is_noted(&app) && app.shows(strings.time_left));
+        assert!(app.shows(strings.charging_not_told));
 
         app.click(strings.device);
         assert!(is_noted(&app) && app.shows(strings.sleep));
+        assert!(!app.shows(strings.charging_not_told));
         assert_eq!(app.sliders(), Vec::new());
         assert_eq!(app.clickables(strings.sleep), []);
     }
@@ -4153,9 +4155,10 @@ fn keyboard_asleep_on_bluetooth_says_only_that_it_sleeps() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
 
-    for tab in [strings.lighting, strings.device] {
+    for tab in [strings.lighting, strings.battery, strings.device] {
         app.click(tab);
         assert!(app.shows(strings.keyboard_asleep));
+        assert!(!app.shows(strings.charging_not_told));
         assert!(!app.shows(strings.keyboard_on_bluetooth));
     }
 }

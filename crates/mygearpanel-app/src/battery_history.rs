@@ -408,6 +408,36 @@ fn whole_steps(
     steps
 }
 
+/// Returns `readings` with every charge that nobody saw marked as one: a keyboard on
+/// Bluetooth tells only its level, not that it charges.
+///
+/// Such a charge is a rise by 3 points or more without a fall in
+/// between, so it is known only a while after it began. A guess is never written to the
+/// file, and says nothing of how fast a battery charges.
+#[must_use]
+pub fn with_unseen_charges(readings: &[Reading]) -> Vec<Reading> {
+    let mut marked = readings.to_vec();
+    // The last reading before the rise, and the first with the highest level.
+    let (mut low, mut high) = (0, 0);
+    for (index, reading) in readings.iter().enumerate().skip(1) {
+        let before = &readings[index - 1];
+        let is_seen = reading.used.is_some() && before.power == PowerState::Battery;
+        if !is_seen || reading.percent < before.percent {
+            (low, high) = (index, index);
+        } else if reading.percent > before.percent {
+            high = index;
+        } else if low == high {
+            (low, high) = (index, index);
+        }
+        if readings[high].percent - readings[low].percent >= UNSEEN_CHARGE {
+            for charging in &mut marked[low..high] {
+                charging.power = PowerState::Charging;
+            }
+        }
+    }
+    marked
+}
+
 /// The end of a charge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Charge {
@@ -424,7 +454,7 @@ pub fn last_charge(readings: &[Reading]) -> Option<Charge> {
     let mut last = None;
     let mut charged_from: Option<u8> = None;
     let mut before: Option<u8> = None;
-    for reading in readings {
+    for reading in with_unseen_charges(readings) {
         let percent = reading.percent;
         if reading.power == PowerState::Charging {
             charged_from.get_or_insert(before.unwrap_or(percent));
@@ -746,6 +776,35 @@ mod tests {
         let pace = drain(&readings, None).unwrap();
 
         assert!((pace.hours_for(1) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn slow_rise_that_nobody_saw_is_a_charge() {
+        let levels = [57, 56, 56, 57, 58, 59, 59, 58];
+        let mut readings = levels.map(|percent| on_battery(percent, Some(240)));
+        for (time, reading) in (0..).zip(&mut readings) {
+            reading.time = time * 240;
+        }
+
+        let marked = with_unseen_charges(&readings);
+
+        let charging: Vec<usize> = (0..marked.len())
+            .filter(|&index| marked[index].power == PowerState::Charging)
+            .collect();
+        assert_eq!(charging, [2, 3, 4], "from the last 56 to the first 59");
+        let charge = last_charge(&readings).unwrap();
+        assert_eq!((charge.time, charge.percent), (5 * 240, 59));
+    }
+
+    #[test]
+    fn level_that_swings_or_was_not_measured_is_no_charge() {
+        for levels in [[56, 57, 58, 57, 58], [58, 57, 56, 57, 58]] {
+            let readings = levels.map(|percent| on_battery(percent, Some(240)));
+            assert_eq!(with_unseen_charges(&readings), readings, "{levels:?}");
+        }
+        // The rise is over a gap, of which the chart shows nothing.
+        let readings = [on_battery(50, Some(240)), on_battery(90, None)];
+        assert_eq!(with_unseen_charges(&readings), readings);
     }
 
     #[test]
