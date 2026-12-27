@@ -10,6 +10,7 @@
 //!
 //! - [`theme`]: design tokens (colors, spacing, radii, fonts, icons),
 //! - [`geometry`]: points, sizes and rectangles in DIPs,
+//! - [`hsv`]: colors as hue, saturation and value,
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
@@ -47,6 +48,7 @@
 pub mod canvas;
 pub mod element;
 pub mod geometry;
+pub mod hsv;
 pub mod program;
 pub mod shell;
 pub mod theme;
@@ -55,5 +57,6 @@ pub mod widget;
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
 pub use element::{Align, Element, Length, Pick};
 pub use geometry::{Point, Rect, Size};
+pub use hsv::Hsv;
 pub use program::{Cursor, InputEvent, Key, Program, Proxy};
 pub use theme::{Color, Glyph, Space, TextRole, Theme};
