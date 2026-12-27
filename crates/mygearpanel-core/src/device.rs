@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyboardLayout, Result,
-    Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors,
+    KeyboardLayout, Result, Setting, SettingKind, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -313,6 +313,34 @@ pub trait Device {
         None
     }
 
+    /// Reads the colors of single keys that a keyboard stores
+    /// ([`StoredEffects::key_colors`](crate::StoredEffects::key_colors)): one for
+    /// every part of its [layout](Self::keyboard_layout), black for a dark one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if the device stores none, which is the
+    /// default, or a transport/protocol error if talking to it fails.
+    fn key_colors(&mut self) -> Result<KeyColors> {
+        Err(no_key_colors())
+    }
+
+    /// Changes the stored colors of the parts in `colors` and keeps those of all
+    /// others. Nothing is written if they have these colors already; a part for which
+    /// the device holds no color has none, not even black. What the light shows is
+    /// not changed: it shows them only in the effect
+    /// [`StoredEffect::KeyColors`](crate::StoredEffect::KeyColors).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if the device does
+    /// not have one of the parts or stores no colors, which is the default.
+    /// Returns a transport/protocol error if talking to it fails; it may have
+    /// taken a part of the colors then.
+    fn change_key_colors(&mut self, _colors: &KeyColors) -> Result<()> {
+        Err(no_key_colors())
+    }
+
     /// Returns the control over the lights of the device, and over what else it
     /// says ([`ComputerControl::control_capabilities`]), or `None` if a program
     /// cannot take it. The default has none.
@@ -419,5 +447,12 @@ pub trait Device {
     /// the driver is connected itself. The default is `false`.
     fn is_waiting(&self) -> bool {
         false
+    }
+}
+
+/// Returns the error of a device that stores no colors of single keys.
+fn no_key_colors() -> Error {
+    Error::Protocol {
+        message: "the device stores no key colors".to_owned(),
     }
 }

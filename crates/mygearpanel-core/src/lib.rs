@@ -8,6 +8,7 @@
 //!   [`SleepTime`]): *what* can be changed on a device,
 //! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
 //!   setting,
+//! - [`KeyColors`]: the colors of single keys that a keyboard stores,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
 //!   and its keys where it hands them over,
@@ -33,6 +34,7 @@ mod control;
 mod device;
 mod error;
 mod headset;
+mod key_colors;
 mod keyboard;
 mod setting;
 mod stored_light;
@@ -52,6 +54,7 @@ pub use headset::{
     HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset,
     MuteLedBrightness, WheelFunction,
 };
+pub use key_colors::KeyColors;
 pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };

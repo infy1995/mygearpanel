@@ -8847,6 +8847,7 @@ mod tests {
                     has_color: true,
                 }],
                 brightness_step: 20,
+                key_colors: false,
             }),
             ..caps
         });
@@ -12852,6 +12853,7 @@ mod tests {
             },
         ],
         brightness_step: 20,
+        key_colors: false,
     };
 
     /// Returns what a keyboard tells of its `light`: not its color, and while it is

@@ -216,6 +216,10 @@ returned by `Device::keyboard_layout`:
   `SettingKind::StoredLight` in `Device::supported_settings`. The rest of
   `LightingCapabilities` then says no (`static_color`, `onboard`, `BrightnessControl::None`),
   unless a program can also set such a light. It also needs `Device::keeps_settings`.
+  - One that also stores a color for every key says so with `StoredEffects::key_colors` and
+    implements `Device::key_colors` and `Device::change_key_colors`. Nothing is written
+    if the asked keys hold their colors already, and what was written is read back. A key
+    whose record holds no color is read as black, but black is still written to it.
   - `Device::read` returns the whole `StoredLight`. What the keyboard does not tell is
     `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last.
   - `Device::apply` gets the whole light too. Check it with `StoredEffects::check`, send it

@@ -65,6 +65,7 @@ pub const ONIONITE_EFFECTS: &[EffectOptions] = &[
 pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
     effects: ONIONITE_EFFECTS,
     brightness_step: BRIGHTNESS_STEP,
+    key_colors: false,
 };
 
 /// Returns the light in the contents of [`Block::Lighting`] as the keyboard

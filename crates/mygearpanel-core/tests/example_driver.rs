@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Dpi, Error,
-    MockTransport, PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
+    KeyColors, MockTransport, PartId, PollingRate, Result, RgbColor, Setting, SettingKind,
+    Transport, WaitHandle,
 };
 
 const TIMEOUT: Duration = Duration::from_millis(100);
@@ -194,4 +195,20 @@ fn apply_unsupported_setting_is_rejected_without_io() {
     assert_eq!(mouse.transport.written().len(), 0, "nothing may be sent");
     assert_eq!(mouse.info().kind, DeviceKind::Mouse);
     assert_eq!(mouse.supported_settings(), [SettingKind::Dpi]);
+}
+
+#[test]
+fn key_colors_of_a_device_that_stores_none_are_a_protocol_error_without_io() {
+    let mut mouse = ExampleMouse::new(MockTransport::new());
+    let colors = KeyColors::from_iter([(PartId(4), RgbColor::new(0xFF, 0x00, 0x00))]);
+
+    let read = mouse.key_colors();
+    let changed = mouse.change_key_colors(&colors);
+
+    assert!(matches!(read, Err(Error::Protocol { .. })), "{read:?}");
+    assert!(
+        matches!(changed, Err(Error::Protocol { .. })),
+        "{changed:?}"
+    );
+    assert_eq!(mouse.transport.written().len(), 0, "nothing may be sent");
 }
