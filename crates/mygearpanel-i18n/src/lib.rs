@@ -217,6 +217,11 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_say_why_the_app_does_not_run() {
+        assert_translated(|strings| vec![strings.runs_as_administrator]);
+    }
+
+    #[test]
     fn strings_pl_and_en_have_key_texts() {
         assert_translated(|strings| {
             [

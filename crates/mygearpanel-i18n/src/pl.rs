@@ -182,6 +182,7 @@ pub(crate) const PL: Strings = Strings {
     update_up_to_date: "Masz najnowszą wersję MyGearPanel.",
     update_available,
     update_failed,
+    runs_as_administrator: "MyGearPanel już działa jako administrator, dlatego nie można stąd pokazać jego okna. Otwórz je ikoną obok zegara.",
     update_and_restart: "Zaktualizuj i uruchom ponownie",
     downloading_update: "Pobieranie...",
     update_try_again: "Spróbuj ponownie",

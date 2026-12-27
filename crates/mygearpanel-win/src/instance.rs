@@ -6,7 +6,9 @@
 
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 use windows::core::{HSTRING, PCWSTR};
@@ -26,7 +28,8 @@ pub struct SingleInstance {
 
 impl SingleInstance {
     /// Takes the name `name`, or returns `None` if it is taken (by another
-    /// process, or by a live [`SingleInstance`] of this one).
+    /// process, or by a live [`SingleInstance`] of this one). One that runs as
+    /// administrator does not let others open its name, which counts as taken.
     ///
     /// # Errors
     ///
@@ -35,7 +38,11 @@ impl SingleInstance {
         let name = HSTRING::from(name);
         // SAFETY: `name` is a valid wide string that outlives the call; no
         // security attributes.
-        let handle = unsafe { CreateMutexW(None, false, &name) }?;
+        let handle = match unsafe { CreateMutexW(None, false, &name) } {
+            Ok(handle) => handle,
+            Err(err) if err.code() == ERROR_ACCESS_DENIED.to_hresult() => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
         // Read at once, before another call can change it.
         // SAFETY: plain call without pointers.
         let error = unsafe { GetLastError() };
@@ -47,25 +54,36 @@ impl SingleInstance {
     }
 }
 
+/// What [`show_running_window`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunningWindow {
+    /// The window is in front.
+    Shown,
+    /// There is no window, e.g. because the other copy just starts or ends.
+    Missing,
+    /// Windows refuses to pass anything to the window: its copy runs as
+    /// administrator and this one does not.
+    Refused,
+}
+
 /// Brings the window of a MyGearPanel that already runs to the front, shown
 /// if it was hidden (closed to the background) and restored if it was
-/// minimized. Returns whether such a window was found.
+/// minimized.
 ///
 /// Windows may refuse to switch the foreground window; it then flashes the
 /// window's taskbar button instead.
 #[must_use]
-pub fn show_running_window() -> bool {
+pub fn show_running_window() -> RunningWindow {
     // SAFETY: the class name is a static wide string; no title is given.
     let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
-        return false;
+        return RunningWindow::Missing;
     };
     // Here, not in the running copy: Windows lets the process the user
     // just started take the foreground.
     bring_to_front(hwnd);
     // Tells the running copy's app, which did not see the window shown.
-    // A failure only loses that notice.
     // SAFETY: posting a message never dereferences anything.
-    let _ = unsafe {
+    let told = unsafe {
         PostMessageW(
             Some(hwnd),
             WM_APP_SHOWN_BY_ANOTHER_COPY,
@@ -73,12 +91,24 @@ pub fn show_running_window() -> bool {
             LPARAM(0),
         )
     };
-    true
+    match told {
+        Err(err) if err.code() == ERROR_ACCESS_DENIED.to_hresult() => RunningWindow::Refused,
+        // Another failure only loses that notice.
+        _ => RunningWindow::Shown,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Security::{
+        ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
+        SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl,
+    };
+
     use super::*;
+
+    /// `SECURITY_DESCRIPTOR_REVISION` (winnt.h), the only one there is.
+    const DESCRIPTOR_REVISION: u32 = 1;
 
     /// A name no other test or program uses.
     fn unique_name(test: &str) -> String {
@@ -94,6 +124,36 @@ mod tests {
 
         assert!(first.is_some());
         assert!(second.is_none());
+    }
+
+    #[test]
+    fn name_of_a_copy_that_lets_nobody_in_is_taken() {
+        let name = unique_name("refused");
+        // No entry gives anybody a right, as if an administrator had made it.
+        let mut nobody = ACL::default();
+        let mut descriptor = SECURITY_DESCRIPTOR::default();
+        let descriptor = PSECURITY_DESCRIPTOR((&raw mut descriptor).cast());
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap(),
+            lpSecurityDescriptor: descriptor.0,
+            ..Default::default()
+        };
+        let wide_name = HSTRING::from(&name);
+        let acl_size = u32::try_from(size_of::<ACL>()).unwrap();
+        // SAFETY: `nobody` is writable and `acl_size` bytes long.
+        unsafe { InitializeAcl(&raw mut nobody, acl_size, ACL_REVISION) }.unwrap();
+        // SAFETY: `descriptor` points to a writable SECURITY_DESCRIPTOR.
+        unsafe { InitializeSecurityDescriptor(descriptor, DESCRIPTOR_REVISION) }.unwrap();
+        // SAFETY: both are initialized, and `nobody` outlives the descriptor.
+        unsafe { SetSecurityDescriptorDacl(descriptor, true, Some(&raw const nobody), false) }
+            .unwrap();
+        // SAFETY: attributes and name are valid and outlive the call.
+        let handle =
+            unsafe { CreateMutexW(Some(&raw const attributes), false, &wide_name) }.unwrap();
+        // SAFETY: `handle` is a new, valid handle that nothing else owns.
+        let _held = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+
+        assert!(SingleInstance::acquire(&name).unwrap().is_none());
     }
 
     #[test]

@@ -425,6 +425,10 @@ pub struct Strings {
     /// Result of the check when it failed, with the technical reason (in
     /// English): "Could not check for updates: no internet connection".
     pub update_failed: fn(&str) -> String,
+    /// Message box when the app is started while one that runs as administrator is
+    /// there: "MyGearPanel already runs as administrator, so its window cannot be
+    /// shown from here. Open it with its icon near the clock."
+    pub runs_as_administrator: &'static str,
     /// Button after a check found a newer version; it downloads and installs
     /// that version and restarts the app: "Update and restart".
     pub update_and_restart: &'static str,

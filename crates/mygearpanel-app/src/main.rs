@@ -185,8 +185,11 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok(None) => {
             // Windows starting a second copy at sign-in must stay quiet.
-            if !options.hidden {
-                let _ = mygearpanel_win::show_running_window();
+            if !options.hidden
+                && mygearpanel_win::show_running_window() == mygearpanel_win::RunningWindow::Refused
+            {
+                let text = language(options).strings().runs_as_administrator;
+                mygearpanel_win::show_error(APP_NAME, text);
             }
             return Ok(());
         }
@@ -314,23 +317,31 @@ fn report_view(model: &mygearpanel_app::app::Model, background: &Background, tol
     }
 }
 
+/// Returns the language of the texts: `--lang` wins over the language of Windows,
+/// and a language without translation falls back to English.
+#[cfg(windows)]
+fn language(options: &Options) -> mygearpanel_i18n::Language {
+    options.language.unwrap_or_else(|| {
+        mygearpanel_win::user_language()
+            .as_deref()
+            .and_then(mygearpanel_i18n::Language::from_tag)
+            .unwrap_or_default()
+    })
+}
+
 /// Returns the model the app starts with, before the preferences are read
 /// and the devices are found.
 #[cfg(windows)]
 fn starting_model(options: &Options) -> mygearpanel_app::app::Model {
     use mygearpanel_app::app::{self, Model, UpdateState};
     use mygearpanel_app::preferences::Preferences;
-    use mygearpanel_i18n::Language;
 
-    // `--lang` wins over the language of Windows; a language without
-    // translation falls back to English.
-    let language = options.language.unwrap_or_else(|| {
-        mygearpanel_win::user_language()
-            .as_deref()
-            .and_then(Language::from_tag)
-            .unwrap_or_default()
-    });
-    let mut model = Model::new(options.page, language, Vec::new(), Preferences::default());
+    let mut model = Model::new(
+        options.page,
+        language(options),
+        Vec::new(),
+        Preferences::default(),
+    );
     if let Some(wanted) = &options.updated_to {
         model.update = UpdateState::after_restart(wanted.clone(), app::VERSION);
     }

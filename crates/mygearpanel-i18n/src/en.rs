@@ -178,6 +178,7 @@ pub(crate) const EN: Strings = Strings {
     update_up_to_date: "MyGearPanel is up to date.",
     update_available,
     update_failed,
+    runs_as_administrator: "MyGearPanel already runs as administrator, so its window cannot be shown from here. Open it with its icon near the clock.",
     update_and_restart: "Update and restart",
     downloading_update: "Downloading...",
     update_try_again: "Try again",

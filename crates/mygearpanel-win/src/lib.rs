@@ -76,6 +76,8 @@ mod local_time;
 #[cfg(windows)]
 mod locale;
 #[cfg(windows)]
+mod message;
+#[cfg(windows)]
 mod output_sound;
 #[cfg(windows)]
 mod paint;
@@ -119,11 +121,13 @@ pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
 pub use idle_time::idle_time;
 #[cfg(windows)]
-pub use instance::{SingleInstance, show_running_window};
+pub use instance::{RunningWindow, SingleInstance, show_running_window};
 #[cfg(windows)]
 pub use local_time::local_time;
 #[cfg(windows)]
 pub use locale::user_language;
+#[cfg(windows)]
+pub use message::show_error;
 #[cfg(windows)]
 pub use output_sound::{Activity, OutputSound, SoundBlock};
 #[cfg(windows)]
