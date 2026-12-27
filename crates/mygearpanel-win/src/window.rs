@@ -114,7 +114,7 @@ pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 /// The timer for the next picture of something that moves in the window.
 const PICTURE_TIMER: usize = 10;
 /// The timer for the popup of something that the mouse rests on. It fires once.
-const HINT_TIMER: usize = 11;
+const HINT_TIMER: usize = 12;
 
 /// The shortest time between two pictures: no eye needs more of them.
 const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
@@ -1707,6 +1707,7 @@ pub(crate) fn hidden_window() -> HWND {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::sync::Once;
 
     use windows::Win32::Graphics::Gdi::{
@@ -2019,6 +2020,48 @@ mod tests {
             send(hwnd, WM_PAINT);
             assert!(state.borrow().hint.is_some());
         });
+    }
+
+    #[test]
+    fn popup_opens_after_the_mouse_rested_on_its_sign() {
+        with_shown_window(|hwnd, state, told| {
+            let rest = InputEvent::PointerMoved(Point::new(5.0, 5.0));
+            {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                state.program.handle(rest, state.painter.text());
+            }
+            send(hwnd, WM_PAINT);
+            assert!(state.borrow().program.awaited_hint().is_some());
+            state.borrow_mut().focused = true;
+
+            send_to(hwnd, WM_TIMER, HINT_TIMER);
+
+            assert_eq!(state.borrow().program.awaited_hint(), None);
+            // The keyboard focus stays, so typing and recording go on.
+            assert!(state.borrow().focused);
+            assert_eq!(*told.borrow(), [0; 0]);
+        });
+    }
+
+    #[test]
+    fn every_timer_has_a_number_of_its_own() {
+        let timers = [
+            NOTIFY_TIMER,
+            SETTLE_TIMER,
+            MISSED_TASKBAR_TIMER,
+            MISSED_DISPLAY_TIMER,
+            MISSED_SESSION_LOCK_TIMER,
+            MISSED_SESSION_UNLOCK_TIMER,
+            MISSED_SUSPEND_TIMER,
+            MISSED_RESUME_TIMER,
+            MISSED_FOCUS_TIMER,
+            TRAY_RETRY_TIMER,
+            PICTURE_TIMER,
+            HINT_TIMER,
+        ];
+
+        assert_eq!(HashSet::from(timers).len(), timers.len());
     }
 
     fn send_to(hwnd: HWND, msg: u32, wparam: usize) {

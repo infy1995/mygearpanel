@@ -370,7 +370,9 @@ still to be done by hand.
     closes it. Do the same with music playing and "Music" chosen, with a touch
     screen if there is one, and with "Animation effects" off in the settings of
     Windows. With Tab go to a tile, press the right arrow key and Space: its
-    explanation opens; the left arrow key goes back.
+    explanation opens; the left arrow key goes back. Rest the mouse on a
+    sign while you type digits into a field and while a macro is being recorded:
+    the explanation opens, and the typing or recording goes on.
 40. **Scroll bar.** Make the window so low that a page does not fit. A slim bar
     shows at the right edge, and the content fades out at the bottom. Under the
     mouse the bar gets brighter and wider. Drag it, also with the mouse beside the
