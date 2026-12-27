@@ -658,11 +658,6 @@ pub struct Strings {
     pub drain_rate: &'static str,
     /// How fast a battery drains, in tenths of a percent: "1.1% per hour".
     pub percent_per_hour: fn(u32) -> String,
-    /// Title of the card that compares the polling rates: "How long a full
-    /// battery lasts".
-    pub full_battery_lasts: &'static str,
-    /// Hours beside a bar: "95 h".
-    pub short_hours: fn(u32) -> String,
     /// The right end of a chart over time: "Now".
     pub now: &'static str,
     /// The days of the week below a chart, short, from Monday on: "Mon".

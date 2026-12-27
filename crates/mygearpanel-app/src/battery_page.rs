@@ -4,14 +4,12 @@
 use mygearpanel_core::{Battery, Connection, PollingRate, Setting};
 use mygearpanel_devices::rated_battery_hours;
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Banner, Card, Choices, Icon, IconTone, Label, ProgressBar, Switch};
-use mygearpanel_ui::{Align, Element, Glyph, Length, Space, TextRole};
+use mygearpanel_ui::widget::{Banner, Card, Choices, Label, Switch};
+use mygearpanel_ui::{Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::battery_chart::{BatteryRange, battery_chart};
-use crate::battery_history::{
-    Pace, PowerState, Reading, charging, drain, last_charge, measured_rates,
-};
+use crate::battery_history::{Pace, PowerState, Reading, charging, drain, last_charge};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::{BatteryPast, DeviceView};
 use crate::preferences::Preferences;
@@ -49,10 +47,7 @@ pub(crate) fn battery_tab(
     let is_known = view.battery.is_some() || !readings.is_empty();
     let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
     let options = options_card(view, state.preferences, state.help, strings);
-    let cards = time
-        .into_iter()
-        .chain(rates_card(view, readings, strings))
-        .chain([options]);
+    let cards = time.into_iter().chain([options]);
     device_page(cards.collect(), notice)
 }
 
@@ -239,97 +234,6 @@ fn drain_text(view: &DeviceView, readings: &[Reading], strings: &Strings) -> Str
     )
 }
 
-/// Returns the card that compares the polling rates, or `None` if nothing is
-/// known of any.
-fn rates_card(view: &DeviceView, readings: &[Reading], strings: &Strings) -> Option<Element<Msg>> {
-    let measured = measured_rates(readings);
-    if view.capabilities.polling_rates.is_empty() {
-        return None;
-    }
-    let current = rate_on_battery(view, readings);
-    // Not only the rates it can have now: on the cable there are fewer.
-    let hours: Vec<(PollingRate, f64, bool)> = PollingRate::ALL
-        .into_iter()
-        .filter_map(|rate| {
-            let own = measured.iter().find(|(measured, _)| *measured == rate);
-            let own = own.map(|(_, pace)| *pace);
-            let pace = own.or_else(|| rated(view, Some(rate)))?;
-            Some((rate, pace.hours_for(100), own.is_some()))
-        })
-        .collect();
-    let longest = hours.iter().map(|(_, hours, _)| *hours).fold(0.0, f64::max);
-    if longest <= 0.0 {
-        return None;
-    }
-    let rows = hours.iter().map(|&(rate, hours, is_measured)| {
-        let is_current = current == Some(rate);
-        rate_row(
-            rate,
-            hours,
-            hours / longest,
-            (is_current, is_measured),
-            strings,
-        )
-    });
-    let is_any_measured = hours.iter().any(|(.., is_measured)| *is_measured);
-    let note = if is_any_measured {
-        Element::row(vec![
-            Icon::new(Glyph::CHECK).tone(IconTone::Accent).into(),
-            Label::new(strings.measured_here)
-                .role(TextRole::Muted)
-                .into(),
-        ])
-        .spacing(Space::S)
-        .align(Align::Center)
-    } else {
-        Label::new(strings.model_estimate)
-            .role(TextRole::Muted)
-            .into()
-    };
-    let card = Card::new()
-        .title(strings.full_battery_lasts)
-        .child(Element::column(rows.collect()).spacing(Space::S))
-        .child(note);
-    Some(card.into())
-}
-
-/// Returns the bar of `rate`, `share` of the longest one; `marks` says whether it
-/// is the current one and whether it was measured here.
-fn rate_row(
-    rate: PollingRate,
-    hours: f64,
-    share: f64,
-    marks: (bool, bool),
-    strings: &Strings,
-) -> Element<Msg> {
-    let (is_current, is_measured) = marks;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a part of a bar needs no more"
-    )]
-    let bar = ProgressBar::new(share as f32);
-    let role = if is_current {
-        TextRole::ControlSelected
-    } else {
-        TextRole::Muted
-    };
-    let name = Label::new(format!("{} {}", rate.as_hz(), strings.unit_hz)).role(role);
-    let hours = Label::new((strings.short_hours)(whole(hours))).role(role);
-    let mark: Element<Msg> = if is_measured {
-        Icon::new(Glyph::CHECK).tone(IconTone::Accent).into()
-    } else {
-        Element::spacer()
-    };
-    Element::row(vec![
-        Element::from(name).width_from_theme(|theme| theme.metrics.bar_name_width),
-        Element::from(bar).width(Length::Fill),
-        Element::from(hours).width_from_theme(|theme| theme.metrics.bar_value_width),
-        mark.width_from_theme(|theme| theme.metrics.icon_size),
-    ])
-    .spacing(Space::M)
-    .align(Align::Center)
-}
-
 /// Returns the card with what the app does with the battery level.
 fn options_card(
     view: &DeviceView,
@@ -357,12 +261,11 @@ fn options_card(
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::DeviceKind;
     use mygearpanel_i18n::Language;
 
     use super::*;
     use crate::app::Msg as AppMsg;
-    use crate::sample::{SampleState, devices_in, sample_mouse, steps_in};
+    use crate::sample::{SampleState, sample_mouse, steps_in};
 
     /// 2026-12-29, a Tuesday, 20:00.
     const NOW: u64 = 20_816 * SECONDS_PER_DAY + 20 * 3600;
@@ -502,25 +405,5 @@ mod tests {
         assert_eq!(day(7 * 24), "22 Dec, to 100%");
         let strings = Language::Polish.strings();
         assert_eq!(charge_text(None, strings), "Jeszcze nie było");
-    }
-
-    #[test]
-    fn rates_card_is_only_for_devices_whose_rates_are_known() {
-        let strings = Language::English.strings();
-        let known = mouse(50, PollingRate::Hz1000);
-        assert!(rates_card(&known, &[], strings).is_some());
-
-        let mut unknown = known;
-        unknown.info.product_id = 1;
-        assert!(rates_card(&unknown, &[], strings).is_none());
-
-        let headset = devices_in(SampleState::Headset).remove(0);
-        assert_eq!(headset.info.kind, DeviceKind::Headset);
-        let past = sample_past(SampleState::Headset);
-        assert!(rates_card(&headset, &past.readings, strings).is_none());
-        assert!(matches!(
-            Outlook::of(&headset, &[]),
-            Outlook::Lasts { is_measured: false, hours } if (39.0..41.0).contains(&hours)
-        ));
     }
 }

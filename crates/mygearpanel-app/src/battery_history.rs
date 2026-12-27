@@ -322,15 +322,6 @@ pub fn charging(readings: &[Reading]) -> Option<Pace> {
     newest_pace(&whole_steps(&readings, PowerState::Charging, None, level))
 }
 
-/// Returns the polling rates at which the drain is known, the lowest first.
-#[must_use]
-pub fn measured_rates(readings: &[Reading]) -> Vec<(PollingRate, Pace)> {
-    let rates = PollingRate::ALL.into_iter();
-    rates
-        .filter_map(|rate| Some((rate, drain(readings, Some(rate))?)))
-        .collect()
-}
-
 /// Returns the pace of the newest `steps` together, if they are enough.
 fn newest_pace(steps: &[Pace]) -> Option<Pace> {
     let mut pace = Pace {
@@ -754,16 +745,10 @@ mod tests {
                 .map(|reading| at_rate(PollingRate::Hz2000, reading)),
         );
 
-        let rates = measured_rates(&readings);
-
-        let hours: Vec<_> = rates
-            .iter()
-            .map(|(rate, pace)| (*rate, pace.hours_for(100).round()))
-            .collect();
-        assert_eq!(
-            hours,
-            [(PollingRate::Hz1000, 200.0), (PollingRate::Hz2000, 100.0)]
-        );
+        for (rate, hours) in [(PollingRate::Hz1000, 200.0), (PollingRate::Hz2000, 100.0)] {
+            let pace = drain(&readings, Some(rate)).unwrap();
+            assert!((pace.hours_for(100) - hours).abs() < 0.5, "{pace:?}");
+        }
         assert_eq!(drain(&readings, None), None);
     }
 

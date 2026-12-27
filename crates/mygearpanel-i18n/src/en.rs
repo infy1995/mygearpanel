@@ -297,8 +297,6 @@ pub(crate) const EN: Strings = Strings {
     ],
     drain_rate: "Drain in use",
     percent_per_hour,
-    full_battery_lasts: "How long a full battery lasts",
-    short_hours,
     now: "Now",
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     background: "Background",
@@ -669,10 +667,6 @@ fn left_key(key: &str) -> String {
 
 fn right_key(key: &str) -> String {
     format!("Right {key}")
-}
-
-fn short_hours(hours: u32) -> String {
-    format!("{hours} h")
 }
 
 fn battery_time_left(hours: u32) -> String {

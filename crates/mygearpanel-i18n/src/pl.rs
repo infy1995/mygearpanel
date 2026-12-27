@@ -303,8 +303,6 @@ pub(crate) const PL: Strings = Strings {
     ],
     drain_rate: "Tempo rozładowania",
     percent_per_hour,
-    full_battery_lasts: "Na ile starcza pełna bateria",
-    short_hours,
     now: "Teraz",
     weekdays: ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
     background: "Praca w tle",
@@ -679,10 +677,6 @@ fn left_key(key: &str) -> String {
 
 fn right_key(key: &str) -> String {
     format!("Prawy {key}")
-}
-
-fn short_hours(hours: u32) -> String {
-    format!("{hours} h")
 }
 
 fn battery_time_left(hours: u32) -> String {
