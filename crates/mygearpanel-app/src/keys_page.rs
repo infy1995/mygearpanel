@@ -191,7 +191,8 @@ impl KeysPage<'_> {
         }
         let title = self.title_row(name, self.action_name(part.id), is_wheel.then_some(true));
         let own = self.control.keys.get(&part.id).copied();
-        let kind = self.editor.kind(own);
+        let opened = self.editor.opened();
+        let kind = opened.unwrap_or_else(|| ActionKind::of(own));
         Self::card_body(
             title,
             self.key_choices(part.id, kind, self.is_lock(part.id)),

@@ -37,7 +37,7 @@ use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::indicators::IndicatorStates;
-use crate::key_actions::{KeyAction, KeyPress};
+use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
@@ -2277,7 +2277,7 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
-    let Some((part, code)) = model.key_editor.pick(layout, pick) else {
+    let Some((part, code)) = model.key_editor.pick(layout, pick, code_of) else {
         return Effect::None;
     };
     let before = model.preferences.control_config(device);

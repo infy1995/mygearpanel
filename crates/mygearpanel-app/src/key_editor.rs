@@ -3,7 +3,7 @@
 use mygearpanel_core::{KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
-use crate::key_actions::{KeyAction, KeyFunction, code_of, key_parts};
+use crate::key_actions::{KeyAction, KeyFunction, key_parts};
 
 /// The kinds of work a key can do. Some need one more choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub struct KeyEditor {
     cursor: Option<usize>,
     /// Whether the next click says which key it presses.
     is_choosing: bool,
-    /// Whether the last click while choosing was on no key of Windows.
+    /// Whether the last click while choosing was on no key that can be pressed.
     has_missed: bool,
     /// The kind of work whose options are shown before one is chosen.
     opened: Option<ActionKind>,
@@ -107,14 +107,14 @@ impl KeyEditor {
         self.has_missed
     }
 
-    /// Returns the kind of work whose options are shown for a key with the
-    /// work `own`.
+    /// Returns the kind of work whose options are shown in place of that of the
+    /// key, if the user opened one.
     #[must_use]
-    pub fn kind(&self, own: Option<KeyAction>) -> ActionKind {
+    pub const fn opened(&self) -> Option<ActionKind> {
         if self.is_choosing {
-            return ActionKind::Press;
+            return Some(ActionKind::Press);
         }
-        self.opened.unwrap_or_else(|| ActionKind::of(own))
+        self.opened
     }
 
     /// Returns whether the page shows what pressing the wheel does.
@@ -144,8 +144,14 @@ impl KeyEditor {
     }
 
     /// Follows the user on the drawing of `layout`. Returns the key being
-    /// changed and the virtual-key code it shall press, once chosen.
-    pub fn pick(&mut self, layout: &KeyboardLayout, pick: &MapPick) -> Option<(PartId, u16)> {
+    /// changed and what it shall press, once chosen: what `key_of` makes of the
+    /// chosen part, or `None` if that cannot be pressed.
+    pub fn pick<Key>(
+        &mut self,
+        layout: &KeyboardLayout,
+        pick: &MapPick,
+        key_of: impl FnOnce(PartId) -> Option<Key>,
+    ) -> Option<(PartId, Key)> {
         let index = match pick {
             // One key at a time: a frame is a click that slipped.
             MapPick::Part(index)
@@ -168,7 +174,7 @@ impl KeyEditor {
         let picked = key_parts(layout).nth(index)?.id;
         self.cursor = Some(index);
         if self.is_choosing {
-            let chosen = self.part.zip(code_of(picked));
+            let chosen = self.part.zip(key_of(picked));
             self.has_missed = chosen.is_none();
             self.is_choosing = self.has_missed;
             return chosen;
@@ -187,6 +193,7 @@ mod tests {
     use mygearpanel_devices::K100_LAYOUT as LAYOUT;
 
     use super::*;
+    use crate::key_actions::code_of;
 
     fn click(id: u8) -> MapPick {
         let index = key_parts(&LAYOUT).position(|part| part.id == PartId(id));
@@ -199,13 +206,13 @@ mod tests {
         editor.choose(true);
         assert!(!editor.is_choosing(), "there is no key to change yet");
 
-        assert_eq!(editor.pick(&LAYOUT, &click(131)), None);
+        assert_eq!(editor.pick(&LAYOUT, &click(131), code_of), None);
         editor.choose(true);
         // The wheel is no key of Windows.
-        assert_eq!(editor.pick(&LAYOUT, &click(137)), None);
+        assert_eq!(editor.pick(&LAYOUT, &click(137), code_of), None);
         assert!(editor.is_choosing());
         assert!(editor.has_missed());
-        let chosen = editor.pick(&LAYOUT, &click(6));
+        let chosen = editor.pick(&LAYOUT, &click(6), code_of);
 
         assert_eq!(chosen, Some((PartId(131), 0x43)));
         assert_eq!(editor.part(), Some(PartId(131)));
@@ -216,36 +223,35 @@ mod tests {
     #[test]
     fn key_editor_shows_an_opened_kind_until_another_key_is_picked() {
         let mut editor = KeyEditor::default();
-        let mute = Some(KeyAction::Function(KeyFunction::Mute));
-        editor.pick(&LAYOUT, &click(137));
+        editor.pick(&LAYOUT, &click(137), code_of);
         editor.show_pressing(true);
-        assert_eq!(editor.kind(mute), ActionKind::Media);
+        assert_eq!(editor.opened(), None);
 
         editor.open(ActionKind::Keyboard);
-        assert_eq!(editor.kind(mute), ActionKind::Keyboard);
-        editor.pick(&LAYOUT, &click(137));
+        assert_eq!(editor.opened(), Some(ActionKind::Keyboard));
+        editor.pick(&LAYOUT, &click(137), code_of);
         assert!(editor.is_pressing(), "the same key again changes nothing");
-        assert_eq!(editor.kind(mute), ActionKind::Keyboard);
-        editor.pick(&LAYOUT, &click(6));
+        assert_eq!(editor.opened(), Some(ActionKind::Keyboard));
+        editor.pick(&LAYOUT, &click(6), code_of);
 
-        assert_eq!(editor.kind(None), ActionKind::Usual);
+        assert_eq!(editor.opened(), None);
         assert!(!editor.is_pressing());
         editor.choose(true);
-        assert_eq!(editor.kind(None), ActionKind::Press);
+        assert_eq!(editor.opened(), Some(ActionKind::Press));
     }
 
     #[test]
     fn key_editor_escape_gives_up_choosing_first() {
         let mut editor = KeyEditor::default();
-        editor.pick(&LAYOUT, &click(131));
+        editor.pick(&LAYOUT, &click(131), code_of);
         editor.choose(true);
 
-        editor.pick(&LAYOUT, &MapPick::Clear);
+        editor.pick(&LAYOUT, &MapPick::Clear, code_of);
         assert_eq!(
             (editor.part(), editor.is_choosing()),
             (Some(PartId(131)), false)
         );
-        editor.pick(&LAYOUT, &MapPick::Clear);
+        editor.pick(&LAYOUT, &MapPick::Clear, code_of);
         assert_eq!(editor.part(), None);
     }
 }
