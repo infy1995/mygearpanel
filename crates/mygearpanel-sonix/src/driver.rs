@@ -30,6 +30,17 @@ const TRIES: usize = 3;
 /// How many reports one [`Device::poll_event`] reads. More than the few late
 /// replies of our own can only be answers to another program.
 const MAX_IGNORED_REPORTS: usize = 64;
+/// Returns `battery`, or an error if its level is not known yet: right after the switch
+/// moves to 2.4 GHz the keyboard says 0% for some seconds. An empty one would be off.
+fn known_level(battery: Battery) -> Result<Battery> {
+    if battery.percent == 0 && !battery.charging {
+        return Err(Error::Protocol {
+            message: "the level is not known yet".to_owned(),
+        });
+    }
+    Ok(battery)
+}
+
 /// How often it is asked for its battery. Its widget on the taskbar should soon
 /// show that it sleeps, and its page that it charges, which it does not report. It
 /// was measured to fall asleep all the same when it was asked every 5 to 7 seconds
@@ -182,7 +193,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn battery(&mut self) -> Result<Option<Battery>> {
         let contents = self.awake_channel()?.read_block(Block::Info, TRIES)?;
-        Ok(Some(decode_info(&contents)?.battery))
+        known_level(decode_info(&contents)?.battery).map(Some)
     }
 
     /// It reports no level on the receiver or the cable (sonix.md, "Reports the
@@ -193,7 +204,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn try_battery(&mut self) -> Result<Option<Battery>> {
         let contents = self.awake_channel()?.read_block(Block::Info, 1)?;
-        Ok(Some(decode_info(&contents)?.battery))
+        known_level(decode_info(&contents)?.battery).map(Some)
     }
 
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {

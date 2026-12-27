@@ -146,7 +146,9 @@ that and whether the keyboard is asleep, but its settings can be neither read no
 there. The page shows the ones that were read on the receiver or the cable since MyGearPanel
 was started, else none. That the keyboard sleeps on Bluetooth is seen up to 45 seconds later
 while its page is open, and up to 90 seconds later while the window is hidden. For the first
-15 seconds after it connects its level is not shown, because it jumps then. The
+15 seconds after it connects its level is not shown, because it jumps then. It does not tell
+on Bluetooth whether it charges, so the page never says that it does; the chart marks a rise
+by 3 points or more as a charge. The
 `mygearpanel-cli` command does not list it on Bluetooth.
 
 Not possible yet: colors for single keys, other work for keys, and macros. The keyboard

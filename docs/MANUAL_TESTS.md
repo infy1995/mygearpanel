@@ -508,7 +508,9 @@ still to be done by hand.
       receiver plugged in, move the switch to Bluetooth and press a key: the same single
       keyboard says "Bluetooth" without a click. Its last percentage stays and is replaced
       15 to 30 seconds later. The light and the sleep time are shown as before, cannot be
-      changed, and a note asks for the cable or the receiver. The tab "Battery" has no note.
+      changed, and a note asks for the cable or the receiver. The note on the tab "Battery"
+      says that charging is not told. With a cable plugged in, the chart marks a charge once
+      the level has risen by 3 points, about 15 minutes later.
     - *Sleep on Bluetooth.* Leave the keyboard alone until its light goes out: 30 to 45
       seconds later its page says that it does not answer. Hide and show the window and open
       its page again: it stays so. A key press makes it connected at once. With the window

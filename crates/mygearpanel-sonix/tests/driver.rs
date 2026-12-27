@@ -406,6 +406,26 @@ fn battery_is_read_from_the_info_with_one_request() {
 }
 
 #[test]
+fn level_of_0_percent_is_not_known_yet_unless_it_charges() {
+    let mut info = RECEIVER_INFO;
+    info[17] = 0;
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_INFO, &info);
+    transport.push_block(Link::Receiver, READ_INFO, &info);
+
+    let read = keyboard.battery();
+    let tried = keyboard.try_battery();
+
+    assert!(matches!(read, Err(Error::Protocol { .. })), "{read:?}");
+    assert!(matches!(tried, Err(Error::Protocol { .. })), "{tried:?}");
+
+    info[18] = 1;
+    transport.push_block(Link::Receiver, READ_INFO, &info);
+    let empty = Battery::new(0, true).unwrap();
+    assert_eq!(keyboard.battery().unwrap(), Some(empty));
+}
+
+#[test]
 fn sleep_time_is_read_on_both_links() {
     for link in LINKS {
         let (mut keyboard, transport) = connected(link).unwrap();
