@@ -101,7 +101,7 @@ Source: meanings [S1], values [C]. On the receiver the bytes `40..47` repeat
 | Offset | Meaning | Values |
 | ------ | ------- | ------ |
 | `3` | sleep after minutes without typing | `1..30`, `0` = never [S1]; `3` and `5` [C]; `1` and `3` made it sleep after that time, see below [O] |
-| `4` | debounce level | `1..5` (**single source** [S1]); `2` [C] |
+| `4` | debounce level [S1] [S8] | `1..5` (**single source** [S1]); `2`, and `1` and `5` written and read back [C] |
 
 The sleep time, seen on the receiver [O]:
 
@@ -113,6 +113,10 @@ The sleep time, seen on the receiver [O]:
   not fall asleep on the cable.
 - `1` written over `0`: still awake after 3 minutes without a key press. It slept only
   after the next one, so the time seems to count from a key press, not from the write.
+
+The debounce level, on the receiver [O]: quick taps on one key looked the same at `1` and `5`, the
+shortest about 65 ms with both. That a low level reacts faster and may repeat keys is only what the
+configurator says [S1].
 
 The other bytes are kept as they are read. The configurator hides the polling
 rate for this model [S1], so it is not offered.
@@ -225,8 +229,25 @@ On 2026-12-27 the driver changed key colors on the receiver [O]:
 | `0B <mode> <usage> <usage>` | two keys that cancel each other; the same record on both keys, several pairs at once | [C] |
 
 A changed key works at once, in both tables [O]. The mode of a pair says what happens
-while both keys are held: `3` the later one wins, `1` always the first, `2`
-always the second, `4` none of them (**single source** [S1]).
+while both keys are held [S1], and all four did just that on 2026-12-27, with A and D in both
+orders [O]:
+
+| Mode | While both are held | When the second one is let go |
+| ---- | ------------------- | ----------------------------- |
+| `1` | the first key of the record; the other one is not seen | the one still held types |
+| `2` | the second key of the record | the same |
+| `3` | the one pressed later | the one still held types again |
+| `4` | none of them | the one still held types again |
+
+- **Pairs can be switched off as a whole**, and then both keys type as usual although their
+  records stay. Fn+S (`0D 00 00 66` in the table of keys with Fn) switches them off and on [O].
+  None of the blocks and nothing in the 48 bytes of the device info tells which it is, and
+  writing a pair does not switch them on [O]. The keyboard only reports the change, see "Reports the
+  keyboard sends on its own". It remembers the state while the switch is moved to the middle
+  and back [O].
+- A pair is taken apart by writing the plain key `02 00 <usage> 00` to both; they type as usual
+  then [O]. The configurator writes zeros, the factory default (**single source** [S1]).
+- A write of the whole table took 0.46 s on the receiver [O].
 
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
 never offered or written for another key.
@@ -294,9 +315,14 @@ that nothing came is [O]:
 | it wakes up | `05 A6 FF 01`, once or twice, but not always | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
 | it falls asleep | - | `00 55 FC 04` often, else - |
+| Fn+S switches the pairs of keys on | - | `00 55 FA 07 01 01 00 01` |
+| Fn+S switches them off | - | `00 55 FA 07 00 01 00 01` |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
+
+The reports of Fn+S were seen once each, on the receiver [C]. What the bytes after the state mean is
+not known.
 
 Moving the switch to the cable, in two runs [O]: the report of leaving 2.4 GHz came within a
 second of the new cable device in one, and 6 to 8 seconds after it in the other. There the
@@ -429,7 +455,7 @@ the first one, and leaves out the levels of the first 15 seconds.
   failed is tried once more when the keyboard answers again, as it may have slept. After
   two in a row, only the report of waking, a new connection or the user is a reason for the
   next one: a keyboard that answers everything else would be read again and again.
-- **Fn shortcuts are not reported**, so the settings are read again when the
+- **Of the Fn shortcuts only Fn+S is known to be reported**, so the settings are read again when the
   keyboard wakes and when its page is opened. The light is also read with the battery,
   every 5 seconds, but only for 30 seconds after the user came to the page that shows it, or
   after it changed.
@@ -455,6 +481,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 - Which write of the key colors blinks: that of the table, that of the light that shows them,
   or both? About 3 blinks came with 3 writes of the table and 5 of the light.
 - Does a write of the settings blink too?
+- Is Fn+S reported on the cable, and do pairs stay switched off when the battery was empty?
 - What does byte `18` of the device info say when the battery is full?
 - What do the settings bytes `1`, `2`, `5..55` do?
 - `Fn+B` lights the keys 1, 2 and 3 at 35 %. Is that one key for every 10 %?

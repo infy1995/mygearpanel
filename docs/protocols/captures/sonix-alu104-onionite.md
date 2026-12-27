@@ -201,6 +201,13 @@ Waking with a key after each of them, status collection:
 < 05 a6 ff 01
 ```
 
+Pairs of keys switched on, then off, with Fn+S, on the request collection:
+
+```text
+00 55 fa 07 01 01 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 55 fa 07 00 01 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
 ## Writing the light, receiver
 
 Brightness from 5 to 3 in the effect "Snowfall", then a read:
@@ -243,6 +250,24 @@ changed to "mute":
 ```text
 02 00 48 00
 03 e2 00 00
+```
+
+The pair A and D, first with the modes 1, 2 and 4, then taken apart. Both positions hold
+the same record of a pair:
+
+```text
+0b 01 04 07
+0b 02 04 07
+0b 04 04 07
+02 00 04 00
+02 00 07 00
+```
+
+The first 8 bytes of the settings with the debounce levels 5 and 1:
+
+```text
+00 00 00 03 05 00 00 00
+00 00 00 03 01 00 00 00
 ```
 
 Two pairs of keys at once, set in the configurator: positions 49 (A) and 51 (D), then
