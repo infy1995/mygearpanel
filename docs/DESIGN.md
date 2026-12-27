@@ -170,13 +170,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
   e.g. while a high polling rate is chosen.
 - **The Battery tab** of every device with a battery holds all about it, also
-  what the app does with the level (when it is low, the taskbar). It works the
+  what the app does with the level (when it is low, when it is charged, the taskbar). It works the
   same while the device is not connected. It stands last, only before the "Device"
   tab. Its first card always has the same lines (a large text, a note, the chart, two
   facts), so nothing moves when the battery starts to charge or the device goes away.
   There are two exceptions, both for a keyboard that is not connected: a notice above
   the cards says why and moves them down, and one whose battery was never read has no
-  first card. A number that was not measured on this computer says so.
+  first card. Every number was measured on this computer; until then the card says how
+  much of it is done. The card with the last charges is there once one of them is over.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
   between a title and its controls and between the buttons of a choice; `M`
@@ -209,7 +210,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
-| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. The mouse shows the time and the level |
+| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also `NavItem::note` in the sidebar |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |

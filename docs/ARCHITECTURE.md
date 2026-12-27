@@ -167,21 +167,23 @@ know nothing about devices, and the drivers know nothing about windows. Only
     destroyed on exit; at the end of the Windows session the app does its exit work
     before the window answers (`on_session_end`). `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.ini`: `close_to_tray`, `start_with_windows`,
-    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `oled.<vid:pid>.*`,
+    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `charged.<vid:pid>`, `oled.<vid:pid>.*`,
     `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)
     and `data_file.rs` (`app.ini` and `settings.ini` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over; a known setting of
     a device with a value of a newer version stays in `settings.ini` until the
     user changes it)
-    and `low_battery.rs` (one notification per drop, also with the widget off).
+    and `low_battery.rs` (one notification per drop, also with the widget off) and
+    `charged.rs` (one per charge that was seen, at the level chosen for the device).
     `battery_history.rs` keeps `battery.dat` beside them: one line per change of a
     battery (time, device, percent, power, seconds in use since the line before,
-    polling rate), only appended while the app runs and shortened at the start.
-    From these lines it works out how fast a battery drains and charges, and when
-    it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
-    until enough was measured the page takes the hours that a test or the maker gives
-    (`rated_battery_hours` in `mygearpanel-devices`) and says so.
+    polling rate, brightness of its light if it has one), only appended while the app
+    runs and shortened at the start. From these lines it works out how fast a battery
+    drains with the settings it has now, in use and by the calendar, how fast it
+    charges, and how long each charge lasted. `battery_page.rs` words that,
+    `battery_chart.rs` draws it with the level that is expected. Until enough was
+    measured the page says how much is missing; no number comes from a test or the maker.
     A device that has a backup to make (`Device::backup`) gets one file more in
     the folder `backups` beside them, `keyboard-<vid>-<pid>.bak` or `headset-...`: what
     it had stored before the app changed it for the first time (`devices/backup.rs`). It is

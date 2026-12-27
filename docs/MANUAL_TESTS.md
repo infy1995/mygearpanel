@@ -411,10 +411,15 @@ still to be done by hand.
     slept without noticing it. Move the mouse over the chart: the time and the level
     follow it, also at both ends. Charge it with the tab open: the line gets green
     with a bolt, "Last charge" says today afterwards, and after
-    about five percent of charging the hours until it is full show. After about five percent of use the hours say
-    "Measured here"; compare them with how long it really lasts. Choose another
-    polling rate and use it for as long: its bar gets a check mark. Do the same with
-    a headset, and note what it reports when it is full and still on the cable.
+    about five percent of charging the hours until it is full show. Before about five
+    percent of use the card says "Not enough data yet" and counts them, also when
+    MyGearPanel was closed in between; then it tells the hours. Compare them
+    with how long it really lasts. Choose another polling rate, or on a keyboard another
+    brightness: it starts to count anew, and with the old value the hours are back. After three days of
+    use the card says until which day the battery lasts, and a dashed line goes on after
+    "Now". Charge it once with MyGearPanel closed: "From charge to charge" begins a new
+    line. Do the same with a headset, and note what it reports when it is full and still
+    on the cable.
 44. **SteelSeries Arctis Nova 7 Wireless.** With the transmitter plugged in and
     the headset switched off, start MyGearPanel: the headset appears in the
     sidebar as not connected, with no battery level. Switch the headset on: it
@@ -606,6 +611,13 @@ still to be done by hand.
 49. **MyGearPanel cannot run.** Only with a build that is made to fail: a message says
     why, in the language of Windows, and the log has the same line. A crash adds a line
     with its place in the code to the log, and nothing that was typed.
+50. **Charged.** Do this once with each kind of device, with "Notify when charged" at
+    "At 100%". Charge it from below 90 % until it is full, with the window closed: one
+    notification "You can unplug it now" names it, at most some minutes late (a
+    sleeping or locked computer, or a sleeping keyboard, delays it more), and no
+    other one comes while it stays on the cable. Note the level and whether the
+    device still says that it charges. Choose "At 80%", use it below 75 % and charge it again:
+    the notification comes at 80 %. With "Off" none comes.
 
 ## Results
 
@@ -664,3 +676,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 47 Sign-out and shutdown | not yet run |
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |
+| 50 Charged | not yet run; the rule is unit-tested |
