@@ -164,9 +164,10 @@ impl<T: Transport> LogitechMouse<T> {
     /// Connects to the mouse and reads what it can do.
     ///
     /// `device_index` is the receiver slot (1 and up) or `0xFF` on a cable.
-    /// Looks up the feature indexes, switches the mouse to host mode if it
-    /// uses its onboard profiles, reads the DPI range, the report rates of
-    /// this connection and whether lift-off can be set. `model` gives the
+    /// Looks up the feature indexes, reads the DPI range, the report rates of
+    /// this connection and whether lift-off can be set. It changes nothing:
+    /// [`take_control`](Device::take_control) and every write switch the mouse to
+    /// host mode. `model` gives the
     /// IDs and the name; a mouse that is not a [`MODELS`] row is named by
     /// itself (0x0005) when it can be read.
     ///

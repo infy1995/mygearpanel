@@ -151,8 +151,8 @@ pub trait Device {
     /// Returns a transport/protocol error if talking to the device fails.
     fn battery(&mut self) -> Result<Option<Battery>>;
 
-    /// Makes the device take its settings from the computer again after a
-    /// reconnect, before saved settings are sent.
+    /// Makes the device take its settings from the computer, before saved
+    /// settings are sent: when it is found and after a reconnect.
     ///
     /// Some devices fall back to settings stored in themselves when they
     /// wake up (a Logitech mouse returns to onboard mode). The default does

@@ -11,9 +11,9 @@
 //! redraws OLED displays and sends saved settings again to connected devices
 //! with lighting, in case volatile lighting RAM was reset while asleep. The
 //! first time a device is seen it has no saved settings: its current values
-//! are read and saved, and nothing is sent. The Logitech driver reads them
-//! after it switched the mouse to host mode, so a mouse first seen in onboard
-//! mode may give the host-mode values rather than those of its active onboard
+//! are read and saved, and nothing is sent. The worker switches a Logitech
+//! mouse to host mode before it reads them, so a mouse first seen in onboard mode
+//! may give the host-mode values rather than those of its active onboard
 //! profile (`docs/protocols/logitech.md`, "Decisions").
 //!
 //! A headset that keeps its settings itself is read instead, and one that
@@ -376,8 +376,8 @@ pub enum FailedAction {
     Restore,
     /// Reading the current value of a device seen for the first time.
     Read,
-    /// Making a device that reconnected take its settings from the
-    /// computer again (Logitech: host mode).
+    /// Making a device that was found or reconnected take its settings from
+    /// the computer (Logitech: host mode).
     TakeControl,
     /// Saving pending changes to the device's own memory
     /// ([`Device::save_changes`]).
@@ -2248,7 +2248,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let g_hub_stopped = was_running.contains(&VendorApp::LogitechGHub)
             && !running.contains(&VendorApp::LogitechGHub);
         if g_hub_stopped {
-            // G HUB left the mouse in onboard mode in a test; connecting
+            // G HUB left the mouse in onboard mode in a test; `take_control`
             // switches it back.
             let logitech_vid = VendorApp::LogitechGHub.vendor_id();
             for slot in &mut self.slots {
@@ -2499,8 +2499,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Makes a device that was found or reconnected take its settings from the
-    /// computer (a mouse may be in onboard mode, also after it woke up). Returns whether the
-    /// saved settings can be sent now.
+    /// computer (a mouse may be in onboard mode, also after it woke up). Returns
+    /// whether the saved settings can be sent now.
     fn take_control(&mut self, index: usize) -> bool {
         let Some(device) = self.slots[index].device.as_mut() else {
             return false;
@@ -2521,7 +2521,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.drop_handle(index);
             return false;
         }
-        // Not fatal: the values may still take effect.
+        // Not fatal: values without a saved one can still be read. A driver that
+        // needs the control to write says so for each of them.
         true
     }
 
