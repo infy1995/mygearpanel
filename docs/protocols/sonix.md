@@ -455,10 +455,11 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **Key colors are written before the light that shows them**, so that the old ones never
   show. The light is read after them and written only if it does not show the key colors
   yet, because Fn may have changed it. Its brightness, speed and known color stay.
-- **At the exit a waiting change of key colors is still sent**, unless there is no backup yet.
-  The app waits 2 s for it, and a whole change took 1.05 s on the receiver [O]. One that comes
-  right after another, or breaks off and is repeated, may not fit; then some keys can keep
-  their old colors, which the page shows when it reads them.
+- **At the exit a waiting change of key colors or of a pair is still sent**, unless there is no
+  backup yet. The app waits 2 s for it, and a whole change took 1.05 s on the receiver [O]. One
+  that would not be done by then, such as one right after another, is left out, so that no
+  table is half written. Only one that breaks off and is repeated may still not fit; then some
+  keys can keep what they had, which the page shows when it reads them.
 - **Only the user turns the key colors on**: with a new color or with the button for it. Looking
   at them on the page writes nothing, and taking a color back writes the table alone, so an
   effect goes on.

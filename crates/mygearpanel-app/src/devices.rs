@@ -23,7 +23,8 @@
 //! levels of the batteries are written down: see the `batteries` module. The light
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
 //! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
-//! module. When such a table is read: see the `stored_tables` module.
+//! module, and the pairs of keys: see the `key_pairs` module. When such a table is read:
+//! see the `stored_tables` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -65,7 +66,7 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
-    DeviceInfo, Equalizer, Error, KeyColors, KeyboardLayout, Lighting, PartId, Setting,
+    DeviceInfo, Equalizer, Error, KeyColors, KeyPairs, KeyboardLayout, Lighting, PartId, Setting,
     SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
@@ -97,6 +98,7 @@ mod batteries;
 mod controlled;
 pub(crate) mod curve;
 mod key_colors;
+mod key_pairs;
 mod stored_light;
 mod stored_tables;
 
@@ -110,6 +112,7 @@ use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
 use key_colors::Change;
+pub use key_pairs::PairChange;
 use stored_tables::Table;
 
 /// How long after a failed rescan the next one runs: the first retry, the
@@ -215,6 +218,21 @@ pub const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// memory ([`Device::save_changes`]); changes within this time are saved once.
 pub const DEVICE_SAVE_DELAY: Duration = Duration::from_secs(2);
 
+/// Longest time the app waits for its threads after the window closed (they
+/// write a waiting change of the settings or preferences when they stop; the
+/// device thread then also sends it to the device).
+///
+/// A keyboard that does not answer needs the longest: up to 0.5 s for the
+/// request under way and 1.2 s until its driver gives up handing the control
+/// back; without that some of its keys would not type. A request that is being
+/// repeated just then can take longer than this. The rest is for the files. Threads that
+/// are done earlier are not waited for.
+pub const EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a change of a whole table of a keyboard takes, with the reads before and after
+/// the write, and a little more. Measured: 1.05 s (sonix.md, "Key colors").
+const TABLE_CHANGE_TIME: Duration = Duration::from_millis(1100);
+
 /// How long a keyboard may be away after a change of its polling rate until
 /// it counts as not connected; it takes about one second.
 const RESTART_TIME: Duration = Duration::from_secs(5);
@@ -249,6 +267,16 @@ pub enum Command {
         /// Whether the keyboard shows its key colors then, whatever it shows now. If
         /// not, its light stays.
         turns_on: bool,
+    },
+    /// Change one pair of keys of a keyboard, which it stores ([`Device::set_key_pair`],
+    /// [`Device::separate_keys`]). It is answered with [`Msg::KeyPairTaken`] or
+    /// [`Msg::KeyPairRefused`], unless a newer change for the same two keys takes its
+    /// place before it is sent.
+    ChangeKeyPair {
+        /// The keyboard.
+        device: DeviceKey,
+        /// What to do with which keys.
+        change: PairChange,
     },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
@@ -285,6 +313,11 @@ pub enum Command {
     /// The page shows the light that this keyboard stores now, in the window with
     /// the keyboard focus, or of none.
     SetStoredLightInView(Option<DeviceKey>),
+    /// The page shows the pairs of keys that this keyboard stores now, in the window
+    /// with the keyboard focus, or of none.
+    SetKeyPairsInView(Option<DeviceKey>),
+    /// The app exits, and waits for the worker until then. No command follows.
+    ExitBy(Instant),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -371,6 +404,12 @@ pub struct DeviceView {
     /// The colors of single keys that it stores, as they were read last or taken
     /// since then. A key that is missing is not known; `None`: none is.
     pub key_colors: Option<KeyColors>,
+    /// The pairs of keys that it stores, as they were read last; `None`: they are not
+    /// known, which is not the same as no pairs.
+    pub key_pairs: Option<KeyPairs>,
+    /// Whether its pairs of keys are switched on, as it told last on this connection
+    /// ([`DeviceEvent::PairsSwitched`]); `None`: it has not told.
+    pub pairs_on: Option<bool>,
 }
 
 impl DeviceView {
@@ -405,6 +444,8 @@ pub enum FailedAction {
     /// Sending the colors of single keys that the user asked for
     /// ([`Command::ChangeKeyColors`]). The light that shows them is a setting.
     ChangeKeyColors,
+    /// Changing a pair of keys as the user asked ([`Command::ChangeKeyPair`]).
+    ChangeKeyPair,
 }
 
 /// Why a device did not take or give a value.
@@ -425,6 +466,9 @@ pub enum FailureReason {
     /// What the device has stored could not be saved to a file first; nothing
     /// was changed.
     NoBackup,
+    /// The keys were not any more what the page showed: another program or computer
+    /// has changed them. The change is not stored.
+    ChangedMeanwhile,
 }
 
 impl FailureReason {
@@ -450,7 +494,8 @@ pub struct DeviceFailure {
     /// What the worker was doing.
     pub action: FailedAction,
     /// The setting, or `None` when the failure concerns no single setting
-    /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`]).
+    /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`],
+    /// [`FailedAction::ChangeKeyPair`]).
     pub setting: Option<SettingKind>,
     /// Why it failed.
     pub reason: FailureReason,
@@ -1041,6 +1086,10 @@ struct Slot {
     /// The colors of its keys that it stores, as they were read last or taken since
     /// then.
     key_colors: Option<KeyColors>,
+    /// The pairs of its keys that it stores, as they were read last.
+    key_pairs: Option<KeyPairs>,
+    /// Whether these are switched on, as it told last on this connection.
+    pairs_on: Option<bool>,
     /// How many reads of each table that it stores failed in a row. The report that the
     /// device connects, or the user, starts anew.
     table_misses: BTreeMap<Table, usize>,
@@ -1146,6 +1195,7 @@ impl Slot {
             self.connection = device.connection();
             self.access = SettingsAccess::of(device.as_ref());
             self.connected = false;
+            self.pairs_on = None;
             self.battery = self.battery.map(|battery| Battery {
                 charging: false,
                 ..battery
@@ -1389,6 +1439,9 @@ pub struct Worker<E, S> {
     /// The keyboard whose stored light the page shows now, in the window with the
     /// keyboard focus.
     stored_light_in_view: Option<DeviceKey>,
+    /// The keyboard whose pairs of keys the page shows now, in the window with the
+    /// keyboard focus.
+    key_pairs_in_view: Option<DeviceKey>,
     /// Until when that light is read again and again.
     follows_light_until: Option<Instant>,
     /// The tables that are read in this turn, of the keyboard whose page shows them.
@@ -1411,6 +1464,8 @@ pub struct Worker<E, S> {
     /// such a device again, but one line per run is enough.
     unsupported: BTreeSet<String>,
     stopped: bool,
+    /// When the app ends, whether the worker is done or not, once it exits.
+    exit_by: Option<Instant>,
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
@@ -1458,6 +1513,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_in_view: None,
             lights_in_view: None,
             stored_light_in_view: None,
+            key_pairs_in_view: None,
             follows_light_until: None,
             tables_due: BTreeSet::new(),
             lights_reported: None,
@@ -1469,6 +1525,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             log: EventLog::off(now),
             unsupported: BTreeSet::new(),
             stopped: false,
+            exit_by: None,
         }
     }
 
@@ -1518,9 +1575,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
-    /// connects. A change that would need a backup first is left out, and so is a saved
-    /// curve, which takes too long to write.
+    /// connects. A change that would need a backup first is left out, and so is one that
+    /// takes too long to write: a saved curve, and a whole table once there is no time.
     pub fn finish(&mut self) {
+        let end = self.exit_by.unwrap_or_else(|| self.clock() + EXIT_WAIT);
         let unsent = self.remember_pending();
         if self.save_due.is_some() || self.save_retry.is_needed {
             self.save_now();
@@ -1537,24 +1595,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.environment.release_telemetry();
         for (index, change) in unsent {
-            // There is no time to read one, and a change must not end in the middle
-            // of its write.
-            if self.lacks_backup(index) {
+            if let Some(reason) = self.left_out(index, &change, end) {
                 self.log
-                    .note(|| format!("apply {change} at exit: left out, no backup yet"));
-                continue;
-            }
-            // It can take longer than the app waits, and is one click away.
-            if let Change::Setting(setting) = change
-                && self.chosen_curve(index, setting).is_some()
-            {
-                self.log
-                    .note(|| format!("apply {change} at exit: left out, takes too long"));
+                    .note(|| format!("apply {change} at exit: left out, {reason}"));
                 continue;
             }
             let result = match &change {
                 Change::Setting(setting) => self.send_change(index, *setting),
                 Change::KeyColors(change) => self.send_key_color_change(index, change),
+                Change::KeyPair(change) => self.send_key_pair(index, *change),
             };
             self.log
                 .note(|| format!("apply {change} at exit: {}", outcome(&result)));
@@ -1569,6 +1618,32 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_retry.is_needed {
             self.write_settings();
         }
+    }
+
+    /// Returns why `change` is not sent at the exit to the device in slot `index`, or
+    /// `None` if it is. The app ends at `end`, and a write must not end in its middle.
+    fn left_out(&self, index: usize, change: &Change, end: Instant) -> Option<&'static str> {
+        // There is no time to read what it has stored.
+        if self.lacks_backup(index) {
+            return Some("no backup yet");
+        }
+        let takes_too_long = match change {
+            // A curve can take longer than the app waits, and is one click away.
+            Change::Setting(setting) => self.chosen_curve(index, *setting).is_some(),
+            Change::KeyColors(change) => change.has_colors() && !self.has_time_for_table(end),
+            Change::KeyPair(_) => !self.has_time_for_table(end),
+        };
+        takes_too_long.then_some("takes too long")
+    }
+
+    /// Tells whether the change of a table that starts now is done before `end`.
+    fn has_time_for_table(&self, end: Instant) -> bool {
+        self.clock() + TABLE_CHANGE_TIME <= end
+    }
+
+    /// Returns the time now, not the one when the turn began.
+    fn clock(&self) -> Instant {
+        self.now + self.environment.time_since(self.now)
     }
 
     /// Takes the changes that were not sent yet and stores the settings their
@@ -1741,12 +1816,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
-    /// sender is left.
+    /// sender is left, or the app exits.
     fn take_commands(&mut self, commands: &Receiver<Command>) -> bool {
         loop {
             match commands.try_recv() {
                 Ok(command) => self.queue(command),
-                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Empty) => return self.exit_by.is_none(),
                 Err(TryRecvError::Disconnected) => return false,
             }
         }
@@ -1813,6 +1888,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 colors,
                 turns_on,
             } => self.queue_key_colors(device, colors, turns_on),
+            Command::ChangeKeyPair { device, change } => self.queue_key_pair(device, change),
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -1866,6 +1942,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Command::SetStoredLightInView(device) => {
                 self.set_stored_light_in_view(device);
             }
+            Command::SetKeyPairsInView(device) => {
+                self.key_pairs_in_view = device;
+                self.follow_table_view(Table::KeyPairs);
+            }
+            Command::ExitBy(end) => self.exit_by = Some(end),
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
                 // Someone looks at the list: a device that is not connected
@@ -1891,6 +1972,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             match change {
                 Change::Setting(setting) => self.apply_requested(key, setting),
                 Change::KeyColors(change) => self.change_key_colors(key, change),
+                Change::KeyPair(change) => self.change_key_pair(key, change),
             }
             if !self.take_commands(commands) {
                 return false;
@@ -2015,6 +2097,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if slot.connected && slot.access == SettingsAccess::Closed {
             return Err(Error::UnsupportedSetting(kind));
         }
+        self.check_connected(index)
+    }
+
+    /// Checks that the device in slot `index` is there and that no other program needs
+    /// it alone.
+    fn check_connected(&mut self, index: usize) -> mygearpanel_core::Result<()> {
+        let slot = &self.slots[index];
         // Its vendor application would lose its answers to us.
         if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
             self.check_vendor_apps(self.now);
@@ -2191,8 +2280,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.mark_battery_oleds_dirty();
                 self.publish();
             }
-            // No page shows the pairs yet.
-            Ok(Some(DeviceEvent::PairsSwitched(_))) => {}
+            Ok(Some(DeviceEvent::PairsSwitched(are_on))) => self.take_pairs_on(index, are_on),
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
                 if self.slots[index].kept.is_some() {
                     self.keep(index, setting);
@@ -2499,13 +2587,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             connection: device.connection(),
             capabilities,
             supported: device.supported_settings().to_vec(),
-            battery: match battery {
-                None => None,
-                Some(Ok(battery)) => battery,
-                // A failed read says nothing: keep what the slot knew.
-                Some(Err(_)) => old.and_then(|old| old.battery),
-            },
+            battery: known_battery(battery.as_ref(), old.and_then(|old| old.battery)),
             key_colors: old.and_then(|old| old.key_colors.clone()),
+            key_pairs: old.and_then(|old| old.key_pairs.clone()),
+            pairs_on: old.and_then(|old| old.pairs_on_over(device.connection())),
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
@@ -3067,6 +3152,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .collect(),
                 battery: slot.battery,
                 key_colors: slot.key_colors.clone(),
+                key_pairs: slot.key_pairs.clone(),
+                pairs_on: slot.pairs_on,
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -3310,6 +3397,19 @@ fn replaces(new: SettingKind, old: SettingKind) -> bool {
     new == old || (is_dpi(new) && is_dpi(old))
 }
 
+/// Returns the level that is known after it was `read`; `None`: it was not asked for.
+/// A failed read says nothing, so the `old` one stays.
+fn known_battery(
+    read: Option<&mygearpanel_core::Result<Option<Battery>>>,
+    old: Option<Battery>,
+) -> Option<Battery> {
+    match read {
+        None => None,
+        Some(Ok(battery)) => *battery,
+        Some(Err(_)) => old,
+    }
+}
+
 /// Returns the connection a saved setting belongs to: the polling rate is
 /// saved per connection, everything else once.
 const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> {
@@ -3478,9 +3578,9 @@ mod tests {
 
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
-        GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
-        LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor, StoredEffect,
-        StoredEffects, StoredLight,
+        GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
+        LightFrame, LightingCapabilities, PairOutcome, PartId, PollingRate, RgbColor, Shortcut,
+        StoredColor, StoredEffect, StoredEffects, StoredLight,
     };
 
     use super::*;
@@ -3493,6 +3593,7 @@ mod tests {
     use crate::profiles::ProfileMsg;
 
     mod key_colors;
+    mod key_pairs;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -3965,6 +4066,8 @@ mod tests {
         is_sound_awaited: bool,
         /// How long every turn takes.
         turn_time: Duration,
+        /// How much longer it is busy because of what its devices were asked for.
+        busy: Arc<Mutex<Duration>>,
         /// The time in seconds since 1970.
         unix: u64,
         /// For how many of them the computer slept.
@@ -4097,7 +4200,7 @@ mod tests {
         }
 
         fn time_since(&self, _start: Instant) -> Duration {
-            self.turn_time
+            self.turn_time + *self.busy.lock().unwrap()
         }
 
         fn unix_time(&self) -> u64 {
@@ -12753,7 +12856,7 @@ mod tests {
         light_error: Option<Error>,
         /// The colors of its keys, if it stores them.
         key_colors: Option<KeyColors>,
-        /// Whether reads of them get no answer, unlike everything else.
+        /// Whether reads of a table get no answer, unlike everything else.
         has_silent_table: bool,
         /// How the next change of the key colors fails, although it is made.
         key_colors_error: Option<Error>,
@@ -12761,6 +12864,22 @@ mod tests {
         changed_colors: Vec<KeyColors>,
         /// What its light is changed to with Fn during the next change of them.
         fn_light: Option<StoredLight>,
+        /// Its pairs of keys, if it stores them.
+        key_pairs: Option<KeyPairs>,
+        /// How the next change of a pair fails, although it is made.
+        key_pair_error: Option<Error>,
+        /// Whether changes of pairs find that the keys were changed meanwhile.
+        has_other_pairs: bool,
+        /// What it was asked to change of them.
+        changed_pairs: Vec<PairChange>,
+        /// How long every change of a table takes.
+        change_time: Duration,
+        /// How long all of them have taken.
+        busy: Arc<Mutex<Duration>>,
+        /// Runs during the next change of a pair, as if the UI did something.
+        during_change: Option<Box<dyn FnOnce() + Send>>,
+        /// Whether its pairs are read with an odd reply.
+        has_odd_pairs: bool,
         /// What it reports while it is asked next.
         during_request: Vec<DeviceEvent>,
         /// How often it is asked, if not as [`FakeSleeper`] says.
@@ -12776,6 +12895,32 @@ mod tests {
     }
 
     impl SleeperState {
+        /// Answers a change of its pairs, which `make` makes.
+        fn change_pairs(
+            &mut self,
+            change: PairChange,
+            make: impl FnOnce(&mut Vec<KeyPair>),
+        ) -> mygearpanel_core::Result<PairOutcome> {
+            self.ask("change key pair")?;
+            *self.busy.lock().unwrap() += self.change_time;
+            if let Some(during_change) = self.during_change.take() {
+                during_change();
+            }
+            self.is_silent = self.sleeps_after_change;
+            self.changed_pairs.push(change);
+            if self.has_other_pairs {
+                return Ok(PairOutcome::ChangedMeanwhile);
+            }
+            if let Some(stored) = self.key_pairs.as_mut() {
+                make(&mut stored.pairs);
+                // In the order of its table.
+                stored.pairs.sort_by_key(|pair| pair.first);
+            }
+            self.key_pair_error
+                .take()
+                .map_or(Ok(PairOutcome::Stored), Err)
+        }
+
         /// Notes the request `name`; it fails while the keyboard is silent.
         fn ask(&mut self, name: &'static str) -> mygearpanel_core::Result<()> {
             self.requests.push(name);
@@ -12883,7 +13028,7 @@ mod tests {
                         ..STORED_EFFECTS
                     }),
                 }),
-                key_pairs: None,
+                key_pairs: state.key_pairs.as_ref().map(|_| 40),
                 debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
@@ -12941,6 +13086,7 @@ mod tests {
         fn change_key_colors(&mut self, colors: &KeyColors) -> mygearpanel_core::Result<()> {
             let mut state = self.state.lock().unwrap();
             state.ask("change key colors")?;
+            *state.busy.lock().unwrap() += state.change_time;
             state.is_silent = state.sleeps_after_change;
             state.changed_colors.push(colors.clone());
             if let Some(stored) = state.key_colors.as_mut() {
@@ -12948,6 +13094,35 @@ mod tests {
             }
             state.light = state.fn_light.take().or(state.light);
             state.key_colors_error.take().map_or(Ok(()), Err)
+        }
+
+        fn key_pairs(&mut self) -> mygearpanel_core::Result<KeyPairs> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("key pairs")?;
+            if state.has_silent_table {
+                return Err(Error::Timeout);
+            }
+            let pairs = state.key_pairs.clone().filter(|_| !state.has_odd_pairs);
+            pairs.ok_or_else(odd_reply)
+        }
+
+        fn set_key_pair(&mut self, pair: &KeyPair) -> mygearpanel_core::Result<PairOutcome> {
+            let mut state = self.state.lock().unwrap();
+            state.change_pairs(PairChange::Set(*pair), |pairs| {
+                pairs.retain(|old| old.first != pair.first);
+                pairs.push(*pair);
+            })
+        }
+
+        fn separate_keys(
+            &mut self,
+            first: PartId,
+            second: PartId,
+        ) -> mygearpanel_core::Result<PairOutcome> {
+            let mut state = self.state.lock().unwrap();
+            state.change_pairs(PairChange::Separate(first, second), |pairs| {
+                pairs.retain(|old| old.first != first);
+            })
         }
 
         fn takes_settings(&self) -> bool {

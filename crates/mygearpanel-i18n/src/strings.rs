@@ -353,6 +353,8 @@ pub struct Strings {
     pub setting_stored_light: &'static str,
     /// The colors of single keys, as named in failure messages: "key colors".
     pub setting_key_colors: &'static str,
+    /// A setting, as named in failure messages: "key pairs".
+    pub setting_key_pairs: &'static str,
     /// Every setting at once, as named in failure messages: "settings".
     pub setting_all: &'static str,
     /// A device did not take a value the user chose, with the setting
@@ -387,6 +389,9 @@ pub struct Strings {
     /// Why a device was not changed: "The settings of the device could not
     /// be saved first, so nothing was changed."
     pub reason_no_backup: &'static str,
+    /// Why a pair was not stored: "The keys were changed meanwhile, so nothing was stored.
+    /// Try again."
+    pub reason_changed_meanwhile: &'static str,
     /// The settings file has no place (APPDATA is a Windows folder
     /// variable): "The settings cannot be saved: Windows names no folder
     /// for them (APPDATA). They last until MyGearPanel closes."

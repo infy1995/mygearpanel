@@ -152,6 +152,7 @@ pub(crate) const PL: Strings = Strings {
     setting_debounce: "filtr drgań",
     setting_stored_light: "efekt podświetlenia",
     setting_key_colors: "kolory klawiszy",
+    setting_key_pairs: "pary klawiszy",
     setting_all: "wszystkie ustawienia",
     failure_apply,
     failure_restore,
@@ -166,6 +167,8 @@ pub(crate) const PL: Strings = Strings {
     reason_transport: "Windows nie może połączyć się z urządzeniem.",
     reason_no_backup: "Nie udało się najpierw zapisać kopii ustawień urządzenia, więc nic nie \
                        zmieniono.",
+    reason_changed_meanwhile: "Klawisze zmieniły się w międzyczasie, więc nic nie zapisano. \
+                               Spróbuj jeszcze raz.",
     save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
                        (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
     save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \

@@ -189,7 +189,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the backup goes under the next free name (`-2`, `-3`, ... before `.bak`). There is one
     backup per model, so a second device of the same model on the same computer gets
     none of its own. At the exit there is no time for a backup: a change that still needs
-    one is left out.
+    one is left out, and so is one of a whole table (key colors, pairs of keys) that would
+    not be done when the app ends (`EXIT_WAIT`, `Command::ExitBy`).
     The curve that a user made on a headset without room for one goes into `settings.ini`
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
     goes back only when the user chooses "Custom". While it is written to the headset, the
@@ -308,7 +309,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   change (`devices/stored_tables.rs`). A change of them (`Command::ChangeKeyColors`,
   `devices/key_colors.rs`) waits in the same queue as the settings: colors of several
   changes are merged, and of the light and the
-  key colors the keyboard shows what was asked for last.
+  key colors the keyboard shows what was asked for last. Pairs of keys (`Device::key_pairs`,
+  `devices/key_pairs.rs`) are read at the same times and never saved here either. They are read
+  again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
+  by a newer one for the same two keys.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

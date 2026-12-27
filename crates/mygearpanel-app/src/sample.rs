@@ -246,6 +246,8 @@ pub fn sample_mouse() -> DeviceView {
         settings: settings.into_iter().flatten().collect(),
         battery: Battery::new(85, false).ok(),
         key_colors: None,
+        key_pairs: None,
+        pairs_on: None,
     }
 }
 
@@ -827,6 +829,8 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         },
         battery: connection.and_then(|_| Battery::new(48, false).ok()),
         key_colors: None,
+        key_pairs: None,
+        pairs_on: None,
     }
 }
 
@@ -899,6 +903,8 @@ fn other_device(
         settings: Vec::new(),
         battery: None,
         key_colors: None,
+        key_pairs: None,
+        pairs_on: None,
     }
 }
 

@@ -167,6 +167,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::TakeControl => strings.failure_take_control.to_owned(),
         FailedAction::Save => strings.failure_save.to_owned(),
         FailedAction::ChangeKeyColors => (strings.failure_apply)(strings.setting_key_colors),
+        FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_key_pairs),
     };
     let reason = match failure.reason {
         FailureReason::NotConnected => strings.reason_not_connected,
@@ -176,6 +177,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailureReason::Protocol => strings.reason_protocol,
         FailureReason::Transport => strings.reason_transport,
         FailureReason::NoBackup => strings.reason_no_backup,
+        FailureReason::ChangedMeanwhile => strings.reason_changed_meanwhile,
     };
     format!("{action} {reason}")
 }
@@ -416,6 +418,12 @@ mod tests {
                 "key colors",
                 "kolory klawiszy",
             ),
+            (
+                FailedAction::ChangeKeyPair,
+                None,
+                "key pairs",
+                "pary klawiszy",
+            ),
         ] {
             let failure = DeviceFailure {
                 device: DeviceKey::new(0x0c45, 0x80cc),
@@ -449,6 +457,30 @@ mod tests {
         assert!(text.ends_with(
             "The settings of the device could not be saved first, so nothing was changed."
         ));
+    }
+
+    #[test]
+    fn failure_text_of_keys_that_were_changed_meanwhile_says_to_try_again() {
+        let failure = DeviceFailure {
+            device: DeviceKey::new(0x0c45, 0x80cc),
+            action: FailedAction::ChangeKeyPair,
+            setting: None,
+            reason: FailureReason::ChangedMeanwhile,
+        };
+
+        let text =
+            |language: Language| problem_text(DeviceProblem::Failed(failure), language.strings());
+
+        assert_eq!(
+            text(Language::English),
+            "Could not change the key pairs. The keys were changed meanwhile, so nothing was \
+             stored. Try again."
+        );
+        assert_eq!(
+            text(Language::Polish),
+            "Nie udało się zmienić ustawienia „pary klawiszy”. Klawisze zmieniły się w \
+             międzyczasie, więc nic nie zapisano. Spróbuj jeszcze raz."
+        );
     }
 
     #[test]

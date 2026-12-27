@@ -1,9 +1,10 @@
-//! The light and the key colors of the ALU104 Onionite from the page to the bytes:
-//! the app, the device worker and the real driver over a keyboard in memory.
+//! The light, the key colors and the pairs of keys of the ALU104 Onionite from the page
+//! to the bytes: the app, the device worker and the real driver over a keyboard in
+//! memory.
 //!
 //! The bytes that the keyboard gives come from
 //! docs/protocols/captures/sonix-alu104-onionite.md, and how it answers a write
-//! from docs/protocols/sonix.md, "Lighting" and "Key colors".
+//! from docs/protocols/sonix.md, "Settings", "Keys", "Lighting" and "Key colors".
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,14 +16,14 @@ use std::time::{Duration, Instant};
 use mygearpanel_app::app::{self, Effect, Model, Msg, Page};
 use mygearpanel_app::data_file::DataFile;
 use mygearpanel_app::devices::{
-    Command, DeviceView, Environment, Shown, VendorApp, WaitOutcome, Worker,
+    Command, DeviceView, Environment, PairChange, Shown, VendorApp, WaitOutcome, Worker,
 };
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
 use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
 use mygearpanel_core::{
-    Connection, DebounceLevel, Device, Error, KeyColors, PartId, Result, RgbColor, Setting,
-    SettingKind, StoredLight, Transport, WaitHandle, is_whole_backup,
+    Connection, DebounceLevel, Device, Error, KeyColors, KeyPair, PairRule, PartId, Result,
+    RgbColor, Setting, SettingKind, StoredLight, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_sonix::{Link, ONIONITE_LIGHT, SonixKeyboard};
@@ -32,12 +33,15 @@ const KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
 
 const READ_INFO: u8 = 0x10;
 const READ_SETTINGS: u8 = 0x11;
+const READ_KEYS: u8 = 0x12;
 const READ_LIGHTING: u8 = 0x13;
 const READ_KEY_COLORS: u8 = 0x14;
+const WRITE_SETTINGS: u8 = 0x21;
+const WRITE_KEYS: u8 = 0x22;
 const WRITE_LIGHTING: u8 = 0x23;
 const WRITE_KEY_COLORS: u8 = 0x24;
 /// The commands that read the keys, the keys with Fn and the key colors.
-const READ_TABLES: [u8; 3] = [0x12, 0x16, READ_KEY_COLORS];
+const READ_TABLES: [u8; 3] = [READ_KEYS, 0x16, READ_KEY_COLORS];
 /// No commands.
 const NOTHING: [u8; 0] = [];
 
@@ -111,6 +115,20 @@ impl FakeKeyboard {
         (lit.copied().collect(), without_position.count())
     }
 
+    /// Returns the records of the keys that are not empty, with their positions.
+    fn keys(&self) -> Vec<(usize, [u8; 4])> {
+        let memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (records, _) = memory.blocks[&READ_KEYS].as_chunks::<4>();
+        let records = records.iter().copied().enumerate();
+        records.filter(|(_, record)| *record != [0; 4]).collect()
+    }
+
+    /// Returns the first bytes of the settings.
+    fn settings(&self) -> Vec<u8> {
+        let memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        memory.blocks[&READ_SETTINGS][..8].to_vec()
+    }
+
     /// Lets the keyboard keep `bytes` of the light in its own way from now on.
     fn keep_own(&self, bytes: &[(usize, u8)]) {
         let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -155,10 +173,10 @@ impl Transport for FakeKeyboard {
         memory.commands.push(command);
         let data = if let Some(block) = memory.blocks.get(&command) {
             block[offset..offset + data_len].to_vec()
-        } else if command == WRITE_KEY_COLORS {
+        } else if [WRITE_SETTINGS, WRITE_KEYS, WRITE_KEY_COLORS].contains(&command) {
             let written = report[9..9 + data_len].to_vec();
             // It reads back as it was written.
-            if let Some(table) = memory.blocks.get_mut(&READ_KEY_COLORS) {
+            if let Some(table) = memory.blocks.get_mut(&(command - 0x10)) {
                 table[offset..offset + data_len].copy_from_slice(&written);
             }
             written
@@ -585,4 +603,87 @@ fn turning_the_key_colors_on_writes_the_light_alone_and_keeps_its_known_color() 
     ];
     assert_eq!(keyboard.take_lights(), [written]);
     assert_eq!(run.light().unwrap(), "on key_colors 50 4 - 00ccff");
+}
+
+/// Returns the command that makes `change` to the pairs.
+const fn change_pair(change: PairChange) -> Command {
+    Command::ChangeKeyPair {
+        device: KEY,
+        change,
+    }
+}
+
+/// Returns the requests with the commands in `parts`, each as often as it says.
+fn requests(parts: &[(u8, usize)]) -> Vec<u8> {
+    let parts = parts.iter();
+    parts
+        .flat_map(|&(command, count)| vec![command; count])
+        .collect()
+}
+
+#[test]
+fn chosen_pair_and_debounce_level_are_backed_up_stored_and_read_back() {
+    let dir = TempDir::new("key-pairs");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    // The usages of A and D on the keyboard, at the positions 49 and 51.
+    let (a, d) = (PartId(0x04), PartId(0x07));
+    let pair = KeyPair {
+        first: a,
+        second: d,
+        rule: PairRule::Latest,
+    };
+    assert_eq!(run.view().key_pairs, None);
+    keyboard.take_commands();
+
+    run.send(Command::SetKeyPairsInView(Some(KEY)));
+    // The whole table once, in packets of 24 bytes.
+    assert_eq!(keyboard.take_requests(), requests(&[(READ_KEYS, 22)]));
+    assert_eq!(run.view().key_pairs.as_ref().unwrap().pairs, []);
+
+    // Both wait together.
+    let level = Setting::Debounce(DebounceLevel::new(4).unwrap());
+    let change = change_pair(PairChange::Set(pair));
+    assert!(run.commands.send(change).is_ok());
+    run.send(Command::Apply(KEY, level));
+
+    // The backup; the table as it is now, the write, the read back and the pairs for
+    // the page; the settings as they are now, the write and the read back.
+    let [keys, fn_keys, key_colors] = READ_TABLES;
+    let expected = requests(&[
+        (READ_SETTINGS, 3),
+        (READ_LIGHTING, 1),
+        (keys, 22),
+        (fn_keys, 22),
+        (key_colors, 22),
+        (READ_KEYS, 22),
+        (WRITE_KEYS, 22),
+        (READ_KEYS, 22 + 22),
+        (READ_SETTINGS, 3),
+        (WRITE_SETTINGS, 3),
+        (READ_SETTINGS, 3),
+    ]);
+    let sent = keyboard.take_requests();
+    assert!(sent.starts_with(&expected), "{sent:02x?}");
+    assert!(sent[expected.len()..].iter().all(|it| *it < 0x20));
+    let record = [0x0B, 0x03, 0x04, 0x07];
+    assert_eq!(keyboard.keys(), [(49, record), (51, record)]);
+    assert_eq!(keyboard.settings(), [0, 0, 0, 3, 4, 0, 0, 0]);
+    assert_eq!(run.view().key_pairs.as_ref().unwrap().pairs, [pair]);
+    assert!(run.view().settings.contains(&level));
+    let backup = fs::read_to_string(dir.backup()).unwrap();
+    assert!(is_whole_backup(backup.as_bytes(), &run.view().info));
+
+    // The same pair again is read, but not written.
+    run.send(change_pair(PairChange::Set(pair)));
+    assert_eq!(keyboard.take_writes(), NOTHING);
+
+    run.send(change_pair(PairChange::Separate(a, d)));
+    assert_eq!(keyboard.take_writes(), [WRITE_KEYS; 22]);
+    let plain = [(49, [0x02, 0, 0x04, 0]), (51, [0x02, 0, 0x07, 0])];
+    assert_eq!(keyboard.keys(), plain);
+    assert_eq!(run.view().key_pairs.as_ref().unwrap().pairs, []);
+    assert_eq!(fs::read_to_string(dir.backup()).unwrap(), backup);
+    run.worker.finish();
+    assert!(!dir.settings().exists(), "both live in the keyboard");
 }

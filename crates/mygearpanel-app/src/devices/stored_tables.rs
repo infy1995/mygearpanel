@@ -3,8 +3,9 @@
 //!
 //! They are many requests, on the thread that serves all devices. So a table is read
 //! only when the page that shows it comes into view, when the keyboard is back while
-//! it is in view, and after a change that failed; never on a timer. It lives in the
-//! keyboard: the app never saves it or sends it on its own.
+//! it is in view, after a change that failed, and for the pairs of keys also as the end
+//! of one that was taken; never on a timer. It lives in the keyboard: the app never saves
+//! it or sends it on its own.
 
 use super::backup::ChangeError;
 use super::{Environment, Msg, SettingsAccess, Slot, Worker, is_link_error};
@@ -19,15 +20,18 @@ const TABLE_TRIES: usize = 2;
 pub(super) enum Table {
     /// Their colors ([`Device::key_colors`](mygearpanel_core::Device::key_colors)).
     KeyColors,
+    /// The pairs of them ([`Device::key_pairs`](mygearpanel_core::Device::key_pairs)).
+    KeyPairs,
 }
 
 impl Table {
-    const ALL: [Self; 1] = [Self::KeyColors];
+    const ALL: [Self; 2] = [Self::KeyColors, Self::KeyPairs];
 
     /// Returns its name for the log.
     const fn name(self) -> &'static str {
         match self {
             Self::KeyColors => "key colors",
+            Self::KeyPairs => "key pairs",
         }
     }
 }
@@ -40,6 +44,7 @@ impl Slot {
                 let stored = self.capabilities.lighting.and_then(|caps| caps.stored);
                 stored.is_some_and(|stored| stored.key_colors)
             }
+            Table::KeyPairs => self.capabilities.key_pairs.is_some(),
         }
     }
 }
@@ -49,6 +54,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     const fn table_in_view(&self, table: Table) -> Option<DeviceKey> {
         match table {
             Table::KeyColors => self.stored_light_in_view,
+            Table::KeyPairs => self.key_pairs_in_view,
         }
     }
 
@@ -68,15 +74,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Plans to read the tables of the device in slot `index`, which is back. Not one
-    /// that could not be read [`TABLE_TRIES`] times in a row: a keyboard that answers
-    /// everything else would count as silent and as back again and again.
+    /// Plans to read the tables of the device in slot `index`, which is back.
     pub(super) fn plan_tables_on_connect(&mut self, index: usize) {
         for table in Table::ALL {
-            let misses = self.slots[index].table_misses.get(&table);
-            if misses.is_none_or(|&misses| misses < TABLE_TRIES) {
-                self.plan_table(index, table);
-            }
+            self.plan_table_again(index, table);
+        }
+    }
+
+    /// Plans to read `table` like [`Self::plan_table`], but not if it could not be read
+    /// [`TABLE_TRIES`] times in a row: a keyboard that answers everything else would
+    /// count as silent and as back again and again.
+    pub(super) fn plan_table_again(&mut self, index: usize, table: Table) {
+        let misses = self.slots[index].table_misses.get(&table);
+        if misses.is_none_or(|&misses| misses < TABLE_TRIES) {
+            self.plan_table(index, table);
         }
     }
 
@@ -95,9 +106,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Reads `table` if that is planned. If it cannot be read, what was read last
-    /// stays.
-    fn read_due_table(&mut self, table: Table) {
+    /// Reads `table` if that is planned.
+    pub(super) fn read_due_table(&mut self, table: Table) {
         if !self.tables_due.remove(&table) {
             return;
         }
@@ -106,6 +116,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let Some(index) = slots.position(|slot| Some(slot.key) == in_view) else {
             return;
         };
+        self.read_table(index, table);
+    }
+
+    /// Reads `table` of the device in slot `index`. If it cannot be read, what was read
+    /// last stays.
+    pub(super) fn read_table(&mut self, index: usize, table: Table) {
+        let in_view = self.table_in_view(table);
         let slot = &mut self.slots[index];
         if !slot.connected || slot.access == SettingsAccess::Closed || !slot.stores(table) {
             return;
@@ -117,6 +134,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Table::KeyColors => device
                 .key_colors()
                 .map(|colors| slot.key_colors = Some(colors)),
+            Table::KeyPairs => device.key_pairs().map(|pairs| slot.key_pairs = Some(pairs)),
         };
         let name = &slot.info.name;
         self.log.note(|| {
@@ -125,6 +143,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         });
         if result.is_ok() {
             slot.table_misses.remove(&table);
+            if in_view == Some(slot.key) {
+                self.tables_due.remove(&table);
+            }
         } else {
             *slot.table_misses.entry(table).or_default() += 1;
         }
@@ -141,8 +162,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Follows the `error` of a change of `table`. The device may have taken it all the
     /// same.
     pub(super) fn follow_failed_table(&mut self, index: usize, table: Table, error: &ChangeError) {
-        let ChangeError::Device(error) = error else {
-            return;
+        let error = match error {
+            ChangeError::Device(error) => error,
+            ChangeError::ChangedMeanwhile => return self.plan_table(index, table),
+            ChangeError::NoBackup(_) | ChangeError::Unsupported => return,
         };
         if !self.can_have_been_asked(index) {
             return;

@@ -79,7 +79,7 @@ fn key_harness_on(
 
 impl Harness {
     /// Sends all `commands` before the turn at `second`, so they wait together.
-    fn send_at(&mut self, commands: impl IntoIterator<Item = Command>, second: u64) {
+    pub(super) fn send_at(&mut self, commands: impl IntoIterator<Item = Command>, second: u64) {
         for command in commands {
             self.commands.send(command).unwrap();
         }

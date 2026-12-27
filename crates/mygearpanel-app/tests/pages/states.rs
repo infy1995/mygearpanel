@@ -933,6 +933,8 @@ pub fn steelseries_keyboard() -> DeviceView {
         settings: Vec::new(),
         battery: None,
         key_colors: None,
+        key_pairs: None,
+        pairs_on: None,
     }
 }
 

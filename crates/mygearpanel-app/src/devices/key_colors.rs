@@ -15,6 +15,7 @@ use mygearpanel_core::{
 };
 
 use super::backup::ChangeError;
+use super::key_pairs::PairChange;
 use super::stored_light::complete_setting;
 use super::stored_tables::Table;
 use super::{
@@ -30,6 +31,8 @@ pub(super) enum Change {
     Setting(Setting),
     /// New colors of single keys.
     KeyColors(KeyColorChange),
+    /// Another pair of keys, or one less.
+    KeyPair(PairChange),
 }
 
 impl fmt::Display for Change {
@@ -40,6 +43,7 @@ impl fmt::Display for Change {
                 let count = change.colors.iter().count();
                 write!(f, "{count} key colors, turn on: {}", change.turns_on)
             }
+            Self::KeyPair(change) => write!(f, "key pair {change:?}"),
         }
     }
 }
@@ -57,7 +61,7 @@ pub(super) struct KeyColorChange {
 }
 
 impl KeyColorChange {
-    fn has_colors(&self) -> bool {
+    pub(super) fn has_colors(&self) -> bool {
         self.colors.iter().next().is_some()
     }
 
@@ -76,6 +80,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.pending.retain_mut(|(other, waiting)| match waiting {
             _ if *other != key => true,
             Change::Setting(old) => !replaces(setting.kind(), old.kind()),
+            Change::KeyPair(_) => true,
             Change::KeyColors(old) => {
                 if setting.kind() == SettingKind::StoredLight {
                     old.turns_on = false;
@@ -102,7 +107,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 change.brightness = Some(light.brightness);
                 false
             }
-            Change::Setting(_) => true,
+            Change::Setting(_) | Change::KeyPair(_) => true,
             Change::KeyColors(old) => {
                 change.colors.merge(old.colors.clone());
                 change.turns_on |= old.turns_on;

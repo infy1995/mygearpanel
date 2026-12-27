@@ -149,6 +149,7 @@ pub(crate) const EN: Strings = Strings {
     setting_debounce: "debounce level",
     setting_stored_light: "light effect",
     setting_key_colors: "key colors",
+    setting_key_pairs: "key pairs",
     setting_all: "settings",
     failure_apply,
     failure_restore,
@@ -163,6 +164,7 @@ pub(crate) const EN: Strings = Strings {
     reason_transport: "Windows could not talk to the device.",
     reason_no_backup: "The settings of the device could not be saved first, so nothing was \
                        changed.",
+    reason_changed_meanwhile: "The keys were changed meanwhile, so nothing was stored. Try again.",
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
                        (APPDATA). They last until MyGearPanel closes.",
     save_failed: "Could not save the settings file. The values last until MyGearPanel closes.",

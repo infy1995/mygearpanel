@@ -101,6 +101,11 @@ pub(super) enum ChangeError {
     Device(Error),
     /// The backup before it could not be saved; no change was sent.
     NoBackup(io::Error),
+    /// The device does not store this, or cannot be changed on its connection; nothing
+    /// was sent.
+    Unsupported,
+    /// The device answered that it is not any more what the change was meant for.
+    ChangedMeanwhile,
 }
 
 impl ChangeError {
@@ -109,6 +114,8 @@ impl ChangeError {
         match self {
             Self::Device(error) => FailureReason::from_error(error),
             Self::NoBackup(_) => FailureReason::NoBackup,
+            Self::Unsupported => FailureReason::Unsupported,
+            Self::ChangedMeanwhile => FailureReason::ChangedMeanwhile,
         }
     }
 }
@@ -118,6 +125,8 @@ impl fmt::Display for ChangeError {
         match self {
             Self::Device(error) => error.fmt(f),
             Self::NoBackup(error) => write!(f, "cannot save the backup: {error}"),
+            Self::Unsupported => f.write_str("the device cannot change this now"),
+            Self::ChangedMeanwhile => f.write_str("it was changed meanwhile"),
         }
     }
 }

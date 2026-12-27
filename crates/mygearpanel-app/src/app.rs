@@ -28,8 +28,8 @@ use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
-    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown,
-    VendorApp,
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, PairChange, SaveFailure,
+    Shown, VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -412,6 +412,13 @@ pub enum Msg {
     /// A keyboard did not take these colors of single keys. What was asked for after
     /// them still waits. [`Self::ApplyFailed`] with the reason follows.
     KeyColorsRefused(DeviceKey, KeyColors),
+    /// A keyboard has done this with its pairs of keys, as the user asked
+    /// ([`Command::ChangeKeyPair`](crate::devices::Command::ChangeKeyPair)). The pairs
+    /// it has now were reported before.
+    KeyPairTaken(DeviceKey, PairChange),
+    /// A keyboard did not do this with its pairs of keys. [`Self::ApplyFailed`] with the
+    /// reason follows.
+    KeyPairRefused(DeviceKey, PairChange),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// The settings or the preferences were not saved; the values stay in
@@ -667,6 +674,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
         Msg::KeyColorsTaken(device, colors) => key_colors_taken(model, device, &colors),
         Msg::KeyColorsRefused(device, colors) => key_colors_refused(model, device, &colors),
+        // No page asks for pairs yet.
+        Msg::KeyPairTaken(..) | Msg::KeyPairRefused(..) => Effect::None,
         Msg::ApplyFailed(failure) => {
             apply_failed(model, failure);
             Effect::None
@@ -1367,7 +1376,10 @@ fn set_low_battery(model: &mut Model, device: DeviceKey, percent: u8) -> Effect 
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
     !matches!(
         failure.action,
-        FailedAction::Apply | FailedAction::Save | FailedAction::ChangeKeyColors
+        FailedAction::Apply
+            | FailedAction::Save
+            | FailedAction::ChangeKeyColors
+            | FailedAction::ChangeKeyPair
     ) && matches!(
         failure.reason,
         FailureReason::NotConnected | FailureReason::TimedOut
@@ -1834,9 +1846,12 @@ fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
 
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) {
-    if failure.action == FailedAction::ChangeKeyColors {
+    if matches!(
+        failure.action,
+        FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair
+    ) {
         // It names no setting, but is about none of those that wait either. The
-        // colors themselves went with `Msg::KeyColorsRefused`.
+        // change itself went with `Msg::KeyColorsRefused` or `Msg::KeyPairRefused`.
         model.device_problem = Some(DeviceProblem::Failed(failure));
         return;
     }
@@ -3153,6 +3168,8 @@ mod tests {
             settings: Vec::new(),
             battery: None,
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         };
         let mut model = Model::new(
             Page::Main,
@@ -3297,6 +3314,8 @@ mod tests {
             ],
             battery: Some(Battery::new(85, false).unwrap()),
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         }
     }
 
@@ -3392,6 +3411,8 @@ mod tests {
             settings: Vec::new(),
             battery: None,
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -3480,6 +3501,8 @@ mod tests {
             settings: Vec::new(),
             battery: None,
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -4562,6 +4585,7 @@ mod tests {
             (FailedAction::Apply, FailureReason::TimedOut),
             (FailedAction::Save, FailureReason::NotConnected),
             (FailedAction::ChangeKeyColors, FailureReason::TimedOut),
+            (FailedAction::ChangeKeyPair, FailureReason::NotConnected),
             (FailedAction::Restore, FailureReason::Protocol),
             (FailedAction::Read, FailureReason::Transport),
         ] {
@@ -4575,16 +4599,18 @@ mod tests {
     }
 
     #[test]
-    fn update_failed_key_colors_leave_the_light_that_waits() {
-        let mut failure = failure(FailedAction::ChangeKeyColors, FailureReason::Protocol);
-        failure.setting = None;
-        let light = "on wave 100 3 right rainbow".parse().unwrap();
-        let mut model = Model::default();
-        model.pending_stored_light.push((failure.device, light));
+    fn update_failed_change_of_keys_leaves_the_light_that_waits() {
+        for action in [FailedAction::ChangeKeyColors, FailedAction::ChangeKeyPair] {
+            let mut failure = failure(action, FailureReason::Protocol);
+            failure.setting = None;
+            let light = "on wave 100 3 right rainbow".parse().unwrap();
+            let mut model = Model::default();
+            model.pending_stored_light.push((failure.device, light));
 
-        update(&mut model, Msg::ApplyFailed(failure));
+            update(&mut model, Msg::ApplyFailed(failure));
 
-        assert_eq!(model.pending_stored_light, [(failure.device, light)]);
+            assert_eq!(model.pending_stored_light, [(failure.device, light)]);
+        }
     }
 
     #[test]
@@ -4988,6 +5014,8 @@ mod tests {
             settings: Vec::new(),
             battery: None,
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         };
 
         assert_eq!(
@@ -5049,6 +5077,8 @@ mod tests {
             settings: Vec::new(),
             battery: None,
             key_colors: None,
+            key_pairs: None,
+            pairs_on: None,
         };
         let model = model_with(keyboard);
         let strings = model.strings();

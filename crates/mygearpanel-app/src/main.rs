@@ -65,17 +65,6 @@ use mygearpanel_app::options::Options;
 use mygearpanel_app::wake::{CommandInbox, CommandSender};
 use velopack::VelopackApp;
 
-/// Longest time the app waits for its threads after the window closed (they
-/// write a waiting change of the settings or preferences when they stop; the
-/// device thread then also sends it to the device).
-///
-/// A keyboard that does not answer needs the longest: up to 0.5 s for the
-/// request under way and 1.2 s until its driver gives up handing the control
-/// back; without that some of its keys would not type. A request that is being
-/// repeated just then can take longer than this. The rest is for the files. Threads that are done earlier are not waited for.
-#[cfg(windows)]
-const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// The threads that work beside the window, and what the app sends them.
 #[cfg(windows)]
 #[derive(Default)]
@@ -110,9 +99,11 @@ impl Background {
     /// Lets the threads finish, as they do once their senders are gone, and waits
     /// for them. Does nothing the second time.
     fn stop(&self) {
+        let end = std::time::Instant::now() + mygearpanel_app::devices::EXIT_WAIT;
+        self.send(mygearpanel_app::devices::Command::ExitBy(end));
         drop(self.commands.take());
         drop(self.preferences.take());
-        wait_for_threads(self.threads.take().into_iter());
+        wait_for_threads(self.threads.take().into_iter(), end);
     }
 }
 
@@ -624,12 +615,14 @@ fn split_channel(
     }
 }
 
-/// Waits until `threads` end, at most [`THREADS_EXIT_WAIT`] for all of them.
+/// Waits until `threads` end, but not longer than until `end`.
 #[cfg(windows)]
-fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) {
-    let started = std::time::Instant::now();
+fn wait_for_threads(
+    threads: impl Iterator<Item = std::thread::JoinHandle<()>>,
+    end: std::time::Instant,
+) {
     for thread in threads {
-        while !thread.is_finished() && started.elapsed() < THREADS_EXIT_WAIT {
+        while !thread.is_finished() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         if thread.is_finished() {
