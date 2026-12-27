@@ -5,8 +5,9 @@
 #
 # It runs one copy of the release build with simulated mice, so no device is
 # touched, and refuses to start while another MyGearPanel runs. Its window opens
-# in front of the others and takes the keyboard focus. CI does not run this: its
-# machines have no graphics card, so the driver whose threads matter is missing.
+# in front of the others and takes the keyboard focus. CI runs it with
+# -NoGraphicsCard: its machines have no graphics card, so it measures our own
+# code only. What the driver of a card costs is seen on a computer with one.
 #
 # Usage (from PowerShell 5.1 or 7, in the repository):
 #   cargo build --release --locked -p mygearpanel-app
@@ -16,6 +17,11 @@
 #                                            The NVIDIA driver itself keeps about
 #                                            0.2 MiB of each round
 #   .\scripts\usage-check.ps1 -Minimize      minimizes the window, not closes it
+#   .\scripts\usage-check.ps1 -Runs 7        starts the app 7 times and takes the medians
+#   .\scripts\usage-check.ps1 -Json <path>   also writes the values to a file
+#   .\scripts\usage-check.ps1 -NoGraphicsCard
+#                                            the limits of CI, and one more run that opens
+#                                            the window 20 times
 #   .\scripts\usage-check.ps1 -NoLimits      only prints
 #   .\scripts\usage-check.ps1 -Exe <path>    another build
 #
@@ -24,6 +30,9 @@ param(
     [string]$Exe,
     [int]$Seconds = 8,
     [int]$Rounds = 1,
+    [ValidateRange(1, 99)][int]$Runs = 1,
+    [string]$Json,
+    [switch]$NoGraphicsCard,
     [switch]$Minimize,
     [switch]$NoLimits
 )
@@ -37,6 +46,17 @@ if (-not $Exe) {
 # What the driver keeps of each round comes on top.
 $MaxMiB = 20 + 0.2 * ($Rounds - 1)
 $MaxSwitches = 5
+
+# The same without a graphics card. Measured on three machines of GitHub, 7 runs
+# each: hidden 3.7 to 4.3 MiB, hidden again 5.2 to 6.8 MiB, at most 0.2 switches,
+# and 1 to 2 MiB more after 20 rounds.
+$CiMaxHiddenMiB = 6
+$CiMaxAgainMiB = 9
+$CiMaxSwitches = 0.5
+# One run without a median: three switches by chance must not fail it.
+$CiMaxSwitchesAfterRounds = 1
+$CiRounds = 20
+$CiMaxGrowthMiB = 4
 
 function Stop-Script([string]$Message) {
     [Console]::Error.WriteLine($Message)
@@ -120,6 +140,9 @@ function Measure-App([string]$State) {
     Start-Sleep $Seconds
     $after = Get-Switches
     $app.Refresh()
+    # Both would look like an app that needs nothing.
+    if ($app.HasExited) { throw "the app ended while it was measured ($State)" }
+    if (-not $before.Count -or -not $after.Count) { throw "Windows gave no numbers of its threads ($State)" }
     $switches = 0
     $elapsed = $Seconds
     foreach ($id in $after.Keys) {
@@ -142,39 +165,106 @@ function Measure-App([string]$State) {
     $result
 }
 
-# Settings of an earlier copy could end the app with its window.
-$folder = Join-Path ([IO.Path]::GetTempPath()) 'MyGearPanel-sample'
-if (Test-Path $folder) {
-    Remove-Item $folder -Recurse -Force
+# Starts the app, measures it hidden, open and, after `OpenRounds` times of
+# opening and closing the window, hidden again, and ends it.
+function Invoke-Run([int]$OpenRounds) {
+    # Settings of an earlier copy could end the app with its window.
+    $folder = Join-Path ([IO.Path]::GetTempPath()) 'MyGearPanel-sample'
+    if (Test-Path $folder) {
+        Remove-Item $folder -Recurse -Force
+    }
+    # In the script scope, where the functions above read them.
+    $script:window = [IntPtr]::Zero
+    $script:app = Start-Process $Exe -ArgumentList '--sample-devices', '--hidden' -PassThru
+    try {
+        Wait-Until 'starting' { ($script:window = [AppWindow]::Of($app.Id)) -ne [IntPtr]::Zero }
+        Start-Sleep 3
+        $hidden = Measure-App 'hidden'
+        Show-App
+        Start-Sleep 2
+        $open = Measure-App 'open'
+        for ($round = 2; $round -le $OpenRounds; $round++) {
+            Hide-App
+            Start-Sleep -Milliseconds 300
+            Show-App
+            Start-Sleep -Milliseconds 500
+        }
+        Hide-App
+        Start-Sleep 3
+        if ($app.HasExited) { throw 'the app ended with its window' }
+        $again = Measure-App $(if ($Minimize) { 'minimized' } else { 'hidden again' })
+        [pscustomobject]@{ Hidden = $hidden; Open = $open; Again = $again }
+    } finally {
+        Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+        # The next copy would find this one still running.
+        [void]$app.WaitForExit(10000)
+    }
 }
 
-$app = Start-Process $Exe -ArgumentList '--sample-devices', '--hidden' -PassThru
-try {
-    $window = [IntPtr]::Zero
-    Wait-Until 'starting' { ($script:window = [AppWindow]::Of($app.Id)) -ne [IntPtr]::Zero }
-    Start-Sleep 3
-    [void](Measure-App 'hidden')
-    Show-App
-    Start-Sleep 2
-    [void](Measure-App 'open')
-    foreach ($round in 2..$Rounds | Where-Object { $_ -le $Rounds -and $Rounds -gt 1 }) {
-        Hide-App
-        Start-Sleep -Milliseconds 300
-        Show-App
-        Start-Sleep -Milliseconds 500
+function Get-Median([double[]]$Values) {
+    $sorted = @($Values | Sort-Object)
+    $half = [Math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2) { $sorted[$half] } else { ($sorted[$half - 1] + $sorted[$half]) / 2 }
+}
+
+# The medians of one state of all runs, as they go into the file.
+function Get-Medians([object[]]$States) {
+    [ordered]@{
+        mib = [Math]::Round((Get-Median $States.MiB), 2)
+        switches = [Math]::Round((Get-Median $States.Switches), 2)
     }
-    Hide-App
-    Start-Sleep 3
-    if ($app.HasExited) { throw 'the app ended with its window' }
-    $last = Measure-App $(if ($Minimize) { 'minimized' } else { 'hidden again' })
+}
+
+try {
+    $results = @(foreach ($run in 1..$Runs) {
+        if ($Runs -gt 1) { Write-Host "run $run of $Runs" }
+        Invoke-Run $Rounds
+    })
+    $values = [ordered]@{
+        runs = $Runs
+        exeBytes = (Get-Item $Exe).Length
+        hidden = Get-Medians $results.Hidden
+        open = Get-Medians $results.Open
+        hiddenAgain = Get-Medians $results.Again
+    }
+    if ($NoGraphicsCard) {
+        Write-Host "one run that opens the window $CiRounds times"
+        $values.after20Rounds = Get-Medians @((Invoke-Run $CiRounds).Again)
+    }
 } catch {
     Stop-Script "$_"
-} finally {
-    Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
 }
 
-if (-not $NoLimits -and ($last.MiB -gt $MaxMiB -or $last.Switches -gt $MaxSwitches)) {
-    [Console]::Error.WriteLine("More than $MaxMiB MiB or $MaxSwitches context switches per second for a window that nobody sees.")
-    exit 1
+$hidden, $again, $rounds20 = $values.hidden, $values.hiddenAgain, $values.after20Rounds
+if ($Runs -gt 1) {
+    Write-Host ('medians: hidden {0:N1} MiB {1:N1}/s, open {2:N1} MiB {3:N1}/s, hidden again {4:N1} MiB {5:N1}/s' -f
+        $hidden.mib, $hidden.switches, $values.open.mib, $values.open.switches, $again.mib, $again.switches)
 }
+if ($Json) {
+    $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Json)
+    [IO.File]::WriteAllText($path, ($values | ConvertTo-Json))
+}
+if ($NoLimits) { exit 0 }
+
+$script:over = $false
+function Test-Limit([string]$What, [double]$Value, [double]$Limit, [string]$Unit) {
+    if ($Value -gt $Limit) {
+        $script:over = $true
+        [Console]::Error.WriteLine(('Over the limit, {0}: {1:N1} {2}, at most {3:N1}.' -f $What, $Value, $Unit, $Limit))
+    }
+}
+
+$perSecond = 'context switches/s'
+if ($NoGraphicsCard) {
+    Test-Limit 'hidden' $hidden.mib $CiMaxHiddenMiB 'MiB'
+    Test-Limit 'hidden' $hidden.switches $CiMaxSwitches $perSecond
+    Test-Limit 'hidden again' $again.mib $CiMaxAgainMiB 'MiB'
+    Test-Limit 'hidden again' $again.switches $CiMaxSwitches $perSecond
+    Test-Limit "more after $CiRounds rounds" ($rounds20.mib - $again.mib) $CiMaxGrowthMiB 'MiB'
+    Test-Limit "hidden after $CiRounds rounds" $rounds20.switches $CiMaxSwitchesAfterRounds $perSecond
+} else {
+    Test-Limit 'hidden again' $again.mib $MaxMiB 'MiB'
+    Test-Limit 'hidden again' $again.switches $MaxSwitches $perSecond
+}
+if ($script:over) { exit 1 }
 exit 0
