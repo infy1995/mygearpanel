@@ -227,6 +227,23 @@ fn on(device: u8, report: &[u8]) -> Vec<u8> {
 
 // Queues the replies of a whole connect, up to and including the rate list.
 fn push_connect(transport: &ScriptedTransport, device: u8, dpi_pages: &[&[u8]], rate_list: &[u8]) {
+    push_connect_with(
+        transport,
+        device,
+        &SENSOR_CAPABILITIES,
+        dpi_pages,
+        rate_list,
+    );
+}
+
+// The same with other sensor capabilities.
+fn push_connect_with(
+    transport: &ScriptedTransport,
+    device: u8,
+    capabilities: &[u8],
+    dpi_pages: &[&[u8]],
+    rate_list: &[u8],
+) {
     for reply in [
         &FEATURE_DPI[..],
         &FEATURE_RATE,
@@ -236,7 +253,7 @@ fn push_connect(transport: &ScriptedTransport, device: u8, dpi_pages: &[&[u8]], 
     ] {
         transport.push(&on(device, reply));
     }
-    transport.push(&on(device, &SENSOR_CAPABILITIES));
+    transport.push(&on(device, capabilities));
     for page in dpi_pages {
         transport.push(&on(device, page));
     }
@@ -462,6 +479,42 @@ fn apply_in_onboard_mode_switches_to_host_mode_first() {
             "{setting:?}"
         );
     }
+}
+
+// Built here: a mouse whose capabilities have no lift-off (flag bit 1 clear).
+#[test]
+fn apply_dpi_on_a_mouse_without_lift_off_sends_its_byte_back() {
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    let mut capabilities = SENSOR_CAPABILITIES;
+    capabilities[6] = 0x0d;
+    push_connect_with(
+        &transport,
+        RECEIVER_SLOT,
+        &capabilities,
+        &pages,
+        &RATE_LIST_RECEIVER,
+    );
+    let mut mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )
+    .unwrap();
+    assert!(!mouse.supported_settings().contains(&SettingKind::LiftOff));
+    let mut current = GET_DPI_800;
+    current[13] = 0x00;
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&current);
+    transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x06, 0x40, 0x06, 0x40, 0x00]);
+
+    mouse.apply(Setting::Dpi(Dpi::new(1600).unwrap())).unwrap();
+
+    assert_eq!(
+        transport.written().last().unwrap(),
+        &long(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x06, 0x40, 0x06, 0x40, 0x00])
+    );
 }
 
 #[test]

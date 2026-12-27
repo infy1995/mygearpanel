@@ -284,6 +284,8 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   because the device's own rejection of 0 is the strongest evidence.
   Confirmed for 1 and 2: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (set 1,
   getDpi `[9]` read 1; set 2, read 2). 3 is not yet tried.
+  A mouse whose capabilities have no lift-off flag gets the byte back that getDpi
+  gave, whatever it is; no such mouse was tried.
 - **Lift-off distance and surface mode**: G HUB (Polish UI) shows this
   setting as "Odległość czujnika od powierzchni (LOD)" and says it applies
   only when the surface mode is not Automatic. MyGearPanel's lift-off writes

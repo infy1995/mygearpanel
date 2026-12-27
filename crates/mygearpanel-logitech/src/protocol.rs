@@ -476,7 +476,7 @@ pub fn decode_dpi(params: &[u8]) -> Result<(Dpi, Dpi)> {
 /// Builds the parameters of the 0x2202 setDpi request.
 ///
 /// The request carries the lift-off distance too, and the mouse refuses 0
-/// there, so the caller passes the current value.
+/// there, so the caller passes the current one ([`raw_lift_off`]).
 ///
 /// # Errors
 ///
@@ -484,10 +484,20 @@ pub fn decode_dpi(params: &[u8]) -> Result<(Dpi, Dpi)> {
 // [0] sensor  [1..3] X DPI (big endian)  [3..5] Y DPI (big endian)
 // [5] lift-off distance (1 = low, 2 = medium, 3 = high)
 // Confirmed by our capture for lift-off 1 and 2 (logitech.md).
-pub fn encode_set_dpi(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[u8; 6]> {
+pub fn encode_set_dpi(sensor: u8, x: Dpi, y: Dpi, lift_off: u8) -> Result<[u8; 6]> {
     let x = dpi_to_wire(x)?.to_be_bytes();
     let y = dpi_to_wire(y)?.to_be_bytes();
-    Ok([sensor, x[0], x[1], y[0], y[1], lift_off_to_wire(lift_off)])
+    Ok([sensor, x[0], x[1], y[0], y[1], lift_off])
+}
+
+/// Returns the lift-off field of a getDpi reply as it is, to send it back
+/// unchanged: a mouse that cannot set the distance may use any value there.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+pub fn raw_lift_off(params: &[u8]) -> Result<u8> {
+    Ok(require(params, 10, "getDpi reply")?[9])
 }
 
 /// Reads the lift-off distance out of a getDpi reply.
@@ -498,7 +508,7 @@ pub fn encode_set_dpi(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[
 /// or above 3 (the mouse itself refuses 0, see logitech.md).
 // [9] lift-off distance (1 = low, 2 = medium, 3 = high); layout of getDpi
 pub fn decode_lift_off(params: &[u8]) -> Result<LiftOff> {
-    match require(params, 10, "getDpi reply")?[9] {
+    match raw_lift_off(params)? {
         LIFT_OFF_LOW => Ok(LiftOff::Low),
         LIFT_OFF_MEDIUM => Ok(LiftOff::Medium),
         LIFT_OFF_HIGH => Ok(LiftOff::High),
@@ -516,7 +526,7 @@ pub fn decode_lift_off(params: &[u8]) -> Result<LiftOff> {
 /// Returns [`Error::Protocol`] if a DPI does not fit 16 bits.
 // Same layout as `encode_set_dpi`; [5] is the lift-off distance. Never 0.
 pub fn encode_set_lift_off(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[u8; 6]> {
-    encode_set_dpi(sensor, x, y, lift_off)
+    encode_set_dpi(sensor, x, y, lift_off_to_wire(lift_off))
 }
 
 /// Reads the rates the mouse takes out of a getRateList reply.
@@ -1399,7 +1409,7 @@ mod tests {
     fn encode_set_dpi_follows_documented_layout() {
         // logitech.md, setDpi example [S11]: `00 03 20 03 20 02` is 800 DPI
         // on both axes with lift-off 2 (medium).
-        let params = encode_set_dpi(0, dpi(800), dpi(800), LiftOff::Medium).unwrap();
+        let params = encode_set_dpi(0, dpi(800), dpi(800), 2).unwrap();
 
         assert_eq!(params, [0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
     }
@@ -1407,7 +1417,7 @@ mod tests {
     #[test]
     fn encode_set_dpi_keeps_x_and_y_apart() {
         // Built here: 3200 on X, 1600 on Y, lift-off low.
-        let params = encode_set_dpi(0, dpi(3200), dpi(1600), LiftOff::Low).unwrap();
+        let params = encode_set_dpi(0, dpi(3200), dpi(1600), 1).unwrap();
 
         assert_eq!(params, [0x00, 0x0c, 0x80, 0x06, 0x40, 0x01]);
     }
@@ -1426,7 +1436,7 @@ mod tests {
         // Built here: a setDpi request read back as a getDpi reply (same
         // fields up to the sensor byte, then defaults zero).
         for lift_off in [LiftOff::Low, LiftOff::Medium, LiftOff::High] {
-            let request = encode_set_dpi(0, dpi(800), dpi(800), lift_off).unwrap();
+            let request = encode_set_lift_off(0, dpi(800), dpi(800), lift_off).unwrap();
 
             assert_eq!(
                 decode_lift_off(&[0, 0, 0, 0, 0, 0, 0, 0, 0, request[5]]).unwrap(),

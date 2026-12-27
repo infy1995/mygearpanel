@@ -26,5 +26,5 @@ pub use protocol::{
     encode_get_dpi, encode_get_dpi_list, encode_get_feature, encode_get_rate,
     encode_get_sensor_capabilities, encode_pairing_information, encode_ping, encode_request,
     encode_set_dpi, encode_set_lift_off, encode_set_onboard_mode, encode_set_rate,
-    is_register_reply_to, is_reply_to, name_part,
+    is_register_reply_to, is_reply_to, name_part, raw_lift_off,
 };

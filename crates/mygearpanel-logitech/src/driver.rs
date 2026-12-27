@@ -23,7 +23,7 @@ use crate::protocol::{
     decode_response, decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi,
     encode_get_dpi_list, encode_get_feature, encode_get_rate, encode_get_sensor_capabilities,
     encode_request, encode_set_dpi, encode_set_lift_off, encode_set_onboard_mode, encode_set_rate,
-    is_reply_to, name_part,
+    is_reply_to, name_part, raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -369,7 +369,10 @@ impl<T: Transport> LogitechMouse<T> {
     /// Sets X and Y DPI, keeping the lift-off distance the mouse has now.
     fn set_dpi(&mut self, x: Dpi, y: Dpi) -> Result<()> {
         let current = self.read_dpi()?;
-        let lift_off = decode_lift_off(&current.params)?;
+        if self.supported.contains(&SettingKind::LiftOff) {
+            decode_lift_off(&current.params)?;
+        }
+        let lift_off = raw_lift_off(&current.params)?;
         self.request(
             self.features.dpi,
             DPI_SET,
