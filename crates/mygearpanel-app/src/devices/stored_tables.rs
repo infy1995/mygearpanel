@@ -7,6 +7,8 @@
 //! of one that was taken; never on a timer. It lives in the keyboard: the app never saves
 //! it or sends it on its own.
 
+use mygearpanel_core::{Device, Error, TableOutcome};
+
 use super::backup::ChangeError;
 use super::{Environment, Msg, SettingsAccess, Slot, Worker, is_link_error};
 use crate::settings_store::DeviceKey;
@@ -18,9 +20,9 @@ const TABLE_TRIES: usize = 2;
 /// What a keyboard stores for all its keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Table {
-    /// Their colors ([`Device::key_colors`](mygearpanel_core::Device::key_colors)).
+    /// Their colors ([`Device::key_colors`]).
     KeyColors,
-    /// The pairs of them ([`Device::key_pairs`](mygearpanel_core::Device::key_pairs)).
+    /// The pairs of them ([`Device::key_pairs`]).
     KeyPairs,
 }
 
@@ -45,6 +47,22 @@ impl Slot {
                 stored.is_some_and(|stored| stored.key_colors)
             }
             Table::KeyPairs => self.capabilities.key_pairs.is_some(),
+        }
+    }
+
+    /// Tells whether what `table` holds is known.
+    fn knows(&self, table: Table) -> bool {
+        match table {
+            Table::KeyColors => self.key_colors.is_some(),
+            Table::KeyPairs => self.key_pairs.is_some(),
+        }
+    }
+
+    /// Forgets what `table` holds: it is not true any more.
+    pub(super) fn forget(&mut self, table: Table) {
+        match table {
+            Table::KeyColors => self.key_colors = None,
+            Table::KeyPairs => self.key_pairs = None,
         }
     }
 }
@@ -156,6 +174,59 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         // Events that came with the answers wake nobody.
         self.events_waiting = true;
+        self.publish();
+    }
+
+    /// Plans to read `table` of the device in slot `index` once more, if the read after a
+    /// change failed.
+    pub(super) fn plan_unread_table(&mut self, index: usize, table: Table) {
+        if !self.slots[index].knows(table) {
+            self.plan_table_again(index, table);
+        }
+    }
+
+    /// Sends a change of `table` once with `send`, after a backup if there is one to
+    /// make. The driver repeats what needs it.
+    pub(super) fn send_table_change(
+        &mut self,
+        index: usize,
+        table: Table,
+        send: impl FnOnce(&mut dyn Device) -> mygearpanel_core::Result<TableOutcome>,
+    ) -> Result<(), ChangeError> {
+        let slot = &self.slots[index];
+        let is_closed = slot.connected && slot.access == SettingsAccess::Closed;
+        if is_closed || !slot.stores(table) {
+            return Err(ChangeError::Unsupported);
+        }
+        self.check_connected(index)?;
+        self.save_backup(index)?;
+        let device = self.slots[index].device.as_mut();
+        let device = device.ok_or(Error::Disconnected)?;
+        match send(device.as_mut())? {
+            TableOutcome::Stored => Ok(()),
+            TableOutcome::ChangedMeanwhile => Err(ChangeError::ChangedMeanwhile),
+        }
+    }
+
+    /// Follows the `error` of a change of `table` that was reported: what it held may
+    /// not be true any more, and is read again if the page shows it.
+    pub(super) fn follow_refused_table(&mut self, index: usize, table: Table, error: &ChangeError) {
+        let may_differ = match error {
+            ChangeError::Device(_) => self.can_have_been_asked(index),
+            ChangeError::ChangedMeanwhile => true,
+            ChangeError::NoBackup(_) | ChangeError::Unsupported => false,
+        };
+        if !may_differ {
+            return;
+        }
+        self.follow_failed_table(index, table, error);
+        // One that is gone or silent now keeps what was read last, like every keyboard
+        // that sleeps: it is read once it is back.
+        if self.slots[index].connected {
+            self.slots[index].forget(table);
+        }
+        self.read_due_table(table);
+        self.plan_unread_table(index, table);
         self.publish();
     }
 

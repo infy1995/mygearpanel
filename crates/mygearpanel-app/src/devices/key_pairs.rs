@@ -3,15 +3,12 @@
 //! and which waiting change of them takes the place of another. When they are read: see
 //! the `stored_tables` module.
 
-use mygearpanel_core::{Connection, Error, KeyPair, PartId, TableOutcome};
+use mygearpanel_core::{Connection, KeyPair, PartId};
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
 use super::stored_tables::Table;
-use super::{
-    DeviceFailure, Environment, FailedAction, FailureReason, Msg, SettingsAccess, Slot, Worker,
-    outcome,
-};
+use super::{DeviceFailure, Environment, FailedAction, FailureReason, Msg, Slot, Worker, outcome};
 use crate::settings_store::DeviceKey;
 
 /// A change of the pairs of keys that a keyboard stores.
@@ -55,20 +52,25 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// pairs can share a key, and then the later one needs the earlier one.
     pub(super) fn queue_key_pair(&mut self, key: DeviceKey, change: PairChange) {
         let keys = change.keys();
-        let shared = |waiting: &Change| match waiting {
-            Change::KeyPair(old) => old.keys().iter().filter(|it| keys.contains(it)).count(),
-            Change::Setting(_) | Change::KeyColors(_) => 0,
-        };
-        let newest = self
-            .pending
-            .iter()
-            .rposition(|(other, waiting)| *other == key && shared(waiting) > 0);
-        if let Some(newest) = newest
-            && shared(&self.pending[newest].1) == keys.len()
+        if let Some(newest) = self.newest_waiting(key, &keys)
+            && let Change::KeyPair(old) = &self.pending[newest].1
+            && old.keys().iter().all(|it| keys.contains(it))
         {
             self.pending.remove(newest);
         }
         self.pending.push((key, Change::KeyPair(change)));
+    }
+
+    /// Returns the place of the newest waiting change of what any of `keys` on the
+    /// keyboard `key` does.
+    fn newest_waiting(&self, key: DeviceKey, keys: &[PartId]) -> Option<usize> {
+        self.pending.iter().rposition(|(other, waiting)| {
+            let is_about_them = match waiting {
+                Change::KeyPair(old) => old.keys().iter().any(|it| keys.contains(it)),
+                Change::Setting(_) | Change::KeyColors(_) => false,
+            };
+            *other == key && is_about_them
+        })
     }
 
     /// Makes a change the user asked for, and reads the pairs again.
@@ -85,40 +87,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // The pairs from before are not true any more, also if the new ones
                 // cannot be read. They are read here and not worked out: only the
                 // keyboard knows their order, and what else was changed in it.
-                self.slots[index].key_pairs = None;
+                self.slots[index].forget(Table::KeyPairs);
                 // Also while the page is hidden: this read is the end of the change.
                 self.read_table(index, Table::KeyPairs);
-                self.plan_unread_pairs(index);
+                self.plan_unread_table(index, Table::KeyPairs);
                 self.report(Msg::KeyPairTaken(key, change));
                 self.note_success(key, FailedAction::ChangeKeyPair, None);
             }
             Err(error) => {
                 self.report_refused_pair(key, change, error.reason());
-                let may_differ = match &error {
-                    ChangeError::Device(_) => self.can_have_been_asked(index),
-                    ChangeError::ChangedMeanwhile => true,
-                    ChangeError::NoBackup(_) | ChangeError::Unsupported => false,
-                };
-                if may_differ {
-                    self.follow_failed_table(index, Table::KeyPairs, &error);
-                    // One that is gone or silent now keeps those that were read last,
-                    // like every keyboard that sleeps: they are read once it is back.
-                    if self.slots[index].connected {
-                        self.slots[index].key_pairs = None;
-                    }
-                    self.read_due_table(Table::KeyPairs);
-                    self.plan_unread_pairs(index);
-                    self.publish();
-                }
+                self.follow_refused_table(index, Table::KeyPairs, &error);
             }
-        }
-    }
-
-    /// Plans to read the pairs of the device in slot `index` once more, if the read after
-    /// a change failed.
-    fn plan_unread_pairs(&mut self, index: usize) {
-        if self.slots[index].key_pairs.is_none() {
-            self.plan_table_again(index, Table::KeyPairs);
         }
     }
 
@@ -134,29 +113,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.report_failed_change(failure, Change::KeyPair(change));
     }
 
-    /// Sends `change` once, after a backup if there is one to make. The driver repeats
-    /// what needs it.
+    /// Sends `change` like [`Self::send_table_change`].
     pub(super) fn send_key_pair(
         &mut self,
         index: usize,
         change: PairChange,
     ) -> Result<(), ChangeError> {
-        let slot = &self.slots[index];
-        let is_closed = slot.connected && slot.access == SettingsAccess::Closed;
-        if is_closed || !slot.stores(Table::KeyPairs) {
-            return Err(ChangeError::Unsupported);
-        }
-        self.check_connected(index)?;
-        self.save_backup(index)?;
-        let device = self.slots[index].device.as_mut();
-        let device = device.ok_or(Error::Disconnected)?;
-        let answer = match change {
-            PairChange::Set(pair) => device.set_key_pair(&pair)?,
-            PairChange::Separate(first, second) => device.separate_keys(first, second)?,
-        };
-        match answer {
-            TableOutcome::Stored => Ok(()),
-            TableOutcome::ChangedMeanwhile => Err(ChangeError::ChangedMeanwhile),
-        }
+        self.send_table_change(index, Table::KeyPairs, |device| match change {
+            PairChange::Set(pair) => device.set_key_pair(&pair),
+            PairChange::Separate(first, second) => device.separate_keys(first, second),
+        })
     }
 }
