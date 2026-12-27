@@ -4,9 +4,9 @@
 //!
 //! It takes the control only when the user switched it on. It gives it back
 //! when that is switched off, when the computer goes to sleep, and at the exit.
-//! While the vendor application runs the keyboard is closed. A keyboard forgotten
-//! in the control of the computer takes it back itself, because nobody tells it any
-//! more that the computer is there.
+//! While the vendor application runs the keyboard is closed. A keyboard that
+//! needs a sign of life and is forgotten in the control of the computer takes it back
+//! itself, because nobody tells it any more that the computer is there.
 //!
 //! On a locked desktop the lights go on, but every key types what is printed on it:
 //! Windows takes no keys from a program there, so a changed key could not write a
@@ -14,8 +14,12 @@
 //! follows them. Caps Lock is not shown, because Windows may not tell its state.
 //! What needs no key of Windows, such as the brightness by the wheel, still works.
 //!
-//! The timers are that sign of life
-//! ([`ComputerControl::keep_alive_every`]) and, for a moment after the user did
+//! A keyboard is asked only for what it can do
+//! ([`ComputerControl::control_capabilities`]): one that hands over nothing but its
+//! lights gets no request about keys, typing or shortcuts.
+//!
+//! The timers are that sign of life, where the keyboard needs one
+//! ([`ComputerControl::keep_alive_every`]), and, for a moment after the user did
 //! something, the gathering of wheel steps and the repeat of a held key. A macro
 //! has a timer while it plays, and a recording ends by itself. A lighting effect
 //! has one while it moves; the user's own colors need none. After a failure it
@@ -48,8 +52,8 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Brightness, ComputerControl, Error, InputEvent, KeyboardLayout, LightFrame, PartId, Result,
-    Setting, Shortcut,
+    Brightness, ComputerControl, ControlCapabilities, Device, Error, InputEvent, KeyboardLayout,
+    LightFrame, PartId, Result, Setting, Shortcut,
 };
 use mygearpanel_ui::shell::SessionState;
 
@@ -97,8 +101,9 @@ const PROVED_AFTER: Duration = Duration::from_secs(10);
 /// The control over one keyboard.
 #[derive(Debug, Default)]
 pub(super) struct Controlled {
-    /// Whether its driver can hand the control over.
-    pub(super) is_possible: bool,
+    /// What a program can run on it besides its lights; `None` if its driver
+    /// cannot hand the control over.
+    pub(super) can: Option<ControlCapabilities>,
     /// `None` while the keyboard controls itself.
     session: Option<Session>,
     /// How often it failed in a row.
@@ -140,7 +145,7 @@ struct Session {
     /// them on every turn of the worker, which each key press causes.
     is_current: bool,
     /// When the keyboard must hear from the computer.
-    keep_alive_at: Instant,
+    keep_alive_at: Option<Instant>,
     wheel: WheelFilter,
     /// The buttons that hold keys of Windows down, themselves or with their
     /// macro, with the virtual-key codes in the order they went down.
@@ -327,7 +332,7 @@ struct Repeat {
 }
 
 impl Session {
-    fn new(now: Instant, keep_alive_every: Duration) -> Self {
+    fn new(now: Instant, keep_alive_every: Option<Duration>) -> Self {
         Self {
             shown: None,
             effect: PlayingEffect::new(LightEffect::default(), now),
@@ -340,7 +345,7 @@ impl Session {
             has_noted_keys: false,
             has_noted_lock: false,
             is_current: false,
-            keep_alive_at: now + keep_alive_every,
+            keep_alive_at: keep_alive_every.map(|every| now + every),
             wheel: WheelFilter::default(),
             held: Vec::new(),
             repeat: None,
@@ -354,7 +359,7 @@ impl Session {
         let repeat = self.repeat.as_ref().map(|repeat| repeat.at);
         let recording = self.recording.as_ref();
         [
-            Some(self.keep_alive_at),
+            self.keep_alive_at,
             self.wheel.due(),
             repeat,
             self.effect.next_at,
@@ -533,13 +538,18 @@ impl Controlled {
     }
 
     /// Returns what stays when the same keyboard is found again.
-    pub(super) fn for_new_slot(&self, is_possible: bool) -> Self {
+    pub(super) fn for_new_slot(&self, can: Option<ControlCapabilities>) -> Self {
         Self {
-            is_possible,
+            can,
             is_locked: self.is_locked,
             has_silent_keys: self.has_silent_keys,
             ..Self::default()
         }
+    }
+
+    /// Returns what a program can run on the keyboard besides its lights.
+    fn abilities(&self) -> ControlCapabilities {
+        self.can.unwrap_or_default()
     }
 
     /// Tells whether the user locked the shortcuts.
@@ -591,13 +601,26 @@ fn with_control<R>(
         .map_or(Err(Error::Disconnected), action)
 }
 
+/// Returns what a program can run on `device` besides its lights, or `None` if
+/// it cannot control it.
+///
+/// This is the one place that keeps to two rules, whatever the driver says:
+/// nothing is controlled without a layout, and only keys that are handed over
+/// can switch the shortcut lock.
+pub(super) fn abilities_of(device: &mut dyn Device) -> Option<ControlCapabilities> {
+    device.keyboard_layout()?;
+    let mut can = device.computer_control()?.control_capabilities();
+    can.shortcut_lock &= can.keys;
+    Some(can)
+}
+
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Takes or gives back the control where that changed, shows the lights
     /// and does what is due.
     pub(super) fn run_controls(&mut self) {
         self.hear_sound();
         for index in 0..self.slots.len() {
-            if !self.slots[index].controlled.is_possible {
+            if self.slots[index].controlled.can.is_none() {
                 continue;
             }
             let has_session = self.slots[index].controlled.session.is_some();
@@ -717,7 +740,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn try_serve(&mut self, index: usize) -> Result<()> {
         let now = self.now;
         let slot = &mut self.slots[index];
-        let is_due = |session: &Session| now >= session.keep_alive_at;
+        let is_due = |session: &Session| session.keep_alive_at.is_some_and(|at| now >= at);
         if slot.controlled.session.as_ref().is_some_and(is_due) {
             // What the user did while a reply was awaited lies in the driver
             // now, and nothing would wake the worker for it.
@@ -739,7 +762,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             let slot = &mut self.slots[index];
             if let Some(session) = slot.controlled.session.as_mut() {
-                session.keep_alive_at = now + every;
+                session.keep_alive_at = every.map(|every| now + every);
                 if !is_ours {
                     session.shown = None;
                     session.typing = Typing::Private;
@@ -877,6 +900,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// known or the key was used. Only then the keyboard tells of its release.
     fn follow_caps_lock(&mut self, index: usize) -> Result<()> {
         let slot = &mut self.slots[index];
+        let can = slot.controlled.abilities();
         let (Some(layout), Some(session), Some(config)) = (
             slot.layout,
             slot.controlled.session.as_mut(),
@@ -884,7 +908,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         ) else {
             return Ok(());
         };
-        let is_shown = self.session_state.is_active() && config.indicators.has(Indicator::CapsLock);
+        let is_shown = can.typing
+            && self.session_state.is_active()
+            && config.indicators.has(Indicator::CapsLock);
         let key = Indicator::CapsLock.part(layout);
         let Some(key) = key.filter(|_| is_shown) else {
             session.caps_lock_at = None;
@@ -932,6 +958,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// follows them and the desktop is not locked.
     fn follow_typing(&mut self, index: usize, config: &ControlConfig) -> Result<()> {
         let slot = &mut self.slots[index];
+        if !slot.controlled.abilities().typing {
+            return Ok(());
+        }
         let wanted = if self.session_state.is_active() && config.effect.kind.follows_keys() {
             Typing::Reported
         } else {
@@ -957,6 +986,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         layout: &KeyboardLayout,
         config: &ControlConfig,
     ) -> Result<bool> {
+        if !self.slots[index].controlled.abilities().keys {
+            return Ok(true);
+        }
         if self.slots[index].controlled.is_recording() {
             if self.follow_keys(index, typing_keys(layout).collect())? {
                 let session = self.slots[index].controlled.session.as_mut();
@@ -1042,6 +1074,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         config: &ControlConfig,
     ) -> Result<()> {
         let controlled = &mut self.slots[index].controlled;
+        if !controlled.abilities().shortcut_lock {
+            controlled.is_locked = false;
+            return Ok(());
+        }
         controlled.is_locked &= config.has_lock(layout) && !config.shortcuts.is_empty();
         let wanted: Vec<Shortcut> = if controlled.is_locked {
             config.shortcuts.iter().copied().collect()
@@ -1158,7 +1194,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let index = self.slots.iter().position(|slot| slot.key == key);
         // What is typed on a locked desktop is a password.
         let can_record = |&index: &usize| {
-            self.session_state.is_active() && self.slots[index].controlled.session.is_some()
+            let controlled = &self.slots[index].controlled;
+            self.session_state.is_active()
+                && controlled.session.is_some()
+                && controlled.abilities().keys
         };
         if let Some(index) = index.filter(can_record) {
             // Their releases are recorded and do nothing.
@@ -1421,7 +1460,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let Some(slot) = self.slots.iter().find(|slot| slot.key == key) else {
             return;
         };
-        if !slot.controlled.is_possible {
+        if slot.controlled.can.is_none() {
             return;
         }
         let session = slot.controlled.session.as_ref();
@@ -1561,10 +1600,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             KeyFunction::ShortcutLock => {
                 let slot = &mut self.slots[index];
                 let config = self.control_configs.get(&slot.key);
-                if config.is_none_or(|config| config.shortcuts.is_empty()) {
+                let controlled = &mut slot.controlled;
+                if !controlled.abilities().shortcut_lock
+                    || config.is_none_or(|config| config.shortcuts.is_empty())
+                {
                     return;
                 }
-                let controlled = &mut slot.controlled;
                 controlled.is_locked = !controlled.is_locked;
                 controlled.refresh();
                 // The next turn tells the keyboard.

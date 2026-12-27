@@ -1635,7 +1635,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
     }
-    if view.can_be_controlled {
+    if view.control.is_some() {
         tabs.push(DeviceTab::Keys);
     }
     if view.capabilities.oled.is_some() {
@@ -1970,7 +1970,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
     let profiles = view
-        .filter(|view| view.can_be_controlled)
+        .filter(|view| view.control.is_some())
         .map(|view| model.preferences.control_profiles(view.key));
     let name = Label::new(device.name.as_str()).role(TextRole::PageTitle);
     let mut title = vec![Element::from(name).width(Length::Fill)];
@@ -2614,7 +2614,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2730,7 +2730,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -2836,7 +2836,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -2917,7 +2917,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4261,7 +4261,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4322,7 +4322,7 @@ mod tests {
             keeps_settings: false,
             restarts: false,
             layout: None,
-            can_be_controlled: false,
+            control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

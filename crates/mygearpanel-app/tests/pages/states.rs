@@ -797,7 +797,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         keeps_settings: false,
         restarts: false,
         layout: None,
-        can_be_controlled: false,
+        control: None,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

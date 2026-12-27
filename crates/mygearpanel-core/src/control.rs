@@ -1,10 +1,10 @@
-//! Control by the computer: a device whose lights and extra buttons a program
-//! runs, for as long as the program does.
+//! Control by the computer: a device whose lights a program runs, for as long
+//! as the program does, and its keys and extra buttons where it hands them over.
 
 use std::fmt;
 use std::time::Duration;
 
-use crate::{Result, RgbColor};
+use crate::{Error, Result, RgbColor};
 
 /// How many parts a [`LightFrame`] has room for.
 const PART_COUNT: usize = 256;
@@ -100,16 +100,47 @@ impl Shortcut {
     pub const ALL: [Self; 4] = [Self::WindowsKey, Self::AltTab, Self::AltF4, Self::ShiftTab];
 }
 
+/// What a program can run on a device besides its lights
+/// ([`ComputerControl::control_capabilities`]).
+///
+/// The default is a device whose lights are all there is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ControlCapabilities {
+    /// It reports the keys that type ([`ComputerControl::watch_typing`],
+    /// [`ComputerControl::watch_releases`]).
+    pub typing: bool,
+    /// It hands over its keys, extra buttons and wheel
+    /// ([`ComputerControl::take_keys`]).
+    pub keys: bool,
+    /// It can keep shortcuts of Windows from working
+    /// ([`ComputerControl::lock_shortcuts`]). Needs `keys`: the lock is switched
+    /// with one of them.
+    pub shortcut_lock: bool,
+}
+
 /// The part of a driver that runs a device from the computer
 /// ([`Device::computer_control`](crate::Device::computer_control)).
 ///
-/// While the computer is in control the device does nothing with its extra
-/// buttons itself. It reports them as
+/// Every such device shows a [`LightFrame`]. What else it can do is told by
+/// [`Self::control_capabilities`]; the methods for that have a default for
+/// devices without it.
+///
+/// While the computer is in control, a device that hands over its keys does
+/// nothing with its extra buttons itself. It reports them as
 /// [`DeviceEvent::Input`](crate::DeviceEvent::Input).
 pub trait ComputerControl {
+    /// Returns what a program can run on the device besides its lights.
+    ///
+    /// A driver that reports one of them overrides its methods:
+    /// [`Self::watch_typing`] and [`Self::watch_releases`] for `typing`,
+    /// [`Self::take_keys`] and [`Self::may_have_silent_keys`] for `keys`, and
+    /// [`Self::lock_shortcuts`] for `shortcut_lock`.
+    fn control_capabilities(&self) -> ControlCapabilities;
+
     /// Returns how often [`Self::keep_alive`] must be called at least while
-    /// the computer is in control.
-    fn keep_alive_every(&self) -> Duration;
+    /// the computer is in control, or `None` if the device needs no sign of
+    /// life. A driver that returns `Some` overrides [`Self::keep_alive`].
+    fn keep_alive_every(&self) -> Option<Duration>;
 
     /// Takes the control; does nothing if the computer has it already.
     ///
@@ -129,12 +160,15 @@ pub trait ComputerControl {
     fn stop(&mut self) -> Result<()>;
 
     /// Tells the device that the computer is still there. Returns whether the
-    /// computer is still in control; if not, [`Self::start`] takes it again.
+    /// computer is still in control; if not, [`Self::start`] takes it again. The
+    /// default is for a device that needs no sign of life.
     ///
     /// # Errors
     ///
     /// Returns a transport/protocol error if talking to the device fails.
-    fn keep_alive(&mut self) -> Result<bool>;
+    fn keep_alive(&mut self) -> Result<bool> {
+        Ok(true)
+    }
 
     /// Shows `frame` on the lights until the next one.
     ///
@@ -159,13 +193,21 @@ pub trait ComputerControl {
     ///
     /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
     /// not in control or the device refuses it; the same keys type as before
-    /// then. Returns a transport error if talking to the device fails.
-    fn take_keys(&mut self, keys: &[PartId]) -> Result<Vec<PartId>>;
+    /// then. Returns a transport error if talking to the device fails. The
+    /// default always refuses.
+    fn take_keys(&mut self, _keys: &[PartId]) -> Result<Vec<PartId>> {
+        Err(Error::Protocol {
+            message: "the device does not hand over its keys".to_owned(),
+        })
+    }
 
     /// Tells whether some keys may not type now, also after [`Self::stop`]: it took
     /// keys, or the reply to that was lost, and it did not take back all of them
-    /// since. It knows only what was done through this handle.
-    fn may_have_silent_keys(&self) -> bool;
+    /// since. It knows only what was done through this handle. The default is
+    /// `false`.
+    fn may_have_silent_keys(&self) -> bool {
+        false
+    }
 
     /// Reports, while `is_on`, also the presses of the keys that type
     /// ([`InputEvent::Typed`]), until [`Self::stop`]. They still type, and
@@ -173,14 +215,15 @@ pub trait ComputerControl {
     /// is reported from its next press on.
     ///
     /// It is off until this is called, because these presses tell what the
-    /// user types.
-    fn watch_typing(&mut self, is_on: bool);
+    /// user types. The default does nothing.
+    fn watch_typing(&mut self, _is_on: bool) {}
 
     /// Reports from now on also when one of `keys` goes up that types
     /// ([`InputEvent::Released`]), and no others, until the next call or
     /// [`Self::stop`]. It is for the few keys that switch something in Windows;
-    /// what the user types with the others stays unknown.
-    fn watch_releases(&mut self, keys: &[PartId]);
+    /// what the user types with the others stays unknown. The default does
+    /// nothing.
+    fn watch_releases(&mut self, _keys: &[PartId]) {}
 
     /// Keeps `shortcuts` from working, and no others, until the next call or
     /// [`Self::stop`]. That brings back the shortcuts the device had for its
@@ -192,8 +235,12 @@ pub trait ComputerControl {
     ///
     /// Returns [`Error::Protocol`](crate::Error::Protocol) if the computer is
     /// not in control, or a transport/protocol error if talking to the device
-    /// fails.
-    fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> Result<()>;
+    /// fails. The default always refuses.
+    fn lock_shortcuts(&mut self, _shortcuts: &[Shortcut]) -> Result<()> {
+        Err(Error::Protocol {
+            message: "the device has no shortcut lock".to_owned(),
+        })
+    }
 }
 
 #[cfg(test)]

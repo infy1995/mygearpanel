@@ -7,10 +7,11 @@ use std::path::PathBuf;
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
-    ButtonFunction, Capabilities, Connection, DeviceInfo, DeviceKind, Dpi, DpiRange, DpiSegment,
-    Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight,
-    Level, LiftOff, Lighting, LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PartId,
-    PollingRate, RgbColor, Setting, SettingKind, SleepTime, WheelFunction,
+    ButtonFunction, Capabilities, Connection, ControlCapabilities, DeviceInfo, DeviceKind, Dpi,
+    DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind,
+    HearingBoostMode, HubLight, Level, LiftOff, Lighting, LightingCapabilities, MicPreset,
+    MuteLedBrightness, OledSpec, PartId, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
+    WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -174,7 +175,7 @@ pub fn sample_mouse() -> DeviceView {
         keeps_settings: false,
         restarts: false,
         layout: None,
-        can_be_controlled: false,
+        control: None,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -448,7 +449,11 @@ fn keyboard_with_settings() -> DeviceView {
     let mut view = keyboard();
     view.keeps_settings = true;
     view.layout = Some(&mygearpanel_devices::K100_LAYOUT);
-    view.can_be_controlled = true;
+    view.control = Some(ControlCapabilities {
+        typing: true,
+        keys: true,
+        shortcut_lock: true,
+    });
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,
@@ -613,7 +618,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         keeps_settings: true,
         restarts: false,
         layout: None,
-        can_be_controlled: false,
+        control: None,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
@@ -657,7 +662,7 @@ fn other_device(
         keeps_settings: false,
         restarts: false,
         layout: None,
-        can_be_controlled: false,
+        control: None,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

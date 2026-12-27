@@ -298,7 +298,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   G keys, the keys the user changed (`key_actions.rs`; the keyboard stops typing
   these itself) and the wheel into input for Windows
   (`mygearpanel_win::send_input`) and gives the keyboard a sign of life every 50
-  seconds while it is in control. The worker knows only the choices in force. The
+  seconds while it is in control; one that needs none
+  (`ComputerControl::keep_alive_every`) gets no timer. It asks a keyboard only for
+  what its driver says it can do (`ComputerControl::control_capabilities`). The
+  worker knows only the choices in force. The
   app owns the profiles (`ControlProfiles` in `profiles.rs`): a key for the next
   profile is only reported (`Msg::Profile`), and the app switches, saves and sends
   the new choices back (`Command::SwitchProfile`), also while the window is closed
@@ -506,9 +509,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   limit each light itself, as `Bars` does. Samples and levels stay in memory and have no
   `Debug` output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
-  `DeviceView::can_be_controlled` whether MyGearPanel can run the keyboard
-  (`Device::computer_control`). Only the second one brings the tab "Keys", profiles
-  and effects; a layout alone brings a drawing that is only looked at.
+  `DeviceView::control` whether MyGearPanel can run the keyboard
+  (`Device::computer_control`). Only the second one brings colors for single keys,
+  profiles and effects; a layout alone brings a drawing that is only looked at. What
+  the keyboard has besides lights is told by `ControlCapabilities`: `typing` brings
+  the effects that follow the keys and the indicator of Caps Lock, `keys` the tab
+  "Keys" with the macros, and `shortcut_lock` the lock and its indicator.
 
 ## Updates
 

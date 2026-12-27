@@ -5,9 +5,10 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Capabilities, ComputerControl, Connection, Device, DeviceEvent,
-    DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame, LightingCapabilities, PartId,
-    PartKind, PollingRate, Result, Setting, SettingKind, Shortcut, Transport, WaitHandle,
+    Battery, BrightnessControl, Capabilities, ComputerControl, Connection, ControlCapabilities,
+    Device, DeviceEvent, DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame,
+    LightingCapabilities, PartId, PartKind, PollingRate, Result, Setting, SettingKind, Shortcut,
+    Transport, WaitHandle,
 };
 
 use crate::events::{BUTTONS, EVENT_LEN, KeyboardEvent, decode_event};
@@ -529,8 +530,16 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
 }
 
 impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
-    fn keep_alive_every(&self) -> Duration {
-        KEEP_ALIVE_EVERY
+    fn control_capabilities(&self) -> ControlCapabilities {
+        ControlCapabilities {
+            typing: true,
+            keys: true,
+            shortcut_lock: true,
+        }
+    }
+
+    fn keep_alive_every(&self) -> Option<Duration> {
+        Some(KEEP_ALIVE_EVERY)
     }
 
     fn start(&mut self) -> Result<()> {

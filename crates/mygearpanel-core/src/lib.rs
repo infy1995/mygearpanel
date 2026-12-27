@@ -7,7 +7,8 @@
 //!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`], [`SleepTime`]): *what*
 //!   can be changed on a device,
 //! - [`Device`]: a driver for one physical device,
-//! - [`ComputerControl`]: the part of a driver that runs lights and buttons,
+//! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
+//!   and its keys where it hands them over,
 //! - [`Transport`]: the only way a driver may send and receive bytes,
 //! - [`Error`] and [`Result`]: the error type used across the project.
 //!
@@ -39,7 +40,7 @@ pub use battery::Battery;
 pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, LightingCapabilities, OledSpec,
 };
-pub use control::{ComputerControl, InputEvent, LightFrame, PartId, Shortcut};
+pub use control::{ComputerControl, ControlCapabilities, InputEvent, LightFrame, PartId, Shortcut};
 pub use device::{AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
 pub use error::{Error, Result};
 pub use headset::{

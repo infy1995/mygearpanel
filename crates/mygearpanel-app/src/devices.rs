@@ -60,8 +60,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, KeyboardLayout,
-    Lighting, PartId, Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo, Error,
+    KeyboardLayout, Lighting, PartId, Setting, SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -316,9 +316,9 @@ pub struct DeviceView {
     pub restarts: bool,
     /// What it looks like, if it is a keyboard whose layout is known.
     pub layout: Option<&'static KeyboardLayout>,
-    /// Whether MyGearPanel can control its lights and buttons
-    /// ([`Device::computer_control`]). Its layout is known then.
-    pub can_be_controlled: bool,
+    /// What MyGearPanel can run on it besides its lights, or `None` if it cannot
+    /// control it ([`Device::computer_control`]). Its layout is known if it can.
+    pub control: Option<ControlCapabilities>,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -333,7 +333,7 @@ impl DeviceView {
     /// Returns the layout of a keyboard that MyGearPanel can control.
     #[must_use]
     pub fn controlled_layout(&self) -> Option<&'static KeyboardLayout> {
-        self.layout.filter(|_| self.can_be_controlled)
+        self.layout.filter(|_| self.control.is_some())
     }
 }
 
@@ -2199,7 +2199,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 return;
             }
         };
-        let can_be_controlled = device.computer_control().is_some();
+        let control = controlled::abilities_of(device.as_mut());
         let has_oled = capabilities.oled.is_some();
         let closed_for = self.closed_for(info.vendor_id);
         let waiting = waiting || closed_for.is_some();
@@ -2239,7 +2239,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .map_or(&Controlled::default(), |index| {
                     &self.slots[index].controlled
                 })
-                .for_new_slot(can_be_controlled),
+                .for_new_slot(control),
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -2685,7 +2685,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
                 layout: slot.layout,
-                can_be_controlled: slot.controlled.is_possible,
+                control: slot.controlled.can,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: slot.kept.clone().unwrap_or_else(|| {
@@ -3046,7 +3046,7 @@ mod tests {
     use super::*;
     use crate::control::{ControlChange, WHEEL_GATHER, WheelAction};
     use crate::effects::{EdgeLight, EffectKind, LightEffect};
-    use crate::indicators::Indicator;
+    use crate::indicators::{Indicator, Indicators};
     use crate::key_actions::KeyAction;
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
@@ -6549,12 +6549,42 @@ mod tests {
         harness.will_find(vec![FakeOledKeyboard::boxed().0]);
         harness.worker.start(harness.start);
         let view = harness.last_view_for(OLED_KEY).unwrap();
-        assert!(view.layout.is_some() && !view.can_be_controlled);
+        assert!(view.layout.is_some());
+        assert_eq!(view.control, None);
 
         let dir = TempDir::new("kept-layout-control");
         let (harness, _state) = kept_harness(&dir, false);
         let view = harness.kept_view();
-        assert!(view.layout.is_some() && view.can_be_controlled);
+        assert!(view.layout.is_some());
+        assert_eq!(view.control, Some(KeptState::EVERYTHING));
+    }
+
+    #[test]
+    fn device_without_layout_cannot_be_controlled() {
+        let dir = TempDir::new("control-no-layout");
+        let state = KeptState {
+            has_no_layout: true,
+            ..KeptState::default()
+        };
+        let (harness, _state) = kept_harness_with(&dir, false, state);
+
+        assert_eq!(harness.kept_view().control, None);
+    }
+
+    #[test]
+    fn shortcut_lock_needs_a_keyboard_that_hands_over_its_keys() {
+        let dir = TempDir::new("control-lock-without-keys");
+        let can = ControlCapabilities {
+            keys: false,
+            ..KeptState::EVERYTHING
+        };
+        let (harness, _state) = limited_harness(&dir, can);
+
+        let expected = ControlCapabilities {
+            shortcut_lock: false,
+            ..can
+        };
+        assert_eq!(harness.kept_view().control, Some(expected));
     }
 
     #[test]
@@ -7937,6 +7967,32 @@ mod tests {
         refuses_keys: bool,
         /// How many of the next `take_keys` work without an answer.
         late_keys: u32,
+        /// What a program can run on it; everything if `None`.
+        can: Option<ControlCapabilities>,
+        /// Whether it stays in the control of the computer without a sign of life.
+        needs_no_sign_of_life: bool,
+        /// Whether its driver does not know where the keys are.
+        has_no_layout: bool,
+    }
+
+    impl KeptState {
+        /// What a program can run on the K100 RGB.
+        const EVERYTHING: ControlCapabilities = ControlCapabilities {
+            typing: true,
+            keys: true,
+            shortcut_lock: true,
+        };
+
+        fn can(&self) -> ControlCapabilities {
+            self.can.unwrap_or(Self::EVERYTHING)
+        }
+
+        /// Writes `call` down if the keyboard did not say that it can do that.
+        fn note_unless(&mut self, can: bool, call: &'static str) {
+            if !can {
+                self.control.push(call);
+            }
+        }
     }
 
     /// How often the fake keyboard must hear from the computer.
@@ -8043,7 +8099,8 @@ mod tests {
         }
 
         fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
-            Some(&mygearpanel_devices::K100_LAYOUT)
+            let has_layout = !self.state.lock().unwrap().has_no_layout;
+            has_layout.then_some(&mygearpanel_devices::K100_LAYOUT)
         }
 
         fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
@@ -8052,8 +8109,13 @@ mod tests {
     }
 
     impl ComputerControl for FakeKeptKeyboard {
-        fn keep_alive_every(&self) -> Duration {
-            SIGN_OF_LIFE
+        fn control_capabilities(&self) -> ControlCapabilities {
+            self.state.lock().unwrap().can()
+        }
+
+        fn keep_alive_every(&self) -> Option<Duration> {
+            let state = self.state.lock().unwrap();
+            (!state.needs_no_sign_of_life).then_some(SIGN_OF_LIFE)
         }
 
         fn start(&mut self) -> mygearpanel_core::Result<()> {
@@ -8109,6 +8171,8 @@ mod tests {
 
         fn take_keys(&mut self, keys: &[PartId]) -> mygearpanel_core::Result<Vec<PartId>> {
             let mut state = self.state.lock().unwrap();
+            let can = state.can();
+            state.note_unless(can.keys, "take keys");
             if state.late_keys > 0 {
                 state.late_keys -= 1;
                 state.taken = Some(keys.to_vec());
@@ -8130,15 +8194,23 @@ mod tests {
         }
 
         fn watch_typing(&mut self, is_on: bool) {
-            self.state.lock().unwrap().is_watched = is_on;
+            let mut state = self.state.lock().unwrap();
+            let can = state.can();
+            state.note_unless(can.typing, "watch typing");
+            state.is_watched = is_on;
         }
 
         fn watch_releases(&mut self, keys: &[PartId]) {
-            self.state.lock().unwrap().watched_releases = keys.to_vec();
+            let mut state = self.state.lock().unwrap();
+            let can = state.can();
+            state.note_unless(can.typing, "watch releases");
+            state.watched_releases = keys.to_vec();
         }
 
         fn lock_shortcuts(&mut self, shortcuts: &[Shortcut]) -> mygearpanel_core::Result<()> {
             let mut state = self.state.lock().unwrap();
+            let can = state.can();
+            state.note_unless(can.shortcut_lock, "lock");
             if state.refuses_lock {
                 return Err(Error::Protocol {
                     message: "no such property".to_owned(),
@@ -8156,10 +8228,32 @@ mod tests {
     /// Starts a worker with the keyboard, while iCUE runs or not, and runs
     /// its first turn, at 0.
     fn kept_harness(dir: &TempDir, icue: bool) -> (Harness, Arc<Mutex<KeptState>>) {
+        kept_harness_with(dir, icue, KeptState::default())
+    }
+
+    /// The same without iCUE and with a keyboard that needs no sign of life, on
+    /// which a program can run only its lights and what `can` says.
+    fn limited_harness(
+        dir: &TempDir,
+        can: ControlCapabilities,
+    ) -> (Harness, Arc<Mutex<KeptState>>) {
+        let state = KeptState {
+            can: Some(can),
+            needs_no_sign_of_life: true,
+            ..KeptState::default()
+        };
+        kept_harness_with(dir, false, state)
+    }
+
+    fn kept_harness_with(
+        dir: &TempDir,
+        icue: bool,
+        state: KeptState,
+    ) -> (Harness, Arc<Mutex<KeptState>>) {
         let state = Arc::new(Mutex::new(KeptState {
             brightness: 92,
             rate: Some(PollingRate::Hz8000),
-            ..KeptState::default()
+            ..state
         }));
         let mut harness = Harness::new(&dir.file(), SettingsStore::default());
         harness.icue().store(icue, Ordering::SeqCst);
@@ -8260,6 +8354,80 @@ mod tests {
     ) {
         state.lock().unwrap().inputs.extend(inputs);
         harness.turn_at(offset);
+    }
+
+    #[test]
+    fn control_of_lights_alone_asks_for_nothing_else() {
+        let dir = TempDir::new("control-lights");
+        let (mut harness, state) = limited_harness(&dir, ControlCapabilities::default());
+        harness.send_control(ControlConfig {
+            enabled: true,
+            effect: LightEffect {
+                kind: EffectKind::KeyGlow,
+                ..LightEffect::default()
+            },
+            indicators: Indicators::default().with(Indicator::CapsLock, true),
+            ..ControlConfig::default()
+        });
+
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(2));
+
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+    }
+
+    #[test]
+    fn control_without_a_sign_of_life_sleeps() {
+        let dir = TempDir::new("control-sleeps");
+        let (mut harness, state) = limited_harness(&dir, ControlCapabilities::default());
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(1));
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+
+        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        harness.turn_at(Duration::from_secs(3600));
+
+        assert_eq!(take_control_calls(&state), [""; 0]);
+    }
+
+    #[test]
+    fn recording_on_a_keyboard_without_keys_ends_at_once() {
+        let dir = TempDir::new("control-no-keys");
+        let (mut harness, state) = limited_harness(&dir, ControlCapabilities::default());
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(1));
+        harness.take_messages();
+
+        start_recording(&mut harness);
+
+        assert_eq!(take_recorded(&harness), ["once quick"]);
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+    }
+
+    #[test]
+    fn lock_button_locks_nothing_without_a_lock() {
+        let dir = TempDir::new("control-no-lock");
+        let can = ControlCapabilities {
+            shortcut_lock: false,
+            ..KeptState::EVERYTHING
+        };
+        let (mut harness, state) = limited_harness(&dir, can);
+        harness.set_control(true, WheelAction::Nothing);
+        harness.turn_at(Duration::from_secs(1));
+        let lock_color = |state: &Mutex<KeptState>| {
+            let state = state.lock().unwrap();
+            state.frame.as_ref().map(|frame| frame.color(PartId(114)))
+        };
+        let before = lock_color(&state);
+
+        play(&mut harness, &state, &LOCK_PRESS, Duration::from_secs(2));
+
+        assert!(!harness.worker.slots[0].controlled.is_locked());
+        assert!(!harness.worker.events_waiting, "nothing is left to do");
+        harness.turn_at(Duration::from_millis(2100));
+        assert!(before.is_some());
+        assert_eq!(lock_color(&state), before);
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
     }
 
     #[test]

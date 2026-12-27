@@ -243,8 +243,9 @@ pub trait Device {
         None
     }
 
-    /// Returns the control over the lights and extra buttons of the device, or
-    /// `None` if a program cannot take it. The default has none.
+    /// Returns the control over the lights of the device, and over what else it
+    /// says ([`ComputerControl::control_capabilities`]), or `None` if a program
+    /// cannot take it. The default has none.
     fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
         None
     }

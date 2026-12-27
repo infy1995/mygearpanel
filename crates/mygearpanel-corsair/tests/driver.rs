@@ -7,9 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Brightness, BrightnessControl, ComputerControl, Connection, Device, DeviceEvent, Dpi, Error,
-    InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut,
-    Transport,
+    Brightness, BrightnessControl, ComputerControl, Connection, ControlCapabilities, Device,
+    DeviceEvent, Dpi, Error, InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor,
+    Setting, SettingKind, Shortcut, Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -564,6 +564,22 @@ fn poll_event_ignores_an_own_late_reply() {
     let event = driver.poll_event(Duration::ZERO).unwrap();
 
     assert_eq!(event, None);
+}
+
+#[test]
+fn keyboard_hands_over_everything() {
+    let mut driver = FakeKeyboard::new(7, 1000).driver();
+    let control = driver.computer_control().unwrap();
+
+    assert_eq!(
+        control.control_capabilities(),
+        ControlCapabilities {
+            typing: true,
+            keys: true,
+            shortcut_lock: true,
+        }
+    );
+    assert_eq!(control.keep_alive_every(), Some(Duration::from_secs(50)));
 }
 
 // capture: docs/protocols/captures/corsair-k100-rgb.md, Start and end of
