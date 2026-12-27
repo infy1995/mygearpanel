@@ -435,9 +435,8 @@ fn sleep_card(
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
-/// color of `state`. Nothing on it can be picked, and it is no stop for the
-/// Tab key. The colors that the keyboard shows by itself are not known, so the
-/// drawing is not lit then.
+/// color of `state`. The colors that the keyboard shows by itself are not known,
+/// so the drawing is not lit then.
 fn one_color_drawing(
     layout: &'static KeyboardLayout,
     state: LightingState,
@@ -449,6 +448,12 @@ fn one_color_drawing(
         Lighting::Onboard => None,
     };
     let map = lights_map(layout, frame.as_ref(), &BTreeSet::new(), strings);
+    plain_drawing_card(map, enabled)
+}
+
+/// Returns the card with a drawing on which nothing can be picked, so it is no
+/// stop for the Tab key.
+fn plain_drawing_card(map: PartMap, enabled: bool) -> Element<Msg> {
     Card::new().child(map.enabled(enabled)).into()
 }
 
@@ -1001,8 +1006,19 @@ fn effect_tiles(
         let tile = Tile::colors(colors, effect_name(kind, strings)).help(button.sign(sign));
         (tile, change(effect))
     });
-    let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
-    Element::from(kinds.widens().enabled(enabled)).key(strings.effect)
+    effect_grid(kinds, chosen, enabled, strings)
+}
+
+/// Returns `tiles` of effects, each with its message, in the rows that every
+/// keyboard has; `chosen` is the place of the chosen one.
+fn effect_grid(
+    tiles: impl Iterator<Item = (Tile<Msg>, Msg)>,
+    chosen: Option<usize>,
+    enabled: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let tiles = Tiles::new(tiles, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
+    Element::from(tiles.widens().enabled(enabled)).key(strings.effect)
 }
 
 /// Returns the lighting effects, with `effect` chosen, and only the options
