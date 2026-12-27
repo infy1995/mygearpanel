@@ -453,6 +453,7 @@ fn format_setting(setting: Setting) -> String {
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.to_string(),
         Setting::Sleep(time) => time.to_string(),
+        Setting::StoredLight(light) => light.to_string(),
         // No command reads or changes a headset setting yet.
         Setting::Headset(setting) => format!("{setting:?}"),
     }
@@ -930,6 +931,7 @@ mod tests {
                     } else {
                         mygearpanel_core::BrightnessControl::StaticColorOnly
                     },
+                    stored: None,
                 }),
                 level_steps: Vec::new(),
             })

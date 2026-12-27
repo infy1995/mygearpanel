@@ -1241,6 +1241,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
         | Setting::Lighting(_)
         | Setting::Brightness(_)
         | Setting::Sleep(_)
+        | Setting::StoredLight(_)
         | Setting::Headset(_) => {
             return Effect::ApplySetting(device, setting);
         }
@@ -1291,8 +1292,11 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
             model.pending_headset.push((device, setting));
         }
-        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
-        }
+        Setting::Dpi(_)
+        | Setting::DpiXy { .. }
+        | Setting::PollingRate(_)
+        | Setting::LiftOff(_)
+        | Setting::StoredLight(_) => {}
     }
     Effect::ApplySetting(device, setting)
 }
@@ -4301,6 +4305,7 @@ mod tests {
                     static_color: true,
                     onboard: true,
                     brightness: mygearpanel_core::BrightnessControl::StaticColorOnly,
+                    stored: None,
                 }),
                 level_steps: Vec::new(),
             },

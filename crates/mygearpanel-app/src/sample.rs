@@ -459,6 +459,7 @@ fn keyboard_with_settings() -> DeviceView {
         static_color: false,
         onboard: false,
         brightness: BrightnessControl::Independent,
+        stored: None,
     });
     view.supported = vec![SettingKind::PollingRate, SettingKind::Brightness];
     view.settings = std::iter::once(Setting::PollingRate(PollingRate::Hz8000))
@@ -479,6 +480,7 @@ fn keyboard_of_one_color() -> DeviceView {
         static_color: true,
         onboard: true,
         brightness: BrightnessControl::StaticColorOnly,
+        stored: None,
     });
     view.capabilities.oled = Some(OledSpec {
         width: 128,

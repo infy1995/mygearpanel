@@ -521,6 +521,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
     }
@@ -561,6 +562,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::Lighting
             | SettingKind::Brightness
             | SettingKind::Sleep
+            | SettingKind::StoredLight
             | SettingKind::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
     }

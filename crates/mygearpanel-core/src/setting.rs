@@ -6,7 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Error, HeadsetSetting, HeadsetSettingKind, Result};
+use crate::{Error, HeadsetSetting, HeadsetSettingKind, Result, StoredLight};
 
 /// Mouse sensitivity in dots per inch, guaranteed to be within
 /// [`Dpi::MIN`]..=[`Dpi::MAX`].
@@ -474,6 +474,8 @@ pub enum Setting {
     Brightness(Brightness),
     /// Time without use after which the device sleeps.
     Sleep(SleepTime),
+    /// The light that the device computes itself.
+    StoredLight(StoredLight),
     /// A setting of a headset.
     Headset(HeadsetSetting),
 }
@@ -490,6 +492,7 @@ impl Setting {
             Self::Lighting(_) => SettingKind::Lighting,
             Self::Brightness(_) => SettingKind::Brightness,
             Self::Sleep(_) => SettingKind::Sleep,
+            Self::StoredLight(_) => SettingKind::StoredLight,
             Self::Headset(setting) => SettingKind::Headset(setting.kind()),
         }
     }
@@ -513,6 +516,8 @@ pub enum SettingKind {
     Brightness,
     /// See [`Setting::Sleep`].
     Sleep,
+    /// See [`Setting::StoredLight`].
+    StoredLight,
     /// See [`Setting::Headset`].
     Headset(HeadsetSettingKind),
 }
@@ -527,6 +532,7 @@ impl fmt::Display for SettingKind {
             Self::Lighting => "lighting",
             Self::Brightness => "brightness",
             Self::Sleep => "sleep time",
+            Self::StoredLight => "light effect",
             Self::Headset(kind) => return kind.fmt(f),
         };
         f.write_str(name)
@@ -632,6 +638,7 @@ mod tests {
         assert_eq!(SettingKind::Lighting.to_string(), "lighting");
         assert_eq!(SettingKind::Brightness.to_string(), "brightness");
         assert_eq!(SettingKind::Sleep.to_string(), "sleep time");
+        assert_eq!(SettingKind::StoredLight.to_string(), "light effect");
     }
 
     #[test]
@@ -648,6 +655,8 @@ mod tests {
             SettingKind::Brightness
         );
         assert_eq!(Setting::Sleep(SleepTime::NEVER).kind(), SettingKind::Sleep);
+        let light = "on wave 100 3 right rainbow".parse().unwrap();
+        assert_eq!(Setting::StoredLight(light).kind(), SettingKind::StoredLight);
     }
 
     #[test]

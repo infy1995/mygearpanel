@@ -9,6 +9,7 @@
 //! 046d:40a9.polling_rate.wired = 4000
 //! 046d:40a9.polling_rate.wireless = 1000
 //! 046d:40a9.lift_off = low
+//! 0c45:80cc.stored_light = on wave 100 3 right rainbow
 //! ```
 //!
 //! The part before the first dot is the device key (`vendor_id:product_id`,
@@ -16,8 +17,10 @@
 //! connection, the connection. Empty lines and lines starting with `#` are
 //! ignored. A line with an unknown setting name, an unknown connection or
 //! extra parts may come from a newer version: it is not corruption, it is
-//! kept as it is and written back on the next save. If a key appears twice,
-//! the last line wins. A leading UTF-8 byte order mark is ignored.
+//! kept as it is and written back on the next save. A value that is not
+//! understood counts as damaged, also the name of a newer version's effect.
+//! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
+//! is ignored.
 //!
 //! The worker applies these values on every (re)connect, so the file must
 //! never stop the app from starting: a line that cannot be understood costs
@@ -33,6 +36,7 @@ use std::str::FromStr;
 
 use mygearpanel_core::{
     Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind, SleepTime,
+    StoredLight,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
@@ -227,6 +231,7 @@ const fn kind_name(kind: SettingKind) -> &'static str {
         SettingKind::Lighting => "lighting",
         SettingKind::Brightness => "brightness",
         SettingKind::Sleep => "sleep",
+        SettingKind::StoredLight => "stored_light",
         SettingKind::Headset(_) => "headset",
     }
 }
@@ -261,6 +266,7 @@ fn value_text(setting: Setting) -> String {
         Setting::Sleep(time) => time
             .minutes()
             .map_or_else(|| SLEEP_NEVER.to_owned(), |minutes| minutes.to_string()),
+        Setting::StoredLight(light) => light.to_string(),
         // Never in the store, see `SettingsStore::set`.
         Setting::Headset(_) => String::new(),
     }
@@ -316,6 +322,7 @@ fn kind_from_name(name: &str) -> Option<SettingKind> {
         SettingKind::Lighting,
         SettingKind::Brightness,
         SettingKind::Sleep,
+        SettingKind::StoredLight,
     ]
     .into_iter()
     .find(|kind| kind_name(*kind) == name)
@@ -374,6 +381,10 @@ fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
                 .map(Setting::Sleep)
                 .map_err(|err| err.to_string())
         }
+        SettingKind::StoredLight => value
+            .parse::<StoredLight>()
+            .map(Setting::StoredLight)
+            .map_err(|err| err.to_string()),
         SettingKind::Headset(_) => Err("headset settings are not saved".to_owned()),
     }
 }
@@ -500,6 +511,8 @@ mod tests {
         );
         let sleep = Setting::Sleep(SleepTime::after_minutes(5).unwrap());
         store.set(keyboard, sleep, None);
+        let light = Setting::StoredLight("on wave 100 3 right 00ccff".parse().unwrap());
+        store.set(keyboard, light, None);
 
         store.save(&mut DataFile::new(dir.file())).unwrap();
         let loaded = SettingsStore::load(&dir.file()).content;
@@ -523,6 +536,10 @@ mod tests {
             Some(Setting::Brightness(Brightness::new(75).unwrap()))
         );
         assert_eq!(loaded.get(keyboard, SettingKind::Sleep, None), Some(sleep));
+        assert_eq!(
+            loaded.get(keyboard, SettingKind::StoredLight, None),
+            Some(light)
+        );
         assert_no_temp_files(&dir.0);
     }
 
@@ -555,6 +572,20 @@ mod tests {
         for bad in ["0", "31", "300", "soon"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn stored_light_with_an_effect_of_a_newer_version_is_damaged() {
+        let light = "0c45:80cc.stored_light = off - 60 3 - 00ccff";
+        let newer = "0c45:80cc.stored_light = on laser 100 3 right rainbow";
+
+        let (store, errors) = parse(&format!("{light}\n{newer}\n"));
+
+        assert_eq!(store.to_text(), format!("{light}\n"));
+        assert_eq!(
+            errors,
+            ["line 2: invalid value for light effect: \"laser\" is not an effect"]
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What a connected device can do, as it reports it.
 
-use crate::{Dpi, Error, HeadsetSettingKind, PollingRate, Result, SettingKind};
+use crate::{Dpi, Error, HeadsetSettingKind, PollingRate, Result, SettingKind, StoredEffects};
 
 /// A run of evenly spaced DPI values: `from`, `from + step`, ... up to `to`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +312,9 @@ pub struct LightingCapabilities {
     pub onboard: bool,
     /// How lighting brightness is adjusted, if at all.
     pub brightness: BrightnessControl,
+    /// Effects the device computes itself, or `None` if it has none or they
+    /// cannot be changed.
+    pub stored: Option<StoredEffects>,
 }
 
 /// The limits of the settings a device supports, and what it has besides

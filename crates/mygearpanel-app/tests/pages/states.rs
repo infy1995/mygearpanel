@@ -824,6 +824,7 @@ pub fn steelseries_keyboard() -> DeviceView {
                 static_color: true,
                 onboard: true,
                 brightness: BrightnessControl::StaticColorOnly,
+                stored: None,
             }),
             level_steps: Vec::new(),
         },

@@ -449,6 +449,7 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
             | Setting::LiftOff(_)
             | Setting::Lighting(_)
             | Setting::Sleep(_)
+            | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(setting.kind())),
         }
     }
@@ -467,6 +468,7 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
                 static_color: false,
                 onboard: false,
                 brightness: BrightnessControl::Independent,
+                stored: None,
             }),
             level_steps: Vec::new(),
         })

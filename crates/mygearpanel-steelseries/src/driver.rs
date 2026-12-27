@@ -155,6 +155,7 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Sleep(_)
+            | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
     }

@@ -6,6 +6,8 @@
 //! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
 //!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`], [`Direction`],
 //!   [`SleepTime`]): *what* can be changed on a device,
+//! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
+//!   setting,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
 //!   and its keys where it hands them over,
@@ -33,6 +35,7 @@ mod error;
 mod headset;
 mod keyboard;
 mod setting;
+mod stored_light;
 mod transport;
 
 pub use backup::{backup_text, is_whole_backup};
@@ -54,6 +57,9 @@ pub use keyboard::{
 pub use setting::{
     Brightness, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
     SleepTime,
+};
+pub use stored_light::{
+    EffectOptions, LightSpeed, StoredColor, StoredEffect, StoredEffects, StoredLight,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use transport::MockTransport;

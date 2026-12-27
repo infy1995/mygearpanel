@@ -70,6 +70,7 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::StoredLight(_)
             | Setting::Headset(_) => {}
         }
     }
@@ -152,6 +153,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
         Some(SettingKind::Sleep) => strings.setting_sleep,
+        Some(SettingKind::StoredLight) => strings.setting_stored_light,
         Some(SettingKind::Headset(kind)) => headset_page::failure_name(kind, strings),
         None => strings.setting_all,
     };
@@ -384,6 +386,25 @@ mod tests {
         assert_eq!(
             text,
             "Could not change the polling rate. The device did not answer in time."
+        );
+    }
+
+    #[test]
+    fn failure_text_names_the_light_effect() {
+        let failure = DeviceFailure {
+            device: DeviceKey::new(0x0c45, 0x80cc),
+            action: FailedAction::Apply,
+            setting: Some(SettingKind::StoredLight),
+            reason: FailureReason::TimedOut,
+        };
+
+        let text =
+            |language: Language| problem_text(DeviceProblem::Failed(failure), language.strings());
+
+        assert!(text(Language::English).starts_with("Could not change the light effect."));
+        assert!(
+            text(Language::Polish)
+                .starts_with("Nie udało się zmienić ustawienia „efekt podświetlenia”.")
         );
     }
 

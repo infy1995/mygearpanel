@@ -1792,6 +1792,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::StoredLight(_)
             | Setting::Headset(_) => None,
         }
         .filter(|other| slot.supported.contains(&other.kind()));
@@ -2957,6 +2958,7 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         | SettingKind::Lighting
         | SettingKind::Brightness
         | SettingKind::Sleep
+        | SettingKind::StoredLight
         | SettingKind::Headset(_) => None,
     }
 }
@@ -3010,6 +3012,12 @@ fn check(
             }
             return Err(Error::UnsupportedSetting(kind));
         }
+        Setting::StoredLight(light) => {
+            let Some(stored) = capabilities.lighting.and_then(|caps| caps.stored) else {
+                return Err(Error::UnsupportedSetting(kind));
+            };
+            return stored.check(light);
+        }
     };
     let Some(range) = &capabilities.dpi else {
         return Err(Error::UnsupportedSetting(kind));
@@ -3045,8 +3053,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use mygearpanel_core::{
-        ComputerControl, DeviceKind, Dpi, DpiRange, DpiSegment, HeadsetSetting, HeadsetSettingKind,
-        InputEvent, Level, LiftOff, LightFrame, PartId, PollingRate, RgbColor, Shortcut,
+        ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
+        HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
+        LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredEffect, StoredEffects,
     };
 
     use super::*;
@@ -7119,10 +7128,11 @@ mod tests {
                 polling_rates: Vec::new(),
                 battery: false,
                 oled: None,
-                lighting: Some(mygearpanel_core::LightingCapabilities {
+                lighting: Some(LightingCapabilities {
                     static_color: true,
                     onboard: true,
                     brightness: mygearpanel_core::BrightnessControl::StaticColorOnly,
+                    stored: None,
                 }),
                 level_steps: Vec::new(),
             })
@@ -8059,10 +8069,11 @@ mod tests {
                 polling_rates: PollingRate::ALL.to_vec(),
                 battery: false,
                 oled: None,
-                lighting: Some(mygearpanel_core::LightingCapabilities {
+                lighting: Some(LightingCapabilities {
                     static_color: false,
                     onboard: false,
                     brightness: mygearpanel_core::BrightnessControl::Independent,
+                    stored: None,
                 }),
                 level_steps: Vec::new(),
             })
@@ -8318,6 +8329,51 @@ mod tests {
             Err(Error::UnsupportedSetting(SettingKind::Sleep))
         ));
         assert_eq!(scope(SettingKind::Sleep, Connection::Wireless), None);
+    }
+
+    #[test]
+    fn check_accepts_only_a_light_that_the_device_offers() {
+        let light = |text: &str| Setting::StoredLight(text.parse().unwrap());
+        let wave = light("on wave 100 3 right rainbow");
+        let state = Arc::new(Mutex::new(KeptState::default()));
+        let mut capabilities = kept_keyboard(&state).capabilities().unwrap();
+        let without = check(wave, &capabilities, &[SettingKind::StoredLight]);
+        capabilities.lighting = capabilities.lighting.map(|caps| LightingCapabilities {
+            stored: Some(StoredEffects {
+                effects: &[EffectOptions {
+                    effect: StoredEffect::Wave,
+                    has_speed: true,
+                    directions: &[Direction::Right],
+                    has_color: true,
+                }],
+                brightness_step: 20,
+            }),
+            ..caps
+        });
+
+        assert!(matches!(
+            without,
+            Err(Error::UnsupportedSetting(SettingKind::StoredLight))
+        ));
+        assert!(matches!(
+            check(wave, &capabilities, &[SettingKind::Sleep]),
+            Err(Error::UnsupportedSetting(SettingKind::StoredLight))
+        ));
+        assert!(check(wave, &capabilities, &[SettingKind::StoredLight]).is_ok());
+        assert!(matches!(
+            check(
+                light("on flowing 100 3 right rainbow"),
+                &capabilities,
+                &[SettingKind::StoredLight]
+            ),
+            Err(Error::InvalidValue {
+                setting: SettingKind::StoredLight,
+                ..
+            })
+        ));
+        for connection in [Connection::Wireless, Connection::Wired] {
+            assert_eq!(scope(SettingKind::StoredLight, connection), None);
+        }
     }
 
     impl Harness {
@@ -12164,10 +12220,11 @@ mod tests {
                 polling_rates: Vec::new(),
                 battery: true,
                 oled: None,
-                lighting: Some(mygearpanel_core::LightingCapabilities {
+                lighting: Some(LightingCapabilities {
                     static_color: false,
                     onboard: false,
                     brightness: mygearpanel_core::BrightnessControl::Independent,
+                    stored: None,
                 }),
                 level_steps: Vec::new(),
             })

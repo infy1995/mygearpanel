@@ -63,6 +63,7 @@ pub const MODELS: &[Model] = &[
             static_color: true,
             onboard: true,
             brightness: BrightnessControl::StaticColorOnly,
+            stored: None,
         }),
         lighting_key_ranges: APEX_PRO_GEN1_KEY_RANGES,
         layout: Some(&layout::APEX_PRO_LAYOUT),
