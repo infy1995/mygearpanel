@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors, KeyPair,
-    KeyPairs, KeyboardLayout, PartId, Result, Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyChange, KeyColors,
+    KeyLayer, KeyPair, KeyPairs, KeyboardLayout, PartId, Result, Setting, SettingKind, StoredKeys,
+    WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -107,7 +108,7 @@ impl AskSchedule {
 }
 
 /// How a change in a table that a keyboard stores ended, when the keyboard answered:
-/// one of its [pairs of keys](KeyPairs), for example.
+/// one of its [pairs of keys](KeyPairs) or [what a key does](StoredKeys).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
 pub enum TableOutcome {
@@ -404,6 +405,37 @@ pub trait Device {
         Err(no_key_pairs())
     }
 
+    /// Reads what the keys do on `layer`, which a keyboard stores
+    /// ([`Capabilities::stored_keys`]): all parts of its [layout](Self::keyboard_layout).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if the device stores none, which is the
+    /// default, or a transport/protocol error if talking to it fails.
+    fn stored_keys(&mut self, _layer: KeyLayer) -> Result<StoredKeys> {
+        Err(no_stored_keys())
+    }
+
+    /// Makes one key do what `change` says and changes no other key. The keys are read
+    /// again first, and nothing is written if the key does it already.
+    ///
+    /// Returns [`TableOutcome::ChangedMeanwhile`] if it does something else by then
+    /// than what [was seen](KeyChange::seen), also if it became one of a pair.
+    ///
+    /// The factory reset is never put on a key: it is no [`KeyWork`](crate::KeyWork).
+    /// For the key that has it from the factory, the default is to type itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if the device does not
+    /// have the key, if the key is [fixed](crate::StoredKeysSpec::fixed) or was seen
+    /// as one of a pair, if the work is not [offered](crate::StoredKeysSpec), or if
+    /// the device stores no keys, which is the default. Returns a transport/protocol
+    /// error if talking to it fails; it may have taken the change then.
+    fn change_key(&mut self, _change: &KeyChange) -> Result<TableOutcome> {
+        Err(no_stored_keys())
+    }
+
     /// Returns the control over the lights of the device, and over what else it
     /// says ([`ComputerControl::control_capabilities`]), or `None` if a program
     /// cannot take it. The default has none.
@@ -524,5 +556,12 @@ fn no_key_colors() -> Error {
 fn no_key_pairs() -> Error {
     Error::Protocol {
         message: "the device stores no key pairs".to_owned(),
+    }
+}
+
+/// Returns the error of a device that does not store what its keys do.
+fn no_stored_keys() -> Error {
+    Error::Protocol {
+        message: "the device does not store what its keys do".to_owned(),
     }
 }

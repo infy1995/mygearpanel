@@ -357,6 +357,7 @@ pub(crate) const fn capabilities() -> Capabilities {
             stored: Some(ONIONITE_LIGHT),
         }),
         key_pairs: Some(MAX_PAIRS),
+        stored_keys: None,
         debounce_levels: Some(DebounceLevel::MAX),
         level_steps: Vec::new(),
         equalizers: Vec::new(),

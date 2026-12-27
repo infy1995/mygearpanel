@@ -2,7 +2,7 @@
 
 use crate::{
     Dpi, Equalizer, Error, GamePreset, HeadsetSettingKind, MicPreset, PollingRate, Result,
-    SettingKind, StoredEffects,
+    SettingKind, StoredEffects, StoredKeysSpec,
 };
 
 /// A run of evenly spaced DPI values: `from`, `from + step`, ... up to `to`.
@@ -361,6 +361,8 @@ pub struct Capabilities {
     /// How many [pairs of keys](crate::KeyPairs) the device stores at most, or
     /// `None` if it stores none.
     pub key_pairs: Option<u8>,
+    /// What its [stored keys](crate::StoredKeys) can do, or `None` if it stores none.
+    pub stored_keys: Option<StoredKeysSpec>,
     /// How many [debounce levels](crate::DebounceLevel) the device has, counted from
     /// 1, or `None` if the level cannot be changed.
     pub debounce_levels: Option<u8>,

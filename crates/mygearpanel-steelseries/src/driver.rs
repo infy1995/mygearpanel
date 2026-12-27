@@ -113,6 +113,7 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
                 oled: model.oled,
                 lighting: model.lighting,
                 key_pairs: None,
+                stored_keys: None,
                 debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
@@ -706,6 +707,7 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: vec![
                 (HeadsetSettingKind::MicSensitivity, 7),

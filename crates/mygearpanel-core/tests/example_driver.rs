@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Dpi, Error,
-    KeyColors, KeyPair, MockTransport, PairRule, PartId, PollingRate, Result, RgbColor, Setting,
-    SettingKind, Transport, WaitHandle,
+    KeyChange, KeyColors, KeyLayer, KeyPair, KeyWork, MockTransport, PairRule, PartId, PollingRate,
+    Result, RgbColor, Setting, SettingKind, StoredWork, Transport, WaitHandle,
 };
 
 const TIMEOUT: Duration = Duration::from_millis(100);
@@ -92,6 +92,7 @@ impl<T: Transport> Device for ExampleMouse<T> {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
@@ -229,6 +230,27 @@ fn key_pairs_of_a_device_that_stores_none_are_a_protocol_error_without_io() {
         mouse.key_pairs().map(|_| ()),
         mouse.set_key_pair(&pair).map(|_| ()),
         mouse.separate_keys(pair.first, pair.second).map(|_| ()),
+    ];
+
+    for result in results {
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+    }
+    assert_eq!(mouse.transport.written().len(), 0, "nothing may be sent");
+}
+
+#[test]
+fn stored_keys_of_a_device_that_stores_none_are_a_protocol_error_without_io() {
+    let mut mouse = ExampleMouse::new(MockTransport::new());
+    let change = KeyChange {
+        layer: KeyLayer::Plain,
+        part: PartId(4),
+        seen: StoredWork::Default,
+        wanted: Some(KeyWork::Nothing),
+    };
+
+    let results = [
+        mouse.stored_keys(KeyLayer::WithFn).map(|_| ()),
+        mouse.change_key(&change).map(|_| ()),
     ];
 
     for result in results {

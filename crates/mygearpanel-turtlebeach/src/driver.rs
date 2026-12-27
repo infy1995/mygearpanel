@@ -329,6 +329,7 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: vec![

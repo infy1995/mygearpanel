@@ -57,6 +57,7 @@ impl Device for Headset {
             lighting: None,
             key_pairs: None,
             debounce_levels: None,
+            stored_keys: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         })

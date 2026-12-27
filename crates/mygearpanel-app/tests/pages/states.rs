@@ -1051,6 +1051,7 @@ pub fn steelseries_keyboard() -> DeviceView {
                 stored: None,
             }),
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),

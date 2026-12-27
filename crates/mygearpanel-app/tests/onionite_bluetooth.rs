@@ -111,6 +111,7 @@ impl Device for Other {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),

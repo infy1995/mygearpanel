@@ -276,6 +276,7 @@ pub fn sample_mouse() -> DeviceView {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
@@ -920,6 +921,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: vec![
                 (HeadsetSettingKind::MicSensitivity, 7),
@@ -1001,6 +1003,7 @@ fn other_device(
             oled: None,
             lighting: None,
             key_pairs: None,
+            stored_keys: None,
             debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
