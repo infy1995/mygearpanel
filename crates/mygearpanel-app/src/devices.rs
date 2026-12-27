@@ -73,7 +73,9 @@ use crate::app::Msg;
 use crate::battery_history::BatteryHistory;
 use crate::calendar::{Date, SECONDS_PER_DAY};
 use crate::control::{ControlConfig, Output};
-use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, app_data_folder};
+use crate::data_file::{
+    DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file, app_data_folder,
+};
 use crate::effects::LightsPicture;
 use crate::indicators::IndicatorStates;
 use crate::oled::{
@@ -1160,6 +1162,17 @@ impl Slot {
     }
 }
 
+/// What is left to do after a failed write of the settings file.
+#[derive(Debug, Default)]
+struct SaveRetry {
+    /// The file lacks the last change, also when no try is planned any more.
+    is_needed: bool,
+    /// The next try, if one is planned.
+    due: Option<Instant>,
+    /// Failed writes in a row.
+    tries: usize,
+}
+
 /// The budget of rescans after failures: one at once, then one after each of
 /// [`RETRY_DELAYS`], then none until an event refills it.
 ///
@@ -1295,6 +1308,8 @@ pub struct Worker<E, S> {
     /// When the settings file is written next; `None` while nothing
     /// changed since the last write.
     save_due: Option<Instant>,
+    /// Whether the last write failed, and when it is tried again.
+    save_retry: SaveRetry,
     /// Whether a device may have events no OS event announces: it still
     /// had some after [`DRAIN_LIMIT`] of them, or a device was attached
     /// after the drain (its requests may have read notifications). The
@@ -1381,6 +1396,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             newest_arrival: None,
             retries: Retries::default(),
             save_due: None,
+            save_retry: SaveRetry::default(),
             events_waiting: false,
             oled_configs: BTreeMap::new(),
             oled_reported: None,
@@ -1457,7 +1473,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// connects. A change that would need a backup first is left out.
     pub fn finish(&mut self) {
         let unsent = self.remember_pending();
-        if self.save_due.is_some() {
+        if self.save_due.is_some() || self.save_retry.is_needed {
             self.save_now();
         }
         self.end_batteries();
@@ -1489,6 +1505,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         }
         self.save_all_devices();
+        // Last, because the file may be free again by now.
+        if self.save_retry.is_needed {
+            self.write_settings();
+        }
     }
 
     /// Takes the changes that were not sent yet and stores those their
@@ -1570,6 +1590,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         if self.save_due.is_some_and(|due| now >= due) {
             self.save_now();
+        } else if self.save_retry.due.is_some_and(|due| now >= due) {
+            self.write_settings();
         }
         self.save_due_devices(now);
         self.ask_devices(vendor_apps_checked);
@@ -1632,22 +1654,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the worker sleeps until something wakes it.
     fn next_deadline(&self) -> Option<Instant> {
         let restart_ends = self.restart.map(|restart| restart.until);
-        [self.save_due, self.retries.due, restart_ends]
-            .into_iter()
-            .chain(self.slots.iter().map(Slot::forget_at))
-            .chain(self.slots.iter().map(|slot| slot.oled_next_due))
-            .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
-            .chain(self.slots.iter().map(|slot| slot.company.read_at))
-            .chain(self.slots.iter().map(|slot| slot.look_at))
-            .chain(self.slots.iter().map(|slot| slot.ask_if_awake_at))
-            .chain(self.slots.iter().map(|slot| slot.device_save_due))
-            .chain(
-                self.slots
-                    .iter()
-                    .map(|slot| slot.next_question().and_then(NextQuestion::wakes_at)),
-            )
-            .flatten()
-            .min()
+        [
+            self.save_due,
+            self.save_retry.due,
+            self.retries.due,
+            restart_ends,
+        ]
+        .into_iter()
+        .chain(self.slots.iter().map(Slot::forget_at))
+        .chain(self.slots.iter().map(|slot| slot.oled_next_due))
+        .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
+        .chain(self.slots.iter().map(|slot| slot.company.read_at))
+        .chain(self.slots.iter().map(|slot| slot.look_at))
+        .chain(self.slots.iter().map(|slot| slot.ask_if_awake_at))
+        .chain(self.slots.iter().map(|slot| slot.device_save_due))
+        .chain(
+            self.slots
+                .iter()
+                .map(|slot| slot.next_question().and_then(NextQuestion::wakes_at)),
+        )
+        .flatten()
+        .min()
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -2852,10 +2879,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Writes the settings file now; a failure is reported and the values
-    /// stay in memory, to be saved with the next change.
+    /// Writes the settings file now. After a failure the values stay in memory and
+    /// are tried again after each of [`SAVE_RETRY_PAUSES`], with the next change and
+    /// at exit.
     fn save_now(&mut self) {
         self.save_due = None;
+        self.save_retry = SaveRetry::default();
+        self.write_settings();
+    }
+
+    /// Writes the settings file; a failure is reported when no try is left.
+    fn write_settings(&mut self) {
+        let SaveRetry { tries, .. } = mem::take(&mut self.save_retry);
         let failure = if let Some(file) = &mut self.store_file {
             let Err(error) = self.store.save(file) else {
                 return;
@@ -2864,6 +2899,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 "mygearpanel: cannot save {}: {error}",
                 file.path().display()
             );
+            let pause = SAVE_RETRY_PAUSES.get(tries);
+            self.save_retry = SaveRetry {
+                is_needed: true,
+                due: pause.map(|&pause| self.now + pause),
+                tries: tries + 1,
+            };
+            if pause.is_some() {
+                return;
+            }
             SaveFailure::Io(error.kind())
         } else {
             eprintln!("mygearpanel: cannot save the settings: APPDATA is not set");
@@ -5021,7 +5065,22 @@ mod tests {
         harness.apply(Setting::LiftOff(LiftOff::Medium));
         harness.turn_at(Duration::from_millis(10));
 
-        harness.turn_at(Duration::from_millis(10) + SAVE_DELAY);
+        let mut now = Duration::from_millis(10) + SAVE_DELAY;
+        harness.turn_at(now);
+        // Not yet: the file may only be busy for a moment.
+        let failures = |harness: &Harness| {
+            let messages = harness.messages.lock().unwrap();
+            let failed = |msg: &&Msg| matches!(msg, Msg::SaveFailed(SaveFailure::Io(_)));
+            messages.iter().filter(failed).count()
+        };
+        assert_eq!(failures(&harness), 0);
+        for pause in SAVE_RETRY_PAUSES {
+            now += pause;
+            harness.turn_at(now);
+        }
+        // No timer goes on after the last try.
+        harness.turn_at(now + Duration::from_mins(5));
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None));
 
         let view = harness.last_view().unwrap();
         assert!(view.settings.contains(&Setting::LiftOff(LiftOff::Medium)));
@@ -5033,10 +5092,60 @@ mod tests {
         assert_eq!(saves.len(), 1, "{messages:?}");
         // The worker keeps going.
         harness.apply(Setting::LiftOff(LiftOff::Low));
-        harness.turn_at(Duration::from_millis(20) + SAVE_DELAY);
+        harness.turn_at(now + Duration::from_mins(5) + SAVE_DELAY);
         assert_eq!(
             applied(&script).last(),
             Some(&Setting::LiftOff(LiftOff::Low))
+        );
+    }
+
+    /// A worker whose change could not be written, because a file is where the
+    /// folder of the settings file should be; returned with the time of the try.
+    fn harness_after_a_failed_save(blocker: &Path) -> (Harness, Duration) {
+        fs::write(blocker, "").unwrap();
+        let mut harness = Harness::new(&blocker.join("settings.txt"), saved_store());
+        let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.apply(Setting::LiftOff(LiftOff::Medium));
+        harness.turn_at(Duration::from_millis(10));
+        let tried = Duration::from_millis(10) + SAVE_DELAY;
+        harness.turn_at(tried);
+        (harness, tried)
+    }
+
+    #[test]
+    fn failed_save_is_tried_again_after_a_moment() {
+        let dir = TempDir::new("save-again");
+        let blocker = dir.0.join("blocker");
+        let (mut harness, tried) = harness_after_a_failed_save(&blocker);
+        fs::remove_file(&blocker).unwrap();
+
+        harness.turn_at(tried + SAVE_RETRY_PAUSES[0]);
+
+        assert_eq!(
+            harness.on_disk(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
+        );
+        let messages = harness.take_messages();
+        assert!(
+            !messages.iter().any(|msg| matches!(msg, Msg::SaveFailed(_))),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn failed_save_is_tried_again_at_exit() {
+        let dir = TempDir::new("save-again-at-exit");
+        let blocker = dir.0.join("blocker");
+        let (mut harness, _) = harness_after_a_failed_save(&blocker);
+        fs::remove_file(&blocker).unwrap();
+
+        harness.worker.finish();
+
+        assert_eq!(
+            harness.on_disk(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
         );
     }
 

@@ -27,15 +27,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
 use crate::color_card::is_ready_color;
 use crate::control::ControlConfig;
-use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::indicators::Indicators;
 use crate::key_actions::KeyAction;
@@ -523,7 +524,8 @@ impl ReadProfiles {
 ///
 /// It writes what arrives at `receiver`, skipping what a newer one already
 /// replaced. It ends, after the last write, once the sender is dropped. A
-/// failed write goes to stderr and to `failed`.
+/// failed write goes to stderr and is tried again a few times and at the end;
+/// when no try is left, `failed` is told.
 ///
 /// # Errors
 ///
@@ -535,16 +537,46 @@ pub fn spawn_saver(
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
         .name("preferences".to_owned())
-        .spawn(move || {
-            while let Ok(first) = receiver.recv() {
-                let newest = receiver.try_iter().last().unwrap_or(first);
-                if let Err(err) = newest.save(&mut file) {
-                    eprintln!("error: cannot save {}: {err}", file.path().display());
-                    failed(err.kind());
-                }
-            }
-        })
+        .spawn(move || save_all(&mut file, &receiver, failed, &SAVE_RETRY_PAUSES))
 }
+
+/// Writes to `file` what arrives at `receiver`, until the sender is dropped (see
+/// [`spawn_saver`]). `pauses` are the times until a failed write is tried again.
+fn save_all(
+    file: &mut DataFile,
+    receiver: &Receiver<Preferences>,
+    failed: impl Fn(io::ErrorKind),
+    pauses: &[Duration],
+) {
+    // The preferences that could not be written, and how often that failed.
+    let mut unsaved: Option<(Preferences, usize)> = None;
+    loop {
+        let pause = unsaved
+            .as_ref()
+            .and_then(|(_, tries)| pauses.get(tries - 1));
+        let next = match pause {
+            Some(&pause) => receiver.recv_timeout(pause),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let is_last = next == Err(RecvTimeoutError::Disconnected);
+        let (newest, failures) = match (next, unsaved.take()) {
+            (Ok(first), _) => (receiver.try_iter().last().unwrap_or(first), 0),
+            (Err(_), Some(unsaved)) => unsaved,
+            (Err(_), None) => return,
+        };
+        if let Err(err) = newest.save(file) {
+            eprintln!("error: cannot save {}: {err}", file.path().display());
+            if is_last || failures == pauses.len() {
+                failed(err.kind());
+            }
+            unsaved = Some((newest, failures + 1));
+        }
+        if is_last {
+            return;
+        }
+    }
+}
+
 /// Whether a line that was not understood is damaged, not one of a newer
 /// version: it is no `key = value`, or a switch that is neither on nor off.
 fn is_damaged(line: &str) -> bool {
@@ -1344,6 +1376,62 @@ mod tests {
 
         assert_eq!(failed.iter().count(), 1);
         let _ = fs::remove_file(&blocker);
+    }
+
+    /// Runs the saver over a file that cannot be written until `free` is done, and
+    /// returns what is on disk then and how many failures were told.
+    fn save_over_a_busy_file(name: &str, wait: Duration, pauses: &[Duration]) -> (bool, usize) {
+        let blocker =
+            std::env::temp_dir().join(format!("mygearpanel-{name}-{}", std::process::id()));
+        fs::write(&blocker, "").unwrap();
+        let path = blocker.join("app.txt");
+        let (failures, failed) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let preferences = Preferences {
+            close_to_tray: false,
+            ..Preferences::default()
+        };
+        sender.send(preferences.clone()).unwrap();
+        let free = {
+            let blocker = blocker.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                fs::remove_file(blocker).unwrap();
+                thread::sleep(wait);
+                drop(sender);
+            })
+        };
+
+        save_all(
+            &mut DataFile::new(&path),
+            &receiver,
+            |kind| failures.send(kind).unwrap(),
+            pauses,
+        );
+
+        free.join().unwrap();
+        let is_saved = Preferences::load(&path, || true).content == preferences;
+        let _ = fs::remove_dir_all(&blocker);
+        drop(failures);
+        (is_saved, failed.iter().count())
+    }
+
+    #[test]
+    fn failed_save_of_the_preferences_is_tried_again() {
+        let pauses = [Duration::from_millis(300)];
+
+        let result = save_over_a_busy_file("prefs-again", Duration::from_millis(600), &pauses);
+
+        assert_eq!(result, (true, 0));
+    }
+
+    #[test]
+    fn failed_save_of_the_preferences_is_tried_again_at_exit() {
+        let pauses = [Duration::from_mins(5)];
+
+        let result = save_over_a_busy_file("prefs-exit", Duration::ZERO, &pauses);
+
+        assert_eq!(result, (true, 0));
     }
 
     #[test]
