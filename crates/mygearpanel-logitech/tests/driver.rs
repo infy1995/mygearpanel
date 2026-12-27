@@ -746,6 +746,20 @@ fn battery_reads_percent_and_charging() {
 }
 
 #[test]
+fn battery_that_only_reports_levels_is_unknown() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // Built here: getStatus and the battery event with charge 0 and level good.
+    transport.push(&[0x11, 0x01, 0x06, 0x1a, 0x00, 0x04, 0x00, 0x00]);
+    transport.push(&[0x11, 0x01, 0x06, 0x00, 0x00, 0x04, 0x00, 0x00]);
+
+    assert_eq!(mouse.battery().unwrap(), None);
+    assert_eq!(
+        mouse.poll_event(POLL_TIMEOUT).unwrap(),
+        Some(DeviceEvent::BatteryUnknown)
+    );
+}
+
+#[test]
 fn request_skips_unrelated_notification_before_answer() {
     let (mut mouse, transport) = connect_receiver().unwrap();
     // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Connection notifications, mouse switched on, then the mouse's events (battery event)

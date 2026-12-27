@@ -200,6 +200,7 @@ examples the software ID is `x` (any of 1..15), the feature index `ii`
     levels), `[1]` level bits (bit 0 critical, 1 low, 2 good, 3 full),
     `[2]` charging status (0 discharging, 1 charging, 2 charging slowly,
     3 full, 4 error), `[3]` external power present.
+    A charge of 0 without the critical bit counts as unknown.
   - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
     full, discharging, on the receiver; `5b 08 01 01` over the cable:
     charging, external power).

@@ -2103,6 +2103,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.take_battery(index, battery);
                 self.publish();
             }
+            Ok(Some(DeviceEvent::BatteryUnknown)) => {
+                self.slots[index].battery = None;
+                self.mark_battery_oleds_dirty();
+                self.publish();
+            }
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
                 if self.slots[index].kept.is_some() {
                     self.keep(index, setting);
@@ -2395,7 +2400,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let closed_for = self.closed_for(info.vendor_id);
         let waiting = waiting || closed_for.is_some();
         let battery = (!waiting).then(|| device.battery());
-        if matches!(battery, Some(Ok(_))) {
+        if matches!(battery, Some(Ok(Some(_)))) {
             self.batteries.note_level(key);
         }
         // The next request would wait as long again.
@@ -4360,6 +4365,25 @@ mod tests {
             harness.last_view().unwrap().connection,
             Some(Connection::Wireless)
         );
+    }
+
+    #[test]
+    fn battery_that_becomes_unknown_shows_no_old_level() {
+        let dir = TempDir::new("battery-unknown");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        assert!(harness.last_view().unwrap().battery.is_some());
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::BatteryUnknown)));
+
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(harness.last_view().unwrap().battery, None);
     }
 
     #[test]

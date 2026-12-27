@@ -51,6 +51,8 @@ pub enum DeviceEvent {
     Disconnected,
     /// The battery state changed.
     Battery(Battery),
+    /// The battery state changed, but the device does not tell the charge.
+    BatteryUnknown,
     /// A setting changed on the device itself (for example the microphone
     /// mute button on a headset).
     SettingChanged(Setting),
@@ -129,7 +131,8 @@ pub trait Device {
     /// if talking to the device fails.
     fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>>;
 
-    /// Reads the battery, or `None` if the device has none.
+    /// Reads the battery, or `None` if the device has none or does not tell its
+    /// charge; [`Capabilities::battery`] tells the two apart.
     ///
     /// # Errors
     ///

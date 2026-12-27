@@ -75,7 +75,8 @@ medium
 ```
 
 `sleep` is the time without typing after which a keyboard sleeps: `3 min`, or
-`never`. A charging battery shows as `92%, charging`. Write-only settings (such as
+`never`. A charging battery shows as `92%, charging`. A mouse that
+only tells whether its battery is low, good or full shows `unknown`. Write-only settings (such as
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
 

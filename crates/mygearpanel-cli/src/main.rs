@@ -328,8 +328,8 @@ fn list(devices: &mut Devices) -> String {
         .map(|device| {
             let battery = match device.battery() {
                 Ok(Some(battery)) => format!("battery {}", format_battery(battery)),
-                Ok(None) => "no battery".to_owned(),
-                Err(_) => "battery unknown".to_owned(),
+                Ok(None) if !has_battery(device.as_mut()) => "no battery".to_owned(),
+                Ok(None) | Err(_) => "battery unknown".to_owned(),
             };
             let info = device.info();
             let connection = match device.connection() {
@@ -346,6 +346,11 @@ fn list(devices: &mut Devices) -> String {
         .join("\n")
 }
 
+/// Whether `device` has a battery, also one whose level it does not tell.
+fn has_battery(device: &mut dyn Device) -> bool {
+    device.capabilities().is_ok_and(|caps| caps.battery)
+}
+
 /// Reads `query` from the first device that supports it.
 fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
     match query {
@@ -358,6 +363,9 @@ fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
             for device in devices {
                 if let Some(battery) = device.battery()? {
                     return Ok(format_battery(battery));
+                }
+                if has_battery(device.as_mut()) {
+                    return Ok("unknown".to_owned());
                 }
             }
             Err(CliError::Failed("no supported device found".to_owned()))
@@ -500,12 +508,24 @@ mod tests {
     }
 
     impl FakeMouse {
+        /// One whose battery only tells levels.
+        fn without_charge() -> Box<dyn Device + Send> {
+            Box::new(Self {
+                battery: None,
+                ..Self::new(DeviceKind::Mouse)
+            })
+        }
+
         fn boxed() -> Box<dyn Device + Send> {
             Self::of_kind(DeviceKind::Mouse)
         }
 
         fn of_kind(kind: DeviceKind) -> Box<dyn Device + Send> {
-            Box::new(Self {
+            Box::new(Self::new(kind))
+        }
+
+        fn new(kind: DeviceKind) -> Self {
+            Self {
                 info: DeviceInfo {
                     vendor_id: 0x046d,
                     product_id: 0x40a9,
@@ -514,7 +534,7 @@ mod tests {
                 },
                 dpi: Dpi::new(800).unwrap(),
                 battery: Some(Battery::new(80, true).unwrap()),
-            })
+            }
         }
     }
 
@@ -546,7 +566,15 @@ mod tests {
         }
 
         fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
-            Err(mygearpanel_core::Error::Disconnected)
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                battery: true,
+                oled: None,
+                lighting: None,
+                level_steps: Vec::new(),
+                equalizers: Vec::new(),
+            })
         }
 
         fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
@@ -1167,6 +1195,15 @@ mod tests {
         let output = run(["get", "battery"], one_mouse);
 
         assert_eq!(output, Ok("80%, charging".to_owned()));
+    }
+
+    #[test]
+    fn battery_that_only_tells_levels_is_unknown() {
+        let mouse = || vec![FakeMouse::without_charge()];
+
+        assert_eq!(run(["get", "battery"], mouse), Ok("unknown".to_owned()));
+        let listed = run(["list"], mouse).unwrap();
+        assert!(listed.ends_with("battery unknown"), "{listed}");
     }
 
     #[test]

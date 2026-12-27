@@ -300,6 +300,8 @@ const LIFT_OFF_MEDIUM: u8 = 2;
 const LIFT_OFF_HIGH: u8 = 3;
 /// Highest charging status of the unified battery that is defined.
 const BATTERY_STATUS_ERROR: u8 = 4;
+/// The level bit of an almost empty battery.
+const BATTERY_LEVEL_CRITICAL: u8 = 0x01;
 /// getSensorCapabilities flag: Y DPI can be set apart from X.
 const SENSOR_FLAG_DPI_XY: u8 = 0x01;
 /// getSensorCapabilities flag: the lift-off distance can be set.
@@ -588,7 +590,9 @@ pub fn encode_set_rate(rate: PollingRate) -> [u8; 1] {
     [rate_index(rate)]
 }
 
-/// Reads the battery state out of a unified battery getStatus reply.
+/// Reads the battery state out of a unified battery getStatus reply; `None` if the
+/// charge is not known, because the device only reports levels. Those give a
+/// charge of 0 too, but only an empty battery is also critical.
 ///
 /// # Errors
 ///
@@ -596,14 +600,17 @@ pub fn encode_set_rate(rate: PollingRate) -> [u8; 1] {
 /// above 100 % or the charging status is not one the doc lists.
 // [0] charge in percent  [1] level bits  [2] charging status (0 discharging,
 // 1 charging, 2 charging slowly, 3 full, 4 error)  [3] external power
-pub fn decode_battery(params: &[u8]) -> Result<Battery> {
+pub fn decode_battery(params: &[u8]) -> Result<Option<Battery>> {
     let params = require(params, 3, "getStatus reply")?;
     let charging = match params[2] {
         1 | 2 => true,
         0..=BATTERY_STATUS_ERROR => false,
         other => return Err(protocol_error(format!("unknown charging status {other}"))),
     };
-    Battery::new(params[0], charging)
+    if params[0] == 0 && params[1] & BATTERY_LEVEL_CRITICAL == 0 {
+        return Ok(None);
+    }
+    Battery::new(params[0], charging).map(Some)
 }
 
 /// Reads the onboard mode out of a getOnboardMode reply.
@@ -1532,17 +1539,31 @@ mod tests {
 
         let battery = decode_battery(&params_of(&report)).unwrap();
 
-        assert_eq!(battery, Battery::new(91, false).unwrap());
+        assert_eq!(battery, Some(Battery::new(91, false).unwrap()));
     }
 
     #[test]
     fn decode_battery_charging_statuses_are_charging_only_for_1_and_2() {
         // Built here: statuses from the doc (0 discharging, 1 charging,
         // 2 charging slowly, 3 full, 4 error), 50 % each.
-        let charging =
-            [0, 1, 2, 3, 4].map(|status| decode_battery(&[50, 0x04, status, 0]).unwrap().charging);
+        let charging = [0, 1, 2, 3, 4].map(|status| {
+            let battery = decode_battery(&[50, 0x04, status, 0]).unwrap();
+            battery.unwrap().charging
+        });
 
         assert_eq!(charging, [false, true, true, false, false]);
+    }
+
+    #[test]
+    fn decode_battery_without_a_charge_is_unknown_unless_critical() {
+        // Built here: charge 0 with each level bit of the doc, and with none.
+        for level in [0x00, 0x02, 0x04, 0x08] {
+            assert_eq!(decode_battery(&[0, level, 0]).unwrap(), None, "{level}");
+        }
+        assert_eq!(
+            decode_battery(&[0, 0x01, 0]).unwrap(),
+            Some(Battery::new(0, false).unwrap())
+        );
     }
 
     #[test]

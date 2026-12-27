@@ -469,7 +469,8 @@ impl<T: Transport> LogitechMouse<T> {
                 function: BATTERY_EVENT,
                 params,
             } if Some(feature_index) == self.features.battery => {
-                decode_battery(&params).ok().map(DeviceEvent::Battery)
+                let battery = decode_battery(&params).ok()?;
+                Some(battery.map_or(DeviceEvent::BatteryUnknown, DeviceEvent::Battery))
             }
             Notification::Event { .. } => None,
         }
@@ -583,7 +584,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             return Ok(None);
         };
         let reply = self.request(battery, BATTERY_GET_STATUS, &[])?;
-        decode_battery(&reply.params).map(Some)
+        decode_battery(&reply.params)
     }
 
     fn take_control(&mut self) -> Result<()> {
