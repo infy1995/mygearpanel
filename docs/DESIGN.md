@@ -195,6 +195,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
+| one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |

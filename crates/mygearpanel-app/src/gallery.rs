@@ -12,7 +12,7 @@ use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton, Label,
     LevelChart, LevelLine, LevelPoint, MapPart, NavItem, PartMap, PixelScreen, ProgressBar,
-    Readout, RingGauge, Sidebar, StatTile, Switch, Tabs, Tile, Tiles, Toggles,
+    Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -23,6 +23,9 @@ use crate::setting_rows::warning;
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
+
+/// Number of bars of the sample [`Steps`].
+const LEVELS: usize = 5;
 
 /// Frequencies of the bands of the sample [`Equalizer`], in hertz.
 const FREQUENCIES: [u16; 5] = [63, 250, 1000, 1600, 16000];
@@ -62,6 +65,8 @@ pub struct Gallery {
     pub polling_rate: usize,
     /// Value of the sample sensitivity slider.
     pub sensitivity: u32,
+    /// Chosen bar of the sample steps.
+    pub level: usize,
     /// Whether the sample switch is on.
     pub switch: bool,
     /// Whether the sample explanation is open.
@@ -80,6 +85,7 @@ impl Default for Gallery {
             dpi: 2,
             polling_rate: 3,
             sensitivity: 1600,
+            level: 2,
             switch: false,
             help: false,
             swatch: 3,
@@ -101,6 +107,8 @@ pub enum GalleryMsg {
     SelectPollingRate(usize),
     /// The sensitivity slider was released at a value.
     SetSensitivity(u32),
+    /// A bar of the sample steps was picked.
+    SelectLevel(usize),
     /// The sample switch was clicked.
     ToggleSwitch,
     /// The help button of a sample card was clicked.
@@ -141,6 +149,7 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
         GalleryMsg::SelectPollingRate(index) => {
             (index, PollingRate::ALL.len(), &mut gallery.polling_rate)
         }
+        GalleryMsg::SelectLevel(index) => (index, LEVELS, &mut gallery.level),
         GalleryMsg::SelectSwatch(index) => (index, SWATCH_COLORS.len(), &mut gallery.swatch),
     };
     if index < count {
@@ -182,6 +191,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
+            section("Steps", steps(gallery)),
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
             section("ColorSwatch", color_swatches(gallery)),
@@ -438,6 +448,18 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     ])
 }
 
+/// Returns rising bars and their disabled look.
+fn steps(gallery: &Gallery) -> Element<Msg> {
+    let bars = |enabled| {
+        let bars = Steps::new(gallery.level, LEVELS, |level| {
+            gallery_msg(GalleryMsg::SelectLevel(level))
+        });
+        // Both are on one row, so they need keys of their own.
+        Element::from(bars.enabled(enabled)).key(enabled)
+    };
+    Element::row(vec![bars(true), bars(false)]).spacing(Space::L)
+}
+
 /// Returns clickable sample color swatches followed by a disabled one.
 fn color_swatches(gallery: &Gallery) -> Element<Msg> {
     let mut items: Vec<Element<Msg>> = SWATCH_COLORS
@@ -665,6 +687,16 @@ mod tests {
         update(&mut gallery, GalleryMsg::SelectSwatch(1));
 
         assert_eq!(gallery.swatch, 1);
+    }
+
+    #[test]
+    fn gallery_update_selects_level() {
+        let mut gallery = Gallery::default();
+
+        update(&mut gallery, GalleryMsg::SelectLevel(4));
+        update(&mut gallery, GalleryMsg::SelectLevel(LEVELS));
+
+        assert_eq!(gallery.level, 4);
     }
 
     #[test]
