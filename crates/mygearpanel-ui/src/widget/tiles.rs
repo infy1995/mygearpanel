@@ -1,10 +1,11 @@
 //! Tiles of which one is chosen, each with a picture over its name.
 
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
-use crate::element::{Draw, Element, Length, State};
+use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
+use crate::widget::span_row::{self, SpanRow};
 
 /// Narrower than a control: the tiles of a small window stand close together.
 const PADDING: Space = Space::Xs;
@@ -32,6 +33,8 @@ enum Picture {
     Icon(Glyph),
     /// Small fields side by side, like a row of lit keys.
     Colors(Vec<Color>),
+    /// Spans along one time, row by row.
+    Spans(Vec<SpanRow>),
 }
 
 impl<Msg> Tile<Msg> {
@@ -48,6 +51,17 @@ impl<Msg> Tile<Msg> {
     pub fn colors(colors: Vec<Color>, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Colors(colors),
+            name: name.into(),
+            help: None,
+        }
+    }
+
+    /// Creates a tile with `rows` of spans over its `name`, for what happens one
+    /// thing after another. It is as tall as its rows need, and so are the other
+    /// tiles of its row.
+    pub fn spans(rows: Vec<SpanRow>, name: impl Into<String>) -> Self {
+        Self {
+            picture: Picture::Spans(rows),
             name: name.into(),
             help: None,
         }
@@ -159,7 +173,9 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
                 text: tile.name,
                 enabled,
             });
-            let face = Self::column(vec![Self::row(top), name])
+            // The sign stays in the corner beside a tall picture.
+            let top = Self::row(top).align(Align::Start);
+            let face = Self::column(vec![top, name])
                 .padding(PADDING, PADDING)
                 .background(Face {
                     selected: is_selected,
@@ -219,7 +235,8 @@ impl Draw for Face {
     }
 }
 
-/// The picture of a tile, as tall as a [`HelpButton`] beside it.
+/// The picture of a tile: as tall as a [`HelpButton`] beside it, except for spans,
+/// which take the height of their rows.
 #[derive(Debug, Clone)]
 struct PictureFace {
     picture: Picture,
@@ -247,9 +264,14 @@ impl PictureFace {
 }
 
 impl Draw for PictureFace {
-    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        let padding = 2.0 * theme.spacing.get(PADDING);
+        if let Picture::Spans(rows) = &self.picture {
+            let rows = span_row::measure(rows, text, theme);
+            return Size::new(rows.width + padding, rows.height + padding);
+        }
         let size = theme.metrics.icon_size;
-        Size::new(size, size + 2.0 * theme.spacing.get(PADDING))
+        Size::new(size, size + padding)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
@@ -259,6 +281,11 @@ impl Draw for PictureFace {
                 canvas.icon(*icon, rect, theme.metrics.icon_size, color);
             }
             Picture::Colors(colors) => self.paint_colors(colors, rect, canvas, theme),
+            Picture::Spans(rows) => {
+                let padding = theme.spacing.get(PADDING);
+                let rect = rect.inset(padding, padding);
+                span_row::paint(rows, self.enabled, rect, canvas, theme);
+            }
         }
     }
 }
@@ -307,6 +334,7 @@ mod tests {
     use super::*;
     use crate::canvas::DrawCall;
     use crate::geometry::Point;
+    use crate::widget::Span;
     use crate::widget::test_support::{message_at, render};
 
     const SIZE: Size = Size::new(208.0, 120.0);
@@ -485,5 +513,70 @@ mod tests {
 
         assert_eq!(at(&usable), Some(2));
         assert_eq!(at(&disabled), None);
+    }
+
+    /// Returns a tile with spans and one with an icon, both with help, with tile
+    /// `selected` chosen.
+    fn timed(selected: usize) -> Tiles<u8> {
+        let rows = vec![
+            SpanRow::new(vec![Span::new(0.0, 0.5)]).name("A"),
+            SpanRow::new(vec![Span::new(0.25, 0.75)]).name("D"),
+            SpanRow::new(vec![Span::new(0.0, 1.0)]).result(),
+        ];
+        let spans = Tile::spans(rows, "Latest").help(HelpButton::new("Why", false, 10));
+        let icon = Tile::new(Glyph::LOCK, "Lock").help(HelpButton::new("Why", false, 11));
+        Tiles::new([(spans, 0), (icon, 1)], 2, selected)
+    }
+
+    #[test]
+    fn tile_with_spans_is_taller_and_the_tiles_of_its_row_are_as_tall() {
+        let (element, _) = render(timed(9), Size::new(400.0, 200.0), None);
+        let (plain, _) = render(tiles(9), SIZE, None);
+
+        let [spans, icon] = [0, 1].map(|at| element.children()[at].rect());
+
+        assert_eq!(spans.height, icon.height);
+        assert!(spans.height > plain.children()[0].rect().height);
+    }
+
+    #[test]
+    fn tile_with_spans_shows_them_over_its_name_in_every_state() {
+        let size = Size::new(400.0, 200.0);
+        let colors = Theme::dark().colors;
+        for (selected, enabled) in [(9, true), (0, true), (0, false)] {
+            let tiles = || timed(selected).enabled(enabled);
+            let result = if enabled {
+                colors.accent
+            } else {
+                colors.text_muted
+            };
+
+            let (element, canvas) = render(tiles(), size, None);
+            let center = element.children()[0].rect().center();
+            let hovered = render(tiles(), size, Some(center)).1;
+
+            assert_eq!(canvas.texts(), ["A", "D", "Latest", "Lock"]);
+            assert!(canvas.fill_colors().contains(&result));
+            assert!(hovered.fill_colors().contains(&result));
+            // A disabled tile does not answer the mouse.
+            assert!(!canvas.fill_colors().contains(&colors.control_hover));
+            assert_eq!(
+                hovered.fill_colors().contains(&colors.control_hover),
+                enabled
+            );
+        }
+    }
+
+    #[test]
+    fn help_of_a_tile_with_spans_stays_in_its_corner() {
+        let (element, _) = render(timed(9), Size::new(400.0, 200.0), None);
+        let tile = &element.children()[0];
+
+        let sign = tile.children()[0].children()[1].rect();
+
+        assert_eq!(sign.y, tile.children()[0].rect().y);
+        assert_eq!(message_at(&element, sign.center()), Some(10));
+        let below = Point::new(sign.center().x, sign.bottom() + 1.0);
+        assert_eq!(message_at(&element, below), Some(0));
     }
 }

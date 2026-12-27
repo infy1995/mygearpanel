@@ -18,7 +18,8 @@ const FIRST: f32 = 0.35;
 /// Height of the last bar as a part of a control.
 const LAST: f32 = 0.75;
 
-/// Bars that rise from left to right; those up to the chosen one are filled.
+/// Bars that rise from left to right; those up to the chosen one are filled, and
+/// none while [no bar is chosen](Steps::chosen).
 ///
 /// For a few levels without a number that means something to the user; one with
 /// a unit belongs on a [`Slider`](crate::widget::Slider). Clicking or dragging
@@ -42,11 +43,21 @@ impl<Msg> Steps<Msg> {
         Self {
             face: Face {
                 position: position.min(count - 1),
+                chosen: true,
                 count,
                 enabled: true,
             },
             on_change: Rc::new(on_change),
         }
+    }
+
+    /// Returns the steps with a chosen bar (the default) or without one, for a
+    /// level that is not known: no bar is filled, and the first click or arrow key
+    /// picks one. An arrow or page key picks the first bar, End the last one.
+    #[must_use]
+    pub const fn chosen(mut self, chosen: bool) -> Self {
+        self.face.chosen = chosen;
+        self
     }
 
     /// Returns the steps enabled (the default) or disabled.
@@ -68,7 +79,7 @@ impl<Msg: 'static> From<Steps<Msg>> for Element<Msg> {
             .on_adjust(move |adjust| {
                 let new = face.adjusted(adjust);
                 let is_picked = matches!(adjust, Adjust::To(_));
-                (is_picked || new != face.position).then(|| on_change(new))
+                (is_picked || !face.chosen || new != face.position).then(|| on_change(new))
             })
             .once_per_press()
     }
@@ -78,6 +89,8 @@ impl<Msg: 'static> From<Steps<Msg>> for Element<Msg> {
 #[derive(Debug, Clone, Copy)]
 struct Face {
     position: usize,
+    /// Whether the bar at `position` is chosen; otherwise none is.
+    chosen: bool,
     count: usize,
     enabled: bool,
 }
@@ -88,6 +101,7 @@ impl Face {
         let last = self.count - 1;
         match adjust {
             Adjust::To(fraction) => self.at_fraction(fraction),
+            Adjust::Step(_) | Adjust::Page(_) if !self.chosen => 0,
             Adjust::Step(steps) | Adjust::Page(steps) => {
                 let steps = isize::try_from(steps).unwrap_or(0);
                 self.position.saturating_add_signed(steps).min(last)
@@ -119,14 +133,23 @@ impl Draw for Face {
         let colors = &theme.colors;
         let shown = state
             .drag
-            .map_or(self.position, |fraction| self.at_fraction(fraction));
+            .map(|fraction| self.at_fraction(fraction))
+            .or(self.chosen.then_some(self.position));
         let fill = thumb_color(self.enabled, colors, state);
         let highest = theme.metrics.control_height * LAST;
         let bottom = rect.y + rect.height.midpoint(highest);
         for bar in 0..self.count {
             let height = highest * (FIRST + (1.0 - FIRST) * part_of(bar, self.count - 1));
             let place = Rect::new(rect.x + left_of(bar), bottom - height, BAR, height);
-            let color = if bar <= shown { fill } else { colors.track };
+            let is_filled = shown.is_some_and(|shown| bar <= shown);
+            let color = if is_filled {
+                fill
+            } else if self.chosen || self.enabled {
+                colors.track
+            } else {
+                // No filled bar tells disabled steps apart, so all of them fade.
+                colors.surface.mix(colors.track, 0.5)
+            };
             canvas.fill_rect(place, theme.radii.small, Fill::Solid(color));
         }
     }
@@ -246,5 +269,47 @@ mod tests {
 
         assert_eq!(bars(steps(9)), bars(steps(4)));
         assert!((measure(&one.into()).width - BAR).abs() < 0.01);
+    }
+
+    #[test]
+    fn steps_without_a_chosen_bar_fill_none() {
+        let colors = Theme::dark().colors;
+
+        let shown: Vec<_> = bars(steps(2).chosen(false))
+            .iter()
+            .map(|&(_, color)| color)
+            .collect();
+
+        assert_eq!(shown, [colors.track; 5]);
+    }
+
+    #[test]
+    fn steps_without_a_chosen_bar_take_one_with_the_first_key_or_click() {
+        let (element, _) = render(steps(2).chosen(false), SIZE, None);
+
+        assert_eq!(adjust_by(&element, Adjust::Step(1)), Some(0));
+        assert_eq!(adjust_by(&element, Adjust::Step(-1)), Some(0));
+        assert_eq!(adjust_by(&element, Adjust::Page(1)), Some(0));
+        assert_eq!(adjust_by(&element, Adjust::First), Some(0));
+        assert_eq!(adjust_by(&element, Adjust::Last), Some(4));
+        let third = bars(steps(2))[2].0.center();
+        assert_eq!(adjust_at(&element, third), Some(2));
+    }
+
+    #[test]
+    fn steps_with_a_chosen_bar_are_as_before() {
+        assert_eq!(bars(steps(2).chosen(true)), bars(steps(2)));
+    }
+
+    #[test]
+    fn steps_disabled_without_a_chosen_bar_are_muted() {
+        let colors = Theme::dark().colors;
+
+        let shown: Vec<_> = bars(steps(2).chosen(false).enabled(false))
+            .iter()
+            .map(|&(_, color)| color)
+            .collect();
+
+        assert_eq!(shown, [colors.surface.mix(colors.track, 0.5); 5]);
     }
 }
