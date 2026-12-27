@@ -422,7 +422,7 @@ mod tests {
         let text = problem_text(DeviceProblem::Failed(failure), Language::English.strings());
 
         assert!(text.ends_with(
-            "The settings of the keyboard could not be saved first, so nothing was changed."
+            "The settings of the device could not be saved first, so nothing was changed."
         ));
     }
 

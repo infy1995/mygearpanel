@@ -380,7 +380,7 @@ pub struct Strings {
     pub reason_protocol: &'static str,
     /// Why a device failed: "Windows could not talk to the device."
     pub reason_transport: &'static str,
-    /// Why a keyboard was not changed: "The settings of the keyboard could not
+    /// Why a device was not changed: "The settings of the device could not
     /// be saved first, so nothing was changed."
     pub reason_no_backup: &'static str,
     /// The settings file has no place (APPDATA is a Windows folder

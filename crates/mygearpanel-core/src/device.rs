@@ -18,6 +18,18 @@ pub enum DeviceKind {
     Headset,
 }
 
+impl DeviceKind {
+    /// Returns the kind as one lower case word, for the names of files.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mouse => "mouse",
+            Self::Keyboard => "keyboard",
+            Self::Headset => "headset",
+        }
+    }
+}
+
 /// Static information that identifies a device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
