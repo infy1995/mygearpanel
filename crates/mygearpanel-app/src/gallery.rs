@@ -373,11 +373,11 @@ fn level_chart(strings: &Strings) -> Element<Msg> {
             .map(|&(along, level)| LevelPoint { along, level })
             .collect()
     };
-    let used = points(&[(0.0, 58.0), (0.12, 41.0), (0.22, 32.0), (0.36, 9.0)]);
-    let charged = points(&[(0.36, 9.0), (0.4, 100.0)]);
-    let used_again = points(&[(0.4, 100.0), (0.52, 86.0), (0.6, 80.0)]);
-    let rested = points(&[(0.6, 80.0), (0.72, 79.0)]);
-    let last = points(&[(0.84, 70.0), (0.93, 61.0), (1.0, 54.0)]);
+    let used = points(&[(0.0, 58.0), (0.1, 41.0), (0.18, 32.0), (0.29, 9.0)]);
+    let charged = points(&[(0.29, 9.0), (0.32, 100.0)]);
+    let used_again = points(&[(0.32, 100.0), (0.42, 86.0), (0.48, 80.0)]);
+    let rested = points(&[(0.48, 80.0), (0.58, 79.0)]);
+    let last = points(&[(0.67, 70.0), (0.74, 61.0), (0.8, 54.0)]);
     let days = (0_u8..).zip(strings.weekdays);
     let chart = LevelChart::new()
         .line(LevelLine::Used, used)
@@ -385,6 +385,8 @@ fn level_chart(strings: &Strings) -> Element<Msg> {
         .line(LevelLine::Used, used_again)
         .line(LevelLine::Rested, rested)
         .line(LevelLine::Used, last)
+        .now(0.8, strings.now)
+        .expected(points(&[(0.8, 54.0), (1.0, 33.0)]))
         .low(20, strings.battery_low)
         .on_hover(|along| Readout {
             level: Some(50.0),
@@ -393,10 +395,7 @@ fn level_chart(strings: &Strings) -> Element<Msg> {
     let chart = days.fold(chart, |chart, (day, name)| {
         chart.time(f32::from(day) / 7.0, name)
     });
-    Card::new()
-        .title(strings.battery)
-        .child(chart.time(1.0, strings.now))
-        .into()
+    Card::new().title(strings.battery).child(chart).into()
 }
 
 /// Returns an equalizer and its disabled look.

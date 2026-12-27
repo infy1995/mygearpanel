@@ -69,6 +69,8 @@ type ReadAt = Rc<dyn Fn(f32) -> Readout>;
 pub struct LevelChart {
     lines: Vec<(LevelLine, Vec<LevelPoint>)>,
     times: Vec<(f32, String)>,
+    now: Option<(f32, String)>,
+    expected: Vec<LevelPoint>,
     low: Option<(f32, String)>,
     read_at: Option<ReadAt>,
 }
@@ -80,6 +82,8 @@ impl LevelChart {
         Self {
             lines: Vec::new(),
             times: Vec::new(),
+            now: None,
+            expected: Vec::new(),
             low: None,
             read_at: None,
         }
@@ -92,8 +96,24 @@ impl LevelChart {
         self
     }
 
+    /// Adds a dashed line through `points`, from now to the right: how the level is
+    /// expected to go on.
+    #[must_use]
+    pub fn expected(mut self, points: Vec<LevelPoint>) -> Self {
+        self.expected = points;
+        self
+    }
+
+    /// Puts now, called `name`, at `along` (0.0 to 1.0) instead of the right end.
+    /// Its name is always there.
+    #[must_use]
+    pub fn now(mut self, along: f32, name: impl Into<String>) -> Self {
+        self.now = Some((along, name.into()));
+        self
+    }
+
     /// Names the time `along` (0.0 to 1.0) below the chart. A name with no room
-    /// beside the one after it is left out.
+    /// beside now or the one after it is left out.
     #[must_use]
     pub fn time(mut self, along: f32, name: impl Into<String>) -> Self {
         self.times.push((along, name.into()));
@@ -157,22 +177,37 @@ impl LevelChart {
 
     fn paint_times(&self, plot: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
         let style = theme.text_style(TextRole::Caption);
-        // From the right, because the last one, now, matters the most.
-        let mut free_until = plot.right() + TIMES_GAP;
-        for (along, name) in self.times.iter().rev() {
+        // Where a name was written, with the space around it.
+        let mut taken: Vec<(f32, f32)> = Vec::new();
+        for (along, name) in self.now.iter().chain(self.times.iter().rev()) {
             let x = x_of(*along, plot);
             let size = canvas.measure_text(name, &style, f32::INFINITY);
             let left = (x - size.width / 2.0).min(plot.right() - size.width);
-            if left < plot.x - LEVELS_WIDTH || left + size.width + TIMES_GAP > free_until {
+            let right = left + size.width;
+            let is_free = |&(from, to): &(f32, f32)| right <= from || left >= to;
+            if left < plot.x - LEVELS_WIDTH || !taken.iter().all(is_free) {
                 continue;
             }
-            free_until = left;
+            taken.push((left - TIMES_GAP, right + TIMES_GAP));
             let y = plot.bottom() + TIMES_HEIGHT - size.height;
             canvas.text(name, Rect::new(left, y, size.width, size.height), &style);
             let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
             let end = Point::new(x, plot.bottom() + 4.0);
             canvas.line(Point::new(x, plot.bottom()), end, stroke);
         }
+    }
+
+    fn paint_expected(&self, plot: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        if self.expected.is_empty() {
+            return;
+        }
+        let points: Vec<Point> = self
+            .expected
+            .iter()
+            .map(|&point| place(point, plot))
+            .collect();
+        let stroke = Stroke::solid(theme.colors.text_muted, LINE_WIDTH);
+        canvas.polyline(&points, stroke.dashed(Dash { on: 4.0, off: 4.0 }));
     }
 
     fn paint_line(
@@ -214,12 +249,13 @@ impl LevelChart {
         }
     }
 
-    /// Marks the newest level, if it is still so at the right end.
+    /// Marks the newest level, if it is still so now.
     fn paint_end(&self, plot: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
         let Some((line, points)) = self.lines.last() else {
             return;
         };
-        let Some(&last) = points.last().filter(|point| point.along >= 1.0) else {
+        let now = self.now.as_ref().map_or(1.0, |(along, _)| *along);
+        let Some(&last) = points.last().filter(|point| point.along >= now) else {
             return;
         };
         let is_low = self.low.as_ref().is_some_and(|(low, _)| last.level <= *low);
@@ -284,6 +320,8 @@ impl fmt::Debug for LevelChart {
         f.debug_struct("LevelChart")
             .field("lines", &self.lines)
             .field("times", &self.times)
+            .field("now", &self.now)
+            .field("expected", &self.expected)
             .field("low", &self.low)
             .finish_non_exhaustive()
     }
@@ -301,6 +339,7 @@ impl Draw for LevelChart {
         for (line, points) in &self.lines {
             self.paint_line(*line, points, plot, canvas, theme);
         }
+        self.paint_expected(plot, canvas, theme);
         self.paint_low(plot, canvas, theme);
         self.paint_end(plot, canvas, theme);
         if let Some(pointer) = state.pointer {
@@ -524,6 +563,83 @@ mod tests {
         }
         let (_, canvas) = render::<u8>(chart, SIZE, None);
         assert!(!canvas.texts().contains(&"0.50"));
+    }
+
+    #[test]
+    fn level_chart_draws_what_is_expected_dashed_and_without_an_area() {
+        let theme = Theme::dark();
+        let chart = LevelChart::new()
+            .line(LevelLine::Used, vec![at(0.0, 80.0), at(0.5, 50.0)])
+            .now(0.5, "Now")
+            .expected(vec![at(0.5, 50.0), at(1.0, 0.0)])
+            .low(20, "Low");
+
+        let (_, canvas) = render::<u8>(chart, SIZE, None);
+
+        let expected = vec![Point::new(132.0, 108.0), Point::new(232.0, 208.0)];
+        assert!(canvas.calls().iter().any(|call| matches!(
+            call,
+            DrawCall::Polyline { points, stroke }
+                if *points == expected
+                    && stroke.dash.is_some()
+                    && stroke.color == theme.colors.text_muted
+        )));
+        let areas = canvas.calls().iter();
+        let areas = areas.filter(|call| matches!(call, DrawCall::FillArea { .. }));
+        assert_eq!(areas.count(), 1);
+    }
+
+    #[test]
+    fn level_chart_marks_the_newest_level_only_when_it_is_from_now() {
+        let theme = Theme::dark();
+        for (end, now, is_marked) in [
+            (1.0, None, true),
+            (0.8, None, false),
+            (0.8, Some(0.8), true),
+            (0.7, Some(0.8), false),
+        ] {
+            let mut chart = LevelChart::new();
+            chart = chart.line(LevelLine::Used, vec![at(0.0, 80.0), at(end, 50.0)]);
+            if let Some(now) = now {
+                chart = chart.now(now, "Now");
+            }
+
+            let (_, canvas) = render::<u8>(chart, SIZE, None);
+
+            let dot = canvas.calls().iter().find_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. }
+                    if *fill == Fill::Solid(theme.colors.accent) =>
+                {
+                    Some(rect.x + rect.width / 2.0)
+                }
+                _ => None,
+            });
+            assert_eq!(dot.is_some(), is_marked, "{end} {now:?}");
+            assert!(dot.is_none_or(|x| (x - 32.0 - 200.0 * end).abs() < 0.01));
+        }
+    }
+
+    #[test]
+    fn level_chart_leaves_out_a_time_beside_now() {
+        let chart = LevelChart::new()
+            .time(0.2, "Mon")
+            .time(0.68, "Tue")
+            .time(0.75, "Wed")
+            .time(0.98, "Thu")
+            .now(0.7, "Now");
+
+        let (_, canvas) = render::<u8>(chart, SIZE, None);
+
+        let texts = canvas.texts();
+        assert!(
+            ["Mon", "Now", "Thu"]
+                .iter()
+                .all(|name| texts.contains(name))
+        );
+        assert!(
+            !texts.contains(&"Tue") && !texts.contains(&"Wed"),
+            "{texts:?}"
+        );
     }
 
     #[test]
