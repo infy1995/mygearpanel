@@ -48,9 +48,22 @@ fn crash_text(crash: &PanicHookInfo<'_>) -> String {
     )
 }
 
+/// Starts of messages of the standard library whose quotes hold nothing of the user.
+const KNOWN_MESSAGES: [&str; 5] = [
+    "called `Option::unwrap()` on a `None` value",
+    "called `Result::unwrap()` on an `Err` value",
+    "called `Result::unwrap_err()` on an `Ok` value",
+    "assertion `left == right` failed",
+    "assertion `left != right` failed",
+];
+
 /// Returns `message` up to its first line end or quote. What is quoted may be
-/// something the user typed, e.g. a macro, and logs are attached to bug reports.
+/// something the user typed, e.g. a macro, and logs are attached to bug reports. One of
+/// [`KNOWN_MESSAGES`] is kept whole, without what follows it.
 fn without_quotes(message: &str) -> &str {
+    if let Some(known) = KNOWN_MESSAGES.iter().find(|it| message.starts_with(**it)) {
+        return known;
+    }
     let end = message.find(['"', '\'', '`', '\n', '\r']);
     message[..end.unwrap_or(message.len())].trim_end()
 }
@@ -71,6 +84,18 @@ mod tests {
                 "byte index 1 is inside",
             ),
             ("first\nleft: 1", "first"),
+            (
+                "called `Option::unwrap()` on a `None` value",
+                "called `Option::unwrap()` on a `None` value",
+            ),
+            (
+                "called `Result::unwrap()` on an `Err` value: my secret",
+                "called `Result::unwrap()` on an `Err` value",
+            ),
+            (
+                "assertion `left == right` failed: my secret\n  left: 1",
+                "assertion `left == right` failed",
+            ),
             ("", ""),
         ] {
             assert_eq!(without_quotes(message), expected);
