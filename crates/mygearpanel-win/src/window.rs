@@ -1244,7 +1244,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
             unsafe { SetTimer(Some(hwnd), REPAINT_TIMER, pause, None) };
         }
-        self.wait_for_picture(hwnd);
+        // After a failed paint only the repaints above are tried, a few times.
+        if self.painter.has_target() {
+            self.wait_for_picture(hwnd);
+        }
         self.wait_for_hint(hwnd);
     }
 
@@ -2111,6 +2114,7 @@ mod tests {
             TRAY_RETRY_TIMER,
             PICTURE_TIMER,
             HINT_TIMER,
+            REPAINT_TIMER,
         ];
 
         assert_eq!(HashSet::from(timers).len(), timers.len());
