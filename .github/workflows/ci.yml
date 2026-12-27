@@ -5,7 +5,8 @@
 # Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints,
 # tests and documents everything, including mygearpanel-win, on the platform we
 # ship for, builds the release executables, prints the size of the app and renders
-# screenshots. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
+# screenshots. `usage` starts that build and fails when it needs too much while
+# its window is hidden. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
 # GitHub's runners and `rustup toolchain install` without arguments installs
@@ -165,6 +166,63 @@ jobs:
             target/release/mygearpanel.exe
             target/release/mygearpanel-cli.exe
           if-no-files-found: error
+
+  # Memory and wakeups of the build made by `windows`, with simulated mice. The
+  # machine has no graphics card, so this is the cost of our own code; what the
+  # driver of a card adds is measured by hand (CONTRIBUTING.md, "Stay light").
+  usage:
+    name: memory and wakeups (Windows)
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To download the artifacts of this run and of the last one on main.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: get the build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n mygearpanel-windows -D build
+
+      # The only step that decides about the job.
+      - name: measure
+        id: measure
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target | Out-Null
+          ./scripts/usage-check.ps1 -NoGraphicsCard -Runs 7 -Seconds 5 -Json target/usage.json -Exe build/mygearpanel.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && steps.measure.outcome != 'skipped' }}
+        with:
+          name: usage
+          path: target/usage.json
+          if-no-files-found: ignore
+
+      # Only pushes count: a fork can have a branch called main too. Without the
+      # values (none yet, or expired) the summary shows "-".
+      - name: get the values of main
+        if: ${{ !cancelled() && steps.measure.outcome != 'skipped' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh run list -R $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          if ($run) { gh run download $run -R $env:GITHUB_REPOSITORY -n usage -D main }
+          if (-not (Test-Path main/usage.json)) { '::notice::No values of main to compare with.' }
+          exit 0
+
+      - name: usage summary
+        if: ${{ !cancelled() && steps.measure.outcome != 'skipped' }}
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/usage-summary.ps1 -Current target/usage.json -Main main/usage.json >> $env:GITHUB_STEP_SUMMARY
 
   # The workspace must build with the oldest Rust it promises to support:
   # `rust-version` in Cargo.toml. RUSTUP_TOOLCHAIN overrides

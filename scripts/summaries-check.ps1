@@ -1,5 +1,5 @@
-# Checks the scripts that write the summaries of CI (test-summary.ps1) with
-# short sample logs. Prints each case that fails and exits with 1 if any does.
+# Checks the scripts that write the summaries of CI (test-summary.ps1, usage-summary.ps1)
+# with short sample logs. Prints each case that fails and exits with 1 if any does.
 #
 # Usage (from PowerShell 5.1 or 7, in the repository):
 #   .\scripts\summaries-check.ps1
@@ -109,6 +109,41 @@ test result: ok. 3 passed; 0 failed; 0 ignored; $end 0.00s
 "@
     Test-Summary 'tests: a crashed test program' { Get-TestSummary $crashedLog } `
         -Has $red, '`mygearpanel-win` did not finish' -Lacks $green
+
+    $lateCrashLog = @"
+$running unittests src\lib.rs (target\debug\build\mygearpanel-win/e7b1a8e528f110f4\out\mygearpanel_win-e7b1a8e528f110f4.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; $end 0.00s
+$esc[1m$esc[91merror$esc[0m$esc[1m:$esc[0m test failed, to rerun pass ``-p mygearpanel-win --lib``
+"@
+    Test-Summary 'tests: a crash after the result' { Get-TestSummary $lateCrashLog } `
+        -Has $red, 'cargo reported an error' -Lacks $green
+
+    function Get-UsageSummary([string]$MainText) {
+        $now = Join-Path $script:folder 'usage.json'
+        $old = Join-Path $script:folder 'main.json'
+        [IO.File]::WriteAllText($now, '{"runs":7,"exeBytes":4194304,"hidden":{"mib":4.4,"switches":0.0},"open":{"mib":15.2,"switches":0.8},"hiddenAgain":{"mib":5.0,"switches":0.0},"after20Rounds":{"mib":7.9,"switches":0.0}}')
+        [IO.File]::WriteAllText($old, $MainText)
+        & (Join-Path $PSScriptRoot 'usage-summary.ps1') -Current $now -Main $old
+    }
+    $mainValues = '{"runs":7,"exeBytes":3145728,"hidden":{"mib":4.0,"switches":0.0},"open":{"mib":13.2,"switches":0.0},"hiddenAgain":{"mib":6.0,"switches":0.0},"after20Rounds":{"mib":7.3,"switches":0.0}}'
+    $bar = [string][char]0x2588
+    $compared = @{
+        Has = '| Hidden since the start | 4.4 MiB | 4.0 MiB | 0 | 0.0 |',
+            "| Open | 15.2 MiB | 13.2 MiB | $(Get-Sign 0x1F53A) +2.0 | 0.8 |",
+            "| Hidden again | 5.0 MiB | 6.0 MiB | $(Get-Sign 0x1F53B) -1.0 | 0.0 |",
+            '| Hidden after 20 rounds | 7.9 MiB | 7.3 MiB | 0 | 0.0 |',
+            "4.00 MiB, change: $(Get-Sign 0x1F53A) +1.00",
+            "this  $($bar * 30) 15.2", "main  $($bar * 26) 13.2", 'Median of 7'
+    }
+    Test-Summary 'usage: next to main' { Get-UsageSummary $mainValues } @compared
+    Test-Summary 'usage: Polish numbers' { Use-Culture 'pl-PL' { Get-UsageSummary $mainValues } } @compared
+    foreach ($broken in '', 'not JSON', '{}') {
+        Test-Summary "usage: values of main are '$broken'" { Get-UsageSummary $broken } `
+            -Has '| Open | 15.2 MiB | - | - | 0.8 |', 'this  ' -Lacks 'main  ', 'change:'
+    }
+    Test-Summary 'usage: not measured' {
+        & (Join-Path $PSScriptRoot 'usage-summary.ps1') -Current (Join-Path $script:folder 'none.json')
+    } -Has 'Not measured' -Lacks '| Open'
 } finally {
     Remove-Item $script:folder -Recurse -Force
 }

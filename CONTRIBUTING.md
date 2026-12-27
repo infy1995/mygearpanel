@@ -52,8 +52,10 @@ conflict, lightness wins or the owner decides.
   wakeups before and after in the pull request. Measure with the window hidden, open
   and hidden again: `scripts/usage-check.ps1` does it, and fails when a window that
   was closed still costs more than 20 MiB or 5 wakeups per second. Run it after a
-  change to background work, the window or drawing, and before a release. CI cannot:
-  its machines have no graphics card, and the driver of the card causes the wakeups.
+  change to background work, the window or drawing, and before a release. CI measures
+  every pull request too, with the limits for a machine without a graphics card (in the
+  script): that finds a timer, a leak or a heavy dependency in our own code, but not what
+  the driver of a card costs.
   The size of the executable has no limit; CI only prints it.
 
 ## Workspace layout
@@ -142,6 +144,7 @@ scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/usage-check.ps1 measures memory and wakeups of the running app
 scripts/test-summary.ps1  writes the test results of a CI job as Markdown
+scripts/usage-summary.ps1  writes memory and wakeups of a CI job as Markdown
 scripts/summaries-check.ps1  checks the scripts that write CI summaries
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
 scripts/new-contributors.ps1  lists a release's new contributors
@@ -708,10 +711,10 @@ problem instead.
 | Check | Where it runs | Run it locally |
 |-------|---------------|----------------|
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
-| The summaries of CI (numbers of tests) are right | pre-commit hook; CI `windows` | `.\scripts\summaries-check.ps1` |
+| The summaries of CI (numbers of tests, memory and wakeups) are right | pre-commit hook; CI `windows` | `.\scripts\summaries-check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size of `mygearpanel.exe`, only printed | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
-| Memory and wakeups of the app with its window hidden, open and hidden again | nowhere: needs a graphics card | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
+| Memory and wakeups of the app with its window hidden, open and hidden again | CI `usage` (Windows), without a graphics card; with one only locally | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-commit hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
