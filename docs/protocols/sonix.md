@@ -19,7 +19,7 @@ were taken from it.
 | ------ | ---------- | --------- | ---------- | ---------------------- |
 | ALU104 Onionite | cable | `0x0C45` | `0x80CC` | requests: `0xFF68:0x0061`; status: `0xFFFF:0x0001` |
 | ALU104 Onionite | receiver | `0x0C45` | `0xFEFE` | requests: `0xFF60:0x0061`; status: `0xFFFF:0x0001` |
-| ALU104 Onionite | Bluetooth LE | `0x0C45` | `0xFEFE` | no channel for settings; the battery through the standard battery service |
+| ALU104 Onionite | Bluetooth LE | `0x0C45` | `0xFEFE` | no channel for settings; the battery through the standard battery service, see "Bluetooth" |
 
 - **`0xFEFE` does not name the model**, the USB product name of the receiver
   does: this one is `ALU104 Onionite WH 2.4G` [O]. The device
@@ -274,6 +274,26 @@ but the time is not known, so it is not certain that a recording ran.
 what was left of the last reply, or zeros [O]. Twice they looked like a device info with the
 battery [C], because that had been read last.
 
+## Bluetooth
+
+The name of the device in Windows is `ALU104 WL BT1`; the number is the profile, 1 to 3. The
+product string of its HID collections is empty. All of this was observed on 2026-12-27 [O]:
+
+- **No settings.** Nothing takes requests there. The only thing used is the level (`0x2A19`)
+  of the standard battery service (`0x180F`), one byte in percent. Windows has subscribed to
+  its notifications already, so listening to them writes nothing.
+- **Awake** the keyboard notifies its level on its own: every 5 seconds in use, about every
+  10 when it lies there; the longest gap was 14.2 seconds. **Asleep** it notifies nothing,
+  but stays connected, and its HID collections stay in Windows. The first key press brings a
+  notification at once. Listening does not keep it awake: it fell asleep after its 3 minutes.
+- **After it connects** the level jumps for about 15 seconds (68, 71, 59; 68, 67, 59; 69 after
+  58), then it is steady. After waking it does not jump.
+- **When the switch leaves Bluetooth** its HID collections are gone from Windows within about
+  2 seconds. When it comes back, a listener that was kept gets the notifications again.
+
+So the driver counts the keyboard as asleep after 20 seconds without a notification and until
+the first one, and leaves out the levels of the first 15 seconds.
+
 ## Decisions
 
 - **One device.** The driver uses `0x0C45:0x80CC` on both connections.
@@ -359,8 +379,8 @@ battery [C], because that had been read last.
 
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
-  and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`
-  and the video of them on 2026-12-27
+  and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`,
+  the video of them and Bluetooth on 2026-12-27
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code

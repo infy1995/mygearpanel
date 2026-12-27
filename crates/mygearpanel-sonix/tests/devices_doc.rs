@@ -37,7 +37,7 @@ fn render(models: &[Model]) -> String {
         let name = model.name;
         let pid = model.product_id;
         rows.push(format!(
-            "| {name} | {kind} | wireless through its receiver (USB `{VENDOR_ID:04X}:{RECEIVER_PRODUCT_ID:04X}`); cable (USB `{VENDOR_ID:04X}:{pid:04X}`) | {SETTINGS} |"
+            "| {name} | {kind} | wireless through its receiver (USB `{VENDOR_ID:04X}:{RECEIVER_PRODUCT_ID:04X}`); cable (USB `{VENDOR_ID:04X}:{pid:04X}`); Bluetooth (battery only) | {SETTINGS} |"
         ));
     }
     rows.join("\n") + "\n"

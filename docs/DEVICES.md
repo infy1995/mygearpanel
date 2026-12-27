@@ -130,7 +130,7 @@ window or the page.
 <!-- devices:sonix:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`) | battery, light, sleep time |
+| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`); Bluetooth (battery only) | battery, light, sleep time |
 <!-- devices:sonix:end -->
 
 These can be changed: the light and the time after which the keyboard sleeps. The battery is
@@ -141,9 +141,16 @@ shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, 
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
-matching place. Bluetooth is not supported yet: MyGearPanel shows the keyboard as not
-connected then, or does not list it. Not possible yet either: colors for single keys, other
-work for keys, and macros. The keyboard keeps what it has of these.
+matching place. On Bluetooth the keyboard only tells its battery level: MyGearPanel shows
+that and whether the keyboard is asleep, but its settings can be neither read nor changed
+there. The page shows the ones that were read on the receiver or the cable since MyGearPanel
+was started, else none. That the keyboard sleeps on Bluetooth is seen up to 45 seconds later
+while its page is open, and up to 90 seconds later while the window is hidden. For the first
+15 seconds after it connects its level is not shown, because it jumps then. The
+`mygearpanel-cli` command does not list it on Bluetooth.
+
+Not possible yet: colors for single keys, other work for keys, and macros. The keyboard
+keeps what it has of these.
 
 Every change of the light makes the keyboard blink once. It does not tell its color, so
 MyGearPanel remembers the one that it has set last. While the light has one color and

@@ -504,11 +504,22 @@ still to be done by hand.
       single keyboard says "Cable" and charges, with the receiver plugged in and without
       it. Change the sleep time there too: set to 1 minute it stays lit for longer than
       that and stays connected. Set it back.
-    - *Bluetooth.* Move the switch to Bluetooth with the receiver plugged in: the keyboard
-      is listed as not connected with the notice, not twice. Without the receiver it is
-      not connected too, and gone from the list after ten minutes. Back on 2.4G it is
-      connected again without a click.
-    - With the keyboard awake and untouched, and while it sleeps, MyGearPanel stays at 0 %
+    - *Bluetooth.* Pair the keyboard in Windows first. With the page "Lighting" open and the
+      receiver plugged in, move the switch to Bluetooth and press a key: the same single
+      keyboard says "Bluetooth" without a click. Its last percentage stays and is replaced
+      15 to 30 seconds later. The light and the sleep time are shown as before, cannot be
+      changed, and a note asks for the cable or the receiver. The tab "Battery" has no note.
+    - *Sleep on Bluetooth.* Leave the keyboard alone until its light goes out: 30 to 45
+      seconds later its page says that it does not answer. Hide and show the window and open
+      its page again: it stays so. A key press makes it connected at once. With the window
+      hidden, its widget may take 90 seconds to show that it sleeps.
+    - *Start on Bluetooth.* Start MyGearPanel with the keyboard awake on Bluetooth: it is
+      connected within 15 seconds, its level follows about 15 seconds later, and no effect is
+      chosen on "Lighting". Start it with the keyboard asleep: not connected until a key press.
+    - *From Bluetooth.* Move the switch to 2.4G and to the cable: each is shown without a
+      click, and the settings can be changed again. Turn Bluetooth off in Windows while the
+      keyboard uses it: not connected.
+    - With the keyboard awake and untouched, on the receiver and on Bluetooth, and while it sleeps, MyGearPanel stays at 0 %
       CPU in Task Manager, unless the moving drawing on the tab "Lighting" is in view. Note the
       load with it, and that it falls to 0 % on another tab and with the window minimized.
       Another receiver or keyboard with the vendor ID `0C45`, if there is one, is not listed.
@@ -566,4 +577,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, and 10-band ±12 dB game/microphone equalizers and presets verified |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; not yet run: the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |

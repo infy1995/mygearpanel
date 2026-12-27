@@ -49,7 +49,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
 - **transports**: implementations of `Transport`. `mygearpanel-win` holds the
   Windows HID transports and is the only place that opens devices:
   `HidTransport` for one HID collection, `HidInterfaceTransport` for all
-  collections of one interface. A separate `mygearpanel-hid` crate comes only if
+  collections of one interface, `BluetoothBattery` for the battery level that a
+  device on Bluetooth LE notifies. A separate `mygearpanel-hid` crate comes only if
   a second platform needs it. `MockTransport` (in core, behind the `testing`
   feature) records writes and replays answers for tests.
 - **drivers**: one crate per vendor protocol (e.g. Logitech HID++ 2.0,
