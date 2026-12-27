@@ -188,7 +188,7 @@ fn dpi_card(
         return None;
     }
     let key = view.key;
-    let has_xy = view.capabilities.dpi_xy && view.supported.contains(&SettingKind::DpiXy);
+    let has_xy = view.supported.contains(&SettingKind::DpiXy);
     let separate = has_xy && (separate_xy || x != y);
     let presets: Vec<u32> = DPI_PRESETS
         .into_iter()
@@ -285,7 +285,7 @@ fn lift_off_card(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    if !view.capabilities.lift_off || !view.supported.contains(&SettingKind::LiftOff) {
+    if !view.supported.contains(&SettingKind::LiftOff) {
         return None;
     }
     let current = view.settings.iter().find_map(|setting| match setting {

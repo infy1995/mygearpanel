@@ -354,7 +354,7 @@ fn connect_in_host_mode_does_not_write_onboard_mode() {
     assert_eq!(dpi.get(0), Some(Dpi::new(100).unwrap()));
     assert_eq!(dpi.segments()[8].to, 44_000);
     assert_eq!(capabilities.polling_rates, PollingRate::ALL.to_vec());
-    assert!(capabilities.lift_off && capabilities.dpi_xy && capabilities.battery);
+    assert!(capabilities.battery);
     assert_eq!(
         mouse.supported_settings(),
         [

@@ -314,17 +314,15 @@ pub struct LightingCapabilities {
     pub brightness: BrightnessControl,
 }
 
-/// The settings a device supports and the limits of each.
+/// The limits of the settings a device supports, and what it has besides
+/// settings. Which settings it has is said only by
+/// [`Device::supported_settings`](crate::Device::supported_settings).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
     /// DPI values, or `None` if DPI cannot be changed.
     pub dpi: Option<DpiRange>,
     /// Polling rates the connection in use accepts.
     pub polling_rates: Vec<PollingRate>,
-    /// Whether lift-off distance can be changed.
-    pub lift_off: bool,
-    /// Whether DPI can be set separately for X and Y.
-    pub dpi_xy: bool,
     /// Whether the device reports a battery.
     pub battery: bool,
     /// Monochrome OLED display dimensions, or `None` if the device has none.

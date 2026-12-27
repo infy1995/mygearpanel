@@ -82,8 +82,6 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
             capabilities: Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: model.battery,
                 oled: model.oled,
                 lighting: model.lighting,
@@ -465,8 +463,6 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
         Ok(Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery: self.has_battery,
             oled: None,
             lighting: None,

@@ -164,8 +164,6 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         Ok(Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery: true,
             oled: None,
             lighting: None,

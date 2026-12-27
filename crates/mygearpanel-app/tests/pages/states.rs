@@ -801,8 +801,6 @@ pub fn steelseries_keyboard() -> DeviceView {
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery: false,
             oled: Some(OledSpec {
                 width: 128,

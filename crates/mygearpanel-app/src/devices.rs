@@ -3197,8 +3197,6 @@ mod tests {
                 return Ok(Capabilities {
                     dpi: None,
                     polling_rates: Vec::new(),
-                    lift_off: false,
-                    dpi_xy: false,
                     battery: false,
                     oled: None,
                     lighting: None,
@@ -3226,8 +3224,6 @@ mod tests {
                     Connection::Wireless => vec![PollingRate::Hz1000, PollingRate::Hz8000],
                     Connection::Wired => vec![PollingRate::Hz1000],
                 },
-                lift_off: true,
-                dpi_xy: true,
                 battery: true,
                 oled: None,
                 lighting: None,
@@ -3388,8 +3384,6 @@ mod tests {
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: Some(mygearpanel_core::OledSpec {
                     width: 128,
@@ -7087,8 +7081,6 @@ mod tests {
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: None,
                 lighting: Some(mygearpanel_core::LightingCapabilities {
@@ -7337,8 +7329,6 @@ mod tests {
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: true,
                 oled: None,
                 lighting: None,
@@ -8002,8 +7992,6 @@ mod tests {
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: PollingRate::ALL.to_vec(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: None,
                 lighting: Some(mygearpanel_core::LightingCapabilities {
@@ -11997,8 +11985,6 @@ mod tests {
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: true,
                 oled: None,
                 lighting: Some(mygearpanel_core::LightingCapabilities {

@@ -2618,8 +2618,6 @@ mod tests {
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: None,
                 lighting: None,
@@ -2747,8 +2745,6 @@ mod tests {
                     PollingRate::Hz2000,
                     PollingRate::Hz4000,
                 ],
-                lift_off: true,
-                dpi_xy: true,
                 battery: true,
                 oled: None,
                 lighting: None,
@@ -2844,8 +2840,6 @@ mod tests {
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: Some(mygearpanel_core::OledSpec {
                     width: 128,
@@ -2927,8 +2921,6 @@ mod tests {
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: Some(mygearpanel_core::OledSpec {
                     width: 128,
@@ -4273,8 +4265,6 @@ mod tests {
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: Some(mygearpanel_core::OledSpec {
                     width: 128,
@@ -4336,8 +4326,6 @@ mod tests {
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: None,
                 lighting: None,

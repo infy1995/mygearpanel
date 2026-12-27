@@ -559,6 +559,27 @@ fn polling_rate_and_lift_off_are_sent() {
 }
 
 #[test]
+fn mouse_cards_follow_the_supported_settings() {
+    let without = |kind: SettingKind| {
+        let mut view = mouse();
+        view.supported.retain(|&supported| supported != kind);
+        TestApp::new(vec![view])
+    };
+    let all = app_with_mouse();
+    let strings = all.strings();
+    assert!(all.shows(strings.lift_off));
+    assert!(all.shows(strings.dpi_separate_xy));
+
+    let no_lift_off = without(SettingKind::LiftOff);
+    assert!(!no_lift_off.shows(strings.lift_off));
+    assert!(no_lift_off.shows(strings.dpi_separate_xy));
+
+    let one_axis = without(SettingKind::DpiXy);
+    assert!(one_axis.shows(strings.lift_off));
+    assert!(!one_axis.shows(strings.dpi_separate_xy));
+}
+
+#[test]
 fn polling_rate_is_sent_by_keyboard() {
     let mut app = app_with_mouse();
     let setting = Setting::PollingRate(PollingRate::Hz1000);

@@ -181,8 +181,6 @@ pub fn sample_mouse() -> DeviceView {
             // 8000 Hz (0x007F, docs/protocols/logitech.md, "Extended
             // adjustable report rate"); the cable only up to 1000 Hz.
             polling_rates: PollingRate::ALL.to_vec(),
-            lift_off: true,
-            dpi_xy: true,
             battery: true,
             oled: None,
             lighting: None,
@@ -619,8 +617,6 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery: true,
             oled: None,
             lighting: None,
@@ -665,8 +661,6 @@ fn other_device(
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery,
             oled: None,
             lighting: None,

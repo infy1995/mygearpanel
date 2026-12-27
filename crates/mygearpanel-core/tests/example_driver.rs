@@ -85,8 +85,6 @@ impl<T: Transport> Device for ExampleMouse<T> {
         Ok(Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
-            lift_off: false,
-            dpi_xy: false,
             battery: false,
             oled: None,
             lighting: None,

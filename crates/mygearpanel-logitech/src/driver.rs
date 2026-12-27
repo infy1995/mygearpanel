@@ -145,8 +145,6 @@ impl<T: Transport> LogitechMouse<T> {
             capabilities: Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
-                lift_off: false,
-                dpi_xy: false,
                 battery: false,
                 oled: None,
                 lighting: None,
@@ -292,8 +290,6 @@ impl<T: Transport> LogitechMouse<T> {
         self.capabilities = Capabilities {
             dpi: Some(range),
             polling_rates,
-            lift_off: sensor.lift_off,
-            dpi_xy: sensor.dpi_xy,
             battery: self.features.battery.is_some(),
             oled: None,
             lighting: None,

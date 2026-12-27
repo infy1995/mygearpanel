@@ -460,8 +460,6 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
         Ok(Capabilities {
             dpi: None,
             polling_rates: PollingRate::ALL.to_vec(),
-            lift_off: false,
-            dpi_xy: false,
             battery: false,
             oled: None,
             lighting: Some(LightingCapabilities {
