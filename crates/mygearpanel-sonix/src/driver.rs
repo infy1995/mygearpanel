@@ -34,11 +34,14 @@ const MAX_IGNORED_REPORTS: usize = 64;
 /// show that it sleeps, and its page that it charges, which it does not report. It
 /// was measured to fall asleep all the same when it was asked every 5 to 7 seconds
 /// (sonix.md, "Report format"), so none may be shorter.
-const ASK_SCHEDULE: AskSchedule = AskSchedule {
+pub(crate) const ASK_SCHEDULE: AskSchedule = AskSchedule {
     hidden: Duration::from_mins(1),
     window: Duration::from_secs(20),
     page: Duration::from_secs(5),
 };
+/// What can be changed, on the receiver and on the cable.
+pub(crate) const SUPPORTED_SETTINGS: &[SettingKind] =
+    &[SettingKind::Sleep, SettingKind::StoredLight];
 /// How the error for a keyboard that is not in the table of models starts.
 const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 
@@ -91,12 +94,7 @@ impl<T: Transport> SonixKeyboard<T> {
         };
         Ok(Self {
             channel,
-            info: DeviceInfo {
-                vendor_id: VENDOR_ID,
-                product_id: model.product_id,
-                name: model.name.to_owned(),
-                kind: model.kind,
-            },
+            info: info_of(model),
             is_waiting,
         })
     }
@@ -145,7 +143,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     }
 
     fn supported_settings(&self) -> &[SettingKind] {
-        &[SettingKind::Sleep, SettingKind::StoredLight]
+        SUPPORTED_SETTINGS
     }
 
     fn apply(&mut self, setting: Setting) -> Result<()> {
@@ -164,20 +162,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     }
 
     fn capabilities(&mut self) -> Result<Capabilities> {
-        Ok(Capabilities {
-            dpi: None,
-            polling_rates: Vec::new(),
-            battery: true,
-            oled: None,
-            lighting: Some(LightingCapabilities {
-                static_color: false,
-                onboard: false,
-                brightness: BrightnessControl::None,
-                stored: Some(ONIONITE_LIGHT),
-            }),
-            level_steps: Vec::new(),
-            equalizers: Vec::new(),
-        })
+        Ok(capabilities())
     }
 
     fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>> {
@@ -251,6 +236,34 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     /// own").
     fn reports_waking(&self) -> bool {
         self.channel.link == Link::Receiver
+    }
+}
+
+/// Returns what a keyboard of `model` is, on every connection.
+pub(crate) fn info_of(model: Model) -> DeviceInfo {
+    DeviceInfo {
+        vendor_id: VENDOR_ID,
+        product_id: model.product_id,
+        name: model.name.to_owned(),
+        kind: model.kind,
+    }
+}
+
+/// Returns what the keyboard can do, on every connection.
+pub(crate) const fn capabilities() -> Capabilities {
+    Capabilities {
+        dpi: None,
+        polling_rates: Vec::new(),
+        battery: true,
+        oled: None,
+        lighting: Some(LightingCapabilities {
+            static_color: false,
+            onboard: false,
+            brightness: BrightnessControl::None,
+            stored: Some(ONIONITE_LIGHT),
+        }),
+        level_steps: Vec::new(),
+        equalizers: Vec::new(),
     }
 }
 

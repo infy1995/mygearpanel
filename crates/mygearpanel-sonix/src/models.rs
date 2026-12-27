@@ -5,8 +5,9 @@ use mygearpanel_core::DeviceKind;
 /// USB vendor ID of Sonix.
 pub const VENDOR_ID: u16 = 0x0C45;
 
-/// USB product ID of the receiver. Receivers of other keyboards have it too,
-/// so only the product name tells which keyboard belongs to it.
+/// USB product ID of the receiver, which the keyboard also has on Bluetooth.
+/// Receivers of other keyboards have it too, so only the product name tells which
+/// keyboard belongs to it.
 pub const RECEIVER_PRODUCT_ID: u16 = 0xFEFE;
 
 /// How the USB product name of a receiver ends, after the color.
@@ -34,6 +35,7 @@ pub const MODELS: &[Model] = &[Model {
     product_id: 0x80CC,
     kind: DeviceKind::Keyboard,
     receiver_name: "ALU104 Onionite",
+    bluetooth_name: "ALU104 WL",
 }];
 
 /// One known Sonix model.
@@ -47,6 +49,8 @@ pub struct Model {
     pub kind: DeviceKind,
     /// How the USB product name of its receiver starts, before the color.
     pub receiver_name: &'static str,
+    /// How its name on Bluetooth starts, before the number of the profile.
+    pub bluetooth_name: &'static str,
 }
 
 /// The way requests reach a keyboard.
@@ -83,6 +87,19 @@ pub fn model_for_receiver(product: &str) -> Option<Model> {
             .and_then(|rest| rest.strip_prefix(' '))
             .and_then(|rest| rest.strip_suffix(RECEIVER_NAME_END))
             .is_some_and(is_word)
+    })
+}
+
+/// Returns the known Sonix model with the name `name` on Bluetooth, or `None`.
+///
+/// The name is that of the model and `BT1`, `BT2` or `BT3`, for the profile that the
+/// keyboard uses.
+#[must_use]
+pub fn model_for_bluetooth(name: &str) -> Option<Model> {
+    MODELS.iter().copied().find(|model| {
+        name.strip_prefix(model.bluetooth_name)
+            .and_then(|rest| rest.strip_prefix(" BT"))
+            .is_some_and(|profile| matches!(profile, "1" | "2" | "3"))
     })
 }
 
@@ -152,6 +169,23 @@ mod tests {
             "",
         ] {
             assert_eq!(model_for_receiver(product), None, "{product:?}");
+        }
+    }
+
+    #[test]
+    fn model_for_bluetooth_takes_a_known_model_with_its_profile_only() {
+        for name in ["ALU104 WL BT1", "ALU104 WL BT3"] {
+            assert_eq!(model_for_bluetooth(name), Some(MODELS[0]), "{name:?}");
+        }
+        for name in [
+            "ALU104 WL BT",
+            "ALU104 WL BT4",
+            "ALU104 WL BT12",
+            "ALU104 WL",
+            "ALU87 WL BT1",
+            "",
+        ] {
+            assert_eq!(model_for_bluetooth(name), None, "{name:?}");
         }
     }
 

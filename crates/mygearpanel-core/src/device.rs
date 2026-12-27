@@ -338,7 +338,8 @@ pub trait Device {
     /// Tells whether the device holds its link open but is not connected to
     /// a mouse yet (a mouse that is paired and asleep). The caller must not
     /// talk to such a device, and [`DeviceEvent::Connected`] from it means
-    /// "connect again". The default is `false`.
+    /// "connect again", unless it does not wait any more after that event: then
+    /// the driver is connected itself. The default is `false`.
     fn is_waiting(&self) -> bool {
         false
     }
