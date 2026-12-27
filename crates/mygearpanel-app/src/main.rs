@@ -287,6 +287,10 @@ struct ToldView {
     battery: Option<mygearpanel_app::settings_store::DeviceKey>,
     stored_light: Option<mygearpanel_app::settings_store::DeviceKey>,
     key_pairs: Option<mygearpanel_app::settings_store::DeviceKey>,
+    stored_keys: Option<(
+        mygearpanel_app::settings_store::DeviceKey,
+        mygearpanel_core::KeyLayer,
+    )>,
 }
 
 /// Tells the device worker what the user sees when that is no longer what it
@@ -330,6 +334,11 @@ fn report_view(model: &mygearpanel_app::app::Model, background: &Background, tol
     if now_in_view != told.key_pairs {
         told.key_pairs = now_in_view;
         background.send(Command::SetKeyPairsInView(now_in_view));
+    }
+    let now_in_view = app::stored_keys_in_view(model);
+    if now_in_view != told.stored_keys {
+        told.stored_keys = now_in_view;
+        background.send(Command::SetStoredKeysInView(now_in_view));
     }
 }
 
@@ -538,6 +547,9 @@ fn handle_effect(
         }
         Effect::ChangeKeyPair(device, change) => {
             background.send(Command::ChangeKeyPair { device, change });
+        }
+        Effect::ChangeStoredKey(device, change) => {
+            background.send(Command::ChangeStoredKey { device, change });
         }
         Effect::ChangeKeyColors {
             device,

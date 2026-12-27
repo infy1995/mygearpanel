@@ -6,9 +6,10 @@ use std::fmt;
 use crate::PartId;
 
 /// Which presses of a key something is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyLayer {
     /// Those of the key alone.
+    #[default]
     Plain,
     /// Those while Fn is held.
     WithFn,

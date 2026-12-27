@@ -14,7 +14,7 @@ const D: PartId = PartId(7);
 const F: PartId = PartId(9);
 
 /// The place of the tab.
-const TYPING_TAB: usize = 1;
+const TYPING_TAB: usize = 2;
 
 /// Returns the keyboard with the pairs A and D (the latest works) and W and S.
 fn keyboard() -> DeviceView {
@@ -147,7 +147,7 @@ fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     pairs.push(pair(B, F, PairRule::Second));
     take(&mut app, new, &pairs);
     assert_eq!(chosen(&app, "B", "F"), always_f);
-    assert_eq!(app.model().pending_key_pairs, []);
+    assert!(app.model().asked_keys.is_empty());
 }
 
 #[test]
@@ -181,8 +181,11 @@ fn newer_change_of_the_same_keys_is_the_one_that_waits() {
     app.click(strings.pair_neither);
 
     let sent = asked(&mut app);
-    let waits = &app.model().pending_key_pairs;
-    assert_eq!(waits.iter().map(|it| it.1).collect::<Vec<_>>(), sent[1..]);
+    let waits: Vec<_> = app.model().asked_keys.of(keyboard().key).collect();
+    assert_eq!(
+        waits,
+        sent[1..].iter().map(|&it| it.into()).collect::<Vec<_>>()
+    );
     let always_a = Some((strings.pair_always)("A"));
 
     // The keyboard had begun with the first one before the second came.
@@ -508,7 +511,7 @@ fn change_that_waits_goes_with_the_keyboard() {
     asleep.connection = None;
     app.worker(Msg::DevicesChanged(vec![asleep]));
 
-    assert_eq!(app.model().pending_key_pairs, []);
+    assert!(app.model().asked_keys.is_empty());
 }
 
 /// Returns the control with the debounce levels, if one can be chosen.

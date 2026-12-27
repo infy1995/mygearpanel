@@ -68,8 +68,8 @@ pub(crate) const EN: Strings = Strings {
     pairs_not_read_asleep: "The pairs were not read yet. Press a key to wake the keyboard.",
     pair_stored_in_part: "This pair was stored only in part. Separate the keys, then pair them \
                           again.",
-    pairs_are_off: "Pairs are switched off on the keyboard. Fn+S switches them on.",
-    pairs_may_be_off: "No effect? Fn+S switches pairs on and off.",
+    pairs_are_off: "Pairs are switched off on the keyboard. Out of the box, Fn+S switches them on.",
+    pairs_may_be_off: "No effect? Out of the box, Fn+S switches pairs on and off.",
     left_key,
     right_key,
     debounce: "Debounce",
@@ -379,9 +379,61 @@ pub(crate) const EN: Strings = Strings {
     key_is_fixed: "Fn works inside the keyboard and cannot be changed.",
     key_as_usual: "as usual",
     key_default: "Default",
-    key_or_shortcut: "Key or shortcut",
+    key_or_shortcut: "Key, shortcut",
     key_media: "Media",
     key_keyboard: "Keyboard",
+    key_mouse: "Mouse",
+    mouse_left: "Left",
+    mouse_right: "Right",
+    mouse_middle: "Middle",
+    mouse_back: "Back",
+    mouse_forward: "Forward",
+    mouse_wheel_up: "Wheel up",
+    mouse_wheel_down: "Wheel down",
+    function_brighter: "Brighter",
+    function_dimmer: "Dimmer",
+    function_next_effect: "Next effect",
+    function_next_color: "Effect color",
+    function_faster: "Faster",
+    function_slower: "Slower",
+    function_speed: "Effect speed",
+    function_light_off: "Lights off",
+    function_battery: "Show battery",
+    function_connect_again: "Connect again",
+    function_lock_windows: "Windows lock",
+    function_lock_command: "Mac lock",
+    function_pairs: "Pairs on/off",
+    function_maker_page: "Maker's page",
+    layer_plain: "Without Fn",
+    layer_with_fn: "With Fn",
+    stored_keys_hint: "Click a key on the drawing and choose what it does. The keyboard remembers it, so it also works without MyGearPanel and on another computer. A dot marks the keys that do something else than usual.",
+    stored_keys_pairs_hint: "Keys of a pair have no dot: you find them on the tab \"Typing\".",
+    stored_keys_fn_hint: "\"With Fn\" shows what the keys do while you hold Fn.",
+    pick_a_stored_key: "Click a key to change what it does.",
+    shortcuts_with_fn: "Shortcuts with Fn",
+    all_shortcuts: "All shortcuts",
+    pick_a_shortcut: "Click a key on the drawing to change its shortcut.",
+    no_shortcuts: "No key does anything else with Fn.",
+    no_shortcut: "no shortcut",
+    cannot_be_changed: "The keyboard does not let you change this.",
+    key_is_in_pair: "This key is in a pair. Separate the pair first.",
+    open_typing: "Open \"Typing\"",
+    open_keys: "Open \"Keys\"",
+    work_unknown: "Something set in another program",
+    unknown_work_is_lost: "If you change this, MyGearPanel cannot bring back what the key does now.",
+    keyboard_reset: "Keyboard reset",
+    keyboard_reset_warning: "Pressing it brings back the factory settings of the keyboard.",
+    usual_after_reset: "Then the key works as usual. MyGearPanel cannot turn the reset on again.",
+    turn_reset_off: "Turn the reset off",
+    lock_may_stay_on: "If you change this while the Windows key is locked, it stays locked until you press another key with this function.",
+    command_lock_may_stay_on: "If you change this while the Command key is locked, it stays locked until you press a key with this function again.",
+    pairs_may_stay_off: "If you change this while pairs are off, they stay off until you press another key with this function.",
+    stored_keys_not_read: "The keys were not read yet.",
+    stored_keys_not_read_open_again: "The keys were not read yet. If they do not appear, open this tab again.",
+    stored_keys_not_read_asleep: "The keys were not read yet. Press a key to wake the keyboard.",
+    mouse_work,
+    pair_with,
+    reset_off_then,
     press_modifiers: "Together with",
     press_key: "Key",
     wheel_turning: "Turning",
@@ -711,6 +763,18 @@ fn charged_line(name: &str) -> String {
 
 fn percent_per_hour(tenths: u32) -> String {
     format!("{}% per hour", crate::decimal(tenths, '.'))
+}
+
+fn mouse_work(name: &str) -> String {
+    format!("Mouse: {name}")
+}
+
+fn pair_with(key: &str) -> String {
+    format!("Pair with {key}")
+}
+
+fn reset_off_then(key: &str) -> String {
+    format!("Then Fn+{key} works as {key}. MyGearPanel cannot turn the reset on again.")
 }
 
 fn key_pair(first: &str, second: &str) -> String {

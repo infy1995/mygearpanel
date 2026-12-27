@@ -4,14 +4,17 @@
 //! drawing is the menu: the card below it shows only what belongs to the part
 //! picked there. It is always as tall as its tallest content.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
+use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{Button, Card, Choices, HelpButton, Label, Switch, Tile, Tiles};
-use mygearpanel_ui::{Element, Length, Space, TextRole};
+use mygearpanel_ui::widget::{
+    Button, Card, Choices, HelpButton, Icon, IconTone, Label, MapSign, PartTone, Switch, Tile,
+    Tiles,
+};
+use mygearpanel_ui::{Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 use crate::devices::DeviceView;
@@ -20,7 +23,10 @@ use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, keyboard_map, map_part, settings_notice,
 };
-use crate::setting_rows::{device_page, named_row, short_row, titled_row};
+use crate::setting_rows::{
+    centered, device_page, muted, named_row, short_row, titled_row, warning,
+};
+use crate::shortcut_list::ShortcutLine;
 
 /// What the tab shows of the keys. Whoever keeps what they do makes one, so
 /// that the tab is the same for every keyboard.
@@ -30,18 +36,46 @@ pub(crate) struct KeysView {
     pub can_change: bool,
     /// Whether a macro is being recorded. Then only its end can be chosen.
     pub is_recording: bool,
+    /// The layer in view, if there is more than one to choose from.
+    pub layer: Option<KeyLayer>,
+    /// What the keys look like that do not just show their label.
+    pub faces: BTreeMap<PartId, KeyFace>,
     /// The parts with a dot: those with work of their own.
     pub marked: BTreeSet<PartId>,
     /// What the drawing is for and how to use it.
     pub help: String,
     /// What the card says while nothing is picked.
-    pub nothing_picked: &'static str,
+    pub nothing_picked: NothingPicked,
     /// What is told of the picked part: that of [`KeyEditor::part`], which has the
     /// outline on the drawing. Both must be the same part, or the card would change
     /// another key than the one that looks picked.
     pub picked: Option<PickedKey>,
     /// The rows of the tallest cards, which always have room.
     pub tallest: Vec<Vec<KeyRow>>,
+}
+
+/// How a key on the drawing looks.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyFace {
+    /// What stands on it in place of its label.
+    pub sign: Option<MapSign>,
+    /// How much it stands out.
+    pub tone: PartTone,
+}
+
+/// What the card shows while nothing is picked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum NothingPicked {
+    /// What can be done, or why there is nothing to pick.
+    Line(&'static str),
+    /// What the keys do with Fn.
+    Shortcuts(Vec<ShortcutLine>),
+}
+
+impl Default for NothingPicked {
+    fn default() -> Self {
+        Self::Line("")
+    }
 }
 
 /// What the tab tells of the picked part.
@@ -62,12 +96,41 @@ pub(crate) struct PickedKey {
 pub(crate) enum KeyRow {
     /// A line that says why there is no choice.
     Note(&'static str),
+    /// What to know before choosing.
+    Muted(&'static str),
+    /// What to be careful with.
+    Warning(&'static str),
+    /// Why there is no choice, and a button that goes where there is one.
+    Link {
+        /// Why.
+        text: &'static str,
+        /// The name of the button.
+        name: &'static str,
+        /// What a click on it sends.
+        msg: Msg,
+    },
+    /// The one thing that can be done.
+    Action {
+        /// The name of its button.
+        name: &'static str,
+        /// What a click on it sends.
+        msg: Msg,
+        /// What follows from it.
+        then: String,
+    },
     /// The kinds of work, each with what it sends.
     Kinds {
         /// Those that can be chosen, from left to right.
         kinds: Vec<(ActionKind, Msg)>,
-        /// The one whose options are below.
-        chosen: ActionKind,
+        /// The one whose options are below; `None` if what the key does is none of them.
+        chosen: Option<ActionKind>,
+    },
+    /// Equally wide buttons of which one is chosen, in rows of `columns`.
+    Grid {
+        /// The buttons.
+        options: Vec<KeyOption>,
+        /// How many stand in one row.
+        columns: usize,
     },
     /// Buttons of which one is chosen, in rows of `columns`.
     Buttons {
@@ -159,9 +222,17 @@ impl KeysPage<'_> {
                 let place = ring
                     .filter(|_| is_wheel)
                     .map_or(part.place, |ring| ring.place);
-                map_part(&KeyboardPart { place, ..*part }, self.strings)
+                let shown = map_part(&KeyboardPart { place, ..*part }, self.strings)
                     .marked(self.keys.marked.contains(&part.id))
-                    .selected(editor.part() == Some(part.id))
+                    .selected(self.keys.picked.is_some() && editor.part() == Some(part.id));
+                let Some(face) = self.keys.faces.get(&part.id) else {
+                    return shown;
+                };
+                let shown = shown.tone(face.tone);
+                match &face.sign {
+                    Some(sign) => shown.sign(sign.clone()),
+                    None => shown,
+                }
             })
             .collect();
         let map = PickingMap {
@@ -171,7 +242,27 @@ impl KeysPage<'_> {
             enabled: self.is_enabled(),
         };
         let map = map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)));
-        Card::new().child(map).into()
+        match self.keys.layer {
+            Some(layer) => Card::new().child(self.layer_row(layer)).child(map).into(),
+            None => Card::new().child(map).into(),
+        }
+    }
+
+    /// Returns the line that chooses between the layers, with `layer` chosen.
+    fn layer_row(&self, layer: KeyLayer) -> Element<Msg> {
+        let strings = self.strings;
+        let layers = [
+            (strings.layer_plain, KeyLayer::Plain),
+            (strings.layer_with_fn, KeyLayer::WithFn),
+        ];
+        let selected = layers.iter().position(|&(_, it)| it == layer);
+        let layers =
+            layers.map(|(name, layer)| (name.to_owned(), Msg::Keys(KeysMsg::ShowLayer(layer))));
+        titled_row(vec![
+            Choices::new(layers, selected.unwrap_or_default()).into(),
+            Element::spacer(),
+            self.help_button(),
+        ])
     }
 
     /// Returns the card with what the picked part does.
@@ -186,6 +277,7 @@ impl KeysPage<'_> {
         );
         let tallest = self.keys.tallest.iter();
         let others = tallest.map(|rows| self.card_body(self.title_row("", "", None), rows));
+        let others = others.chain([self.nothing_picked()]);
         Card::new().child(shown.room_for(others.collect())).into()
     }
 
@@ -195,16 +287,40 @@ impl KeysPage<'_> {
         Element::column(all).spacing(Space::M)
     }
 
-    /// Returns the line that says what can be picked.
+    /// Returns what stands there while nothing is picked.
     fn nothing_picked(&self) -> Element<Msg> {
+        let line = match &self.keys.nothing_picked {
+            NothingPicked::Line(line) => *line,
+            NothingPicked::Shortcuts(lines) => return self.shortcuts(lines),
+        };
+        if self.keys.layer.is_some() {
+            return centered(vec![muted(line)]);
+        }
         titled_row(vec![
             Element::spacer(),
-            Label::new(self.keys.nothing_picked)
-                .role(TextRole::Muted)
-                .into(),
+            muted(line),
             self.help_button(),
             Element::spacer(),
         ])
+    }
+
+    /// Returns the list of what the keys do with Fn.
+    fn shortcuts(&self, lines: &[ShortcutLine]) -> Element<Msg> {
+        let strings = self.strings;
+        let title = titled_row(vec![
+            Label::new(strings.shortcuts_with_fn)
+                .role(TextRole::SectionTitle)
+                .into(),
+            muted(strings.pick_a_shortcut).width(Length::Fill),
+        ]);
+        let list = if lines.is_empty() {
+            muted(strings.no_shortcuts)
+        } else {
+            Element::grid(2, Space::L, lines.iter().map(shortcut_line).collect())
+                .spacing(Space::S)
+                .widens_to(3, |theme| 2.4 * shortcut_keys_width(theme))
+        };
+        Element::column(vec![title, list]).spacing(Space::M)
     }
 
     fn help_button(&self) -> Element<Msg> {
@@ -228,10 +344,16 @@ impl KeysPage<'_> {
         };
         let mut row = vec![
             Label::new(name).role(TextRole::SectionTitle).into(),
-            self.help_button(),
             Element::from(Label::new(work).role(TextRole::Muted).align(TextAlign::End))
                 .width(Length::Fill),
         ];
+        if self.keys.layer.is_none() {
+            row.insert(1, self.help_button());
+        }
+        if self.keys.layer == Some(KeyLayer::WithFn) {
+            let list = Msg::Keys(KeysMsg::ShowLayer(KeyLayer::WithFn));
+            row.push(button_when(true, strings.all_shortcuts, list));
+        }
         row.extend(is_pressing.map(sides));
         titled_row(row).room_for(vec![sides(false)])
     }
@@ -240,10 +362,23 @@ impl KeysPage<'_> {
     fn elements_of(&self, row: &KeyRow) -> Vec<Element<Msg>> {
         match row {
             KeyRow::Note(text) => vec![Label::new(*text).into()],
+            KeyRow::Muted(text) => vec![muted(text)],
+            KeyRow::Warning(text) => vec![warning(text)],
+            KeyRow::Link { text, name, msg } => vec![titled_row(vec![
+                muted(text).width(Length::Fill),
+                button_when(true, name, msg.clone()),
+            ])],
+            KeyRow::Action { name, msg, then } => vec![titled_row(vec![
+                button_when(self.is_enabled(), name, msg.clone()).once_per_press(),
+                muted(then).width(Length::Fill),
+            ])],
             KeyRow::Kinds { kinds, chosen } => vec![self.kind_tiles(kinds, *chosen)],
+            KeyRow::Grid { options, columns } => {
+                vec![self.choices(options).columns(*columns).into()]
+            }
             KeyRow::Buttons { options, columns } => {
                 let rows = options.chunks(*columns);
-                let rows = rows.map(|options| self.choices(options)).collect();
+                let rows = rows.map(|options| self.choices(options).into()).collect();
                 vec![Element::column(rows).spacing(Space::S)]
             }
             KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
@@ -253,7 +388,7 @@ impl KeysPage<'_> {
                 pauses,
             } => vec![
                 self.recording_line(keys),
-                named_row(self.strings.macro_playback, self.choices(modes)),
+                named_row(self.strings.macro_playback, self.choices(modes).into()),
                 short_row(self.switch(pauses)),
             ],
             KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
@@ -261,7 +396,7 @@ impl KeysPage<'_> {
     }
 
     /// Returns `options` side by side, of which one is chosen.
-    fn choices(&self, options: &[KeyOption]) -> Element<Msg> {
+    fn choices(&self, options: &[KeyOption]) -> Choices<Msg> {
         let selected = options.iter().position(|option| option.is_chosen);
         let names = options
             .iter()
@@ -269,7 +404,6 @@ impl KeysPage<'_> {
         Choices::new(names, selected.unwrap_or(usize::MAX))
             .icons(options.iter().map(|option| option.icon))
             .enabled(self.is_enabled())
-            .into()
     }
 
     fn switch(&self, option: &KeyOption) -> Switch<Msg> {
@@ -282,7 +416,7 @@ impl KeysPage<'_> {
     }
 
     /// Returns one tile for each of `kinds`, with `chosen` filled.
-    fn kind_tiles(&self, kinds: &[(ActionKind, Msg)], chosen: ActionKind) -> Element<Msg> {
+    fn kind_tiles(&self, kinds: &[(ActionKind, Msg)], chosen: Option<ActionKind>) -> Element<Msg> {
         let strings = self.strings;
         let tiles = kinds.iter().map(|(kind, msg)| {
             let (icon, name) = match kind {
@@ -290,12 +424,13 @@ impl KeysPage<'_> {
                 ActionKind::Press => (Glyph::SHORTCUT, strings.key_or_shortcut),
                 ActionKind::Macro => (Glyph::RECORD, strings.key_macro),
                 ActionKind::Media => (Glyph::MUSIC, strings.key_media),
+                ActionKind::Mouse => (Glyph::MOUSE, strings.key_mouse),
                 ActionKind::Keyboard => (Glyph::KEYBOARD, strings.key_keyboard),
                 ActionKind::Nothing => (Glyph::CROSS, strings.wheel_nothing),
             };
             (Tile::new(icon, name), msg.clone())
         });
-        let chosen = kinds.iter().position(|(kind, _)| *kind == chosen);
+        let chosen = kinds.iter().position(|(kind, _)| Some(*kind) == chosen);
         Tiles::new(tiles, kinds.len(), chosen.unwrap_or(usize::MAX))
             .enabled(self.is_enabled())
             .into()
@@ -314,12 +449,12 @@ impl KeysPage<'_> {
                 } else {
                     Button::secondary(option.name)
                 };
-                if self.is_enabled() {
+                let button = if self.is_enabled() {
                     button.on_click(option.msg.clone())
                 } else {
                     button
-                }
-                .into()
+                };
+                Element::from(button)
             });
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
             lines.push(named_row(strings.press_modifiers, modifiers));
@@ -407,6 +542,26 @@ impl KeysPage<'_> {
     }
 }
 
+/// Returns how wide the keys of a shortcut stand in the list, so that what they do starts
+/// in one line.
+fn shortcut_keys_width(theme: &Theme) -> f32 {
+    0.7 * theme.metrics.row_label_width
+}
+
+/// Returns one line of the list of shortcuts: the keys, and what they do.
+fn shortcut_line(line: &ShortcutLine) -> Element<Msg> {
+    let sign = Icon::new(Glyph::WARNING).tone(IconTone::Warning);
+    let mut row = vec![
+        Element::from(Label::new(line.keys.as_str()).role(TextRole::SectionTitle))
+            .width_from_theme(shortcut_keys_width),
+        muted(&line.work).width(Length::Fill),
+    ];
+    if line.is_warning {
+        row.insert(1, sign.into());
+    }
+    titled_row(row)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -415,7 +570,6 @@ mod tests {
     use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::canvas::DrawCall;
-    use mygearpanel_ui::theme::Theme;
     use mygearpanel_ui::widget::MapPick;
     use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Size};
 
@@ -527,7 +681,7 @@ mod tests {
                 kinds: kinds
                     .map(|kind| (kind, Msg::Keys(KeysMsg::Open(kind))))
                     .into(),
-                chosen: ActionKind::Media,
+                chosen: Some(ActionKind::Media),
             },
             KeyRow::Buttons {
                 options: vec![option("one", A), option("two", G)],
@@ -539,7 +693,9 @@ mod tests {
             is_recording: false,
             marked: BTreeSet::new(),
             help: String::new(),
-            nothing_picked: "nothing is picked",
+            nothing_picked: NothingPicked::Line("nothing is picked"),
+            layer: None,
+            faces: BTreeMap::new(),
             picked: Some(PickedKey {
                 name: "Fn + G".to_owned(),
                 work: "work of now".to_owned(),

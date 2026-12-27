@@ -167,7 +167,7 @@ The tab "Typing" has the pairs of keys, elsewhere called Snap Tap or SOCD. While
 pair are held, only the one pressed last works, always the same one, or neither. Click two keys
 on the drawing and choose which; the choice is stored in the keyboard. It has room for 40 pairs,
 and a key can be in one. Fn, the four keys above the number pad and a key that does something
-else cannot be paired. Fn+S on the keyboard switches all pairs off and on. The keyboard tells
+else cannot be paired. Fn+S, unless you change it, switches all pairs off and on. The keyboard tells
 that only at that moment, so until then the page does not know it. Some games and tournaments
 forbid such pairs. The pairs are read when the tab is opened.
 
@@ -175,7 +175,20 @@ The same tab has the debounce level: a worn switch can report one press twice, a
 level is meant to filter that. What the five levels do exactly is not known, and on quick taps
 no difference between them could be measured.
 
-Not possible yet: other work for keys, and macros. The keyboard keeps what it has of these.
+The tab "Keys" changes what a key does, by itself ("Without Fn") and while Fn is held ("With Fn"):
+another key or a shortcut with the left Ctrl, Shift, Alt and Windows keys, a media key, a button
+or the wheel of a mouse, a function of the keyboard (brighter, next effect, lights off, battery,
+Bluetooth 1 to 3, Windows lock, pairs on or off), or nothing. The keyboard stores it, so it works
+without MyGearPanel too. With Fn, the drawing shows all shortcuts with a list below it ("All
+shortcuts" goes back to it from a picked key), and
+"Default" brings a shortcut of the factory back. What cannot be changed: Fn, F1 to F12 with Fn,
+and without Fn a key of a pair until you separate it. "Connect again", the Mac lock and the page
+of the maker are shown and come back as the default of their own key, but cannot be put on others.
+**Fn+Del resets the keyboard to its factory settings.** The page warns about it and can turn it
+off. It cannot turn it on again. Work that MyGearPanel does not know, such as a macro, is shown as
+"Something set in another program" and is never replaced without a warning.
+
+Not possible yet: macros. The keyboard keeps those it has.
 
 Every change of the light makes the keyboard blink once. It does not tell its color, so
 MyGearPanel remembers the one that it has set last. While the light has one color and

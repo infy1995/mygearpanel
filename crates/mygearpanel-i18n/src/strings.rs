@@ -812,6 +812,112 @@ pub struct Strings {
     pub key_media: &'static str,
     /// Choice of what a key does: something with the keyboard itself.
     pub key_keyboard: &'static str,
+    /// Choice that makes a key work as a button or the wheel of a mouse.
+    pub key_mouse: &'static str,
+    /// The left button of a mouse.
+    pub mouse_left: &'static str,
+    /// The right button of a mouse.
+    pub mouse_right: &'static str,
+    /// The middle button of a mouse.
+    pub mouse_middle: &'static str,
+    /// The button of a mouse that goes back.
+    pub mouse_back: &'static str,
+    /// The button of a mouse that goes forward.
+    pub mouse_forward: &'static str,
+    /// Turning the wheel of a mouse up.
+    pub mouse_wheel_up: &'static str,
+    /// Turning the wheel of a mouse down.
+    pub mouse_wheel_down: &'static str,
+    /// Function of a keyboard on a button, like all of these: brighter keys. Four stand in one row, so all of them are short.
+    pub function_brighter: &'static str,
+    /// Function of a keyboard: dimmer keys.
+    pub function_dimmer: &'static str,
+    /// Function of a keyboard: the next lighting effect.
+    pub function_next_effect: &'static str,
+    /// Function of a keyboard: the next color of the effect.
+    pub function_next_color: &'static str,
+    /// Function of a keyboard: a faster effect.
+    pub function_faster: &'static str,
+    /// Function of a keyboard: a slower effect.
+    pub function_slower: &'static str,
+    /// Both functions for the speed of the effect, in the list of shortcuts.
+    pub function_speed: &'static str,
+    /// Function of a keyboard: its lights off.
+    pub function_light_off: &'static str,
+    /// Function of a keyboard: the keys show the battery level.
+    pub function_battery: &'static str,
+    /// Function of a keyboard: a new connection on Bluetooth.
+    pub function_connect_again: &'static str,
+    /// Function of a keyboard: the Windows key does nothing.
+    pub function_lock_windows: &'static str,
+    /// Function of a keyboard: the same lock for a Mac.
+    pub function_lock_command: &'static str,
+    /// Function of a keyboard: pairs of keys on or off.
+    pub function_pairs: &'static str,
+    /// Function of a keyboard: it opens the page of its maker.
+    pub function_maker_page: &'static str,
+    /// Choice above the drawing: what the keys do by themselves.
+    pub layer_plain: &'static str,
+    /// Choice above the drawing: what the keys do while Fn is held.
+    pub layer_with_fn: &'static str,
+    /// Explanation of the drawing of keys that the keyboard stores itself.
+    pub stored_keys_hint: &'static str,
+    /// The next sentence of that, for a keyboard with pairs of keys.
+    pub stored_keys_pairs_hint: &'static str,
+    /// The last sentence of that, for a keyboard with [`Self::layer_with_fn`].
+    pub stored_keys_fn_hint: &'static str,
+    /// No key is picked on the drawing yet.
+    pub pick_a_stored_key: &'static str,
+    /// Title of the list of what the keys do with Fn.
+    pub shortcuts_with_fn: &'static str,
+    /// The button beside a picked key that goes back to the list of shortcuts.
+    pub all_shortcuts: &'static str,
+    /// Beside that title.
+    pub pick_a_shortcut: &'static str,
+    /// In place of that list when it is empty.
+    pub no_shortcuts: &'static str,
+    /// What a key does with Fn that has no shortcut there.
+    pub no_shortcut: &'static str,
+    /// Of a key or shortcut that the keyboard does not let anyone change.
+    pub cannot_be_changed: &'static str,
+    /// Why a key of a pair cannot get other work.
+    pub key_is_in_pair: &'static str,
+    /// Button that goes to the pair on the tab [`Self::typing`].
+    pub open_typing: &'static str,
+    /// Button that goes to the key on the tab [`Self::keys`].
+    pub open_keys: &'static str,
+    /// What a key does that MyGearPanel does not know.
+    pub work_unknown: &'static str,
+    /// Warning below the choices for such a key.
+    pub unknown_work_is_lost: &'static str,
+    /// What a key does that resets the keyboard.
+    pub keyboard_reset: &'static str,
+    /// Warning about that key.
+    pub keyboard_reset_warning: &'static str,
+    /// After [`Self::turn_reset_off`]: what the key does then, and that there is no way
+    /// back.
+    pub usual_after_reset: &'static str,
+    /// Button that gives that key its usual work.
+    pub turn_reset_off: &'static str,
+    /// Of the last key with [`Self::function_lock_windows`].
+    pub lock_may_stay_on: &'static str,
+    /// Of the last key with [`Self::function_lock_command`].
+    pub command_lock_may_stay_on: &'static str,
+    /// Of the last key with [`Self::function_pairs`].
+    pub pairs_may_stay_off: &'static str,
+    /// In place of the keys before they were read, on a connection without settings.
+    pub stored_keys_not_read: &'static str,
+    /// The same where they are being read, or could not be read.
+    pub stored_keys_not_read_open_again: &'static str,
+    /// The same while the keyboard does not answer.
+    pub stored_keys_not_read_asleep: &'static str,
+    /// What a key works as: "Mouse: Back", with one of the names above.
+    pub mouse_work: fn(&str) -> String,
+    /// What a key of a pair does, with the name of the other one: "Pair with D".
+    pub pair_with: fn(&str) -> String,
+    /// The same as [`Self::usual_after_reset`] for a shortcut with Fn whose key has none
+    /// from the factory, with the name of that key.
+    pub reset_off_then: fn(&str) -> String,
     /// Name of the keys held together with the one chosen: "Together with".
     pub press_modifiers: &'static str,
     /// Name of the key that another one presses: "Key".

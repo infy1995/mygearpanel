@@ -5,9 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use mygearpanel_core::{KeyPairs, KeyboardLayout, PairRule, PartId};
+use mygearpanel_core::{KeyLayer, KeyPairs, KeyboardLayout, PairRule, PartId};
 use mygearpanel_ui::widget::MapPick;
 
+use crate::asked_keys::AskedChange;
 use crate::devices::PairChange;
 use crate::key_actions::key_parts;
 
@@ -18,6 +19,8 @@ pub enum PairsMsg {
     Pick(MapPick),
     /// Picked these two keys with the button of their pair.
     PickPair([PartId; 2]),
+    /// Shows what this key does on the tab with the keys.
+    OpenKey(PartId),
 }
 
 /// Tells whether both are the same two keys, in either order.
@@ -56,7 +59,7 @@ impl ShownPairs {
     /// Creates the pairs `stored` in a keyboard that has room for `most`, with what was
     /// `asked` for in their place, the oldest first. Two halves of one pair are one
     /// entry.
-    pub fn new(stored: &KeyPairs, most: u8, asked: impl IntoIterator<Item = PairChange>) -> Self {
+    pub fn new(stored: &KeyPairs, most: u8, asked: impl IntoIterator<Item = AskedChange>) -> Self {
         let whole = stored.pairs.iter().map(|pair| ShownPair {
             keys: [pair.first, pair.second],
             rule: Some(pair.rule),
@@ -73,7 +76,15 @@ impl ShownPairs {
             }
         }
         for change in asked {
-            shown.apply(change);
+            match change {
+                AskedChange::Pair(change) => shown.apply(change),
+                // A key with other work cannot be in one.
+                AskedChange::Key(change) => {
+                    if change.layer == KeyLayer::Plain && change.wanted.is_some() {
+                        shown.taken.insert(change.part);
+                    }
+                }
+            }
         }
         shown
     }
@@ -417,7 +428,7 @@ mod tests {
         assert_eq!(pick.refusal(), None);
 
         // A pair that is being taken apart leaves room.
-        let pairs = ShownPairs::new(&stored(&full), MOST, [PairChange::Separate(A, D)]);
+        let pairs = ShownPairs::new(&stored(&full), MOST, [PairChange::Separate(A, D).into()]);
         assert_eq!(after_clicks(&pairs, &[free]), PickedKeys::One(free));
     }
 
@@ -447,7 +458,7 @@ mod tests {
     fn asked_changes_are_shown_in_their_order() {
         let stored = stored(&[pair(A, D, PairRule::First), pair(B, F, PairRule::Latest)]);
         let shown = |asked: &[PairChange]| {
-            let pairs = ShownPairs::new(&stored, MOST, asked.iter().copied());
+            let pairs = ShownPairs::new(&stored, MOST, asked.iter().map(|&it| it.into()));
             let pairs = pairs.all().iter();
             pairs.map(|it| (it.keys, it.rule)).collect::<Vec<_>>()
         };

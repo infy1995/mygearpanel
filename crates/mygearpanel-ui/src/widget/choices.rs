@@ -2,7 +2,7 @@
 //! a display.
 
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
-use crate::element::{Draw, Element, State};
+use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 
@@ -18,6 +18,7 @@ pub struct Choices<Msg> {
     selected: usize,
     enabled: bool,
     once_per_press: bool,
+    columns: Option<usize>,
 }
 
 impl<Msg> Choices<Msg> {
@@ -31,6 +32,7 @@ impl<Msg> Choices<Msg> {
             selected,
             enabled: true,
             once_per_press: false,
+            columns: None,
         }
     }
 
@@ -39,6 +41,14 @@ impl<Msg> Choices<Msg> {
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
         self.once_per_press = true;
+        self
+    }
+
+    /// Returns the choices in rows of `columns`, all equally wide, for more of them than
+    /// fit side by side.
+    #[must_use]
+    pub const fn columns(mut self, columns: usize) -> Self {
+        self.columns = Some(columns);
         self
     }
 
@@ -63,6 +73,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let selected = choices.selected;
         let enabled = choices.enabled;
         let once_per_press = choices.once_per_press;
+        let columns = choices.columns;
         let icons = choices.icons;
         let buttons = choices
             .options
@@ -87,9 +98,14 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 } else {
                     button
                 }
-            })
-            .collect();
-        Self::row(buttons).spacing(Space::S)
+            });
+        match columns {
+            Some(columns) => {
+                let buttons = buttons.map(|button| button.width(Length::Fill));
+                Self::grid(columns, Space::S, buttons.collect()).spacing(Space::S)
+            }
+            None => Self::row(buttons.collect()).spacing(Space::S),
+        }
     }
 }
 
@@ -317,6 +333,21 @@ mod tests {
 
         assert_eq!(glyphs(&canvas), icons);
         assert!(element.children()[0].rect().width > rects(0)[0].width);
+    }
+
+    #[test]
+    fn choices_in_columns_are_equally_wide_and_go_on_below() {
+        let size = Size::new(400.0, 100.0);
+        let (element, _) = render(dpi_choices(1).columns(3), size, None);
+
+        let rects: Vec<_> = element.children().iter().map(Element::rect).collect();
+        assert!(
+            rects
+                .iter()
+                .all(|rect| (rect.width - rects[0].width).abs() < 0.01)
+        );
+        assert!(rects[2].right() > 399.0 && rects[2].y < 0.01);
+        assert!(rects[3].x < 0.01 && rects[3].y > rects[0].height);
     }
 
     #[test]

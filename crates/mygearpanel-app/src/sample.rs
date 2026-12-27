@@ -10,9 +10,11 @@ use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
     DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting,
-    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyPair, KeyPairs, Level, LiftOff,
-    Lighting, LightingCapabilities, MicPreset, MuteLedBrightness, OledSpec, PairRule, PartId,
-    PartKind, PartLabel, PollingRate, RgbColor, Setting, SettingKind, SleepTime, WheelFunction,
+    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs,
+    KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting,
+    LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule,
+    PartId, PartKind, PartLabel, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
+    StoredKeys, StoredWork, WheelFunction,
 };
 use mygearpanel_ui::widget::MapPick;
 
@@ -49,8 +51,37 @@ const KEY_PAUSE: PartId = PartId(72);
 const ARROW_RIGHT: PartId = PartId(79);
 const ARROW_LEFT: PartId = PartId(80);
 
-/// The place of the tab "Typing" of that keyboard, after its light.
-const TYPING_TAB: usize = 1;
+/// Other keys of that keyboard, to change what they do.
+const KEY_G: PartId = PartId(10);
+const KEY_CAPS: PartId = PartId(57);
+const KEY_F9: PartId = PartId(66);
+const KEY_DELETE: PartId = PartId(76);
+const KEY_WIN: PartId = PartId(0xE3);
+
+/// The places of the tabs "Keys" and "Typing" of that keyboard, after its light.
+const KEYS_TAB: usize = 1;
+const TYPING_TAB: usize = 2;
+
+/// What the keys of that keyboard do with Fn from the factory.
+const SHORTCUTS: [(PartId, KeyboardFunction); 17] = [
+    (PartId(30), KeyboardFunction::Bluetooth1),
+    (PartId(31), KeyboardFunction::Bluetooth2),
+    (PartId(32), KeyboardFunction::Bluetooth3),
+    (PartId(33), KeyboardFunction::ConnectAgain),
+    (PartId(19), KeyboardFunction::OpenMakerPage),
+    (KEY_S, KeyboardFunction::SwitchPairs),
+    (PartId(5), KeyboardFunction::ShowBattery),
+    (PartId(44), KeyboardFunction::ShowBattery),
+    (PartId(0xE5), KeyboardFunction::NextEffect),
+    (PartId(40), KeyboardFunction::NextColor),
+    (KEY_WIN, KeyboardFunction::LockWindowsKey),
+    (PartId(0xE2), KeyboardFunction::LockCommandKey),
+    (ARROW_LEFT, KeyboardFunction::Slower),
+    (ARROW_RIGHT, KeyboardFunction::Faster),
+    (PartId(81), KeyboardFunction::Dimmer),
+    (PartId(82), KeyboardFunction::Brighter),
+    (PartId(70), KeyboardFunction::LightOff),
+];
 
 /// What the sample devices look like (`--sample-devices <state>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -138,11 +169,27 @@ pub enum SampleState {
     KeyboardTypingNotRead,
     /// The same keyboard with its pairs switched off by Fn+S.
     KeyboardTypingPairsOff,
+    /// The same keyboard with Caps Lock picked, which presses Ctrl + Shift + Esc.
+    KeyboardKeys,
+    /// The same keyboard while the key for Caps Lock is chosen on the drawing.
+    KeyboardKeysChoosing,
+    /// The same keyboard with a key of a pair picked.
+    KeyboardKeysPair,
+    /// The same keyboard with F9 picked, which does something that the app does not know.
+    KeyboardKeysUnknown,
+    /// The same keyboard with what its keys do with Fn.
+    KeyboardKeysFn,
+    /// The same keyboard with a new shortcut on Fn+G, picked.
+    KeyboardKeysFnKey,
+    /// The same keyboard with the only key picked that locks the Windows key.
+    KeyboardKeysFnLock,
+    /// The same keyboard with the shortcut picked that resets it.
+    KeyboardKeysReset,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 48] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -183,6 +230,14 @@ impl SampleState {
         Self::KeyboardTypingNewPair,
         Self::KeyboardTypingNotRead,
         Self::KeyboardTypingPairsOff,
+        Self::KeyboardKeys,
+        Self::KeyboardKeysChoosing,
+        Self::KeyboardKeysPair,
+        Self::KeyboardKeysUnknown,
+        Self::KeyboardKeysFn,
+        Self::KeyboardKeysFnKey,
+        Self::KeyboardKeysFnLock,
+        Self::KeyboardKeysReset,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -229,6 +284,14 @@ impl SampleState {
             Self::KeyboardTypingNewPair => "keyboard-typing-new-pair",
             Self::KeyboardTypingNotRead => "keyboard-typing-not-read",
             Self::KeyboardTypingPairsOff => "keyboard-typing-pairs-off",
+            Self::KeyboardKeys => "keyboard-keys",
+            Self::KeyboardKeysChoosing => "keyboard-keys-choosing",
+            Self::KeyboardKeysPair => "keyboard-keys-pair",
+            Self::KeyboardKeysUnknown => "keyboard-keys-unknown",
+            Self::KeyboardKeysFn => "keyboard-keys-fn",
+            Self::KeyboardKeysFnKey => "keyboard-keys-fn-key",
+            Self::KeyboardKeysFnLock => "keyboard-keys-fn-lock",
+            Self::KeyboardKeysReset => "keyboard-keys-reset",
         }
     }
 
@@ -391,8 +454,26 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             return vec![keyboard_with_pairs(None)];
         }
         SampleState::KeyboardTypingPairsOff => return vec![keyboard_with_pairs(Some(false))],
+        SampleState::KeyboardKeys
+        | SampleState::KeyboardKeysChoosing
+        | SampleState::KeyboardKeysPair
+        | SampleState::KeyboardKeysUnknown
+        | SampleState::KeyboardKeysFn
+        | SampleState::KeyboardKeysFnLock
+        | SampleState::KeyboardKeysReset => return vec![keyboard_with_stored_keys()],
+        SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
     }
     vec![mouse]
+}
+
+/// Returns the keyboard that stores its keys, with a shortcut of the user on Fn+G.
+fn keyboard_with_own_shortcut() -> DeviceView {
+    let mut keyboard = keyboard_with_stored_keys();
+    let light_off = StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::LightOff));
+    if let Some(with_fn) = keyboard.stored_keys.get_mut(&KeyLayer::WithFn) {
+        with_fn.works.insert(KEY_G, light_off);
+    }
+    keyboard
 }
 
 /// Returns what the user did before the page looks like `state`, after the
@@ -406,12 +487,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         return vec![Msg::ShowPage(Page::Settings), Msg::StartBlocked(true)];
     }
     if state == SampleState::Failure {
-        return vec![Msg::ApplyFailed(DeviceFailure {
-            device: headset().key,
-            action: FailedAction::Apply,
-            setting: Some(SettingKind::Headset(HeadsetSettingKind::MicMonitoring)),
-            reason: FailureReason::TimedOut,
-        })];
+        return vec![failed_change()];
     }
     let key = keyboard_with_settings().key;
     let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
@@ -484,6 +560,18 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
             return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(arrows)];
         }
         SampleState::KeyboardTypingNotRead => return vec![Msg::SelectTab(TYPING_TAB)],
+        SampleState::KeyboardKeys => return keys_steps(KeyLayer::Plain, Some(KEY_CAPS)),
+        SampleState::KeyboardKeysChoosing => {
+            let mut steps = keys_steps(KeyLayer::Plain, Some(KEY_CAPS));
+            steps.push(Msg::Keys(KeysMsg::Choose(true)));
+            return steps;
+        }
+        SampleState::KeyboardKeysPair => return keys_steps(KeyLayer::Plain, Some(KEY_A)),
+        SampleState::KeyboardKeysUnknown => return keys_steps(KeyLayer::Plain, Some(KEY_F9)),
+        SampleState::KeyboardKeysFn => return keys_steps(KeyLayer::WithFn, None),
+        SampleState::KeyboardKeysFnKey => return keys_steps(KeyLayer::WithFn, Some(KEY_G)),
+        SampleState::KeyboardKeysFnLock => return keys_steps(KeyLayer::WithFn, Some(KEY_WIN)),
+        SampleState::KeyboardKeysReset => return keys_steps(KeyLayer::WithFn, Some(KEY_DELETE)),
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
         _ => {
@@ -492,6 +580,16 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         }
     }
     steps
+}
+
+/// Returns the message about a setting that the headset did not take.
+fn failed_change() -> Msg {
+    Msg::ApplyFailed(DeviceFailure {
+        device: headset().key,
+        action: FailedAction::Apply,
+        setting: Some(SettingKind::Headset(HeadsetSettingKind::MicMonitoring)),
+        reason: FailureReason::TimedOut,
+    })
 }
 
 /// Returns ten days of the battery of `view`, up to its level now: in use every
@@ -577,9 +675,26 @@ fn oled_steps() -> Vec<Msg> {
     ]
 }
 
-/// Returns the message that picks `part` on the drawing of the keys.
+/// Returns the steps to what the keys of the wireless keyboard do on `layer`, with
+/// `picked` picked.
+fn keys_steps(layer: KeyLayer, picked: Option<PartId>) -> Vec<Msg> {
+    let layout = &mygearpanel_devices::ALU104_LAYOUT;
+    let steps = [
+        Msg::SelectTab(KEYS_TAB),
+        Msg::Keys(KeysMsg::ShowLayer(layer)),
+    ];
+    let picked = picked.and_then(|part| pick_on(layout, part));
+    steps.into_iter().chain(picked).collect()
+}
+
+/// Returns the message that picks `part` on the drawing of the K100.
 fn pick(part: PartId) -> Option<Msg> {
-    key_parts(&mygearpanel_devices::K100_LAYOUT)
+    pick_on(&mygearpanel_devices::K100_LAYOUT, part)
+}
+
+/// Returns the message that picks `part` on the drawing of `layout`.
+fn pick_on(layout: &KeyboardLayout, part: PartId) -> Option<Msg> {
+    key_parts(layout)
         .position(|key| key.id == part)
         .map(|index| Msg::Keys(KeysMsg::Pick(MapPick::Part(index))))
 }
@@ -732,6 +847,48 @@ fn keyboard_with_pairs(pairs_on: Option<bool>) -> DeviceView {
         taken: never.map(|part| part.id).chain([KEY_PAUSE]).collect(),
     });
     view.pairs_on = pairs_on;
+    view
+}
+
+/// The same keyboard with what its keys do on both layers: two pairs, Caps Lock as
+/// Ctrl + Shift + Esc, something unknown on F9 and Pause as mute. With Fn it has the
+/// shortcuts of the factory.
+fn keyboard_with_stored_keys() -> DeviceView {
+    let mut view = keyboard_with_pairs(None);
+    if let Some(pairs) = &mut view.key_pairs {
+        pairs.taken.extend([KEY_CAPS, KEY_F9]);
+    }
+    let mut works = BTreeMap::new();
+    for [first, second] in [[KEY_A, KEY_D], [KEY_W, KEY_S]] {
+        works.insert(first, StoredWork::Paired(second));
+        works.insert(second, StoredWork::Paired(first));
+    }
+    let task_manager = KeyWork::Press {
+        modifiers: Modifiers::CTRL.toggled(Modifiers::SHIFT),
+        key: KeyUsage(0x29),
+    };
+    works.insert(KEY_CAPS, StoredWork::Set(task_manager));
+    works.insert(KEY_F9, StoredWork::Other([6, 0, 0, 1]));
+    works.insert(KEY_PAUSE, StoredWork::Set(KeyWork::Media(MediaKey::Mute)));
+    let media = [
+        (0xF1, MediaKey::Calculator),
+        (0xF2, MediaKey::Mute),
+        (0xF3, MediaKey::VolumeDown),
+        (0xF4, MediaKey::VolumeUp),
+    ];
+    let plain = StoredKeys {
+        works,
+        defaults: media
+            .map(|(part, key)| (PartId(part), KeyWork::Media(key)))
+            .into(),
+    };
+    let with_fn = StoredKeys {
+        works: [(KEY_DELETE, StoredWork::Reset)].into(),
+        defaults: SHORTCUTS
+            .map(|(part, function)| (part, KeyWork::Keyboard(function)))
+            .into(),
+    };
+    view.stored_keys = [(KeyLayer::Plain, plain), (KeyLayer::WithFn, with_fn)].into();
     view
 }
 

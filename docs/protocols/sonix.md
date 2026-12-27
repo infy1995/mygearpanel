@@ -480,8 +480,8 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **A pair is the same record on both keys, which it names.** A record that names its own
   key while the other key does not hold the same one is half of a pair: a write that broke
   off can leave it. It can be made whole or taken apart, and its other key gets no other pair.
-- **A key that does something else is never put into a pair**, because the app cannot show or
-  bring back that work yet. That is every record but the plain key of its own usage, zeros and
+- **A key that does something else is never put into a pair**, because the pair would replace
+  that work. The page names the key and leads to the tab that shows its work. That is every record but the plain key of its own usage, zeros and
   a pair: also a pair with an unknown mode, one that does not name its key, and one whose other
   key is not on this keyboard. Fn and the four keys above the number pad can never be in a pair.
 - **A change of a pair touches only its two records.** They are looked at in the table that is
@@ -512,6 +512,15 @@ the first one, and leaves out the levels of the first 15 seconds.
   are read, and come back to their own key as its default.
 - **Of a table of keys that reads back wrong the error names only the position**, because its bytes
   tell what the user types.
+- **The page says what a change cannot undo, before it is made**: for unknown work, for
+  a function that is not offered (a key can have it from elsewhere, for example "connect again" on
+  G), for the reset, which can only be turned off, and for the last key known to have `16`, `66` or
+  `9E`: what is locked or switched off then may stay so until a key with that function is pressed.
+  That was not tried with `9E`. A key of the other table counts only if that table was read. Of the
+  reset it says what the key does then: with Fn, a key without a shortcut in the factory table types
+  itself; every other one does its usual work again.
+- **A key with Fn that has no shortcut is called "no shortcut"**, not by what it types, because
+  a key that has other work without Fn was not tried with Fn.
 - **Whether the pairs are switched on is unknown until Fn+S is pressed**, because nothing asks
   for it. So the page never says that they work: it says that they are off after the report of
   that, and otherwise only what Fn+S does. What it told last is kept while the keyboard is

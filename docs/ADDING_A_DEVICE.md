@@ -365,6 +365,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, which draws a `KeysView` and does not know who keeps the work of the keys; `controlled_keys.rs` makes it for a keyboard that MyGearPanel controls, from `KeyAction` and `Macro` |
+| keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |
 

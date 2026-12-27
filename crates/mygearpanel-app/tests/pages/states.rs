@@ -24,9 +24,9 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyPair, KeyPairs, Lighting,
+    Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer, KeyPair, KeyPairs, Lighting,
     LightingCapabilities, OledSpec, PairRule, PartId, RgbColor, Setting, SettingKind, SleepTime,
-    StoredEffect,
+    StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -302,6 +302,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
     .chain(typing_states(language))
+    .chain(programmed_keys_states(language))
     .chain(last_color_states(language))
     .collect()
 }
@@ -471,6 +472,97 @@ fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
     ]
 }
 
+/// Returns the states of the keys that a keyboard stores, by name.
+fn programmed_keys_states(language: Language) -> Vec<(&'static str, Model)> {
+    let shown = |view: DeviceView, msgs: Vec<Msg>| {
+        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(KEYS_TAB)];
+        model(Page::Main, language, first.into_iter().chain(msgs))
+    };
+    let sample = |state| shown(devices_in(state).remove(0), steps_in(state));
+    let opened = |state, kind| {
+        let mut msgs = steps_in(state);
+        msgs.push(Msg::Keys(KeysMsg::Open(kind)));
+        shown(devices_in(state).remove(0), msgs)
+    };
+    let picked = |view, layer, part| {
+        let index = key_parts(&ALU104_LAYOUT).position(|key| key.id == part);
+        let pick = KeysMsg::Pick(MapPick::Part(index.unwrap()));
+        let msgs = [KeysMsg::ShowLayer(layer), pick].map(Msg::Keys);
+        shown(view, msgs.into())
+    };
+    let mut reset = devices_in(SampleState::KeyboardKeys).remove(0);
+    let keys = reset.stored_keys.get_mut(&KeyLayer::Plain).unwrap();
+    keys.works.insert(PartId(10), StoredWork::Reset);
+    let usual_reset = picked(reset, KeyLayer::Plain, PartId(10));
+    let keyboard = devices_in(SampleState::KeyboardKeys).remove(0);
+    let mac_lock = picked(keyboard, KeyLayer::WithFn, PartId(0xE2));
+    let not_read = devices_in(SampleState::KeyboardAsleep).remove(0);
+    let mut bluetooth = devices_in(SampleState::KeyboardKeys).remove(0);
+    bluetooth.connection = Some(Connection::Bluetooth);
+    bluetooth.takes_settings = false;
+    vec![
+        ("keyboard-stored-keys", sample(SampleState::KeyboardKeys)),
+        (
+            "keyboard-stored-keys-choosing",
+            sample(SampleState::KeyboardKeysChoosing),
+        ),
+        (
+            "keyboard-stored-keys-pair",
+            sample(SampleState::KeyboardKeysPair),
+        ),
+        (
+            "keyboard-stored-keys-unknown",
+            sample(SampleState::KeyboardKeysUnknown),
+        ),
+        (
+            "keyboard-stored-keys-fn",
+            sample(SampleState::KeyboardKeysFn),
+        ),
+        (
+            "keyboard-stored-keys-fn-key",
+            sample(SampleState::KeyboardKeysFnKey),
+        ),
+        (
+            "keyboard-stored-keys-fn-lock",
+            sample(SampleState::KeyboardKeysFnLock),
+        ),
+        (
+            "keyboard-stored-keys-fn-lock-functions",
+            opened(SampleState::KeyboardKeysFnLock, ActionKind::Keyboard),
+        ),
+        (
+            "keyboard-stored-keys-media",
+            opened(SampleState::KeyboardKeys, ActionKind::Media),
+        ),
+        (
+            "keyboard-stored-keys-mouse",
+            opened(SampleState::KeyboardKeys, ActionKind::Mouse),
+        ),
+        (
+            "keyboard-stored-keys-reset",
+            sample(SampleState::KeyboardKeysReset),
+        ),
+        ("keyboard-stored-keys-usual-reset", usual_reset),
+        ("keyboard-stored-keys-mac-lock", mac_lock),
+        (
+            "keyboard-stored-keys-no-pick",
+            shown(devices_in(SampleState::KeyboardKeys).remove(0), Vec::new()),
+        ),
+        ("keyboard-stored-keys-not-read", shown(not_read, Vec::new())),
+        (
+            "keyboard-stored-keys-bluetooth",
+            shown(bluetooth, steps_in(SampleState::KeyboardKeys)),
+        ),
+        (
+            "keyboard-stored-keys-help",
+            shown(
+                devices_in(SampleState::KeyboardKeys).remove(0),
+                vec![Msg::ToggleHelp(HelpTopic::Keys)],
+            ),
+        ),
+    ]
+}
+
 /// Gives the keyboard `view` as many pairs as it stores.
 fn fill_pairs(view: &mut DeviceView) {
     let most = usize::from(view.capabilities.key_pairs.unwrap());
@@ -491,9 +583,10 @@ fn fill_pairs(view: &mut DeviceView) {
 }
 
 /// The tabs of the wireless keyboard after the one with its light.
-const TYPING_TAB: usize = 1;
-const BATTERY_TAB: usize = 2;
-const DEVICE_TAB: usize = 3;
+const KEYS_TAB: usize = 1;
+const TYPING_TAB: usize = 2;
+const BATTERY_TAB: usize = 3;
+const DEVICE_TAB: usize = 4;
 
 /// Returns the states of a wireless keyboard that sleeps when it is not used,
 /// by name.

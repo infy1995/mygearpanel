@@ -1,6 +1,8 @@
 //! What the tab "Keys" shows of a keyboard that MyGearPanel controls: the
 //! [`KeysView`] of the choices in a [`ControlConfig`].
 
+use std::collections::BTreeMap;
+
 use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, Shortcut};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -11,7 +13,7 @@ use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
-use crate::keys_page::{KeyOption, KeyRow, KeysView, PickedKey};
+use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macros::{Macro, PlayMode};
 
 /// Most keys of a macro that the page names.
@@ -62,7 +64,9 @@ impl ControlledKeys<'_> {
             is_recording: self.is_recording,
             marked: changed.map(|part| part.id).collect(),
             help: self.strings.keys_hint.to_owned(),
-            nothing_picked: self.strings.pick_a_key,
+            nothing_picked: NothingPicked::Line(self.strings.pick_a_key),
+            layer: None,
+            faces: BTreeMap::new(),
             picked: picked.map(|part| self.picked(part)),
             tallest: tallest.into(),
         }
@@ -157,14 +161,16 @@ impl ControlledKeys<'_> {
                 ActionKind::Usual => self.change_key(part, None),
                 ActionKind::Press => Msg::Keys(KeysMsg::Choose(true)),
                 ActionKind::Macro => self.change_key(part, Some(KeyAction::Macro)),
-                ActionKind::Media | ActionKind::Keyboard => Msg::Keys(KeysMsg::Open(kind)),
+                ActionKind::Media | ActionKind::Mouse | ActionKind::Keyboard => {
+                    Msg::Keys(KeysMsg::Open(kind))
+                }
                 ActionKind::Nothing => self.change_key(part, Some(KeyAction::Nothing)),
             };
             (kind, msg)
         });
         let kinds = KeyRow::Kinds {
             kinds: kinds.into(),
-            chosen: kind,
+            chosen: Some(kind),
         };
         let options = match kind {
             ActionKind::Press => Some(self.press_row(part)),
@@ -173,7 +179,8 @@ impl ControlledKeys<'_> {
             ActionKind::Keyboard => {
                 Some(self.functions(part, &KeyFunction::KEYBOARD, KEYBOARD_COLUMNS))
             }
-            ActionKind::Usual | ActionKind::Nothing => None,
+            // It has no work of a mouse.
+            ActionKind::Usual | ActionKind::Mouse | ActionKind::Nothing => None,
         };
         let has_lock = is_lock && matches!(kind, ActionKind::Usual | ActionKind::Keyboard);
         let lock = has_lock.then(|| self.lock_row());
@@ -435,7 +442,7 @@ mod tests {
         let [KeyRow::Kinds { kinds, chosen }] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
-        assert_eq!(*chosen, ActionKind::Nothing);
+        assert_eq!(*chosen, Some(ActionKind::Nothing));
         assert!(kinds.iter().map(|(kind, _)| *kind).eq(KINDS));
         assert_eq!(change_in(&kinds[0].1), &ControlChange::Key(A, None));
         assert_eq!(kinds[1].1, Msg::Keys(KeysMsg::Choose(true)));
@@ -481,7 +488,7 @@ mod tests {
         else {
             panic!("{:?}", picked.rows);
         };
-        assert_eq!(*chosen, ActionKind::Keyboard);
+        assert_eq!(*chosen, Some(ActionKind::Keyboard));
         assert!(options.iter().all(|option| !option.is_chosen));
         assert_eq!(options.len(), KeyFunction::KEYBOARD.len());
     }

@@ -1,6 +1,6 @@
 //! Which key the user changes on the drawing of a keyboard.
 
-use mygearpanel_core::{KeyboardLayout, PartId};
+use mygearpanel_core::{KeyLayer, KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
 use crate::key_actions::key_parts;
@@ -16,6 +16,8 @@ pub enum ActionKind {
     Macro,
     /// A function for the sound or the music.
     Media,
+    /// A button or the wheel of a mouse.
+    Mouse,
     /// A function for the keyboard itself.
     Keyboard,
     /// Nothing.
@@ -30,6 +32,10 @@ pub enum KeysMsg {
     /// Shows the options of a kind of work. The key keeps its work until one
     /// of them is chosen.
     Open(ActionKind),
+    /// Shows what the keys do on this layer.
+    ShowLayer(KeyLayer),
+    /// Shows this pair of keys on its own tab.
+    OpenPair([PartId; 2]),
     /// Shows what pressing the wheel does (`true`), or what turning it does.
     ShowPressing(bool),
     /// Starts (`true`) or gives up choosing the key to press.
@@ -45,6 +51,8 @@ pub enum KeysMsg {
 pub struct KeyEditor {
     part: Option<PartId>,
     cursor: Option<usize>,
+    /// The layer in view, of a keyboard that has more than one.
+    layer: KeyLayer,
     /// Whether the next click says which key it presses.
     is_choosing: bool,
     /// Whether the last click while choosing was on no key that can be pressed.
@@ -60,6 +68,12 @@ impl KeyEditor {
     #[must_use]
     pub const fn part(&self) -> Option<PartId> {
         self.part
+    }
+
+    /// Returns the layer in view.
+    #[must_use]
+    pub const fn layer(&self) -> KeyLayer {
+        self.layer
     }
 
     /// Returns where the arrow keys are on the drawing.
@@ -100,6 +114,25 @@ impl KeyEditor {
     pub const fn open(&mut self, kind: ActionKind) {
         self.choose(false);
         self.opened = Some(kind);
+    }
+
+    /// Shows what all the keys do on `layer`: no key is picked.
+    pub const fn show_layer(&mut self, layer: KeyLayer) {
+        self.part = None;
+        self.choose(false);
+        self.layer = layer;
+    }
+
+    /// Picks the key `part` of `layout` on `layer`, from another page.
+    pub(crate) fn show_key(&mut self, layout: &KeyboardLayout, layer: KeyLayer, part: PartId) {
+        if let Some(index) = key_parts(layout).position(|key| key.id == part) {
+            *self = Self {
+                part: Some(part),
+                cursor: Some(index),
+                layer,
+                ..Self::default()
+            };
+        }
     }
 
     /// Shows what pressing the wheel does, or what turning it does.

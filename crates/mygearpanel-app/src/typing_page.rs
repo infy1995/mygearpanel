@@ -22,6 +22,7 @@ use crate::keyboard_page::{
 };
 use crate::pair_pick::{PairPick, PairsMsg, PickedKeys, Refusal, ShownPair, ShownPairs};
 use crate::setting_rows::{centered, device_page, muted, titled_row, warning, with_help};
+use crate::stored_works::stored_keys_of;
 
 /// The rules in the order of their tiles.
 const RULES: [PairRule; 4] = [
@@ -259,7 +260,11 @@ impl PairsPage<'_> {
                 centered(vec![muted(strings.pairs_not_read_open_again)])
             }
             (None, ..) => centered(vec![muted(strings.pairs_not_read)]),
-            (Some(_), _, Some(refusal)) => centered(vec![muted(&self.reason(refusal))]),
+            (Some(_), _, Some(refusal)) => {
+                let mut line = vec![muted(&self.reason(refusal))];
+                line.extend(self.way_to_key(refusal));
+                centered(line)
+            }
             (Some(_), PickedKeys::None, None) => centered(vec![muted(strings.pick_two_keys)]),
             (Some(_), PickedKeys::One(key), None) => centered(vec![
                 Label::new(self.name(key))
@@ -343,6 +348,23 @@ impl PairsPage<'_> {
             .enabled(self.is_enabled())
             .once_per_press()
             .into()
+    }
+
+    /// Returns the button that shows what the key does that cannot be in a pair, if the
+    /// keyboard tells.
+    fn way_to_key(&self, refusal: Refusal) -> Option<Element<Msg>> {
+        let Refusal::Key(key) = refusal else {
+            return None;
+        };
+        let can_show = self.part(key).is_some_and(is_typing_key);
+        let can_show = can_show && stored_keys_of(self.view).is_some();
+        can_show.then(|| {
+            button_when(
+                true,
+                self.strings.open_keys,
+                Msg::Pairs(PairsMsg::OpenKey(key)),
+            )
+        })
     }
 
     /// Returns why the last click picked nothing.

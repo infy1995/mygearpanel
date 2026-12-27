@@ -110,6 +110,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
     tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
+    `keys_page.rs` (what the keys do),
     `typing_page.rs` (pairs of keys and the debounce level), `headset_page.rs` and
     `battery_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
@@ -129,7 +130,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
     `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
     `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
-    `keyboard-typing-pairs-off`;
+    `keyboard-typing-pairs-off`, `keyboard-keys`, `keyboard-keys-choosing`,
+    `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
+    `keyboard-keys-fn-lock`, `keyboard-keys-reset`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -327,6 +330,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   is replaced only by a newer one of the same key and layer, if no pair with that key waits between
   them; the newer one then has what was seen before the older one. The pairs are stored in the table
   without Fn: a change of one makes the app forget the other, which is read when its page is opened.
+  Both pages show what was read with the changes that wait for an answer. These stand in one order
+  (`asked_keys.rs`), which drops a replaced change by the same rule as the worker, because that never
+  answers it. `keys_page.rs` draws a `KeysView`, which `programmed_keys.rs` makes from the
+  `StoredKeysSpec` and these works (`ShownWorks` in `stored_works.rs`), and `controlled_keys.rs` for a
+  keyboard that MyGearPanel controls.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

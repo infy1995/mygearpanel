@@ -53,6 +53,7 @@ use crate::states::{
 
 mod battery;
 mod colors;
+mod programmed_keys;
 mod stored_keys;
 mod typing;
 
@@ -2992,7 +2993,7 @@ fn app_with_wireless_keyboard(state: SampleState, language: Language) -> TestApp
 }
 
 #[test]
-fn wireless_keyboard_has_four_tabs_and_says_how_it_is_connected() {
+fn wireless_keyboard_has_five_tabs_and_says_how_it_is_connected() {
     for language in Language::ALL {
         for (state, percent, is_wired) in [
             (SampleState::KeyboardWireless, 36, false),
@@ -3001,7 +3002,7 @@ fn wireless_keyboard_has_four_tabs_and_says_how_it_is_connected() {
             let mut app = app_with_wireless_keyboard(state, language);
             let strings = app.strings();
 
-            assert!(app.can_send(&Msg::SelectTab(3)) && !app.can_send(&Msg::SelectTab(4)));
+            assert!(app.can_send(&Msg::SelectTab(4)) && !app.can_send(&Msg::SelectTab(5)));
             let connection = if is_wired {
                 strings.connection_cable
             } else {
@@ -3028,6 +3029,7 @@ fn wireless_keyboard_without_a_light_starts_with_its_battery() {
     let mut keyboard = devices_in(SampleState::KeyboardWireless).remove(0);
     keyboard.capabilities.lighting = None;
     keyboard.capabilities.key_pairs = None;
+    keyboard.capabilities.stored_keys = None;
     keyboard.capabilities.debounce_levels = None;
     keyboard.supported = vec![SettingKind::Sleep];
     keyboard.settings.truncate(1);

@@ -89,6 +89,9 @@ crates/
                         OLED tabs)
     src/stored_light_page.rs  the Lighting tab of a keyboard that computes its
                         effects itself
+    src/keys_page.rs    the Keys tab, drawn from a view of the keys; programmed_keys.rs
+                        makes it for a keyboard that stores what they do,
+                        controlled_keys.rs for one that MyGearPanel controls
     src/typing_page.rs  the Typing tab: pairs of keys and the debounce level
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
     src/sample.rs       sample devices in named states: screenshots and tests

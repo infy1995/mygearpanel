@@ -35,9 +35,9 @@ language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 The list of supported devices, with the settings MyGearPanel can change on each,
 is in [docs/DEVICES.md](docs/DEVICES.md). A device can be supported in part: of the
-Dark Project ALU104 Onionite keyboard the light with the colors of its keys, pairs of keys, the
-debounce level, the sleep time and the battery work; other work for keys and macros is not
-possible yet.
+Dark Project ALU104 Onionite keyboard the light with the colors of its keys, what the keys do,
+also with Fn, pairs of keys, the debounce level, the sleep time and the battery work; macros are
+not possible yet.
 
 For scripts there is also a command line tool, `mygearpanel-cli`, which you
 build yourself: [docs/CLI.md](docs/CLI.md).

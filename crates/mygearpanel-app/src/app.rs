@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{
     Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
-    KeyColors, Lighting, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor,
-    StoredEffect, StoredLight,
+    KeyColors, KeyLayer, KeyboardLayout, Lighting, PartId, RgbColor, Setting, SettingKind,
+    SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -22,6 +22,7 @@ use mygearpanel_ui::widget::{
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
+use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
 use crate::charged::{ChargeNotice, ChargedWatch};
@@ -39,7 +40,7 @@ use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
-use crate::key_editor::{KeyEditor, KeysMsg};
+use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
@@ -48,14 +49,16 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::pair_pick::{PairPick, PairsMsg, ShownPairs, are_same_keys};
+use crate::pair_pick::{PairPick, PairsMsg, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
+use crate::programmed_keys::{ProgrammedKeys, press_with};
 use crate::selection::{DrawingMsg, Selection};
 use crate::setting_rows::warning;
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
 use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
+use crate::stored_works::{ShownWorks, stored_keys_of, usage_of};
 use crate::typing_page::{self, TypingState};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
@@ -243,9 +246,9 @@ pub struct Model {
     pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
     /// Debounce level asked of a keyboard that the worker has not reported yet.
     pub pending_debounce: Vec<(DeviceKey, DebounceLevel)>,
-    /// What was asked of keyboards to do with their pairs of keys and is not answered
-    /// yet, the oldest first: the last change for each two keys.
-    pub pending_key_pairs: Vec<(DeviceKey, PairChange)>,
+    /// What was asked of keyboards to do with the keys they store, in pairs and alone, and
+    /// is not answered yet.
+    pub asked_keys: AskedChanges,
     /// Light asked of a keyboard that stores it, and not reported yet.
     pub pending_stored_light: Vec<(DeviceKey, StoredLight)>,
     /// Colors of single keys asked of a keyboard that stores them, and not taken
@@ -516,6 +519,8 @@ pub enum Msg {
     Keys(KeysMsg),
     /// The user picked something among the pairs of keys of the selected keyboard.
     Pairs(PairsMsg),
+    /// Asks a keyboard to change what one key does; `seen` is what the page showed.
+    ChangeStoredKey(DeviceKey, KeyChange),
     /// The user asked a keyboard to do this with its pairs of keys.
     ChangeKeyPair(DeviceKey, PairChange),
     /// The recording of the macro of this key ended, for whatever reason. The
@@ -564,6 +569,9 @@ pub enum Effect {
     /// Send [`Command::ChangeKeyPair`](crate::devices::Command::ChangeKeyPair) to the
     /// device worker.
     ChangeKeyPair(DeviceKey, PairChange),
+    /// Send [`Command::ChangeStoredKey`](crate::devices::Command::ChangeStoredKey) to the
+    /// device worker.
+    ChangeStoredKey(DeviceKey, KeyChange),
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
@@ -717,10 +725,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
-        Msg::DismissProblem => {
-            model.device_problem = None;
-            Effect::None
-        }
+        Msg::DismissProblem => dismiss_problem(model),
         Msg::FileProblem(problem) => show_file_problem(model, Some(problem)),
         Msg::DismissFileProblem => show_file_problem(model, None),
         Msg::SearchingDevices => searching_devices(model),
@@ -731,8 +736,9 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::KeyPairTaken(device, change) | Msg::KeyPairRefused(device, change) => {
             key_pair_answered(model, device, change)
         }
-        // No page asks for such a change yet, so nothing waits for its answer.
-        Msg::StoredKeyTaken(..) | Msg::StoredKeyRefused(..) => Effect::None,
+        Msg::StoredKeyTaken(device, change) => stored_key_taken(model, device, change),
+        Msg::StoredKeyRefused(device, change) => stored_key_refused(model, device, change),
+        Msg::ChangeStoredKey(device, change) => change_stored_key(model, device, change),
         Msg::Pairs(msg) => pick_pair(model, &msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
@@ -790,11 +796,17 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
     }
 }
 
+fn dismiss_problem(model: &mut Model) -> Effect {
+    model.device_problem = None;
+    Effect::None
+}
+
 const fn start_blocked(model: &mut Model, blocked: bool) -> Effect {
     model.start_blocked = blocked;
     Effect::None
 }
 
+/// Says that no device can be used, for this reason.
 fn worker_failed(model: &mut Model, kind: std::io::ErrorKind) -> Effect {
     model.searching = false;
     model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
@@ -933,9 +945,7 @@ fn key_colors_refused(model: &mut Model, device: DeviceKey, colors: &KeyColors) 
 /// Forgets that `device` was asked for this `change` of its pairs of keys: it has done
 /// it, or not. What was asked for after it still waits.
 fn key_pair_answered(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
-    model
-        .pending_key_pairs
-        .retain(|&asked| asked != (device, change));
+    model.asked_keys.answered(device, change);
     follow_pairs(model);
     Effect::None
 }
@@ -1087,6 +1097,15 @@ pub fn stored_light_in_view(model: &Model) -> Option<DeviceKey> {
 pub fn key_pairs_in_view(model: &Model) -> Option<DeviceKey> {
     let view = tab_in_view(model, DeviceTab::Typing)?;
     (typing_page::pairs_layout(view).is_some() && is_typed_here(model)).then_some(view.key)
+}
+
+/// Returns the keyboard whose stored keys the page shows, and their layer, for the device
+/// worker, if the user is at this window: reading them keeps the keyboard awake.
+#[must_use]
+pub fn stored_keys_in_view(model: &Model) -> Option<(DeviceKey, KeyLayer)> {
+    let view = tab_in_view(model, DeviceTab::Keys)?;
+    let has_keys = stored_keys_of(view).is_some() && is_typed_here(model);
+    has_keys.then_some((view.key, model.key_editor.layer()))
 }
 
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
@@ -1483,8 +1502,8 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
         let mut views = views.iter();
         views.any(|view| view.key == *key && view.can_change())
     });
-    // What it did goes with `Msg::KeyPairTaken`.
-    model.pending_key_pairs.retain(|&(key, _)| {
+    // What it did goes with `Msg::KeyPairTaken` and `Msg::StoredKeyTaken`.
+    model.asked_keys.retain(|key| {
         let mut views = views.iter();
         views.any(|view| view.key == key && view.can_change())
     });
@@ -2244,13 +2263,22 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
 /// Changes which key of the selected keyboard is being changed, or gives it
 /// the key it shall press.
 fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
+    if let KeysMsg::OpenPair(keys) = msg {
+        return open_pair(model, *keys);
+    }
     let Some(view) = model.device_views.get(model.selected_device) else {
         return Effect::None;
     };
-    let (device, Some(layout)) = (view.key, view.controlled_layout()) else {
+    let device = view.key;
+    let (stored, controlled) = (stored_keys_of(view), view.controlled_layout());
+    let Some(layout) = stored.map(|(_, layout)| layout).or(controlled) else {
         return Effect::None;
     };
     let pick = match msg {
+        KeysMsg::ShowLayer(layer) => {
+            model.key_editor.show_layer(*layer);
+            return Effect::None;
+        }
         KeysMsg::Choose(is_choosing) => {
             model.key_editor.choose(*is_choosing);
             return Effect::None;
@@ -2263,7 +2291,7 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.key_editor.show_pressing(*is_pressing);
             return Effect::None;
         }
-        KeysMsg::Record => {
+        KeysMsg::Record if stored.is_none() => {
             let config = model.preferences.control_config(device);
             let part = model.key_editor.part().filter(|&part| {
                 config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro)
@@ -2275,9 +2303,13 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.recording = Some((device, part));
             return Effect::StartRecording(device, part);
         }
+        KeysMsg::Record | KeysMsg::OpenPair(_) => return Effect::None,
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
+    if stored.is_some() {
+        return pick_stored_key(model, device, layout, pick);
+    }
     let Some((part, code)) = model.key_editor.pick(layout, pick, code_of) else {
         return Effect::None;
     };
@@ -2291,8 +2323,119 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     change_control(model, device, &change)
 }
 
+/// Changes which stored key of the keyboard `device` is being changed, or gives it the key
+/// it shall press.
+fn pick_stored_key(
+    model: &mut Model,
+    device: DeviceKey,
+    layout: &'static KeyboardLayout,
+    pick: &MapPick,
+) -> Effect {
+    let key_of = |part| usage_of(layout, part);
+    let Some((part, key)) = model.key_editor.pick(layout, pick, key_of) else {
+        return Effect::None;
+    };
+    let layer = model.key_editor.layer();
+    let view = model.device_views.get(model.selected_device);
+    let Some(works) = view.and_then(|view| shown_works(model, view, layer)) else {
+        return Effect::None;
+    };
+    let change = KeyChange {
+        layer,
+        part,
+        seen: works.stored(part),
+        wanted: Some(press_with(&works, part, key)),
+    };
+    let effect = change_stored_key(model, device, change);
+    if effect == Effect::None {
+        // It types that already. Its modifiers can still be chosen.
+        model.key_editor.open(ActionKind::Press);
+    }
+    effect
+}
+
+/// Asks the keyboard `device` for a `change` of what one key does, and shows it at once.
+fn change_stored_key(model: &mut Model, device: DeviceKey, change: KeyChange) -> Effect {
+    if is_selected(model, device) {
+        // The next click on the drawing must not change the key again.
+        model.key_editor.choose(false);
+    }
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device && view.can_change());
+    let works = view.and_then(|view| shown_works(model, view, change.layer));
+    let wanted = works.and_then(|works| works.change(change.part, change.wanted));
+    // The user chose it in place of what the page showed, and of nothing else.
+    let Some(change) = wanted.filter(|wanted| wanted.seen == change.seen) else {
+        return Effect::None;
+    };
+    model.asked_keys.ask(device, change);
+    Effect::ChangeStoredKey(device, change)
+}
+
+/// Forgets that `device` was asked for this `change`, which it stores now.
+fn stored_key_taken(model: &mut Model, device: DeviceKey, change: KeyChange) -> Effect {
+    model.asked_keys.answered(device, change);
+    Effect::None
+}
+
+/// Forgets the refused `change`, so the page shows again what the key does.
+fn stored_key_refused(model: &mut Model, device: DeviceKey, change: KeyChange) -> Effect {
+    model.asked_keys.answered(device, change);
+    if is_selected(model, device) {
+        model.key_editor.choose(false);
+    }
+    Effect::None
+}
+
+/// Returns what the keys of `view` do on `layer` as its page shows it, once it is read.
+fn shown_works(model: &Model, view: &DeviceView, layer: KeyLayer) -> Option<ShownWorks> {
+    let (_, layout) = stored_keys_of(view)?;
+    let stored = view.stored_keys.get(&layer)?;
+    let asked = model.asked_keys.of(view.key);
+    Some(ShownWorks::new(layout, layer, stored, asked))
+}
+
+/// Returns the layer that is not `layer`.
+const fn other_layer(layer: KeyLayer) -> KeyLayer {
+    match layer {
+        KeyLayer::Plain => KeyLayer::WithFn,
+        KeyLayer::WithFn => KeyLayer::Plain,
+    }
+}
+
+/// Opens `tab` of the selected device, if it has that.
+fn open_device_tab(model: &mut Model, tab: DeviceTab) -> Effect {
+    let view = model.device_views.get(model.selected_device);
+    let tabs = view.map_or_default(device_tabs);
+    match tabs.iter().position(|&it| it == tab) {
+        Some(index) => select_tab(model, index),
+        None => Effect::None,
+    }
+}
+
+/// Shows the pair of `keys` on its tab.
+fn open_pair(model: &mut Model, keys: [PartId; 2]) -> Effect {
+    let effect = open_device_tab(model, DeviceTab::Typing);
+    model.pair_pick.pick_pair(keys);
+    follow_pairs(model);
+    effect
+}
+
+/// Shows what the key `part` does by itself on the tab with the keys.
+fn open_key(model: &mut Model, part: PartId) -> Effect {
+    let effect = open_device_tab(model, DeviceTab::Keys);
+    let view = model.device_views.get(model.selected_device);
+    if let Some((_, layout)) = view.and_then(stored_keys_of) {
+        model.key_editor.show_key(layout, KeyLayer::Plain, part);
+    }
+    effect
+}
+
 /// Changes which pair of keys of the selected keyboard is picked.
 fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
+    if let PairsMsg::OpenKey(part) = msg {
+        return open_key(model, *part);
+    }
     let Some(view) = model.device_views.get(model.selected_device) else {
         return Effect::None;
     };
@@ -2308,6 +2451,7 @@ fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
             model.pair_pick.pick_pair(*keys);
             model.pair_pick.follow(&pairs);
         }
+        PairsMsg::OpenKey(_) => {}
     }
     Effect::None
 }
@@ -2321,11 +2465,7 @@ fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> 
     if pairs.is_none_or(|pairs| pairs.has_already(change)) {
         return Effect::None;
     }
-    // The device worker drops an older change of the same keys, without an answer.
-    model
-        .pending_key_pairs
-        .retain(|(key, asked)| *key != device || !are_same_keys(asked.keys(), change.keys()));
-    model.pending_key_pairs.push((device, change));
+    model.asked_keys.ask(device, change);
     if matches!(change, PairChange::Separate(..)) && is_selected(model, device) {
         model.pair_pick.clear();
     }
@@ -2335,9 +2475,7 @@ fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> 
 /// Returns the pairs of keys that the page of `view` shows, once they are read.
 fn shown_key_pairs(model: &Model, view: &DeviceView) -> Option<ShownPairs> {
     let most = view.capabilities.key_pairs?;
-    let asked = model.pending_key_pairs.iter();
-    let asked = asked.filter(|(key, _)| *key == view.key);
-    let asked = asked.map(|&(_, change)| change);
+    let asked = model.asked_keys.of(view.key);
     Some(ShownPairs::new(view.key_pairs.as_ref()?, most, asked))
 }
 
@@ -2413,7 +2551,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
     }
-    if view.control.is_some_and(|can| can.keys) {
+    if view.control.is_some_and(|can| can.keys) || stored_keys_of(view).is_some() {
         tabs.push(DeviceTab::Keys);
     }
     if typing_page::has_typing_tab(view) {
@@ -2683,6 +2821,33 @@ fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> Contro
     }
 }
 
+/// Returns the tab with the keys that the keyboard `view` stores, if it stores any.
+fn stored_keys_tab(
+    model: &Model,
+    view: &DeviceView,
+    tab: keyboard_page::TabState<'_>,
+) -> Option<Element<Msg>> {
+    let strings = model.strings();
+    let (spec, layout) = stored_keys_of(view)?;
+    let editor = &model.key_editor;
+    let layer = editor.layer();
+    let works = shown_works(model, view, layer);
+    let others = shown_works(model, view, other_layer(layer));
+    let keys = ProgrammedKeys {
+        device: view,
+        spec,
+        layout,
+        works: works.as_ref(),
+        others: others.as_ref(),
+        editor,
+        strings,
+    };
+    let keys = keys.view();
+    Some(keys_page::keys_tab(
+        view, layout, &keys, editor, tab, strings,
+    ))
+}
+
 /// Returns what the tab `active` of `view` shows.
 fn tab_content(
     model: &Model,
@@ -2729,6 +2894,9 @@ fn tab_content(
             keyboard_page::lighting_tab(view, lighting, lights, keyboard, strings)
         }
         DeviceTab::Keys => {
+            if let Some(tab) = stored_keys_tab(model, view, keyboard) {
+                return tab;
+            }
             let control = control.unwrap_or_default();
             let Some(layout) = view.controlled_layout().filter(|_| control.enabled) else {
                 let card = keyboard_page::take_over_card(view, model.open_help, strings);

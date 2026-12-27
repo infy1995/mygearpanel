@@ -3,6 +3,7 @@
 //! Everything here is plain safe Rust and unit tested on any OS:
 //!
 //! - [`app`]: model, messages, `update` and the main page,
+//! - [`asked_keys`]: changes of stored keys that wait for an answer,
 //! - [`autostart`]: whether the app is installed, for starting at sign-in,
 //! - [`color_card`]: the card that chooses one color,
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
@@ -45,6 +46,7 @@ use crate::app::Msg;
 use crate::updates::InstallOutcome;
 
 pub mod app;
+pub mod asked_keys;
 pub mod autostart;
 pub mod battery_chart;
 pub mod battery_history;
@@ -77,18 +79,22 @@ pub mod pair_pick;
 mod part_colors;
 pub mod preferences;
 pub mod profiles;
+mod programmed_keys;
 pub mod sample;
 pub mod selection;
 mod setting_rows;
 pub mod settings_store;
+mod shortcut_list;
 pub mod simulated;
 pub mod sound_levels;
 pub mod stored_keys;
 mod stored_light_page;
+mod stored_works;
 mod typing_page;
 pub mod updates;
 pub mod wake;
 pub mod watched_source;
+mod work_names;
 
 /// Resource id of the app icon in `mygearpanel.exe`.
 ///

@@ -71,8 +71,8 @@ pub(crate) const PL: Strings = Strings {
                             klawiaturę.",
     pair_stored_in_part: "Ta para zapisała się tylko częściowo. Rozłącz klawisze i połącz je \
                           jeszcze raz.",
-    pairs_are_off: "Pary są wyłączone na klawiaturze. Włącza je Fn+S.",
-    pairs_may_be_off: "Nie działa? Fn+S włącza i wyłącza pary.",
+    pairs_are_off: "Pary są wyłączone na klawiaturze. Fabrycznie włącza je Fn+S.",
+    pairs_may_be_off: "Nie działa? Fabrycznie pary włącza i wyłącza Fn+S.",
     left_key,
     right_key,
     debounce: "Filtr drgań",
@@ -389,6 +389,58 @@ pub(crate) const PL: Strings = Strings {
     key_or_shortcut: "Klawisz, skrót",
     key_media: "Multimedia",
     key_keyboard: "Klawiatura",
+    key_mouse: "Mysz",
+    mouse_left: "Lewy",
+    mouse_right: "Prawy",
+    mouse_middle: "Środkowy",
+    mouse_back: "Wstecz",
+    mouse_forward: "Dalej",
+    mouse_wheel_up: "Kółko w górę",
+    mouse_wheel_down: "Kółko w dół",
+    function_brighter: "Jaśniej",
+    function_dimmer: "Ciemniej",
+    function_next_effect: "Następny efekt",
+    function_next_color: "Kolor efektu",
+    function_faster: "Szybciej",
+    function_slower: "Wolniej",
+    function_speed: "Szybkość efektu",
+    function_light_off: "Zgaś światło",
+    function_battery: "Pokaż baterię",
+    function_connect_again: "Połącz ponownie",
+    function_lock_windows: "Blokada Windows",
+    function_lock_command: "Blokada dla Maców",
+    function_pairs: "Pary wł./wył.",
+    function_maker_page: "Strona producenta",
+    layer_plain: "Bez Fn",
+    layer_with_fn: "Z Fn",
+    stored_keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić. Klawiatura to zapamiętuje, więc działa to też bez MyGearPanel i na innym komputerze. Kropka oznacza klawisze, które robią coś innego niż zwykle.",
+    stored_keys_pairs_hint: "Klawisze z pary nie mają kropki: znajdziesz je w zakładce „Pisanie”.",
+    stored_keys_fn_hint: "„Z Fn” pokazuje, co robią klawisze, gdy trzymasz Fn.",
+    pick_a_stored_key: "Kliknij klawisz, aby zmienić, co robi.",
+    shortcuts_with_fn: "Skróty z Fn",
+    all_shortcuts: "Wszystkie skróty",
+    pick_a_shortcut: "Kliknij klawisz na rysunku, żeby zmienić skrót.",
+    no_shortcuts: "Żaden klawisz nie robi nic innego z Fn.",
+    no_shortcut: "bez skrótu",
+    cannot_be_changed: "Klawiatura nie pozwala tego zmienić.",
+    key_is_in_pair: "Ten klawisz jest w parze. Najpierw ją rozłącz.",
+    open_typing: "Otwórz „Pisanie”",
+    open_keys: "Otwórz „Klawisze”",
+    work_unknown: "Coś ustawionego w innym programie",
+    unknown_work_is_lost: "Jeśli to zmienisz, MyGearPanel nie przywróci obecnego działania.",
+    keyboard_reset: "Reset klawiatury",
+    keyboard_reset_warning: "Naciśnięcie przywraca ustawienia fabryczne klawiatury.",
+    usual_after_reset: "Potem klawisz działa znowu jak zwykle. MyGearPanel nie włączy resetu z powrotem.",
+    turn_reset_off: "Wyłącz reset",
+    lock_may_stay_on: "Jeśli zmienisz to przy włączonej blokadzie, klawisz Windows nie zadziała, dopóki nie naciśniesz innego klawisza z tą funkcją.",
+    command_lock_may_stay_on: "Jeśli zmienisz to przy włączonej blokadzie, klawisz Command nie zadziała, dopóki nie naciśniesz znowu klawisza z tą funkcją.",
+    pairs_may_stay_off: "Jeśli zmienisz to przy wyłączonych parach, nie zadziałają, dopóki nie naciśniesz innego klawisza z tą funkcją.",
+    stored_keys_not_read: "Klawisze nie są jeszcze odczytane.",
+    stored_keys_not_read_open_again: "Klawisze nie są jeszcze odczytane. Jeśli się nie pojawią, otwórz tę zakładkę jeszcze raz.",
+    stored_keys_not_read_asleep: "Klawisze nie są jeszcze odczytane. Naciśnij klawisz, żeby obudzić klawiaturę.",
+    mouse_work,
+    pair_with,
+    reset_off_then,
     press_modifiers: "Razem z",
     press_key: "Klawisz",
     wheel_turning: "Obracanie",
@@ -721,6 +773,18 @@ fn charged_line(name: &str) -> String {
 
 fn percent_per_hour(tenths: u32) -> String {
     format!("{}% na godz.", crate::decimal(tenths, ','))
+}
+
+fn mouse_work(name: &str) -> String {
+    format!("Mysz: {name}")
+}
+
+fn pair_with(key: &str) -> String {
+    format!("Para z {key}")
+}
+
+fn reset_off_then(key: &str) -> String {
+    format!("Potem Fn+{key} działa jak {key}. MyGearPanel nie włączy resetu z powrotem.")
 }
 
 fn key_pair(first: &str, second: &str) -> String {

@@ -451,7 +451,7 @@ still to be done by hand.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
       keyboard is listed once, with "Wireless receiver" and its battery, and has a widget
-      on the taskbar. It has the tabs "Lighting", "Typing", "Battery" and "Device". Nothing on the keyboard
+      on the taskbar. It has the tabs "Lighting", "Keys", "Typing", "Battery" and "Device". Nothing on the keyboard
       changes, it does not blink, and there is no backup file yet.
     - *Sleep and wake*, on the receiver. Open its page and leave the keyboard alone until
       its light goes out. The page follows within about 20 seconds, the sidebar on another page
@@ -487,13 +487,34 @@ still to be done by hand.
       says why it cannot be paired, and nothing moves. Restart MyGearPanel: the pairs are the
       same. Do one pair on the cable too.
     - *Pairs, Fn+S.* With a stored pair picked, a line says that Fn+S switches pairs on and
-      off. Press Fn+S: within a second a note says that the pairs are off, and they are. Press
+      off, out of the box. Press Fn+S: within a second a note says that the pairs are off, and they are. Press
       it again: the note is gone, and the pair works.
     - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
       is back, a message says that it failed, and the pairs stay in view, muted. Press a key:
       they are read again and can be changed. Start MyGearPanel while the keyboard sleeps:
       the tab says that the pairs were not read yet, not that there are none. Press a key:
       they come.
+    - *Keys.* Open the tab "Keys" on the receiver: the drawing can be used within a second. Pick
+      a key of the number pad and give it, one after another, another key, a shortcut with Ctrl
+      and Shift, a media key, "Back" of the mouse, "Lights off" and "Nothing": each is
+      chosen at once and works in another window. "Default": it types its digit again, and the
+      dot is gone. While a key is chosen on the drawing, click Fn: a line says that it cannot be
+      chosen. Restart MyGearPanel: what the keys do is the same.
+    - *Keys with Fn.* Choose "With Fn": the drawing shows the shortcuts and the list below has
+      the same. Put "Lights off" on Fn+G: Fn+G switches the light off, and "All
+      shortcuts" goes back to the list, which has it.
+      Change Fn+Print Screen and take "Default": it switches the light off again. Make a
+      shortcut of a letter itself, Fn+C as Ctrl+C. F1 with Fn: a line says that it cannot be
+      changed. Pick Fn+Del and read the warning; press the button only if you want to lose the
+      reset, because MyGearPanel cannot bring it back. Put "Bluetooth 1" on another key: it
+      changes the connection as Fn+1 does.
+    - *Keys and pairs.* Pick a key of a pair without Fn: a line leads to "Typing", where its pair
+      is picked. Click a key with other work there: the button leads back with that key picked.
+      Pair two keys and open "Keys": both are shown as a pair.
+    - *Keys, not taken.* Choose other work right after the keyboard fell asleep: the old one is
+      back and a message says that it failed. With the page open, change the same key on another
+      computer or on the page of the maker, then in MyGearPanel: nothing is replaced, and the
+      message says that the keys were changed meanwhile.
     - *Debounce.* Drag over the bars and let go: the level stays, also after a restart of
       MyGearPanel. Hold an arrow key: it moves one step. Note whether the light blinks.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
