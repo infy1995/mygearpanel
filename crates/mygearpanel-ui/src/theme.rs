@@ -119,6 +119,8 @@ impl Glyph {
     pub const HEADSET: Self = Self('\u{E95B}');
     /// A full battery.
     pub const BATTERY: Self = Self('\u{E83F}');
+    /// A battery that is almost empty.
+    pub const BATTERY_LOW: Self = Self('\u{E851}');
     /// A light bulb, for lighting.
     pub const LIGHTING: Self = Self('\u{EA80}');
     /// A gauge, for speed and polling rate.

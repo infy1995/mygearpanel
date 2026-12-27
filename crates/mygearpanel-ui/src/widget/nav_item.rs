@@ -22,7 +22,7 @@ impl<Msg> NavItem<Msg> {
                 glyph,
                 label: label.into(),
                 detail: None,
-                note: None,
+                notes: Vec::new(),
                 selected: false,
             },
             on_click: None,
@@ -37,10 +37,10 @@ impl<Msg> NavItem<Msg> {
     }
 
     /// Returns the navigation item with `glyph` at its end, for a state that
-    /// needs attention.
+    /// needs attention. More of them stand side by side, in the order they came.
     #[must_use]
     pub fn note(mut self, glyph: Glyph) -> Self {
-        self.face.note = Some(glyph);
+        self.face.notes.push(glyph);
         self
     }
 
@@ -76,7 +76,7 @@ struct NavItemFace {
     glyph: Glyph,
     label: String,
     detail: Option<String>,
-    note: Option<Glyph>,
+    notes: Vec<Glyph>,
     selected: bool,
 }
 
@@ -104,12 +104,23 @@ impl NavItemFace {
         Size::new(natural.width.min(max_width), natural.height)
     }
 
+    /// Returns the width of the signs at the end.
+    fn notes_width(&self, theme: &Theme) -> f32 {
+        let gap = theme.spacing.xs;
+        let step = theme.metrics.icon_size + gap;
+        self.notes.iter().map(|_| step).sum::<f32>() - if self.notes.is_empty() { 0.0 } else { gap }
+    }
+
     /// Returns the width that is left of and right of the text.
     fn horizontal_overhead(&self, theme: &Theme) -> f32 {
         let pad_x = theme.spacing.m;
         let icon = theme.metrics.icon_size + theme.spacing.m;
-        let note = self.note.map_or(0.0, |_| icon);
-        2.0 * pad_x + icon + note
+        let notes = if self.notes.is_empty() {
+            0.0
+        } else {
+            self.notes_width(theme) + theme.spacing.m
+        };
+        2.0 * pad_x + icon + notes
     }
 
     /// Measures the label and optional detail on one line, each no wider than
@@ -179,10 +190,11 @@ impl Draw for NavItemFace {
         let icon_rect = Rect::new(rect.x + pad_x, rect.y, icon_size, rect.height);
         canvas.icon(self.glyph, icon_rect, icon_size, icon_color);
 
-        if let Some(glyph) = self.note {
-            let x = rect.right() - pad_x - icon_size;
+        let mut x = rect.right() - pad_x - self.notes_width(theme);
+        for glyph in &self.notes {
             let note_rect = Rect::new(x, rect.y, icon_size, rect.height);
-            canvas.icon(glyph, note_rect, icon_size, colors.warning);
+            canvas.icon(*glyph, note_rect, icon_size, colors.warning);
+            x = note_rect.right() + theme.spacing.xs;
         }
 
         let text_x = rect.x + pad_x + icon_size + gap;
@@ -354,6 +366,32 @@ mod tests {
         assert_eq!(note.right(), 160.0 - theme.spacing.m);
         assert!(canvas.calls().iter().all(|call| match call {
             DrawCall::Text { rect, .. } => rect.right() <= note.x,
+            _ => true,
+        }));
+    }
+
+    #[test]
+    fn nav_item_notes_stand_side_by_side_after_the_text() {
+        let theme = Theme::dark();
+        let item = NavItem::<u8>::new(Glyph::HEADSET, "A headset with a very long name")
+            .note(Glyph::MIC_OFF)
+            .note(Glyph::BATTERY_LOW);
+
+        let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
+
+        let place = |wanted: Glyph| {
+            let mut calls = canvas.calls().iter();
+            let rect = calls.find_map(|call| match call {
+                DrawCall::Icon { glyph, rect, .. } if *glyph == wanted => Some(*rect),
+                _ => None,
+            });
+            rect.expect("the note is painted")
+        };
+        let (first, second) = (place(Glyph::MIC_OFF), place(Glyph::BATTERY_LOW));
+        assert_eq!(second.right(), 200.0 - theme.spacing.m);
+        assert_eq!(second.x - first.right(), theme.spacing.xs);
+        assert!(canvas.calls().iter().all(|call| match call {
+            DrawCall::Text { rect, .. } => rect.right() <= first.x,
             _ => true,
         }));
     }

@@ -69,6 +69,8 @@ pub enum SampleState {
     Failure,
     /// A headset with every setting.
     Headset,
+    /// The same headset with a muted microphone and a low battery.
+    HeadsetAttention,
     /// The same headset, switched off.
     HeadsetOff,
     /// A headset with microphone, auto shut-off and battery settings.
@@ -137,7 +139,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -145,6 +147,7 @@ impl SampleState {
         Self::Several,
         Self::Failure,
         Self::Headset,
+        Self::HeadsetAttention,
         Self::HeadsetOff,
         Self::HeadsetSimple,
         Self::HeadsetSimpleOff,
@@ -189,6 +192,7 @@ impl SampleState {
             Self::Several => "several",
             Self::Failure => "failure",
             Self::Headset => "headset",
+            Self::HeadsetAttention => "headset-attention",
             Self::HeadsetOff => "headset-off",
             Self::HeadsetSimple => "headset-simple",
             Self::HeadsetSimpleOff => "headset-simple-off",
@@ -303,6 +307,16 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::NotConnected => mouse.connection = None,
         SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
+        SampleState::HeadsetAttention => {
+            let mut headset = headset_with_settings();
+            headset.battery = Battery::new(15, false).ok();
+            for setting in &mut headset.settings {
+                if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
+                    *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+                }
+            }
+            return vec![headset];
+        }
         SampleState::HeadsetOff => {
             let mut headset = headset_with_settings();
             headset.connection = None;

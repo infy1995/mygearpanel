@@ -38,6 +38,7 @@ $pages = [ordered]@{
     'headset-controls' = @('--sample-devices', 'headset', '--tab', '2')
     'headset-battery' = @('--sample-devices', 'headset', '--tab', '3')
     'headset-device' = @('--sample-devices', 'headset', '--tab', '4')
+    'headset-attention' = @('--sample-devices', 'headset-attention')
     'headset-off' = @('--sample-devices', 'headset-off')
     'headset-simple-sound' = @('--sample-devices', 'headset-simple')
     'headset-simple-microphone' = @('--sample-devices', 'headset-simple', '--tab', '1')

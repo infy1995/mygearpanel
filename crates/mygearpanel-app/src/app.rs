@@ -17,8 +17,8 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem, Picking,
-    ProgressBar, Sidebar, Switch, Tabs,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
+    Picking, ProgressBar, Sidebar, Switch, Tabs, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
@@ -2382,6 +2382,16 @@ fn is_in_use(model: &Model, view: &DeviceView) -> bool {
             .any(|app| app.leaves_device_alone() && app.vendor_id() == view.info.vendor_id)
 }
 
+/// Tells whether the battery of `view` is at the level the user chose as low, or below.
+/// While the device is not connected or charges, that needs no attention.
+fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
+    let low_at = model.preferences.low_battery(view.key);
+    view.connection.is_some()
+        && view
+            .battery
+            .is_some_and(|battery| is_low(battery.percent, battery.charging, low_at))
+}
+
 fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<String> {
     let strings = model.strings();
     // Without a report of the worker (a screenshot), the IDs.
@@ -2431,6 +2441,11 @@ fn sidebar(model: &Model) -> Element<Msg> {
             let view = model.device_views.get(index);
             let item = if view.is_some_and(headset_page::is_mic_muted) {
                 item.note(Glyph::MIC_OFF)
+            } else {
+                item
+            };
+            let item = if view.is_some_and(|view| has_low_battery(model, view)) {
+                item.note(Glyph::BATTERY_LOW)
             } else {
                 item
             };
@@ -2705,7 +2720,11 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             }
         },
     );
-    header.push(Label::new(line).role(TextRole::Caption).into());
+    let mut state = vec![Label::new(line).role(TextRole::Caption).into()];
+    if view.is_some_and(|view| has_low_battery(model, view)) {
+        state.push(Badge::new(Glyph::BATTERY_LOW, strings.low_battery_title).into());
+    }
+    header.push(Element::row(state).spacing(Space::M).align(Align::Center));
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
     if let Some(view) = view {
         let tabs = device_tabs(view);
@@ -4224,6 +4243,32 @@ mod tests {
         update(&mut model, Msg::DevicesChanged(vec![partly]));
         assert_ne!(choose(&mut model), Effect::None);
         assert_eq!(choose(&mut model), Effect::None);
+    }
+
+    #[test]
+    fn view_marks_a_low_battery_in_the_list_and_under_the_name() {
+        let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::BATTERY_LOW);
+        for (percent, charging, connected, is_marked) in [
+            (31, false, true, false),
+            (30, false, true, true),
+            (25, true, true, false),
+            (25, false, false, false),
+        ] {
+            let mut device = battery_mouse("Mouse", 1, None);
+            device.battery = Battery::new(percent, charging).ok();
+            if !connected {
+                device.connection = None;
+            }
+            let mut model = Model::default();
+            update(&mut model, Msg::DevicesChanged(vec![device.clone()]));
+            update(&mut model, Msg::SetLowBattery(device.key, 30));
+
+            let marks = painted(&model).calls().iter().filter(is_mark).count();
+            let is_named = texts(&model).contains(&model.strings().low_battery_title.to_owned());
+
+            assert_eq!(marks, if is_marked { 2 } else { 0 }, "{percent} {charging}");
+            assert_eq!(is_named, is_marked, "{percent} {charging}");
+        }
     }
 
     #[test]

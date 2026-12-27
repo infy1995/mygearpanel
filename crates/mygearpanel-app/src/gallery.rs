@@ -256,7 +256,7 @@ fn devices(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             let detail = battery.map_or_else(|| strings.connection_cable.to_owned(), percent);
             let item = NavItem::new(*glyph, *name).detail(detail);
             let item = if index == 2 {
-                item.note(Glyph::MIC_OFF)
+                item.note(Glyph::MIC_OFF).note(Glyph::BATTERY_LOW)
             } else {
                 item
             };
