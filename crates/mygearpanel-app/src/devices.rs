@@ -501,6 +501,37 @@ pub struct DeviceFailure {
     pub reason: FailureReason,
 }
 
+impl DeviceFailure {
+    /// Tells whether this and `other` are about the same thing, whatever the reason.
+    #[must_use]
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        self.device == other.device && self.action == other.action && self.setting == other.setting
+    }
+
+    /// Tells whether the problem is gone once `action` has worked for `setting` on the
+    /// same device.
+    ///
+    /// A value the user chose ([`FailedAction::Apply`]) is gone for good when the device
+    /// did not take it: restoring the old one does not help, only another try does.
+    #[must_use]
+    pub fn is_over_with(&self, action: FailedAction, setting: Option<SettingKind>) -> bool {
+        let (Some(failed), Some(worked)) = (self.setting, setting) else {
+            return self.setting == setting && self.action == action;
+        };
+        let does_as_much = match self.action {
+            FailedAction::Restore => {
+                matches!(action, FailedAction::Apply | FailedAction::Restore)
+            }
+            FailedAction::Read => matches!(
+                action,
+                FailedAction::Apply | FailedAction::Restore | FailedAction::Read
+            ),
+            _ => action == self.action,
+        };
+        does_as_much && replaces(worked, failed)
+    }
+}
+
 /// Why the settings file was not saved; the values stay in memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveFailure {
@@ -1369,6 +1400,12 @@ pub struct Worker<E, S> {
     slots: Vec<Slot>,
     /// Requested changes not sent yet, at most one per device and kind.
     pending: Vec<(DeviceKey, Change)>,
+    /// What was reported as failed and has not worked since, at most one per device,
+    /// action and setting.
+    failures: Vec<DeviceFailure>,
+    /// The changes of those failures that a device which keeps its settings can have
+    /// made all the same: the next read tells.
+    unproven: Vec<(DeviceFailure, Change)>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1485,6 +1522,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             store_file,
             slots: Vec::new(),
             pending: Vec::new(),
+            failures: Vec::new(),
+            unproven: Vec::new(),
             published: None,
             vendor_app_watches: Vec::new(),
             other_program_seen: None,
@@ -1903,6 +1942,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
             Command::SetControl(key, config) => {
+                if !config.enabled {
+                    // Nobody waits for it any more.
+                    self.note_success(key, FailedAction::TakeControl, None);
+                }
                 self.control_configs.insert(key, config);
                 if let Some(slot) = self.slots.iter_mut().find(|slot| slot.key == key) {
                     slot.controlled.forgive();
@@ -1983,16 +2026,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Sends one setting the user asked for and saves it if it was taken.
     fn apply_requested(&mut self, key: DeviceKey, setting: Setting) {
-        let failure = |reason| {
-            Msg::ApplyFailed(DeviceFailure {
-                device: key,
-                action: FailedAction::Apply,
-                setting: Some(setting.kind()),
-                reason,
-            })
+        let failure = |reason| DeviceFailure {
+            device: key,
+            action: FailedAction::Apply,
+            setting: Some(setting.kind()),
+            reason,
         };
         let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
-            self.report(failure(FailureReason::NotConnected));
+            self.report_failure(failure(FailureReason::NotConnected));
             return;
         };
         let result = self.send_change(index, setting);
@@ -2031,9 +2072,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 if keeps {
                     self.report(Msg::SettingTaken(key, setting));
                 }
+                self.note_success(key, FailedAction::Apply, Some(setting.kind()));
             }
             Err(error) => {
-                self.report(failure(error.reason()));
+                self.report_failed_change(failure(error.reason()), Change::Setting(setting));
                 let ChangeError::Device(error) = error else {
                     // It was not changed, and it answered.
                     return;
@@ -2655,15 +2697,21 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let result = device.take_control();
         self.log
             .note(|| format!("take control: {}", outcome(&result)));
+        let key = self.slots[index].key;
         let Err(error) = result else {
+            // For a keyboard that MyGearPanel controls it did nothing: there only a
+            // session that works counts.
+            if self.slots[index].controlled.can.is_none() {
+                self.note_success(key, FailedAction::TakeControl, None);
+            }
             return true;
         };
-        self.report(Msg::ApplyFailed(DeviceFailure {
-            device: self.slots[index].key,
+        self.report_failure(DeviceFailure {
+            device: key,
             action: FailedAction::TakeControl,
             setting: None,
             reason: FailureReason::from_error(&error),
-        }));
+        });
         if is_link_error(&error) {
             self.drop_handle(index);
             return false;
@@ -2693,9 +2741,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let (action, result) = match self.store.get(key, kind, scope) {
                 // A saved DPI X/Y sets the same sensor value; sending the
                 // plain DPI first would only repeat it.
-                Some(_) if kind == SettingKind::Dpi && self.has_saved_dpi_xy(index) => {
-                    (FailedAction::Restore, Ok(()))
-                }
+                Some(_) if kind == SettingKind::Dpi && self.has_saved_dpi_xy(index) => continue,
                 Some(setting) => {
                     let result = self.restore(index, setting);
                     self.log
@@ -2716,17 +2762,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     )
                 }
             };
-            if let Err(error) = result {
-                self.report(Msg::ApplyFailed(DeviceFailure {
-                    device: key,
-                    action,
-                    setting: Some(kind),
-                    reason: FailureReason::from_error(&error),
-                }));
-                if is_link_error(&error) {
-                    self.drop_handle(index);
-                    break;
-                }
+            let Err(error) = result else {
+                self.note_success(key, action, Some(kind));
+                continue;
+            };
+            self.report_failure(DeviceFailure {
+                device: key,
+                action,
+                setting: Some(kind),
+                reason: FailureReason::from_error(&error),
+            });
+            if is_link_error(&error) {
+                self.drop_handle(index);
+                break;
             }
         }
         if changed {
@@ -2871,16 +2919,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let name = &self.slots[index].info.name;
         self.log
             .note(|| format!("save {name}: {}", outcome(&result)));
-        if let Err(error) = result {
-            self.report(Msg::ApplyFailed(DeviceFailure {
-                device: self.slots[index].key,
-                action: FailedAction::Save,
-                setting: None,
-                reason: FailureReason::from_error(&error),
-            }));
-            if is_link_error(&error) {
-                self.lose_link(index, &error);
-            }
+        let key = self.slots[index].key;
+        let Err(error) = result else {
+            self.note_success(key, FailedAction::Save, None);
+            return;
+        };
+        self.report_failure(DeviceFailure {
+            device: key,
+            action: FailedAction::Save,
+            setting: None,
+            reason: FailureReason::from_error(&error),
+        });
+        if is_link_error(&error) {
+            self.lose_link(index, &error);
         }
     }
 
@@ -3118,6 +3169,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// as the one sent last.
     fn publish(&mut self) {
         self.follow_restart();
+        self.end_failures_of_made_changes();
         let views: Vec<DeviceView> = self
             .slots
             .iter()
@@ -3166,6 +3218,58 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn report(&mut self, msg: Msg) {
         if !(self.send)(msg) {
             self.stopped = true;
+        }
+    }
+
+    /// Reports `failure` and remembers it, to tell when it is over.
+    fn report_failure(&mut self, failure: DeviceFailure) {
+        self.failures.retain(|known| !known.is_same_as(&failure));
+        self.failures.push(failure);
+        self.unproven
+            .retain(|(known, _)| !known.is_same_as(&failure));
+        self.report(Msg::ApplyFailed(failure));
+    }
+
+    /// Reports `failure` of `change`, which the device can have made all the same.
+    fn report_failed_change(&mut self, failure: DeviceFailure, change: Change) {
+        self.report_failure(failure);
+        self.unproven.push((failure, change));
+    }
+
+    /// Reports the failures as over whose change the device turned out to have made. The
+    /// page shows the new value then, and choosing it again would send nothing.
+    fn end_failures_of_made_changes(&mut self) {
+        let is_made = |(failure, change): &(DeviceFailure, Change)| {
+            let mut slots = self.slots.iter();
+            let slot = slots.find(|slot| slot.key == failure.device);
+            slot.is_some_and(|slot| slot.has_already(change))
+        };
+        let made: Vec<DeviceFailure> = self
+            .unproven
+            .iter()
+            .filter(|it| is_made(it))
+            .map(|(failure, _)| *failure)
+            .collect();
+        for failure in made {
+            self.note_success(failure.device, failure.action, failure.setting);
+        }
+    }
+
+    /// Reports what is over because `action` has worked for `setting` on `device`.
+    fn note_success(
+        &mut self,
+        device: DeviceKey,
+        action: FailedAction,
+        setting: Option<SettingKind>,
+    ) {
+        let is_over = |failure: &DeviceFailure| {
+            failure.device == device && failure.is_over_with(action, setting)
+        };
+        let over: Vec<DeviceFailure> = self.failures.iter().copied().filter(is_over).collect();
+        self.failures.retain(|failure| !is_over(failure));
+        self.unproven.retain(|(failure, _)| !is_over(failure));
+        for failure in over {
+            self.report(Msg::FailureOver(failure));
         }
     }
 }
@@ -4611,6 +4715,32 @@ mod tests {
     }
 
     #[test]
+    fn refused_control_of_a_mouse_is_over_once_it_is_taken() {
+        let dir = TempDir::new("mouse-control-over");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        let refused = Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        script
+            .lock()
+            .unwrap()
+            .take_control_errors
+            .push_back(refused);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let failed = failures(&harness.take_messages());
+        assert_eq!(failed.len(), 1, "{failed:?}");
+
+        for event in [DeviceEvent::Disconnected, DeviceEvent::Connected] {
+            script.lock().unwrap().events.push_back(Ok(Some(event)));
+            harness.turn_at(Duration::from_millis(10));
+        }
+
+        assert_eq!(ended(&harness.take_messages()), failed);
+    }
+
+    #[test]
     fn found_device_takes_control_before_any_value_is_sent() {
         for (name, error, is_sent) in [
             ("ok", None, true),
@@ -5302,6 +5432,128 @@ mod tests {
             harness.saved(SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(1600)))
         );
+    }
+
+    /// Returns what the worker reported as over.
+    fn ended(messages: &[Msg]) -> Vec<DeviceFailure> {
+        messages
+            .iter()
+            .filter_map(|msg| match msg {
+                Msg::FailureOver(failure) => Some(*failure),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn failure_is_over_with_what_does_as_much() {
+        use FailedAction::{Apply, ChangeKeyColors, Read, Restore, Save, TakeControl};
+        let (dpi, dpi_xy) = (Some(SettingKind::Dpi), Some(SettingKind::DpiXy));
+        let rate = Some(SettingKind::PollingRate);
+        for (failed, worked, is_over) in [
+            ((Apply, dpi), (Apply, dpi), true),
+            ((Apply, dpi), (Apply, dpi_xy), true),
+            ((Apply, dpi), (Apply, rate), false),
+            // The old value is back, not the one the user chose.
+            ((Apply, dpi), (Restore, dpi), false),
+            ((Restore, dpi), (Restore, dpi), true),
+            ((Restore, dpi), (Apply, dpi), true),
+            ((Restore, dpi), (Read, dpi), false),
+            ((Read, dpi), (Restore, dpi), true),
+            ((Read, dpi), (Read, dpi), true),
+            ((Save, None), (Save, None), true),
+            ((Save, None), (Apply, dpi), false),
+            ((TakeControl, None), (ChangeKeyColors, None), false),
+        ] {
+            let failure = DeviceFailure {
+                device: KEY,
+                action: failed.0,
+                setting: failed.1,
+                reason: FailureReason::TimedOut,
+            };
+
+            let over = failure.is_over_with(worked.0, worked.1);
+
+            assert_eq!(over, is_over, "{failed:?} {worked:?}");
+        }
+    }
+
+    #[test]
+    fn refused_value_is_over_once_the_next_one_is_taken() {
+        let dir = TempDir::new("refused-then-taken");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let refused = Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        script.lock().unwrap().apply_errors.push_back(refused);
+        harness.apply(Setting::Dpi(dpi(3200)));
+        harness.turn_at(Duration::from_millis(10));
+        let messages = harness.take_messages();
+        let refused = failures(&messages);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(ended(&messages), []);
+
+        harness.apply(Setting::Dpi(dpi(2400)));
+        harness.turn_at(Duration::from_millis(20));
+        let taken = harness.take_messages();
+        harness.apply(Setting::Dpi(dpi(800)));
+        harness.turn_at(Duration::from_millis(30));
+
+        assert_eq!(ended(&taken), refused);
+        assert_eq!(ended(&harness.take_messages()), [], "told once");
+    }
+
+    #[test]
+    fn lost_choice_is_not_over_when_the_old_value_is_restored() {
+        let dir = TempDir::new("lost-choice");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        script
+            .lock()
+            .unwrap()
+            .apply_errors
+            .extend([Error::Timeout, Error::Timeout]);
+        harness.apply(Setting::Dpi(dpi(3200)));
+        harness.turn_at(Duration::from_millis(10));
+        assert_eq!(failures(&harness.take_messages()).len(), 1);
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+
+        harness.device_arrives_at(Duration::from_secs(1));
+
+        let is_dpi = |setting: &Setting| replaces(setting.kind(), SettingKind::Dpi);
+        assert!(applied(&script).iter().any(is_dpi));
+        assert_eq!(ended(&harness.take_messages()), []);
+    }
+
+    #[test]
+    fn failed_restore_is_over_after_one_that_works() {
+        let dir = TempDir::new("restore-works-later");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        let refused = Error::Protocol {
+            message: "refused".to_owned(),
+        };
+        script.lock().unwrap().apply_errors.push_back(refused);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let refused = failures(&harness.take_messages());
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].action, FailedAction::Restore);
+        script.lock().unwrap().events.extend([
+            Ok(Some(DeviceEvent::Disconnected)),
+            Ok(Some(DeviceEvent::Connected)),
+        ]);
+
+        harness.turn_at(Duration::from_millis(10));
+        harness.turn_at(Duration::from_millis(20));
+
+        assert_eq!(ended(&harness.take_messages()), refused);
     }
 
     #[test]
@@ -10544,6 +10796,51 @@ mod tests {
             harness.turn_at(Duration::from_secs(81));
             assert_eq!(take_control_calls(&state), ["start", "show"], "{late_keys}");
         }
+    }
+
+    #[test]
+    fn failed_control_is_over_when_it_works_or_is_switched_off() {
+        for is_switched_off in [false, true] {
+            let dir = TempDir::new(&format!("control-over-{is_switched_off}"));
+            let (mut harness, state) = refused_harness(&dir, 0);
+            for second in 5..60 {
+                harness.turn_at(Duration::from_secs(second));
+            }
+            let messages = harness.take_messages();
+            let failed = failures(&messages);
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert_eq!(ended(&messages), [], "a start alone proves nothing");
+
+            if is_switched_off {
+                harness.set_control(false, WheelAction::Nothing);
+            } else {
+                state.lock().unwrap().refuses_keys = false;
+                harness.set_control(true, WheelAction::Nothing);
+            }
+            harness.turn_at(Duration::from_secs(60));
+
+            assert_eq!(ended(&harness.take_messages()), failed);
+        }
+    }
+
+    #[test]
+    fn failed_control_is_over_with_the_next_sign_of_life() {
+        let dir = TempDir::new("control-over-alive");
+        let (mut harness, _state) = effect_harness(&dir, "wave rainbow right 3");
+        let failure = DeviceFailure {
+            device: harness.worker.slots[0].key,
+            action: FailedAction::TakeControl,
+            setting: None,
+            reason: FailureReason::TimedOut,
+        };
+        harness.turn_at(Duration::from_secs(3) + SIGN_OF_LIFE);
+        harness.worker.report_failure(failure);
+        harness.turn_at(Duration::from_millis(3010) + SIGN_OF_LIFE);
+        assert_eq!(ended(&harness.take_messages()), []);
+
+        harness.turn_at(Duration::from_secs(4) + 2 * SIGN_OF_LIFE);
+
+        assert_eq!(ended(&harness.take_messages()), [failure]);
     }
 
     #[test]
@@ -16799,12 +17096,20 @@ mod tests {
 
         assert_eq!(state.lock().unwrap().save_calls, 1);
         assert_eq!(harness.worker.next_deadline(), None);
-        let messages = harness.take_messages();
-        assert!(messages.contains(&Msg::ApplyFailed(DeviceFailure {
+        let failure = DeviceFailure {
             device: key,
             action: FailedAction::Save,
             setting: None,
             reason: FailureReason::Protocol,
-        })));
+        };
+        assert!(harness.take_messages().contains(&Msg::ApplyFailed(failure)));
+
+        // The next change is saved, and with it the one from before.
+        let limiter = Setting::Headset(HeadsetSetting::VolumeLimiter(false));
+        harness.commands.send(Command::Apply(key, limiter)).unwrap();
+        harness.turn_at(Duration::from_secs(10));
+        assert_eq!(ended(&harness.take_messages()), []);
+        harness.turn_at(Duration::from_secs(10) + DEVICE_SAVE_DELAY);
+        assert_eq!(ended(&harness.take_messages()), [failure]);
     }
 }

@@ -117,7 +117,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `--screenshot <path>` renders the page to a PNG file instead of opening a
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
-    `connected`, `low-battery`, `charging`, `not-connected`, `several`,
+    `connected`, `low-battery`, `charging`, `not-connected`, `several`, `failure`,
     `headset`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
@@ -238,7 +238,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`mygearpanel-app/src/devices.rs`), started when the window is shown. It takes
   `devices::Command`s (`Effect::ApplySetting` becomes `Command::Apply`) and
   reports `Msg::SearchingDevices`, `Msg::DevicesChanged` (only when the list
-  changed), `Msg::ApplyFailed`, `Msg::SaveFailed` and `Msg::VendorAppsRunning`;
+  changed), `Msg::ApplyFailed`, `Msg::SaveFailed` and `Msg::VendorAppsRunning`.
+  It remembers what it reported as failed and sends `Msg::FailureOver` once the same
+  thing has worked, so the page removes the message;
   failures are data (`DeviceFailure`, `SaveFailure`) that the page words in
   its language. It sends the saved settings again on every connect (start,
   `DeviceEvent::Connected`, a rescan that finds the device, G HUB closed) and

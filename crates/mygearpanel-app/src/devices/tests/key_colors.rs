@@ -449,6 +449,51 @@ fn failed_key_colors_send_no_light_and_are_read_again_in_view() {
 }
 
 #[test]
+fn failed_light_is_over_when_it_was_made_all_the_same() {
+    let dir = TempDir::new("light-made");
+    let (mut harness, state) = key_harness(&dir, "on wave 60 4 left rainbow");
+    state.lock().unwrap().light_error = Some(odd_reply());
+
+    harness.send_at([light("on wave 80 4 left rainbow")], 1);
+
+    let messages = harness.take_messages();
+    assert_eq!(failures(&messages).len(), 1);
+    assert_eq!(ended(&messages), failures(&messages));
+}
+
+#[test]
+fn failed_key_colors_and_light_are_over_once_they_work() {
+    let dir = TempDir::new("keys-over");
+    let (mut harness, state) = key_harness(&dir, "on wave 60 4 left rainbow");
+    state.lock().unwrap().key_colors_error = Some(odd_reply());
+    harness.send_at([color(&[(A, RED)], false)], 1);
+    let colors_failed = failures(&harness.take_messages());
+    state.lock().unwrap().is_silent = true;
+    harness.send_at([light("on wave 80 4 left rainbow")], 2);
+    let light_failed = failures(&harness.take_messages());
+    state.lock().unwrap().is_silent = false;
+    // Meanwhile somebody turned the colors on at the keyboard.
+    let Setting::StoredLight(shown) = stored_light("on key_colors 60 4 - rainbow") else {
+        unreachable!("it is a light");
+    };
+    state.lock().unwrap().light = Some(shown);
+    report(&state, DeviceEvent::Connected);
+    harness.turn_at_second(3);
+    take_requests(&state);
+
+    harness.send_at([turn_on()], 4);
+    let after_light = ended(&harness.take_messages());
+    let requests = take_requests(&state);
+    harness.send_at([color(&[(A, RED)], false)], 5);
+    let after_colors = ended(&harness.take_messages());
+
+    assert_eq!((colors_failed.len(), light_failed.len()), (1, 1));
+    assert_eq!(requests, ["read"], "nothing to change");
+    assert_eq!(after_light, light_failed);
+    assert_eq!(after_colors, colors_failed);
+}
+
+#[test]
 fn keyboard_that_falls_asleep_during_a_change_is_asked_nothing_more() {
     let dir = TempDir::new("keys-asleep");
     let (mut harness, state) = key_harness(&dir, "on wave 60 4 left rainbow");

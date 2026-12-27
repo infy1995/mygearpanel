@@ -90,6 +90,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.read_table(index, Table::KeyPairs);
                 self.plan_unread_pairs(index);
                 self.report(Msg::KeyPairTaken(key, change));
+                self.note_success(key, FailedAction::ChangeKeyPair, None);
             }
             Err(error) => {
                 self.report_refused_pair(key, change, error.reason());
@@ -124,12 +125,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Reports that the keyboard `key` did not make `change`, and why.
     fn report_refused_pair(&mut self, key: DeviceKey, change: PairChange, reason: FailureReason) {
         self.report(Msg::KeyPairRefused(key, change));
-        self.report(Msg::ApplyFailed(DeviceFailure {
+        let failure = DeviceFailure {
             device: key,
             action: FailedAction::ChangeKeyPair,
             setting: None,
             reason,
-        }));
+        };
+        self.report_failed_change(failure, Change::KeyPair(change));
     }
 
     /// Sends `change` once, after a backup if there is one to make. The driver repeats

@@ -191,6 +191,7 @@ pub(crate) const PL: Strings = Strings {
     setting_key_pairs: "pary klawiszy",
     setting_all: "wszystkie ustawienia",
     failure_apply,
+    failure_of_device,
     failure_restore,
     failure_read,
     failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
@@ -577,6 +578,10 @@ fn battery_level(percent: u8, charging: bool) -> String {
 // The setting is named in the nominative, so it is quoted after "ustawienia".
 fn failure_apply(setting: &str) -> String {
     format!("Nie udało się zmienić ustawienia „{setting}”.")
+}
+
+fn failure_of_device(name: &str, text: &str) -> String {
+    format!("{name}: {text}")
 }
 
 fn failure_restore(setting: &str) -> String {

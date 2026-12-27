@@ -417,6 +417,9 @@ pub struct Strings {
     /// A device did not take a value the user chose, with the setting
     /// (one of the names above): "Could not change the polling rate."
     pub failure_apply: fn(&str) -> String,
+    /// One of these messages after the name of its device: "PRO X SUPERLIGHT 2: Could
+    /// not change the polling rate. ..."
+    pub failure_of_device: fn(&str, &str) -> String,
     /// A device did not take a saved value when it connected, with the
     /// setting: "Could not restore the saved polling rate."
     pub failure_restore: fn(&str) -> String,

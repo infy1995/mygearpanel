@@ -18,7 +18,7 @@ use mygearpanel_ui::widget::MapPick;
 use crate::app::{HelpTopic, Msg};
 use crate::battery_history::{PowerState, Reading};
 use crate::control::ControlChange;
-use crate::devices::{BatteryPast, DeviceView};
+use crate::devices::{BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason};
 use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
@@ -65,6 +65,8 @@ pub enum SampleState {
     NotConnected,
     /// A mouse, a keyboard and a headset.
     Several,
+    /// The same devices after the headset did not take a value.
+    Failure,
     /// A headset with every setting.
     Headset,
     /// The same headset, switched off.
@@ -135,12 +137,13 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
         Self::Several,
+        Self::Failure,
         Self::Headset,
         Self::HeadsetOff,
         Self::HeadsetSimple,
@@ -184,6 +187,7 @@ impl SampleState {
             Self::Charging => "charging",
             Self::NotConnected => "not-connected",
             Self::Several => "several",
+            Self::Failure => "failure",
             Self::Headset => "headset",
             Self::HeadsetOff => "headset-off",
             Self::HeadsetSimple => "headset-simple",
@@ -297,7 +301,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
-        SampleState::Several => return vec![mouse, keyboard(), headset()],
+        SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
         SampleState::HeadsetOff => {
             let mut headset = headset_with_settings();
@@ -376,6 +380,14 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
     if state == SampleState::KeyboardOneColor {
         return oled_steps();
+    }
+    if state == SampleState::Failure {
+        return vec![Msg::ApplyFailed(DeviceFailure {
+            device: headset().key,
+            action: FailedAction::Apply,
+            setting: Some(SettingKind::Headset(HeadsetSettingKind::MicMonitoring)),
+            reason: FailureReason::TimedOut,
+        })];
     }
     let key = keyboard_with_settings().key;
     let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];

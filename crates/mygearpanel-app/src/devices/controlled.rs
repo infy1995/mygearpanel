@@ -754,6 +754,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             })?;
             if is_ours {
                 slot.controlled.forgive();
+                let key = slot.key;
+                self.note_success(key, FailedAction::TakeControl, None);
             } else {
                 // The driver forgets the buttons that were down.
                 self.release_keys(index);
@@ -788,7 +790,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let has_proved = |session: &Session| is_still || session.effect.has_proved();
         if slot.controlled.session.as_ref().is_some_and(has_proved) {
             slot.controlled.forgive();
+            let key = slot.key;
+            self.note_success(key, FailedAction::TakeControl, None);
         }
+        let slot = &mut self.slots[index];
         let turned = slot
             .controlled
             .session
@@ -1364,12 +1369,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if is_link_error(error) && !only_pictures {
             self.lose_link(index, error);
         } else if is_last {
-            self.report(Msg::ApplyFailed(DeviceFailure {
+            self.report_failure(DeviceFailure {
                 device: key,
                 action: FailedAction::TakeControl,
                 setting: None,
                 reason: FailureReason::from_error(error),
-            }));
+            });
         }
     }
 

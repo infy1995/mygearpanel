@@ -476,6 +476,34 @@ fn pairs_in_view_are_not_read_when_another_keyboard_with_pairs_wakes_up() {
 }
 
 #[test]
+fn failed_pair_is_over_when_it_was_made_all_the_same() {
+    let dir = TempDir::new("pairs-made");
+    let (mut harness, state) = pair_harness(&dir, Connection::Wireless, &[]);
+    harness.look_at_pairs(true, 1);
+    state.lock().unwrap().key_pair_error = Some(odd_reply());
+
+    harness.send_at([command(set(A, D))], 2);
+
+    let messages = harness.take_messages();
+    assert_eq!(failures(&messages).len(), 1);
+    assert_eq!(ended(&messages), failures(&messages));
+}
+
+#[test]
+fn refused_pair_is_over_once_one_is_taken() {
+    let dir = TempDir::new("pairs-over");
+    let (mut harness, state) = pair_harness(&dir, Connection::Wireless, &[]);
+    state.lock().unwrap().key_pair_error = Some(odd_reply());
+    harness.send_at([command(set(A, D))], 1);
+    let refused = failures(&harness.take_messages());
+    assert_eq!(refused.len(), 1);
+
+    harness.send_at([command(set(A, D))], 2);
+
+    assert_eq!(ended(&harness.take_messages()), refused);
+}
+
+#[test]
 fn change_of_a_pair_is_refused_before_anything_is_sent() {
     let sleeps = |harness: &mut Harness, state: &Mutex<SleeperState>| {
         fall_asleep_at(harness, state, Duration::from_secs(1));

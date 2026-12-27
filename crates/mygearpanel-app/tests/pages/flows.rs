@@ -739,7 +739,8 @@ fn dismissing_a_problem_removes_the_banner() {
     let mut app = app_with_mouse();
     let strings = app.strings();
     let text = format!(
-        "{} {}",
+        "{}: {} {}",
+        mouse().info.name,
         (strings.failure_apply)(strings.setting_polling_rate),
         strings.reason_timed_out
     );

@@ -32,6 +32,7 @@ $pages = [ordered]@{
     'mouse-charging' = @('--sample-devices', 'charging')
     'mouse-not-connected' = @('--sample-devices', 'not-connected')
     several = @('--sample-devices', 'several')
+    failure = @('--sample-devices', 'failure')
     'headset-sound' = @('--sample-devices', 'headset')
     'headset-microphone' = @('--sample-devices', 'headset', '--tab', '1')
     'headset-controls' = @('--sample-devices', 'headset', '--tab', '2')

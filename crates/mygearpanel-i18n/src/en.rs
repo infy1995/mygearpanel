@@ -187,6 +187,7 @@ pub(crate) const EN: Strings = Strings {
     setting_key_pairs: "key pairs",
     setting_all: "settings",
     failure_apply,
+    failure_of_device,
     failure_restore,
     failure_read,
     failure_take_control: "Could not take over the settings of the device.",
@@ -568,6 +569,10 @@ fn battery_level(percent: u8, charging: bool) -> String {
 
 fn failure_apply(setting: &str) -> String {
     format!("Could not change the {setting}.")
+}
+
+fn failure_of_device(name: &str, text: &str) -> String {
+    format!("{name}: {text}")
 }
 
 fn failure_restore(setting: &str) -> String {

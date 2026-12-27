@@ -19,9 +19,10 @@ use super::key_pairs::PairChange;
 use super::stored_light::complete_setting;
 use super::stored_tables::Table;
 use super::{
-    DeviceFailure, Environment, FailedAction, FailureReason, Msg, Worker, is_link_error, outcome,
-    replaces,
+    DeviceFailure, Environment, FailedAction, FailureReason, Msg, Slot, Worker, is_link_error,
+    outcome, replaces,
 };
+use crate::pair_pick::ShownPairs;
 use crate::settings_store::DeviceKey;
 
 /// A change the user asked for that was not sent yet.
@@ -33,6 +34,27 @@ pub(super) enum Change {
     KeyColors(KeyColorChange),
     /// Another pair of keys, or one less.
     KeyPair(PairChange),
+}
+
+impl Slot {
+    /// Tells whether the device is known to have made `change`, as it was read last.
+    pub(super) fn has_already(&self, change: &Change) -> bool {
+        match change {
+            Change::Setting(setting) => {
+                let mut kept = self.kept.iter().flatten();
+                kept.any(|kept| kept == setting)
+            }
+            Change::KeyColors(change) => self.key_colors.as_ref().is_some_and(|known| {
+                let mut colors = change.colors.iter();
+                colors.all(|(part, color)| known.color(part) == Some(color))
+            }),
+            Change::KeyPair(change) => self
+                .capabilities
+                .key_pairs
+                .zip(self.key_pairs.as_ref())
+                .is_some_and(|(most, pairs)| ShownPairs::new(pairs, most, []).has_already(*change)),
+        }
+    }
 }
 
 impl fmt::Display for Change {
@@ -129,7 +151,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if change.has_colors() {
                 self.report_refused_colors(key, change.colors, reason);
             } else {
-                self.report(light_failed(key, reason));
+                self.report_failure(light_failed(key, reason));
             }
             return;
         };
@@ -149,6 +171,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .merge(change.colors.clone());
             self.publish();
             self.report(Msg::KeyColorsTaken(key, change.colors));
+            self.note_success(key, FailedAction::ChangeKeyColors, None);
         }
         if change.turns_on {
             self.turn_key_colors_on(index, change.brightness);
@@ -157,8 +180,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Reports that the keyboard `key` did not take `colors`, and why.
     fn report_refused_colors(&mut self, key: DeviceKey, colors: KeyColors, reason: FailureReason) {
-        self.report(Msg::KeyColorsRefused(key, colors));
-        self.report(colors_failed(key, reason));
+        self.report(Msg::KeyColorsRefused(key, colors.clone()));
+        let change = KeyColorChange {
+            colors,
+            turns_on: false,
+            brightness: None,
+        };
+        self.report_failed_change(colors_failed(key, reason), Change::KeyColors(change));
     }
 
     /// Sends `change` like [`Self::change_key_colors`], but reports and reads nothing
@@ -217,11 +245,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.keep(index, setting);
                 self.publish();
                 self.report(Msg::SettingTaken(key, setting));
+                self.note_success(key, FailedAction::Apply, Some(setting.kind()));
             }
             Err(error) => {
                 self.log
                     .note(|| format!("read the light to turn the key colors on: {error}"));
-                self.report(light_failed(key, FailureReason::from_error(&error)));
+                self.report_failure(light_failed(key, FailureReason::from_error(&error)));
                 if is_link_error(&error) && self.can_have_been_asked(index) {
                     self.lose_link(index, &error);
                 }
@@ -280,22 +309,22 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 }
 
-/// Returns the message that `device` did not take new key colors.
-const fn colors_failed(device: DeviceKey, reason: FailureReason) -> Msg {
-    Msg::ApplyFailed(DeviceFailure {
+/// Returns the failure of `device` to take new key colors.
+const fn colors_failed(device: DeviceKey, reason: FailureReason) -> DeviceFailure {
+    DeviceFailure {
         device,
         action: FailedAction::ChangeKeyColors,
         setting: None,
         reason,
-    })
+    }
 }
 
-/// Returns the message that `device` did not turn its key colors on.
-const fn light_failed(device: DeviceKey, reason: FailureReason) -> Msg {
-    Msg::ApplyFailed(DeviceFailure {
+/// Returns the failure of `device` to turn its key colors on.
+const fn light_failed(device: DeviceKey, reason: FailureReason) -> DeviceFailure {
+    DeviceFailure {
         device,
         action: FailedAction::Apply,
         setting: Some(SettingKind::StoredLight),
         reason,
-    })
+    }
 }
