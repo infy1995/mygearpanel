@@ -3,7 +3,7 @@
 //! and which waiting change of them takes the place of another. When they are read: see
 //! the `stored_tables` module.
 
-use mygearpanel_core::{Connection, Error, KeyPair, PairOutcome, PartId};
+use mygearpanel_core::{Connection, Error, KeyPair, PartId, TableOutcome};
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
@@ -155,8 +155,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             PairChange::Separate(first, second) => device.separate_keys(first, second)?,
         };
         match answer {
-            PairOutcome::Stored => Ok(()),
-            PairOutcome::ChangedMeanwhile => Err(ChangeError::ChangedMeanwhile),
+            TableOutcome::Stored => Ok(()),
+            TableOutcome::ChangedMeanwhile => Err(ChangeError::ChangedMeanwhile),
         }
     }
 }

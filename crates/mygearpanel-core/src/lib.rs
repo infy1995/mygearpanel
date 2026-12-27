@@ -49,7 +49,9 @@ pub use capabilities::{
     LightingCapabilities, OledSpec,
 };
 pub use control::{ComputerControl, ControlCapabilities, InputEvent, LightFrame, PartId, Shortcut};
-pub use device::{AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind};
+pub use device::{
+    AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, TableOutcome,
+};
 pub use error::{Error, Result};
 pub use headset::{
     AutoShutOff, Band, BluetoothCallAttenuation, ButtonFunction, Equalizer, Gain, GamePreset,
@@ -57,7 +59,7 @@ pub use headset::{
     MuteLedBrightness, WheelFunction,
 };
 pub use key_colors::KeyColors;
-pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairOutcome, PairRule};
+pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairRule};
 pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };

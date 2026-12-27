@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error, KeyColors,
-    KeyPair, LightingCapabilities, MockTransport, PairOutcome, PairRule, PartId, Result, RgbColor,
-    Setting, SettingKind, SleepTime, Transport, WaitHandle, is_whole_backup,
+    KeyPair, LightingCapabilities, MockTransport, PairRule, PartId, Result, RgbColor, Setting,
+    SettingKind, SleepTime, TableOutcome, Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
@@ -181,7 +181,7 @@ impl PairChange {
     }
 
     /// Asks `keyboard` for the change.
-    fn send(self, keyboard: &mut SonixKeyboard<SharedTransport>) -> Result<PairOutcome> {
+    fn send(self, keyboard: &mut SonixKeyboard<SharedTransport>) -> Result<TableOutcome> {
         match self {
             Self::New => keyboard.set_key_pair(&pair(PairRule::Latest)),
             Self::OtherRule => keyboard.set_key_pair(&pair(PairRule::Neither)),
@@ -1865,7 +1865,7 @@ fn key_pair_is_written_as_a_whole_table_and_read_back() {
 
             let outcome = change.send(&mut keyboard).unwrap();
 
-            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
             assert_eq!(written_data(&transport, WRITE_KEYS), wanted, "{change:?}");
         }
     }
@@ -1881,7 +1881,7 @@ fn key_pair_that_is_already_stored_writes_nothing() {
 
             let outcome = change.send(&mut keyboard).unwrap();
 
-            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
             assert_eq!(transport.writes(WRITE_KEYS).len(), 0, "{change:?}");
         }
     }
@@ -1903,7 +1903,7 @@ fn key_pair_whose_keys_were_changed_meanwhile_writes_nothing() {
 
                 let outcome = change.send(&mut keyboard).unwrap();
 
-                assert_eq!(outcome, PairOutcome::ChangedMeanwhile, "{change:?}");
+                assert_eq!(outcome, TableOutcome::ChangedMeanwhile, "{change:?}");
                 assert_eq!(transport.writes(WRITE_KEYS).len(), 0, "{change:?}");
             }
         }
@@ -1954,7 +1954,7 @@ fn key_pair_that_breaks_off_between_its_keys_is_written_whole_once_more() {
 
             let outcome = change.send(&mut keyboard).unwrap();
 
-            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
             let written = written_data(&transport, WRITE_KEYS);
             assert_eq!(written[written.len() - 512..], wanted, "{change:?}");
         }
@@ -1980,7 +1980,7 @@ fn key_pair_that_reads_as_wanted_after_a_write_that_broke_off_is_written_whole_a
 
             let outcome = change.send(&mut keyboard).unwrap();
 
-            assert_eq!(outcome, PairOutcome::Stored, "{change:?}");
+            assert_eq!(outcome, TableOutcome::Stored, "{change:?}");
             let write_count = transport.writes(WRITE_KEYS).len();
             assert_eq!(write_count, taken_count + 3 + packet_count, "{change:?}");
             let written = written_data(&transport, WRITE_KEYS);
@@ -2003,7 +2003,7 @@ fn key_pair_that_breaks_off_before_a_key_gets_other_work_is_not_written_again() 
 
         let outcome = PairChange::New.send(&mut keyboard).unwrap();
 
-        assert_eq!(outcome, PairOutcome::ChangedMeanwhile);
+        assert_eq!(outcome, TableOutcome::ChangedMeanwhile);
         let taken_count = match link {
             Link::Receiver => 7,
             Link::Cable => 3,

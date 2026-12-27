@@ -57,17 +57,3 @@ pub struct KeyPairs {
     /// Fn.
     pub taken: BTreeSet<PartId>,
 }
-
-/// How a change of the pairs ended, when the keyboard answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[must_use]
-pub enum PairOutcome {
-    /// The keyboard holds what was asked for.
-    Stored,
-    /// The pair is not stored, because the keys are not any more what they were when
-    /// they were read: another program or computer has changed them, or there is no
-    /// room for one more pair. Nothing was written, unless a first write broke off
-    /// before the keys were read again: that one may have left
-    /// [half of a pair](KeyPairs::halves). The caller reads them again.
-    ChangedMeanwhile,
-}

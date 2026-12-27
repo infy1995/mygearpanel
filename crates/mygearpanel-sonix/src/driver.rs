@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use mygearpanel_core::{
     AskSchedule, Battery, BrightnessControl, Capabilities, Connection, DebounceLevel, Device,
     DeviceEvent, DeviceInfo, Error, KeyColors, KeyPair, KeyPairs, KeyboardLayout,
-    LightingCapabilities, PairOutcome, PartId, Result, Setting, SettingKind, StoredColor,
-    StoredLight, Transport, WaitHandle, backup_text,
+    LightingCapabilities, PartId, Result, Setting, SettingKind, StoredColor, StoredLight,
+    TableOutcome, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
@@ -146,13 +146,13 @@ impl<T: Transport> SonixKeyboard<T> {
     fn change_keys(
         &mut self,
         change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
-    ) -> Result<PairOutcome> {
-        let mut outcome = PairOutcome::Stored;
+    ) -> Result<TableOutcome> {
+        let mut outcome = TableOutcome::Stored;
         self.awake_channel()?.change_block(
             Block::Keys,
             |current| {
                 let Some(wanted) = change(current)? else {
-                    outcome = PairOutcome::ChangedMeanwhile;
+                    outcome = TableOutcome::ChangedMeanwhile;
                     return Ok(None);
                 };
                 let is_needed = wanted != current;
@@ -300,12 +300,12 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         decode_key_pairs(&contents)
     }
 
-    fn set_key_pair(&mut self, pair: &KeyPair) -> Result<PairOutcome> {
+    fn set_key_pair(&mut self, pair: &KeyPair) -> Result<TableOutcome> {
         check_keys(pair.first, pair.second)?;
         self.change_keys(|current| with_key_pair(current, *pair))
     }
 
-    fn separate_keys(&mut self, first: PartId, second: PartId) -> Result<PairOutcome> {
+    fn separate_keys(&mut self, first: PartId, second: PartId) -> Result<TableOutcome> {
         check_keys(first, second)?;
         self.change_keys(|current| without_key_pair(current, first, second))
     }

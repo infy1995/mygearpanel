@@ -237,7 +237,7 @@ returned by `Device::keyboard_layout`:
   `Capabilities::key_pairs` and implements `Device::key_pairs`, `Device::set_key_pair` and
   `Device::separate_keys`. A key that does something else already is `KeyPairs::taken`, never
   overwritten. The keys are read again right before every write; if they are not what they were,
-  they are not written and the outcome is `PairOutcome::ChangedMeanwhile`, not an error.
+  they are not written and the outcome is `TableOutcome::ChangedMeanwhile`, not an error.
 - A keyboard with a debounce level lists `SettingKind::Debounce` and says how many levels it has
   in `Capabilities::debounce_levels`. A level that is not known is read as `None`.
 - Effects that MyGearPanel computes, other work for keys and profiles show only

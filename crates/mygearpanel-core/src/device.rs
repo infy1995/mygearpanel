@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::{
     Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors, KeyPair,
-    KeyPairs, KeyboardLayout, PairOutcome, PartId, Result, Setting, SettingKind, WaitHandle,
+    KeyPairs, KeyboardLayout, PartId, Result, Setting, SettingKind, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -104,6 +104,21 @@ impl AskSchedule {
         window: Duration::from_mins(1),
         page: Duration::from_secs(3),
     };
+}
+
+/// How a change in a table that a keyboard stores ended, when the keyboard answered:
+/// one of its [pairs of keys](KeyPairs), for example.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub enum TableOutcome {
+    /// The keyboard holds what was asked for.
+    Stored,
+    /// The change is not stored, because the keys are not any more what they were when
+    /// they were read: another program or computer has changed them, or there is no
+    /// room for one more pair. Nothing was written, unless a first write broke off
+    /// before the keys were read again: that one may have left a part of the change,
+    /// such as [half of a pair](KeyPairs::halves). The caller reads them again.
+    ChangedMeanwhile,
 }
 
 /// A driver for one connected device.
@@ -361,7 +376,7 @@ pub trait Device {
     /// again first, and nothing is written if they hold the pair already, in either
     /// order.
     ///
-    /// Returns [`PairOutcome::ChangedMeanwhile`] if one of them belongs to another
+    /// Returns [`TableOutcome::ChangedMeanwhile`] if one of them belongs to another
     /// pair or is [taken](KeyPairs::taken) by then, or if there is no room for one
     /// more pair.
     ///
@@ -371,7 +386,7 @@ pub trait Device {
     /// same one, if one of them can never be in a pair, or if the device stores no
     /// pairs, which is the default. Returns a transport/protocol error if talking to
     /// it fails; it may have stored [half of the pair](KeyPairs::halves) then.
-    fn set_key_pair(&mut self, _pair: &KeyPair) -> Result<PairOutcome> {
+    fn set_key_pair(&mut self, _pair: &KeyPair) -> Result<TableOutcome> {
         Err(no_key_pairs())
     }
 
@@ -379,13 +394,13 @@ pub trait Device {
     /// keys again and changes no other key. Only a key that holds the pair is
     /// changed, and nothing is written if both are plain already.
     ///
-    /// Returns [`PairOutcome::ChangedMeanwhile`] if none of them holds the pair and
+    /// Returns [`TableOutcome::ChangedMeanwhile`] if none of them holds the pair and
     /// one belongs to another pair or is [taken](KeyPairs::taken) by then.
     ///
     /// # Errors
     ///
     /// Returns the same errors as [`Self::set_key_pair`].
-    fn separate_keys(&mut self, _first: PartId, _second: PartId) -> Result<PairOutcome> {
+    fn separate_keys(&mut self, _first: PartId, _second: PartId) -> Result<TableOutcome> {
         Err(no_key_pairs())
     }
 

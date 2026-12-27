@@ -3683,8 +3683,8 @@ mod tests {
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
-        LightFrame, LightingCapabilities, PairOutcome, PartId, PollingRate, RgbColor, Shortcut,
-        StoredColor, StoredEffect, StoredEffects, StoredLight,
+        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor,
+        StoredEffect, StoredEffects, StoredLight, TableOutcome,
     };
 
     use super::*;
@@ -13197,7 +13197,7 @@ mod tests {
             &mut self,
             change: PairChange,
             make: impl FnOnce(&mut Vec<KeyPair>),
-        ) -> mygearpanel_core::Result<PairOutcome> {
+        ) -> mygearpanel_core::Result<TableOutcome> {
             self.ask("change key pair")?;
             *self.busy.lock().unwrap() += self.change_time;
             if let Some(during_change) = self.during_change.take() {
@@ -13206,7 +13206,7 @@ mod tests {
             self.is_silent = self.sleeps_after_change;
             self.changed_pairs.push(change);
             if self.has_other_pairs {
-                return Ok(PairOutcome::ChangedMeanwhile);
+                return Ok(TableOutcome::ChangedMeanwhile);
             }
             if let Some(stored) = self.key_pairs.as_mut() {
                 make(&mut stored.pairs);
@@ -13215,7 +13215,7 @@ mod tests {
             }
             self.key_pair_error
                 .take()
-                .map_or(Ok(PairOutcome::Stored), Err)
+                .map_or(Ok(TableOutcome::Stored), Err)
         }
 
         /// Notes the request `name`; it fails while the keyboard is silent.
@@ -13406,7 +13406,7 @@ mod tests {
             pairs.ok_or_else(odd_reply)
         }
 
-        fn set_key_pair(&mut self, pair: &KeyPair) -> mygearpanel_core::Result<PairOutcome> {
+        fn set_key_pair(&mut self, pair: &KeyPair) -> mygearpanel_core::Result<TableOutcome> {
             let mut state = self.state.lock().unwrap();
             state.change_pairs(PairChange::Set(*pair), |pairs| {
                 pairs.retain(|old| old.first != pair.first);
@@ -13418,7 +13418,7 @@ mod tests {
             &mut self,
             first: PartId,
             second: PartId,
-        ) -> mygearpanel_core::Result<PairOutcome> {
+        ) -> mygearpanel_core::Result<TableOutcome> {
             let mut state = self.state.lock().unwrap();
             state.change_pairs(PairChange::Separate(first, second), |pairs| {
                 pairs.retain(|old| old.first != first);
