@@ -13,6 +13,10 @@ version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
+    # Also the crates that our dependencies use; the default is only the ones
+    # named in Cargo.toml.
+    allow:
+      - dependency-type: "all"
     schedule:
       interval: "weekly"
     cooldown:
