@@ -552,6 +552,11 @@ still to be done by hand.
     with the window closed. It is never white (its dark background may show for a
     moment), nothing is missing, and the taskbar still shows its preview while it is
     minimized. What it costs: `scripts/usage-check.ps1`.
+47. **Sign-out and shutdown.** Change the DPI of a mouse and a choice in Settings and
+    sign out at once: after the sign-in both are as you left them, and Windows did
+    not wait for MyGearPanel. Do the same with a restart of the computer. A keyboard
+    that MyGearPanel controls has its own light back at the sign-in screen, and the
+    display of a keyboard is empty.
 
 ## Results
 
@@ -607,3 +612,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
 | 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 47 Sign-out and shutdown | not yet run |

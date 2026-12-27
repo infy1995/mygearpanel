@@ -44,8 +44,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
     WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE,
     WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -232,6 +232,22 @@ impl Shell {
             tray.notify(title, body);
         }
     }
+}
+
+thread_local! {
+    /// What [`on_session_end`] was given. Not in the [`WindowState`], which may be
+    /// in use when Windows ends the session.
+    static SESSION_END: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+/// Registers what the app must finish when Windows signs out or shuts down while
+/// the window of this thread runs ([`run_app`]). An installer that closes the app
+/// counts too.
+///
+/// Windows may end the process as soon as `finish` returned, so [`run_app`]
+/// mostly does not return then. It waits about five seconds for it.
+pub fn on_session_end(finish: impl FnOnce() + 'static) {
+    SESSION_END.set(Some(Box::new(finish)));
 }
 
 /// Opens a window showing `view(&model)` and runs until it is closed.
@@ -1569,6 +1585,15 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
             // SAFETY: `hwnd` is still valid during WM_NCDESTROY.
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
         }
+        // Zero: another program refused, and the session goes on.
+        WM_ENDSESSION if wparam.0 != 0 => {
+            if let Some(finish) = SESSION_END.take() {
+                finish();
+            }
+            // SAFETY: plain call without pointers.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
         _ => {}
     }
     // SAFETY: reads a value stored on our own window.
@@ -2066,6 +2091,28 @@ mod tests {
 
     fn send_to(hwnd: HWND, msg: u32, wparam: usize) {
         window_proc::<(), u8>(hwnd, msg, WPARAM(wparam), LPARAM(0));
+    }
+
+    #[test]
+    fn end_of_the_session_finishes_once_also_while_the_window_is_busy() {
+        with_shown_window(|hwnd, state, _| {
+            let finished = Rc::new(Cell::new(0));
+            let count = Rc::clone(&finished);
+            on_session_end(move || count.set(count.get() + 1));
+
+            // Another program refused to close.
+            send_to(hwnd, WM_ENDSESSION, 0);
+            assert_eq!(finished.get(), 0);
+
+            let busy = state.borrow_mut();
+            send_to(hwnd, WM_ENDSESSION, 1);
+            drop(busy);
+            send_to(hwnd, WM_ENDSESSION, 1);
+            assert_eq!(finished.get(), 1);
+
+            // The message loop ends, in case Windows leaves the process.
+            message_loop().unwrap();
+        });
     }
 
     /// Tells whether the timer for a missed loss of the focus runs, and stops it.

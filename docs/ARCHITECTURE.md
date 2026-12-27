@@ -159,7 +159,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     notification waits for these tries and is dropped after the last;
     `paint.rs` paints the main window; `window.rs` (`Shell`) hides the
     window instead of closing it, and removes the tray icon before the window is
-    destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
+    destroyed on exit; at the end of the Windows session the app does its exit work
+    before the window answers (`on_session_end`). `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
     `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `oled.<vid:pid>.*`,
     `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)

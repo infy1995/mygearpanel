@@ -11,7 +11,7 @@
 //! stay in the mouse. A keyboard that MyGearPanel controls gets the control
 //! back. The threads are waited for at most two seconds, so that is done, a
 //! settings change still waiting to be saved is written, and closing stays
-//! quick.
+//! quick. The same is done when Windows signs out or shuts down.
 //!
 //! Options (for development):
 //!
@@ -75,6 +75,46 @@ use velopack::VelopackApp;
 /// repeated just then can take longer than this. The rest is for the files. Threads that are done earlier are not waited for.
 #[cfg(windows)]
 const THREADS_EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The threads that work beside the window, and what the app sends them.
+#[cfg(windows)]
+#[derive(Default)]
+struct Background {
+    /// To the device worker; `None` if it could not start or was stopped.
+    commands: std::cell::RefCell<Option<CommandSender>>,
+    /// To the thread that writes the preferences; `None` once it was stopped.
+    preferences: std::cell::RefCell<
+        Option<std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>>,
+    >,
+    threads: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>>,
+}
+
+#[cfg(windows)]
+impl Background {
+    /// Sends `command` to the device worker. Without the worker, which was
+    /// reported, nothing happens.
+    fn send(&self, command: mygearpanel_app::devices::Command) {
+        if let Some(commands) = &*self.commands.borrow() {
+            let _ = commands.send(command);
+        }
+    }
+
+    /// Sends the preferences of `model` to the thread that writes them.
+    fn save_preferences(&self, model: &mygearpanel_app::app::Model) {
+        if let Some(sender) = &*self.preferences.borrow() {
+            // Without the thread nobody listens; the page said so at start.
+            let _ = sender.send(model.preferences.clone());
+        }
+    }
+
+    /// Lets the threads finish, as they do once their senders are gone, and waits
+    /// for them. Does nothing the second time.
+    fn stop(&self) {
+        drop(self.commands.take());
+        drop(self.preferences.take());
+        wait_for_threads(self.threads.take().into_iter());
+    }
+}
 
 /// Name of the mutex that keeps one copy of the app per Windows session.
 #[cfg(windows)]
@@ -171,17 +211,22 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     }
     // Without a place for the file, or without the thread, the choices last
     // until exit.
+    let background = std::rc::Rc::new(Background::default());
     let (preferences_sender, saver_input) = std::sync::mpsc::channel();
-    let mut saver = None;
+    background.preferences.replace(Some(preferences_sender));
     if model.file_problem == Some(FileProblem::Damaged) {
         // Writing the file anew keeps a copy of the damaged one.
-        save_preferences(&preferences_sender, &model);
+        background.save_preferences(&model);
     }
     // The worker reports its first list soon; until then the page says
     // it is searching instead of "no devices".
     model.searching = true;
     let (commands, worker_input) = split_channel(wake::channel());
-    let mut worker = None;
+    background.commands.replace(commands);
+    // Windows does not let `run_app` return when it shuts down.
+    let at_session_end = std::rc::Rc::clone(&background);
+    mygearpanel_win::on_session_end(move || at_session_end.stop());
+    let while_running = std::rc::Rc::clone(&background);
     let mut told = ToldView::default();
     let initial_oled = model.preferences.oled_configs().clone();
     let initial_control = model.preferences.control_configs();
@@ -189,37 +234,29 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         &config,
         model,
         |proxy| {
-            worker = start_worker(
+            let worker = start_worker(
                 proxy,
                 worker_input,
                 simulated,
                 initial_oled,
                 initial_control,
             );
-            saver = preferences_file.and_then(|file| start_saver(proxy, file, saver_input));
+            let saver = preferences_file.and_then(|file| start_saver(proxy, file, saver_input));
+            background
+                .threads
+                .borrow_mut()
+                .extend(worker.into_iter().chain(saver));
         },
         move |model, msg, proxy, shell| {
             let effect = app::update(model, msg);
-            handle_effect(
-                effect,
-                model,
-                proxy,
-                shell,
-                commands.as_ref(),
-                &preferences_sender,
-                simulated,
-            );
-            if let Some(commands) = &commands {
-                report_view(model, commands, &mut told);
-            }
+            handle_effect(effect, model, proxy, shell, &while_running, simulated);
+            report_view(model, &while_running, &mut told);
         },
         app::view,
         app::shell_state,
         |model| model.preferences.close_to_tray,
     );
-    // The window and its senders are gone, so the threads stop at their next
-    // turn.
-    wait_for_threads(worker.into_iter().chain(saver));
+    background.stop();
     Ok(result?)
 }
 
@@ -238,39 +275,39 @@ struct ToldView {
 /// Tells the device worker what the user sees when that is no longer what it
 /// was `told` last.
 #[cfg(windows)]
-fn report_view(model: &mygearpanel_app::app::Model, commands: &CommandSender, told: &mut ToldView) {
+fn report_view(model: &mygearpanel_app::app::Model, background: &Background, told: &mut ToldView) {
     use mygearpanel_app::app;
     use mygearpanel_app::devices::Command;
 
     let now_shown = app::shown(model);
     if now_shown != told.shown {
         told.shown = now_shown;
-        let _ = commands.send(Command::SetShown(now_shown));
+        background.send(Command::SetShown(now_shown));
     }
     let now_there = app::on_taskbar(model);
     if now_there != told.on_taskbar {
         told.on_taskbar.clone_from(&now_there);
-        let _ = commands.send(Command::SetOnTaskbar(now_there));
+        background.send(Command::SetOnTaskbar(now_there));
     }
     let now_in_view = app::oled_in_view(model);
     if now_in_view != told.oled {
         told.oled = now_in_view;
-        let _ = commands.send(Command::SetOledInView(now_in_view));
+        background.send(Command::SetOledInView(now_in_view));
     }
     let now_in_view = app::lights_in_view(model);
     if now_in_view != told.lights {
         told.lights = now_in_view;
-        let _ = commands.send(Command::SetLightsInView(now_in_view));
+        background.send(Command::SetLightsInView(now_in_view));
     }
     let now_in_view = app::battery_in_view(model);
     if now_in_view != told.battery {
         told.battery = now_in_view;
-        let _ = commands.send(Command::SetBatteryInView(now_in_view));
+        background.send(Command::SetBatteryInView(now_in_view));
     }
     let now_in_view = app::stored_light_in_view(model);
     if now_in_view != told.stored_light {
         told.stored_light = now_in_view;
-        let _ = commands.send(Command::SetStoredLightInView(now_in_view));
+        background.send(Command::SetStoredLightInView(now_in_view));
     }
 }
 
@@ -452,8 +489,7 @@ fn handle_effect(
     model: &mygearpanel_app::app::Model,
     proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
     shell: &mygearpanel_win::Shell,
-    commands: Option<&CommandSender>,
-    preferences_sender: &std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>,
+    background: &Background,
     simulated: bool,
 ) {
     use mygearpanel_app::app::Effect;
@@ -464,60 +500,44 @@ fn handle_effect(
         Effect::CheckForUpdates => mygearpanel_app::start_update_check(proxy),
         Effect::InstallUpdate => mygearpanel_app::start_update_install(proxy),
         Effect::ApplySetting(device, setting) => {
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::Apply(device, setting));
-            }
+            background.send(Command::Apply(device, setting));
         }
         Effect::SaveAndApply(device, setting) => {
-            save_preferences(preferences_sender, model);
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::Apply(device, setting));
-            }
+            background.save_preferences(model);
+            background.send(Command::Apply(device, setting));
         }
         Effect::UpdateOled(device, oled) => {
-            save_preferences(preferences_sender, model);
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::SetOled(device, oled));
-            }
+            background.save_preferences(model);
+            background.send(Command::SetOled(device, oled));
         }
         Effect::UpdateControl(device, control) => {
-            save_preferences(preferences_sender, model);
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::SetControl(device, control));
-            }
+            background.save_preferences(model);
+            background.send(Command::SetControl(device, control));
         }
         Effect::SwitchProfile(device, control) => {
-            save_preferences(preferences_sender, model);
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::SwitchProfile(device, control));
-            }
+            background.save_preferences(model);
+            background.send(Command::SwitchProfile(device, control));
         }
         Effect::StartRecording(device, part) => {
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::StartRecording(device, part));
-            }
+            background.send(Command::StartRecording(device, part));
         }
         Effect::StopRecording => {
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::StopRecording);
-            }
+            background.send(Command::StopRecording);
         }
         Effect::SetSession(session) => {
-            if let Some(commands) = commands {
-                let _ = commands.send(Command::SetSession(session));
-            }
+            background.send(Command::SetSession(session));
         }
-        Effect::ShowWindow => show_window(shell, commands, false),
-        Effect::ToggleWindow => show_window(shell, commands, true),
+        Effect::ShowWindow => show_window(shell, background, false),
+        Effect::ToggleWindow => show_window(shell, background, true),
         Effect::Exit => shell.quit(),
         Effect::Notify { title, body } => shell.notify(&title, &body),
         Effect::SetStartWithWindows(on) => {
             if !simulated {
                 set_autostart(on);
             }
-            save_preferences(preferences_sender, model);
+            background.save_preferences(model);
         }
-        Effect::SavePreferences => save_preferences(preferences_sender, model),
+        Effect::SavePreferences => background.save_preferences(model),
         // Simulated mice write no log, so there is nothing to show.
         Effect::OpenLogFolder => {
             if !simulated {
@@ -534,7 +554,7 @@ fn handle_effect(
 /// window a second copy brought up comes here too, as the shell state's
 /// `on_shown_by_another_copy`.
 #[cfg(windows)]
-fn show_window(shell: &mygearpanel_win::Shell, commands: Option<&CommandSender>, toggle: bool) {
+fn show_window(shell: &mygearpanel_win::Shell, background: &Background, toggle: bool) {
     if toggle {
         if !shell.toggle_window() {
             return;
@@ -542,10 +562,7 @@ fn show_window(shell: &mygearpanel_win::Shell, commands: Option<&CommandSender>,
     } else {
         shell.show_window();
     }
-    // Fails only if the worker could not start, which was reported.
-    if let Some(commands) = commands {
-        let _ = commands.send(mygearpanel_app::devices::Command::WindowShown);
-    }
+    background.send(mygearpanel_app::devices::Command::WindowShown);
 }
 
 /// Splits the command channel into the UI's sender and the device worker's
@@ -583,16 +600,6 @@ fn wait_for_threads(threads: impl Iterator<Item = std::thread::JoinHandle<()>>) 
 #[cfg(not(windows))]
 fn run(_options: &Options) -> Result<(), &'static str> {
     Err("the MyGearPanel window is only available on Windows for now")
-}
-
-/// Sends the preferences of `model` to the thread that writes them.
-#[cfg(windows)]
-fn save_preferences(
-    sender: &std::sync::mpsc::Sender<mygearpanel_app::preferences::Preferences>,
-    model: &mygearpanel_app::app::Model,
-) {
-    // Without the thread nobody listens; the page said so at start.
-    let _ = sender.send(model.preferences.clone());
 }
 
 /// Starts the thread that writes the preferences. A failure is reported on
