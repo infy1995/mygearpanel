@@ -349,6 +349,8 @@ pub struct Strings {
     pub setting_sleep: &'static str,
     /// A setting, as named in failure messages: "light effect".
     pub setting_stored_light: &'static str,
+    /// The colors of single keys, as named in failure messages: "key colors".
+    pub setting_key_colors: &'static str,
     /// Every setting at once, as named in failure messages: "settings".
     pub setting_all: &'static str,
     /// A device did not take a value the user chose, with the setting

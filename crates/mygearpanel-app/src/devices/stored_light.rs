@@ -23,8 +23,15 @@ const FOLLOW_LIGHT_FOR: Duration = Duration::from_secs(30);
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Takes over which stored light the page shows now, and follows it for a while.
+    /// The key colors are read once.
     pub(super) fn set_stored_light_in_view(&mut self, device: Option<DeviceKey>) {
         self.stored_light_in_view = device;
+        self.key_colors_due = device.is_some();
+        for slot in &mut self.slots {
+            if Some(slot.key) == device {
+                slot.key_colors_misses = 0;
+            }
+        }
         self.follow_light_on();
     }
 

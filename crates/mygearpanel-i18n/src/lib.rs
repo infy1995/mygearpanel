@@ -469,6 +469,7 @@ mod tests {
                 strings.sleep_never_hint,
                 strings.setting_sleep,
                 strings.setting_stored_light,
+                strings.setting_key_colors,
                 strings.in_use,
                 strings.dismiss,
                 strings.failure_take_control,

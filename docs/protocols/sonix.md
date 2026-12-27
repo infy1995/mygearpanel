@@ -384,7 +384,8 @@ the first one, and leaves out the levels of the first 15 seconds.
   taken it.
 - **While the color is unknown and the light has one color** (rainbow `0`), nothing of the
   light is written before the user has chosen a color: any other write would replace theirs
-  unseen.
+  unseen. The one exception is turning the key colors on, which the user asks for: the
+  color of the effect is lost then and becomes the rainbow.
 - **The color of the light cannot be saved before the first write**, because it cannot be
   read. The user is told so. Macros are not in the backup either: the app does not read
   or change them. The settings, the light, the keys with and without Fn and the key
@@ -406,6 +407,18 @@ the first one, and leaves out the levels of the first 15 seconds.
   when the records of the asked keys hold their colors already; one without a color does not
   hold black. A table whose write broke off is written whole once more, unless all of it
   was stored.
+- **Key colors are written before the light that shows them**, so that the old ones never
+  show. The light is read after them and written only if it does not show the key colors
+  yet, because Fn may have changed it. Its brightness, speed and known color stay.
+- **At the exit a waiting change of key colors is still sent.** The app waits 2 s for it, and a
+  whole change took 1.05 s on the receiver [O]. One that breaks off and is repeated may not
+  fit; then some keys can keep their old colors, which the page shows when it reads them.
+- **The key colors are read only for the page that shows them**: when it comes into view, when
+  the keyboard is back while it is, and after a failed change. That is the whole table, 22
+  requests on the receiver and 10 on the cable, so never on a timer. A read that
+  failed is tried once more when the keyboard answers again, as it may have slept. After
+  two in a row, only the report of waking, a new connection or the user is a reason for the
+  next one: a keyboard that answers everything else would be read again and again.
 - **Fn shortcuts are not reported**, so the settings are read again when the
   keyboard wakes and when its page is opened. The light is also read with the battery,
   every 5 seconds, but only for 30 seconds after the user came to the page that shows it, or

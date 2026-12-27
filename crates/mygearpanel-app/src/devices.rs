@@ -22,7 +22,8 @@
 //! stored is saved before its first change: see the `backup` module. How the
 //! levels of the batteries are written down: see the `batteries` module. The light
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
-//! `stored_light` module.
+//! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
+//! module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -64,7 +65,8 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo,
-    Equalizer, Error, KeyboardLayout, Lighting, PartId, Setting, SettingKind, WaitHandle,
+    Equalizer, Error, KeyColors, KeyboardLayout, Lighting, PartId, Setting, SettingKind,
+    WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -94,6 +96,7 @@ mod backup;
 mod batteries;
 mod controlled;
 pub(crate) mod curve;
+mod key_colors;
 mod stored_light;
 
 use asked::NextQuestion;
@@ -105,6 +108,7 @@ use backup::{Backups, ChangeError};
 use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
+use key_colors::Change;
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -233,6 +237,17 @@ const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5);
 pub enum Command {
     /// Send this setting to the device and save it.
     Apply(DeviceKey, Setting),
+    /// Give single keys of a keyboard new colors, which it stores
+    /// ([`Device::change_key_colors`]).
+    ChangeKeyColors {
+        /// The keyboard.
+        device: DeviceKey,
+        /// The keys to change. If there are none, no color is read or written.
+        colors: KeyColors,
+        /// Whether the keyboard shows its key colors then, whatever it shows now. If
+        /// not, its light stays.
+        turns_on: bool,
+    },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
     /// Change whether and how MyGearPanel controls a keyboard.
@@ -351,6 +366,9 @@ pub struct DeviceView {
     pub unfinished_curves: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
+    /// The colors of single keys that it stores, as they were read last or taken
+    /// since then. A key that is missing is not known; `None`: none is.
+    pub key_colors: Option<KeyColors>,
 }
 
 impl DeviceView {
@@ -382,6 +400,9 @@ pub enum FailedAction {
     /// Saving pending changes to the device's own memory
     /// ([`Device::save_changes`]).
     Save,
+    /// Sending the colors of single keys that the user asked for
+    /// ([`Command::ChangeKeyColors`]). The light that shows them is a setting.
+    ChangeKeyColors,
 }
 
 /// Why a device did not take or give a value.
@@ -427,7 +448,7 @@ pub struct DeviceFailure {
     /// What the worker was doing.
     pub action: FailedAction,
     /// The setting, or `None` when the failure concerns no single setting
-    /// ([`FailedAction::TakeControl`]).
+    /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`]).
     pub setting: Option<SettingKind>,
     /// Why it failed.
     pub reason: FailureReason,
@@ -1005,6 +1026,12 @@ struct Slot {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     battery: Option<Battery>,
+    /// The colors of its keys that it stores, as they were read last or taken since
+    /// then.
+    key_colors: Option<KeyColors>,
+    /// How many reads of them in a row failed. The report that the device connects, or
+    /// the user, starts anew.
+    key_colors_misses: usize,
     /// The current values of a device that keeps its settings itself;
     /// `None`: its settings are saved here. Only a light that it stores is saved
     /// too.
@@ -1278,8 +1305,8 @@ pub struct Worker<E, S> {
     store: SettingsStore,
     store_file: Option<DataFile>,
     slots: Vec<Slot>,
-    /// Requested settings not sent yet, at most one per device and kind.
-    pending: Vec<(DeviceKey, Setting)>,
+    /// Requested changes not sent yet, at most one per device and kind.
+    pending: Vec<(DeviceKey, Change)>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1352,6 +1379,8 @@ pub struct Worker<E, S> {
     stored_light_in_view: Option<DeviceKey>,
     /// Until when that light is read again and again.
     follows_light_until: Option<Instant>,
+    /// Whether the key colors of that keyboard are read in this turn.
+    key_colors_due: bool,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
     /// What the batteries did, and do.
@@ -1418,6 +1447,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             lights_in_view: None,
             stored_light_in_view: None,
             follows_light_until: None,
+            key_colors_due: false,
             lights_reported: None,
             batteries: Batteries::default(),
             backups: Backups::default(),
@@ -1494,23 +1524,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             slot.clear_oled();
         }
         self.environment.release_telemetry();
-        for (index, setting) in unsent {
+        for (index, change) in unsent {
             // There is no time to read one, and a change must not end in the middle
             // of its write.
             if self.lacks_backup(index) {
                 self.log
-                    .note(|| format!("apply {setting:?} at exit: left out, no backup yet"));
+                    .note(|| format!("apply {change} at exit: left out, no backup yet"));
                 continue;
             }
             // It can take longer than the app waits, and is one click away.
-            if self.chosen_curve(index, setting).is_some() {
+            if let Change::Setting(setting) = change
+                && self.chosen_curve(index, setting).is_some()
+            {
                 self.log
-                    .note(|| format!("apply {setting:?} at exit: left out, takes too long"));
+                    .note(|| format!("apply {change} at exit: left out, takes too long"));
                 continue;
             }
-            let result = self.send_change(index, setting);
+            let result = match &change {
+                Change::Setting(setting) => self.send_change(index, *setting),
+                Change::KeyColors(change) => self.send_key_color_change(index, change),
+            };
             self.log
-                .note(|| format!("apply {setting:?} at exit: {}", outcome(&result)));
+                .note(|| format!("apply {change} at exit: {}", outcome(&result)));
             // The light of a keyboard is saved only now, and the next change may
             // take too long.
             if self.save_due.is_some() {
@@ -1524,26 +1559,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Takes the changes that were not sent yet and stores those their
+    /// Takes the changes that were not sent yet and stores the settings their
     /// device can take, also when its link just broke. Returns those of
     /// connected devices, with the index of the device's slot.
-    fn remember_pending(&mut self) -> Vec<(usize, Setting)> {
+    fn remember_pending(&mut self) -> Vec<(usize, Change)> {
         let mut unsent = Vec::new();
-        for (key, setting) in mem::take(&mut self.pending) {
+        for (key, change) in mem::take(&mut self.pending) {
             let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
                 continue;
             };
-            if self.check_setting(index, setting).is_err() {
-                continue;
+            if let Change::Setting(setting) = change {
+                if self.check_setting(index, setting).is_err() {
+                    continue;
+                }
+                let slot = &self.slots[index];
+                if slot.kept.is_none() {
+                    self.remember(index, setting, slot.connection);
+                    self.schedule_save();
+                }
             }
-            let slot = &self.slots[index];
-            let connected = slot.connected;
-            if slot.kept.is_none() {
-                self.remember(index, setting, slot.connection);
-                self.schedule_save();
-            }
-            if connected {
-                unsent.push((index, setting));
+            if self.slots[index].connected {
+                unsent.push((index, change));
             }
         }
         unsent
@@ -1609,6 +1645,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.save_due_devices(now);
         self.ask_devices(vendor_apps_checked);
         self.ask_silent_if_awake();
+        // After everything that can bring a keyboard back.
+        self.read_due_key_colors();
         self.follow_batteries();
         self.report_battery();
         self.refresh_oleds(now);
@@ -1754,11 +1792,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Queues `command`; a newer value takes the place of the waiting ones
-    /// it [`replaces`].
+    /// Queues a change, and does at once what every other `command` asks for.
     fn queue(&mut self, command: Command) {
-        let (key, setting) = match command {
-            Command::Apply(key, setting) => (key, setting),
+        match command {
+            Command::Apply(key, setting) => self.queue_setting(key, setting),
+            Command::ChangeKeyColors {
+                device,
+                colors,
+                turns_on,
+            } => self.queue_key_colors(device, colors, turns_on),
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -1771,7 +1813,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         slot.oled_dirty = OledDirty::Full;
                     }
                 }
-                return;
             }
             Command::SetControl(key, config) => {
                 self.control_configs.insert(key, config);
@@ -1779,50 +1820,39 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     slot.controlled.forgive();
                     slot.controlled.refresh();
                 }
-                return;
             }
             Command::SwitchProfile(key, config) => {
                 self.switch_profile(key);
                 self.may_listen = true;
                 self.queue(Command::SetControl(key, config));
-                return;
             }
             Command::StartRecording(key, part) => {
                 self.start_recording(key, part);
-                return;
             }
             Command::StopRecording => {
                 self.stop_recording();
-                return;
             }
             Command::SetSession(state) => {
                 self.follow_session(state);
-                return;
             }
             Command::SetShown(shown) => {
                 self.set_shown(shown);
                 self.stop_hidden_recording();
-                return;
             }
             Command::SetOnTaskbar(devices) => {
                 self.set_on_taskbar(devices);
-                return;
             }
             Command::SetOledInView(device) => {
                 self.oled_in_view = device;
-                return;
             }
             Command::SetBatteryInView(device) => {
                 self.set_battery_in_view(device);
-                return;
             }
             Command::SetLightsInView(device) => {
                 self.set_lights_in_view(device);
-                return;
             }
             Command::SetStoredLightInView(device) => {
                 self.set_stored_light_in_view(device);
-                return;
             }
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
@@ -1837,20 +1867,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.retries.refill();
                     self.rescan_due = true;
                 }
-                return;
             }
-        };
-        self.pending
-            .retain(|(other, queued)| *other != key || !replaces(setting.kind(), queued.kind()));
-        self.pending.push((key, setting));
+        }
     }
 
-    /// Sends the pending settings one by one, taking new commands after
+    /// Sends the pending changes one by one, taking new commands after
     /// each, so a burst never sends values that were already replaced.
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
         while !self.pending.is_empty() && !self.stopped {
-            let (key, setting) = self.pending.remove(0);
-            self.apply_requested(key, setting);
+            let (key, change) = self.pending.remove(0);
+            match change {
+                Change::Setting(setting) => self.apply_requested(key, setting),
+                Change::KeyColors(change) => self.change_key_colors(key, change),
+            }
             if !self.take_commands(commands) {
                 return false;
             }
@@ -1915,20 +1944,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     // It was not changed, and it answered.
                     return;
                 };
-                // Nothing was sent to a device that must be asked or reports
-                // when it wakes up, and does not answer now: its handle is fine.
-                let slot = &self.slots[index];
-                let is_off = !slot.connected && slot.must_be_asked();
-                let unsent = slot.closed_for.is_some() || is_off || slot.is_silent();
-                if is_link_error(&error) && !unsent {
+                if !self.can_have_been_asked(index) {
+                    return;
+                }
+                if is_link_error(&error) {
                     self.lose_link(index, &error);
-                } else if !unsent && slot.kept.is_some() {
+                } else if self.slots[index].kept.is_some() {
                     // It may have taken the value all the same.
                     self.read_after_change(index);
                     self.publish();
                 }
             }
         }
+    }
+
+    /// Tells whether a change that failed can have been sent to the device in slot
+    /// `index`. Nothing is sent to one that must be asked or reports when it wakes up,
+    /// and does not answer now: its handle is fine.
+    fn can_have_been_asked(&self, index: usize) -> bool {
+        let slot = &self.slots[index];
+        let is_off = !slot.connected && slot.must_be_asked();
+        slot.closed_for.is_none() && !is_off && !slot.is_silent()
     }
 
     /// Sends a change the user asked for, after a backup of what the device has
@@ -1957,9 +1993,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// there and may be talked to.
     fn check_change(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
         self.check_setting(index, setting)?;
+        self.check_access(index, setting.kind())
+    }
+
+    /// Checks that the device in slot `index` is there and that its settings, such as
+    /// `kind`, may be changed now.
+    fn check_access(&mut self, index: usize, kind: SettingKind) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
         if slot.connected && slot.access == SettingsAccess::Closed {
-            return Err(Error::UnsupportedSetting(setting.kind()));
+            return Err(Error::UnsupportedSetting(kind));
         }
         // Its vendor application would lose its answers to us.
         if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
@@ -2091,6 +2133,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let slept = slot.connected;
                 slot.connected = true;
                 slot.lost_since = None;
+                if awake == DeviceEvent::Connected {
+                    slot.key_colors_misses = 0;
+                }
                 if slept {
                     // It did not tell, so the time until now is not all use.
                     self.settle_use(index, false);
@@ -2445,6 +2490,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // A failed read says nothing: keep what the slot knew.
                 Some(Err(_)) => old.and_then(|old| old.battery),
             },
+            key_colors: old.and_then(|old| old.key_colors.clone()),
+            key_colors_misses: 0,
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
             kept: device
@@ -2535,6 +2582,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.log.note(|| format!("read {name}: {error}"));
                 self.lose_link(index, &error);
             }
+            self.plan_key_colors_on_connect(index);
             return;
         }
         let slot = &self.slots[index];
@@ -3003,6 +3051,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .filter(|&it| self.store.is_curve_unfinished(slot.key, it))
                     .collect(),
                 battery: slot.battery,
+                key_colors: slot.key_colors.clone(),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -3412,6 +3461,8 @@ mod tests {
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
+
+    mod key_colors;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -12610,6 +12661,10 @@ mod tests {
     const SLEEPER_KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
 
     #[derive(Default)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "independent faults, set by the tests"
+    )]
     struct SleeperState {
         brightness: u8,
         percent: u8,
@@ -12623,6 +12678,16 @@ mod tests {
         light: Option<StoredLight>,
         /// How the next change of the light fails, although it is made.
         light_error: Option<Error>,
+        /// The colors of its keys, if it stores them.
+        key_colors: Option<KeyColors>,
+        /// Whether reads of them get no answer, unlike everything else.
+        has_silent_table: bool,
+        /// How the next change of the key colors fails, although it is made.
+        key_colors_error: Option<Error>,
+        /// What it was asked to change of them.
+        changed_colors: Vec<KeyColors>,
+        /// What its light is changed to with Fn during the next change of them.
+        fn_light: Option<StoredLight>,
         /// What it reports while it is asked next.
         during_request: Vec<DeviceEvent>,
         /// How often it is asked, if not as [`FakeSleeper`] says.
@@ -12730,6 +12795,7 @@ mod tests {
         }
 
         fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            let state = self.state.lock().unwrap();
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -12739,7 +12805,10 @@ mod tests {
                     static_color: false,
                     onboard: false,
                     brightness: mygearpanel_core::BrightnessControl::Independent,
-                    stored: self.state.lock().unwrap().light.map(|_| STORED_EFFECTS),
+                    stored: state.light.map(|_| StoredEffects {
+                        key_colors: state.key_colors.is_some(),
+                        ..STORED_EFFECTS
+                    }),
                 }),
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
@@ -12783,6 +12852,27 @@ mod tests {
 
         fn has_backup(&self) -> bool {
             self.state.lock().unwrap().stored.is_some()
+        }
+
+        fn key_colors(&mut self) -> mygearpanel_core::Result<KeyColors> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("key colors")?;
+            if state.has_silent_table {
+                return Err(Error::Timeout);
+            }
+            state.key_colors.clone().ok_or_else(odd_reply)
+        }
+
+        fn change_key_colors(&mut self, colors: &KeyColors) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("change key colors")?;
+            state.is_silent = state.sleeps_after_change;
+            state.changed_colors.push(colors.clone());
+            if let Some(stored) = state.key_colors.as_mut() {
+                stored.merge(colors.clone());
+            }
+            state.light = state.fn_light.take().or(state.light);
+            state.key_colors_error.take().map_or(Ok(()), Err)
         }
 
         fn takes_settings(&self) -> bool {
@@ -14470,8 +14560,8 @@ mod tests {
     fn custom_chosen_right_before_the_exit_is_left_out() {
         let dir = TempDir::new("curve-exit-custom");
         let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
-        let custom = (CURVE_KEY, game_preset(GamePreset::Custom));
-        harness.worker.pending.push(custom);
+        let custom = Change::Setting(game_preset(GamePreset::Custom));
+        harness.worker.pending.push((CURVE_KEY, custom));
 
         harness.worker.finish();
 
@@ -14499,10 +14589,8 @@ mod tests {
     fn preset_chosen_right_before_the_exit_saves_the_curve() {
         let dir = TempDir::new("curve-exit");
         let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
-        harness
-            .worker
-            .pending
-            .push((CURVE_KEY, game_preset(GamePreset::Bass)));
+        let bass = Change::Setting(game_preset(GamePreset::Bass));
+        harness.worker.pending.push((CURVE_KEY, bass));
 
         harness.worker.finish();
 
@@ -14773,7 +14861,7 @@ mod tests {
             if let Some(content) = in_file {
                 fs::write(&file, content).unwrap();
             }
-            harness.worker.pending = vec![(SLEEPER_KEY, brightness(50))];
+            harness.worker.pending = vec![(SLEEPER_KEY, Change::Setting(brightness(50)))];
 
             harness.worker.finish();
 
@@ -15985,7 +16073,7 @@ mod tests {
             let (mut harness, state) = light_harness(&dir, "on snow 60 3 - rainbow");
             harness.change_light("on snow 60 3 - 00ccff", 1);
             state.lock().unwrap().light_error = error;
-            let change = stored_light("on wave 100 3 right ff0000");
+            let change = Change::Setting(stored_light("on wave 100 3 right ff0000"));
             harness.worker.pending.push((SLEEPER_KEY, change));
 
             harness.worker.finish();

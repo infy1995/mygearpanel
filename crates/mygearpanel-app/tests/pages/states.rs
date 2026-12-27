@@ -920,6 +920,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         supported: vec![SettingKind::Brightness, SettingKind::Lighting],
         settings: Vec::new(),
         battery: None,
+        key_colors: None,
     }
 }
 

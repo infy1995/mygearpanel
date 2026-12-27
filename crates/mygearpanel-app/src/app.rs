@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, Lighting, PartId, RgbColor,
-    Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
+    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyColors, Lighting, PartId,
+    RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -399,6 +399,10 @@ pub enum Msg {
     /// A device that keeps its settings itself took this one; the value it
     /// has now was reported before.
     SettingTaken(DeviceKey, Setting),
+    /// A keyboard has these colors of single keys now, as the user asked
+    /// ([`Command::ChangeKeyColors`](crate::devices::Command::ChangeKeyColors)).
+    /// Whether it shows them is told with its light.
+    KeyColorsTaken(DeviceKey, KeyColors),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// The settings or the preferences were not saved; the values stay in
@@ -640,6 +644,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::DevicesChanged(views) => devices_changed(model, views),
         Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
+        // Nothing on the page waits for it: the colors come with the devices.
+        Msg::KeyColorsTaken(..) => Effect::None,
         Msg::ApplyFailed(failure) => {
             apply_failed(model, failure);
             Effect::None
@@ -1281,11 +1287,13 @@ fn set_low_battery(model: &mut Model, device: DeviceKey, percent: u8) -> Effect 
 /// again on the next connect, so no banner is shown; a value the user chose
 /// is always reported.
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
-    !matches!(failure.action, FailedAction::Apply | FailedAction::Save)
-        && matches!(
-            failure.reason,
-            FailureReason::NotConnected | FailureReason::TimedOut
-        )
+    !matches!(
+        failure.action,
+        FailedAction::Apply | FailedAction::Save | FailedAction::ChangeKeyColors
+    ) && matches!(
+        failure.reason,
+        FailureReason::NotConnected | FailureReason::TimedOut
+    )
 }
 
 /// Sends the DPI `value` for `axis`; the other axis keeps its value.
@@ -1630,6 +1638,11 @@ fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
 
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) {
+    if failure.action == FailedAction::ChangeKeyColors {
+        // It names no setting, but is about none of those that wait either.
+        model.device_problem = Some(DeviceProblem::Failed(failure));
+        return;
+    }
     let dpi_failed = matches!(
         failure.setting,
         Some(SettingKind::Dpi | SettingKind::DpiXy) | None
@@ -2927,6 +2940,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let mut model = Model::new(
             Page::Main,
@@ -3068,6 +3082,7 @@ mod tests {
                 Setting::LiftOff(LiftOff::Low),
             ],
             battery: Some(Battery::new(85, false).unwrap()),
+            key_colors: None,
         }
     }
 
@@ -3160,6 +3175,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -3245,6 +3261,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -4326,6 +4343,7 @@ mod tests {
             (FailedAction::Apply, FailureReason::NotConnected),
             (FailedAction::Apply, FailureReason::TimedOut),
             (FailedAction::Save, FailureReason::NotConnected),
+            (FailedAction::ChangeKeyColors, FailureReason::TimedOut),
             (FailedAction::Restore, FailureReason::Protocol),
             (FailedAction::Read, FailureReason::Transport),
         ] {
@@ -4336,6 +4354,19 @@ mod tests {
 
             assert_eq!(model.device_problem, Some(DeviceProblem::Failed(failure)));
         }
+    }
+
+    #[test]
+    fn update_failed_key_colors_leave_the_light_that_waits() {
+        let mut failure = failure(FailedAction::ChangeKeyColors, FailureReason::Protocol);
+        failure.setting = None;
+        let light = "on wave 100 3 right rainbow".parse().unwrap();
+        let mut model = Model::default();
+        model.pending_stored_light.push((failure.device, light));
+
+        update(&mut model, Msg::ApplyFailed(failure));
+
+        assert_eq!(model.pending_stored_light, [(failure.device, light)]);
     }
 
     #[test]
@@ -4736,6 +4767,7 @@ mod tests {
             supported: vec![SettingKind::Brightness, SettingKind::Lighting],
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
 
         assert_eq!(
@@ -4794,6 +4826,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let model = model_with(keyboard);
         let strings = model.strings();

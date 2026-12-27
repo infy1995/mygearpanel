@@ -302,6 +302,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   these gaps whenever it is read (`devices/stored_light.rs`), and is never sent on connect.
   After a failed change to another color the saved color is unknown, because the keyboard
   may have taken it.
+  Colors of single keys that a keyboard stores (`Device::key_colors`) are never saved here.
+  They cost many requests, so they are not read with the settings, but only when the page
+  that shows them comes into view, when the keyboard is back meanwhile, and after a failed
+  change (`devices/key_colors.rs`). A change of them (`Command::ChangeKeyColors`) waits in the
+  same queue as the settings: colors of several changes are merged, and of the light and the
+  key colors the keyboard shows what was asked for last.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

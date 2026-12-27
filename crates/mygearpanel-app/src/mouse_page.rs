@@ -164,6 +164,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::Read => (strings.failure_read)(setting),
         FailedAction::TakeControl => strings.failure_take_control.to_owned(),
         FailedAction::Save => strings.failure_save.to_owned(),
+        FailedAction::ChangeKeyColors => (strings.failure_apply)(strings.setting_key_colors),
     };
     let reason = match failure.reason {
         FailureReason::NotConnected => strings.reason_not_connected,
@@ -392,22 +393,38 @@ mod tests {
     }
 
     #[test]
-    fn failure_text_names_the_light_effect() {
-        let failure = DeviceFailure {
-            device: DeviceKey::new(0x0c45, 0x80cc),
-            action: FailedAction::Apply,
-            setting: Some(SettingKind::StoredLight),
-            reason: FailureReason::TimedOut,
-        };
+    fn failure_text_tells_the_light_effect_from_the_key_colors() {
+        let stored_light = Some(SettingKind::StoredLight);
+        for (action, setting, english, polish) in [
+            (
+                FailedAction::Apply,
+                stored_light,
+                "light effect",
+                "efekt podświetlenia",
+            ),
+            (
+                FailedAction::ChangeKeyColors,
+                None,
+                "key colors",
+                "kolory klawiszy",
+            ),
+        ] {
+            let failure = DeviceFailure {
+                device: DeviceKey::new(0x0c45, 0x80cc),
+                action,
+                setting,
+                reason: FailureReason::TimedOut,
+            };
 
-        let text =
-            |language: Language| problem_text(DeviceProblem::Failed(failure), language.strings());
+            let text = |language: Language| {
+                problem_text(DeviceProblem::Failed(failure), language.strings())
+            };
 
-        assert!(text(Language::English).starts_with("Could not change the light effect."));
-        assert!(
-            text(Language::Polish)
-                .starts_with("Nie udało się zmienić ustawienia „efekt podświetlenia”.")
-        );
+            let english = format!("Could not change the {english}.");
+            assert!(text(Language::English).starts_with(&english));
+            let polish = format!("Nie udało się zmienić ustawienia „{polish}”.");
+            assert!(text(Language::Polish).starts_with(&polish));
+        }
     }
 
     #[test]

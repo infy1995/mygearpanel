@@ -150,6 +150,7 @@ pub(crate) const PL: Strings = Strings {
     setting_brightness: "jasność",
     setting_sleep: "czas usypiania",
     setting_stored_light: "efekt podświetlenia",
+    setting_key_colors: "kolory klawiszy",
     setting_all: "wszystkie ustawienia",
     failure_apply,
     failure_restore,
