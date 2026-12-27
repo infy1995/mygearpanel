@@ -146,19 +146,27 @@ fn without_waiting(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device +
         .collect()
 }
 
-/// Keeps one device per vendor and product ID, the one on a cable when
-/// there is one.
+/// Keeps one device per vendor and product ID: the one on a cable when there is one,
+/// then the one on Bluetooth. On these it is a device of its own, while a receiver
+/// is there without it too.
 fn prefer_cable(devices: Vec<Box<dyn Device + Send>>) -> Vec<Box<dyn Device + Send>> {
     let ids = |device: &(dyn Device + Send)| (device.info().vendor_id, device.info().product_id);
-    let wired: Vec<(u16, u16)> = devices
+    let rank = |connection| match connection {
+        Connection::Wired => 0,
+        Connection::Bluetooth => 1,
+        Connection::Wireless => 2,
+    };
+    let found: Vec<((u16, u16), i32)> = devices
         .iter()
-        .filter(|device| device.connection() == Connection::Wired)
-        .map(|device| ids(device.as_ref()))
+        .map(|device| (ids(device.as_ref()), rank(device.connection())))
         .collect();
     devices
         .into_iter()
         .filter(|device| {
-            device.connection() == Connection::Wired || !wired.contains(&ids(device.as_ref()))
+            let own = (ids(device.as_ref()), rank(device.connection()));
+            !found
+                .iter()
+                .any(|&(other, better)| other == own.0 && better < own.1)
         })
         .collect()
 }
@@ -284,6 +292,25 @@ mod tests {
         let kept = prefer_cable(devices);
 
         assert_eq!(summary(&kept), [(0x40A9, Connection::Wired)]);
+    }
+
+    #[test]
+    fn prefer_cable_puts_bluetooth_before_the_receiver() {
+        let all = [
+            Connection::Wireless,
+            Connection::Bluetooth,
+            Connection::Wired,
+        ];
+        for (connections, wanted) in [
+            (&all[..], Connection::Wired),
+            (&all[..2], Connection::Bluetooth),
+            (&all[1..], Connection::Wired),
+        ] {
+            let found = connections.iter();
+            let devices = found.map(|&on| FakeDevice::boxed(0x80CC, on)).collect();
+
+            assert_eq!(summary(&prefer_cable(devices)), [(0x80CC, wanted)]);
+        }
     }
 
     #[test]

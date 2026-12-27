@@ -29,7 +29,7 @@ USAGE:
 
 COMMANDS:
     list            List supported devices that are connected, with their
-                    connection and battery
+                    connection and battery (not a keyboard on Bluetooth)
     get <SETTING>   Read a setting of the first device that supports it:
                     dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
                     sleep (can only be read, not set) or battery (only of

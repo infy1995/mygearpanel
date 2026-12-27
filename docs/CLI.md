@@ -32,6 +32,10 @@ A SteelSeries Arctis Nova 7 Wireless headset is only listed while it is
 switched on; when it is switched off, `list` leaves it out, like a sleeping
 mouse. A Corsair keyboard is left out while Corsair iCUE runs.
 
+A keyboard on Bluetooth is not listed: there it cannot be asked, it only tells its
+level from time to time, and its settings can be neither read nor changed. Connect
+its cable or its receiver, or use the app, which shows its level.
+
 `get` and `set` work on the first device in `list` that supports the
 requested setting. `get battery` reads only the battery of a mouse, so that the
 level of another device never passes for it; `list` shows the battery of

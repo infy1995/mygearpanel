@@ -10,9 +10,11 @@ use mygearpanel_corsair::{
 };
 use mygearpanel_logitech::{VENDOR_ID, find_mice_noting, is_hidpp_long_collection};
 use mygearpanel_sonix::{
-    Link, MODELS as SONIX_MODELS, SonixKeyboard, VENDOR_ID as SONIX_VENDOR_ID,
+    BluetoothKeyboard, Link, MODELS as SONIX_MODELS, Model as SonixModel,
+    RECEIVER_PRODUCT_ID as SONIX_RECEIVER_ID, VENDOR_ID as SONIX_VENDOR_ID,
     find_keyboards_noting as find_sonix_keyboards_noting,
     is_status_collection as is_sonix_status_collection, link_for as sonix_link_for,
+    model_for_bluetooth as sonix_model_for_bluetooth,
 };
 use mygearpanel_steelseries::{
     VENDOR_ID as STEELSERIES_VENDOR_ID, find_headsets_noting as find_steelseries_headsets_noting,
@@ -22,7 +24,10 @@ use mygearpanel_steelseries::{
 use mygearpanel_turtlebeach::{
     VENDOR_ID as TURTLE_BEACH_VENDOR_ID, find_headsets_noting, is_control_collection,
 };
-use mygearpanel_win::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
+use mygearpanel_win::{
+    BluetoothBattery, BluetoothDeviceInfo, HidDeviceInfo, HidInterfaceTransport, HidTransport,
+    bluetooth_devices, hid_devices,
+};
 
 /// Returns the Logitech HID++ mice behind every Logitech interface, except
 /// those `skip` names (vendor and product ID); `note` gets a line for
@@ -262,42 +267,104 @@ pub(crate) fn sonix_devices(
     let Ok(collections) = hid_devices() else {
         return Vec::new();
     };
-    let open = |requests: &HidDeviceInfo, status: &HidDeviceInfo| {
-        HidInterfaceTransport::open(&requests.path, &[&status.path])
-            .map_err(|error| open_failure(SONIX_VENDOR_ID, requests.product_id, &error))
+    let on_bluetooth = match bluetooth_devices(SONIX_VENDOR_ID, SONIX_RECEIVER_ID) {
+        Ok((devices, left_out)) => {
+            if left_out > 0 {
+                note("a keyboard on Bluetooth is not ready yet".to_owned());
+            }
+            devices
+        }
+        Err(error) => {
+            note(format!("keyboards on Bluetooth cannot be listed: {error}"));
+            Vec::new()
+        }
     };
     sonix_keyboards(
         &collections,
-        HidDeviceInfo::read_product,
-        open,
+        &WindowsPorts { on_bluetooth },
         |product_id, connection| skip(SONIX_VENDOR_ID, product_id, Some(connection)),
         note,
         unsupported,
     )
-    .into_iter()
-    .map(|keyboard| -> Box<dyn Device + Send> { Box::new(keyboard) })
-    .collect()
 }
 
-/// Finds the Sonix keyboards among `collections`, like [`sonix_devices`].
+/// How [`sonix_keyboards`] reaches the keyboards; the tests have their own.
+trait SonixPorts {
+    /// The transport on the cable and the receiver.
+    type Hid: Transport + Send + 'static;
+    /// The transport on Bluetooth.
+    type Bluetooth: Transport + Send + 'static;
+
+    /// Asks a receiver for its product name.
+    fn read_product(&self, collection: &HidDeviceInfo) -> Option<String>;
+
+    /// Opens the collection that takes requests together with the status collection.
+    fn open(&self, requests: &HidDeviceInfo, status: &HidDeviceInfo) -> Result<Self::Hid>;
+
+    /// Returns the names of the keyboards that are connected on Bluetooth.
+    fn bluetooth_names(&self) -> Vec<&str>;
+
+    /// Opens the keyboard with this index among [`Self::bluetooth_names`].
+    fn open_bluetooth(&self, index: usize) -> Result<Self::Bluetooth>;
+}
+
+struct WindowsPorts {
+    on_bluetooth: Vec<BluetoothDeviceInfo>,
+}
+
+impl SonixPorts for WindowsPorts {
+    type Hid = HidInterfaceTransport;
+    type Bluetooth = BluetoothBattery;
+
+    fn read_product(&self, collection: &HidDeviceInfo) -> Option<String> {
+        collection.read_product()
+    }
+
+    fn open(&self, requests: &HidDeviceInfo, status: &HidDeviceInfo) -> Result<Self::Hid> {
+        HidInterfaceTransport::open(&requests.path, &[&status.path])
+            .map_err(|error| open_failure(SONIX_VENDOR_ID, requests.product_id, &error))
+    }
+
+    fn bluetooth_names(&self) -> Vec<&str> {
+        let devices = self.on_bluetooth.iter();
+        devices.map(|device| device.name.as_str()).collect()
+    }
+
+    fn open_bluetooth(&self, index: usize) -> Result<Self::Bluetooth> {
+        let device = self.on_bluetooth.get(index).ok_or(Error::Disconnected)?;
+        BluetoothBattery::open(device)
+            .map_err(|error| open_failure(SONIX_VENDOR_ID, SONIX_RECEIVER_ID, &error))
+    }
+}
+
+/// Finds the Sonix keyboards among `collections` and on Bluetooth, like
+/// [`sonix_devices`].
 ///
-/// `read_product` asks a receiver for its product name, and `open` opens the
-/// collection that takes requests together with the status collection. The cable
-/// comes first: a keyboard that answers there does not answer through its
-/// receiver, so the receiver is left alone then.
-fn sonix_keyboards<T: Transport>(
+/// The cable comes first: a keyboard that answers there does not answer anywhere
+/// else. Then comes Bluetooth: one that is connected there does not answer through
+/// its receiver, also when it cannot be opened, so the receiver is left alone.
+fn sonix_keyboards<P: SonixPorts>(
     collections: &[HidDeviceInfo],
-    read_product: impl Fn(&HidDeviceInfo) -> Option<String>,
-    open: impl Fn(&HidDeviceInfo, &HidDeviceInfo) -> Result<T>,
+    ports: &P,
     skip: impl Fn(u16, Connection) -> bool,
     note: &mut dyn FnMut(String),
     unsupported: &mut dyn FnMut(String),
-) -> Vec<SonixKeyboard<T>> {
-    let mut keyboards: Vec<SonixKeyboard<T>> = Vec::new();
+) -> Vec<Box<dyn Device + Send>> {
+    let mut keyboards: Vec<Box<dyn Device + Send>> = Vec::new();
+    let mut on_bluetooth: Vec<u16> = Vec::new();
     for (link, connection) in [
         (Link::Cable, Connection::Wired),
         (Link::Receiver, Connection::Wireless),
     ] {
+        if link == Link::Receiver {
+            let answering = answering_ids(&keyboards);
+            let skip = |product_id| {
+                answering.contains(&product_id) || skip(product_id, Connection::Bluetooth)
+            };
+            let (models, found) = sonix_on_bluetooth(ports, skip, note, unsupported);
+            on_bluetooth = models.iter().map(|model| model.product_id).collect();
+            keyboards.extend(found);
+        }
         for requests in collections.iter().filter(|collection| {
             sonix_link_for(
                 collection.vendor_id,
@@ -306,19 +373,19 @@ fn sonix_keyboards<T: Transport>(
                 collection.usage,
             ) == Some(link)
         }) {
-            let answering: Vec<u16> = keyboards
-                .iter()
-                .filter(|keyboard| !keyboard.is_waiting())
-                .map(|keyboard| keyboard.info().product_id)
-                .collect();
-            let skip = |product_id| answering.contains(&product_id) || skip(product_id, connection);
+            let answering = answering_ids(&keyboards);
+            let skip = |product_id| {
+                answering.contains(&product_id)
+                    || on_bluetooth.contains(&product_id)
+                    || skip(product_id, connection)
+            };
             // Reading the name opens the receiver too, so not when no keyboard
             // behind it is looked for.
             if SONIX_MODELS.iter().all(|model| skip(model.product_id)) {
                 continue;
             }
             let product = match link {
-                Link::Receiver => read_product(requests),
+                Link::Receiver => ports.read_product(requests),
                 Link::Cable => None,
             };
             let open = || {
@@ -333,7 +400,7 @@ fn sonix_keyboards<T: Transport>(
                             other.usage_page,
                             other.usage,
                         )
-                        && (link == Link::Cable || read_product(other) == product)
+                        && (link == Link::Cable || ports.read_product(other) == product)
                 });
                 // Windows brings the collections one by one. Without this one the
                 // keyboard would never be seen waking; the next look finds both.
@@ -341,9 +408,9 @@ fn sonix_keyboards<T: Transport>(
                     let missing = "its status collection is not there yet";
                     return Err(open_failure(SONIX_VENDOR_ID, requests.product_id, &missing));
                 };
-                open(requests, status)
+                ports.open(requests, status)
             };
-            keyboards.extend(find_sonix_keyboards_noting(
+            let found = find_sonix_keyboards_noting(
                 link,
                 requests.product_id,
                 product.as_deref(),
@@ -351,10 +418,59 @@ fn sonix_keyboards<T: Transport>(
                 skip,
                 &mut *note,
                 &mut *unsupported,
-            ));
+            );
+            keyboards.extend(
+                found
+                    .into_iter()
+                    .map(|keyboard| -> Box<dyn Device + Send> { Box::new(keyboard) }),
+            );
         }
     }
     keyboards
+}
+
+/// Returns the product IDs of the `keyboards` that answered.
+fn answering_ids(keyboards: &[Box<dyn Device + Send>]) -> Vec<u16> {
+    keyboards
+        .iter()
+        .filter(|keyboard| !keyboard.is_waiting())
+        .map(|keyboard| keyboard.info().product_id)
+        .collect()
+}
+
+/// Returns the models that are connected on Bluetooth, and the keyboards of those
+/// that `skip` does not name and that could be opened.
+fn sonix_on_bluetooth(
+    ports: &impl SonixPorts,
+    skip: impl Fn(u16) -> bool,
+    note: &mut dyn FnMut(String),
+    unsupported: &mut dyn FnMut(String),
+) -> (Vec<SonixModel>, Vec<Box<dyn Device + Send>>) {
+    let mut models = Vec::new();
+    let mut keyboards: Vec<Box<dyn Device + Send>> = Vec::new();
+    for (index, name) in ports.bluetooth_names().into_iter().enumerate() {
+        let Some(model) = sonix_model_for_bluetooth(name) else {
+            unsupported(format!(
+                "device {SONIX_RECEIVER_ID:04X} is not supported: unknown Bluetooth name {name:?}"
+            ));
+            continue;
+        };
+        // Two of one model are one device for the app.
+        if models.contains(&model) {
+            continue;
+        }
+        models.push(model);
+        if skip(model.product_id) {
+            continue;
+        }
+        match ports.open_bluetooth(index) {
+            Ok(transport) => keyboards.push(Box::new(BluetoothKeyboard::new(transport, model))),
+            Err(error) => note(format!(
+                "probe of {SONIX_RECEIVER_ID:04X} on Bluetooth: open failed: {error}"
+            )),
+        }
+    }
+    (models, keyboards)
 }
 
 /// Returns the error for an interface of `vendor_id:product_id` that cannot
@@ -442,8 +558,52 @@ mod tests {
         named: Vec<String>,
         /// The paths that were opened together.
         opened: Vec<(String, String)>,
+        /// The names of the keyboards that were opened on Bluetooth.
+        opened_on_bluetooth: Vec<String>,
         notes: Vec<String>,
         unsupported: Vec<String>,
+    }
+
+    /// The keyboards of one look, and what was done with them.
+    struct TestPorts<'a> {
+        names: &'a [(&'a str, &'a str)],
+        cable_answers: bool,
+        /// The names on Bluetooth, and whether these can be opened.
+        on_bluetooth: &'a [(&'a str, bool)],
+        look: RefCell<Look>,
+    }
+
+    impl SonixPorts for TestPorts<'_> {
+        type Hid = MockTransport;
+        type Bluetooth = MockTransport;
+
+        fn read_product(&self, collection: &HidDeviceInfo) -> Option<String> {
+            let path = &collection.path;
+            self.look.borrow_mut().named.push(path.clone());
+            let name = self.names.iter().find(|(start, _)| path.starts_with(start));
+            name.map(|&(_, product)| product.to_owned())
+        }
+
+        fn open(&self, requests: &HidDeviceInfo, status: &HidDeviceInfo) -> Result<MockTransport> {
+            let paths = (requests.path.clone(), status.path.clone());
+            self.look.borrow_mut().opened.push(paths);
+            if self.cable_answers && requests.product_id == 0x80CC {
+                Ok(answering())
+            } else {
+                Ok(silent())
+            }
+        }
+
+        fn bluetooth_names(&self) -> Vec<&str> {
+            self.on_bluetooth.iter().map(|&(name, _)| name).collect()
+        }
+
+        fn open_bluetooth(&self, index: usize) -> Result<MockTransport> {
+            let (name, can_open) = self.on_bluetooth[index];
+            let mut look = self.look.borrow_mut();
+            look.opened_on_bluetooth.push(name.to_owned());
+            can_open.then(MockTransport::new).ok_or(Error::Timeout)
+        }
     }
 
     /// Looks for Sonix keyboards among `collections`. A receiver has the
@@ -455,37 +615,41 @@ mod tests {
         cable_answers: bool,
         skip: impl Fn(u16, Connection) -> bool,
     ) -> Look {
-        let asked_paths = RefCell::new(Vec::new());
-        let opened_paths = RefCell::new(Vec::new());
-        let mut look = Look::default();
+        look_with_bluetooth(collections, names, cable_answers, &[], skip)
+    }
+
+    /// The same, with the names on Bluetooth and whether these can be opened.
+    fn look_with_bluetooth(
+        collections: &[HidDeviceInfo],
+        names: &[(&str, &str)],
+        cable_answers: bool,
+        on_bluetooth: &[(&str, bool)],
+        skip: impl Fn(u16, Connection) -> bool,
+    ) -> Look {
+        let ports = TestPorts {
+            names,
+            cable_answers,
+            on_bluetooth,
+            look: RefCell::default(),
+        };
+        let mut notes = Vec::new();
+        let mut unsupported = Vec::new();
         let keyboards = sonix_keyboards(
             collections,
-            |collection| {
-                let path = &collection.path;
-                asked_paths.borrow_mut().push(path.clone());
-                let name = names.iter().find(|(start, _)| path.starts_with(start));
-                name.map(|&(_, product)| product.to_owned())
-            },
-            |requests, status| {
-                let paths = (requests.path.clone(), status.path.clone());
-                opened_paths.borrow_mut().push(paths);
-                if cable_answers && requests.product_id == 0x80CC {
-                    Ok(answering())
-                } else {
-                    Ok(silent())
-                }
-            },
+            &ports,
             skip,
-            &mut |line| look.notes.push(line),
-            &mut |line| look.unsupported.push(line),
+            &mut |line| notes.push(line),
+            &mut |line| unsupported.push(line),
         );
-        look.found = keyboards
-            .iter()
-            .map(|keyboard| (keyboard.connection(), keyboard.is_waiting()))
-            .collect();
-        look.named = asked_paths.into_inner();
-        look.opened = opened_paths.into_inner();
-        look
+        Look {
+            found: keyboards
+                .iter()
+                .map(|keyboard| (keyboard.connection(), keyboard.is_waiting()))
+                .collect(),
+            notes,
+            unsupported,
+            ..ports.look.into_inner()
+        }
     }
 
     /// Returns the paths of the two collections that start with `name`.
@@ -658,6 +822,63 @@ mod tests {
         assert_eq!(look.opened, []);
         assert_eq!(look.notes, [""; 0]);
         assert_eq!(look.unsupported, [""; 0]);
+    }
+
+    #[test]
+    fn receiver_is_left_alone_while_the_keyboard_is_on_bluetooth() {
+        let names = [("receiver", RECEIVER_NAME)];
+        let look = |can_open, skip: fn(u16, Connection) -> bool| {
+            let on_bluetooth = [("ALU104 WL BT1", can_open)];
+            look_with_bluetooth(&receiver("receiver"), &names, false, &on_bluetooth, skip)
+        };
+
+        let found = look(true, |_, _| false);
+        let failed = look(false, |_, _| false);
+        let held = look(true, |_, connection| connection == Connection::Bluetooth);
+
+        assert_eq!(found.found, [(Connection::Bluetooth, true)]);
+        assert_eq!(found.notes, [""; 0]);
+        assert_eq!(failed.found, []);
+        assert_eq!(failed.notes.len(), 1, "it is looked for again");
+        assert_eq!(held.found, []);
+        assert_eq!(held.opened_on_bluetooth, [""; 0]);
+        assert_eq!(held.notes, [""; 0]);
+        for look in [found, failed, held] {
+            assert_eq!(look.named, [""; 0]);
+            assert_eq!(look.opened, []);
+            assert_eq!(look.unsupported, [""; 0]);
+        }
+    }
+
+    #[test]
+    fn keyboard_that_answers_on_the_cable_is_not_opened_on_bluetooth() {
+        let look = look_with_bluetooth(
+            &[receiver("receiver"), cable()].concat(),
+            &[("receiver", RECEIVER_NAME)],
+            true,
+            &[("ALU104 WL BT1", true)],
+            |_, _| false,
+        );
+
+        assert_eq!(look.found, [(Connection::Wired, false)]);
+        assert_eq!(look.opened, [pair("cable")]);
+        assert_eq!(look.opened_on_bluetooth, [""; 0]);
+    }
+
+    #[test]
+    fn unknown_name_on_bluetooth_is_not_opened_and_hides_no_receiver() {
+        let look = look_with_bluetooth(
+            &receiver("receiver"),
+            &[("receiver", RECEIVER_NAME)],
+            false,
+            &[("ALU87 WL BT1", true)],
+            |_, _| false,
+        );
+
+        assert_eq!(look.found, [(Connection::Wireless, true)]);
+        assert_eq!(look.opened_on_bluetooth, [""; 0]);
+        assert_eq!(look.unsupported.len(), 1);
+        assert_eq!(look.notes.len(), 0);
     }
 
     #[test]
