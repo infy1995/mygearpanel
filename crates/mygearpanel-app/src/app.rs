@@ -1635,7 +1635,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if keyboard_page::has_lighting(view) {
         tabs.push(DeviceTab::Lighting);
     }
-    if view.control.is_some() {
+    if view.control.is_some_and(|can| can.keys) {
         tabs.push(DeviceTab::Keys);
     }
     if view.capabilities.oled.is_some() {
@@ -2152,11 +2152,12 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{Band, Equalizer, Gain};
+    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain};
     use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
 
     use super::*;
+    use crate::sample::SampleState;
 
     fn device(name: &str, kind: DeviceKind) -> DeviceSummary {
         DeviceSummary {
@@ -4243,6 +4244,32 @@ mod tests {
             !messages(&model)
                 .iter()
                 .any(|msg| matches!(msg, Msg::SelectTab(_)))
+        );
+    }
+
+    #[test]
+    fn device_tabs_follow_what_can_be_controlled() {
+        let mut keyboard = crate::sample::devices_in(SampleState::Keyboard).remove(0);
+        keyboard.supported.clear();
+        keyboard.capabilities.lighting = None;
+        let mut tabs_with = |control| {
+            keyboard.control = control;
+            device_tabs(&keyboard)
+        };
+        let lights_alone = ControlCapabilities::default();
+        let with_keys = ControlCapabilities {
+            keys: true,
+            ..lights_alone
+        };
+
+        assert_eq!(tabs_with(None), []);
+        assert_eq!(
+            tabs_with(Some(lights_alone)),
+            [DeviceTab::Lighting, DeviceTab::Device]
+        );
+        assert_eq!(
+            tabs_with(Some(with_keys)),
+            [DeviceTab::Lighting, DeviceTab::Keys, DeviceTab::Device]
         );
     }
 

@@ -136,10 +136,15 @@ impl KeysPage<'_> {
         self.layout.has_wheel && self.layout.wheel_button == Some(part)
     }
 
+    /// Returns whether the keyboard can lock the shortcuts.
+    fn can_lock(&self) -> bool {
+        self.view.control.is_some_and(|can| can.shortcut_lock)
+    }
+
     /// Returns whether `part` locks the shortcuts.
     fn is_lock(&self, part: PartId) -> bool {
         let lock = KeyAction::Function(KeyFunction::ShortcutLock);
-        self.control.action_of(self.layout, part) == Some(lock)
+        self.can_lock() && self.control.action_of(self.layout, part) == Some(lock)
     }
 
     /// Returns the card with what the picked part does.
@@ -149,7 +154,7 @@ impl KeysPage<'_> {
         // The tallest options of a key are among these.
         let sample = PartId(0);
         let others = [ActionKind::Press, ActionKind::Macro, ActionKind::Keyboard]
-            .map(|kind| self.key_choices(sample, kind, true));
+            .map(|kind| self.key_choices(sample, kind, self.can_lock()));
         let others = others
             .into_iter()
             .map(|choices| Self::card_body(self.title_row("", String::new(), None), choices));
@@ -301,6 +306,9 @@ impl KeysPage<'_> {
         let strings = self.strings;
         match self.control.action_of(self.layout, part) {
             Some(KeyAction::Press(press)) => press.name(self.layout),
+            Some(KeyAction::Function(KeyFunction::ShortcutLock)) if !self.can_lock() => {
+                strings.wheel_nothing.to_owned()
+            }
             Some(KeyAction::Function(function)) => function_name(function, strings).to_owned(),
             Some(KeyAction::Nothing) => strings.wheel_nothing.to_owned(),
             Some(KeyAction::Macro) => strings.key_macro.to_owned(),
@@ -309,11 +317,15 @@ impl KeysPage<'_> {
         }
     }
 
-    /// Returns the buttons with `functions` for `part`.
+    /// Returns the buttons with those of `functions` that work on the keyboard,
+    /// for `part`.
     fn functions(&self, part: PartId, functions: &[KeyFunction], columns: usize) -> Element<Msg> {
         let own = self.control.keys.get(&part);
+        let works =
+            |function: &&KeyFunction| **function != KeyFunction::ShortcutLock || self.can_lock();
         let options: Vec<_> = functions
             .iter()
+            .filter(works)
             .map(|&function| {
                 let action = KeyAction::Function(function);
                 (

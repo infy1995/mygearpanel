@@ -206,7 +206,13 @@ returned by `Device::keyboard_layout`:
 - That is all for a keyboard with one color: its lighting card and drawing show
   what `Capabilities::lighting` says. Without a layout the page has no drawing.
 - Colors for single keys, effects, other work for keys and profiles show only
-  with a `Device::computer_control`.
+  with a `Device::computer_control`. `ComputerControl::control_capabilities` says
+  what the keyboard has besides lights, and the pages follow: the effects that follow
+  the keys and the indicator of Caps Lock (`typing`), the tab "Keys" with the macros
+  (`keys`), the shortcut lock (`shortcut_lock`). A keyboard with lights alone
+  implements only `start`, `stop`, `show`, `keep_alive_every` and
+  `control_capabilities`. Test the driver with everything that it reports: a
+  forgotten method compiles, because it has a default.
 - A sample state (`sample.rs`) and page states (`tests/pages/states.rs`) show the
   page without the keyboard.
 
@@ -290,6 +296,10 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
   device has it (`Device::capabilities`, `Device::supported_settings` or an optional
   trait such as `ComputerControl`); a page never asks for a vendor or a model.
   Build it so that the next device with it needs no new page code.
+  This holds for every kind of device: the driver says what the device can do
+  (`Device::supported_settings`) and within which limits (`Capabilities`), and the
+  pages follow. Code in the app is needed only for a function that no device had
+  before.
 
 | The device has | Use |
 |----------------|-----|

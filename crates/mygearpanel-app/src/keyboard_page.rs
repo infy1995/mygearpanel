@@ -120,22 +120,26 @@ pub(crate) fn sleep(view: &DeviceView) -> Option<SleepTime> {
     })
 }
 
-/// Returns whether `view` supports keyboard lighting controls.
+/// Returns whether `view` supports keyboard lighting controls, its own or
+/// those of MyGearPanel.
 pub(crate) fn has_lighting(view: &DeviceView) -> bool {
-    view.capabilities.lighting.is_some_and(|caps| {
-        view.supported.contains(&SettingKind::Lighting)
-            || (caps.brightness.is_independent()
-                && view.supported.contains(&SettingKind::Brightness))
-    })
+    view.control.is_some()
+        || view.capabilities.lighting.is_some_and(|caps| {
+            view.supported.contains(&SettingKind::Lighting)
+                || (caps.brightness.is_independent()
+                    && view.supported.contains(&SettingKind::Brightness))
+        })
 }
 
-/// Returns whether the keyboard `view` has settings of the device itself.
+/// Returns whether the keyboard `view` has settings of the device itself, or the
+/// choice who controls it, which stands beside them.
 pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
     let of_the_device = [SettingKind::PollingRate, SettingKind::Sleep];
     view.info.kind == DeviceKind::Keyboard
-        && of_the_device
-            .iter()
-            .any(|kind| view.supported.contains(kind))
+        && (view.control.is_some()
+            || of_the_device
+                .iter()
+                .any(|kind| view.supported.contains(kind)))
 }
 
 /// Returns the card that says who controls the keyboard `view`.
@@ -697,13 +701,17 @@ fn lights_card(
     } = lights;
     let enabled = view.connection.is_some();
     let shown = lights.view();
-    let views = [
+    let mut views = vec![
         (strings.effect_colors, LightsView::Colors),
         (strings.effect, LightsView::Effect),
-        (strings.indicators, LightsView::Indicators),
     ];
+    if offered_indicators(view, layout).next().is_some() {
+        views.push((strings.indicators, LightsView::Indicators));
+    }
     let selected = views.iter().position(|&(_, view)| view == shown);
-    let options = views.map(|(name, view)| (name.to_owned(), Msg::ShowLights(view)));
+    let options = views
+        .into_iter()
+        .map(|(name, view)| (name.to_owned(), Msg::ShowLights(view)));
     let mut head = vec![
         Choices::new(options, selected.unwrap_or(usize::MAX)).into(),
         Element::spacer(),
@@ -750,6 +758,16 @@ fn lights_card(
         .into()
 }
 
+/// Returns the indicators that work on the keyboard `view`.
+fn offered_indicators(
+    view: &DeviceView,
+    layout: &'static KeyboardLayout,
+) -> impl Iterator<Item = Indicator> {
+    let can = view.control.unwrap_or_default();
+    let all = Indicator::ALL.into_iter();
+    all.filter(move |indicator| indicator.is_offered(layout, can))
+}
+
 /// Returns a switch for each indicator that the keyboard has, after a sample of
 /// its key as it looks then. Each is a group, so no switch is far from its name.
 fn indicator_rows(
@@ -780,7 +798,7 @@ fn indicator_rows(
         ];
         Some(titled_row(row).key(name))
     };
-    let rows = Indicator::ALL.into_iter().filter_map(row);
+    let rows = offered_indicators(view, layout).filter_map(row);
     row_groups(rows.map(|row| vec![row]).collect())
 }
 
@@ -939,9 +957,9 @@ fn lighting_card(
     Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
 
-/// Returns the lighting effects, with `effect` chosen, and only the options
-/// it has: how it moves, then its colors.
-fn effect_rows(
+/// Returns the tiles of the effects that work on the keyboard `view`, with
+/// `effect` chosen.
+fn effect_tiles(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     control: &ControlConfig,
@@ -953,7 +971,12 @@ fn effect_rows(
     let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     let own = control.frame(layout);
-    let kinds = EffectKind::ALL.map(|kind| {
+    let can = view.control.unwrap_or_default();
+    let offered = EffectKind::ALL
+        .into_iter()
+        .filter(|kind| can.typing || !kind.follows_keys());
+    let chosen = offered.clone().position(|kind| kind == effect.kind);
+    let kinds = offered.map(|kind| {
         let effect = LightEffect { kind, ..effect };
         let scene = Scene {
             layout,
@@ -972,10 +995,24 @@ fn effect_rows(
         let tile = Tile::colors(colors, effect_name(kind, strings)).help(button.sign(sign));
         (tile, change(effect))
     });
-    let mut all = EffectKind::ALL.iter();
-    let chosen = all.position(|&kind| kind == effect.kind);
     let kinds = Tiles::new(kinds, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
-    let kinds = Element::from(kinds.widens().enabled(enabled)).key(strings.effect);
+    Element::from(kinds.widens().enabled(enabled)).key(strings.effect)
+}
+
+/// Returns the lighting effects, with `effect` chosen, and only the options
+/// it has: how it moves, then its colors.
+fn effect_rows(
+    view: &DeviceView,
+    layout: &'static KeyboardLayout,
+    control: &ControlConfig,
+    effect: LightEffect,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let key = view.key;
+    let enabled = view.connection.is_some();
+    let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
+    let kinds = effect_tiles(view, layout, control, effect, help, strings);
     let choices = |options, selected: Option<usize>| {
         let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()

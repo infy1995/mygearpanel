@@ -28,8 +28,8 @@ use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
-    Brightness, Dpi, LiftOff, LightFrame, Lighting, PartId, PollingRate, RgbColor, Setting,
-    SettingKind, Shortcut, SleepTime,
+    Brightness, ControlCapabilities, Dpi, KeyboardLayout, LiftOff, LightFrame, Lighting, PartId,
+    PollingRate, RgbColor, Setting, SettingKind, Shortcut, SleepTime,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
@@ -42,7 +42,7 @@ use mygearpanel_ui::{
 };
 
 use crate::states::{
-    apex_pro, keyboard_never_read, keyboard_that_sleeps, many_mice, mouse, sleep_after,
+    apex_pro, keyboard_never_read, keyboard_that_sleeps, many_mice, mouse, pick_key, sleep_after,
     steelseries_keyboard,
 };
 
@@ -60,6 +60,20 @@ const WINDOWS: [Size; 6] = [
 
 /// A maximized window on a large screen.
 const LARGE_WINDOW: Size = Size::new(2560.0, 1400.0);
+
+/// A keyboard on which a program can run nothing but the lights.
+const LIGHTS_ALONE: ControlCapabilities = ControlCapabilities {
+    typing: false,
+    keys: false,
+    shortcut_lock: false,
+};
+
+/// A keyboard that hands over everything, as the K100 RGB.
+const EVERYTHING: ControlCapabilities = ControlCapabilities {
+    typing: true,
+    keys: true,
+    shortcut_lock: true,
+};
 
 /// The app in a window: send it events, read what it paints and asks for.
 struct TestApp {
@@ -3392,4 +3406,104 @@ fn window_that_gets_wider_keeps_the_focus_the_choice_and_an_open_explanation() {
         assert_eq!(explanation(&app), shown, "{width}");
     }
     assert_eq!(app.effects(), Vec::new());
+}
+
+/// Starts the app with the K100 RGB under control, of which a program can run
+/// only the lights and what `can` says.
+fn app_with_control(can: ControlCapabilities, layout: &'static KeyboardLayout) -> TestApp {
+    let mut keyboard = devices_in(SampleState::Keyboard).remove(0);
+    keyboard.control = Some(can);
+    keyboard.layout = Some(layout);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app
+}
+
+#[test]
+fn effects_that_follow_keys_need_a_keyboard_that_reports_them() {
+    let shown = |typing| {
+        let can = ControlCapabilities {
+            typing,
+            ..EVERYTHING
+        };
+        let mut app = app_with_control(can, &mygearpanel_devices::K100_LAYOUT);
+        app.worker(Msg::ShowLights(LightsView::Effect));
+        let strings = app.strings();
+        let of_keys = [
+            strings.effect_key_glow,
+            strings.effect_ripple,
+            strings.effect_sparks,
+            strings.effect_heat_map,
+        ];
+        let others = [
+            strings.effect_static,
+            strings.effect_breathing,
+            strings.effect_color_cycle,
+            strings.effect_wave,
+            strings.effect_rain,
+            strings.effect_sweep,
+            strings.effect_spiral,
+            strings.effect_twinkle,
+            strings.effect_fire,
+            strings.effect_aurora,
+            strings.effect_gradient,
+            strings.effect_music,
+        ];
+        let count = |names: &[&str]| names.iter().filter(|name| app.shows(name)).count();
+        (count(&of_keys), count(&others))
+    };
+
+    assert_eq!(shown(true), (4, 12));
+    assert_eq!(shown(false), (0, 12));
+}
+
+#[test]
+fn indicators_show_only_where_they_work() {
+    let k100 = &mygearpanel_devices::K100_LAYOUT;
+    let lights = app_with_control(LIGHTS_ALONE, k100);
+    let strings = lights.strings();
+    assert!(lights.shows(strings.effect_colors));
+    assert!(!lights.shows(strings.indicators));
+
+    let typing = ControlCapabilities {
+        typing: true,
+        ..LIGHTS_ALONE
+    };
+    let mut app = app_with_control(typing, k100);
+    assert!(app.shows(strings.indicators));
+    app.worker(Msg::ShowLights(LightsView::Indicators));
+    assert!(app.shows("Caps Lock"));
+    assert!(!app.shows(strings.shortcut_lock));
+
+    // The lock works, but no key of this layout can show it.
+    let no_typing = ControlCapabilities {
+        typing: false,
+        ..EVERYTHING
+    };
+    let without_lock_button = apex_pro().layout.unwrap();
+    assert_eq!(without_lock_button.lock_button, None);
+    assert!(!app_with_control(no_typing, without_lock_button).shows(strings.indicators));
+}
+
+#[test]
+fn shortcut_lock_is_offered_only_where_it_works() {
+    let is_offered = |shortcut_lock| {
+        let can = ControlCapabilities {
+            shortcut_lock,
+            ..EVERYTHING
+        };
+        let mut app = app_with_control(can, &mygearpanel_devices::K100_LAYOUT);
+        app.worker(Msg::SelectTab(1));
+        app.worker(pick_key(4));
+        app.worker(Msg::Keys(KeysMsg::Open(ActionKind::Keyboard)));
+        assert!(app.shows(app.strings().next_profile));
+        let as_function = app.shows(app.strings().shortcut_lock);
+        // The button with the padlock.
+        app.worker(pick_key(114));
+        (as_function, app.shows(app.strings().shortcut_lock))
+    };
+
+    assert_eq!(is_offered(true), (true, true));
+    assert_eq!(is_offered(false), (false, false));
 }

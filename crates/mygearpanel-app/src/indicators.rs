@@ -9,7 +9,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::str::FromStr;
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, RgbColor};
+use mygearpanel_core::{ControlCapabilities, KeyboardLayout, LightFrame, PartId, RgbColor};
 
 use crate::key_actions::{CAPS_LOCK, code_of, key_parts};
 
@@ -52,6 +52,17 @@ impl Indicator {
                 .find(|&part| code_of(part) == Some(CAPS_LOCK)),
             Self::ShortcutLock => layout.lock_button,
         }
+    }
+
+    /// Tells whether a keyboard with `layout`, on which a program can run
+    /// `can`, has a part for it and tells the state.
+    #[must_use]
+    pub fn is_offered(self, layout: &KeyboardLayout, can: ControlCapabilities) -> bool {
+        let is_known = match self {
+            Self::CapsLock => can.typing,
+            Self::ShortcutLock => can.shortcut_lock,
+        };
+        is_known && self.part(layout).is_some()
     }
 }
 

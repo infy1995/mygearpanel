@@ -725,7 +725,7 @@ pub fn mouse() -> DeviceView {
 }
 
 /// Returns the click on the key `id` of the sample keyboard.
-fn pick_key(id: u8) -> Msg {
+pub fn pick_key(id: u8) -> Msg {
     let mut keys = corsair_keyboard().layout.into_iter().flat_map(key_parts);
     let index = keys.position(|key| key.id == PartId(id));
     Msg::Keys(KeysMsg::Pick(MapPick::Part(index.unwrap())))
