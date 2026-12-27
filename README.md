@@ -119,6 +119,10 @@ other device maker.
 Product and company names are trademarks of their owners. MyGearPanel uses them
 only to name the devices and apps it is about.
 
+## Security
+
+Please report security problems privately, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE).
