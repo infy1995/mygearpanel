@@ -192,7 +192,8 @@ model [S1]; the number of a direction is at offset 11, the usual one first.
 
 ### Key colors
 
-128 records of 4 bytes, `position, R, G, B`; record `n` is for key position `n`.
+128 records of 4 bytes, `position, R, G, B`; record `n` is for key position `n`
+("Key positions").
 `00 00 00` is dark. Shown in the lighting mode `0x80`. The whole table reads back
 as it was written, on both connections; the colors were seen on the right keys on
 the receiver [O].
@@ -220,6 +221,40 @@ always the second, `4` none of them (**single source** [S1]).
 
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
 never offered or written for another key.
+
+### Key positions
+
+Which key has which position, the record number in the tables of keys and of key
+colors. Read from the table of keys of our keyboard before anything in it was
+changed; the cable gave the same bytes [C] [O].
+
+| Positions | Keys, in the order of the positions |
+| --------- | ----------------------------------- |
+| `0..12` | Esc, F1 to F12 |
+| `13..15` | volume up, volume down, mute |
+| `16..28` | `` ` ``, 1 to 9, 0, `-`, `=` |
+| `29..31` | number pad: Num Lock, `/`, `*` |
+| `32..44` | Tab, Q W E R T Y U I O P, `[`, `]` |
+| `45..47` | number pad: 7, 8, 9 |
+| `48..60` | Caps Lock, A S D F G H J K L, `;`, `'`, `\` |
+| `61..63` | number pad: 4, 5, 6 |
+| `64..76` | left Shift, Z X C V B N M, `,`, `.`, `/`, right Shift, Enter |
+| `77..79` | number pad: 1, 2, 3 |
+| `80..87` | left Ctrl, left Windows, left Alt, space, right Alt, Fn, menu, right Ctrl |
+| `88..91` | left, down, up, right |
+| `92` | Backspace |
+| `93..95` | number pad: 0, `.`, Enter |
+| `96` | calculator |
+| `99`, `100`, `102` | Print Screen, Scroll Lock, Pause |
+| `103..108` | Insert, Home, Page Up, Delete, End, Page Down |
+| `109`, `110` | number pad: `-`, `+` |
+
+- These are the 108 parts of the drawing in the app, each with one position.
+- `49` (A) and `51` (D) held a pair of keys that cancel each other. The recording
+  names the key of each [C].
+- Fn holds `02 00 AF 00`, which looks like a key with the usage `AF` [C].
+- The positions `97`, `98`, `101` and `111..119` are filled too [C]. No key of this keyboard
+  has them. Probably they are for other layouts, which is an assumption.
 
 ### Layout of the ALU104 Onionite
 

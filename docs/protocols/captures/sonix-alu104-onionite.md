@@ -119,6 +119,30 @@ Positions 0 (Esc), 1 (F1), 13 (volume up), 49 (A) and 51 (D):
 0b 03 04 07
 ```
 
+## Positions of the keys, receiver
+
+The key of each record in the table of keys, read on 2026-12-26 before any change; the
+cable gave the same bytes. Ten positions in a row, the first one in front. A plain number
+is the usage in a record `02 00 <usage> 00`; `c` and a number is the consumer usage in a
+record `03 <usage, little endian> 00`:
+
+```text
+  0: 29 3a 3b 3c 3d 3e 3f 40 41 42
+ 10: 43 44 45 c00e9 c00ea c00e2 35 1e 1f 20
+ 20: 21 22 23 24 25 26 27 2d 2e 53
+ 30: 54 55 2b 14 1a 08 15 17 1c 18
+ 40: 0c 12 13 2f 30 5f 60 61 39 04
+ 50: 16 07 09 0a 0b 0d 0e 0f 33 34
+ 60: 31 5c 5d 5e e1 1d 1b 06 19 05
+ 70: 11 10 36 37 38 e5 28 59 5a 5b
+ 80: e0 e3 e2 2c e6 af 65 e4 50 51
+ 90: 52 4f 2a 62 63 58 c0192 32 64 46
+100: 47 e7 48 49 4a 4b 4c 4d 4e 56
+110: 57 ae 85 87 89 88 8a 8b 90 91
+```
+
+Positions 49 (`04`) and 51 (`07`) held the pair shown under "Keys" instead of a plain key.
+
 ## Keys with Fn
 
 Positions 69 (B), 89 (Down), 90 (Up) and 106 (Del):
