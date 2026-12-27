@@ -2507,7 +2507,7 @@ fn keyboard_groups_pick_the_f_keys_or_the_digits_and_nothing_else() {
 }
 
 #[test]
-fn keyboard_groups_keep_their_place_when_undo_comes() {
+fn keyboard_groups_keep_their_place_when_deselect_and_undo_come() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     for language in Language::ALL {
@@ -2521,12 +2521,19 @@ fn keyboard_groups_keep_their_place_when_undo_comes() {
                     .map(|name| app.clickables(name)[0].1)
             };
             let before = places(&app);
+            assert!(!app.shows(strings.deselect));
+
+            app.click("WASD");
+            assert!(app.shows(strings.deselect));
+            assert_eq!(places(&app), before, "{language:?}, {width}");
 
             let red = ControlChange::Color(RgbColor::new(255, 0, 0));
             app.worker(Msg::ChangeControl(key, red));
 
             assert!(app.shows(strings.undo));
             assert_eq!(places(&app), before, "{language:?}, {width}");
+            let row = [strings.deselect, strings.undo].map(|name| app.clickables(name)[0].1.y);
+            assert_eq!(row[0].to_bits(), row[1].to_bits(), "one line");
         }
     }
 }

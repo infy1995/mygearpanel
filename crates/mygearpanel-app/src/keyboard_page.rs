@@ -753,7 +753,6 @@ fn lights_card(
         control, selection, ..
     } = lights;
     let help = state.help;
-    let enabled = view.connection.is_some();
     let shown = lights.view();
     let indicators = offered_indicators(view, layout).next();
     let indicators = indicators.map(|_| LightsView::Indicators);
@@ -763,7 +762,7 @@ fn lights_card(
         LightsView::Colors => {
             let picked = selection.parts();
             let is_mixed = color_of_parts(layout, control, picked).selected.is_none();
-            picked_head_end(layout, picked, is_mixed, enabled, strings)
+            picked_head_end(layout, picked, is_mixed, strings)
         }
         LightsView::Effect => {
             let button = help_button(HelpTopic::Effects, strings.effects_hint, help);

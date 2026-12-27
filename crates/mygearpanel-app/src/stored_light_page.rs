@@ -455,7 +455,7 @@ impl<'a> Page<'a> {
         let picked = self.picked(keys);
         let colors = keys.colors.as_ref();
         let has_several = colors.is_some_and(|colors| colors.common(picked).is_none());
-        let end = picked_head_end(keys.layout, picked, has_several, card.enabled, strings);
+        let end = picked_head_end(keys.layout, picked, has_several, strings);
         let brightness = shown.map(|shown| self.brightness_row(shown));
         Card::new()
             .child(views_head(STORED_VIEWS, LightsView::Colors, end, strings))

@@ -18,7 +18,7 @@ use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::titled_row;
 
 /// The card with the drawing and what helps to pick on it: the parts often picked
-/// together, and the way back from a color.
+/// together, dropping what is picked, and the way back from a color.
 #[derive(Debug)]
 pub(crate) struct PickingCard<'a> {
     /// The keyboard on the drawing.
@@ -51,21 +51,26 @@ impl PickingCard<'_> {
         } else {
             map.into()
         };
-        let undo = Msg::Drawing(DrawingMsg::UndoColor);
-        let undo = button_when(enabled, strings.undo, undo);
-        // It keeps its place, so no group goes to another line when it comes.
-        let undo = if self.shows_undo {
-            undo
-        } else {
-            undo.only_place()
+        // Both keep their place, so no group goes to another line when one comes.
+        let button = |is_shown: bool, name, msg| {
+            let button = button_when(enabled, name, Msg::Drawing(msg));
+            if is_shown {
+                button
+            } else {
+                button.only_place()
+            }
         };
+        let has_picked = !self.selection.parts().is_empty();
+        let clear = DrawingMsg::Pick(MapPick::Clear);
+        let deselect = button(has_picked, strings.deselect, clear);
+        let undo = button(self.shows_undo, strings.undo, DrawingMsg::UndoColor);
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
         let groups = Element::wrapping_row(group_buttons(self.layout, enabled, strings));
         let row = Element::row(vec![
             groups.spacing(Space::S).width(Length::Fill),
-            titled_row(vec![undo, help.into()]),
+            titled_row(vec![deselect, undo, help.into()]),
         ]);
-        // Wider than between the groups, so "Undo" does not look like one of them.
+        // Wider than between the groups, so "Deselect" does not look like one of them.
         let row = row.spacing(Space::M).align(Align::Start);
         Card::new().child(map).child(row).into()
     }
@@ -133,21 +138,15 @@ pub(crate) fn views_head(
 }
 
 /// Returns what stands at the end of [`views_head`] for the colors: what a color is
-/// for, and the button that drops the parts of `picked`.
+/// for.
 pub(crate) fn picked_head_end(
     layout: &KeyboardLayout,
     picked: &BTreeSet<PartId>,
     has_several_colors: bool,
-    enabled: bool,
     strings: &Strings,
 ) -> Vec<Element<Msg>> {
     let text = picked_text(layout, picked, has_several_colors, strings);
-    let mut end = vec![Label::new(text).role(TextRole::Muted).into()];
-    if !picked.is_empty() {
-        let clear = Msg::Drawing(DrawingMsg::Pick(MapPick::Clear));
-        end.push(button_when(enabled, strings.deselect, clear));
-    }
-    end
+    vec![Label::new(text).role(TextRole::Muted).into()]
 }
 
 /// Returns the line that says what a color is for.
