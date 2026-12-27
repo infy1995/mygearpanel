@@ -70,6 +70,7 @@ therefore be checked against the command and the offset that were asked for [O].
 | keys | 512 | `0x12` [C] | `0x22` [C] [S1] |
 | key colors | 512 | `0x14` [C] | `0x24` [C] [S1] [S2] |
 | keys with Fn | 512 | `0x16` [C] | `0x26` [C] [S1] |
+| keys with Fn from the factory | 512 | `0x1C` [C] | - |
 
 A block is always written whole [S1]. The reply to each packet of a write repeats
 its offset and its data [C]. A read right after it gives the new values, except for
@@ -144,7 +145,8 @@ and for two modes a wrong number. Before a write, change what was read like this
 - Switching off writes mode `0x00` and leaves brightness, speed and direction as they
   are [S1].
 - **The color is not read back.** After writing red the read still gave `FD FD FD` [C];
-  after turquoise too, although the light was turquoise [O].
+  after turquoise too, although the light was turquoise [O]. But after the color was changed
+  with the function `0C` on the keyboard, the read gave `00 FF 00` and rainbow `0` [C].
 
 The effects, by their number at offset 0. The sources tell the same numbers and block:
 the configurator [S1] and three independent projects for another keyboard of the family,
@@ -223,9 +225,12 @@ On 2026-12-27 the driver changed key colors on the receiver [O]:
 
 | Record | Meaning | Source |
 | ------ | ------- | ------ |
-| `02 00 <usage> 00` | a key, by its HID usage | [C] |
+| `02 <modifiers> <usage> 00` | a key, by its HID usage, with the modifiers held | [C] [O] |
 | `03 <usage, little endian> 00` | a media key, by its consumer usage | [C] |
 | `0D 00 00 <code>` | a function of the keyboard itself | [C] |
+| `01 01 <button> 00` | a mouse button: `01` left, `02` right, `04` middle, `08` back, `10` forward | [S1] [O] |
+| `01 03 <direction> 00` | the wheel: `01` up, `FF` down | [S1] [O] |
+| `06 <number> <mode> <count>` | a macro, never written by us | [S1] |
 | `0B <mode> <usage> <usage>` | two keys that cancel each other; the same record on both keys, several pairs at once | [C] |
 
 A changed key works at once, in both tables [O]. The mode of a pair says what happens
@@ -250,7 +255,43 @@ orders [O]:
 - The configurator stores at most 40 pairs (**single source** [S1]). More were not tried.
 - A write of the whole table took 0.46 s on the receiver [O].
 
-`0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
+Tried on 2026-12-27 on the receiver [O]:
+
+- **Modifiers** are one bit each: `01` left Ctrl, `02` left Shift, `04` left Alt, `08` left
+  Windows. Each worked with F13 (usage `68`), and Ctrl, Shift and Alt together too. The right
+  ones are `10` to `80` [S1], which was not tried. The configurator writes only keys without
+  modifiers [S1]. A held key repeats.
+- **Media:** play (`CD`), previous (`B6`) and next (`B5`) worked, and mute (`E2`).
+- **Mouse:** all five buttons and both directions of the wheel. A held key keeps the button
+  down; the wheel makes one step for one press and does not repeat.
+- **Nothing:** a key with `02 00 00 00` sent nothing, and so did one with `05 03 00 00`.
+- **A function works on any key**, in both tables: `0E` was tried on End without Fn, the others
+  below on letters with Fn.
+- **A key with its plain record types itself with Fn too** (G).
+- **F1 with Fn did not take a new record:** with `02 00 68 00` stored, F13 did not come. The
+  configurator lets nobody change F1 to F12 with Fn [S1]; F2 to F12 were not tried.
+
+| Code | Function | From the factory with Fn | Tried on another key |
+| ---- | -------- | ------------------------ | -------------------- |
+| `01` | factory reset | Del | never |
+| `02` `03` `04` | Bluetooth 1, 2, 3 | 1, 2, 3 | `02`: with the switch on Bluetooth it went back to the first device; `03`, `04` no |
+| `05` | connect again | 4 | no |
+| `07` | show the battery | B and Space | yes |
+| `0B` / `0C` | next effect / color of the effect | right Shift / Enter | yes |
+| `0D` / `0E` | brighter / dimmer | up / down | yes |
+| `0F` / `10` | faster / slower | right / left | yes |
+| `11` | light off, and on again | Print Screen | yes |
+| `16` | lock of the left Windows key, and off again | left Windows | yes |
+| `4B` | opens the page of the configurator | P | no |
+| `66` | pairs of keys on or off | S | yes |
+| `9E` | lock of the Command key | left Alt | no |
+
+The names are from the configurator [S1], the keys from the recording [C]. Every other key has
+its plain record in the table of shortcuts, and the four keys above the number pad their media
+record. **The factory table (`0x1C`) was the same as ours**, all 512 bytes [C].
+
+`0D 00 00 01` is the factory reset, on Fn+Del [S1]. Zeros mean the factory default (**single
+source** [S1]), so on Del with Fn they are the reset too. It stays where it was read and is
 never offered or written for another key.
 
 ### Key positions
@@ -494,7 +535,8 @@ the first one, and leaves out the levels of the first 15 seconds.
 
 - `AA 0F` (factory reset) and `AA 80` to `AA 86` (firmware, bootloader, serial
   number) [S1]. "Restore defaults" must write normal settings instead.
-- The key record `0D 00 00 01` for any position that did not have it.
+- The key record `0D 00 00 01` for any position that did not have it, and zeros for Del with Fn.
+- `0x1C`: it can be read, but the app does not need it, because the factory table is known.
 - A lighting block as it was read, see "Lighting".
 - Any command that is not in the table above.
 - Anything to the Bluetooth service `FEE0`: the example of the chip's maker uses
@@ -503,6 +545,9 @@ the first one, and leaves out the levels of the first 15 seconds.
 
 ## Open questions
 
+- When does the keyboard tell the color of the light? Only after it was changed with Fn?
+- With a function of the light on another key, brightness and speed moved by 2 or 3 levels where
+  one press was asked for. Does a held key repeat it?
 - How fast may writes follow? Light writes 0.6 s apart were all answered.
 - Which write of the key colors blinks: that of the table, that of the light that shows them,
   or both? About 3 blinks came with 3 writes of the table and 5 of the light.
