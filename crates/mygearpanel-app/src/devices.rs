@@ -23,7 +23,7 @@
 //! levels of the batteries are written down: see the `batteries` module. The light
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
 //! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
-//! module.
+//! module. When such a table is read: see the `stored_tables` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -98,6 +98,7 @@ mod controlled;
 pub(crate) mod curve;
 mod key_colors;
 mod stored_light;
+mod stored_tables;
 
 use asked::NextQuestion;
 pub use asked::{
@@ -109,6 +110,7 @@ use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
 use key_colors::Change;
+use stored_tables::Table;
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -1039,9 +1041,9 @@ struct Slot {
     /// The colors of its keys that it stores, as they were read last or taken since
     /// then.
     key_colors: Option<KeyColors>,
-    /// How many reads of them in a row failed. The report that the device connects, or
-    /// the user, starts anew.
-    key_colors_misses: usize,
+    /// How many reads of each table that it stores failed in a row. The report that the
+    /// device connects, or the user, starts anew.
+    table_misses: BTreeMap<Table, usize>,
     /// The current values of a device that keeps its settings itself;
     /// `None`: its settings are saved here. Only a light that it stores is saved
     /// too.
@@ -1389,8 +1391,8 @@ pub struct Worker<E, S> {
     stored_light_in_view: Option<DeviceKey>,
     /// Until when that light is read again and again.
     follows_light_until: Option<Instant>,
-    /// Whether the key colors of that keyboard are read in this turn.
-    key_colors_due: bool,
+    /// The tables that are read in this turn, of the keyboard whose page shows them.
+    tables_due: BTreeSet<Table>,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
     /// What the batteries did, and do.
@@ -1457,7 +1459,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             lights_in_view: None,
             stored_light_in_view: None,
             follows_light_until: None,
-            key_colors_due: false,
+            tables_due: BTreeSet::new(),
             lights_reported: None,
             batteries: Batteries::default(),
             backups: Backups::default(),
@@ -1656,7 +1658,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.ask_devices(vendor_apps_checked);
         self.ask_silent_if_awake();
         // After everything that can bring a keyboard back.
-        self.read_due_key_colors();
+        self.read_due_tables();
         self.follow_batteries();
         self.report_battery();
         self.refresh_oleds(now);
@@ -2145,7 +2147,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 slot.connected = true;
                 slot.lost_since = None;
                 if awake == DeviceEvent::Connected {
-                    slot.key_colors_misses = 0;
+                    slot.table_misses.clear();
                 }
                 if slept {
                     // It did not tell, so the time until now is not all use.
@@ -2504,7 +2506,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Some(Err(_)) => old.and_then(|old| old.battery),
             },
             key_colors: old.and_then(|old| old.key_colors.clone()),
-            key_colors_misses: 0,
+            table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
             kept: device
@@ -2595,7 +2597,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.log.note(|| format!("read {name}: {error}"));
                 self.lose_link(index, &error);
             }
-            self.plan_key_colors_on_connect(index);
+            self.plan_tables_on_connect(index);
             return;
         }
         let slot = &self.slots[index];

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use mygearpanel_core::{Setting, SettingKind, StoredColor, StoredLight};
 
+use super::stored_tables::Table;
 use super::{Environment, Msg, SettingsAccess, Worker};
 use crate::settings_store::{DeviceKey, SettingsStore};
 
@@ -26,12 +27,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// The key colors are read once.
     pub(super) fn set_stored_light_in_view(&mut self, device: Option<DeviceKey>) {
         self.stored_light_in_view = device;
-        self.key_colors_due = device.is_some();
-        for slot in &mut self.slots {
-            if Some(slot.key) == device {
-                slot.key_colors_misses = 0;
-            }
-        }
+        self.follow_table_view(Table::KeyColors);
         self.follow_light_on();
     }
 

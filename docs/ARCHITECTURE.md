@@ -305,8 +305,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   Colors of single keys that a keyboard stores (`Device::key_colors`) are never saved here.
   They cost many requests, so they are not read with the settings, but only when the page
   that shows them comes into view, when the keyboard is back meanwhile, and after a failed
-  change (`devices/key_colors.rs`). A change of them (`Command::ChangeKeyColors`) waits in the
-  same queue as the settings: colors of several changes are merged, and of the light and the
+  change (`devices/stored_tables.rs`). A change of them (`Command::ChangeKeyColors`,
+  `devices/key_colors.rs`) waits in the same queue as the settings: colors of several
+  changes are merged, and of the light and the
   key colors the keyboard shows what was asked for last.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only

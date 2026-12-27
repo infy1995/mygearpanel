@@ -1,12 +1,7 @@
 //! The colors of single keys that a keyboard stores
-//! ([`StoredEffects::key_colors`](mygearpanel_core::StoredEffects::key_colors)): when
-//! they are read, how they are changed, and how waiting changes of them and of the
-//! light are merged.
-//!
-//! They are many requests, on the thread that serves all devices. So they are read
-//! only when the page that shows them comes into view, when the keyboard is back
-//! while it is in view, and after a change that failed; never on a timer. They live
-//! in the keyboard: the app never saves them or sends them on its own.
+//! ([`StoredEffects::key_colors`](mygearpanel_core::StoredEffects::key_colors)): how
+//! they are changed, and how waiting changes of them and of the light are merged. When
+//! they are read: see the `stored_tables` module.
 //!
 //! The keyboard shows its key colors or an effect. A change that also turns the key
 //! colors on sends the colors first, so that the old ones never show, and then the
@@ -14,7 +9,6 @@
 //! it can be changed with Fn, which nothing tells.
 
 use std::fmt;
-use std::mem;
 
 use mygearpanel_core::{
     Brightness, Error, KeyColors, Setting, SettingKind, StoredColor, StoredEffect, StoredLight,
@@ -22,15 +16,12 @@ use mygearpanel_core::{
 
 use super::backup::ChangeError;
 use super::stored_light::complete_setting;
+use super::stored_tables::Table;
 use super::{
-    DeviceFailure, Environment, FailedAction, FailureReason, Msg, SettingsAccess, Slot, Worker,
-    is_link_error, outcome, replaces,
+    DeviceFailure, Environment, FailedAction, FailureReason, Msg, Worker, is_link_error, outcome,
+    replaces,
 };
 use crate::settings_store::DeviceKey;
-
-/// How many reads of the key colors in a row may fail until a keyboard that is only
-/// found to be awake gets no more. The first may have failed because it slept.
-const TABLE_TRIES: usize = 2;
 
 /// A change the user asked for that was not sent yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,14 +64,6 @@ impl KeyColorChange {
     /// Tells whether there is anything to do for it.
     fn is_needed(&self) -> bool {
         self.turns_on || self.has_colors()
-    }
-}
-
-impl Slot {
-    /// Tells whether the device stores colors of single keys.
-    fn has_key_colors(&self) -> bool {
-        let stored = self.capabilities.lighting.and_then(|caps| caps.stored);
-        stored.is_some_and(|stored| stored.key_colors)
     }
 }
 
@@ -151,7 +134,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .note(|| format!("change key colors: {}", outcome(&result)));
             if let Err(error) = result {
                 self.report_refused_colors(key, change.colors, error.reason());
-                self.follow_failed_colors(index, &error);
+                self.follow_failed_table(index, Table::KeyColors, &error);
                 return;
             }
             // Without a read before, only these are known.
@@ -194,67 +177,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         Ok(())
     }
 
-    /// Plans to read the key colors of the device in slot `index`, which is back. Not if
-    /// they could not be read [`TABLE_TRIES`] times in a row: a keyboard that answers
-    /// everything else would count as silent and as back again and again.
-    pub(super) fn plan_key_colors_on_connect(&mut self, index: usize) {
-        if self.slots[index].key_colors_misses < TABLE_TRIES {
-            self.plan_key_colors(index);
-        }
-    }
-
-    /// Plans to read the key colors of the device in slot `index` in this turn, if
-    /// the page shows them.
-    fn plan_key_colors(&mut self, index: usize) {
-        self.key_colors_due |= self.stored_light_in_view == Some(self.slots[index].key);
-    }
-
-    /// Reads the key colors that the page shows, if that is planned. Where they cannot
-    /// be read, those that were read last stay.
-    pub(super) fn read_due_key_colors(&mut self) {
-        if !mem::take(&mut self.key_colors_due) {
-            return;
-        }
-        let in_view = self.stored_light_in_view;
-        let mut slots = self.slots.iter();
-        let Some(index) = slots.position(|slot| Some(slot.key) == in_view) else {
-            return;
-        };
-        let slot = &mut self.slots[index];
-        if !slot.connected || slot.access == SettingsAccess::Closed || !slot.has_key_colors() {
-            return;
-        }
-        let Some(device) = slot.device.as_mut() else {
-            return;
-        };
-        let result = device.key_colors();
-        let name = &slot.info.name;
-        self.log.note(|| {
-            let result = result.as_ref().map(|_| ()).map_err(ToString::to_string);
-            format!("asked {name} for its key colors: {result:?}")
-        });
-        if result.is_err() {
-            slot.key_colors_misses += 1;
-        }
-        match result {
-            Ok(colors) => {
-                slot.key_colors_misses = 0;
-                slot.key_colors = Some(colors);
-            }
-            Err(error) if is_link_error(&error) => self.lose_link(index, &error),
-            Err(_) => {}
-        }
-        // Events that came with the answers wake nobody.
-        self.events_waiting = true;
-        self.publish();
-    }
-
     /// Checks that the device in slot `index` stores key colors, is there and may be
     /// talked to.
     fn check_key_colors(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         // They belong to the light that it stores.
         let kind = SettingKind::StoredLight;
-        if !self.slots[index].has_key_colors() {
+        if !self.slots[index].stores(Table::KeyColors) {
             return Err(Error::UnsupportedSetting(kind));
         }
         self.check_access(index, kind)
@@ -269,22 +197,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         Ok(device
             .ok_or(Error::Disconnected)?
             .change_key_colors(colors)?)
-    }
-
-    /// Follows the `error` of a change of key colors. The device may have taken them
-    /// all the same.
-    fn follow_failed_colors(&mut self, index: usize, error: &ChangeError) {
-        let ChangeError::Device(error) = error else {
-            return;
-        };
-        if !self.can_have_been_asked(index) {
-            return;
-        }
-        if is_link_error(error) {
-            self.lose_link(index, error);
-        } else {
-            self.plan_key_colors(index);
-        }
     }
 
     /// Lets the keyboard in slot `index` show its key colors, with `brightness` or the
