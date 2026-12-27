@@ -51,6 +51,7 @@ mod battery_page;
 mod calendar;
 pub mod color_card;
 pub mod control;
+pub mod crash_log;
 pub mod data_file;
 pub mod devices;
 pub mod effects;

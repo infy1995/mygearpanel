@@ -769,7 +769,7 @@ impl Environment for SystemEnvironment {
 }
 
 /// Returns the time in seconds since 1970, UTC.
-fn unix_time() -> u64 {
+pub(crate) fn unix_time() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
@@ -3178,7 +3178,7 @@ fn spawn_worker<E: Environment>(
 /// `2026-12-21 13:57:30 UTC`, for the log.
 ///
 /// UTC, so a log from any time zone reads the same; no OS call is needed.
-fn utc_text(unix: u64) -> String {
+pub(crate) fn utc_text(unix: u64) -> String {
     let Date { year, month, day } = Date::of(unix);
     let time = unix % SECONDS_PER_DAY;
     format!(

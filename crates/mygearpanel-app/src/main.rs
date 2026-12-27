@@ -172,6 +172,9 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(render_screenshot(options, model, &config, path)?);
     }
     let simulated = options.sample_devices.is_some();
+    if !simulated {
+        mygearpanel_app::crash_log::note_crashes();
+    }
     // One window at a time: a second copy would talk to the same mouse and
     // write the same settings file. It shows the first copy instead.
     let _instance = match mygearpanel_win::SingleInstance::acquire(INSTANCE_NAME) {
