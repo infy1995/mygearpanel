@@ -19,8 +19,10 @@ const LINKS: [Link; 2] = [Link::Receiver, Link::Cable];
 const READ_INFO: u8 = 0x10;
 const READ_SETTINGS: u8 = 0x11;
 const WRITE_SETTINGS: u8 = 0x21;
+const READ_LIGHTING: u8 = 0x13;
+const WRITE_LIGHTING: u8 = 0x23;
 /// The commands that read what a backup holds, in its order.
-const READ_BACKUP: [u8; 5] = [READ_SETTINGS, 0x13, 0x12, 0x16, 0x14];
+const READ_BACKUP: [u8; 5] = [READ_SETTINGS, READ_LIGHTING, 0x12, 0x16, 0x14];
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
 // receiver: its first packet, the only one that is read
@@ -34,6 +36,13 @@ const CABLE_INFO: [u8; 48] = [
     0x00, 0x1F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
+
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Lighting
+const WAVE: [u8; 16] = lighting(0x0B, 1, 5, 3);
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing the
+// light, receiver: a static red as it was written and as it was read after that
+const RED_WRITTEN: [u8; 16] = written_form(RED_READ, 0x01, [0xFF, 0x00, 0x00]);
+const RED_READ: [u8; 16] = lighting(0x01, 0, 5, 3);
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Reports sent on
 // their own, receiver
@@ -86,12 +95,12 @@ impl SharedTransport {
             .collect()
     }
 
-    /// Returns the reports that write the settings.
-    fn settings_writes(&self) -> Vec<Vec<u8>> {
+    /// Returns the reports with `command`, which writes a block.
+    fn writes(&self, command: u8) -> Vec<Vec<u8>> {
         let mock = self.mock.borrow();
         let writes = mock.written().iter();
         writes
-            .filter(|report| report[2] == WRITE_SETTINGS)
+            .filter(|report| report[2] == command)
             .cloned()
             .collect()
     }
@@ -174,6 +183,31 @@ fn settings(minutes: u8, debounce: u8) -> [u8; 56] {
     settings[3] = minutes;
     settings[4] = debounce;
     settings
+}
+
+/// Returns the lighting block as the keyboard gives it, with direction 0.
+const fn lighting(mode: u8, rainbow: u8, brightness: u8, speed: u8) -> [u8; 16] {
+    [
+        mode, 0xFD, 0xFD, 0xFD, 0, 0, 0, 0, rainbow, brightness, speed, 0, 0, 0, 0, 0,
+    ]
+}
+
+/// Returns the lighting block `read` in the form for a write, with the number
+/// that `mode` has there and a color.
+const fn written_form(read: [u8; 16], mode: u8, [r, g, b]: [u8; 3]) -> [u8; 16] {
+    let mut written = read;
+    written[0] = mode;
+    written[1] = r;
+    written[2] = g;
+    written[3] = b;
+    written[4] = 0xFF;
+    written[14] = 0xAA;
+    written[15] = 0x55;
+    written
+}
+
+fn light(text: &str) -> Result<Setting> {
+    text.parse().map(Setting::StoredLight)
 }
 
 fn sleep_after(minutes: u8) -> Result<Setting> {
@@ -476,7 +510,7 @@ fn sleep_time_is_written_as_a_whole_block_and_read_back() {
         report.resize(33, 0);
         report
     });
-    assert_eq!(transport.settings_writes(), written);
+    assert_eq!(transport.writes(WRITE_SETTINGS), written);
     let commands: Vec<_> = transport.requests().iter().map(|&(it, _)| it).collect();
     assert_eq!(
         commands,
@@ -501,7 +535,7 @@ fn status_between_two_packets_of_a_write_is_kept_for_poll_event() {
 
     keyboard.apply(sleep_after(5).unwrap()).unwrap();
 
-    assert_eq!(transport.settings_writes().len(), 3);
+    assert_eq!(transport.writes(WRITE_SETTINGS).len(), 3);
     assert_eq!(
         events(&mut keyboard, &transport).unwrap(),
         [DeviceEvent::Connected]
@@ -519,7 +553,7 @@ fn sleep_time_keeps_bytes_that_changed_since_the_last_read() {
 
     keyboard.apply(sleep_after(5).unwrap()).unwrap();
 
-    let writes = transport.settings_writes();
+    let writes = transport.writes(WRITE_SETTINGS);
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0][9..], settings(5, 4));
 }
@@ -559,7 +593,7 @@ fn write_that_breaks_off_is_sent_whole_once_more_then_fails() {
 
     assert!(matches!(result, Err(Error::Timeout)));
     let offsets: Vec<_> = transport
-        .settings_writes()
+        .writes(WRITE_SETTINGS)
         .iter()
         .map(|report| report[4])
         .collect();
@@ -577,7 +611,7 @@ fn write_that_is_sent_again_keeps_a_byte_that_changed_meanwhile() {
 
     keyboard.apply(sleep_after(5).unwrap()).unwrap();
 
-    let writes = transport.settings_writes();
+    let writes = transport.writes(WRITE_SETTINGS);
     assert_eq!(writes.len(), 4);
     assert_eq!(writes[2][9..], settings(5, 2));
     assert_eq!(writes[3][9..], settings(5, 4));
@@ -593,7 +627,7 @@ fn write_without_a_reply_that_was_stored_is_not_sent_again() {
     let result = keyboard.apply(sleep_after(5).unwrap());
 
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(transport.settings_writes().len(), 3);
+    assert_eq!(transport.writes(WRITE_SETTINGS).len(), 3);
     assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
 }
 
@@ -622,8 +656,183 @@ fn read_back_that_differs_is_a_protocol_error() {
         let result = keyboard.apply(sleep_after(5).unwrap());
 
         assert!(matches!(result, Err(Error::Protocol { .. })));
-        assert_eq!(transport.settings_writes().len(), 1);
+        assert_eq!(transport.writes(WRITE_SETTINGS).len(), 1);
     }
+}
+
+#[test]
+fn light_is_read_on_both_links() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        transport.push_block(link, READ_LIGHTING, &WAVE);
+
+        let setting = keyboard.read(SettingKind::StoredLight).unwrap();
+
+        assert_eq!(setting, Some(light("on wave 100 3 right rainbow").unwrap()));
+        assert_eq!(transport.requests(), [(READ_LIGHTING, 0)]);
+    }
+}
+
+#[test]
+fn light_is_written_as_a_whole_block_and_read_back() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+    transport.push_block(Link::Receiver, WRITE_LIGHTING, &RED_WRITTEN);
+    transport.push_block(Link::Receiver, READ_LIGHTING, &RED_READ);
+
+    // The color that is read back is a wrong one, which is no error.
+    keyboard
+        .apply(light("on static 100 3 - ff0000").unwrap())
+        .unwrap();
+
+    // capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing the
+    // light, receiver
+    let mut report = vec![0x00, 0xAA, 0x23, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00];
+    report.extend(RED_WRITTEN);
+    report.resize(33, 0);
+    assert_eq!(transport.writes(WRITE_LIGHTING), [report]);
+    let commands: Vec<_> = transport.requests().iter().map(|&(it, _)| it).collect();
+    assert_eq!(commands, [READ_LIGHTING, WRITE_LIGHTING, READ_LIGHTING]);
+}
+
+#[test]
+fn light_that_is_already_set_writes_nothing() {
+    let off = lighting(0x15, 1, 5, 3);
+    for (stored, text) in [
+        (WAVE, "on wave 100 3 right rainbow"),
+        (off, "off - 100 3 - rainbow"),
+        (off, "off wave 40 1 left rainbow"),
+        (lighting(0x14, 1, 5, 3), "on key_colors 100 3 - unknown"),
+    ] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        transport.push_block(Link::Cable, READ_LIGHTING, &stored);
+
+        keyboard.apply(light(text).unwrap()).unwrap();
+
+        assert_eq!(transport.requests(), [(READ_LIGHTING, 0)], "{text}");
+    }
+}
+
+#[test]
+fn light_in_one_color_is_always_written_because_the_color_is_not_told() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_LIGHTING, &RED_READ);
+    transport.push_block(Link::Cable, WRITE_LIGHTING, &RED_WRITTEN);
+    transport.push_block(Link::Cable, READ_LIGHTING, &RED_READ);
+
+    keyboard
+        .apply(light("on static 100 3 - ff0000").unwrap())
+        .unwrap();
+
+    assert_eq!(transport.writes(WRITE_LIGHTING).len(), 1);
+}
+
+#[test]
+fn keyboard_that_falls_asleep_before_the_light_is_written_is_a_timeout() {
+    let (mut asleep, before_read) = connected(Link::Receiver).unwrap();
+    before_read.push_silence(3);
+    let (mut dozing, before_write) = connected(Link::Receiver).unwrap();
+    before_write.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+    before_write.push(&GONE);
+    before_write.push_timeout();
+    let off = light("off wave 100 3 right rainbow").unwrap();
+
+    let results = [asleep.apply(off), dozing.apply(off)];
+
+    for result in results {
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    }
+    assert_eq!(before_read.writes(WRITE_LIGHTING).len(), 0);
+    // It was reported as gone, so nothing was sent.
+    assert_eq!(before_write.requests(), [(READ_LIGHTING, 0)]);
+}
+
+#[test]
+fn light_without_a_reply_is_written_once_more() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let slow = lighting(0x0B, 1, 5, 1);
+    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+    transport.push_silence(3);
+    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+    let written = written_form(slow, 0x0B, [0xFF; 3]);
+    transport.push_block(Link::Receiver, WRITE_LIGHTING, &written);
+    transport.push_block(Link::Receiver, READ_LIGHTING, &slow);
+
+    keyboard
+        .apply(light("on wave 100 1 right rainbow").unwrap())
+        .unwrap();
+
+    let writes = transport.writes(WRITE_LIGHTING);
+    assert_eq!(writes.len(), 4);
+    assert!(writes.iter().all(|report| report[9..25] == written));
+}
+
+#[test]
+fn light_without_a_reply_that_was_stored_is_not_written_again() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push_block(Link::Receiver, READ_LIGHTING, &RED_READ);
+    transport.push_silence(3);
+    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+
+    let result = keyboard.apply(light("on wave 100 3 right rainbow").unwrap());
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(transport.writes(WRITE_LIGHTING).len(), 3);
+}
+
+#[test]
+fn light_that_is_read_back_differently_is_a_protocol_error() {
+    // An effect with a speed, a direction and a color.
+    let tilt = lighting(0x12, 0, 5, 3);
+    let written = written_form(tilt, 0x12, [0xFF, 0x00, 0x00]);
+    for (offset, byte) in [(0, 0x0B), (8, 1), (9, 4), (10, 2), (11, 1)] {
+        let mut stored = tilt;
+        stored[offset] = byte;
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        transport.push_block(Link::Cable, READ_LIGHTING, &WAVE);
+        transport.push_block(Link::Cable, WRITE_LIGHTING, &written);
+        transport.push_block(Link::Cable, READ_LIGHTING, &stored);
+
+        let result = keyboard.apply(light("on tilt 100 3 right ff0000").unwrap());
+
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{offset}");
+        assert_eq!(transport.writes(WRITE_LIGHTING).len(), 1);
+    }
+}
+
+#[test]
+fn light_whose_missing_options_are_read_back_differently_is_taken() {
+    for (text, mode, stored) in [
+        ("on static 100 3 - ff0000", 0x01, lighting(0x01, 0, 5, 0)),
+        (
+            "on key_colors 100 3 - ff0000",
+            0x80,
+            lighting(0x14, 1, 5, 1),
+        ),
+        ("off - 100 3 - ff0000", 0x00, lighting(0x15, 1, 0, 0)),
+    ] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        let written = written_form(RED_READ, mode, [0xFF, 0x00, 0x00]);
+        transport.push_block(Link::Cable, READ_LIGHTING, &WAVE);
+        transport.push_block(Link::Cable, WRITE_LIGHTING, &written);
+        transport.push_block(Link::Cable, READ_LIGHTING, &stored);
+
+        let result = keyboard.apply(light(text).unwrap());
+
+        assert!(result.is_ok(), "{text}: {result:?}");
+        assert_eq!(transport.writes(WRITE_LIGHTING).len(), 1);
+    }
+}
+
+#[test]
+fn light_that_the_keyboard_does_not_take_is_not_written() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    transport.push_block(Link::Cable, READ_LIGHTING, &RED_READ);
+
+    let result = keyboard.apply(light("on static 60 3 - unknown").unwrap());
+
+    assert!(matches!(result, Err(Error::InvalidValue { .. })));
+    assert_eq!(transport.writes(WRITE_LIGHTING).len(), 0);
 }
 
 #[test]

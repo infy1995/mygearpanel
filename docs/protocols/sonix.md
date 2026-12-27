@@ -133,14 +133,60 @@ and for two modes a wrong number. Before a write, change what was read like this
 
 - The configurator writes the same form, once for every new level of a slider [O].
 - Brightness and speed go from 1 to 5 [S1]; brightness 1 to 5 was tried [O]. Rainbow
-  is `1`, one color is `0` [S1] [C].
-- Offset 11 is the direction (**single source** [S1]); it is kept as it was read.
+  is `1`, one color is `0` [S1] [C]. Brightness `0` was not tried; it is read as off,
+  with the effect that the mode names, and never chosen by the app.
+- Switching off writes mode `0x00` and leaves brightness, speed and direction as they
+  are [S1].
 - **The color is not read back.** After writing red the read still gave `FD FD FD` [C];
   after turquoise too, although the light was turquoise [O].
-- Mode `1` is one static color [O].
-- Mode numbers seen on the keyboard while the configurator named the effect: `5`
-  is "Snowfall" [O]. The other numbers from [S1] are written here when the driver
-  uses them.
+
+The effects, by their number at offset 0. The sources tell the same numbers and block:
+the configurator [S1] and three independent projects for another keyboard of the family,
+the AK820 Pro [S6] [S7] [S8]. The names are our own words for what the sources call them.
+Speed, direction and color say what the configurator lets the user choose for this
+model [S1]; the number of a direction is at offset 11, the usual one first.
+
+| Mode | Effect | Speed | Direction | Color |
+| ---- | ------ | ----- | --------- | ----- |
+| `1` | static | no | - | yes |
+| `2` | a pressed key lights up | yes | - | yes |
+| `3` | a pressed key goes dark | yes | - | yes |
+| `4` | stars | yes | - | yes |
+| `5` | snow | yes | - | yes |
+| `6` | colorful | yes | - | no |
+| `7` | breathing | yes | - | yes |
+| `8` | color cycle | yes | - | no |
+| `9` | fountain | yes | - | yes |
+| `10` | curtain | yes | `0` down, `1` up | yes |
+| `11` | wave | yes | `0` right, `1` left | yes |
+| `12` | rotating | yes | `0` right (turns counterclockwise), `1` left | yes |
+| `13` | explode | yes | - | yes |
+| `14` | launch | yes | - | yes |
+| `15` | rings | yes | - | yes |
+| `16` | flowing | yes | `0` right, `1` left | yes |
+| `17` | pulsating | yes | - | yes |
+| `18` | tilt | yes | `0` right, `1` left | yes |
+| `19` | shuttle | yes | - | yes |
+| `0x80`, read `0x14` | key colors | no | - | for each key |
+
+- Confirmed on our keyboard: mode `1` is one static color [C] [O]; the configurator
+  named `5` "Snowfall" [C]; `11` was read while another effect was shown [C].
+- Every mode from `1` to `19`, with brightness 5 and speed 3, was written on the
+  receiver and answered [O].
+- A video of these writes shows how they look [O]: modes `1` to `5`, `7` and `9` to `19`
+  in one color, and `4` to `12` and `16` to `19` in the rainbow. They look like their
+  names. After a key press, `2` lights the key and fades, `13` runs along its row to both
+  sides, and `14` sends two bars over the full height to the left and to the right.
+- Directions in the video [O]: `0` goes right for `11`, `16` and `18` and turns
+  counterclockwise for `12`. Mode `10` was written with `3` there and goes down.
+- Not in the video: how `3` and `15` react to a key press, every other direction, other
+  speeds and levels, and modes `1`, `2`, `3`, `13`, `14` and `15` in the rainbow.
+- [S7] says that on its keyboard `0` goes right or down and `1` left or up. Ours keeps only
+  these two for mode `10`: after a write of `3` it gives `0`, after `2` it gives `1`, and `0`
+  and `1` come back as they are [O]. The configurator writes `3` and `2` [S1]; the driver
+  writes `0` and `1`. Any other number is read as the usual direction.
+- For an effect without a direction, the driver writes `0` at offset 11 when the mode
+  changes and leaves the byte alone otherwise.
 
 ### Key colors
 
@@ -231,7 +277,8 @@ battery [C], because that had been read last.
   little, three in a row mean that it sleeps. The configurator is a web page, so nothing
   tells when it is in use.
 - **A write happens once**, when the user lets go of a control, and never when nothing
-  changed, because of the blinking.
+  changed, because of the blinking. Only without an answer is it sent again. With one
+  color this can repeat a write that was taken, because the color cannot be read back.
 - **The app remembers the color** it has set and shows it as unknown otherwise. While it
   is unknown and the light has one color (rainbow `0`), nothing of the light is written
   before the user has chosen a color: any other write would replace theirs unseen.
@@ -241,8 +288,13 @@ battery [C], because that had been read last.
   colors are saved.
 - **A backup holds the blocks as they are read**, without the device info. So the
   lighting in it must be changed before a write, like every lighting block that was read.
-- **After a lighting write** the mode is compared through the table above, and offsets
-  `1..4`, `14` and `15` are left out.
+- **After a lighting write** the mode, compared through the first table in "Lighting", must
+  be as written, and while the light is on the brightness too. Rainbow, speed and
+  direction are compared only for an effect that has them in the table of effects: whether the
+  keyboard keeps them for the others is not known. The other bytes are not compared: the
+  color is not read back, and nothing is known about the rest.
+- **A light in one color is always written**, also when nothing else differs, because the
+  keyboard does not tell its color. So the app sends it only when the user asks for it.
 - **Tables of keys are read again right before a write**, since the configurator may
   have changed them.
 - **Fn shortcuts are not reported**, so the settings are read again when the
@@ -276,7 +328,8 @@ battery [C], because that had been read last.
 
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
-  and the checks on the cable, whose raw packets were not kept
+  and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`
+  and the video of them on 2026-12-27
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code
@@ -287,3 +340,9 @@ battery [C], because that had been read last.
   `BackupUpgrade_OTA`
 - [S5] [ak35i-v3-max-macos-control-center](https://github.com/Ike-li/ak35i-v3-max-macos-control-center),
   `docs/STATIC_REVERSING.md`
+- [S6] [AJAZZ-AK820-Pro-Driver](https://github.com/igordev96/AJAZZ-AK820-Pro-Driver),
+  `docs/01-protocol.md`: the lighting block and mode numbers of the AK820 Pro
+- [S7] [ak820-rs](https://github.com/deddroid/ak820-rs): the same, and the directions,
+  which it says it checked on its keyboard
+- [S8] [ak820pro-modder](https://github.com/wsclx/ak820pro-modder): the same block and
+  mode numbers

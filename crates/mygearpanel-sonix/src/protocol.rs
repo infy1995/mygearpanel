@@ -21,9 +21,9 @@ const INFO_START_LEN: usize = 24;
 pub(crate) const MAX_REPORT_LEN: usize = HEADER_LEN + packet_len(Link::Cable);
 
 /// Mode "key colors" as the keyboard gives it; it is written as `0x80`.
-const MODE_READ_KEY_COLORS: u8 = 0x14;
+pub(crate) const MODE_READ_KEY_COLORS: u8 = 0x14;
 /// Mode "off" as the keyboard gives it; it is written as `0x00`.
-const MODE_READ_OFF: u8 = 0x15;
+pub(crate) const MODE_READ_OFF: u8 = 0x15;
 
 /// A block of data in the keyboard.
 ///
@@ -308,7 +308,7 @@ fn check_offset(link: Link, block: Block, offset: usize) -> Result<()> {
 }
 
 /// Checks that `contents` is as long as the whole `block`.
-fn check_len(block: Block, contents: &[u8]) -> Result<()> {
+pub(crate) fn check_len(block: Block, contents: &[u8]) -> Result<()> {
     if contents.len() == block.len() {
         Ok(())
     } else {

@@ -2,7 +2,7 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs`; the facts behind them, in
+//! layouts live in `protocol.rs` and `lighting.rs`; the facts behind them, in
 //! `docs/protocols/sonix.md`.
 
 use std::collections::VecDeque;
@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result,
-    Setting, SettingKind, SleepTime, Transport, WaitHandle, backup_text,
+    Setting, SettingKind, SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
 };
 
+use crate::lighting::{decode_light, has_light, with_light};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
     Block, MAX_REPORT_LEN, Status, decode_info, decode_reply, decode_status, encode_read,
@@ -118,6 +119,22 @@ impl<T: Transport> SonixKeyboard<T> {
             |stored, wanted| stored == wanted,
         )
     }
+
+    /// Sets the whole light. What the keyboard has already is not sent, because
+    /// every write makes the light blink (sonix.md, "Commands"). One color is always
+    /// sent: the keyboard does not tell which one it has.
+    fn set_light(&mut self, light: &StoredLight) -> Result<()> {
+        let is_color_untold = matches!(light.color, StoredColor::One(_));
+        self.awake_channel()?.change_block(
+            Block::Lighting,
+            |current| {
+                let wanted = with_light(current, light)?;
+                let is_needed = is_color_untold || !has_light(current, &wanted);
+                Ok(is_needed.then_some(wanted))
+            },
+            has_light,
+        )
+    }
 }
 
 impl<T: Transport> Device for SonixKeyboard<T> {
@@ -125,15 +142,18 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         &self.info
     }
 
+    /// It takes [`SettingKind::StoredLight`] too, but does not offer it yet: no
+    /// page shows it.
     fn supported_settings(&self) -> &[SettingKind] {
         &[SettingKind::Sleep]
     }
 
     fn apply(&mut self, setting: Setting) -> Result<()> {
-        let Setting::Sleep(time) = setting else {
-            return Err(Error::UnsupportedSetting(setting.kind()));
-        };
-        self.set_sleep_time(time)
+        match setting {
+            Setting::Sleep(time) => self.set_sleep_time(time),
+            Setting::StoredLight(light) => self.set_light(&light),
+            _ => Err(Error::UnsupportedSetting(setting.kind())),
+        }
     }
 
     fn connection(&self) -> Connection {
@@ -155,11 +175,18 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     }
 
     fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>> {
-        if kind != SettingKind::Sleep {
-            return Err(Error::UnsupportedSetting(kind));
-        }
-        let settings = self.awake_channel()?.read_block(Block::Settings, TRIES)?;
-        Ok(Some(Setting::Sleep(sleep_minutes(&settings)?)))
+        let setting = match kind {
+            SettingKind::Sleep => {
+                let settings = self.awake_channel()?.read_block(Block::Settings, TRIES)?;
+                Setting::Sleep(sleep_minutes(&settings)?)
+            }
+            SettingKind::StoredLight => {
+                let lighting = self.awake_channel()?.read_block(Block::Lighting, TRIES)?;
+                Setting::StoredLight(decode_light(&lighting)?)
+            }
+            _ => return Err(Error::UnsupportedSetting(kind)),
+        };
+        Ok(Some(setting))
     }
 
     fn battery(&mut self) -> Result<Option<Battery>> {
