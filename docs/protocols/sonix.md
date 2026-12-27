@@ -431,8 +431,10 @@ the first one, and leaves out the levels of the first 15 seconds.
   written whole, and every byte of it must read back as written. A record that holds no
   color is written as a dark one at its position, also where no key is. Nothing is written
   when the records of the asked keys hold their colors already; one without a color does not
-  hold black. A table whose write broke off is written whole once more, unless all of it
-  was stored.
+  hold black.
+- **A block whose write broke off is written whole once more**, also when it reads as wanted by
+  then: the packets that did not arrive may hold nothing new, but the last one of them has the
+  mark that ends the block. What the keyboard does without that mark is not known.
 - **Key colors are written before the light that shows them**, so that the old ones never
   show. The light is read after them and written only if it does not show the key colors
   yet, because Fn may have changed it. Its brightness, speed and known color stay.

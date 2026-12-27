@@ -127,7 +127,8 @@ impl<T: Transport> SonixKeyboard<T> {
             Block::Settings,
             |current| {
                 let wanted = with_sleep_minutes(current, time)?;
-                Ok((wanted != current).then_some(wanted))
+                let is_needed = wanted != current;
+                Ok(Change { wanted, is_needed })
             },
             |stored, wanted| stored == wanted,
         )
@@ -143,7 +144,7 @@ impl<T: Transport> SonixKeyboard<T> {
             |current| {
                 let wanted = with_light(current, light)?;
                 let is_needed = is_color_untold || !has_light(current, &wanted);
-                Ok(is_needed.then_some(wanted))
+                Ok(Change { wanted, is_needed })
             },
             has_light,
         )
@@ -245,19 +246,12 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     /// The table is written whole, and all of it is compared.
     fn change_key_colors(&mut self, colors: &KeyColors) -> Result<()> {
         check_parts(colors)?;
-        // It is asked again only after a write that broke off. The asked keys may have
-        // their colors then, but the rest of the table was not written.
-        let mut is_first = true;
         self.awake_channel()?.change_block(
             Block::KeyColors,
             |current| {
                 let wanted = with_key_colors(current, colors)?;
-                let is_needed = if std::mem::take(&mut is_first) {
-                    !has_key_colors(current, colors)
-                } else {
-                    wanted != current
-                };
-                Ok(is_needed.then_some(wanted))
+                let is_needed = !has_key_colors(current, colors);
+                Ok(Change { wanted, is_needed })
             },
             |stored, wanted| stored == wanted,
         )
@@ -314,6 +308,15 @@ pub(crate) const fn capabilities() -> Capabilities {
         level_steps: Vec::new(),
         equalizers: Vec::new(),
     }
+}
+
+/// What to write to a block, made from what the keyboard has there.
+#[derive(Debug)]
+struct Change {
+    /// The whole new contents.
+    wanted: Vec<u8>,
+    /// Whether the keyboard has them not yet.
+    is_needed: bool,
 }
 
 /// What a reply that answers no request of ours says about the keyboard.
@@ -386,24 +389,26 @@ impl<T: Transport> Channel<T> {
     }
 
     /// Changes `block` as the keyboard has it now: a shortcut on it or another
-    /// computer may have changed it. `change` returns the whole new contents, or
-    /// `None` if nothing has to be sent; `is_stored` tells whether what is read
-    /// back is what was written.
+    /// computer may have changed it. `change` returns the whole new contents;
+    /// `is_stored` tells whether what is read back is what was written. Nothing is
+    /// sent when the keyboard has it already.
     ///
-    /// A write that breaks off is sent once more, as it may be stored in part. The
-    /// block is read again first, because seconds have passed since then.
+    /// A write that breaks off is sent whole once more. The block is read again first,
+    /// because seconds have passed since then. It is sent also when it reads as wanted
+    /// by now: the keyboard may still have missed the last packets.
     fn change_block(
         &mut self,
         block: Block,
-        mut change: impl FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
+        change: impl Fn(&[u8]) -> Result<Change>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let mut is_second = false;
         let written = loop {
             let current = self.read_block(block, TRIES)?;
-            let Some(wanted) = change(&current)? else {
+            let Change { wanted, is_needed } = change(&current)?;
+            if !is_needed && !is_second {
                 return Ok(());
-            };
+            }
             match self.write_block(block, &wanted) {
                 Ok(()) => break wanted,
                 Err(Error::Timeout) if !is_second && !self.is_told_gone => is_second = true,

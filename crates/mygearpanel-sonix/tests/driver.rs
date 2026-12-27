@@ -724,16 +724,25 @@ fn write_that_is_sent_again_keeps_a_byte_that_changed_meanwhile() {
 }
 
 #[test]
-fn write_without_a_reply_that_was_stored_is_not_sent_again() {
+fn settings_that_read_as_wanted_after_a_write_that_broke_off_are_written_whole_again() {
+    // The last packet gets no answer: it may be the one that did not arrive.
     let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let wanted = settings(5, 2);
     transport.push_block(Link::Receiver, READ_SETTINGS, &settings(3, 2));
+    for reply in &replies(Link::Receiver, WRITE_SETTINGS, &wanted)[..2] {
+        transport.push_timeout();
+        transport.push(reply);
+    }
     transport.push_silence(3);
-    transport.push_block(Link::Receiver, READ_SETTINGS, &settings(5, 2));
+    transport.push_block(Link::Receiver, READ_SETTINGS, &wanted);
+    transport.push_block(Link::Receiver, WRITE_SETTINGS, &wanted);
+    transport.push_block(Link::Receiver, READ_SETTINGS, &wanted);
 
-    let result = keyboard.apply(sleep_after(5).unwrap());
+    keyboard.apply(sleep_after(5).unwrap()).unwrap();
 
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(transport.writes(WRITE_SETTINGS).len(), 3);
+    let writes = transport.writes(WRITE_SETTINGS);
+    let offsets: Vec<_> = writes.iter().map(|report| report[4]).collect();
+    assert_eq!(offsets, [0, 24, 48, 48, 48, 0, 24, 48]);
     assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
 }
 
@@ -855,35 +864,25 @@ fn keyboard_that_falls_asleep_before_the_light_is_written_is_a_timeout() {
 
 #[test]
 fn light_without_a_reply_is_written_once_more() {
-    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
     let slow = lighting(0x0B, 1, 5, 1);
-    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
-    transport.push_silence(3);
-    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
     let written = written_form(slow, 0x0B, [0xFF; 3]);
-    transport.push_block(Link::Receiver, WRITE_LIGHTING, &written);
-    transport.push_block(Link::Receiver, READ_LIGHTING, &slow);
+    // Whether the first write was taken or not.
+    for stored in [WAVE, slow] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
+        transport.push_silence(3);
+        transport.push_block(Link::Receiver, READ_LIGHTING, &stored);
+        transport.push_block(Link::Receiver, WRITE_LIGHTING, &written);
+        transport.push_block(Link::Receiver, READ_LIGHTING, &slow);
 
-    keyboard
-        .apply(light("on wave 100 1 right rainbow").unwrap())
-        .unwrap();
+        keyboard
+            .apply(light("on wave 100 1 right rainbow").unwrap())
+            .unwrap();
 
-    let writes = transport.writes(WRITE_LIGHTING);
-    assert_eq!(writes.len(), 4);
-    assert!(writes.iter().all(|report| report[9..25] == written));
-}
-
-#[test]
-fn light_without_a_reply_that_was_stored_is_not_written_again() {
-    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
-    transport.push_block(Link::Receiver, READ_LIGHTING, &RED_READ);
-    transport.push_silence(3);
-    transport.push_block(Link::Receiver, READ_LIGHTING, &WAVE);
-
-    let result = keyboard.apply(light("on wave 100 3 right rainbow").unwrap());
-
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(transport.writes(WRITE_LIGHTING).len(), 3);
+        let writes = transport.writes(WRITE_LIGHTING);
+        assert_eq!(writes.len(), 4);
+        assert!(writes.iter().all(|report| report[9..25] == written));
+    }
 }
 
 #[test]
@@ -1626,23 +1625,29 @@ fn key_colors_that_break_off_after_the_asked_keys_are_written_whole_once_more() 
 }
 
 #[test]
-fn key_colors_without_the_last_reply_that_were_stored_are_not_written_again() {
-    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
-    let (colors, records) = wasd(RED);
-    let wanted = key_color_table(&records);
-    push_long_block(
-        &transport,
-        Link::Cable,
-        READ_KEY_COLORS,
-        &key_color_table(&[]),
-    );
-    push_long_block(&transport, Link::Cable, WRITE_KEY_COLORS, &wanted[..504]);
-    transport.push_silence(3);
-    push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &wanted);
+fn key_colors_that_read_as_wanted_after_a_write_that_broke_off_are_written_whole_again() {
+    // The packets with W, A, S and D arrive. A later one does not, but what it would
+    // write is in the table already.
+    for (link, taken_len, taken_count, packet_count) in
+        [(Link::Receiver, 240, 10, 22), (Link::Cable, 504, 9, 10)]
+    {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let (colors, records) = wasd(RED);
+        let (current, wanted) = (key_color_table(&[]), key_color_table(&records));
+        push_long_block(&transport, link, READ_KEY_COLORS, &current);
+        push_long_block(&transport, link, WRITE_KEY_COLORS, &wanted[..taken_len]);
+        transport.push_silence(3);
+        push_long_block(&transport, link, READ_KEY_COLORS, &wanted);
+        push_long_block(&transport, link, WRITE_KEY_COLORS, &wanted);
+        push_long_block(&transport, link, READ_KEY_COLORS, &wanted);
 
-    keyboard.change_key_colors(&colors).unwrap();
+        keyboard.change_key_colors(&colors).unwrap();
 
-    assert_eq!(transport.writes(WRITE_KEY_COLORS).len(), 9 + 3);
+        let write_count = transport.writes(WRITE_KEY_COLORS).len();
+        assert_eq!(write_count, taken_count + 3 + packet_count);
+        let written = written_key_colors(&transport);
+        assert_eq!(written[written.len() - 512..], wanted);
+    }
 }
 
 #[test]
