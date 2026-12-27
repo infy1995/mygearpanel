@@ -743,8 +743,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused.filter(|&id| self.root.is_editable(id))
     }
 
-    /// Adds a typed digit to the focused number field; returns whether it
-    /// changed.
+    /// Adds a typed digit to the focused field; returns whether it changed.
     fn type_character(&mut self, character: char) -> bool {
         let Some(id) = self.focused_field() else {
             return false;
@@ -793,9 +792,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
-    /// Handles a key on the focused number field `id`.
+    /// Handles a key on the focused field `id`.
     fn handle_field_key(&mut self, id: WidgetId, key: Key, text: &mut dyn TextMeasure) -> bool {
         let step = match key {
+            // Nothing to step, and the typed digits stay.
+            Key::Up | Key::Down if !self.root.takes_steps(id) => return false,
             Key::Up => 1,
             Key::Down => -1,
             Key::Backspace => {

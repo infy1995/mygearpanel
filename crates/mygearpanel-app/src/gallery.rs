@@ -10,9 +10,9 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton, Label,
-    LevelChart, LevelLine, LevelPoint, MapPart, NavItem, PartMap, PixelScreen, ProgressBar,
-    Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton,
+    HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem, PartMap, PixelScreen,
+    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
 
@@ -73,6 +73,8 @@ pub struct Gallery {
     pub help: bool,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
+    /// Color of the sample hex field, as `0xrrggbb`.
+    pub code: u32,
     /// Gains of the sample equalizer, in tenths of a decibel.
     pub gains: [i32; 5],
 }
@@ -89,6 +91,7 @@ impl Default for Gallery {
             switch: false,
             help: false,
             swatch: 3,
+            code: 0x00_cc_ff,
             gains: [60, 35, 0, -20, -45],
         }
     }
@@ -115,6 +118,8 @@ pub enum GalleryMsg {
     ToggleHelp,
     /// A color swatch was picked.
     SelectSwatch(usize),
+    /// A color code was typed into the sample hex field.
+    SetCode(u32),
     /// A band of the sample equalizer (its index) was set to a gain.
     SetGain(usize, i32),
     /// The action of a sample banner was clicked; the banner stays.
@@ -124,6 +129,10 @@ pub enum GalleryMsg {
 /// Changes `gallery` for `msg`; indexes out of range are ignored.
 pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
     let (index, count, field) = match msg {
+        GalleryMsg::SetCode(code) => {
+            gallery.code = code;
+            return;
+        }
         GalleryMsg::SetSensitivity(value) => {
             gallery.sensitivity = value;
             return;
@@ -195,6 +204,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
             section("ColorSwatch", color_swatches(gallery)),
+            section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
@@ -446,6 +456,20 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             )
             .into(),
     ])
+}
+
+/// Returns a hex field and its disabled look.
+fn hex_fields(gallery: &Gallery) -> Element<Msg> {
+    let field = |enabled| {
+        HexField::new(Color::from_hex(gallery.code))
+            .enabled(enabled)
+            .on_commit(|color| {
+                let code = u32::from_be_bytes([0, color.r, color.g, color.b]);
+                Some(gallery_msg(GalleryMsg::SetCode(code)))
+            })
+            .into()
+    };
+    Element::row(vec![field(true), field(false)]).spacing(Space::L)
 }
 
 /// Returns rising bars and their disabled look.

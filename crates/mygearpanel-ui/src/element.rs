@@ -115,8 +115,9 @@ pub struct State {
     /// stack that shares its drag ([`Element::share_drag`]), every element
     /// gets the drag of the adjustable element in it.
     pub drag: Option<f32>,
-    /// While digits are typed into the element (see [`Element::on_edit`]):
-    /// the digits typed so far, shown instead of the value.
+    /// While digits are typed into the element (see [`Element::on_edit`] and
+    /// [`Element::on_edit_hex`]): the digits typed so far, shown instead of
+    /// the value.
     pub draft: Option<Draft>,
     /// The frame being drawn across the element (see [`Element::on_pick`]).
     pub area: Option<Area>,
@@ -220,7 +221,7 @@ pub enum Pick {
 }
 
 /// One request to an editable element (a number field), see
-/// [`Element::on_edit`].
+/// [`Element::on_edit`] and [`Element::on_edit_hex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edit {
     /// Use this typed number (Enter, or the focus moved away). A draft
@@ -231,17 +232,31 @@ pub enum Edit {
 }
 
 /// The digits typed into an editable element so far, at most its limit
-/// (never more than [`Draft::MAX_DIGITS`]).
+/// (never more than [`Draft::MAX_DIGITS`]). A draft of a color code takes
+/// hexadecimal digits, see [`Draft::hex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Draft {
     digits: [u8; Self::MAX_DIGITS],
     len: usize,
     limit: usize,
+    base: Base,
+}
+
+/// What the digits of an editable element are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Base {
+    /// A number of any length up to the limit.
+    Decimal,
+    /// A color code: every one of its [`Draft::HEX_DIGITS`] digits counts.
+    Hex,
 }
 
 impl Draft {
     /// The most digits a draft can hold. Nine digits always fit a `u32`.
     pub const MAX_DIGITS: usize = 9;
+
+    /// The digits of a color code (`rrggbb`).
+    pub const HEX_DIGITS: usize = 6;
 
     /// Creates an empty draft taking at most `limit` digits (1 to
     /// [`Draft::MAX_DIGITS`]).
@@ -258,7 +273,15 @@ impl Draft {
             digits: [0; Self::MAX_DIGITS],
             len: 0,
             limit,
+            base: Base::Decimal,
         }
+    }
+
+    /// Creates an empty draft of a color code.
+    const fn empty_hex() -> Self {
+        let mut draft = Self::new(Self::HEX_DIGITS);
+        draft.base = Base::Hex;
+        draft
     }
 
     /// Creates a draft holding the digits of `value`, as many as `limit`
@@ -267,6 +290,17 @@ impl Draft {
     pub fn of(value: u32, limit: usize) -> Self {
         let mut draft = Self::new(limit);
         for character in value.to_string().chars() {
+            draft.push(character);
+        }
+        draft
+    }
+
+    /// Creates a draft of a color code holding the six digits of `value`
+    /// (`0xrrggbb`), leading zeros included.
+    #[must_use]
+    pub fn hex(value: u32) -> Self {
+        let mut draft = Self::empty_hex();
+        for character in format!("{value:06x}").chars() {
             draft.push(character);
         }
         draft
@@ -284,10 +318,14 @@ impl Draft {
         let Ok(byte) = u8::try_from(character) else {
             return false;
         };
-        if !byte.is_ascii_digit() {
+        let is_digit = match self.base {
+            Base::Decimal => byte.is_ascii_digit(),
+            Base::Hex => byte.is_ascii_hexdigit(),
+        };
+        if !is_digit {
             return false;
         }
-        *slot = byte;
+        *slot = byte.to_ascii_lowercase();
         self.len += 1;
         true
     }
@@ -306,10 +344,15 @@ impl Draft {
         std::str::from_utf8(digits).unwrap_or_default()
     }
 
-    /// Returns the typed number; `None` when there are no digits.
+    /// Returns the typed number; `None` when there are no digits, or fewer
+    /// than all of a color code.
     #[must_use]
     pub fn value(&self) -> Option<u32> {
-        self.as_str().parse().ok()
+        match self.base {
+            Base::Decimal => self.as_str().parse().ok(),
+            Base::Hex if self.len < self.limit => None,
+            Base::Hex => u32::from_str_radix(self.as_str(), 16).ok(),
+        }
     }
 }
 
@@ -317,6 +360,7 @@ impl Draft {
 struct Editable<Msg> {
     value: u32,
     digits: usize,
+    base: Base,
     on_edit: Rc<dyn Fn(Edit) -> Option<Msg>>,
 }
 
@@ -724,6 +768,29 @@ impl<Msg> Element<Msg> {
         self.edit = Some(Editable {
             value,
             digits,
+            base: Base::Decimal,
+            on_edit: Rc::new(on_edit),
+        });
+        self
+    }
+
+    /// Returns the element taking a typed color code (a hex field).
+    ///
+    /// Like [`Element::on_edit`] with [`Draft::hex`] drafts: the element
+    /// shows `value` (`0xrrggbb`) and takes the hexadecimal digits of a
+    /// code. [`Edit::Commit`] is sent only for all six of them; fewer are
+    /// dropped. Arrow up and down do nothing, so [`Edit::Step`] is never
+    /// sent.
+    #[must_use]
+    pub fn on_edit_hex(
+        mut self,
+        value: u32,
+        on_edit: impl Fn(Edit) -> Option<Msg> + 'static,
+    ) -> Self {
+        self.edit = Some(Editable {
+            value,
+            digits: Draft::HEX_DIGITS,
+            base: Base::Hex,
             on_edit: Rc::new(on_edit),
         });
         self
@@ -1221,15 +1288,24 @@ impl<Msg> Element<Msg> {
         self.find(id).is_some_and(|element| element.edit.is_some())
     }
 
+    /// Returns whether arrow up and down step the value of editable element
+    /// `id`; a color code has no steps.
+    #[must_use]
+    pub(crate) fn takes_steps(&self, id: WidgetId) -> bool {
+        let editable = self.find(id).and_then(|element| element.edit.as_ref());
+        editable.is_some_and(|editable| editable.base == Base::Decimal)
+    }
+
     /// Returns a draft for editable element `id`: empty, or holding the
     /// value it shows (`with_value`); `None` if it is not editable.
     #[must_use]
     pub fn draft(&self, id: WidgetId, with_value: bool) -> Option<Draft> {
         let editable = self.find(id)?.edit.as_ref()?;
-        Some(if with_value {
-            Draft::of(editable.value, editable.digits)
-        } else {
-            Draft::new(editable.digits)
+        Some(match (editable.base, with_value) {
+            (Base::Decimal, true) => Draft::of(editable.value, editable.digits),
+            (Base::Decimal, false) => Draft::new(editable.digits),
+            (Base::Hex, true) => Draft::hex(editable.value),
+            (Base::Hex, false) => Draft::empty_hex(),
         })
     }
 
