@@ -6,13 +6,19 @@
 //! the user presses or the sound of the computer, the device worker sends the
 //! pictures of the keyboard instead ([`crate::effects::LightsPicture`]). Nothing
 //! here listens to that sound.
+//!
+//! A keyboard that computes its effects itself has pictures of its own
+//! ([`crate::effects::stored`]), always with sample presses.
 
 use std::time::Duration;
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind};
+use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, StoredEffect};
 use mygearpanel_ui::widget::MapLights;
 
-use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Press, Scene};
+use crate::effects::stored::StoredScene;
+use crate::effects::{
+    Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press, Scene,
+};
 use crate::keyboard_page::ui_color;
 
 /// The time of the first picture: at the start most effects show little.
@@ -91,23 +97,57 @@ pub(crate) fn preview(
         };
         let mut picture = scene.picture_with(&own, elapsed, &presses, &bars);
         cover(&mut picture.frame);
-        let since_press = time.as_millis() % SAMPLE_PRESS.as_millis();
-        let next_press = u64::try_from(since_press)
-            .ok()
-            .filter(|_| has_samples)
-            .map(|passed| SAMPLE_PRESS.saturating_sub(Duration::from_millis(passed)));
-        MapLights {
-            colors: layout
-                .parts()
-                .map(|part| ui_color(picture.frame.color(part.id)))
-                .collect(),
-            next_in: if has_example {
-                Some(effect.frame_time())
-            } else {
-                picture.next_in.or(next_press)
-            },
-        }
+        picture.next_in = if has_example {
+            Some(effect.frame_time())
+        } else {
+            let next_press = has_samples.then(|| until_next_press(time));
+            picture.next_in.or(next_press)
+        };
+        map_lights(layout, &picture)
     }
+}
+
+/// Returns the picture of `scene` that the drawing has after it is `shown` for
+/// this time. An effect that follows the keys shows sample presses: nothing of
+/// what the user types gets here.
+pub(crate) fn stored_picture(scene: StoredScene<'static>, shown: Duration) -> Picture {
+    let time = shown + PREVIEW_START;
+    let effect = scene.light.effect.filter(|_| scene.light.is_on);
+    if !effect.is_some_and(StoredEffect::follows_keys) {
+        return scene.picture(time, &[]);
+    }
+    let presses: Vec<_> = sample_keys(scene.layout, time)
+        .map(|(part, at)| Press::new(part, at))
+        .collect();
+    let picture = scene.picture(time, &presses);
+    Picture {
+        next_in: picture.next_in.or(Some(until_next_press(time))),
+        ..picture
+    }
+}
+
+/// Returns the [pictures](stored_picture) of the light of `scene`, which the
+/// keyboard computes itself, for the drawing.
+pub(crate) fn stored_preview(scene: StoredScene<'static>) -> impl Fn(Duration) -> MapLights {
+    move |shown| map_lights(scene.layout, &stored_picture(scene, shown))
+}
+
+/// Returns `picture` as lights of the drawing of `layout`.
+fn map_lights(layout: &KeyboardLayout, picture: &Picture) -> MapLights {
+    MapLights {
+        colors: layout
+            .parts()
+            .map(|part| ui_color(picture.frame.color(part.id)))
+            .collect(),
+        next_in: picture.next_in,
+    }
+}
+
+/// Returns the time from `time` to the next of the [sample keys](sample_keys).
+fn until_next_press(time: Duration) -> Duration {
+    let passed = time.as_millis() % SAMPLE_PRESS.as_millis();
+    let passed = u64::try_from(passed).unwrap_or_default();
+    SAMPLE_PRESS.saturating_sub(Duration::from_millis(passed))
 }
 
 /// Returns the last keys that someone presses who types one after the other, at
@@ -168,7 +208,7 @@ const fn letter_key(letter: u8) -> PartId {
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::RgbColor;
-    use mygearpanel_devices::K100_LAYOUT;
+    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT};
     use mygearpanel_ui::Color;
 
     use super::*;
@@ -228,6 +268,60 @@ mod tests {
                 time += next.max(Duration::from_millis(50));
             }
             assert!(lit > 50, "{kind} was lit {lit} times");
+        }
+    }
+
+    fn stored(light: &str) -> StoredScene<'static> {
+        StoredScene {
+            layout: &ALU104_LAYOUT,
+            light: light.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn stored_preview_shows_the_pictures_of_the_keyboard() {
+        let scene = stored("on wave 100 3 right rainbow");
+        let time = Duration::from_millis(400);
+
+        let shown = stored_preview(scene)(time);
+
+        let picture = scene.picture(time + PREVIEW_START, &[]);
+        assert_eq!(shown.next_in, picture.next_in);
+        for (part, color) in ALU104_LAYOUT.parts().zip(&shown.colors) {
+            assert_eq!(*color, ui_color(picture.frame.color(part.id)));
+        }
+    }
+
+    #[test]
+    fn stored_preview_presses_sample_keys_again_and_again() {
+        for effect in ["key_light", "key_dark", "rings", "explode", "launch"] {
+            for speed in 1..=5 {
+                let lights = stored_preview(stored(&format!("on {effect} 100 {speed} - 00ccff")));
+                let (mut time, mut pictures) = (Duration::ZERO, Vec::new());
+                while time < Duration::from_secs(10) {
+                    let picture = lights(time);
+                    let next = picture.next_in.expect("another key is pressed");
+                    assert!(next > Duration::ZERO && next <= SAMPLE_PRESS, "{effect}");
+                    time += next;
+                    pictures.push((time, picture.colors));
+                }
+                // Something changes also in the last seconds.
+                let late = pictures.iter().filter(|(at, _)| at.as_secs() >= 8);
+                let mut late = late.map(|(_, colors)| colors);
+                let first = late.next().unwrap();
+                assert!(late.any(|colors| colors != first), "{effect} {speed}");
+            }
+        }
+    }
+
+    #[test]
+    fn stored_preview_of_still_light_asks_for_no_other_picture() {
+        for light in [
+            "on static 100 3 - 00ccff",
+            "off launch 100 3 - 00ccff",
+            "off wave 100 3 right rainbow",
+        ] {
+            assert_eq!(stored_preview(stored(light))(SAMPLE_PRESS).next_in, None);
         }
     }
 

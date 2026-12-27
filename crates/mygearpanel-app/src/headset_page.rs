@@ -17,8 +17,8 @@ use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::devices::DeviceView;
 use crate::setting_rows::{
-    device_page, named_row, percent_of_step, percent_row, step_of_percent, stepped_percent_row,
-    with_help,
+    HeldKey, PercentSteps, device_page, named_row, percent_of_step, percent_row, step_of_percent,
+    stepped_percent_row, with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -281,15 +281,26 @@ impl Page<'_> {
         enabled: bool,
         setting: impl Fn(Level) -> HeadsetSetting + Copy + 'static,
     ) -> Element<Msg> {
+        let enabled = self.enabled && enabled;
         let key = self.key;
         let on_set = move |percent| {
             // The slider ends at the highest level.
             change(key, setting(Level::new(percent).unwrap_or(level)))
         };
         if let Some(max_step) = self.capabilities.level_max_step(setting(level).kind()) {
-            stepped_percent_row(name, level.get(), max_step, self.enabled && enabled, on_set)
+            stepped_percent_row(
+                name,
+                level.get(),
+                PercentSteps {
+                    last: max_step,
+                    zero_is_off: false,
+                },
+                enabled,
+                HeldKey::Repeats,
+                on_set,
+            )
         } else {
-            percent_row(name, level.get(), self.enabled && enabled, on_set)
+            percent_row(name, level.get(), enabled, on_set)
         }
     }
 

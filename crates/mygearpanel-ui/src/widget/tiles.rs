@@ -79,6 +79,7 @@ pub struct Tiles<Msg> {
     widens: bool,
     selected: usize,
     enabled: bool,
+    once_per_press: bool,
 }
 
 impl<Msg> Tiles<Msg> {
@@ -95,7 +96,16 @@ impl<Msg> Tiles<Msg> {
             widens: false,
             selected,
             enabled: true,
+            once_per_press: false,
         }
+    }
+
+    /// Returns the tiles sending once per press of a key, however long it is
+    /// held, for a value whose every change costs the device something.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
+        self
     }
 
     /// Returns the tiles with twice as many in a row where they stay wide enough
@@ -129,6 +139,7 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
             widens,
             selected,
             enabled,
+            once_per_press,
         } = tiles;
         let faces = options.into_iter().enumerate().map(|(index, (tile, msg))| {
             let is_selected = index == selected;
@@ -156,6 +167,11 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
                 })
                 .key(key)
                 .width(Length::Fill);
+            let face = if once_per_press {
+                face.once_per_press()
+            } else {
+                face
+            };
             if enabled { face.on_click(msg) } else { face }
         });
         let grid = Self::grid(columns, GAP, faces.collect()).spacing(GAP);
@@ -307,6 +323,19 @@ mod tests {
             2,
             selected,
         )
+    }
+
+    #[test]
+    fn tiles_take_a_held_key_once_only_where_it_is_wanted() {
+        for (tiles, expected) in [(tiles(1), false), (tiles(1).once_per_press(), true)] {
+            let (element, _) = render(tiles, SIZE, None);
+            let ids = element.clickable_ids();
+            assert_eq!(ids.len(), 3);
+            for id in ids {
+                let tile = element.find(id).unwrap();
+                assert_eq!(tile.is_once_per_press(), expected);
+            }
+        }
     }
 
     #[test]

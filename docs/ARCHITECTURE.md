@@ -104,7 +104,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the bottom. A device page has the name, a muted line with the connection
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
     tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
-    `headset_page.rs` and `battery_page.rs` build them from the parts in `setting_rows.rs`.
+    `stored_light_page.rs` (light that a keyboard computes itself),
+    `headset_page.rs` and `battery_page.rs` build them from the parts in
+    `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a
@@ -116,7 +118,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-usual`, `keyboard-effect`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
-    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`; `--tab <number>` picks the tab, `--size 880x520` and
+    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
+    `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
+    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`;
+    `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a

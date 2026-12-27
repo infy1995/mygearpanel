@@ -822,6 +822,94 @@ pub struct Strings {
     pub typed_keys_hint: &'static str,
     /// Explanation of the signs on the tiles of the lighting effects.
     pub effects_hint: &'static str,
+    /// Lighting effect: single keys dim and come back, or take a color for a while.
+    pub effect_stars: &'static str,
+    /// Lighting effect: flakes of light fall over the keyboard.
+    pub effect_snow: &'static str,
+    /// Lighting effect: slanted stripes move to one side.
+    pub effect_tilt: &'static str,
+    /// Lighting effect: rings grow from the middle to the edges, without a pressed key.
+    pub effect_fountain: &'static str,
+    /// Lighting effect: rows of color move down or up.
+    pub effect_curtain: &'static str,
+    /// Lighting effect: colors turn around the middle of the keyboard.
+    pub effect_rotating: &'static str,
+    /// Lighting effect: dark spots run from the middle to the sides like a pulse.
+    pub effect_pulsating: &'static str,
+    /// Lighting effect: one light runs along the rows, one after the other, like a snake.
+    pub effect_flowing: &'static str,
+    /// Lighting effect: two bars of light cross the keyboard and go back.
+    pub effect_shuttle: &'static str,
+    /// Lighting effect: every key has its own color, which changes.
+    pub effect_colorful: &'static str,
+    /// Lighting effect: a pressed key lights up and fades.
+    pub effect_key_light: &'static str,
+    /// Lighting effect: a pressed key goes dark and comes back.
+    pub effect_key_dark: &'static str,
+    /// Lighting effect: from a pressed key a light runs along its row.
+    pub effect_along_row: &'static str,
+    /// Lighting effect: from a pressed key two bars run to the sides.
+    pub effect_two_bars: &'static str,
+    /// Explanation of [`Self::effect_static`] as a keyboard shows it that runs its
+    /// effects itself, like all of these with "stored".
+    pub stored_static_hint: &'static str,
+    /// See [`Self::effect_wave`].
+    pub stored_wave_hint: &'static str,
+    /// See [`Self::effect_breathing`].
+    pub stored_breathing_hint: &'static str,
+    /// See [`Self::effect_color_cycle`].
+    pub stored_color_cycle_hint: &'static str,
+    /// See [`Self::effect_stars`].
+    pub stored_stars_hint: &'static str,
+    /// See [`Self::effect_snow`].
+    pub stored_snow_hint: &'static str,
+    /// See [`Self::effect_tilt`].
+    pub stored_tilt_hint: &'static str,
+    /// See [`Self::effect_fountain`].
+    pub stored_fountain_hint: &'static str,
+    /// See [`Self::effect_curtain`].
+    pub stored_curtain_hint: &'static str,
+    /// See [`Self::effect_rotating`].
+    pub stored_rotating_hint: &'static str,
+    /// See [`Self::effect_pulsating`].
+    pub stored_pulsating_hint: &'static str,
+    /// See [`Self::effect_flowing`].
+    pub stored_flowing_hint: &'static str,
+    /// See [`Self::effect_shuttle`].
+    pub stored_shuttle_hint: &'static str,
+    /// See [`Self::effect_colorful`].
+    pub stored_colorful_hint: &'static str,
+    /// See [`Self::effect_key_light`].
+    pub stored_key_light_hint: &'static str,
+    /// See [`Self::effect_key_dark`].
+    pub stored_key_dark_hint: &'static str,
+    /// See [`Self::effect_ripple`].
+    pub stored_rings_hint: &'static str,
+    /// See [`Self::effect_along_row`].
+    pub stored_along_row_hint: &'static str,
+    /// See [`Self::effect_two_bars`].
+    pub stored_two_bars_hint: &'static str,
+    /// End of the explanation of every effect that a keyboard runs itself.
+    pub stored_runs_hint: &'static str,
+    /// After that sentence, for effects that follow the keys: what the drawing shows.
+    pub stored_example_hint: &'static str,
+    /// Explanation of the card with the effects that a keyboard runs itself.
+    pub stored_effects_hint: &'static str,
+    /// Note on the page of a keyboard whose light has one color, but nobody knows
+    /// which. Only the colors can be used then.
+    pub stored_color_unknown: &'static str,
+    /// Note on the page of a keyboard that shows the colors its user gave to single
+    /// keys.
+    pub stored_key_colors: &'static str,
+    /// Note on the page of a keyboard that shows an effect which the app does not
+    /// know.
+    pub stored_light_unknown: &'static str,
+    /// An effect in one color that the user picks, beside [`Self::wave_rainbow`].
+    pub stored_one_color: &'static str,
+    /// Something turns against the hands of a clock.
+    pub direction_counterclockwise: &'static str,
+    /// Something turns like the hands of a clock.
+    pub direction_clockwise: &'static str,
     /// Name of the speeds of a lighting effect: "Speed".
     pub effect_speed: &'static str,
     /// Speed of an effect: "Slow".

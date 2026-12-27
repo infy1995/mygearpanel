@@ -78,17 +78,29 @@ pub enum SampleState {
     KeyboardLock,
     /// A keyboard with one color for all keys and a small screen, both in use.
     KeyboardOneColor,
-    /// A wireless keyboard on its receiver with 36 %.
+    /// A wireless keyboard on its receiver with 36 % and still light in one color.
     KeyboardWireless,
     /// The same keyboard on its cable with 64 %, charging.
     KeyboardWirelessCharging,
     /// The same keyboard asleep; it keeps its last 36 %.
     KeyboardAsleep,
+    /// The same keyboard with a wave in the rainbow.
+    KeyboardLight,
+    /// The same keyboard with slanted stripes in one color.
+    KeyboardLightColor,
+    /// The same keyboard with a color that it does not tell.
+    KeyboardLightUnknown,
+    /// The same keyboard with its light off.
+    KeyboardLightOff,
+    /// The same keyboard with colors of single keys.
+    KeyboardLightKeys,
+    /// The same keyboard asleep, with a color that it did not tell.
+    KeyboardLightAsleep,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 29] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -112,6 +124,12 @@ impl SampleState {
         Self::KeyboardWireless,
         Self::KeyboardWirelessCharging,
         Self::KeyboardAsleep,
+        Self::KeyboardLight,
+        Self::KeyboardLightColor,
+        Self::KeyboardLightUnknown,
+        Self::KeyboardLightOff,
+        Self::KeyboardLightKeys,
+        Self::KeyboardLightAsleep,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -141,6 +159,12 @@ impl SampleState {
             Self::KeyboardWireless => "keyboard-wireless",
             Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
             Self::KeyboardAsleep => "keyboard-asleep",
+            Self::KeyboardLight => "keyboard-light",
+            Self::KeyboardLightColor => "keyboard-light-color",
+            Self::KeyboardLightUnknown => "keyboard-light-unknown",
+            Self::KeyboardLightOff => "keyboard-light-off",
+            Self::KeyboardLightKeys => "keyboard-light-keys",
+            Self::KeyboardLightAsleep => "keyboard-light-asleep",
         }
     }
 
@@ -247,6 +271,26 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         }
         SampleState::KeyboardAsleep => {
             let mut keyboard = wireless_keyboard();
+            keyboard.connection = None;
+            return vec![keyboard];
+        }
+        SampleState::KeyboardLight => {
+            return vec![keyboard_with_light("on wave 100 3 right rainbow")];
+        }
+        SampleState::KeyboardLightColor => {
+            return vec![keyboard_with_light("on tilt 80 4 right 9933ff")];
+        }
+        SampleState::KeyboardLightUnknown => {
+            return vec![keyboard_with_light("on breathing 100 3 - unknown")];
+        }
+        SampleState::KeyboardLightOff => {
+            return vec![keyboard_with_light("off wave 60 3 right rainbow")];
+        }
+        SampleState::KeyboardLightKeys => {
+            return vec![keyboard_with_light("on key_colors 60 3 - unknown")];
+        }
+        SampleState::KeyboardLightAsleep => {
+            let mut keyboard = keyboard_with_light("on fountain 100 3 - unknown");
             keyboard.connection = None;
             return vec![keyboard];
         }
@@ -494,8 +538,9 @@ fn keyboard_of_one_color() -> DeviceView {
     view
 }
 
-/// A wireless keyboard with a battery that keeps its sleep time itself.
-fn wireless_keyboard() -> DeviceView {
+/// A wireless keyboard with a battery that keeps its sleep time itself and
+/// computes the `light` itself.
+fn keyboard_with_light(light: &str) -> DeviceView {
     let mut view = other_device(
         0x80cc,
         "ALU104 Onionite",
@@ -506,10 +551,24 @@ fn wireless_keyboard() -> DeviceView {
     view.key = DeviceKey::new(0x0c45, 0x80cc);
     view.info.vendor_id = 0x0c45;
     view.keeps_settings = true;
-    view.supported = vec![SettingKind::Sleep];
-    view.settings = vec![Setting::Sleep(SleepTime::DEFAULT)];
     view.battery = Battery::new(36, false).ok();
+    view.layout = Some(&mygearpanel_devices::ALU104_LAYOUT);
+    view.capabilities.lighting = Some(LightingCapabilities {
+        static_color: false,
+        onboard: false,
+        brightness: BrightnessControl::None,
+        stored: Some(mygearpanel_devices::ONIONITE_LIGHT),
+    });
+    view.supported = vec![SettingKind::Sleep, SettingKind::StoredLight];
+    view.settings = vec![Setting::Sleep(SleepTime::DEFAULT)];
+    let light = light.parse().ok().map(Setting::StoredLight);
+    view.settings.extend(light);
     view
+}
+
+/// The same keyboard with still light in one color.
+fn wireless_keyboard() -> DeviceView {
+    keyboard_with_light("on static 100 3 - 00ccff")
 }
 
 /// A wireless headset with 62 % and without settings.
@@ -763,6 +822,19 @@ mod tests {
     #[test]
     fn folder_is_not_the_app_data_folder() {
         assert!(folder().ends_with("MyGearPanel-sample"));
+    }
+
+    #[test]
+    fn keyboards_that_compute_their_light_have_one() {
+        for state in SampleState::ALL {
+            let keyboard = devices_in(state).remove(0);
+            if keyboard.supported.contains(&SettingKind::StoredLight) {
+                let mut kinds = keyboard.settings.iter().map(Setting::kind);
+                assert!(kinds.any(|kind| kind == SettingKind::StoredLight));
+            } else {
+                assert_ne!(keyboard.info.name, "ALU104 Onionite", "{}", state.name());
+            }
+        }
     }
 
     #[test]

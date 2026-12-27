@@ -7,7 +7,8 @@
 
 use mygearpanel_core::{
     Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
-    MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime,
+    MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
+    StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -44,6 +45,7 @@ use crate::preferences::Preferences;
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
+use crate::stored_light_page::{self, ShownLight, StoredState};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
@@ -221,10 +223,13 @@ pub struct Model {
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
     /// Sleep time asked of a device that the worker has not reported yet.
     pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
+    /// Light asked of a keyboard that stores it, and not reported yet.
+    pub pending_stored_light: Vec<(DeviceKey, StoredLight)>,
     /// Settings asked of a headset that it has not taken yet.
     pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
     /// Last static RGB color chosen or reported for a device, recalled when
-    /// switching back from onboard to static lighting.
+    /// switching back from onboard to static lighting, or from the rainbow to one
+    /// color.
     pub last_static_color: Vec<(DeviceKey, RgbColor)>,
     /// Last time in minutes that a device reported, recalled when it may sleep
     /// again.
@@ -352,6 +357,9 @@ pub enum Msg {
     Gallery(GalleryMsg),
     /// The user changed a setting of a device.
     ApplySetting(DeviceKey, Setting),
+    /// The user chose this light of a keyboard that stores it. If the page shows
+    /// it already, nothing is sent: every change makes the keyboard blink.
+    ChooseLight(DeviceKey, StoredLight),
     /// The user picked a DPI (from a slider or a preset) for some axes of
     /// a device.
     SetDpi(DeviceKey, DpiAxis, u32),
@@ -526,6 +534,10 @@ pub enum HelpTopic {
     Effects,
     /// One lighting effect of a keyboard.
     Effect(EffectKind),
+    /// The lighting effects that a keyboard stores.
+    StoredEffects,
+    /// One of these effects.
+    StoredEffect(StoredEffect),
     /// The display of a keyboard.
     Oled,
     /// Noise cancellation.
@@ -587,6 +599,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::ApplySetting(device, setting) => apply_setting(model, device, setting),
+        Msg::ChooseLight(device, light) => choose_light(model, device, light),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => {
@@ -744,6 +757,9 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     model
         .pending_sleep
         .retain(|&(key, asked)| key != device || Setting::Sleep(asked) != setting);
+    model
+        .pending_stored_light
+        .retain(|&(key, asked)| key != device || Setting::StoredLight(asked) != setting);
     Effect::None
 }
 
@@ -1097,42 +1113,20 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             .iter()
             .any(|view| view.key == *key && view.connection.is_some())
     });
-    // A request is done once the device reports its value; a device
-    // that went away or is not connected shows what it has.
-    model.pending_dpi.retain(|&(key, x, y)| {
-        views.iter().any(|view| {
-            view.key == key && view.connection.is_some() && mouse_page::dpi_xy(view) != Some((x, y))
-        })
-    });
-    model.pending_lighting.retain(|&(key, expected)| {
-        views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && keyboard_page::lighting(view) != Some(expected)
-        })
-    });
-    model.pending_brightness.retain(|&(key, expected)| {
-        views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && keyboard_page::brightness(view) != Some(expected)
-        })
-    });
-    model.pending_sleep.retain(|&(key, expected)| {
-        views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && keyboard_page::sleep(view) != Some(expected)
-        })
-    });
-    // What it took goes with `Msg::SettingTaken`: the headset may round it.
-    model.pending_headset.retain(|&(key, _)| {
-        views
-            .iter()
-            .any(|view| view.key == key && view.connection.is_some())
-    });
+    forget_answered_requests(model, &views);
     for view in &views {
         if let Some(Lighting::Static(color)) = keyboard_page::lighting(view) {
+            remember_static_color(model, view.key, color);
+        }
+        // A report that is older than what was asked does not tell the last color.
+        let is_asked = model
+            .pending_stored_light
+            .iter()
+            .any(|(key, _)| *key == view.key);
+        if let Some(StoredColor::One(color)) =
+            stored_light_page::stored_light(view).map(|light| light.color)
+            && !is_asked
+        {
             remember_static_color(model, view.key, color);
         }
         // Only a reported time: one that was asked for can still be refused.
@@ -1169,6 +1163,51 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         title: model.strings().low_battery_title.to_owned(),
         body: low.join(", "),
     }
+}
+
+/// Drops what was asked of the devices in `views` and is answered.
+fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
+    // A request is done once the device reports its value; a device
+    // that went away or is not connected shows what it has.
+    model.pending_dpi.retain(|&(key, x, y)| {
+        views.iter().any(|view| {
+            view.key == key && view.connection.is_some() && mouse_page::dpi_xy(view) != Some((x, y))
+        })
+    });
+    model.pending_lighting.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && keyboard_page::lighting(view) != Some(expected)
+        })
+    });
+    model.pending_brightness.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && keyboard_page::brightness(view) != Some(expected)
+        })
+    });
+    model.pending_sleep.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && keyboard_page::sleep(view) != Some(expected)
+        })
+    });
+    model.pending_stored_light.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && stored_light_page::stored_light(view) != Some(expected)
+        })
+    });
+    // What it took goes with `Msg::SettingTaken`: the headset may round it.
+    model.pending_headset.retain(|&(key, _)| {
+        views
+            .iter()
+            .any(|view| view.key == key && view.connection.is_some())
+    });
 }
 
 /// Changes the level from which down the battery of `device` is low. That is no
@@ -1262,7 +1301,7 @@ fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
         .or_else(|| mouse_page::dpi_xy(view))
 }
 
-/// Records optimistic UI state for lighting, brightness and sleep time requests
+/// Records optimistic UI state for light, brightness and sleep time requests
 /// and forwards `setting` to the device worker.
 fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect {
     match setting {
@@ -1281,6 +1320,13 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_sleep.retain(|&(key, _)| key != device);
             model.pending_sleep.push((device, time));
         }
+        Setting::StoredLight(light) => {
+            model.pending_stored_light.retain(|&(key, _)| key != device);
+            model.pending_stored_light.push((device, light));
+            if let StoredColor::One(color) = light.color {
+                remember_static_color(model, device, color);
+            }
+        }
         // The chosen button of bands the user set: only the headset picks it.
         Setting::Headset(
             HeadsetSetting::GamePreset(GamePreset::Custom)
@@ -1292,13 +1338,48 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
             model.pending_headset.push((device, setting));
         }
-        Setting::Dpi(_)
-        | Setting::DpiXy { .. }
-        | Setting::PollingRate(_)
-        | Setting::LiftOff(_)
-        | Setting::StoredLight(_) => {}
+        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
+        }
     }
     Effect::ApplySetting(device, setting)
+}
+
+/// Asks for the `light` of a keyboard that stores it, unless its page shows it
+/// already.
+fn choose_light(model: &mut Model, device: DeviceKey, light: StoredLight) -> Effect {
+    let mut views = model.device_views.iter();
+    let shown = views.find(|view| view.key == device).and_then(|view| {
+        let effects = stored_light_page::stored_effects(view)?;
+        Some(ShownLight::new(
+            shown_stored_light(model, view).light?,
+            effects,
+        ))
+    });
+    if shown.is_some_and(|shown| !shown.is_changed_by(light)) {
+        return Effect::None;
+    }
+    apply_setting(model, device, Setting::StoredLight(light))
+}
+
+/// Returns the light to display for a keyboard that stores it.
+fn shown_stored_light(model: &Model, view: &DeviceView) -> StoredState {
+    let mut pending = model.pending_stored_light.iter();
+    let light = pending
+        .find(|(key, _)| *key == view.key)
+        .map(|&(_, light)| light)
+        .or_else(|| stored_light_page::stored_light(view));
+    StoredState {
+        light,
+        last_color: last_static_color(model, view.key),
+    }
+}
+
+/// Returns the last color of the device `key`, or the one to start with.
+fn last_static_color(model: &Model, key: DeviceKey) -> RgbColor {
+    let mut colors = model.last_static_color.iter();
+    colors
+        .find(|(device, _)| *device == key)
+        .map_or(keyboard_page::DEFAULT_STATIC_COLOR, |&(_, color)| color)
 }
 
 /// Remembers `color` as the last static color chosen for `device`.
@@ -1318,11 +1399,7 @@ fn shown_lighting(model: &Model, view: &DeviceView) -> keyboard_page::LightingSt
         .unwrap_or(Lighting::Onboard);
     let color = match mode {
         Lighting::Static(color) => color,
-        Lighting::Onboard => model
-            .last_static_color
-            .iter()
-            .find(|&&(key, _)| key == view.key)
-            .map_or(keyboard_page::DEFAULT_STATIC_COLOR, |&(_, color)| color),
+        Lighting::Onboard => last_static_color(model, view.key),
     };
     let brightness = model
         .pending_brightness
@@ -1385,6 +1462,11 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     if matches!(failure.setting, Some(SettingKind::Sleep) | None) {
         model
             .pending_sleep
+            .retain(|&(key, _)| key != failure.device);
+    }
+    if matches!(failure.setting, Some(SettingKind::StoredLight) | None) {
+        model
+            .pending_stored_light
             .retain(|&(key, _)| key != failure.device);
     }
     model.pending_headset.retain(|&(key, setting)| {
@@ -1910,6 +1992,12 @@ fn tab_content(
             mouse_page::settings(view, dpi, separate, model.open_help, strings)
         }
         DeviceTab::Lighting => {
+            if let Some(effects) = stored_light_page::stored_effects(view) {
+                let light = shown_stored_light(model, view);
+                return stored_light_page::stored_light_tab(
+                    view, effects, light, keyboard, strings,
+                );
+            }
             let lighting = shown_lighting(model, view);
             let lights = control
                 .as_ref()

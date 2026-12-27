@@ -30,16 +30,18 @@ use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, Oled
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::{
-    device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
+    HeldKey, device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
     wide_groups_width, with_help,
 };
 use crate::settings_store::DeviceKey;
+use crate::stored_light_page::stored_effects;
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
 
 /// How many tiles of effects stand side by side in the smallest window; twice as
-/// many where there is room. The last row is full either way.
+/// many where there is room. The 16 effects of MyGearPanel fill their last row
+/// either way; those that a keyboard stores may not, as many as it has.
 const EFFECT_COLUMNS: usize = 4;
 
 /// What the indicator of Caps Lock is called, the same in every language.
@@ -124,6 +126,7 @@ pub(crate) fn sleep(view: &DeviceView) -> Option<SleepTime> {
 /// those of MyGearPanel.
 pub(crate) fn has_lighting(view: &DeviceView) -> bool {
     view.control.is_some()
+        || stored_effects(view).is_some()
         || view.capabilities.lighting.is_some_and(|caps| {
             view.supported.contains(&SettingKind::Lighting)
                 || (caps.brightness.is_independent()
@@ -453,7 +456,7 @@ fn one_color_drawing(
 
 /// Returns the card with a drawing on which nothing can be picked, so it is no
 /// stop for the Tab key.
-fn plain_drawing_card(map: PartMap, enabled: bool) -> Element<Msg> {
+pub(crate) fn plain_drawing_card(map: PartMap, enabled: bool) -> Element<Msg> {
     Card::new().child(map.enabled(enabled)).into()
 }
 
@@ -469,7 +472,7 @@ fn seen(brightness: Brightness) -> Brightness {
 
 /// Returns the drawing of a keyboard whose lights have the colors of `frame`,
 /// if they are known, with the parts of `picked` outlined.
-fn lights_map(
+pub(crate) fn lights_map(
     layout: &'static KeyboardLayout,
     frame: Option<&LightFrame>,
     picked: &BTreeSet<PartId>,
@@ -878,12 +881,12 @@ fn color_rows(
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.connection.is_some();
-    let presets = swatches(selected, enabled, on_color);
+    let presets = swatches(selected, enabled, HeldKey::Repeats, on_color);
     let mut rows = vec![named_row(strings.lighting_presets, presets)];
     if let Some(brightness) = brightness {
         rows.push(brightness_control(view.key, brightness, enabled, strings));
     }
-    let channels = channel_controls(current, enabled, on_color, strings);
+    let channels = channel_controls(current, enabled, HeldKey::Repeats, on_color, strings);
     row_groups(vec![rows, channels.into()])
 }
 
@@ -961,7 +964,9 @@ fn lighting_card(
         ));
     }
     if caps.static_color {
-        for channel in channel_controls(state.color, color_enabled, &on_color, strings) {
+        let color = state.color;
+        let repeats = HeldKey::Repeats;
+        for channel in channel_controls(color, color_enabled, repeats, &on_color, strings) {
             card = card.child(channel);
         }
     }
@@ -1006,19 +1011,22 @@ fn effect_tiles(
         let tile = Tile::colors(colors, effect_name(kind, strings)).help(button.sign(sign));
         (tile, change(effect))
     });
-    effect_grid(kinds, chosen, enabled, strings)
+    effect_grid(kinds, chosen, enabled, HeldKey::Repeats, strings)
 }
 
 /// Returns `tiles` of effects, each with its message, in the rows that every
-/// keyboard has; `chosen` is the place of the chosen one.
-fn effect_grid(
+/// keyboard has; `chosen` is the place of the chosen one. `held` says what a held
+/// key does.
+pub(crate) fn effect_grid(
     tiles: impl Iterator<Item = (Tile<Msg>, Msg)>,
     chosen: Option<usize>,
     enabled: bool,
+    held: HeldKey,
     strings: &Strings,
 ) -> Element<Msg> {
     let tiles = Tiles::new(tiles, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
-    Element::from(tiles.widens().enabled(enabled)).key(strings.effect)
+    let tiles = held.tiles(tiles.widens().enabled(enabled));
+    Element::from(tiles).key(strings.effect)
 }
 
 /// Returns the lighting effects, with `effect` chosen, and only the options
@@ -1100,7 +1108,8 @@ fn effect_rows(
         _ => [strings.effect_color, strings.effect_second_color],
     };
     for (at, name) in names.into_iter().enumerate().take(effect.color_count()) {
-        let row = swatches(Some(effect.shown_colors()[at]), enabled, move |color| {
+        let color = effect.shown_colors()[at];
+        let row = swatches(Some(color), enabled, HeldKey::Repeats, move |color| {
             let mut colors = effect.colors;
             colors[at] = Some(color);
             change(LightEffect { colors, ..effect })
@@ -1179,7 +1188,7 @@ fn effect_help(kind: EffectKind, strings: &Strings) -> String {
 
 /// Returns the button for the explanation `text` of `topic`; `open` is the topic
 /// whose explanation is open.
-fn help_button(
+pub(crate) fn help_button(
     topic: HelpTopic,
     text: impl Into<String>,
     open: Option<HelpTopic>,
@@ -1197,51 +1206,54 @@ fn preset_swatches(
 ) -> Element<Msg> {
     Element::column(vec![
         Label::new(caption).role(TextRole::Caption).into(),
-        swatches(selected, enabled, on_color),
+        swatches(selected, enabled, HeldKey::Repeats, on_color),
     ])
     .spacing(Space::Xs)
     .key(caption)
 }
 
 /// Returns a [`ColorSwatch`] for each preset color, with the color `selected`
-/// chosen.
-fn swatches(
+/// chosen. `held` says what a held key does.
+pub(crate) fn swatches(
     selected: Option<RgbColor>,
     enabled: bool,
+    held: HeldKey,
     on_color: impl Fn(RgbColor) -> Msg,
 ) -> Element<Msg> {
     let swatches = LIGHTING_PRESETS.map(|preset| {
         let swatch = ColorSwatch::new(ui_color(preset)).selected(selected == Some(preset));
-        if enabled {
+        let swatch = if enabled {
             swatch.on_click(on_color(preset))
         } else {
             swatch
-        }
-        .into()
+        };
+        held.element(swatch.into())
     });
     Element::row(swatches.into()).spacing(Space::S)
 }
 
 /// Returns the sliders for the red, green and blue part of `color`.
-fn channel_controls(
+pub(crate) fn channel_controls(
     color: RgbColor,
     enabled: bool,
+    held: HeldKey,
     on_color: &(impl Fn(RgbColor) -> Msg + Clone + 'static),
     strings: &Strings,
 ) -> [Element<Msg>; 3] {
     let (on_red, on_green, on_blue) = (on_color.clone(), on_color.clone(), on_color.clone());
     [
-        channel_control(strings.lighting_red, color.r, enabled, move |r| {
+        channel_control(strings.lighting_red, color.r, enabled, held, move |r| {
             on_red(RgbColor { r, ..color })
         }),
-        channel_control(strings.lighting_green, color.g, enabled, move |g| {
+        channel_control(strings.lighting_green, color.g, enabled, held, move |g| {
             on_green(RgbColor { g, ..color })
         }),
-        channel_control(strings.lighting_blue, color.b, enabled, move |b| {
+        channel_control(strings.lighting_blue, color.b, enabled, held, move |b| {
             on_blue(RgbColor { b, ..color })
         }),
     ]
 }
+
 /// Returns the labelled `0..=100%` brightness slider and number field.
 fn brightness_control(
     key: DeviceKey,
@@ -1303,6 +1315,7 @@ fn channel_control(
     label: &str,
     value: u8,
     enabled: bool,
+    held: HeldKey,
     on_set: impl Fn(u8) -> Msg + 'static,
 ) -> Element<Msg> {
     let on_set = Rc::new(on_set);
@@ -1324,8 +1337,8 @@ fn channel_control(
         on_set(u8::try_from(pos).unwrap_or(u8::MAX))
     })
     .page(16)
-    .enabled(enabled)
-    .with_field(field, |pos| {
+    .enabled(enabled);
+    let slider = held.slider(slider).with_field(held.field(field), |pos| {
         u32::try_from(pos).unwrap_or(u32::from(u8::MAX))
     });
     slider_row(label, slider)

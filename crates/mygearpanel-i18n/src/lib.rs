@@ -365,6 +365,57 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_texts_of_stored_effects() {
+        assert_translated(|strings| {
+            [
+                strings.effect_stars,
+                strings.effect_snow,
+                strings.effect_tilt,
+                strings.effect_fountain,
+                strings.effect_curtain,
+                strings.effect_rotating,
+                strings.effect_pulsating,
+                strings.effect_flowing,
+                strings.effect_shuttle,
+                strings.effect_colorful,
+                strings.effect_key_light,
+                strings.effect_key_dark,
+                strings.effect_along_row,
+                strings.effect_two_bars,
+                strings.stored_static_hint,
+                strings.stored_wave_hint,
+                strings.stored_breathing_hint,
+                strings.stored_color_cycle_hint,
+                strings.stored_stars_hint,
+                strings.stored_snow_hint,
+                strings.stored_tilt_hint,
+                strings.stored_fountain_hint,
+                strings.stored_curtain_hint,
+                strings.stored_rotating_hint,
+                strings.stored_pulsating_hint,
+                strings.stored_flowing_hint,
+                strings.stored_shuttle_hint,
+                strings.stored_colorful_hint,
+                strings.stored_key_light_hint,
+                strings.stored_key_dark_hint,
+                strings.stored_rings_hint,
+                strings.stored_along_row_hint,
+                strings.stored_two_bars_hint,
+                strings.stored_runs_hint,
+                strings.stored_example_hint,
+                strings.stored_effects_hint,
+                strings.stored_color_unknown,
+                strings.stored_key_colors,
+                strings.stored_light_unknown,
+                strings.stored_one_color,
+                strings.direction_counterclockwise,
+                strings.direction_clockwise,
+            ]
+            .to_vec()
+        });
+    }
+
+    #[test]
     fn strings_pl_and_en_ask_about_a_profile_by_its_number() {
         let question = |language: Language| (language.strings().ask_delete_profile)(2);
 

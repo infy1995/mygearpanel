@@ -303,7 +303,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 
 | The device has | Use |
 |----------------|-----|
-| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `with_help` in `setting_rows.rs` |
+| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help` in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
 | a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |
@@ -311,6 +311,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
+| light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, `KeyAction`, `Macro` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |

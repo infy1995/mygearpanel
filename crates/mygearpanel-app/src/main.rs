@@ -25,8 +25,10 @@
 //!   `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
 //!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
 //!   `keyboard-one-color`, `keyboard-wireless`,
-//!   `keyboard-wireless-charging`, `keyboard-asleep`) instead of the
-//!   connected devices;
+//!   `keyboard-wireless-charging`, `keyboard-asleep`,
+//!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
+//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`)
+//!   instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,

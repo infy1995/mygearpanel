@@ -28,12 +28,14 @@ use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
 use mygearpanel_core::{
-    Brightness, ControlCapabilities, Dpi, KeyboardLayout, LiftOff, LightFrame, Lighting, PartId,
-    PollingRate, RgbColor, Setting, SettingKind, Shortcut, SleepTime,
+    Brightness, ControlCapabilities, Direction, Dpi, HeadsetSetting, KeyboardLayout, Level,
+    LiftOff, LightFrame, LightSpeed, Lighting, PartId, PollingRate, RgbColor, Setting, SettingKind,
+    Shortcut, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
+use mygearpanel_devices::ONIONITE_LIGHT;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::DrawCall;
-use mygearpanel_ui::element::{Interaction, WidgetId};
+use mygearpanel_ui::element::{Adjust, Interaction, WidgetId};
 use mygearpanel_ui::shell::SessionState;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::{
@@ -42,8 +44,8 @@ use mygearpanel_ui::{
 };
 
 use crate::states::{
-    apex_pro, keyboard_never_read, keyboard_that_sleeps, many_mice, mouse, pick_key, sleep_after,
-    steelseries_keyboard,
+    apex_pro, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light, many_mice, mouse,
+    pick_key, sleep_after, steelseries_keyboard,
 };
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
@@ -2836,7 +2838,7 @@ fn app_with_wireless_keyboard(state: SampleState, language: Language) -> TestApp
 }
 
 #[test]
-fn wireless_keyboard_has_two_tabs_and_says_how_it_is_connected() {
+fn wireless_keyboard_has_three_tabs_and_says_how_it_is_connected() {
     for language in Language::ALL {
         for (state, percent, is_wired) in [
             (SampleState::KeyboardWireless, 36, false),
@@ -2845,7 +2847,7 @@ fn wireless_keyboard_has_two_tabs_and_says_how_it_is_connected() {
             let mut app = app_with_wireless_keyboard(state, language);
             let strings = app.strings();
 
-            assert!(app.can_send(&Msg::SelectTab(1)) && !app.can_send(&Msg::SelectTab(2)));
+            assert!(app.can_send(&Msg::SelectTab(2)) && !app.can_send(&Msg::SelectTab(3)));
             let connection = if is_wired {
                 strings.connection_cable
             } else {
@@ -2854,7 +2856,10 @@ fn wireless_keyboard_has_two_tabs_and_says_how_it_is_connected() {
             let battery = (strings.battery_level)(percent, is_wired);
             let kept = strings.values_kept_by_keyboard;
             assert!(app.shows(&format!("{connection} · {battery} · {kept}")));
-            // The Battery tab opens first.
+            // The Lighting tab opens first.
+            assert!(app.shows(strings.effect) && !app.shows(strings.keyboard_asleep));
+
+            app.click(strings.battery);
             assert!(app.shows(strings.time_left) && !app.shows(strings.keyboard_asleep));
 
             app.click(strings.device);
@@ -2865,13 +2870,30 @@ fn wireless_keyboard_has_two_tabs_and_says_how_it_is_connected() {
 }
 
 #[test]
-fn sleeping_keyboard_says_so_on_both_tabs_and_keeps_what_it_said_last() {
+fn wireless_keyboard_without_a_light_starts_with_its_battery() {
+    let mut keyboard = devices_in(SampleState::KeyboardWireless).remove(0);
+    keyboard.capabilities.lighting = None;
+    keyboard.supported = vec![SettingKind::Sleep];
+    keyboard.settings.truncate(1);
+    let key = keyboard.key;
+    let app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+
+    assert!(app.can_send(&Msg::SelectTab(1)) && !app.can_send(&Msg::SelectTab(2)));
+    assert!(app.can_send(&Msg::SetLowBattery(key, 15)) && !app.shows(strings.effect));
+}
+
+#[test]
+fn sleeping_keyboard_says_so_on_every_tab_and_keeps_what_it_said_last() {
     for language in Language::ALL {
         let mut app = app_with_wireless_keyboard(SampleState::KeyboardAsleep, language);
         let strings = app.strings();
 
         let last = (strings.battery_last)(36);
         assert!(app.shows(&format!("{} · {last}", strings.not_connected)));
+        assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.effect));
+
+        app.click(strings.battery);
         assert!(app.shows(strings.keyboard_asleep));
         assert!(app.shows(strings.time_left) && app.shows(&last));
 
@@ -2889,7 +2911,7 @@ fn sleeping_keyboard_is_no_warning() {
     let mut app = app_with_wireless_keyboard(SampleState::KeyboardAsleep, Language::English);
     let strings = app.strings();
 
-    for tab in [strings.battery, strings.device] {
+    for tab in [strings.lighting, strings.battery, strings.device] {
         app.click(tab);
         let painted = app.painted();
         assert!(!painted.calls().iter().any(|call| matches!(
@@ -2908,6 +2930,11 @@ fn keyboard_that_was_never_read_shows_the_notice_and_no_empty_card() {
     let strings = app.strings();
     let key = keyboard_never_read().key;
 
+    // Of its light one sees what there is to choose, but nothing can be sent.
+    assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.effect));
+    assert_eq!(offered_lights(&app), []);
+
+    app.click(strings.battery);
     assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.time_left));
     // What the app does with the battery can be chosen before.
     assert!(app.can_send(&Msg::SetLowBattery(key, 15)));
@@ -3506,4 +3533,671 @@ fn shortcut_lock_is_offered_only_where_it_works() {
 
     assert_eq!(is_offered(true), (true, true));
     assert_eq!(is_offered(false), (false, false));
+}
+
+/// Returns the app with the keyboard that computes its `light` itself, in a
+/// window where nothing has to be scrolled.
+fn app_with_light(light: &str) -> TestApp {
+    app_in(LARGE_WINDOW, &keyboard_with_light(light), false)
+}
+
+/// Returns the light that the app asked for since the last call, if it did.
+fn asked_light(app: &mut TestApp) -> Option<String> {
+    let mut effects = app.effects().into_iter();
+    let effect = effects.next()?;
+    assert_eq!(effects.next(), None, "more than one change");
+    match effect {
+        Effect::ApplySetting(_, Setting::StoredLight(light)) => Some(light.to_string()),
+        other => panic!("unexpected work: {other:?}"),
+    }
+}
+
+/// Returns every light that a control of the page can ask for now.
+fn offered_lights(app: &TestApp) -> Vec<StoredLight> {
+    let root = app.program.root();
+    let moves = [
+        Adjust::First,
+        Adjust::Last,
+        Adjust::Step(1),
+        Adjust::Step(-1),
+        Adjust::To(0.5),
+    ];
+    let sent = root.clickable_ids().into_iter().flat_map(|id| {
+        let adjusted = moves.map(|adjust| root.adjustment(id, adjust));
+        root.message(id)
+            .cloned()
+            .into_iter()
+            .chain(adjusted.into_iter().flatten())
+    });
+    sent.filter_map(|msg| match msg {
+        Msg::ChooseLight(_, light) | Msg::ApplySetting(_, Setting::StoredLight(light)) => {
+            Some(light)
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+/// Clicks the preset `color` of the page.
+fn click_color(app: &mut TestApp, color: RgbColor) {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    let id = ids.find(|&id| {
+        matches!(
+            root.message(id),
+            Some(Msg::ApplySetting(_, Setting::StoredLight(light)))
+                if light.color == StoredColor::One(color)
+        )
+    });
+    let at = root.find(id.expect("the color is there")).unwrap().rect();
+    app.click_at(at.center());
+}
+
+const RED: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
+
+/// Returns the message that the keyboard did not take the last light.
+fn refused_light() -> Msg {
+    Msg::ApplyFailed(DeviceFailure {
+        device: keyboard_with_light("on static 100 3 - rainbow").key,
+        action: FailedAction::Apply,
+        setting: Some(SettingKind::StoredLight),
+        reason: FailureReason::TimedOut,
+    })
+}
+
+#[test]
+fn stored_light_is_chosen_with_every_control() {
+    let mut app = app_with_light("on wave 100 3 right rainbow");
+    let strings = app.strings();
+
+    // Another effect has its usual direction and keeps the rest.
+    app.click(strings.direction_left);
+    let expected = Some("on wave 100 3 left rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    app.click(strings.effect_tilt);
+    let expected = Some("on tilt 100 3 right rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    app.click(strings.stored_one_color);
+    let expected = Some("on tilt 100 3 right 00ccff".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    click_color(&mut app, RED);
+    let expected = Some("on tilt 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    app.click(strings.wave_rainbow);
+    let expected = Some("on tilt 100 3 right rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    // The way back leads to the last color.
+    app.click(strings.stored_one_color);
+    let expected = Some("on tilt 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    // Brightness, speed, red, green, blue.
+    assert_eq!(app.sliders().len(), 5);
+    for (slider, fraction, expected) in [
+        (0, 0.4, "on tilt 40 3 right ff0000"),
+        (1, 0.9, "on tilt 40 5 right ff0000"),
+        (3, 1.0, "on tilt 40 5 right ffff00"),
+    ] {
+        app.press_slider(slider, fraction);
+        assert_eq!(asked_light(&mut app), None, "sent before it is let go");
+        app.release_slider(slider, fraction);
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn stored_light_that_is_shown_already_is_sent_only_by_a_click_on_its_color() {
+    let mut app = app_with_light("on wave 100 3 right ff0000");
+    let strings = app.strings();
+
+    for name in [
+        strings.effect_wave,
+        strings.direction_right,
+        strings.stored_one_color,
+    ] {
+        app.click(name);
+        assert_eq!(asked_light(&mut app), None, "{name}");
+    }
+    click_color(&mut app, RED);
+    let expected = Some("on wave 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    // The color of an effect without one says nothing.
+    let mut app = app_with_light("on color_cycle 100 3 - unknown");
+    app.click(strings.effect_color_cycle);
+    assert_eq!(asked_light(&mut app), None);
+}
+
+#[test]
+fn stored_light_changes_once_while_a_key_is_held() {
+    let mut app = app_with_light("on wave 60 3 right 000000");
+    for (slider, expected) in [
+        (0, "on wave 80 3 right 000000"),
+        (1, "on wave 80 4 right 000000"),
+        (2, "on wave 80 4 right 010000"),
+    ] {
+        app.focus_element(app.sliders()[slider]);
+        app.key(Key::Right);
+        for _ in 0..5 {
+            app.event(InputEvent::KeyRepeat(Key::Right));
+        }
+
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+    for (field, expected) in [
+        (0, "on wave 100 4 right 010000"),
+        (1, "on wave 100 4 right 020000"),
+    ] {
+        app.click_field(field);
+        app.key(Key::Up);
+        for _ in 0..5 {
+            app.event(InputEvent::KeyRepeat(Key::Up));
+        }
+
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn stored_light_is_sent_once_while_enter_or_space_is_held() {
+    let strings = Language::English.strings();
+    let shown = "on tilt 100 3 right 00ccff";
+    let color = |light: &StoredLight| light.color == StoredColor::One(RED);
+    let tile = |light: &StoredLight| light.effect == Some(StoredEffect::Stars);
+    let direction = |light: &StoredLight| light.direction == Some(Direction::Left);
+    let rainbow = |light: &StoredLight| light.color == StoredColor::Rainbow;
+    let controls: [&dyn Fn(&StoredLight) -> bool; 4] = [&color, &tile, &direction, &rainbow];
+    for key in [Key::Activate, Key::Space] {
+        for (index, is_wanted) in controls.into_iter().enumerate() {
+            let mut app = app_with_light(shown);
+            app.focus(|msg| match msg {
+                Msg::ChooseLight(_, light) | Msg::ApplySetting(_, Setting::StoredLight(light)) => {
+                    is_wanted(light)
+                }
+                _ => false,
+            });
+            app.key(key);
+            for _ in 0..3 {
+                app.event(InputEvent::KeyRepeat(key));
+            }
+            assert!(asked_light(&mut app).is_some(), "control {index}, {key:?}");
+
+            // Not even when the keyboard refuses it while the key is held.
+            app.worker(refused_light());
+            app.event(InputEvent::KeyRepeat(key));
+            assert_eq!(asked_light(&mut app), None, "control {index}, {key:?}");
+            assert!(app.shows(strings.effect_direction), "the old light is back");
+
+            // The next press counts again.
+            app.key(key);
+            assert!(asked_light(&mut app).is_some(), "control {index}, {key:?}");
+        }
+    }
+}
+
+#[test]
+fn colors_of_a_keyboard_that_a_program_lights_follow_a_held_key() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(LARGE_WINDOW, &keyboard, true);
+    app.effects();
+    app.focus(|msg| matches!(msg, Msg::ChangeControl(_, ControlChange::Color(RED))));
+    app.key(Key::Activate);
+    app.event(InputEvent::KeyRepeat(Key::Activate));
+
+    // The second one changes nothing, but it is not held back.
+    assert_eq!(app.effects.borrow().len(), 2);
+}
+
+#[test]
+fn stored_light_is_off_only_for_a_typed_0() {
+    for (typed, expected) in [
+        ("0", "off wave 60 3 right rainbow"),
+        ("1", "on wave 20 3 right rainbow"),
+        ("9", "on wave 20 3 right rainbow"),
+        ("29", "on wave 20 3 right rainbow"),
+        ("30", "on wave 40 3 right rainbow"),
+        ("999", "on wave 100 3 right rainbow"),
+    ] {
+        let mut app = app_with_light("on wave 60 3 right rainbow");
+        app.click_field(0);
+        app.type_text(typed);
+        assert_eq!(asked_light(&mut app), None, "sent while it is typed");
+        app.key(Key::Activate);
+
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected), "{typed}");
+    }
+}
+
+#[test]
+fn level_of_a_headset_that_is_typed_goes_to_the_nearest_one_also_to_0() {
+    let mut app = TestApp::new(devices_in(SampleState::HeadsetSimple));
+    app.click(app.strings().microphone);
+    for (typed, expected) in [("5", 0), ("10", 14)] {
+        app.click_field(0);
+        app.type_text(typed);
+        app.key(Key::Activate);
+
+        let level = Level::new(expected).unwrap();
+        let setting = Setting::Headset(HeadsetSetting::MicSensitivity(level));
+        let effects = app.effects();
+        assert!(
+            matches!(effects[..], [Effect::ApplySetting(_, sent)] if sent == setting),
+            "{typed}: {effects:?}"
+        );
+    }
+}
+
+#[test]
+fn stored_light_keeps_the_color_that_was_asked_when_an_older_report_arrives() {
+    let blue = "on wave 100 3 right 0050ff";
+    let mut app = app_with_light(blue);
+    let strings = app.strings();
+    click_color(&mut app, RED);
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(blue)]));
+    app.click(strings.wave_rainbow);
+    app.effects();
+
+    app.click(strings.stored_one_color);
+
+    let expected = Some("on wave 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    // Once nothing is asked for, a report tells the last color.
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(
+        "on wave 100 3 right ff0000",
+    )]));
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(blue)]));
+    app.click(strings.wave_rainbow);
+    app.effects();
+    app.click(strings.stored_one_color);
+    assert_eq!(asked_light(&mut app).as_deref(), Some(blue));
+}
+
+#[test]
+fn stored_light_asks_for_a_color_when_another_one_was_refused() {
+    let mut app = app_with_light("on wave 100 3 right 0050ff");
+    let strings = app.strings();
+    click_color(&mut app, RED);
+    app.effects();
+
+    // The worker does not know which of the two the keyboard shows now.
+    app.worker(refused_light());
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(
+        "on wave 100 3 right unknown",
+    )]));
+
+    assert!(app.shows(strings.stored_color_unknown) && app.shows(strings.dismiss));
+    assert_eq!(app.sliders(), []);
+    assert_eq!(app.clickables(strings.effect_static), []);
+    assert_eq!(app.effects(), []);
+    click_color(&mut app, RED);
+    let expected = Some("on wave 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    assert!(!app.shows(strings.stored_color_unknown));
+}
+
+#[test]
+fn stored_light_shows_the_second_of_two_quick_changes() {
+    let mut app = app_with_light("on wave 100 3 right rainbow");
+    let strings = app.strings();
+    let key = keyboard_with_light("on wave 100 3 right rainbow").key;
+    app.click(strings.direction_left);
+    let first = asked_light(&mut app).unwrap();
+    app.click(strings.effect_static);
+    let second = asked_light(&mut app).unwrap();
+
+    let taken = Setting::StoredLight(first.parse().unwrap());
+    app.worker(Msg::SettingTaken(key, taken));
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(&first)]));
+
+    assert!(!app.shows(strings.effect_speed), "still the second one");
+    app.click(strings.effect_static);
+    assert_eq!(asked_light(&mut app), None);
+    // Only a report ends it.
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(&second)]));
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(&first)]));
+    assert!(app.shows(strings.effect_speed));
+}
+
+#[test]
+fn stored_light_shows_only_the_options_of_its_effect() {
+    let strings = Language::English.strings();
+    for (light, speed, direction, colors, one_color) in [
+        ("on static 100 3 - rainbow", false, false, true, false),
+        ("on static 100 3 - ff0000", false, false, true, true),
+        ("on breathing 100 3 - rainbow", true, false, true, false),
+        ("on color_cycle 100 3 - ff0000", true, false, false, false),
+        ("on curtain 100 3 down ff0000", true, true, true, true),
+        ("on key_colors 100 3 - ff0000", false, false, false, false),
+        ("on - 100 3 - ff0000", false, false, true, true),
+    ] {
+        let app = app_with_light(light);
+
+        assert!(app.shows("Brightness (%)"), "{light}");
+        assert_eq!(app.shows(strings.effect_speed), speed, "{light}");
+        assert_eq!(app.shows(strings.effect_direction), direction, "{light}");
+        assert_eq!(app.shows(strings.effect_colors), colors, "{light}");
+        assert_eq!(app.shows(strings.lighting_presets), one_color, "{light}");
+        assert_eq!(app.shows(strings.lighting_red), one_color, "{light}");
+    }
+}
+
+#[test]
+fn stored_light_names_its_directions_as_they_look() {
+    let strings = Language::English.strings();
+    for (light, names) in [
+        (
+            "on rotating 100 3 right rainbow",
+            [
+                strings.direction_counterclockwise,
+                strings.direction_clockwise,
+            ],
+        ),
+        (
+            "on curtain 100 3 down rainbow",
+            [strings.direction_down, strings.direction_up],
+        ),
+    ] {
+        let mut app = app_with_light(light);
+        app.click(names[0]);
+        assert_eq!(asked_light(&mut app), None, "{light}: the usual one");
+        app.click(names[1]);
+        assert!(asked_light(&mut app).is_some(), "{light}");
+        assert!(!app.shows(strings.direction_right));
+    }
+}
+
+#[test]
+fn stored_light_of_an_unknown_color_asks_for_one_and_sends_nothing_else() {
+    let mut app = app_with_light("on breathing 100 3 - unknown");
+    let strings = app.strings();
+
+    assert!(app.shows(strings.stored_color_unknown));
+    assert!(!app.shows(strings.lighting_red), "its parts are not known");
+    for name in [strings.effect_wave, strings.effect_breathing] {
+        assert_eq!(app.clickables(name), [], "{name}");
+    }
+    assert_eq!(app.sliders(), [], "brightness and speed");
+    // Nothing that can be sent changes more than the color.
+    for light in offered_lights(&app) {
+        let kept = StoredLight {
+            color: StoredColor::Unknown,
+            ..light
+        };
+        assert_eq!(kept.to_string(), "on breathing 100 3 - unknown");
+    }
+    assert_eq!(app.effects(), []);
+
+    click_color(&mut app, RED);
+    let expected = Some("on breathing 100 3 - ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    assert!(!app.shows(strings.stored_color_unknown));
+    app.click(strings.effect_wave);
+    let expected = Some("on wave 100 3 right ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    for (name, expected) in [
+        (strings.wave_rainbow, "on breathing 100 3 - rainbow"),
+        (strings.stored_one_color, "on breathing 100 3 - 00ccff"),
+    ] {
+        let mut app = app_with_light("on breathing 100 3 - unknown");
+        app.click(name);
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn stored_light_is_off_at_0_percent_and_comes_back() {
+    let mut app = app_with_light("on tilt 60 4 left ff0000");
+    let strings = app.strings();
+
+    app.press_slider(0, 0.0);
+    app.release_slider(0, 0.0);
+    let expected = Some("off tilt 60 4 left ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    assert!(app.shows("0"));
+
+    app.focus_element(app.sliders()[0]);
+    app.key(Key::Right);
+    let expected = Some("on tilt 20 4 left ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    // Any other choice switches it on too, with the brightness it had.
+    for (name, expected) in [
+        (strings.effect_tilt, "on tilt 60 4 left ff0000"),
+        (strings.effect_snow, "on snow 60 4 - ff0000"),
+        (strings.direction_right, "on tilt 60 4 right ff0000"),
+        (strings.wave_rainbow, "on tilt 60 4 left rainbow"),
+    ] {
+        let mut app = app_with_light("off tilt 60 4 left ff0000");
+        app.click(name);
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+    // So does the speed, also the one it had.
+    for (fraction, expected) in [
+        (0.7, "on tilt 60 4 left ff0000"),
+        (0.1, "on tilt 60 1 left ff0000"),
+    ] {
+        let mut app = app_with_light("off tilt 60 4 left ff0000");
+        app.press_slider(1, fraction);
+        app.release_slider(1, fraction);
+        assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
+    }
+    // While it is on, the speed it has changes nothing.
+    let mut app = app_with_light("on tilt 60 4 left ff0000");
+    app.press_slider(1, 0.7);
+    app.release_slider(1, 0.7);
+    assert_eq!(asked_light(&mut app), None);
+}
+
+#[test]
+fn stored_light_that_was_never_known_comes_back_as_a_rainbow_wave() {
+    for color in ["unknown", "rainbow", "ff0000"] {
+        let light = format!("off - 100 3 - {color}");
+        let mut app = app_with_light(&light);
+        assert!(!app.shows(app.strings().stored_color_unknown));
+        app.focus_element(app.sliders()[0]);
+        app.key(Key::PageUp);
+        let expected = Some("on wave 40 3 right rainbow".to_owned());
+        assert_eq!(asked_light(&mut app), expected, "{light}");
+
+        // A color without an effect stands still.
+        let mut app = app_with_light(&light);
+        app.click(app.strings().stored_one_color);
+        let asked = asked_light(&mut app).unwrap();
+        assert!(asked.starts_with("on static 100 3 - "), "{asked}");
+    }
+}
+
+#[test]
+fn stored_light_with_key_colors_is_dimmed_without_leaving_them() {
+    let mut app = app_with_light("on key_colors 60 3 - unknown");
+    let strings = app.strings();
+    assert!(app.shows(strings.stored_key_colors));
+    let accent = app.program.theme().colors.accent;
+    let has_outline = |app: &TestApp| {
+        app.painted().calls().iter().any(
+            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == accent),
+        )
+    };
+    assert!(!has_outline(&app), "no tile is chosen");
+
+    app.focus_element(app.sliders()[0]);
+    app.key(Key::Left);
+    let expected = Some("on key_colors 40 3 - rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    app.click(strings.effect_curtain);
+    let expected = Some("on curtain 40 3 down rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+    assert!(has_outline(&app) && !app.shows(strings.stored_key_colors));
+}
+
+#[test]
+fn stored_light_that_the_app_does_not_know_can_be_replaced() {
+    let mut app = app_with_light("on - 60 3 - unknown");
+    let strings = app.strings();
+    assert!(app.shows(strings.stored_light_unknown));
+    assert_eq!(app.sliders(), [], "the brightness needs an effect");
+
+    app.click(strings.effect_stars);
+    let expected = Some("on stars 60 3 - rainbow".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+
+    let mut app = app_with_light("on - 60 3 - unknown");
+    click_color(&mut app, RED);
+    let expected = Some("on static 60 3 - ff0000".to_owned());
+    assert_eq!(asked_light(&mut app), expected);
+}
+
+#[test]
+fn every_light_that_can_be_read_offers_only_lights_that_can_be_sent() {
+    let mut modes = vec![(Some(StoredEffect::KeyColors), None), (None, None)];
+    for options in ONIONITE_LIGHT.effects {
+        if options.directions.is_empty() {
+            modes.push((Some(options.effect), None));
+        }
+        let directions = options.directions.iter();
+        modes.extend(directions.map(|&direction| (Some(options.effect), Some(direction))));
+    }
+    // The ends, where a step stays inside, and the middle.
+    let levels = [
+        (20, LightSpeed::ALL[0]),
+        (60, LightSpeed::DEFAULT),
+        (100, LightSpeed::ALL[4]),
+    ];
+    for (effect, direction) in modes {
+        for (is_on, (percent, speed)) in [true, false]
+            .into_iter()
+            .flat_map(|is_on| levels.map(|level| (is_on, level)))
+        {
+            for color in [
+                StoredColor::Unknown,
+                StoredColor::Rainbow,
+                StoredColor::One(RED),
+            ] {
+                offers_only_what_can_be_sent(StoredLight {
+                    is_on,
+                    effect,
+                    brightness: Brightness::new(percent).unwrap(),
+                    speed,
+                    direction,
+                    color,
+                });
+            }
+        }
+    }
+}
+
+/// Checks everything that the page of a keyboard with this `light` can send.
+fn offers_only_what_can_be_sent(light: StoredLight) {
+    let app = app_with_light(&light.to_string());
+
+    let offered = offered_lights(&app);
+
+    assert!(!offered.is_empty(), "{light}");
+    for sent in offered {
+        let result = ONIONITE_LIGHT.check(sent);
+        assert!(result.is_ok(), "{light} offers {sent}: {result:?}");
+        assert_ne!(sent.color, StoredColor::Unknown, "{light}");
+    }
+}
+
+#[test]
+fn stored_light_of_a_sleeping_keyboard_is_shown_and_cannot_be_changed() {
+    for light in ["on fountain 80 3 - unknown", "on wave 80 3 right ff0000"] {
+        let mut keyboard = keyboard_with_light(light);
+        keyboard.connection = None;
+        let mut app = TestApp::new(vec![keyboard]);
+        let strings = app.strings();
+
+        assert!(app.shows(strings.keyboard_asleep) && app.shows("80"));
+        assert!(!app.shows(strings.stored_color_unknown));
+        assert_eq!(offered_lights(&app), []);
+        app.program.advance(Duration::from_secs(1));
+        assert_eq!(app.program.next_picture(), None, "nothing moves");
+    }
+}
+
+#[test]
+fn stored_light_goes_back_when_the_keyboard_does_not_take_it() {
+    let mut app = app_with_light("on wave 100 3 right ff0000");
+    let strings = app.strings();
+    app.click(strings.effect_static);
+    assert!(!app.shows(strings.effect_speed));
+    app.effects();
+
+    app.worker(refused_light());
+
+    assert!(app.shows(strings.effect_speed), "the wave is back");
+    assert!(app.shows(strings.dismiss));
+}
+
+#[test]
+fn stored_light_shows_what_was_asked_until_the_keyboard_answers() {
+    let mut app = app_with_light("on wave 100 3 right rainbow");
+    let strings = app.strings();
+    let key = keyboard_with_light("on wave 100 3 right rainbow").key;
+    let speed = |app: &TestApp| app.shows(strings.effect_speed);
+    app.click(strings.effect_static);
+
+    // An older report does not undo it.
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(
+        "on wave 100 3 right rainbow",
+    )]));
+    assert!(!speed(&app));
+
+    // Another light, from Fn on the keyboard, is shown after the answer.
+    let taken = "on static 100 3 - rainbow".parse().unwrap();
+    app.worker(Msg::SettingTaken(key, Setting::StoredLight(taken)));
+    assert!(speed(&app));
+    app.click(strings.effect_static);
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(
+        "on static 100 3 - rainbow",
+    )]));
+    app.worker(Msg::DevicesChanged(vec![keyboard_with_light(
+        "on snow 100 3 - rainbow",
+    )]));
+    assert!(speed(&app));
+}
+
+#[test]
+fn stored_light_page_keeps_its_height_when_something_else_is_chosen() {
+    for window in WINDOWS {
+        for language in Language::ALL {
+            let height = |light| {
+                let mut app = app_in(window, &keyboard_with_light(light), false);
+                app.worker(Msg::SetLanguage(language));
+                app.page_height()
+            };
+            let tallest = height("on wave 100 3 right ff0000");
+
+            for light in [
+                "on wave 100 3 right rainbow",
+                "on static 100 3 - ff0000",
+                "on color_cycle 100 3 - rainbow",
+                "off wave 100 3 right rainbow",
+            ] {
+                assert_eq!(height(light), tallest, "{light}, {language:?}, {window:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn stored_light_moves_on_the_drawing_only_where_something_moves() {
+    for (light, moves) in [
+        ("on wave 100 3 right rainbow", true),
+        ("on launch 100 3 - ff0000", true),
+        ("on breathing 100 3 - unknown", true),
+        ("on static 100 3 - ff0000", false),
+        ("off launch 100 3 - ff0000", false),
+        ("on key_colors 100 3 - ff0000", false),
+        ("on - 100 3 - ff0000", false),
+    ] {
+        let mut app = app_with_light(light);
+        app.program.advance(Duration::from_secs(1));
+
+        assert_eq!(app.program.next_picture().is_some(), moves, "{light}");
+    }
 }

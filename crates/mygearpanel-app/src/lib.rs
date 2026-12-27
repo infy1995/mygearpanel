@@ -73,6 +73,7 @@ mod setting_rows;
 pub mod settings_store;
 pub mod simulated;
 pub mod sound_levels;
+mod stored_light_page;
 pub mod updates;
 pub mod wake;
 pub mod watched_source;

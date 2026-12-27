@@ -24,7 +24,7 @@ use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
     GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId, RgbColor,
-    Setting, SettingKind, SleepTime,
+    Setting, SettingKind, SleepTime, StoredEffect,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::widget::MapPick;
@@ -283,19 +283,82 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     ]
     .into_iter()
     .chain(sleep_states(language))
+    .chain(stored_light_states(language))
     .collect()
 }
+
+/// Returns the states of a keyboard that computes its light itself, by name.
+fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
+    let shown = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    let sample = |state| shown(devices_in(state).remove(0), steps_in(state));
+    let light = |light, msgs| shown(keyboard_with_light(light), msgs);
+    let help = |effect| vec![Msg::ToggleHelp(HelpTopic::StoredEffect(effect))];
+    let mut never_read = devices_in(SampleState::KeyboardLightAsleep).remove(0);
+    never_read.settings = Vec::new();
+    vec![
+        ("keyboard-light", sample(SampleState::KeyboardLight)),
+        (
+            "keyboard-light-color",
+            sample(SampleState::KeyboardLightColor),
+        ),
+        (
+            "keyboard-light-unknown",
+            sample(SampleState::KeyboardLightUnknown),
+        ),
+        ("keyboard-light-off", sample(SampleState::KeyboardLightOff)),
+        (
+            "keyboard-light-keys",
+            sample(SampleState::KeyboardLightKeys),
+        ),
+        (
+            "keyboard-light-asleep",
+            sample(SampleState::KeyboardLightAsleep),
+        ),
+        ("keyboard-light-never-read", shown(never_read, Vec::new())),
+        (
+            "keyboard-light-of-another-kind",
+            light("on - 60 3 - 00ccff", Vec::new()),
+        ),
+        (
+            "keyboard-light-rotating",
+            light("on rotating 100 3 right 00ccff", Vec::new()),
+        ),
+        (
+            "keyboard-light-help",
+            light(
+                "on wave 100 3 right rainbow",
+                vec![Msg::ToggleHelp(HelpTopic::StoredEffects)],
+            ),
+        ),
+        (
+            "keyboard-light-effect-help",
+            light("on wave 100 3 right rainbow", help(StoredEffect::Shuttle)),
+        ),
+        (
+            "keyboard-light-key-effect-help",
+            light("on launch 100 3 - rainbow", help(StoredEffect::Launch)),
+        ),
+    ]
+}
+
+/// The tabs of the wireless keyboard after the one with its light.
+const BATTERY_TAB: usize = 1;
+const DEVICE_TAB: usize = 2;
 
 /// Returns the states of a wireless keyboard that sleeps when it is not used,
 /// by name.
 fn sleep_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
-        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(1)];
+        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(DEVICE_TAB)];
         model(Page::Main, language, first.into_iter().chain(msgs))
     };
     let sample = |state| {
         let devices = Msg::DevicesChanged(devices_in(state));
-        let msgs = std::iter::once(devices).chain(steps_in(state));
+        let battery = Msg::SelectTab(BATTERY_TAB);
+        let msgs = [devices, battery].into_iter().chain(steps_in(state));
         model(Page::Main, language, msgs)
     };
     vec![
@@ -307,7 +370,7 @@ fn sleep_states(language: Language) -> Vec<(&'static str, Model)> {
         ("keyboard-asleep", sample(SampleState::KeyboardAsleep)),
         (
             "keyboard-never-read",
-            keyboard(keyboard_never_read(), vec![Msg::SelectTab(0)]),
+            keyboard(keyboard_never_read(), vec![Msg::SelectTab(BATTERY_TAB)]),
         ),
         (
             "keyboard-never-read-device",
@@ -842,7 +905,7 @@ pub fn sleep_after(minutes: u8) -> SleepTime {
 /// Returns the sample wireless keyboard with the sleep `time`.
 pub fn keyboard_that_sleeps(time: SleepTime) -> DeviceView {
     let mut keyboard = devices_in(SampleState::KeyboardWireless).remove(0);
-    keyboard.settings = vec![Setting::Sleep(time)];
+    keyboard.settings[0] = Setting::Sleep(time);
     keyboard
 }
 
@@ -852,6 +915,14 @@ pub fn keyboard_never_read() -> DeviceView {
     let mut keyboard = devices_in(SampleState::KeyboardAsleep).remove(0);
     keyboard.settings = Vec::new();
     keyboard.battery = None;
+    keyboard
+}
+
+/// Returns the sample keyboard that computes its light itself, with `light`.
+pub fn keyboard_with_light(light: &str) -> DeviceView {
+    let mut keyboard = devices_in(SampleState::KeyboardLight).remove(0);
+    let light = Setting::StoredLight(light.parse().unwrap());
+    keyboard.settings = vec![Setting::Sleep(SleepTime::DEFAULT), light];
     keyboard
 }
 

@@ -74,6 +74,8 @@ crates/
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/keyboard_page.rs  the settings of the selected keyboard (Lighting and
                         OLED tabs)
+    src/stored_light_page.rs  the Lighting tab of a keyboard that computes its
+                        effects itself
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
     src/sample.rs       sample devices in named states: screenshots and tests
     src/simulated.rs    simulated mice for the device worker (`--sample-devices`)

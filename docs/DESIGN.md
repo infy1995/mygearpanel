@@ -132,7 +132,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). Its height is that of its
   tallest content at the current width (`Element::room_for`), so nothing moves
-  when something else is chosen. A button that can do
+  when something else is chosen. The last card of a page may end below its last
+  row instead, with that room kept under it. A button that can do
   nothing now (one profile more than there can be) is not shown; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -199,7 +200,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps |
+| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |

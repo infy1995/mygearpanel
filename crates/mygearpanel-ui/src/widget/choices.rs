@@ -17,6 +17,7 @@ pub struct Choices<Msg> {
     icons: Vec<Glyph>,
     selected: usize,
     enabled: bool,
+    once_per_press: bool,
 }
 
 impl<Msg> Choices<Msg> {
@@ -29,7 +30,16 @@ impl<Msg> Choices<Msg> {
             icons: Vec::new(),
             selected,
             enabled: true,
+            once_per_press: false,
         }
+    }
+
+    /// Returns the choices sending once per press of a key, however long it is
+    /// held, for a value whose every change costs the device something.
+    #[must_use]
+    pub const fn once_per_press(mut self) -> Self {
+        self.once_per_press = true;
+        self
     }
 
     /// Returns the choices with one of `icons` before each label, in the order
@@ -52,6 +62,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
     fn from(choices: Choices<Msg>) -> Self {
         let selected = choices.selected;
         let enabled = choices.enabled;
+        let once_per_press = choices.once_per_press;
         let icons = choices.icons;
         let buttons = choices
             .options
@@ -66,6 +77,11 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                     enabled,
                 })
                 .key(key);
+                let button = if once_per_press {
+                    button.once_per_press()
+                } else {
+                    button
+                };
                 if enabled {
                     button.on_click(msg)
                 } else {
@@ -234,6 +250,18 @@ mod tests {
     fn rects(selected: usize) -> Vec<Rect> {
         let (element, _) = render(dpi_choices(selected), SIZE, None);
         element.children().iter().map(Element::rect).collect()
+    }
+
+    #[test]
+    fn choices_take_a_held_key_once_only_where_it_is_wanted() {
+        for (choices, expected) in [
+            (dpi_choices(2), false),
+            (dpi_choices(2).once_per_press(), true),
+        ] {
+            let element = Element::from(choices);
+            let mut buttons = element.children().iter();
+            assert!(buttons.all(|button| button.is_once_per_press() == expected));
+        }
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! spacing").
 
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{Banner, Card, Icon, IconTone, Label, NumberField, Slider};
+use mygearpanel_ui::widget::{
+    Banner, Card, Choices, Icon, IconTone, Label, NumberField, Slider, Tiles,
+};
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
@@ -16,6 +18,67 @@ const GROUP_GAP: Space = Space::Xxl;
 
 /// The end of a slider in percent.
 const PERCENT_MAX: u8 = 100;
+
+/// What a held key does to a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeldKey {
+    /// It goes on changing the value.
+    Repeats,
+    /// It changes the value once, because every change costs the device something.
+    MovesOnce,
+}
+
+impl HeldKey {
+    /// Returns `slider` with this behavior.
+    pub fn slider(self, slider: Slider<Msg>) -> Slider<Msg> {
+        match self {
+            Self::Repeats => slider,
+            Self::MovesOnce => slider.once_per_press(),
+        }
+    }
+
+    /// Returns `field` with this behavior.
+    pub fn field(self, field: NumberField<Msg>) -> NumberField<Msg> {
+        match self {
+            Self::Repeats => field,
+            Self::MovesOnce => field.once_per_press(),
+        }
+    }
+
+    /// Returns the choices with this behavior.
+    pub fn choices(self, choices: Choices<Msg>) -> Choices<Msg> {
+        match self {
+            Self::Repeats => choices,
+            Self::MovesOnce => choices.once_per_press(),
+        }
+    }
+
+    /// Returns the tiles with this behavior.
+    pub fn tiles(self, tiles: Tiles<Msg>) -> Tiles<Msg> {
+        match self {
+            Self::Repeats => tiles,
+            Self::MovesOnce => tiles.once_per_press(),
+        }
+    }
+
+    /// Returns any other control with this behavior.
+    pub fn element(self, element: Element<Msg>) -> Element<Msg> {
+        match self {
+            Self::Repeats => element,
+            Self::MovesOnce => element.once_per_press(),
+        }
+    }
+}
+
+/// The positions of a percentage from 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PercentSteps {
+    /// The highest position, for 100 %; the lowest one, for 0 %, is 0.
+    pub last: u8,
+    /// Whether 0 % is something else than a low value, such as off. Then a typed
+    /// number above 0 is never rounded down to it.
+    pub zero_is_off: bool,
+}
 
 /// Returns `cards` one below the other. `notice` above them says why they are
 /// disabled.
@@ -79,20 +142,25 @@ pub(crate) fn percent_row(
     enabled: bool,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
-    stepped_percent_row(name, value, PERCENT_MAX, enabled, on_set)
+    let steps = PercentSteps {
+        last: PERCENT_MAX,
+        zero_is_off: false,
+    };
+    stepped_percent_row(name, value, steps, enabled, HeldKey::Repeats, on_set)
 }
 
 /// Returns a slider with a number field for a `value` from 0 to 100 with
-/// `max_step + 1` discrete positions (`0..=max_step`), after its `name` and
-/// the unit.
+/// the positions of `steps`, after its `name` and the unit. `held` says what a
+/// held arrow key does.
 pub(crate) fn stepped_percent_row(
     name: &str,
     value: u8,
-    max_step: u8,
+    steps: PercentSteps,
     enabled: bool,
+    held: HeldKey,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
-    let max_step = max_step.max(1);
+    let max_step = steps.last.max(1);
     let current_step = step_of_percent(value, max_step);
     let shown = percent_of_step(current_step, max_step);
     let set = move |step: u8| {
@@ -102,7 +170,10 @@ pub(crate) fn stepped_percent_row(
     let field = NumberField::new(u32::from(shown))
         .digits(3)
         .enabled(enabled)
-        .on_commit(move |number| set(step_of_percent(percent(number), max_step)))
+        .on_commit(move |number| {
+            let lowest = u8::from(steps.zero_is_off && number > 0);
+            set(step_of_percent(percent(number), max_step).max(lowest))
+        })
         .on_step(move |steps| {
             let next = (i32::from(current_step) + steps).clamp(0, i32::from(max_step));
             set(u8::try_from(next).unwrap_or(max_step))
@@ -117,8 +188,9 @@ pub(crate) fn stepped_percent_row(
         },
     )
     .page(page)
-    .enabled(enabled)
-    .with_field(field, move |position| {
+    .enabled(enabled);
+    let slider = held.slider(slider);
+    let slider = slider.with_field(held.field(field), move |position| {
         let step = u8::try_from(position).unwrap_or(max_step).min(max_step);
         u32::from(percent_of_step(step, max_step))
     });
