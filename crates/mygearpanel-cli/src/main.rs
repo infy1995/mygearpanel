@@ -362,6 +362,10 @@ fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
             Err(CliError::Failed("no supported device found".to_owned()))
         }
         Query::Setting(kind) => {
+            let kind = match kind {
+                SettingKind::Lighting => light_kind(devices),
+                other => other,
+            };
             let device = device_for_setting(devices, kind)?;
             match device.read(kind)? {
                 Some(setting) => Ok(format_setting(setting)),
@@ -371,6 +375,17 @@ fn get(query: Query, devices: &mut Devices) -> Result<String, CliError> {
             }
         }
     }
+}
+
+/// Returns the kind of light that the first device with a light has: one that a
+/// program sets, or one that a keyboard computes itself and stores.
+fn light_kind(devices: &Devices) -> SettingKind {
+    devices
+        .iter()
+        .flat_map(|device| device.supported_settings())
+        .copied()
+        .find(|kind| matches!(kind, SettingKind::Lighting | SettingKind::StoredLight))
+        .unwrap_or(SettingKind::Lighting)
 }
 
 /// Applies `request` to the first device that supports it.
@@ -1021,19 +1036,20 @@ mod tests {
         assert_eq!(hardware_log.lock().unwrap().len(), 1);
     }
 
-    /// A keyboard that only has a sleep time.
-    struct SleepyKeyboard {
+    /// A keyboard that stores its sleep time and its light itself.
+    struct StoringKeyboard {
         info: DeviceInfo,
         time: std::sync::Arc<std::sync::Mutex<SleepTime>>,
+        light: &'static str,
     }
 
-    impl Device for SleepyKeyboard {
+    impl Device for StoringKeyboard {
         fn info(&self) -> &DeviceInfo {
             &self.info
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
-            &[SettingKind::Sleep]
+            &[SettingKind::Sleep, SettingKind::StoredLight]
         }
 
         fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
@@ -1051,8 +1067,12 @@ mod tests {
             Err(mygearpanel_core::Error::Disconnected)
         }
 
-        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
-            Ok(Some(Setting::Sleep(*self.time.lock().unwrap())))
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            match kind {
+                SettingKind::Sleep => Ok(Some(Setting::Sleep(*self.time.lock().unwrap()))),
+                SettingKind::StoredLight => self.light.parse().map(Setting::StoredLight).map(Some),
+                other => Err(mygearpanel_core::Error::UnsupportedSetting(other)),
+            }
         }
 
         fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
@@ -1071,7 +1091,7 @@ mod tests {
     fn run_get_sleep_prints_the_time_and_set_sleep_is_refused() {
         let time = std::sync::Arc::new(std::sync::Mutex::new(SleepTime::NEVER));
         let keyboard = || -> Devices {
-            vec![Box::new(SleepyKeyboard {
+            vec![Box::new(StoringKeyboard {
                 info: DeviceInfo {
                     vendor_id: 0x1038,
                     product_id: 0x1610,
@@ -1079,6 +1099,7 @@ mod tests {
                     kind: DeviceKind::Keyboard,
                 },
                 time: std::sync::Arc::clone(&time),
+                light: "off - 100 3 - unknown",
             })]
         };
         assert_eq!(run(["get", "sleep"], keyboard), Ok("never".to_owned()));
@@ -1093,6 +1114,43 @@ mod tests {
             assert!(err.to_string().contains("in the app"), "{err}");
         }
         assert_eq!(*time.lock().unwrap(), three);
+    }
+
+    #[test]
+    fn run_get_lighting_prints_the_light_that_a_keyboard_stores() {
+        let keyboard = |light: &'static str| -> Box<dyn Device + Send> {
+            Box::new(StoringKeyboard {
+                info: DeviceInfo {
+                    vendor_id: 0x0C45,
+                    product_id: 0x80CC,
+                    name: "Test Keyboard".to_owned(),
+                    kind: DeviceKind::Keyboard,
+                },
+                time: std::sync::Arc::new(std::sync::Mutex::new(SleepTime::NEVER)),
+                light,
+            })
+        };
+        for light in [
+            "on wave 100 3 right rainbow",
+            "on static 40 3 - unknown",
+            "off - 100 3 - rainbow",
+        ] {
+            let output = run(["get", "lighting"], || vec![keyboard(light)]);
+
+            assert_eq!(output, Ok(light.to_owned()));
+        }
+
+        let light = "on wave 100 3 right rainbow";
+        // The first device with a light counts, whichever kind it is.
+        let output = run(["get", "lighting"], || {
+            let (write_only, _) = WriteOnlyKeyboard::pair(false);
+            write_only().into_iter().chain([keyboard(light)]).collect()
+        });
+        let expected = "this device cannot report its lighting".to_owned();
+        assert_eq!(output, Err(CliError::Failed(expected)));
+        // Only the app changes it, because it saves a backup first.
+        let output = run(["set", "lighting", "00aaff"], || vec![keyboard(light)]);
+        assert!(matches!(output, Err(CliError::Failed(_))), "{output:?}");
     }
 
     #[test]

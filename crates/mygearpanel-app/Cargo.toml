@@ -24,10 +24,11 @@ velopack.workspace = true
 mygearpanel-win = { path = "../mygearpanel-win" }
 
 # Embeds the app icon (mygearpanel-app.rc) into the Windows executable.
-# The sleep and wake test drives the real Logitech driver with recorded
-# reports.
+# The test of sleep and wake drives the real Logitech driver with recorded
+# reports, the one of the light of a keyboard the real Sonix driver.
 [dev-dependencies]
 mygearpanel-logitech = { path = "../mygearpanel-logitech" }
+mygearpanel-sonix = { path = "../mygearpanel-sonix" }
 
 [build-dependencies]
 embed-resource.workspace = true

@@ -9,12 +9,66 @@
 //! The completed color may be wrong: when it was changed with Fn on the keyboard
 //! or by another program, nothing tells.
 
+use std::time::Duration;
+
 use mygearpanel_core::{Setting, SettingKind, StoredColor, StoredLight};
 
 use super::{Environment, Msg, Worker};
 use crate::settings_store::{DeviceKey, SettingsStore};
 
+/// How long the light that the page shows is read again after the user came to it,
+/// or after it changed. Not for longer: each read starts the sleep time of the
+/// ALU104 Onionite anew (sonix.md, "Decisions").
+const FOLLOW_LIGHT_FOR: Duration = Duration::from_secs(30);
+
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
+    /// Takes over which stored light the page shows now, and follows it for a while.
+    pub(super) fn set_stored_light_in_view(&mut self, device: Option<DeviceKey>) {
+        self.stored_light_in_view = device;
+        self.follow_light_on();
+    }
+
+    /// Follows the light that the page shows for [`FOLLOW_LIGHT_FOR`] from now.
+    fn follow_light_on(&mut self) {
+        self.follows_light_until = self
+            .stored_light_in_view
+            .map(|_| self.now + FOLLOW_LIGHT_FOR);
+    }
+
+    /// Reads the light of the device in slot `index` again if the page shows it and
+    /// it is followed: it can be changed with Fn, which nothing tells.
+    ///
+    /// Called right after the device answered. If it does not answer now, its light
+    /// stays as it was, and the next question for its level tells what is wrong.
+    pub(super) fn follow_stored_light(&mut self, index: usize) {
+        let slot = &mut self.slots[index];
+        if self.stored_light_in_view != Some(slot.key)
+            || self
+                .follows_light_until
+                .is_none_or(|until| self.now > until)
+            || !slot.supported.contains(&SettingKind::StoredLight)
+        {
+            return;
+        }
+        let (Some(device), Some(kept)) = (slot.device.as_mut(), slot.kept.as_ref()) else {
+            return;
+        };
+        let result = device.read(SettingKind::StoredLight);
+        let name = &slot.info.name;
+        self.log.note(|| {
+            let result = result.as_ref().map(|_| ()).map_err(ToString::to_string);
+            format!("asked {name} for its light: {result:?}")
+        });
+        let Ok(Some(read)) = result else {
+            return;
+        };
+        if !kept.contains(&complete_setting(&self.store, slot.key, read)) {
+            self.keep(index, read);
+            self.follow_light_on();
+            self.publish();
+        }
+    }
+
     /// Saves the light in `setting` that was sent to the device in slot `index`, if
     /// it keeps its settings, once it was taken.
     ///
@@ -45,6 +99,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         };
         self.store.set(slot.key, Setting::StoredLight(light), None);
+        self.follow_light_on();
         self.schedule_save();
     }
 }

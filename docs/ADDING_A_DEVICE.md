@@ -205,6 +205,22 @@ returned by `Device::keyboard_layout`:
   (`crates/mygearpanel-steelseries/src/layout.rs`).
 - That is all for a keyboard with one color: its lighting card and drawing show
   what `Capabilities::lighting` says. Without a layout the page has no drawing.
+- A keyboard that computes and stores its effects itself returns them as
+  `LightingCapabilities::stored` (a `StoredEffects`: the effects in the order of the page,
+  what each lets the user choose, and the step of the brightness), and lists
+  `SettingKind::StoredLight` in `Device::supported_settings`. The rest of
+  `LightingCapabilities` then says no (`static_color`, `onboard`, `BrightnessControl::None`),
+  unless a program can also set such a light. It also needs `Device::keeps_settings`.
+  - `Device::read` returns the whole `StoredLight`. What the keyboard does not tell is
+    `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last.
+  - `Device::apply` gets the whole light too. Check it with `StoredEffects::check`, send it
+    once, read it back, and send nothing if the keyboard has it already. One color whose
+    value cannot be read is always sent.
+  - The page is there already (`stored_light_page.rs`). An effect that no keyboard had yet is a
+    new `StoredEffect` with a picture in `effects/stored.rs`, drawn after the real keyboard, and a
+    name and an explanation in `mygearpanel-i18n`.
+  - Test the whole way from the page to the bytes, and that connecting writes nothing, like
+    `crates/mygearpanel-app/tests/onionite_light.rs`.
 - Colors for single keys, effects, other work for keys and profiles show only
   with a `Device::computer_control`. `ComputerControl::control_capabilities` says
   what the keyboard has besides lights, and the pages follow: the effects that follow

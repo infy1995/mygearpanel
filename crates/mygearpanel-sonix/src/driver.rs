@@ -9,11 +9,13 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    AskSchedule, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Result,
-    Setting, SettingKind, SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
+    AskSchedule, Battery, BrightnessControl, Capabilities, Connection, Device, DeviceEvent,
+    DeviceInfo, Error, KeyboardLayout, LightingCapabilities, Result, Setting, SettingKind,
+    SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
 };
 
-use crate::lighting::{decode_light, has_light, with_light};
+use crate::layout::ALU104_LAYOUT;
+use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
     Block, MAX_REPORT_LEN, Status, decode_info, decode_reply, decode_status, encode_read,
@@ -142,10 +144,8 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         &self.info
     }
 
-    /// It takes [`SettingKind::StoredLight`] too, but does not offer it yet: no
-    /// page shows it.
     fn supported_settings(&self) -> &[SettingKind] {
-        &[SettingKind::Sleep]
+        &[SettingKind::Sleep, SettingKind::StoredLight]
     }
 
     fn apply(&mut self, setting: Setting) -> Result<()> {
@@ -169,7 +169,12 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             polling_rates: Vec::new(),
             battery: true,
             oled: None,
-            lighting: None,
+            lighting: Some(LightingCapabilities {
+                static_color: false,
+                onboard: false,
+                brightness: BrightnessControl::None,
+                stored: Some(ONIONITE_LIGHT),
+            }),
             level_steps: Vec::new(),
         })
     }
@@ -231,6 +236,10 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn has_backup(&self) -> bool {
         true
+    }
+
+    fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+        Some(&ALU104_LAYOUT)
     }
 
     fn is_waiting(&self) -> bool {

@@ -416,12 +416,12 @@ still to be done by hand.
     headset on and untouched, MyGearPanel stays at 0 % CPU.
 45. **Dark Project ALU104 Onionite.** Close the web page of its maker and rename
     `keyboard-backup-0c45-80cc.txt` in `%APPDATA%\MyGearPanel` if it is there. Note the
-    sleep time, to put it back at the end.
+    sleep time and the light (effect, brightness, speed, color), to put them back at the end.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
       keyboard is listed once, with "Wireless receiver" and its battery, and has a widget
-      on the taskbar. It has the tabs "Battery" and "Device". Nothing on the keyboard
-      changes, and there is no backup file yet.
+      on the taskbar. It has the tabs "Lighting", "Battery" and "Device". Nothing on the keyboard
+      changes, it does not blink, and there is no backup file yet.
     - *Sleep and wake*, on the receiver. Open its page and leave the keyboard alone until
       its light goes out. The page follows within about 20 seconds, the sidebar on another page
       within about 40 seconds, and with the window hidden the widget on the taskbar within about
@@ -431,12 +431,13 @@ still to be done by hand.
       says that it failed. If the notice is there already, nothing can be changed: skip the
       change and repeat the sleep later. The page then says that the keyboard does not
       answer, with every reason and what to do. The last battery level and the sleep time
-      stay readable, and nothing on the tab "Device" can be changed. The page of another
-      device reacts at once meanwhile. Press a key: within a few seconds the keyboard is
-      back, and the change that failed is not made. Let it sleep again, press a key while
-      the session is locked, and unlock: it is connected within a few seconds.
+      stay readable, and nothing on the tabs "Lighting" and "Device" can be changed. The
+      page of another device reacts at once meanwhile. Press a key: within a few seconds the
+      keyboard is back, and the change that failed is not made. Let it sleep again, press a
+      key while the session is locked, and unlock: it is connected within a few seconds.
     - *Start while it sleeps.* Start MyGearPanel while the keyboard sleeps: it is listed as
-      not connected and both tabs have the notice; the tab "Device" has nothing else. With
+      not connected and all tabs have the notice; the tab "Device" has nothing else, and on the
+      tab "Lighting" the drawing is dark and no effect is chosen. With
       a battery history from before, the tab "Battery" has the card "Time left" with "Not
       connected" and the chart. Without one (rename `battery.txt` in the same folder while
       MyGearPanel is closed, and put it back at the end) that card is missing, and only the
@@ -446,6 +447,53 @@ still to be done by hand.
       blinks. Set 1 minute on the receiver and press a key: the light goes out after about a
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
+    - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
+      `settings.txt` in the same folder if it is there, and give the light one color, not the
+      rainbow, with Fn on the keyboard or on the page of its maker (close that again). Start
+      MyGearPanel and open the tab "Lighting": it asks for a color, none is chosen, and the
+      effects, the brightness, the speed and the direction cannot be changed. The keyboard
+      did not blink. Choose a color: the keyboard blinks once and has it, the question is
+      gone, and the rest works. Restart MyGearPanel: the color is still known, and nothing
+      blinks.
+    - *Light, one pass over the page*, on the receiver. Compare keyboard and drawing for every one
+      of the 19 effects, first in the rainbow, then in one color: the same movement, the same
+      way, about the same pace. For the five with the small keyboard on their tile press keys:
+      the keyboard answers as the explanation says, and the drawing goes on with its example.
+      "Static" and these five in the rainbow are part of it: what the keyboard shows then was
+      never seen. Also go from an effect in one color to "Color cycle" and to "Colorful". For
+      each effect with a direction choose both and compare what the name says: "Wave",
+      "Slanted stripes" and "Flowing" right and left, "Curtain" down and up, "Rotating"
+      counterclockwise and clockwise. The second one of each was never seen. Try the slowest
+      and the fastest speed of one effect, and every step of the brightness. After every
+      change: exactly one blink, no message, and the control stays where it was put (the
+      keyboard gives back what was written). Click on the chosen effect again: no blink.
+    - *Light, controls.* Drag the brightness and let go: the drawing follows, the keyboard blinks
+      once, at the end. Hold an arrow key on it: one step, one blink. Click on the color that is
+      chosen already: it is sent again, one blink.
+    - *Light off and on.* Move the brightness to 0 %: the keyboard is dark, and so is the
+      drawing. Restart MyGearPanel: still dark, 0 %, the effect from before is still
+      chosen, and nothing blinks. Raise the brightness: the same effect comes back in the same
+      color. Do this once from an effect in the rainbow and once from one color. Then choose
+      another effect with Fn, turn the brightness down to its end with Fn: the
+      keyboard is dark, the page says 0 %, and raising it there brings that effect back.
+    - *Light changed with Fn.* With the page open on another tab or device, change effect,
+      brightness and speed with Fn, and go back to the tab "Lighting" through the page of
+      another device: it shows the new values. Then do it with the tab "Lighting" open: the
+      page follows within about 5 seconds, without a blink. It does so for 30 seconds after
+      you came to it or after the last change; go to another window and back to start anew.
+      Leave that tab open: the keyboard falls asleep, at most 30 seconds later than usual.
+      Change one thing in the app: the others stay. A
+      color that was changed with Fn is not noticed: the page shows the old one until you
+      choose one.
+    - *Light, key colors.* If the keyboard can show its own colors for single keys (with Fn or
+      through the page of its maker), switch to them: the page says so, no effect is chosen, the
+      brightness can be changed without leaving them, and an effect replaces them.
+    - *Light while it falls asleep.* Change the light right after the keyboard went dark by
+      itself: the control goes back and a message says that it failed. After a key press the
+      keyboard has its light from before. If another color was chosen, the page may ask for the
+      color again.
+    - *Light over the cable.* Move the switch to the cable and change the effect, the direction,
+      the color and the brightness once each, and switch the light off and on: as on the receiver.
     - *Backup file.* It appeared with the first change, ends with the line `end`, and holds
       the values from before the change. A later change does not touch it. The log names
       it only as saved.
@@ -460,8 +508,9 @@ still to be done by hand.
       not connected too, and gone from the list after ten minutes. Back on 2.4G it is
       connected again without a click.
     - With the keyboard awake and untouched, and while it sleeps, MyGearPanel stays at 0 %
-      CPU in Task Manager. Another receiver or keyboard with the vendor ID `0C45`, if there
-      is one, is not listed.
+      CPU in Task Manager, unless the moving drawing on the tab "Lighting" is in view. Note the
+      load with it, and that it falls to 0 % on another tab and with the window minimized.
+      Another receiver or keyboard with the vendor ID `0C45`, if there is one, is not listed.
 
 ## Results
 
@@ -516,4 +565,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge and volume limiter power-cycle persistence verified |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; not yet run: session locked, sleep switched off, Bluetooth, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; not yet run: the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth, start without a battery history |

@@ -256,6 +256,9 @@ pub enum Command {
     SetLightsInView(Option<DeviceKey>),
     /// The page shows the battery of this device now, or of none.
     SetBatteryInView(Option<DeviceKey>),
+    /// The page shows the light that this keyboard stores now, in the window with
+    /// the keyboard focus, or of none.
+    SetStoredLightInView(Option<DeviceKey>),
 }
 
 /// Which OS telemetry values the worker needs for its active OLED displays.
@@ -1212,6 +1215,11 @@ pub struct Worker<E, S> {
     /// The keyboard whose effect the page shows now, in the window with the
     /// keyboard focus.
     lights_in_view: Option<DeviceKey>,
+    /// The keyboard whose stored light the page shows now, in the window with the
+    /// keyboard focus.
+    stored_light_in_view: Option<DeviceKey>,
+    /// Until when that light is read again and again.
+    follows_light_until: Option<Instant>,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
     /// What the batteries did, and do.
@@ -1274,6 +1282,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             shown: Shown::default(),
             oled_in_view: None,
             lights_in_view: None,
+            stored_light_in_view: None,
+            follows_light_until: None,
             lights_reported: None,
             batteries: Batteries::default(),
             backups: Backups::default(),
@@ -1644,6 +1654,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Command::SetLightsInView(device) => {
                 self.set_lights_in_view(device);
+                return;
+            }
+            Command::SetStoredLightInView(device) => {
+                self.set_stored_light_in_view(device);
                 return;
             }
             Command::WindowShown => {
@@ -14628,6 +14642,7 @@ mod tests {
         let state = Arc::new(Mutex::new(SleeperState {
             percent: 80,
             light: Some(light.parse().unwrap()),
+            schedule: Some(OFTEN),
             ..SleeperState::default()
         }));
         let store = SettingsStore::load(&dir.file()).content;
@@ -14645,6 +14660,31 @@ mod tests {
             self.turn_at(Duration::from_secs(second));
         }
 
+        /// Lets the page show the light of the keyboard at `second`, or not any more.
+        fn look_at_light(&mut self, is_in_view: bool, second: u64) {
+            let device = is_in_view.then_some(SLEEPER_KEY);
+            let command = Command::SetStoredLightInView(device);
+            self.commands.send(command).unwrap();
+            self.turn_at_second(second);
+        }
+
+        /// Returns at which of the `seconds` the light was read.
+        fn light_reads(
+            &mut self,
+            state: &Mutex<SleeperState>,
+            seconds: impl IntoIterator<Item = u64>,
+        ) -> Vec<u64> {
+            take_requests(state);
+            let mut reads = Vec::new();
+            for at in seconds {
+                self.turn_at_second(at);
+                if take_requests(state).contains(&"read") {
+                    reads.push(at);
+                }
+            }
+            reads
+        }
+
         /// Checks which light the UI is told.
         fn assert_light(&self, light: &str) {
             assert_eq!(self.sleeper_view().settings, [stored_light(light)]);
@@ -14655,6 +14695,48 @@ mod tests {
             let store = SettingsStore::load(&self.path).content;
             store.get(SLEEPER_KEY, SettingKind::StoredLight, None)
         }
+    }
+
+    #[test]
+    fn light_in_view_is_read_with_the_level_for_a_while() {
+        let dir = TempDir::new("light-in-view");
+        let (mut harness, state) = light_harness(&dir, "on snow 100 3 - rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(2);
+        harness.look_at_light(true, 3);
+        harness.take_messages();
+
+        assert_eq!(harness.light_reads(&state, 4..=30), [7, 12, 17, 22, 27]);
+        assert_eq!(device_lists(&harness.take_messages()), 0, "nothing changed");
+
+        // Changed with Fn, which the keyboard does not tell.
+        state.lock().unwrap().light = Some("on wave 40 3 right 00ccff".parse().unwrap());
+        assert_eq!(harness.light_reads(&state, [32]), [32]);
+        harness.assert_light("on wave 40 3 right 00ccff");
+        // From then on for as long again, and no longer: the keyboard could not sleep.
+        let reads = [37, 42, 47, 52, 57, 62];
+        assert_eq!(harness.light_reads(&state, 33..=120), reads);
+
+        // The user comes back to the window, and goes to another tab.
+        harness.look_at_light(false, 121);
+        harness.look_at_light(true, 122);
+        assert_eq!(harness.light_reads(&state, 123..=130), [127]);
+        harness.look_at_light(false, 131);
+        assert_eq!(harness.light_reads(&state, 132..=140), [0_u64; 0]);
+    }
+
+    #[test]
+    fn light_in_view_of_a_silent_keyboard_is_not_read() {
+        let dir = TempDir::new("light-silent");
+        let light = "on snow 100 3 - rainbow";
+        let (mut harness, state) = light_harness(&dir, light);
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(1);
+        harness.look_at_light(true, 2);
+        state.lock().unwrap().is_silent = true;
+
+        assert_eq!(harness.light_reads(&state, 3..=30), [0_u64; 0]);
     }
 
     #[test]

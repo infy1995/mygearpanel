@@ -230,6 +230,7 @@ struct ToldView {
     oled: Option<mygearpanel_app::settings_store::DeviceKey>,
     lights: Option<mygearpanel_app::settings_store::DeviceKey>,
     battery: Option<mygearpanel_app::settings_store::DeviceKey>,
+    stored_light: Option<mygearpanel_app::settings_store::DeviceKey>,
 }
 
 /// Tells the device worker what the user sees when that is no longer what it
@@ -258,6 +259,11 @@ fn report_view(model: &mygearpanel_app::app::Model, commands: &CommandSender, to
     if now_in_view != told.battery {
         told.battery = now_in_view;
         let _ = commands.send(Command::SetBatteryInView(now_in_view));
+    }
+    let now_in_view = app::stored_light_in_view(model);
+    if now_in_view != told.stored_light {
+        told.stored_light = now_in_view;
+        let _ = commands.send(Command::SetStoredLightInView(now_in_view));
     }
 }
 

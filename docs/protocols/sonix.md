@@ -132,9 +132,11 @@ and for two modes a wrong number. Before a write, change what was read like this
 | `14..15` | `00 00` | `AA 55` [C] |
 
 - The configurator writes the same form, once for every new level of a slider [O].
-- Brightness and speed go from 1 to 5 [S1]; brightness 1 to 5 was tried [O]. Rainbow
-  is `1`, one color is `0` [S1] [C]. Brightness `0` was not tried; it is read as off,
-  with the effect that the mode names, and never chosen by the app.
+- Brightness and speed go from 1 to 5 [S1]. Rainbow is `1`, one color is `0` [S1] [C].
+- **At brightness `1` the keyboard is dark** [O]: `2` to `5` are the four levels of light, and
+  `1` is read as off, with the effect that the mode names. Fn goes through the same five
+  levels, one at a press, and never to `0` [O], which was not tried and is read as `1`. So the
+  app shows 0, 25, 50, 75 and 100 %, and writes mode `0x00` for 0 %.
 - Switching off writes mode `0x00` and leaves brightness, speed and direction as they
   are [S1].
 - **The color is not read back.** After writing red the read still gave `FD FD FD` [C];
@@ -321,7 +323,13 @@ battery [C], because that had been read last.
 - **Tables of keys are read again right before a write**, since the configurator may
   have changed them.
 - **Fn shortcuts are not reported**, so the settings are read again when the
-  keyboard wakes and when its page is opened.
+  keyboard wakes and when its page is opened. The light is also read with the battery,
+  every 5 seconds, but only for 30 seconds after the user came to the page that shows it, or
+  after it changed.
+- **Reading the light keeps the keyboard awake**, unlike reading the battery. With a sleep
+  time of one minute and both read every 5 seconds it was still awake after four and a half
+  minutes; with only the battery it fell asleep [O]. So the light is never read all the time.
+  With the limit of 30 seconds it fell asleep 80 seconds after the last read of the light [O].
 
 ## Never send
 

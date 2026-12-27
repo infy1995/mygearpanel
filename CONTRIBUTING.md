@@ -24,7 +24,10 @@ conflict, lightness wins or the owner decides.
   shown elsewhere (the battery). A device that reports everything but its battery
   level is asked for that alone: at most once a minute, every 20 seconds while
   the window is shown, or every 5 seconds while its page is visible, and only if
-  the notes show that this does not keep it awake. Away from its page a question may
+  the notes show that this does not keep it awake. A setting that can be changed on the
+  device without a report may be read with it while the page shows that setting,
+  but only for a short while if that keeps the device awake.
+  Away from its page a question may
   come up to a quarter of that time early, to share a wakeup with another device.
   Where its receiver keeps the changes until they are fetched, they may be fetched twice
   a second while the window is shown, if that sends the device nothing. Do none of this

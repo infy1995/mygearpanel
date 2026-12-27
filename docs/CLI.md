@@ -75,6 +75,17 @@ medium
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
 
+`lighting` of a keyboard that computes its effects itself (the ALU104 Onionite) is its
+whole light: on or off, the effect, the brightness in percent, the speed from 1 to 5, the
+direction, and `rainbow` or `unknown` for one color, which the keyboard does not tell. A
+`-` stands for what it does not have or does not tell, such as the effect while the light
+is off.
+
+```text
+> mygearpanel-cli get lighting
+on wave 100 3 right rainbow
+```
+
 ### `mygearpanel-cli set <SETTING> <VALUE>`
 
 Changes one setting. The value is checked before anything is sent: DPI
@@ -111,7 +122,9 @@ and brightness together with `mygearpanel-cli set lighting rrggbb <percent>`.
 
 The sleep time of a keyboard can be read but not set:
 `mygearpanel-cli set sleep 5` exits with code 2. The keyboard stores it, and only
-the app saves a backup of the stored settings before it changes them.
+the app saves a backup of the stored settings before it changes them. For the same
+reason `set lighting` leaves out a keyboard that stores its light (the ALU104
+Onionite); without another device it exits with code 1.
 
 The mouse does not store these values: it is switched to host mode
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
@@ -216,7 +229,7 @@ Errors go to stderr, starting with `error:`.
 | `timed out` | the device did not answer in time: at most one second, the ALU104 Onionite keyboard about five | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
 | `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
-| `setting not supported by this device: ...` | the device cannot change this setting | - |
+| `setting not supported by this device: ...` | the device cannot change this setting, or only the app can (the light of the ALU104 Onionite) | - |
 | `this device cannot report its ...` | the setting is write-only on this hardware | change it with `mygearpanel-cli set` instead |
 | `this device has no separate hardware brightness; ...` | brightness only scales a static color in software on this hardware | pass color and brightness together with `mygearpanel-cli set lighting rrggbb <percent>` |
 | `protocol error: ...` | the device refused the request; the message names the feature and the error code | report it with the message |

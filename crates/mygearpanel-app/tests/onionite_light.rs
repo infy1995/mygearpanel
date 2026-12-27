@@ -1,0 +1,440 @@
+//! The light of the ALU104 Onionite from the page to the bytes: the app, the
+//! device worker and the real driver over a keyboard in memory.
+//!
+//! The bytes that the keyboard gives come from
+//! docs/protocols/captures/sonix-alu104-onionite.md, and how it answers a write
+//! from docs/protocols/sonix.md, "Lighting".
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use mygearpanel_app::app::{self, Effect, Model, Msg, Page};
+use mygearpanel_app::data_file::DataFile;
+use mygearpanel_app::devices::{
+    Command, DeviceView, Environment, Shown, VendorApp, WaitOutcome, Worker,
+};
+use mygearpanel_app::preferences::Preferences;
+use mygearpanel_app::sample::{SampleState, devices_in};
+use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
+use mygearpanel_core::{
+    Connection, Device, Error, Result, Setting, StoredLight, Transport, WaitHandle, is_whole_backup,
+};
+use mygearpanel_i18n::Language;
+use mygearpanel_sonix::{Link, ONIONITE_LIGHT, SonixKeyboard};
+use mygearpanel_ui::shell::SessionState;
+
+const KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
+
+const READ_INFO: u8 = 0x10;
+const READ_SETTINGS: u8 = 0x11;
+const READ_LIGHTING: u8 = 0x13;
+const WRITE_LIGHTING: u8 = 0x23;
+/// The commands that read the keys, the keys with Fn and the key colors.
+const READ_TABLES: [u8; 3] = [0x12, 0x16, 0x14];
+/// No commands.
+const NOTHING: [u8; 0] = [];
+
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
+// receiver
+const INFO: [u8; 24] = [
+    0x40, 0x00, 0x00, 0x0C, 0x45, 0x0C, 0xCC, 0x80, 0x25, 0x01, 0xFF, 0xFF, 0x07, 0x00, 0x1B, 0x00,
+    0x02, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Lighting
+const WAVE: [u8; 16] = [
+    0x0B, 0xFD, 0xFD, 0xFD, 0, 0, 0, 0, 0x01, 0x05, 0x03, 0, 0, 0, 0, 0,
+];
+
+/// What a keyboard has stored and what it was sent.
+struct Memory {
+    /// The blocks, by the command that reads them.
+    blocks: BTreeMap<u8, Vec<u8>>,
+    /// The command of every request.
+    commands: Vec<u8>,
+    /// The contents of every write of the light.
+    lights: Vec<Vec<u8>>,
+    /// The bytes of the light, by their offset, that it keeps in its own way
+    /// whatever is written.
+    own_bytes: Vec<(usize, u8)>,
+    /// The answer to the last request.
+    reply: Option<Vec<u8>>,
+}
+
+/// A keyboard on its receiver that answers every request at once. It outlives
+/// the driver, like a real one.
+#[derive(Clone)]
+struct FakeKeyboard(Arc<Mutex<Memory>>);
+
+impl FakeKeyboard {
+    fn new(light: [u8; 16]) -> Self {
+        let tables = READ_TABLES.map(|command| (command, vec![0; 512]));
+        // capture: docs/protocols/captures/sonix-alu104-onionite.md, Settings
+        let mut settings = vec![0; 56];
+        settings[3..5].copy_from_slice(&[3, 2]);
+        let blocks = [
+            (READ_INFO, INFO.to_vec()),
+            (READ_SETTINGS, settings),
+            (READ_LIGHTING, light.to_vec()),
+        ];
+        Self(Arc::new(Mutex::new(Memory {
+            blocks: blocks.into_iter().chain(tables).collect(),
+            commands: Vec::new(),
+            lights: Vec::new(),
+            own_bytes: Vec::new(),
+            reply: None,
+        })))
+    }
+
+    /// Lets the keyboard keep `bytes` of the light in its own way from now on.
+    fn keep_own(&self, bytes: &[(usize, u8)]) {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        memory.own_bytes = bytes.to_vec();
+    }
+
+    /// Returns the commands since the last call that change something. All
+    /// others only read.
+    fn take_writes(&self) -> Vec<u8> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let commands = std::mem::take(&mut memory.commands);
+        let is_read = |command: &u8| memory.blocks.contains_key(command);
+        commands.into_iter().filter(|it| !is_read(it)).collect()
+    }
+
+    /// Returns the commands since the last call, each only once in a row.
+    fn take_commands(&self) -> Vec<u8> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut commands = std::mem::take(&mut memory.commands);
+        commands.dedup();
+        commands
+    }
+
+    /// Returns what was written to the light since the last call.
+    fn take_lights(&self) -> Vec<Vec<u8>> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut memory.lights)
+    }
+}
+
+impl Transport for FakeKeyboard {
+    fn write(&mut self, report: &[u8]) -> Result<()> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let command = report[2];
+        let data_len = usize::from(report[3]);
+        let offset = usize::from(u16::from_le_bytes([report[4], report[5]]));
+        memory.commands.push(command);
+        let data = if let Some(block) = memory.blocks.get(&command) {
+            block[offset..offset + data_len].to_vec()
+        } else {
+            assert_eq!(command, WRITE_LIGHTING, "nothing else may be written");
+            let written = report[9..9 + data_len].to_vec();
+            memory.lights.push(written.clone());
+            let mut kept = as_it_is_read(&written);
+            for &(offset, byte) in &memory.own_bytes {
+                kept[offset] = byte;
+            }
+            memory.blocks.insert(READ_LIGHTING, kept);
+            written
+        };
+        let mut reply = report[..9].to_vec();
+        reply[1] = 0x55;
+        reply.extend(data);
+        memory.reply = Some(reply);
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let reply = memory.reply.take().ok_or(Error::Timeout)?;
+        buf[..reply.len()].copy_from_slice(&reply);
+        Ok(reply.len())
+    }
+}
+
+/// Returns the light that was `written` as the keyboard gives it: with other
+/// numbers for two modes and without the color.
+fn as_it_is_read(written: &[u8]) -> Vec<u8> {
+    let mut read = written.to_vec();
+    read[0] = match written[0] {
+        0x00 => 0x15,
+        0x80 => 0x14,
+        mode => mode,
+    };
+    read[1..5].copy_from_slice(&[0xFD, 0xFD, 0xFD, 0]);
+    read[14..].fill(0);
+    read
+}
+
+/// Finds the keyboard once, then nothing; no vendor application runs.
+struct OneKeyboard(Option<Box<dyn Device + Send>>);
+
+impl Environment for OneKeyboard {
+    fn discover(
+        &mut self,
+        _skip: &dyn Fn(u16, u16, Option<Connection>) -> bool,
+        _note: &mut dyn FnMut(String),
+        _unsupported: &mut dyn FnMut(String),
+    ) -> Vec<Box<dyn Device + Send>> {
+        self.0.take().into_iter().collect()
+    }
+
+    fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
+        Vec::new()
+    }
+
+    // The keyboard answers at once; nothing to wait for.
+    fn wait(&mut self, _handles: &[WaitHandle], _timeout: Option<Duration>) -> WaitOutcome {
+        WaitOutcome::Timeout
+    }
+}
+
+/// A folder that is deleted at the end of a test.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let name = format!("mygearpanel-onionite-{name}-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        Self(path)
+    }
+
+    fn settings(&self) -> PathBuf {
+        self.0.join("settings.txt")
+    }
+
+    fn backup(&self) -> PathBuf {
+        self.0.join("keyboard-backup-0c45-80cc.txt")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One run of the app: its model and its worker, without a window.
+struct Run {
+    model: Model,
+    worker: Worker<OneKeyboard, Box<dyn FnMut(Msg) -> bool>>,
+    commands: Sender<Command>,
+    receiver: Receiver<Command>,
+    messages: Receiver<Msg>,
+    now: Instant,
+}
+
+impl Run {
+    /// Starts the app with its files in `dir` and opens the page of `keyboard`.
+    fn start(dir: &TempDir, keyboard: &FakeKeyboard) -> Result<Self> {
+        let device = SonixKeyboard::connect(keyboard.clone(), Link::Receiver, None)?;
+        let (sink, messages) = mpsc::channel();
+        let send: Box<dyn FnMut(Msg) -> bool> = Box::new(move |msg| sink.send(msg).is_ok());
+        let mut worker = Worker::new(
+            OneKeyboard(Some(Box::new(device))),
+            send,
+            SettingsStore::load(&dir.settings()).content,
+            Some(DataFile::new(dir.settings())),
+        );
+        worker.set_backup_folder(dir.0.clone());
+        let now = Instant::now();
+        worker.start(now);
+        let (commands, receiver) = mpsc::channel();
+        let preferences = Preferences::default();
+        let mut run = Self {
+            model: Model::new(Page::Main, Language::English, Vec::new(), preferences),
+            worker,
+            commands,
+            receiver,
+            messages,
+            now,
+        };
+        run.send(Command::SetShown(Shown::Device(KEY)));
+        Ok(run)
+    }
+
+    /// Lets the worker do `command` and tells the app what came of it.
+    fn send(&mut self, command: Command) {
+        assert!(self.commands.send(command).is_ok());
+        self.now += Duration::from_secs(1);
+        assert!(self.worker.turn(&self.receiver, self.now));
+        for msg in self.messages.try_iter() {
+            assert!(!matches!(msg, Msg::ApplyFailed(_)), "{msg:?}");
+            app::update(&mut self.model, msg);
+        }
+    }
+
+    /// Does what a control on the page does that chooses `light`.
+    fn choose(&mut self, light: &str) -> Result<()> {
+        let light = light.parse()?;
+        match app::update(&mut self.model, Msg::ChooseLight(KEY, light)) {
+            Effect::ApplySetting(key, setting) => self.send(Command::Apply(key, setting)),
+            effect => assert_eq!(effect, Effect::None),
+        }
+        Ok(())
+    }
+
+    fn view(&self) -> &DeviceView {
+        &self.model.device_views[0]
+    }
+
+    /// Returns the light that the page shows.
+    fn light(&self) -> Option<String> {
+        self.view()
+            .settings
+            .iter()
+            .find_map(|setting| match setting {
+                Setting::StoredLight(light) => Some(StoredLight::to_string(light)),
+                _ => None,
+            })
+    }
+}
+
+#[test]
+fn page_gets_from_the_driver_what_its_sample_has() {
+    let dir = TempDir::new("sample");
+    let run = Run::start(&dir, &FakeKeyboard::new(WAVE)).unwrap();
+    let sample = devices_in(SampleState::KeyboardLight).remove(0);
+
+    let view = run.view();
+
+    // So the checks of the page with the sample hold for the keyboard too.
+    assert_eq!(view.capabilities.lighting, sample.capabilities.lighting);
+    assert_eq!(view.supported, sample.supported);
+    assert_eq!(view.layout, sample.layout);
+    assert_eq!(view.settings, sample.settings);
+    assert!(view.control.is_none() && view.keeps_settings);
+}
+
+#[test]
+fn connecting_looking_and_unlocking_write_nothing() {
+    let red = as_it_is_read(&[
+        0x01, 0xFF, 0, 0, 0xFF, 0, 0, 0, 0, 5, 3, 0, 0, 0, 0xAA, 0x55,
+    ]);
+    let red = red.try_into().unwrap();
+    for (light, saved) in [
+        (WAVE, ""),
+        (red, ""),
+        // Another light than the one that was set last stays too.
+        (red, "0c45:80cc.stored_light = on wave 100 3 right 00ccff\n"),
+        (WAVE, "0c45:80cc.stored_light = off snow 25 1 - ff0000\n"),
+    ] {
+        let dir = TempDir::new("quiet");
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::write(dir.settings(), saved).unwrap();
+        let keyboard = FakeKeyboard::new(light);
+
+        let mut run = Run::start(&dir, &keyboard).unwrap();
+        for command in [
+            Command::SetShown(Shown::Nothing),
+            Command::SetSession(SessionState::Locked),
+            Command::SetSession(SessionState::Asleep),
+            Command::SetSession(SessionState::Active),
+            Command::WindowShown,
+            Command::SetShown(Shown::Device(KEY)),
+        ] {
+            run.send(command);
+        }
+        run.worker.finish();
+
+        assert!(run.light().is_some());
+        assert_eq!(keyboard.take_writes(), NOTHING, "{saved:?}");
+        assert!(!dir.backup().exists());
+    }
+}
+
+#[test]
+fn chosen_light_is_backed_up_completed_sent_once_and_read_back() {
+    let dir = TempDir::new("change");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    keyboard.take_commands();
+
+    // What is shown already is not sent.
+    run.choose("on wave 100 3 right rainbow").unwrap();
+    assert_eq!(keyboard.take_writes(), NOTHING);
+    run.choose("on snow 50 4 - 00ccff").unwrap();
+
+    // The backup, the block as it is now, the write and the read back. Then the
+    // worker reads what the page shows.
+    let [keys, fn_keys, key_colors] = READ_TABLES;
+    let expected = [
+        [READ_SETTINGS, READ_LIGHTING].as_slice(),
+        &[keys, fn_keys, key_colors],
+        &[READ_LIGHTING, WRITE_LIGHTING, READ_LIGHTING],
+    ]
+    .concat();
+    let commands = keyboard.take_commands();
+    assert!(commands.starts_with(&expected), "{commands:02x?}");
+    assert!(!commands[expected.len()..].contains(&WRITE_LIGHTING));
+    let snow = [
+        0x05, 0x00, 0xCC, 0xFF, 0xFF, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [snow]);
+    // It holds the light from before.
+    let backup = fs::read_to_string(dir.backup()).unwrap();
+    assert!(is_whole_backup(backup.as_bytes(), &run.view().info));
+    assert!(backup.contains("\nlighting 0bfdfdfd"));
+    // The keyboard does not tell the color, the app does.
+    assert_eq!(run.light().unwrap(), "on snow 50 4 - 00ccff");
+
+    run.choose("off snow 50 4 - 00ccff").unwrap();
+    let off = [
+        0x00, 0x00, 0xCC, 0xFF, 0xFF, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [off]);
+    assert_eq!(fs::read_to_string(dir.backup()).unwrap(), backup);
+    run.worker.finish();
+    keyboard.take_commands();
+
+    // After a restart the effect and the color are known, and nothing was sent.
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    assert_eq!(run.light().unwrap(), "off snow 50 4 - 00ccff");
+    assert_eq!(keyboard.take_writes(), NOTHING);
+    run.choose("on snow 75 4 - 00ccff").unwrap();
+    let brighter = [
+        0x05, 0x00, 0xCC, 0xFF, 0xFF, 0, 0, 0, 0, 4, 4, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [brighter]);
+}
+
+#[test]
+fn light_whose_missing_options_come_back_differently_is_taken_and_can_be_changed() {
+    let dir = TempDir::new("own-bytes");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    // A change that fails would end the test in `Run::send`.
+    for (chosen, own_bytes, shown) in [
+        (
+            "on static 100 3 - ff0000",
+            &[(10, 0), (11, 9)][..],
+            "on static 100 1 - ff0000",
+        ),
+        (
+            "on color_cycle 100 3 - rainbow",
+            &[(8, 0), (11, 1)],
+            "on color_cycle 100 3 - unknown",
+        ),
+        (
+            "off color_cycle 100 3 - rainbow",
+            &[(8, 0), (9, 0), (10, 0), (11, 9)],
+            "off color_cycle 25 1 - unknown",
+        ),
+        (
+            "on wave 25 1 right 00ccff",
+            &[],
+            "on wave 25 1 right 00ccff",
+        ),
+    ] {
+        keyboard.keep_own(own_bytes);
+
+        run.choose(chosen).unwrap();
+
+        assert_eq!(keyboard.take_lights().len(), 1, "{chosen}");
+        assert_eq!(run.light().unwrap(), shown);
+        assert!(ONIONITE_LIGHT.check(shown.parse().unwrap()).is_ok());
+    }
+}

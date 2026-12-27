@@ -846,6 +846,20 @@ pub fn battery_in_view(model: &Model) -> Option<DeviceKey> {
     (open_tab(model) == Some(DeviceTab::Battery)).then_some(key)
 }
 
+/// Returns the keyboard whose stored light the page shows, for the device worker, if
+/// the user is at this window: reading it keeps the keyboard awake.
+#[must_use]
+pub fn stored_light_in_view(model: &Model) -> Option<DeviceKey> {
+    let Shown::Device(key) = shown(model) else {
+        return None;
+    };
+    let view = model.device_views.get(model.selected_device)?;
+    let is_light = |setting: &Setting| setting.kind() == SettingKind::StoredLight;
+    let has_light = view.settings.iter().any(is_light);
+    let is_open = open_tab(model) == Some(DeviceTab::Lighting) && is_typed_here(model);
+    (is_open && has_light).then_some(key)
+}
+
 /// Returns the keyboard whose effect the user sees on its page, and the effect.
 fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
     let Shown::Device(key) = shown(model) else {
@@ -3280,6 +3294,34 @@ mod tests {
 
         update(&mut model, both(minutes(8), SleepTime::NEVER));
         assert_eq!(last(&model), [minutes(8), minutes(20)]);
+    }
+
+    #[test]
+    fn stored_light_is_in_view_only_while_its_tab_is_seen() {
+        let states = crate::sample::SampleState::ALL.into_iter();
+        let mut views = states.flat_map(crate::sample::devices_in);
+        let is_onionite = |view: &DeviceView| view.info.name == "ALU104 Onionite";
+        let onionite = views.find(is_onionite).unwrap();
+        let key = onionite.key;
+        let tabs = device_tabs(&onionite);
+        let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
+        let mut model = model_with(onionite.clone());
+        model.selected_tab = tab(DeviceTab::Lighting);
+        assert_eq!(
+            stored_light_in_view(&model),
+            None,
+            "the window starts hidden"
+        );
+
+        update(&mut model, Msg::WindowVisible(true));
+        assert_eq!(stored_light_in_view(&model), None, "another window is used");
+        update(&mut model, Msg::WindowFocused(true));
+        assert_eq!(stored_light_in_view(&model), Some(key));
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Battery)));
+        assert_eq!(stored_light_in_view(&model), None);
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Lighting)));
+        update(&mut model, Msg::ShowPage(Page::Settings));
+        assert_eq!(stored_light_in_view(&model), None);
     }
 
     #[test]

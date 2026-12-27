@@ -130,23 +130,34 @@ window or the page.
 <!-- devices:sonix:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`) | battery, sleep time |
+| ALU104 Onionite | keyboard | wireless through its receiver (USB `0C45:FEFE`); cable (USB `0C45:80CC`) | battery, light, sleep time |
 <!-- devices:sonix:end -->
 
-The app has a page with the battery and the time after which the keyboard sleeps; the
-`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read them. The driver is
+These can be changed: the light and the time after which the keyboard sleeps. The battery is
+shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, and the tab
+"Lighting" chooses the effect, its speed, direction and color, and the brightness. The
+`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read all this. The driver is
 `mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
 matching place. Bluetooth is not supported yet: MyGearPanel shows the keyboard as not
-connected then, or does not list it. The light and the keys cannot be changed yet either.
+connected then, or does not list it. Not possible yet either: colors for single keys, other
+work for keys, and macros. The keyboard keeps what it has of these.
+
+Every change of the light makes the keyboard blink once. It does not tell its color, so
+MyGearPanel remembers the one that it has set last. While the light has one color and
+MyGearPanel has set none yet, the page asks for a color before anything else of the light can be
+changed. A color that was changed with Fn or on another computer is not noticed: the page
+shows the old one until you choose a color. Any other change of the light with Fn shows only
+when the page is opened again, the window is shown or the session is unlocked. A change on an
+open page before that may put the old light back.
 
 Only the white one (`WH` in the name of its receiver) was tested; other colors are found by
 the form of that name and must report the same product ID.
 
 While the keyboard sleeps it answers nothing. Its page then shows what it said last, and
-the sleep time can be changed again after any key was pressed.
+the light and the sleep time can be changed again after any key was pressed.
 
 The keyboard does not report its battery level, so MyGearPanel reads it when the keyboard
 connects or wakes up, when the window is shown or the session unlocked, and in between once a
@@ -156,9 +167,10 @@ that shows after the same time. The reads also tell that it fell asleep when it 
 it: after about a minute and a quarter, or 20 seconds with its page open. Asking does
 not keep it awake. In our one test on the cable the keyboard did not fall asleep.
 
-The keyboard stores its settings itself, so MyGearPanel reads them and does not save them
-again. Before the first change it saves once what the keyboard had stored, except for the
-color of the light and the macros, in `%APPDATA%\MyGearPanel\keyboard-backup-0c45-80cc.txt`.
+The keyboard stores its settings itself, so MyGearPanel reads them. It saves only the light that
+it has set last, for what the keyboard does not tell, and never sends it on its own. Before the
+first change it saves once what the keyboard had stored, except for the color of the light and
+the macros, in `%APPDATA%\MyGearPanel\keyboard-backup-0c45-80cc.txt`.
 There is one such file per model, so a second keyboard of the same model gets none.
 MyGearPanel cannot write the file back to the keyboard yet.
 

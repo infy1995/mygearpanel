@@ -278,16 +278,16 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             return vec![keyboard_with_light("on wave 100 3 right rainbow")];
         }
         SampleState::KeyboardLightColor => {
-            return vec![keyboard_with_light("on tilt 80 4 right 9933ff")];
+            return vec![keyboard_with_light("on tilt 75 4 right 9933ff")];
         }
         SampleState::KeyboardLightUnknown => {
             return vec![keyboard_with_light("on breathing 100 3 - unknown")];
         }
         SampleState::KeyboardLightOff => {
-            return vec![keyboard_with_light("off wave 60 3 right rainbow")];
+            return vec![keyboard_with_light("off wave 50 3 right rainbow")];
         }
         SampleState::KeyboardLightKeys => {
-            return vec![keyboard_with_light("on key_colors 60 3 - unknown")];
+            return vec![keyboard_with_light("on key_colors 50 3 - unknown")];
         }
         SampleState::KeyboardLightAsleep => {
             let mut keyboard = keyboard_with_light("on fountain 100 3 - unknown");

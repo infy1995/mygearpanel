@@ -320,7 +320,7 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
         ("keyboard-light-never-read", shown(never_read, Vec::new())),
         (
             "keyboard-light-of-another-kind",
-            light("on - 60 3 - 00ccff", Vec::new()),
+            light("on - 50 3 - 00ccff", Vec::new()),
         ),
         (
             "keyboard-light-rotating",

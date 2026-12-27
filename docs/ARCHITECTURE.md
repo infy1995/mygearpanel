@@ -439,7 +439,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   It reports when it wakes up, but not its level and not always that it falls asleep,
   so it is only asked for its level (`Question::Level`), and only while it is connected;
   any other read of the battery starts that time anew. Each question is one request
-  (`Device::try_battery`). A miss is followed by another 5 seconds later, so the
+  (`Device::try_battery`). For 30 seconds after the user came to the tab with
+  its light, or after that changed, the light is read right after the level, because
+  changes with Fn are not reported; not for longer, because that keeps it awake.
+  A miss is followed by another 5 seconds later, so the
   other devices never wait for three at once, and three misses in a row mean that it
   sleeps: on its receiver no timer runs then until it reports waking. On the cable, where
   it reports nothing, its handle stays and it is asked on at the same times, but at most
@@ -521,7 +524,14 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::control` whether MyGearPanel can run the keyboard
   (`Device::computer_control`). Only the second one brings colors for single keys,
-  profiles and effects; a layout alone brings a drawing that is only looked at. What
+  profiles and effects; a layout alone brings a drawing that is only looked at. A
+  keyboard that computes its effects itself (`LightingCapabilities::stored`) gets another tab
+  "Lighting" (`stored_light_page.rs`). It does not tell what its keys show, so the
+  drawing moves by our own pictures of these effects (`effects/stored.rs`, pure: the layout,
+  the light and the time give a picture), always with sample keys for those that follow the
+  keys. A control previews there and sends the whole light once, when it is let go, and
+  only if something differs, because the keyboard blinks at every write; only a click on a
+  color always sends, because it may have been changed elsewhere. What
   the keyboard has besides lights is told by `ControlCapabilities`: `typing` brings
   the effects that follow the keys and the indicator of Caps Lock, `keys` the tab
   "Keys" with the macros, and `shortcut_lock` the lock and its indicator.

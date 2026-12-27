@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Connection, Device, DeviceEvent, Error, MockTransport, Result, Setting, SettingKind,
-    SleepTime, Transport, WaitHandle, is_whole_backup,
+    Battery, BrightnessControl, Connection, Device, DeviceEvent, Error, LightingCapabilities,
+    MockTransport, Result, Setting, SettingKind, SleepTime, Transport, WaitHandle, is_whole_backup,
 };
-use mygearpanel_sonix::{Link, MODELS, SonixKeyboard, model_for};
+use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
 const LINKS: [Link; 2] = [Link::Receiver, Link::Cable];
 
@@ -275,13 +275,35 @@ fn keyboard_keeps_its_settings_and_reports_on_its_own() {
     let capabilities = keyboard.capabilities().unwrap();
 
     assert!(capabilities.battery);
-    assert_eq!(capabilities.lighting, None);
-    assert_eq!(keyboard.supported_settings(), [SettingKind::Sleep]);
     assert!(keyboard.keeps_settings());
     assert!(!keyboard.must_be_asked());
     assert!(keyboard.reports_waking());
     assert_eq!(keyboard.wait_handles(), [WaitHandle(7)]);
     assert_eq!(transport.requests(), []);
+}
+
+#[test]
+fn keyboard_offers_the_light_it_stores_and_its_layout_without_asking() {
+    let keyboards = [
+        connected(Link::Receiver).unwrap(),
+        connected(Link::Cable).unwrap(),
+        waiting().unwrap(),
+    ];
+    for (mut keyboard, transport) in keyboards {
+        let settings = [SettingKind::Sleep, SettingKind::StoredLight];
+        assert_eq!(keyboard.supported_settings(), settings);
+        // It is only changed as a whole, never like a light that a program runs.
+        let expected = LightingCapabilities {
+            static_color: false,
+            onboard: false,
+            brightness: BrightnessControl::None,
+            stored: Some(ONIONITE_LIGHT),
+        };
+        assert_eq!(keyboard.capabilities().unwrap().lighting, Some(expected));
+        assert_eq!(keyboard.keyboard_layout(), Some(&ALU104_LAYOUT));
+        assert!(keyboard.computer_control().is_none());
+        assert_eq!(transport.requests(), []);
+    }
 }
 
 #[test]
@@ -701,7 +723,7 @@ fn light_that_is_already_set_writes_nothing() {
     for (stored, text) in [
         (WAVE, "on wave 100 3 right rainbow"),
         (off, "off - 100 3 - rainbow"),
-        (off, "off wave 40 1 left rainbow"),
+        (off, "off wave 25 1 left rainbow"),
         (lighting(0x14, 1, 5, 3), "on key_colors 100 3 - unknown"),
     ] {
         let (mut keyboard, transport) = connected(Link::Cable).unwrap();

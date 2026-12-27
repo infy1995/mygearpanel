@@ -14,10 +14,13 @@ use crate::protocol::{Block, MODE_READ_KEY_COLORS, MODE_READ_OFF, check_len};
 const MODE_OFF: u8 = 0x00;
 /// Mode "key colors" in a write.
 const MODE_KEY_COLORS: u8 = 0x80;
-/// The brightness in percent of one level of the keyboard.
-const BRIGHTNESS_STEP: u8 = 20;
+/// The brightness in percent from one level of the keyboard to the next.
+const BRIGHTNESS_STEP: u8 = 25;
+/// The level of the brightness at which the keyboard is dark. The lowest one that
+/// Fn reaches.
+const DARK_LEVEL: u8 = 1;
 /// The highest level of the brightness.
-const MAX_LEVEL: u8 = Brightness::MAX / BRIGHTNESS_STEP;
+const MAX_LEVEL: u8 = level_of(Brightness::FULL);
 
 /// Directions of the effects that go sideways, the usual one first.
 const SIDEWAYS: &[Direction] = &[Direction::Right, Direction::Left];
@@ -80,12 +83,14 @@ pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
 pub fn decode_light(contents: &[u8]) -> Result<StoredLight> {
     check_len(Block::Lighting, contents)?;
     let mode = read_mode(contents[0]);
-    // Brightness 0 was not tried, but it cannot be a light.
     let effect = effect_of(mode);
+    let level = contents[9];
+    // A dark one gets the lowest brightness, because 0 is none.
+    let steps = level.clamp(DARK_LEVEL + 1, MAX_LEVEL) - DARK_LEVEL;
     Ok(StoredLight {
-        is_on: mode != MODE_READ_OFF && contents[9] != 0,
+        is_on: mode != MODE_READ_OFF && level > DARK_LEVEL,
         effect,
-        brightness: Brightness::new(contents[9].clamp(1, MAX_LEVEL) * BRIGHTNESS_STEP)?,
+        brightness: Brightness::new(steps * BRIGHTNESS_STEP)?,
         speed: LightSpeed::new(contents[10].clamp(LightSpeed::MIN, LightSpeed::MAX))?,
         direction: effect.and_then(|effect| direction_of(effect, contents[11])),
         color: if contents[8] == 1 {
@@ -121,7 +126,7 @@ pub fn with_light(current: &[u8], light: &StoredLight) -> Result<Vec<u8>> {
     changed[0] = MODE_OFF;
     if let Some(effect) = light.effect.filter(|_| light.is_on) {
         changed[0] = mode_of(effect);
-        changed[9] = light.brightness.get() / BRIGHTNESS_STEP;
+        changed[9] = level_of(light.brightness);
         changed[10] = light.speed.get();
         if let Some(direction) = light.direction {
             changed[11] = direction_byte(direction);
@@ -204,6 +209,11 @@ const fn read_mode(mode: u8) -> u8 {
     }
 }
 
+/// Returns the level of `brightness` in a read and a write.
+const fn level_of(brightness: Brightness) -> u8 {
+    DARK_LEVEL + brightness.get() / BRIGHTNESS_STEP
+}
+
 /// Returns the number of `direction`, the same in a read and a write.
 const fn direction_byte(direction: Direction) -> u8 {
     match direction {
@@ -281,7 +291,7 @@ mod tests {
     fn decode_light_reads_captured_blocks() {
         for (block, expected) in [
             (WAVE, "on wave 100 3 right rainbow"),
-            (changed(WAVE, &[(0, 5), (9, 3)]), "on snow 60 3 - rainbow"),
+            (changed(WAVE, &[(0, 5), (9, 3)]), "on snow 50 3 - rainbow"),
             (RED[1], "on static 100 3 - unknown"),
             (KEY_COLORS[1], "on key_colors 100 3 - unknown"),
             (OFF[1], "off - 100 3 - unknown"),
@@ -297,9 +307,11 @@ mod tests {
             (&[(0, 63), (8, 0)], "on - 100 3 - unknown"),
             (&[(0, 20), (11, 1)], "on key_colors 100 3 - rainbow"),
             // Dark, but the mode is told.
-            (&[(9, 0)], "off wave 20 3 right rainbow"),
-            (&[(0, 5), (8, 0), (9, 0)], "off snow 20 3 - unknown"),
-            (&[(0, 63), (9, 0)], "off - 20 3 - rainbow"),
+            (&[(9, 0)], "off wave 25 3 right rainbow"),
+            (&[(9, 1)], "off wave 25 3 right rainbow"),
+            (&[(9, 2)], "on wave 25 3 right rainbow"),
+            (&[(0, 5), (8, 0), (9, 0)], "off snow 25 3 - unknown"),
+            (&[(0, 63), (9, 0)], "off - 25 3 - rainbow"),
             (&[(9, 6), (10, 0)], "on wave 100 1 right rainbow"),
             (&[(9, 255), (10, 255)], "on wave 100 5 right rainbow"),
             (&[(8, 2)], "on wave 100 3 right unknown"),
@@ -369,31 +381,31 @@ mod tests {
     #[test]
     fn with_light_writes_the_number_and_direction_of_every_effect() {
         for (text, mode, direction) in [
-            ("static 40 2 -", 1, 0),
-            ("key_light 40 2 -", 2, 0),
-            ("key_dark 40 2 -", 3, 0),
-            ("stars 40 2 -", 4, 0),
-            ("snow 40 2 -", 5, 0),
-            ("colorful 40 2 -", 6, 0),
-            ("breathing 40 2 -", 7, 0),
-            ("color_cycle 40 2 -", 8, 0),
-            ("fountain 40 2 -", 9, 0),
-            ("curtain 40 2 down", 10, 0),
-            ("curtain 40 2 up", 10, 1),
-            ("wave 40 2 right", 11, 0),
-            ("wave 40 2 left", 11, 1),
-            ("rotating 40 2 right", 12, 0),
-            ("rotating 40 2 left", 12, 1),
-            ("explode 40 2 -", 13, 0),
-            ("launch 40 2 -", 14, 0),
-            ("rings 40 2 -", 15, 0),
-            ("flowing 40 2 right", 16, 0),
-            ("flowing 40 2 left", 16, 1),
-            ("pulsating 40 2 -", 17, 0),
-            ("tilt 40 2 right", 18, 0),
-            ("tilt 40 2 left", 18, 1),
-            ("shuttle 40 2 -", 19, 0),
-            ("key_colors 40 2 -", 0x80, 0),
+            ("static 25 2 -", 1, 0),
+            ("key_light 25 2 -", 2, 0),
+            ("key_dark 25 2 -", 3, 0),
+            ("stars 25 2 -", 4, 0),
+            ("snow 25 2 -", 5, 0),
+            ("colorful 25 2 -", 6, 0),
+            ("breathing 25 2 -", 7, 0),
+            ("color_cycle 25 2 -", 8, 0),
+            ("fountain 25 2 -", 9, 0),
+            ("curtain 25 2 down", 10, 0),
+            ("curtain 25 2 up", 10, 1),
+            ("wave 25 2 right", 11, 0),
+            ("wave 25 2 left", 11, 1),
+            ("rotating 25 2 right", 12, 0),
+            ("rotating 25 2 left", 12, 1),
+            ("explode 25 2 -", 13, 0),
+            ("launch 25 2 -", 14, 0),
+            ("rings 25 2 -", 15, 0),
+            ("flowing 25 2 right", 16, 0),
+            ("flowing 25 2 left", 16, 1),
+            ("pulsating 25 2 -", 17, 0),
+            ("tilt 25 2 right", 18, 0),
+            ("tilt 25 2 left", 18, 1),
+            ("shuttle 25 2 -", 19, 0),
+            ("key_colors 25 2 -", 0x80, 0),
         ] {
             let light = light(&format!("on {text} rainbow"));
             // An effect that is not in the table, with a direction of its own.
@@ -442,10 +454,10 @@ mod tests {
         // that the static color does not have.
         let current = changed(RED[1], &[(5, 1), (6, 2), (7, 3), (11, 1), (12, 4), (13, 5)]);
 
-        let same_effect = with_light(&current, &light("on static 20 1 - 010203")).unwrap();
-        let off = with_light(&current, &light("off static 20 1 - 010203")).unwrap();
+        let same_effect = with_light(&current, &light("on static 25 1 - 010203")).unwrap();
+        let off = with_light(&current, &light("off static 25 1 - 010203")).unwrap();
 
-        let expected = [1, 1, 2, 3, 0xFF, 1, 2, 3, 0, 1, 1, 1, 4, 5, 0xAA, 0x55];
+        let expected = [1, 1, 2, 3, 0xFF, 1, 2, 3, 0, 2, 1, 1, 4, 5, 0xAA, 0x55];
         assert_eq!(same_effect, expected);
         // Off keeps the brightness and speed for the next time.
         let expected = [0, 1, 2, 3, 0xFF, 1, 2, 3, 0, 5, 3, 1, 4, 5, 0xAA, 0x55];
@@ -470,7 +482,7 @@ mod tests {
     fn with_light_refuses_what_the_keyboard_does_not_take() {
         for text in [
             "on - 100 3 - rainbow",
-            "on wave 50 3 right rainbow",
+            "on wave 60 3 right rainbow",
             "on wave 0 3 right rainbow",
             "on wave 100 3 - rainbow",
             "on wave 100 3 up rainbow",

@@ -23,7 +23,8 @@
 //! How often a device is asked is its own choice ([`Device::ask_schedule`]). One
 //! that reports everything else, but not its level, has such times too, and is
 //! asked for the level ([`Question::Level`]) by the same rules, but only while it
-//! is connected.
+//! is connected. For a while after the page began to show the light it stores, that is
+//! read with the level.
 
 use std::time::{Duration, Instant};
 
@@ -748,6 +749,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.sync(index);
             }
             self.publish();
+        } else {
+            self.follow_stored_light(index);
         }
     }
 }
