@@ -80,7 +80,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
-    (recreating the render target when the graphics device is lost), turns
+    (recreating the render target when the graphics device is lost, and
+    holding nothing of the graphics while the window is hidden or minimized), turns
     mouse and keyboard messages into `InputEvent`s, renders a tree to a
     PNG file through WIC for `--screenshot`, and tells the Windows display
     language (`user_language`). It also keeps one copy of the app running per

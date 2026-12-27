@@ -12,7 +12,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory, ID2D1Factory,
     ID2D1HwndRenderTarget,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ValidateRect,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -25,30 +27,35 @@ pub(crate) const BASE_DPI: f32 = 96.0;
 
 /// Everything needed to paint one window with Direct2D.
 pub(crate) struct PaintTarget {
-    factory: ID2D1Factory,
-    /// Made at the first paint and again after the device was lost.
-    target: Option<ID2D1HwndRenderTarget>,
-    /// Pixel size and DPI the target was last set to.
-    target_size: (u32, u32, u32),
-    strokes: StrokeStyles,
+    /// Made at the first paint, and again after the device was lost or
+    /// [`PaintTarget::release`].
+    graphics: Option<Graphics>,
     text: TextSystem,
 }
 
+/// What Direct2D holds for one window. The factory keeps the graphics device
+/// alive, and with it the threads of its driver, so all of it goes at once.
+struct Graphics {
+    factory: ID2D1Factory,
+    target: ID2D1HwndRenderTarget,
+    /// Pixel size and DPI the target was last set to.
+    target_size: (u32, u32, u32),
+    /// They belong to `factory`.
+    strokes: StrokeStyles,
+}
+
 impl PaintTarget {
-    /// Creates the factories; the render target is made at the first paint.
+    /// Starts `DirectWrite`; Direct2D is only tried, and starts at the first
+    /// paint.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Windows`] if Direct2D or DirectWrite cannot start.
     pub(crate) fn new(theme: &Theme) -> Result<Self, Error> {
-        // SAFETY: plain factory creation without options.
-        let factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        create_factory()?;
         let text = TextSystem::new(&theme.fonts)?;
         Ok(Self {
-            factory,
-            target: None,
-            target_size: (0, 0, 0),
-            strokes: StrokeStyles::default(),
+            graphics: None,
             text,
         })
     }
@@ -60,7 +67,14 @@ impl PaintTarget {
 
     /// Whether the render target exists, so the window shows its last frame.
     pub(crate) fn has_target(&self) -> bool {
-        self.target.is_some()
+        self.graphics.is_some()
+    }
+
+    /// Gives back all that is held on the graphics card, for a window that
+    /// nobody sees. The next paint makes it again, which takes a moment, and
+    /// the NVIDIA driver keeps about 0.2 MiB and two handles of each round.
+    pub(crate) fn release(&mut self) {
+        self.graphics = None;
     }
 
     /// Answers `WM_PAINT` of `hwnd`: fills the client area with the
@@ -84,7 +98,7 @@ impl PaintTarget {
         if let Err(err) = self.render(hwnd, dpi, theme, draw)
             && err.code() == D2DERR_RECREATE_TARGET
         {
-            self.target = None;
+            self.release();
             invalidate(hwnd);
         }
         // SAFETY: pairs with BeginPaint above.
@@ -99,13 +113,23 @@ impl PaintTarget {
         draw: impl FnOnce(&mut dyn Canvas, Rect),
     ) -> windows::core::Result<()> {
         let (width, height) = client_pixels(hwnd);
-        let target = self.target_for(hwnd, width, height, dpi)?;
+        let graphics = match self.graphics.take() {
+            Some(graphics) => graphics.fitted(width, height, dpi),
+            None => Graphics::new(hwnd, width, height, dpi)?,
+        };
+        let graphics = self.graphics.insert(graphics);
+        let target = &graphics.target;
         let scale = dpi_scale(dpi);
         let size = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
         let area = Rect::from_origin_size(Point::default(), size);
         // SAFETY: starts drawing on our target; EndDraw below pairs with it.
         unsafe { target.BeginDraw() };
-        let canvas = D2dCanvas::new(&target, &self.factory, &mut self.strokes, &mut self.text);
+        let canvas = D2dCanvas::new(
+            target,
+            &graphics.factory,
+            &mut graphics.strokes,
+            &mut self.text,
+        );
         if let Ok(mut canvas) = canvas {
             canvas.fill_rect(area, 0.0, Fill::Solid(theme.colors.background));
             draw(&mut canvas, area);
@@ -113,30 +137,14 @@ impl PaintTarget {
         // SAFETY: pairs with BeginDraw above; no tags wanted.
         unsafe { target.EndDraw(None, None) }
     }
+}
 
-    /// Returns the render target of `hwnd`, made or fitted to the client
-    /// size `width` × `height` pixels at `dpi`.
-    fn target_for(
-        &mut self,
-        hwnd: HWND,
-        width: u32,
-        height: u32,
-        dpi: u32,
-    ) -> windows::core::Result<ID2D1HwndRenderTarget> {
-        let dpi_f = f32::from(u16::try_from(dpi).unwrap_or(96));
-        if let Some(target) = &self.target {
-            if self.target_size != (width, height, dpi) {
-                // SAFETY: plain setter on our render target.
-                unsafe { target.SetDpi(dpi_f, dpi_f) };
-                let size = D2D_SIZE_U { width, height };
-                // A failure here shows up again in EndDraw, which recreates
-                // the target.
-                // SAFETY: `size` outlives the call.
-                let _ = unsafe { target.Resize(&raw const size) };
-                self.target_size = (width, height, dpi);
-            }
-            return Ok(target.clone());
-        }
+impl Graphics {
+    /// Starts Direct2D for `hwnd` with a client area of `width` × `height`
+    /// pixels at `dpi`.
+    fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> windows::core::Result<Self> {
+        let factory = create_factory()?;
+        let dpi_f = dpi_f32(dpi);
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
             dpiX: dpi_f,
             dpiY: dpi_f,
@@ -149,19 +157,54 @@ impl PaintTarget {
         };
         // SAFETY: both property structs outlive the call.
         let target = unsafe {
-            self.factory
-                .CreateHwndRenderTarget(&raw const properties, &raw const hwnd_properties)?
+            factory.CreateHwndRenderTarget(&raw const properties, &raw const hwnd_properties)?
         };
-        self.target = Some(target.clone());
-        self.target_size = (width, height, dpi);
-        Ok(target)
+        Ok(Self {
+            factory,
+            target,
+            target_size: (width, height, dpi),
+            strokes: StrokeStyles::default(),
+        })
     }
+
+    /// Returns the graphics with the target fitted to `width` × `height` pixels
+    /// at `dpi`.
+    fn fitted(mut self, width: u32, height: u32, dpi: u32) -> Self {
+        if self.target_size != (width, height, dpi) {
+            let dpi_f = dpi_f32(dpi);
+            // SAFETY: plain setter on our render target.
+            unsafe { self.target.SetDpi(dpi_f, dpi_f) };
+            let size = D2D_SIZE_U { width, height };
+            // A failure here shows up again in EndDraw, which recreates
+            // the target.
+            // SAFETY: `size` outlives the call.
+            let _ = unsafe { self.target.Resize(&raw const size) };
+            self.target_size = (width, height, dpi);
+        }
+        self
+    }
+}
+
+fn create_factory() -> windows::core::Result<ID2D1Factory> {
+    // SAFETY: plain factory creation without options.
+    unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+}
+
+fn dpi_f32(dpi: u32) -> f32 {
+    f32::from(u16::try_from(dpi).unwrap_or(96))
 }
 
 /// Asks Windows to paint the whole window soon.
 pub(crate) fn invalidate(hwnd: HWND) {
     // SAFETY: `hwnd` is our window; no rectangle means everything.
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+}
+
+/// Tells Windows that `hwnd` needs no paint, so that `WM_PAINT` does not come
+/// again.
+pub(crate) fn validate(hwnd: HWND) {
+    // SAFETY: `hwnd` is our window; no rectangle means everything.
+    let _ = unsafe { ValidateRect(Some(hwnd), None) };
 }
 
 /// Returns the client area size in pixels.
@@ -207,6 +250,9 @@ pub(crate) fn dips_to_pixels(dips: f32, scale: f32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_ui::canvas::Stroke;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+
     use super::*;
 
     #[test]
@@ -219,5 +265,29 @@ mod tests {
     fn dpi_scale_is_one_at_base_dpi() {
         assert!((dpi_scale(96) - 1.0).abs() < f32::EPSILON);
         assert!((dpi_scale(144) - 1.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn release_gives_all_back_and_the_next_frame_draws_again() {
+        let theme = Theme::dark();
+        let mut painter = PaintTarget::new(&theme).unwrap();
+        assert!(!painter.has_target());
+        let hwnd = crate::window::hidden_window();
+        for _ in 0..3 {
+            // A style of a factory that is gone would fail the frame.
+            let drawn = painter.render(hwnd, 96, &theme, |canvas, _| {
+                let (from, to) = (Point::new(5.0, 5.0), Point::new(50.0, 5.0));
+                let stroke = Stroke::solid(theme.colors.accent, 3.0).rounded();
+                canvas.polyline(&[from, to], stroke);
+            });
+            assert!(drawn.is_ok(), "{drawn:?}");
+            assert!(painter.has_target());
+
+            painter.release();
+
+            assert!(!painter.has_target());
+        }
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 }

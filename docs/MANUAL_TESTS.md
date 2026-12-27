@@ -544,6 +544,13 @@ still to be done by hand.
       load with it, and that it falls to 0 % on another tab and with the window minimized.
       Another receiver or keyboard with the vendor ID `0C45`, if there is one, is not listed.
 
+46. **The window gives its graphics back.** Close the window and open it from the
+    tray; minimize it and restore it from the taskbar and with Win+D; do both after
+    moving it to a second screen, and after locking the computer and after its sleep
+    with the window closed. It is never white (its dark background may show for a
+    moment), nothing is missing, and the taskbar still shows its preview while it is
+    minimized. What it costs: `scripts/usage-check.ps1`.
+
 ## Results
 
 Run on 2026-12-20 and 2026-12-21. "Sandbox" is a clean Windows 11 in Windows
