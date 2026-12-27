@@ -309,6 +309,8 @@ pub(crate) const fn capabilities() -> Capabilities {
             brightness: BrightnessControl::None,
             stored: Some(ONIONITE_LIGHT),
         }),
+        key_pairs: None,
+        debounce_levels: None,
         level_steps: Vec::new(),
         equalizers: Vec::new(),
     }

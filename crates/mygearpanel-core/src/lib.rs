@@ -5,10 +5,11 @@
 //!
 //! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
 //!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`], [`Direction`],
-//!   [`SleepTime`]): *what* can be changed on a device,
+//!   [`SleepTime`], [`DebounceLevel`]): *what* can be changed on a device,
 //! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
 //!   setting,
 //! - [`KeyColors`]: the colors of single keys that a keyboard stores,
+//! - [`KeyPairs`]: the pairs of keys that cancel each other, which a keyboard stores,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
 //!   and its keys where it hands them over,
@@ -35,6 +36,7 @@ mod device;
 mod error;
 mod headset;
 mod key_colors;
+mod key_pairs;
 mod keyboard;
 mod setting;
 mod stored_light;
@@ -55,12 +57,13 @@ pub use headset::{
     MuteLedBrightness, WheelFunction,
 };
 pub use key_colors::KeyColors;
+pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairOutcome, PairRule};
 pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };
 pub use setting::{
-    Brightness, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting, SettingKind,
-    SleepTime,
+    Brightness, DebounceLevel, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting,
+    SettingKind, SleepTime,
 };
 pub use stored_light::{
     EffectOptions, LightSpeed, StoredColor, StoredEffect, StoredEffects, StoredLight,

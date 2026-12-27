@@ -148,6 +148,8 @@ impl<T: Transport> LogitechMouse<T> {
                 battery: false,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -294,6 +296,8 @@ impl<T: Transport> LogitechMouse<T> {
             battery: self.features.battery.is_some(),
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         };
@@ -534,6 +538,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::Debounce(_)
             | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
@@ -575,6 +580,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::Lighting
             | SettingKind::Brightness
             | SettingKind::Sleep
+            | SettingKind::Debounce
             | SettingKind::StoredLight
             | SettingKind::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }

@@ -44,7 +44,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use mygearpanel_core::{
-    Brightness, Connection, Dpi, Equalizer, PollingRate, Setting, SettingKind, SleepTime,
+    Brightness, Connection, DebounceLevel, Dpi, Equalizer, PollingRate, Setting, SettingKind,
+    SleepTime,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
@@ -322,6 +323,7 @@ const fn kind_name(kind: SettingKind) -> &'static str {
         SettingKind::Lighting => "lighting",
         SettingKind::Brightness => "brightness",
         SettingKind::Sleep => "sleep",
+        SettingKind::Debounce => "debounce",
         SettingKind::StoredLight => "stored_light",
         SettingKind::Headset(_) => "headset",
     }
@@ -371,6 +373,7 @@ fn value_text(setting: Setting) -> String {
         Setting::Sleep(time) => time
             .minutes()
             .map_or_else(|| SLEEP_NEVER.to_owned(), |minutes| minutes.to_string()),
+        Setting::Debounce(level) => level.to_string(),
         Setting::StoredLight(light) => light.to_string(),
         // Never in the store, see `SettingsStore::set`.
         Setting::Headset(_) => String::new(),
@@ -449,6 +452,7 @@ fn kind_from_name(name: &str) -> Option<SettingKind> {
         SettingKind::Lighting,
         SettingKind::Brightness,
         SettingKind::Sleep,
+        SettingKind::Debounce,
         SettingKind::StoredLight,
     ]
     .into_iter()
@@ -489,6 +493,9 @@ fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
         SettingKind::Sleep => SleepTime::after_minutes(value.parse().ok()?)
             .ok()
             .map(Setting::Sleep),
+        SettingKind::Debounce => DebounceLevel::new(value.parse().ok()?)
+            .ok()
+            .map(Setting::Debounce),
         SettingKind::StoredLight => value.parse().ok().map(Setting::StoredLight),
         // Never in the file, see `SettingsStore::set`.
         SettingKind::Headset(_) => None,
@@ -672,6 +679,8 @@ mod tests {
         );
         let sleep = Setting::Sleep(SleepTime::after_minutes(5).unwrap());
         store.set(keyboard, sleep, None);
+        let debounce = Setting::Debounce(DebounceLevel::new(4).unwrap());
+        store.set(keyboard, debounce, None);
         let light = Setting::StoredLight("on wave 100 3 right 00ccff".parse().unwrap());
         store.set(keyboard, light, None);
 
@@ -697,6 +706,10 @@ mod tests {
             Some(Setting::Brightness(Brightness::new(75).unwrap()))
         );
         assert_eq!(loaded.get(keyboard, SettingKind::Sleep, None), Some(sleep));
+        assert_eq!(
+            loaded.get(keyboard, SettingKind::Debounce, None),
+            Some(debounce)
+        );
         assert_eq!(
             loaded.get(keyboard, SettingKind::StoredLight, None),
             Some(light)
@@ -731,6 +744,18 @@ mod tests {
         );
         assert_eq!(value_text(Setting::Sleep(SleepTime::NEVER)), "never");
         for bad in ["0", "31", "300", "soon"] {
+            assert!(parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn debounce_level_is_read_as_its_number() {
+        let parse = |value| parse_value(SettingKind::Debounce, value);
+        let highest = Setting::Debounce(DebounceLevel::new(5).unwrap());
+
+        assert_eq!(parse("5"), Some(highest));
+        assert_eq!(value_text(highest), "5");
+        for bad in ["0", "6", "300", "fast"] {
             assert!(parse(bad).is_none(), "{bad}");
         }
     }

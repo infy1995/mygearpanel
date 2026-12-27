@@ -149,6 +149,7 @@ pub(crate) const PL: Strings = Strings {
     setting_lighting: "podświetlenie",
     setting_brightness: "jasność",
     setting_sleep: "czas usypiania",
+    setting_debounce: "filtr drgań",
     setting_stored_light: "efekt podświetlenia",
     setting_key_colors: "kolory klawiszy",
     setting_all: "wszystkie ustawienia",

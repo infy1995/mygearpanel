@@ -35,8 +35,8 @@ COMMANDS:
                     Read a setting of the first device that supports it, or
                     of the one with these IDs (list shows them):
                     dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
-                    sleep (can only be read, not set) or battery (only of
-                    a mouse; list shows it for every device)
+                    sleep, debounce (both can only be read, not set) or
+                    battery (only of a mouse; list shows it for every device)
     set <SETTING> <VALUE> [--device <VID:PID>]
                     Change a setting of the first device that supports it, or
                     of the one with these IDs:
@@ -63,7 +63,7 @@ OPTIONS:
 
 /// The settings `get` and `set` know, as typed on the command line.
 const SETTING_NAMES: &str =
-    "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness, sleep or battery";
+    "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness, sleep, debounce or battery";
 
 /// Errors the CLI reports to the user.
 #[derive(Debug, PartialEq, Eq)]
@@ -350,6 +350,7 @@ fn parse_get(args: &[String]) -> Result<Query, CliError> {
         "lighting" => Ok(Query::Setting(SettingKind::Lighting)),
         "brightness" => Ok(Query::Setting(SettingKind::Brightness)),
         "sleep" => Ok(Query::Setting(SettingKind::Sleep)),
+        "debounce" => Ok(Query::Setting(SettingKind::Debounce)),
         "battery" => Ok(Query::Battery),
         other => Err(unknown_setting(other)),
     }
@@ -388,6 +389,11 @@ fn parse_set(args: &[String]) -> Result<SetRequest, CliError> {
         ["sleep", ..] => {
             return Err(CliError::Usage(
                 "sleep can only be read here; change the sleep time in the app".to_owned(),
+            ));
+        }
+        ["debounce", ..] => {
+            return Err(CliError::Usage(
+                "debounce can only be read here; change the debounce level in the app".to_owned(),
             ));
         }
         ["dpi-xy", ..] => {
@@ -632,6 +638,7 @@ fn format_setting(setting: Setting) -> String {
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.to_string(),
         Setting::Sleep(time) => time.to_string(),
+        Setting::Debounce(level) => level.to_string(),
         Setting::StoredLight(light) => light.to_string(),
         // No command reads or changes a headset setting yet.
         Setting::Headset(setting) => format!("{setting:?}"),
@@ -651,7 +658,9 @@ fn format_battery(battery: Battery) -> String {
 mod tests {
     use std::cell::Cell;
 
-    use mygearpanel_core::{Capabilities, DeviceEvent, DeviceInfo, DeviceKind, SleepTime};
+    use mygearpanel_core::{
+        Capabilities, DebounceLevel, DeviceEvent, DeviceInfo, DeviceKind, SleepTime,
+    };
 
     use super::*;
 
@@ -730,6 +739,8 @@ mod tests {
                 battery: true,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -1011,6 +1022,7 @@ mod tests {
             "lighting",
             "brightness",
             "sleep",
+            "debounce",
             "battery",
         ];
 
@@ -1026,6 +1038,7 @@ mod tests {
                 Query::Setting(SettingKind::Lighting),
                 Query::Setting(SettingKind::Brightness),
                 Query::Setting(SettingKind::Sleep),
+                Query::Setting(SettingKind::Debounce),
                 Query::Battery,
             ]
         );
@@ -1146,6 +1159,8 @@ mod tests {
                     },
                     stored: None,
                 }),
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -1235,7 +1250,8 @@ mod tests {
         assert_eq!(hardware_log.lock().unwrap().len(), 1);
     }
 
-    /// A keyboard that stores its sleep time and its light itself.
+    /// A keyboard that stores its sleep time, its debounce level (2) and its light
+    /// itself.
     struct StoringKeyboard {
         info: DeviceInfo,
         time: std::sync::Arc<std::sync::Mutex<SleepTime>>,
@@ -1248,7 +1264,11 @@ mod tests {
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
-            &[SettingKind::Sleep, SettingKind::StoredLight]
+            &[
+                SettingKind::Sleep,
+                SettingKind::Debounce,
+                SettingKind::StoredLight,
+            ]
         }
 
         fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
@@ -1269,6 +1289,7 @@ mod tests {
         fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
             match kind {
                 SettingKind::Sleep => Ok(Some(Setting::Sleep(*self.time.lock().unwrap()))),
+                SettingKind::Debounce => DebounceLevel::new(2).map(Setting::Debounce).map(Some),
                 SettingKind::StoredLight => self.light.parse().map(Setting::StoredLight).map(Some),
                 other => Err(mygearpanel_core::Error::UnsupportedSetting(other)),
             }
@@ -1313,6 +1334,30 @@ mod tests {
             assert!(err.to_string().contains("in the app"), "{err}");
         }
         assert_eq!(*time.lock().unwrap(), three);
+    }
+
+    #[test]
+    fn run_get_debounce_prints_the_level_and_set_debounce_is_refused() {
+        let keyboard = || -> Devices {
+            vec![Box::new(StoringKeyboard {
+                info: DeviceInfo {
+                    vendor_id: 0x0C45,
+                    product_id: 0x80CC,
+                    name: "Test Keyboard".to_owned(),
+                    kind: DeviceKind::Keyboard,
+                },
+                time: std::sync::Arc::new(std::sync::Mutex::new(SleepTime::NEVER)),
+                light: "off - 100 3 - unknown",
+            })]
+        };
+
+        assert_eq!(run(["get", "debounce"], keyboard), Ok("2".to_owned()));
+        for text in ["set debounce 3", "set debounce"] {
+            let err = run(words(text), || panic!("no device is needed")).unwrap_err();
+
+            assert_eq!(err.exit_code(), ExitCode::from(2), "{text:?}");
+            assert!(err.to_string().contains("in the app"), "{err}");
+        }
     }
 
     #[test]

@@ -63,7 +63,7 @@ Without a device it prints `No supported devices found.`
 ### `mygearpanel-cli get <SETTING> [--device <VID:PID>]`
 
 Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
-`brightness`, `sleep` or `battery`.
+`brightness`, `sleep`, `debounce` or `battery`.
 
 ```text
 > mygearpanel-cli get dpi
@@ -79,7 +79,8 @@ medium
 ```
 
 `sleep` is the time without typing after which a keyboard sleeps: `3 min`, or
-`never`. A charging battery shows as `92%, charging`. A mouse that
+`never`. `debounce` is the level of a keyboard's filter for bouncing switches, a number
+from 1 to 5. A charging battery shows as `92%, charging`. A mouse that
 only tells whether its battery is low, good or full shows `unknown`. Write-only settings (such as
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
@@ -129,8 +130,8 @@ Apex Pro, where brightness scales static RGB colors in software,
 `mygearpanel-cli set brightness 80` exits with code 1 and asks you to pass color
 and brightness together with `mygearpanel-cli set lighting rrggbb <percent>`.
 
-The sleep time of a keyboard can be read but not set:
-`mygearpanel-cli set sleep 5` exits with code 2. The keyboard stores it, and only
+The sleep time and the debounce level of a keyboard can be read but not set:
+`mygearpanel-cli set sleep 5` exits with code 2. The keyboard stores them, and only
 the app saves a backup of the stored settings before it changes them. For the same
 reason `set lighting` leaves out a keyboard that stores its light (the ALU104
 Onionite); without another device it exits with code 1.

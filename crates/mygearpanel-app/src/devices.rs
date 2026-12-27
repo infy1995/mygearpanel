@@ -64,9 +64,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo,
-    Equalizer, Error, KeyColors, KeyboardLayout, Lighting, PartId, Setting, SettingKind,
-    WaitHandle,
+    Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
+    DeviceInfo, Equalizer, Error, KeyColors, KeyboardLayout, Lighting, PartId, Setting,
+    SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -2056,6 +2056,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::Debounce(_)
             | Setting::StoredLight(_)
             | Setting::Headset(_) => None,
         }
@@ -2188,6 +2189,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.mark_battery_oleds_dirty();
                 self.publish();
             }
+            // No page shows the pairs yet.
+            Ok(Some(DeviceEvent::PairsSwitched(_))) => {}
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
                 if self.slots[index].kept.is_some() {
                     self.keep(index, setting);
@@ -3316,6 +3319,7 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         | SettingKind::Lighting
         | SettingKind::Brightness
         | SettingKind::Sleep
+        | SettingKind::Debounce
         | SettingKind::StoredLight
         | SettingKind::Headset(_) => None,
     }
@@ -3409,6 +3413,7 @@ fn check(
             }
             return Err(Error::UnsupportedSetting(kind));
         }
+        Setting::Debounce(level) => return check_debounce(level, capabilities.debounce_levels),
         Setting::StoredLight(light) => {
             let Some(stored) = capabilities.lighting.and_then(|caps| caps.stored) else {
                 return Err(Error::UnsupportedSetting(kind));
@@ -3420,6 +3425,19 @@ fn check(
         return Err(Error::UnsupportedSetting(kind));
     };
     dpis.into_iter().try_for_each(|dpi| range.check(kind, dpi))
+}
+
+/// Checks that a device with `levels` debounce levels has `level`.
+fn check_debounce(level: DebounceLevel, levels: Option<u8>) -> mygearpanel_core::Result<()> {
+    let kind = SettingKind::Debounce;
+    match levels {
+        None => Err(Error::UnsupportedSetting(kind)),
+        Some(levels) if level.get() > levels => Err(Error::InvalidValue {
+            setting: kind,
+            reason: format!("{level} is above the {levels} levels of the device"),
+        }),
+        Some(_) => Ok(()),
+    }
 }
 
 /// Tells whether a device that is held on `held` has moved, because it was `found`
@@ -3622,6 +3640,8 @@ mod tests {
                     battery: false,
                     oled: None,
                     lighting: None,
+                    key_pairs: None,
+                    debounce_levels: None,
                     level_steps: Vec::new(),
                     equalizers: Vec::new(),
                 });
@@ -3650,6 +3670,8 @@ mod tests {
                 battery: true,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -3814,6 +3836,8 @@ mod tests {
                     height: 40,
                 }),
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -7695,6 +7719,8 @@ mod tests {
                     brightness: mygearpanel_core::BrightnessControl::StaticColorOnly,
                     stored: None,
                 }),
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -7942,6 +7968,8 @@ mod tests {
                 battery: true,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -8638,6 +8666,8 @@ mod tests {
                     brightness: mygearpanel_core::BrightnessControl::Independent,
                     stored: None,
                 }),
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -8893,6 +8923,34 @@ mod tests {
             Err(Error::UnsupportedSetting(SettingKind::Sleep))
         ));
         assert_eq!(scope(SettingKind::Sleep, Connection::Wireless), None);
+    }
+
+    #[test]
+    fn check_accepts_only_a_debounce_level_that_the_device_has() {
+        let level = |level| Setting::Debounce(DebounceLevel::new(level).unwrap());
+        let kinds = [SettingKind::Debounce];
+        let state = Arc::new(Mutex::new(KeptState::default()));
+        let mut capabilities = kept_keyboard(&state).capabilities().unwrap();
+        let without = check(level(1), &capabilities, &kinds);
+        capabilities.debounce_levels = Some(3);
+
+        assert!(matches!(
+            without,
+            Err(Error::UnsupportedSetting(SettingKind::Debounce))
+        ));
+        assert!(matches!(
+            check(level(1), &capabilities, &[SettingKind::Sleep]),
+            Err(Error::UnsupportedSetting(SettingKind::Debounce))
+        ));
+        assert!(check(level(3), &capabilities, &kinds).is_ok());
+        assert!(matches!(
+            check(level(4), &capabilities, &kinds),
+            Err(Error::InvalidValue {
+                setting: SettingKind::Debounce,
+                ..
+            })
+        ));
+        assert_eq!(scope(SettingKind::Debounce, Connection::Wireless), None);
     }
 
     #[test]
@@ -12823,6 +12881,8 @@ mod tests {
                         ..STORED_EFFECTS
                     }),
                 }),
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })
@@ -14314,6 +14374,8 @@ mod tests {
                 battery: false,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: vec![mygearpanel_core::EqualizerSpec {
                     equalizer: Equalizer::Game,
@@ -16125,6 +16187,8 @@ mod tests {
             battery: true,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: vec![mygearpanel_core::EqualizerSpec {
                 equalizer: mygearpanel_core::Equalizer::Game,
@@ -16261,6 +16325,8 @@ mod tests {
                 battery: true,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             })

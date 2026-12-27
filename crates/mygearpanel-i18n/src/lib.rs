@@ -476,6 +476,7 @@ mod tests {
                 strings.sleep_help,
                 strings.sleep_never_hint,
                 strings.setting_sleep,
+                strings.setting_debounce,
                 strings.setting_stored_light,
                 strings.setting_key_colors,
                 strings.in_use,

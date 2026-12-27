@@ -112,6 +112,8 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
                 battery: model.battery,
                 oled: model.oled,
                 lighting: model.lighting,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -182,6 +184,7 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Sleep(_)
+            | Setting::Debounce(_)
             | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
@@ -702,6 +705,8 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
             battery: self.has_battery,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: vec![
                 (HeadsetSettingKind::MicSensitivity, 7),
                 (HeadsetSettingKind::MicMonitoring, 3),

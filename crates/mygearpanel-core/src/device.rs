@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors,
-    KeyboardLayout, Result, Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors, KeyPair,
+    KeyPairs, KeyboardLayout, PairOutcome, PartId, Result, Setting, SettingKind, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -68,6 +68,10 @@ pub enum DeviceEvent {
     /// A setting changed on the device itself (for example the microphone
     /// mute button on a headset).
     SettingChanged(Setting),
+    /// All [pairs of keys](KeyPairs) were switched on (`true`) or off on the
+    /// device itself. While they are off, their keys type as usual, although the
+    /// pairs stay stored.
+    PairsSwitched(bool),
     /// The user pressed a button or turned the wheel of a device the computer
     /// controls ([`Device::computer_control`]).
     Input(InputEvent),
@@ -341,6 +345,50 @@ pub trait Device {
         Err(no_key_colors())
     }
 
+    /// Reads the pairs of keys that a keyboard stores
+    /// ([`Capabilities::key_pairs`]). Whether they are switched on is not told
+    /// here, only by [`DeviceEvent::PairsSwitched`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if the device stores none, which is the
+    /// default, or a transport/protocol error if talking to it fails.
+    fn key_pairs(&mut self) -> Result<KeyPairs> {
+        Err(no_key_pairs())
+    }
+
+    /// Stores `pair` on its two keys and changes no other key. The keys are read
+    /// again first, and nothing is written if they hold the pair already, in either
+    /// order.
+    ///
+    /// Returns [`PairOutcome::ChangedMeanwhile`] if one of them belongs to another
+    /// pair or is [taken](KeyPairs::taken) by then, or if there is no room for one
+    /// more pair.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if both keys are the
+    /// same one, if one of them can never be in a pair, or if the device stores no
+    /// pairs, which is the default. Returns a transport/protocol error if talking to
+    /// it fails; it may have stored [half of the pair](KeyPairs::halves) then.
+    fn set_key_pair(&mut self, _pair: &KeyPair) -> Result<PairOutcome> {
+        Err(no_key_pairs())
+    }
+
+    /// Makes `first` and `second`, a pair or [half of one](KeyPairs::halves), plain
+    /// keys again and changes no other key. Only a key that holds the pair is
+    /// changed, and nothing is written if both are plain already.
+    ///
+    /// Returns [`PairOutcome::ChangedMeanwhile`] if none of them holds the pair and
+    /// one belongs to another pair or is [taken](KeyPairs::taken) by then.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::set_key_pair`].
+    fn separate_keys(&mut self, _first: PartId, _second: PartId) -> Result<PairOutcome> {
+        Err(no_key_pairs())
+    }
+
     /// Returns the control over the lights of the device, and over what else it
     /// says ([`ComputerControl::control_capabilities`]), or `None` if a program
     /// cannot take it. The default has none.
@@ -454,5 +502,12 @@ pub trait Device {
 fn no_key_colors() -> Error {
     Error::Protocol {
         message: "the device stores no key colors".to_owned(),
+    }
+}
+
+/// Returns the error of a device that stores no pairs of keys.
+fn no_key_pairs() -> Error {
+    Error::Protocol {
+        message: "the device stores no key pairs".to_owned(),
     }
 }

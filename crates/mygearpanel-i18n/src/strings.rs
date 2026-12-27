@@ -347,6 +347,8 @@ pub struct Strings {
     pub setting_brightness: &'static str,
     /// A setting, as named in failure messages: "sleep time".
     pub setting_sleep: &'static str,
+    /// A setting, as named in failure messages: "debounce level".
+    pub setting_debounce: &'static str,
     /// A setting, as named in failure messages: "light effect".
     pub setting_stored_light: &'static str,
     /// The colors of single keys, as named in failure messages: "key colors".

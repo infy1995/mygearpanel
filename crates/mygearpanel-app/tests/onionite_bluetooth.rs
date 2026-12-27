@@ -110,6 +110,8 @@ impl Device for Other {
             battery: true,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         })

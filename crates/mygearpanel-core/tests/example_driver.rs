@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Dpi, Error,
-    KeyColors, MockTransport, PartId, PollingRate, Result, RgbColor, Setting, SettingKind,
-    Transport, WaitHandle,
+    KeyColors, KeyPair, MockTransport, PairRule, PartId, PollingRate, Result, RgbColor, Setting,
+    SettingKind, Transport, WaitHandle,
 };
 
 const TIMEOUT: Duration = Duration::from_millis(100);
@@ -74,6 +74,7 @@ impl<T: Transport> Device for ExampleMouse<T> {
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::Debounce(_)
             | Setting::StoredLight(_)
             | Setting::Headset(_)) => Err(Error::UnsupportedSetting(other.kind())),
         }
@@ -90,6 +91,8 @@ impl<T: Transport> Device for ExampleMouse<T> {
             battery: false,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         })
@@ -210,5 +213,26 @@ fn key_colors_of_a_device_that_stores_none_are_a_protocol_error_without_io() {
         matches!(changed, Err(Error::Protocol { .. })),
         "{changed:?}"
     );
+    assert_eq!(mouse.transport.written().len(), 0, "nothing may be sent");
+}
+
+#[test]
+fn key_pairs_of_a_device_that_stores_none_are_a_protocol_error_without_io() {
+    let mut mouse = ExampleMouse::new(MockTransport::new());
+    let pair = KeyPair {
+        first: PartId(4),
+        second: PartId(7),
+        rule: PairRule::Latest,
+    };
+
+    let results = [
+        mouse.key_pairs().map(|_| ()),
+        mouse.set_key_pair(&pair).map(|_| ()),
+        mouse.separate_keys(pair.first, pair.second).map(|_| ()),
+    ];
+
+    for result in results {
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+    }
     assert_eq!(mouse.transport.written().len(), 0, "nothing may be sent");
 }

@@ -1420,6 +1420,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
         | Setting::Lighting(_)
         | Setting::Brightness(_)
         | Setting::Sleep(_)
+        | Setting::Debounce(_)
         | Setting::StoredLight(_)
         | Setting::Headset(_) => {
             return Effect::ApplySetting(device, setting);
@@ -1480,8 +1481,11 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
             model.pending_headset.push((device, setting));
         }
-        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
-        }
+        Setting::Dpi(_)
+        | Setting::DpiXy { .. }
+        | Setting::PollingRate(_)
+        | Setting::LiftOff(_)
+        | Setting::Debounce(_) => {}
     }
     Effect::ApplySetting(device, setting)
 }
@@ -3140,6 +3144,8 @@ mod tests {
                 battery: false,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -3272,6 +3278,8 @@ mod tests {
                 battery: true,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -3375,6 +3383,8 @@ mod tests {
                     height: 40,
                 }),
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -3461,6 +3471,8 @@ mod tests {
                     height: 40,
                 }),
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -4967,6 +4979,8 @@ mod tests {
                     brightness: mygearpanel_core::BrightnessControl::StaticColorOnly,
                     stored: None,
                 }),
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },
@@ -5026,6 +5040,8 @@ mod tests {
                 battery: false,
                 oled: None,
                 lighting: None,
+                key_pairs: None,
+                debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
             },

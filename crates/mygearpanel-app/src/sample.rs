@@ -31,6 +31,10 @@ use crate::settings_store::DeviceKey;
 
 /// Name of the sample mouse.
 pub(crate) const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
+/// Center frequency of each equalizer band of the sample headset, in hertz.
+const NOVA7_FREQUENCIES: [u16; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+/// The highest gain of each band, in tenths of a decibel.
+const NOVA7_MAX_GAIN: i8 = 120;
 
 /// What the sample devices look like (`--sample-devices <state>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -228,6 +232,8 @@ pub fn sample_mouse() -> DeviceView {
             battery: true,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         },
@@ -737,8 +743,6 @@ fn headset_with_settings() -> DeviceView {
 /// A wireless headset with volume limiter, microphone, auto shut-off, mute
 /// light, Bluetooth and battery settings.
 fn headset_simple(connection: Option<Connection>) -> DeviceView {
-    const NOVA7_FREQUENCIES: [u16; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-    const NOVA7_MAX_GAIN: i8 = 120;
     let mut settings = vec![
         Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
         Setting::Headset(HeadsetSetting::MicMuted(false)),
@@ -799,34 +803,13 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
             battery: true,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: vec![
                 (HeadsetSettingKind::MicSensitivity, 7),
                 (HeadsetSettingKind::MicMonitoring, 3),
             ],
-            equalizers: vec![
-                mygearpanel_core::EqualizerSpec {
-                    equalizer: Equalizer::Game,
-                    frequencies: NOVA7_FREQUENCIES,
-                    max_gain: NOVA7_MAX_GAIN,
-                    presets: mygearpanel_core::EqualizerPresets::Game(vec![
-                        GamePreset::Flat,
-                        GamePreset::Bass,
-                        GamePreset::Smiley,
-                        GamePreset::Focus,
-                    ]),
-                },
-                mygearpanel_core::EqualizerSpec {
-                    equalizer: Equalizer::Mic,
-                    frequencies: NOVA7_FREQUENCIES,
-                    max_gain: NOVA7_MAX_GAIN,
-                    presets: mygearpanel_core::EqualizerPresets::Mic(vec![
-                        MicPreset::Flat,
-                        MicPreset::Full,
-                        MicPreset::Clarity,
-                        MicPreset::Balanced,
-                    ]),
-                },
-            ],
+            equalizers: nova7_equalizers(),
         },
         supported,
         settings: if connection.is_some() {
@@ -837,6 +820,34 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         battery: connection.and_then(|_| Battery::new(48, false).ok()),
         key_colors: None,
     }
+}
+
+/// The equalizers of the sample headset.
+fn nova7_equalizers() -> Vec<mygearpanel_core::EqualizerSpec> {
+    vec![
+        mygearpanel_core::EqualizerSpec {
+            equalizer: Equalizer::Game,
+            frequencies: NOVA7_FREQUENCIES,
+            max_gain: NOVA7_MAX_GAIN,
+            presets: mygearpanel_core::EqualizerPresets::Game(vec![
+                GamePreset::Flat,
+                GamePreset::Bass,
+                GamePreset::Smiley,
+                GamePreset::Focus,
+            ]),
+        },
+        mygearpanel_core::EqualizerSpec {
+            equalizer: Equalizer::Mic,
+            frequencies: NOVA7_FREQUENCIES,
+            max_gain: NOVA7_MAX_GAIN,
+            presets: mygearpanel_core::EqualizerPresets::Mic(vec![
+                MicPreset::Flat,
+                MicPreset::Full,
+                MicPreset::Clarity,
+                MicPreset::Balanced,
+            ]),
+        },
+    ]
 }
 
 /// A connected device of another kind: it has no settings, and no battery
@@ -871,6 +882,8 @@ fn other_device(
             battery,
             oled: None,
             lighting: None,
+            key_pairs: None,
+            debounce_levels: None,
             level_steps: Vec::new(),
             equalizers: Vec::new(),
         },

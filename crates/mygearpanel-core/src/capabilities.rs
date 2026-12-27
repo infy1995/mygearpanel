@@ -358,6 +358,12 @@ pub struct Capabilities {
     pub oled: Option<OledSpec>,
     /// Lighting controls, or `None` if the device has no lighting control.
     pub lighting: Option<LightingCapabilities>,
+    /// How many [pairs of keys](crate::KeyPairs) the device stores at most, or
+    /// `None` if it stores none.
+    pub key_pairs: Option<u8>,
+    /// How many [debounce levels](crate::DebounceLevel) the device has, counted from
+    /// 1, or `None` if the level cannot be changed.
+    pub debounce_levels: Option<u8>,
     /// Discrete maximum step for [`Level`](crate::Level) headset settings that
     /// have fewer than 101 positions (for example `7` for 8 levels `0..=7`, or
     /// `3` for 4 levels `0..=3`).

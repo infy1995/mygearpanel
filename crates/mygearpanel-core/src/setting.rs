@@ -360,6 +360,61 @@ impl fmt::Display for SleepTime {
     }
 }
 
+/// How strongly a keyboard filters a switch that bounces, guaranteed to be within
+/// [`DebounceLevel::MIN`]..=[`DebounceLevel::MAX`]. A higher level is meant to be
+/// slower and safer against letters that are typed twice.
+///
+/// Individual devices may have fewer levels
+/// ([`Capabilities::debounce_levels`](crate::Capabilities::debounce_levels)).
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::DebounceLevel;
+///
+/// assert_eq!(DebounceLevel::new(2)?.get(), 2);
+/// assert!(DebounceLevel::new(0).is_err());
+/// # Ok::<(), mygearpanel_core::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DebounceLevel(u8);
+
+impl DebounceLevel {
+    /// The lowest level accepted.
+    pub const MIN: u8 = 1;
+    /// The highest level accepted.
+    pub const MAX: u8 = 5;
+
+    /// Creates a debounce level.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`] if `level` is outside
+    /// [`DebounceLevel::MIN`]..=[`DebounceLevel::MAX`].
+    pub fn new(level: u8) -> Result<Self> {
+        if (Self::MIN..=Self::MAX).contains(&level) {
+            Ok(Self(level))
+        } else {
+            Err(Error::InvalidValue {
+                setting: SettingKind::Debounce,
+                reason: format!("{level} is outside {}..={}", Self::MIN, Self::MAX),
+            })
+        }
+    }
+
+    /// Returns the level as a plain number.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl fmt::Display for DebounceLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Where a lighting effect goes.
 ///
 /// # Examples
@@ -474,6 +529,8 @@ pub enum Setting {
     Brightness(Brightness),
     /// Time without use after which the device sleeps.
     Sleep(SleepTime),
+    /// How strongly bouncing switches are filtered.
+    Debounce(DebounceLevel),
     /// The light that the device computes itself.
     StoredLight(StoredLight),
     /// A setting of a headset.
@@ -492,6 +549,7 @@ impl Setting {
             Self::Lighting(_) => SettingKind::Lighting,
             Self::Brightness(_) => SettingKind::Brightness,
             Self::Sleep(_) => SettingKind::Sleep,
+            Self::Debounce(_) => SettingKind::Debounce,
             Self::StoredLight(_) => SettingKind::StoredLight,
             Self::Headset(setting) => SettingKind::Headset(setting.kind()),
         }
@@ -516,6 +574,8 @@ pub enum SettingKind {
     Brightness,
     /// See [`Setting::Sleep`].
     Sleep,
+    /// See [`Setting::Debounce`].
+    Debounce,
     /// See [`Setting::StoredLight`].
     StoredLight,
     /// See [`Setting::Headset`].
@@ -532,6 +592,7 @@ impl fmt::Display for SettingKind {
             Self::Lighting => "lighting",
             Self::Brightness => "brightness",
             Self::Sleep => "sleep time",
+            Self::Debounce => "debounce level",
             Self::StoredLight => "light effect",
             Self::Headset(kind) => return kind.fmt(f),
         };
@@ -638,6 +699,7 @@ mod tests {
         assert_eq!(SettingKind::Lighting.to_string(), "lighting");
         assert_eq!(SettingKind::Brightness.to_string(), "brightness");
         assert_eq!(SettingKind::Sleep.to_string(), "sleep time");
+        assert_eq!(SettingKind::Debounce.to_string(), "debounce level");
         assert_eq!(SettingKind::StoredLight.to_string(), "light effect");
     }
 
@@ -655,6 +717,8 @@ mod tests {
             SettingKind::Brightness
         );
         assert_eq!(Setting::Sleep(SleepTime::NEVER).kind(), SettingKind::Sleep);
+        let debounce = Setting::Debounce(DebounceLevel::new(2).unwrap());
+        assert_eq!(debounce.kind(), SettingKind::Debounce);
         let light = "on wave 100 3 right rainbow".parse().unwrap();
         assert_eq!(Setting::StoredLight(light).kind(), SettingKind::StoredLight);
     }
@@ -745,6 +809,30 @@ mod tests {
         assert_eq!(SleepTime::NEVER.minutes(), None);
         assert_eq!(SleepTime::NEVER.to_string(), "never");
         assert_eq!(SleepTime::after_minutes(5).unwrap().to_string(), "5 min");
+    }
+
+    #[test]
+    fn debounce_level_goes_from_1_to_5() {
+        for level in 1..=5 {
+            assert_eq!(DebounceLevel::new(level).unwrap().get(), level);
+        }
+        for level in [0, 6, u8::MAX] {
+            assert!(
+                matches!(
+                    DebounceLevel::new(level),
+                    Err(Error::InvalidValue {
+                        setting: SettingKind::Debounce,
+                        ..
+                    })
+                ),
+                "{level}"
+            );
+        }
+    }
+
+    #[test]
+    fn debounce_level_display_is_its_number() {
+        assert_eq!(DebounceLevel::new(2).unwrap().to_string(), "2");
     }
 
     #[test]

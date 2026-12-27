@@ -70,6 +70,7 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
+            | Setting::Debounce(_)
             | Setting::StoredLight(_)
             | Setting::Headset(_) => {}
         }
@@ -154,6 +155,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
         Some(SettingKind::Sleep) => strings.setting_sleep,
+        Some(SettingKind::Debounce) => strings.setting_debounce,
         Some(SettingKind::StoredLight) => strings.setting_stored_light,
         Some(SettingKind::Headset(kind)) => headset_page::failure_name(kind, strings),
         None => strings.setting_all,
@@ -393,9 +395,15 @@ mod tests {
     }
 
     #[test]
-    fn failure_text_tells_the_light_effect_from_the_key_colors() {
+    fn failure_text_names_what_could_not_be_changed() {
         let stored_light = Some(SettingKind::StoredLight);
         for (action, setting, english, polish) in [
+            (
+                FailedAction::Apply,
+                Some(SettingKind::Debounce),
+                "debounce level",
+                "filtr drgań",
+            ),
             (
                 FailedAction::Apply,
                 stored_light,

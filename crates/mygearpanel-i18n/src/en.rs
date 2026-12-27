@@ -146,6 +146,7 @@ pub(crate) const EN: Strings = Strings {
     setting_lighting: "lighting",
     setting_brightness: "brightness",
     setting_sleep: "sleep time",
+    setting_debounce: "debounce level",
     setting_stored_light: "light effect",
     setting_key_colors: "key colors",
     setting_all: "settings",
