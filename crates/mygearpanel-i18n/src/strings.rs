@@ -711,9 +711,9 @@ pub struct Strings {
     pub choose_key: &'static str,
     /// Button that gives up what was started: "Cancel".
     pub cancel: &'static str,
-    /// Key function: "Louder".
+    /// Key function, also the name of its key on the drawing: "Louder".
     pub volume_up: &'static str,
-    /// Key function: "Quieter".
+    /// Key function, also the name of its key on the drawing: "Quieter".
     pub volume_down: &'static str,
     /// Key function: "Play / pause".
     pub play_pause: &'static str,
@@ -879,6 +879,8 @@ pub struct Strings {
     pub part_lock: &'static str,
     /// The logo on the drawing: "Logo".
     pub part_logo: &'static str,
+    /// The key that opens the calculator, on the drawing: "Calculator".
+    pub part_calculator: &'static str,
     /// The mute button on the drawing: "Mute".
     pub part_mute: &'static str,
     /// The stop button on the drawing: "Stop".

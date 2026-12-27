@@ -534,7 +534,10 @@ const fn part_glyph(name: PartName) -> Option<Glyph> {
         PartName::Profile => Some(Glyph::PROFILE),
         PartName::Wheel => Some(Glyph::TURN),
         PartName::Lock => Some(Glyph::LOCK),
+        PartName::Calculator => Some(Glyph::CALCULATOR),
         PartName::Mute => Some(Glyph::MUTE),
+        PartName::VolumeDown => Some(Glyph::VOLUME_DOWN),
+        PartName::VolumeUp => Some(Glyph::VOLUME_UP),
         PartName::Stop => Some(Glyph::STOP),
         PartName::Previous => Some(Glyph::PREVIOUS),
         PartName::Play => Some(Glyph::PLAY),
@@ -553,7 +556,10 @@ pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static 
             PartName::WheelRing => strings.part_wheel_ring,
             PartName::Lock => strings.part_lock,
             PartName::Logo => strings.part_logo,
+            PartName::Calculator => strings.part_calculator,
             PartName::Mute => strings.part_mute,
+            PartName::VolumeDown => strings.volume_down,
+            PartName::VolumeUp => strings.volume_up,
             PartName::Stop => strings.part_stop,
             PartName::Previous => strings.part_previous,
             PartName::Play => strings.part_play,
@@ -1379,6 +1385,8 @@ fn metric_label(metric: OledMetric, strings: &Strings) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_i18n::Language;
+
     use super::*;
 
     #[test]
@@ -1386,5 +1394,18 @@ mod tests {
         let seen = |percent| seen(Brightness::new(percent).unwrap()).get();
 
         assert_eq!([0, 10, 25, 100].map(seen), [0, 31, 50, 100]);
+    }
+
+    #[test]
+    fn keys_without_letters_show_their_sign_and_have_a_name() {
+        let strings = Language::English.strings();
+        for (name, glyph, label) in [
+            (PartName::Calculator, Glyph::CALCULATOR, "Calculator"),
+            (PartName::VolumeDown, Glyph::VOLUME_DOWN, "Quieter"),
+            (PartName::VolumeUp, Glyph::VOLUME_UP, "Louder"),
+        ] {
+            assert_eq!(part_glyph(name), Some(glyph));
+            assert_eq!(part_label(PartLabel::Named(name), strings), label);
+        }
     }
 }

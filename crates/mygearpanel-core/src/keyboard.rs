@@ -58,8 +58,14 @@ pub enum PartName {
     Lock,
     /// The logo.
     Logo,
+    /// The key that opens the calculator.
+    Calculator,
     /// The button that mutes the sound.
     Mute,
+    /// The key that makes the sound quieter.
+    VolumeDown,
+    /// The key that makes the sound louder.
+    VolumeUp,
     /// The button that stops the music.
     Stop,
     /// The button for the previous track.

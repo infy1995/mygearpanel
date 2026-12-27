@@ -411,6 +411,7 @@ pub(crate) const PL: Strings = Strings {
     part_wheel_ring: "Obwódka",
     part_lock: "Blokada",
     part_logo: "Logo",
+    part_calculator: "Kalkulator",
     part_mute: "Wycisz",
     part_stop: "Stop",
     part_previous: "Wstecz",

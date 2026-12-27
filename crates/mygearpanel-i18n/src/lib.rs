@@ -352,6 +352,7 @@ mod tests {
                 strings.part_profile,
                 strings.part_wheel_ring,
                 strings.part_lock,
+                strings.part_calculator,
                 strings.part_mute,
                 strings.part_previous,
                 strings.part_play,

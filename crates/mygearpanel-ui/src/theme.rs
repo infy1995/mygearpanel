@@ -150,6 +150,8 @@ impl Glyph {
     pub const BACK: Self = Self('\u{E72B}');
     /// A crossed-out microphone.
     pub const MIC_OFF: Self = Self('\u{F781}');
+    /// A calculator.
+    pub const CALCULATOR: Self = Self('\u{E8EF}');
     /// A crossed-out speaker.
     pub const MUTE: Self = Self('\u{E74F}');
     /// A speaker with one wave, for a lower volume.

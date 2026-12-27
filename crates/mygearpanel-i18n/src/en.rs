@@ -405,6 +405,7 @@ pub(crate) const EN: Strings = Strings {
     part_wheel_ring: "Ring",
     part_lock: "Lock",
     part_logo: "Logo",
+    part_calculator: "Calculator",
     part_mute: "Mute",
     part_stop: "Stop",
     part_previous: "Prev",
