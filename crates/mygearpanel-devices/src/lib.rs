@@ -21,6 +21,8 @@ pub use mygearpanel_logitech::VENDOR_APP_PROCESSES as LOGITECH_APP_PROCESSES;
 /// The USB vendor ID of Logitech.
 #[cfg(windows)]
 pub use mygearpanel_logitech::VENDOR_ID as LOGITECH_VENDOR_ID;
+/// The drawing of the Dark Project ALU104 Onionite, for the sample devices.
+pub use mygearpanel_sonix::ALU104_LAYOUT;
 /// The USB vendor ID of Sonix.
 #[cfg(windows)]
 pub use mygearpanel_sonix::VENDOR_ID as SONIX_VENDOR_ID;

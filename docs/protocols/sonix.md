@@ -219,6 +219,23 @@ always the second, `4` none of them (**single source** [S1]).
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
 never offered or written for another key.
 
+### Layout of the ALU104 Onionite
+
+Where the keys are, for the drawing in the app
+(`crates/mygearpanel-sonix/src/layout.rs`). The places are our own drawing; nobody
+measured them or compared them with the keyboard yet.
+
+- The keys that type are at the places of the common full-size ANSI keyboard with 104
+  keys. That it has them is from the list of keys in the configurator [S1].
+- Above the number pad are four media keys, from the left: calculator, mute, volume down
+  and volume up [S1].
+- The row of the space bar: Ctrl, Windows, Alt, space, Alt, Fn, menu, Ctrl [S1], seven
+  keys as wide as 1.25 letters and a space bar of 6.25. The widths are those of a common
+  keyboard. The configurator calls the key right of Fn "Super"; that it is the menu key is
+  our reading of a common keyboard and must be compared with the real one.
+- The key IDs are the HID usages. Fn and the media keys have none on the keyboard page, so
+  they got `0xF0` to `0xF4`, which are our own numbers and not known to the keyboard.
+
 ## Reports the keyboard sends on its own
 
 Listened to on `FF60`, `FF59` (not in the first run) and `FFFF:0001` of the
