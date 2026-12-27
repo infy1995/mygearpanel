@@ -557,6 +557,14 @@ still to be done by hand.
     not wait for MyGearPanel. Do the same with a restart of the computer. A keyboard
     that MyGearPanel controls has its own light back at the sign-in screen, and the
     display of a keyboard is empty.
+48. **Started next to a copy that runs as administrator.** Start MyGearPanel as
+    administrator, then start it normally: a message says that it already runs as
+    administrator, and there is still one tray icon. Start the second one with
+    `--hidden`: nothing shows. Close the first one and start it normally twice: the
+    window of the first comes to the front, without a message.
+49. **MyGearPanel cannot run.** Only with a build that is made to fail: a message says
+    why, in the language of Windows, and the log has the same line. A crash adds a line
+    with its place in the code to the log, and nothing that was typed.
 
 ## Results
 
@@ -613,3 +621,5 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
 | 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
 | 47 Sign-out and shutdown | not yet run |
+| 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
+| 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

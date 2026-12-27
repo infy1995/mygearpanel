@@ -80,14 +80,17 @@ know nothing about devices, and the drivers know nothing about windows. Only
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
-    (recreating the render target when the graphics device is lost, and
+    ((recreating the render target when the graphics device is lost or, a few times,
+    after another error, and)
     holding nothing of the graphics while the window is hidden or minimized), turns
     mouse and keyboard messages into `InputEvent`s, renders a tree to a
     PNG file through WIC for `--screenshot`, and tells the Windows display
     language (`user_language`). It also keeps one copy of the app running per
     Windows session (`SingleInstance`, a named mutex): a second copy brings
     the window of the first to the front (`show_running_window`) and exits;
-    started with `--hidden` it only exits. On other systems the crate is
+    started with `--hidden` it only exits. When the first runs as administrator,
+    Windows lets nothing through to its window, and the second says so in a message
+    box (`show_error`), as the app also does when it cannot run. On other systems the crate is
     empty.
   - `mygearpanel-i18n`: every user-visible text, English and Polish. One
     `Strings` struct with a field per text and one `const` per language, so
@@ -283,6 +286,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   stays out of `%LOCALAPPDATA%\MyGearPanel`, the
   install folder: any file there makes the installer say that MyGearPanel is
   already installed.
+  `crash_log.rs` adds why the app cannot run and the place of a crash, also when
+  the worker does not run; quoted text of a crash is left out, as the user may have
+  typed it.
   Some devices are the other way round. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach and SteelSeries headsets and the
   Corsair keyboard)

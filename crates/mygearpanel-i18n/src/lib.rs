@@ -219,6 +219,10 @@ mod tests {
     #[test]
     fn strings_pl_and_en_say_why_the_app_does_not_run() {
         assert_translated(|strings| vec![strings.runs_as_administrator]);
+        for language in Language::ALL {
+            let text = (language.strings().cannot_run)("no window");
+            assert!(text.ends_with(":\nno window"), "{text}");
+        }
     }
 
     #[test]

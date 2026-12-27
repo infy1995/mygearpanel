@@ -137,8 +137,25 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
+            #[cfg(windows)]
+            tell_failure(&options, &err.to_string());
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Writes to the log why the app cannot run, and shows it. A build without a
+/// console would end without a word otherwise. Only a start by the user shows it:
+/// not one at sign-in, and not one for development, which a script may wait for.
+#[cfg(windows)]
+fn tell_failure(options: &Options, reason: &str) {
+    if options.screenshot.is_some() || options.sample_devices.is_some() {
+        return;
+    }
+    mygearpanel_app::crash_log::note_failure(reason);
+    if !options.hidden {
+        let text = (language(options).strings().cannot_run)(reason);
+        mygearpanel_win::show_error(mygearpanel_app::app::APP_NAME, &text);
     }
 }
 

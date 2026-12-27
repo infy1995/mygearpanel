@@ -425,6 +425,9 @@ pub struct Strings {
     /// Result of the check when it failed, with the technical reason (in
     /// English): "Could not check for updates: no internet connection".
     pub update_failed: fn(&str) -> String,
+    /// Message box when the app cannot start or must stop, with the reason, which
+    /// may be in English: "MyGearPanel cannot run:" and the reason in a new line.
+    pub cannot_run: fn(&str) -> String,
     /// Message box when the app is started while one that runs as administrator is
     /// there: "MyGearPanel already runs as administrator, so its window cannot be
     /// shown from here. Open it with its icon near the clock."

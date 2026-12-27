@@ -178,6 +178,7 @@ pub(crate) const EN: Strings = Strings {
     update_up_to_date: "MyGearPanel is up to date.",
     update_available,
     update_failed,
+    cannot_run,
     runs_as_administrator: "MyGearPanel already runs as administrator, so its window cannot be shown from here. Open it with its icon near the clock.",
     update_and_restart: "Update and restart",
     downloading_update: "Downloading...",
@@ -527,6 +528,10 @@ fn failure_read(setting: &str) -> String {
 
 fn update_available(version: &str) -> String {
     format!("MyGearPanel {version} is available.")
+}
+
+fn cannot_run(reason: &str) -> String {
+    format!("MyGearPanel cannot run:\n{reason}")
 }
 
 fn update_failed(reason: &str) -> String {
