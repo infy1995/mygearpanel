@@ -19,6 +19,7 @@ use mygearpanel_app::devices::{
 };
 use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture};
 use mygearpanel_app::indicators::{Indicator, IndicatorStates};
+use mygearpanel_app::key_actions::KeyAction;
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::links::Link;
@@ -1923,6 +1924,43 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.click("Fn");
     assert!(app.shows(strings.key_is_fixed));
     assert!(!app.shows(strings.key_media));
+}
+
+#[test]
+fn key_work_is_chosen_once_while_enter_or_space_is_held() {
+    let controls: [fn(&KeyAction) -> bool; 3] = [
+        |action| *action == KeyAction::Nothing,
+        |action| *action == KeyAction::Macro,
+        |action| action.to_string() == "key:shift+56",
+    ];
+    for key in [Key::Activate, Key::Space] {
+        for (index, is_wanted) in controls.into_iter().enumerate() {
+            let keyboard = devices_in(SampleState::Keyboard).remove(0);
+            let device = keyboard.key;
+            let mut app = app_in(LARGE_WINDOW, &keyboard, true);
+            app.click(app.strings().keys);
+            app.click("Caps");
+            app.click(app.strings().key_or_shortcut);
+            app.click("V");
+            app.effects();
+            app.focus(|msg| match msg {
+                Msg::ChangeControl(_, ControlChange::Key(_, Some(action))) => is_wanted(action),
+                _ => false,
+            });
+
+            app.key(key);
+            for _ in 0..3 {
+                app.event(InputEvent::KeyRepeat(key));
+            }
+
+            let config = app.model().preferences.control_config(device);
+            assert_eq!(
+                app.effects(),
+                [Effect::UpdateControl(device, config)],
+                "{index}"
+            );
+        }
+    }
 }
 
 /// Returns the app on the tab "Keys" of the keyboard, where Caps Lock plays a

@@ -404,6 +404,7 @@ impl KeysPage<'_> {
         Choices::new(names, selected.unwrap_or(usize::MAX))
             .icons(options.iter().map(|option| option.icon))
             .enabled(self.is_enabled())
+            .once_per_press()
     }
 
     fn switch(&self, option: &KeyOption) -> Switch<Msg> {
@@ -433,6 +434,7 @@ impl KeysPage<'_> {
         let chosen = kinds.iter().position(|(kind, _)| Some(*kind) == chosen);
         Tiles::new(tiles, kinds.len(), chosen.unwrap_or(usize::MAX))
             .enabled(self.is_enabled())
+            .once_per_press()
             .into()
     }
 
@@ -454,7 +456,7 @@ impl KeysPage<'_> {
                 } else {
                     button
                 };
-                Element::from(button)
+                Element::from(button).once_per_press()
             });
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
             lines.push(named_row(strings.press_modifiers, modifiers));
