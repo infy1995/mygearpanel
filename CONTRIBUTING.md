@@ -50,7 +50,11 @@ conflict, lightness wins or the owner decides.
   crate.
 - **Measure, don't guess.** A change to background work states its idle
   wakeups before and after in the pull request. Measure with the window hidden, open
-  and hidden again. The size of the executable has no limit; CI only prints it.
+  and hidden again: `scripts/usage-check.ps1` does it, and fails when a window that
+  was closed still costs more than 20 MiB or 5 wakeups per second. Run it after a
+  change to background work, the window or drawing, and before a release. CI cannot:
+  its machines have no graphics card, and the driver of the card causes the wakeups.
+  The size of the executable has no limit; CI only prints it.
 
 ## Workspace layout
 
@@ -136,6 +140,7 @@ scripts/license-texts.ps1  what licenses.ps1 and velopack-licenses.ps1 share
 scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
+scripts/usage-check.ps1 measures memory and wakeups of the running app
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
 scripts/new-contributors.ps1  lists a release's new contributors
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
@@ -703,6 +708,7 @@ problem instead.
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size of `mygearpanel.exe`, only printed | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
+| Memory and wakeups of the app with its window hidden, open and hidden again | nowhere: needs a graphics card | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-commit hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
