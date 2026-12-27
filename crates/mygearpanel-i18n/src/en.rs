@@ -323,6 +323,11 @@ pub(crate) const EN: Strings = Strings {
     tray_exit: "Exit",
     tray_more,
     low_battery_title: "Low battery",
+    charge_notice: "Notify when charged",
+    charge_notice_off: "Off",
+    charge_notice_at,
+    charged_title: "You can unplug it now",
+    charged_line,
     oled: "OLED",
     oled_display: "OLED display",
     oled_live_stats: "Show clock, battery and load on the display",
@@ -664,6 +669,14 @@ fn full_in(hours: u32) -> String {
 
 fn charged_to(day: &str, percent: u8) -> String {
     format!("{day}, to {percent}%")
+}
+
+fn charge_notice_at(percent: u8) -> String {
+    format!("At {percent}%")
+}
+
+fn charged_line(name: &str) -> String {
+    format!("{name}: charged")
 }
 
 fn percent_per_hour(tenths: u32) -> String {

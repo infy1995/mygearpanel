@@ -7,6 +7,7 @@
 //! - [`color_card`]: the card that chooses one color,
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
 //!   losing what a damaged one held,
+//! - [`charged`]: the rule that reports a device once when it is charged,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`effects`]: the moving lighting effects of a keyboard,
 //! - [`gallery`]: the `--gallery` page showing every widget,
@@ -49,6 +50,7 @@ pub mod battery_chart;
 pub mod battery_history;
 mod battery_page;
 mod calendar;
+pub mod charged;
 pub mod color_card;
 pub mod control;
 pub mod crash_log;

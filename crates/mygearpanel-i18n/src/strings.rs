@@ -699,6 +699,17 @@ pub struct Strings {
     pub tray_more: fn(usize) -> String,
     /// Title of the low-battery notification: "Low battery".
     pub low_battery_title: &'static str,
+    /// Title above the choices when a device is reported as charged: "Notify when
+    /// charged".
+    pub charge_notice: &'static str,
+    /// The first of these choices: "Off".
+    pub charge_notice_off: &'static str,
+    /// The others, with a level in percent: "At 80%".
+    pub charge_notice_at: fn(u8) -> String,
+    /// Title of the notification: "You can unplug it now".
+    pub charged_title: &'static str,
+    /// The name of such a device in the low-battery notification: "PRO X: charged".
+    pub charged_line: fn(&str) -> String,
     /// Tab label for a device's OLED display: "OLED".
     pub oled: &'static str,
     /// Title of the OLED card on a keyboard page: "OLED display".

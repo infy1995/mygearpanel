@@ -10,6 +10,7 @@ use mygearpanel_app::app::{
     self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use mygearpanel_app::battery_chart::BatteryRange;
+use mygearpanel_app::charged::ChargeNotice;
 use mygearpanel_app::color_card::{ColorPlace, Picked};
 use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
@@ -736,6 +737,13 @@ fn taskbar_switch_on_the_device_page_is_saved() {
 
     app.click("15");
     assert_eq!(app.model().preferences.low_battery(key), 15);
+    assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+
+    app.click(&(strings.charge_notice_at)(80));
+    assert_eq!(
+        app.model().preferences.charge_notice(key),
+        ChargeNotice::At80
+    );
     assert_eq!(app.effects(), vec![Effect::SavePreferences]);
 }
 

@@ -13,16 +13,13 @@ use crate::battery_history::{
     load_on_battery,
 };
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
+use crate::charged::{ChargeNotice, FULL};
 use crate::devices::{BatteryPast, DeviceView};
 use crate::preferences::Preferences;
 use crate::setting_rows::{device_page, with_help};
 
 /// The levels in percent offered as the low one.
 const LOW_LEVELS: [u8; 4] = [10, 15, 20, 30];
-
-/// From which level on a battery on the cable that does not charge is full. A
-/// lower one failed to charge.
-const FULL: u8 = 95;
 
 /// What the Battery tab shows besides the device.
 #[derive(Debug, Clone, Copy)]
@@ -270,12 +267,28 @@ fn options_card(
         LOW_LEVELS.map(|level| (level.to_string(), Msg::SetLowBattery(key, level))),
         selected.unwrap_or(LOW_LEVELS.len()),
     );
+    let notice = preferences.charge_notice(key);
+    let notices = Choices::new(
+        ChargeNotice::ALL.map(|notice| {
+            let name = notice.percent().map_or_else(
+                || strings.charge_notice_off.to_owned(),
+                strings.charge_notice_at,
+            );
+            (name, Msg::SetChargeNotice(key, notice))
+        }),
+        ChargeNotice::ALL
+            .iter()
+            .position(|&other| other == notice)
+            .unwrap_or_default(),
+    );
     let on = preferences.show_on_taskbar(key);
     let switch =
         Switch::new(strings.show_on_taskbar, on).on_toggle(Msg::SetShowOnTaskbar(key, !on));
     let card = Card::new()
         .title(format!("{} (%)", strings.low_battery_level))
         .child(levels)
+        .child(Label::new(strings.charge_notice).role(TextRole::SectionTitle))
+        .child(notices)
         .child(switch);
     let text = strings.low_battery_level_hint;
     with_help(card, HelpTopic::LowBattery, text, help).into()

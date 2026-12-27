@@ -17,7 +17,8 @@
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
-//! another level than usual. `last_colors` are the colors that the user chose
+//! another level than usual, `charged.<vid:pid> = 80` (or `off`) only for those
+//! of which the user is not told when they are full. `last_colors` are the colors that the user chose
 //! last, newest first. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
@@ -34,6 +35,7 @@ use std::time::Duration;
 use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
+use crate::charged::ChargeNotice;
 use crate::color_card::is_ready_color;
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
@@ -48,6 +50,7 @@ const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
 const TASKBAR_PREFIX: &str = "taskbar.";
 const LOW_BATTERY_PREFIX: &str = "low_battery.";
+const CHARGED_PREFIX: &str = "charged.";
 const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
 const LAST_COLORS_KEY: &str = "last_colors";
@@ -84,6 +87,8 @@ pub struct Preferences {
     hidden_widgets: BTreeSet<DeviceKey>,
     /// The low battery level of devices for which the user chose one.
     low_battery: BTreeMap<DeviceKey, u8>,
+    /// When the user is told that a device is charged, if not when it is full.
+    charge_notices: BTreeMap<DeviceKey, ChargeNotice>,
     /// Per-device OLED live display settings.
     oled: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
@@ -95,6 +100,15 @@ pub struct Preferences {
     unknown_lines: Vec<String>,
 }
 
+/// Returns how `notice` is written in the file.
+const fn notice_value(notice: ChargeNotice) -> &'static str {
+    match notice {
+        ChargeNotice::Off => "off",
+        ChargeNotice::At80 => "80",
+        ChargeNotice::Full => "full",
+    }
+}
+
 /// Without the lines that were not understood: one may be a macro, which is
 /// what the user typed.
 impl fmt::Debug for Preferences {
@@ -104,6 +118,7 @@ impl fmt::Debug for Preferences {
             start_with_windows,
             hidden_widgets,
             low_battery,
+            charge_notices,
             oled,
             control,
             last_colors,
@@ -114,6 +129,7 @@ impl fmt::Debug for Preferences {
             .field("start_with_windows", start_with_windows)
             .field("hidden_widgets", hidden_widgets)
             .field("low_battery", low_battery)
+            .field("charge_notices", charge_notices)
             .field("oled", oled)
             .field("control", control)
             .field("last_colors", last_colors)
@@ -129,6 +145,7 @@ impl Default for Preferences {
             start_with_windows: true,
             hidden_widgets: BTreeSet::new(),
             low_battery: BTreeMap::new(),
+            charge_notices: BTreeMap::new(),
             oled: BTreeMap::new(),
             control: BTreeMap::new(),
             last_colors: Vec::new(),
@@ -236,6 +253,15 @@ impl Preferences {
             self.set_low_battery(device, percent);
             return true;
         }
+        if let Some(device) = key.strip_prefix(CHARGED_PREFIX) {
+            let mut notices = ChargeNotice::ALL.into_iter();
+            let notice = notices.find(|&notice| notice_value(notice) == value);
+            let Some((device, notice)) = device.parse().ok().zip(notice) else {
+                return false;
+            };
+            self.set_charge_notice(device, notice);
+            return true;
+        }
         let Some(on) = parse_bool(value) else {
             return false;
         };
@@ -304,7 +330,7 @@ impl Preferences {
     }
 
     /// Renders the file text: `close_to_tray`, `start_with_windows`, the
-    /// hidden devices and the low battery levels sorted, per-device OLED and control settings sorted,
+    /// hidden devices, the low battery levels and the charge notices sorted, per-device OLED and control settings sorted,
     /// then the lines that were not understood.
     #[must_use]
     pub fn to_text(&self) -> String {
@@ -318,6 +344,9 @@ impl Preferences {
         }
         for (device, percent) in &self.low_battery {
             let _ = writeln!(text, "{LOW_BATTERY_PREFIX}{device} = {percent}");
+        }
+        for (device, notice) in &self.charge_notices {
+            let _ = writeln!(text, "{CHARGED_PREFIX}{device} = {}", notice_value(*notice));
         }
         for (device, config) in &self.oled {
             let _ = writeln!(text, "{OLED_PREFIX}{device}.enabled = {}", config.enabled);
@@ -460,6 +489,25 @@ impl Preferences {
             self.low_battery.remove(&device);
         } else {
             self.low_battery.insert(device, percent);
+        }
+    }
+
+    /// Returns when the user is told that `device` is charged (default: when it is
+    /// full).
+    #[must_use]
+    pub fn charge_notice(&self, device: DeviceKey) -> ChargeNotice {
+        self.charge_notices
+            .get(&device)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Sets when the user is told that `device` is charged.
+    pub fn set_charge_notice(&mut self, device: DeviceKey, notice: ChargeNotice) {
+        if notice == ChargeNotice::default() {
+            self.charge_notices.remove(&device);
+        } else {
+            self.charge_notices.insert(device, notice);
         }
     }
 }
@@ -1470,6 +1518,30 @@ mod tests {
         preferences.set_low_battery(mouse, 20);
 
         assert_eq!(preferences, Preferences::default());
+    }
+
+    #[test]
+    fn charge_notice_only_another_choice_is_written_and_read_back() {
+        let mouse = DeviceKey::new(0x046d, 0x40a9);
+        let mut preferences = Preferences::default();
+        assert_eq!(preferences.charge_notice(mouse), ChargeNotice::Full);
+
+        for (notice, value) in [(ChargeNotice::Off, "off"), (ChargeNotice::At80, "80")] {
+            preferences.set_charge_notice(mouse, notice);
+            let text = preferences.to_text();
+
+            let line = format!("charged.046d:40a9 = {value}");
+            assert!(text.contains(&line), "{text}");
+            assert_eq!(Preferences::parse(&text), preferences);
+        }
+
+        preferences.set_charge_notice(mouse, ChargeNotice::Full);
+
+        assert_eq!(preferences, Preferences::default());
+        let line = "charged.046d:40a9 = 90";
+        let newer = Preferences::parse(line);
+        assert_eq!(newer.charge_notice(mouse), ChargeNotice::Full);
+        assert!(newer.to_text().contains(line));
     }
 
     #[test]

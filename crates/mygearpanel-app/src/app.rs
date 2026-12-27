@@ -24,6 +24,7 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme
 
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
+use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
@@ -304,6 +305,8 @@ pub struct Model {
     pub preferences: Preferences,
     /// Which devices were already reported as low on battery.
     pub low_battery: LowBatteryWatch,
+    /// Which devices charge and were already reported as charged.
+    pub charged: ChargedWatch,
 }
 
 impl Model {
@@ -460,6 +463,8 @@ pub enum Msg {
     /// The user chose the level in percent from which down the battery of a
     /// device is low.
     SetLowBattery(DeviceKey, u8),
+    /// The user chose when to be told that a device is charged.
+    SetChargeNotice(DeviceKey, ChargeNotice),
     /// The user chose how far back the chart of a battery goes.
     ShowBatteryRange(BatteryRange),
     /// The user chose whether closing the window keeps the app running.
@@ -737,6 +742,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             Effect::SavePreferences
         }
         Msg::SetLowBattery(device, percent) => set_low_battery(model, device, percent),
+        Msg::SetChargeNotice(device, notice) => set_charge_notice(model, device, notice),
         Msg::SetCloseToTray(on) => {
             model.preferences.close_to_tray = on;
             Effect::SavePreferences
@@ -1362,14 +1368,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             remember_sleep(model, view.key, time);
         }
     }
-    let preferences = &model.preferences;
-    let low: Vec<String> = model
-        .low_battery
-        .check(&views, |key| preferences.low_battery(key))
-        .into_iter()
-        .filter_map(|key| views.iter().find(|view| view.key == key))
-        .filter_map(|view| Some(battery_line_plain(view, view.battery?.percent)))
-        .collect();
+    let notification = battery_notification(model, &views);
     let tabs = views.get(model.selected_device).map(device_tabs);
     let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
@@ -1386,12 +1385,41 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         model.selected_tab = 0;
         model.open_help = None;
     }
-    if low.is_empty() {
-        return Effect::None;
-    }
+    notification
+}
+
+/// Notifies the user about the devices in `views` that just ran low or are charged.
+fn battery_notification(model: &mut Model, views: &[DeviceView]) -> Effect {
+    let preferences = &model.preferences;
+    let low = model
+        .low_battery
+        .check(views, |key| preferences.low_battery(key));
+    let charged = model
+        .charged
+        .check(views, |key| preferences.charge_notice(key));
+    let strings = model.strings();
+    let lines = |keys: &[DeviceKey], line: &dyn Fn(&DeviceView, u8) -> String| {
+        let views = keys
+            .iter()
+            .filter_map(|key| views.iter().find(|view| view.key == *key));
+        views
+            .filter_map(|view| Some(line(view, view.battery?.percent)))
+            .collect::<Vec<_>>()
+    };
+    let (title, lines) = match (low.is_empty(), charged.is_empty()) {
+        (true, true) => return Effect::None,
+        (true, false) => (strings.charged_title, lines(&charged, &battery_line_plain)),
+        (false, _) => {
+            // Under this title a bare level would read as a low one.
+            let named = |view: &DeviceView, _| (strings.charged_line)(&view.info.name);
+            let mut all = lines(&low, &battery_line_plain);
+            all.extend(lines(&charged, &named));
+            (strings.low_battery_title, all)
+        }
+    };
     Effect::Notify {
-        title: model.strings().low_battery_title.to_owned(),
-        body: low.join(", "),
+        title: title.to_owned(),
+        body: lines.join(", "),
     }
 }
 
@@ -1465,6 +1493,18 @@ fn set_low_battery(model: &mut Model, device: DeviceKey, percent: u8) -> Effect 
     let _ = model
         .low_battery
         .check(&model.device_views, |key| preferences.low_battery(key));
+    Effect::SavePreferences
+}
+
+/// Changes when the user is told that `device` is charged; like above, the choice
+/// itself is no reason for it.
+fn set_charge_notice(model: &mut Model, device: DeviceKey, notice: ChargeNotice) -> Effect {
+    model.preferences.set_charge_notice(device, notice);
+    model.charged.forget(device);
+    let preferences = &model.preferences;
+    let _ = model
+        .charged
+        .check(&model.device_views, |key| preferences.charge_notice(key));
     Effect::SavePreferences
 }
 
@@ -5788,6 +5828,74 @@ mod tests {
             }
         );
         assert_eq!(again, Effect::None);
+    }
+
+    /// Returns the mouse "A" that charges at `percent`.
+    fn charging_mouse(percent: u8) -> DeviceView {
+        let mut view = battery_mouse("A", 1, None);
+        view.battery = Battery::new(percent, true).ok();
+        view
+    }
+
+    #[test]
+    fn devices_changed_to_charged_notifies_once() {
+        let mut model = model_with(charging_mouse(90));
+        let mut change = |views| update(&mut model, Msg::DevicesChanged(views));
+
+        assert_eq!(change(vec![charging_mouse(99)]), Effect::None);
+        assert_eq!(
+            change(vec![charging_mouse(100)]),
+            Effect::Notify {
+                title: "You can unplug it now".to_owned(),
+                body: "A 100%".to_owned(),
+            }
+        );
+        assert_eq!(change(vec![charging_mouse(100)]), Effect::None);
+    }
+
+    #[test]
+    fn low_and_charged_device_at_once_are_in_one_notification() {
+        let mut model = Model::default();
+        let mut change = |views| update(&mut model, Msg::DevicesChanged(views));
+        change(vec![charging_mouse(99), battery_mouse("B", 2, Some(50))]);
+
+        let both = change(vec![charging_mouse(100), battery_mouse("B", 2, Some(15))]);
+
+        assert_eq!(
+            both,
+            Effect::Notify {
+                title: "Low battery".to_owned(),
+                body: "B 15%, A: charged".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn set_charge_notice_is_saved_and_never_notifies_by_itself() {
+        let device = charging_mouse(85);
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(vec![charging_mouse(70)]));
+        update(&mut model, Msg::DevicesChanged(vec![device.clone()]));
+
+        let effect = update(
+            &mut model,
+            Msg::SetChargeNotice(device.key, ChargeNotice::At80),
+        );
+
+        assert_eq!(effect, Effect::SavePreferences);
+        let notice = model.preferences.charge_notice(device.key);
+        assert_eq!(notice, ChargeNotice::At80);
+        let next = update(&mut model, Msg::DevicesChanged(vec![charging_mouse(99)]));
+        assert_eq!(next, Effect::None);
+
+        // Chosen just before it is full.
+        update(
+            &mut model,
+            Msg::SetChargeNotice(device.key, ChargeNotice::Full),
+        );
+        let full = update(&mut model, Msg::DevicesChanged(vec![charging_mouse(100)]));
+
+        assert!(matches!(full, Effect::Notify { .. }), "{full:?}");
     }
 
     #[test]
