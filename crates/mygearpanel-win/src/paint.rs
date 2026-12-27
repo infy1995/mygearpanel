@@ -25,12 +25,17 @@ use crate::text::TextSystem;
 /// DPI at which one DIP is one pixel.
 pub(crate) const BASE_DPI: f32 = 96.0;
 
+/// How long after a failed paint the window is painted again, in milliseconds.
+const REPAINT_PAUSES_MS: [u32; 3] = [50, 500, 3_000];
+
 /// Everything needed to paint one window with Direct2D.
 pub(crate) struct PaintTarget {
     /// Made at the first paint, and again after the device was lost or
     /// [`PaintTarget::release`].
     graphics: Option<Graphics>,
     text: TextSystem,
+    /// Failed paints in a row, except those with a lost device.
+    failures: usize,
 }
 
 /// What Direct2D holds for one window. The factory keeps the graphics device
@@ -57,6 +62,7 @@ impl PaintTarget {
         Ok(Self {
             graphics: None,
             text,
+            failures: 0,
         })
     }
 
@@ -75,6 +81,7 @@ impl PaintTarget {
     /// the NVIDIA driver keeps about 0.2 MiB and two handles of each round.
     pub(crate) fn release(&mut self) {
         self.graphics = None;
+        self.failures = 0;
     }
 
     /// Answers `WM_PAINT` of `hwnd`: fills the client area with the
@@ -83,26 +90,46 @@ impl PaintTarget {
     ///
     /// When the graphics device was lost (driver update, remote desktop,
     /// ...), the target is dropped and the window painted again soon with a
-    /// new one.
+    /// new one. After any other error the caller must have it painted again after
+    /// the returned time in milliseconds; a few times in a row, then `None`.
+    #[must_use]
     pub(crate) fn paint(
         &mut self,
         hwnd: HWND,
         dpi: u32,
         theme: &Theme,
         draw: impl FnOnce(&mut dyn Canvas, Rect),
-    ) {
+    ) -> Option<u32> {
         let mut paint = PAINTSTRUCT::default();
         // SAFETY: `paint` is a valid place for the result; EndPaint below
         // pairs with this call.
         let _ = unsafe { BeginPaint(hwnd, &raw mut paint) };
-        if let Err(err) = self.render(hwnd, dpi, theme, draw)
-            && err.code() == D2DERR_RECREATE_TARGET
-        {
+        let result = self.render(hwnd, dpi, theme, draw);
+        let is_lost =
+            matches!(&result, Err(Error::Windows(err)) if err.code() == D2DERR_RECREATE_TARGET);
+        let pause = if is_lost {
             self.release();
             invalidate(hwnd);
-        }
+            None
+        } else {
+            self.pause_after(result.is_ok())
+        };
         // SAFETY: pairs with BeginPaint above.
         let _ = unsafe { EndPaint(hwnd, &raw const paint) };
+        pause
+    }
+
+    /// Returns when to paint again after a paint that worked (`is_painted`) or not;
+    /// `None`: not at all. What failed is made anew then.
+    fn pause_after(&mut self, is_painted: bool) -> Option<u32> {
+        if is_painted {
+            self.failures = 0;
+            return None;
+        }
+        self.graphics = None;
+        let pause = REPAINT_PAUSES_MS.get(self.failures).copied();
+        self.failures += 1;
+        pause
     }
 
     fn render(
@@ -111,7 +138,7 @@ impl PaintTarget {
         dpi: u32,
         theme: &Theme,
         draw: impl FnOnce(&mut dyn Canvas, Rect),
-    ) -> windows::core::Result<()> {
+    ) -> Result<(), Error> {
         let (width, height) = client_pixels(hwnd);
         let graphics = match self.graphics.take() {
             Some(graphics) => graphics.fitted(width, height, dpi),
@@ -130,12 +157,14 @@ impl PaintTarget {
             &mut graphics.strokes,
             &mut self.text,
         );
-        if let Ok(mut canvas) = canvas {
+        let drawn = canvas.map(|mut canvas| {
             canvas.fill_rect(area, 0.0, Fill::Solid(theme.colors.background));
             draw(&mut canvas, area);
-        }
+        });
         // SAFETY: pairs with BeginDraw above; no tags wanted.
-        unsafe { target.EndDraw(None, None) }
+        unsafe { target.EndDraw(None, None) }?;
+        // Without a canvas nothing was drawn.
+        drawn
     }
 }
 
@@ -254,6 +283,21 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
     use super::*;
+
+    #[test]
+    fn failed_paints_are_tried_again_a_few_times() {
+        let mut target = PaintTarget::new(&Theme::dark()).unwrap();
+        let all = REPAINT_PAUSES_MS.map(Some);
+
+        assert_eq!([(); 3].map(|()| target.pause_after(false)), all);
+        assert_eq!(target.pause_after(false), None);
+
+        // One that works, and a window that is hidden, start over.
+        assert_eq!(target.pause_after(true), None);
+        assert_eq!(target.pause_after(false), all[0]);
+        target.release();
+        assert_eq!(target.pause_after(false), all[0]);
+    }
 
     #[test]
     fn dips_to_pixels_rounds_up_at_scale() {

@@ -115,6 +115,8 @@ pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 const PICTURE_TIMER: usize = 10;
 /// The timer for the popup of something that the mouse rests on. It fires once.
 const HINT_TIMER: usize = 12;
+/// The timer that paints the window again after a paint that failed.
+const REPAINT_TIMER: usize = 13;
 
 /// The shortest time between two pictures: no eye needs more of them.
 const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
@@ -1233,10 +1235,15 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             return;
         }
         let program = &self.program;
-        self.painter
+        let repaint = self
+            .painter
             .paint(hwnd, self.dpi, program.theme(), |canvas, _| {
                 program.paint(canvas);
             });
+        if let Some(pause) = repaint {
+            // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+            unsafe { SetTimer(Some(hwnd), REPAINT_TIMER, pause, None) };
+        }
         self.wait_for_picture(hwnd);
         self.wait_for_hint(hwnd);
     }
@@ -1283,8 +1290,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.picture_since = (timer != 0).then(Instant::now);
     }
 
-    /// Handles the messages that make what moves go on, and the one that opens a
-    /// popup. Returns whether `msg` is one of them.
+    /// Handles the messages that make what moves go on, the one that opens a popup
+    /// and the one that paints again after a failure. Returns whether `msg` is one of them.
     fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         match msg {
             WM_TIMER if wparam.0 == PICTURE_TIMER => {
@@ -1294,6 +1301,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                     self.program.advance(since.elapsed());
                     invalidate(hwnd);
                 }
+                true
+            }
+            WM_TIMER if wparam.0 == REPAINT_TIMER => {
+                stop_timer(hwnd, REPAINT_TIMER);
+                invalidate(hwnd);
                 true
             }
             WM_TIMER if wparam.0 == HINT_TIMER => {
@@ -1737,7 +1749,7 @@ mod tests {
 
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
-        ReleaseDC, SelectObject,
+        ReleaseDC, SelectObject, UpdateWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WS_EX_NOACTIVATE,
@@ -2023,6 +2035,21 @@ mod tests {
 
             assert!(!state.borrow().painter.has_target());
             assert_eq!(*told.borrow(), [0; 0]);
+        });
+    }
+
+    #[test]
+    fn window_whose_paint_failed_is_painted_by_the_timer() {
+        with_shown_window(|hwnd, state, _| {
+            // As after an error: painted for Windows, and nothing to show.
+            state.borrow_mut().painter.release();
+            validate(hwnd);
+
+            send_to(hwnd, WM_TIMER, REPAINT_TIMER);
+            // SAFETY: the window belongs to this thread.
+            let _ = unsafe { UpdateWindow(hwnd) };
+
+            assert!(state.borrow().painter.has_target());
         });
     }
 
