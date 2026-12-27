@@ -11,11 +11,13 @@
 use std::fmt;
 
 use mygearpanel_core::{
-    Brightness, Error, KeyColors, Setting, SettingKind, StoredColor, StoredEffect, StoredLight,
+    Brightness, Error, KeyChange, KeyColors, KeyLayer, Setting, SettingKind, StoredColor,
+    StoredEffect, StoredLight,
 };
 
 use super::backup::ChangeError;
 use super::key_pairs::PairChange;
+use super::stored_keys::work_after;
 use super::stored_light::complete_setting;
 use super::stored_tables::Table;
 use super::{
@@ -34,6 +36,8 @@ pub(super) enum Change {
     KeyColors(KeyColorChange),
     /// Another pair of keys, or one less.
     KeyPair(PairChange),
+    /// Other work of a single key.
+    StoredKey(KeyChange),
 }
 
 impl Slot {
@@ -53,6 +57,15 @@ impl Slot {
                 .key_pairs
                 .zip(self.key_pairs.as_ref())
                 .is_some_and(|(most, pairs)| ShownPairs::new(pairs, most, []).has_already(*change)),
+            Change::StoredKey(change) => self.stored_keys.get(&change.layer).is_some_and(|keys| {
+                // The work it has from the factory is read as the default. With Fn a key
+                // without a shortcut has the one it has without Fn.
+                let layers = [change.layer, KeyLayer::Plain];
+                let mut known = layers.iter().filter_map(|it| self.stored_keys.get(it));
+                let usual = known.find_map(|keys| keys.defaults.get(&change.part));
+                let wanted = change.wanted.filter(|work| usual != Some(work));
+                keys.works.get(&change.part) == Some(&work_after(wanted))
+            }),
         }
     }
 }
@@ -66,6 +79,7 @@ impl fmt::Display for Change {
                 write!(f, "{count} key colors, turn on: {}", change.turns_on)
             }
             Self::KeyPair(change) => write!(f, "key pair {change:?}"),
+            Self::StoredKey(change) => write!(f, "key {change:?}"),
         }
     }
 }
@@ -102,7 +116,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.pending.retain_mut(|(other, waiting)| match waiting {
             _ if *other != key => true,
             Change::Setting(old) => !replaces(setting.kind(), old.kind()),
-            Change::KeyPair(_) => true,
+            Change::KeyPair(_) | Change::StoredKey(_) => true,
             Change::KeyColors(old) => {
                 if setting.kind() == SettingKind::StoredLight {
                     old.turns_on = false;
@@ -129,7 +143,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 change.brightness = Some(light.brightness);
                 false
             }
-            Change::Setting(_) | Change::KeyPair(_) => true,
+            Change::Setting(_) | Change::KeyPair(_) | Change::StoredKey(_) => true,
             Change::KeyColors(old) => {
                 change.colors.merge(old.colors.clone());
                 change.turns_on |= old.turns_on;

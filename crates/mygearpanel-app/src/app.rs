@@ -8,9 +8,9 @@
 use std::collections::BTreeSet;
 
 use mygearpanel_core::{
-    Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyColors,
-    Lighting, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
-    StoredLight,
+    Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
+    KeyColors, Lighting, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor,
+    StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -441,6 +441,14 @@ pub enum Msg {
     /// A keyboard did not do this with its pairs of keys. [`Self::ApplyFailed`] with the
     /// reason follows.
     KeyPairRefused(DeviceKey, PairChange),
+    /// A key of a keyboard does this now, as the user asked
+    /// ([`Command::ChangeStoredKey`](crate::devices::Command::ChangeStoredKey)). What the
+    /// keys of its layer do now was reported before, also if the page does not show them.
+    /// The [`KeyChange::seen`] can be that of an older change whose place this one took.
+    StoredKeyTaken(DeviceKey, KeyChange),
+    /// A key of a keyboard was not changed like this. [`Self::ApplyFailed`] with the reason
+    /// follows.
+    StoredKeyRefused(DeviceKey, KeyChange),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// What was reported with [`Self::ApplyFailed`] has worked since then.
@@ -722,6 +730,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::KeyPairTaken(device, change) | Msg::KeyPairRefused(device, change) => {
             key_pair_answered(model, device, change)
         }
+        // No page asks for such a change yet, so nothing waits for its answer.
+        Msg::StoredKeyTaken(..) | Msg::StoredKeyRefused(..) => Effect::None,
         Msg::Pairs(msg) => pick_pair(model, &msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
@@ -1520,6 +1530,7 @@ fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
             | FailedAction::Save
             | FailedAction::ChangeKeyColors
             | FailedAction::ChangeKeyPair
+            | FailedAction::ChangeStoredKey
     ) && matches!(
         failure.reason,
         FailureReason::NotConnected | FailureReason::TimedOut
@@ -2004,10 +2015,11 @@ fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
 fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
     if matches!(
         failure.action,
-        FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair
+        FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair | FailedAction::ChangeStoredKey
     ) {
         // It names no setting, but is about none of those that wait either. The
-        // change itself went with `Msg::KeyColorsRefused` or `Msg::KeyPairRefused`.
+        // change itself went with `Msg::KeyColorsRefused`, `Msg::KeyPairRefused`
+        // or `Msg::StoredKeyRefused`.
         model.device_problem = Some(DeviceProblem::Failed(failure));
         return Effect::None;
     }
@@ -2980,6 +2992,8 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain, GamePreset};
     use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
@@ -3465,6 +3479,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         };
         let mut model = Model::new(
             Page::Main,
@@ -3612,6 +3627,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         }
     }
 
@@ -3710,6 +3726,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -3801,6 +3818,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -4937,6 +4955,7 @@ mod tests {
             (FailedAction::Save, FailureReason::NotConnected),
             (FailedAction::ChangeKeyColors, FailureReason::TimedOut),
             (FailedAction::ChangeKeyPair, FailureReason::NotConnected),
+            (FailedAction::ChangeStoredKey, FailureReason::NotConnected),
             (FailedAction::Restore, FailureReason::Protocol),
             (FailedAction::Read, FailureReason::Transport),
         ] {
@@ -4995,7 +5014,11 @@ mod tests {
 
     #[test]
     fn update_failed_change_of_keys_leaves_the_light_that_waits() {
-        for action in [FailedAction::ChangeKeyColors, FailedAction::ChangeKeyPair] {
+        for action in [
+            FailedAction::ChangeKeyColors,
+            FailedAction::ChangeKeyPair,
+            FailedAction::ChangeStoredKey,
+        ] {
             let mut failure = failure(action, FailureReason::Protocol);
             failure.setting = None;
             let light = "on wave 100 3 right rainbow".parse().unwrap();
@@ -5412,6 +5435,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         };
 
         assert_eq!(
@@ -5476,6 +5500,7 @@ mod tests {
             key_colors: None,
             key_pairs: None,
             pairs_on: None,
+            stored_keys: BTreeMap::new(),
         };
         let model = model_with(keyboard);
         let strings = model.strings();

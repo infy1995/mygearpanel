@@ -168,6 +168,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::Save => strings.failure_save.to_owned(),
         FailedAction::ChangeKeyColors => (strings.failure_apply)(strings.setting_key_colors),
         FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_key_pairs),
+        FailedAction::ChangeStoredKey => strings.failure_change_key.to_owned(),
     };
     let reason = match failure.reason {
         FailureReason::NotConnected => strings.reason_not_connected,
@@ -440,6 +441,26 @@ mod tests {
             assert!(text(Language::English).starts_with(&english));
             let polish = format!("Nie udało się zmienić ustawienia „{polish}”.");
             assert!(text(Language::Polish).starts_with(&polish));
+        }
+    }
+
+    #[test]
+    fn failure_text_of_a_stored_key_is_a_sentence_of_its_own() {
+        let failure = DeviceFailure {
+            device: DeviceKey::new(0x0c45, 0x80cc),
+            action: FailedAction::ChangeStoredKey,
+            setting: None,
+            reason: FailureReason::TimedOut,
+        };
+        for (language, sentence) in [
+            (Language::English, "Could not change what the key does."),
+            (
+                Language::Polish,
+                "Nie udało się zmienić działania klawisza.",
+            ),
+        ] {
+            let text = problem_text(DeviceProblem::Failed(failure), language.strings());
+            assert!(text.starts_with(sentence), "{text}");
         }
     }
 

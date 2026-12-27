@@ -321,7 +321,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
   by a newer one for the same two keys. The page (`typing_page.rs`) shows what was read with the
   changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the picked pair follows
-  that.
+  that. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
+  layer, without Fn and with it, and only the layer that the page shows is read; after a taken change
+  (`Command::ChangeStoredKey`) its layer is read once, also if it is hidden by then. A waiting change
+  is replaced only by a newer one of the same key and layer, if no pair with that key waits between
+  them; the newer one then has what was seen before the older one. The pairs are stored in the table
+  without Fn: a change of one makes the app forget the other, which is read when its page is opened.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

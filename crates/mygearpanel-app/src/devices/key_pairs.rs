@@ -3,7 +3,7 @@
 //! and which waiting change of them takes the place of another. When they are read: see
 //! the `stored_tables` module.
 
-use mygearpanel_core::{Connection, KeyPair, PartId};
+use mygearpanel_core::{Connection, KeyLayer, KeyPair, PartId};
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
@@ -49,10 +49,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Queues `change`. It takes the place of the newest waiting one that is about any
     /// of its keys, if that is about the same two. All others are sent in order: two
-    /// pairs can share a key, and then the later one needs the earlier one.
+    /// pairs can share a key, and then the later one needs the earlier one. It can
+    /// also need a change of a single key that comes before it.
     pub(super) fn queue_key_pair(&mut self, key: DeviceKey, change: PairChange) {
         let keys = change.keys();
-        if let Some(newest) = self.newest_waiting(key, &keys)
+        if let Some(newest) = self.newest_waiting(key, KeyLayer::Plain, &keys)
             && let Change::KeyPair(old) = &self.pending[newest].1
             && old.keys().iter().all(|it| keys.contains(it))
         {
@@ -62,11 +63,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Returns the place of the newest waiting change of what any of `keys` on the
-    /// keyboard `key` does.
-    fn newest_waiting(&self, key: DeviceKey, keys: &[PartId]) -> Option<usize> {
+    /// keyboard `key` does on `layer`, alone or without Fn also in a pair. Changes of the
+    /// other layer are in another table.
+    pub(super) fn newest_waiting(
+        &self,
+        key: DeviceKey,
+        layer: KeyLayer,
+        keys: &[PartId],
+    ) -> Option<usize> {
         self.pending.iter().rposition(|(other, waiting)| {
             let is_about_them = match waiting {
-                Change::KeyPair(old) => old.keys().iter().any(|it| keys.contains(it)),
+                Change::KeyPair(old) => {
+                    layer == KeyLayer::Plain && old.keys().iter().any(|it| keys.contains(it))
+                }
+                Change::StoredKey(old) => old.layer == layer && keys.contains(&old.part),
                 Change::Setting(_) | Change::KeyColors(_) => false,
             };
             *other == key && is_about_them
@@ -84,13 +94,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .note(|| format!("change key pair {change:?}: {}", outcome(&result)));
         match result {
             Ok(()) => {
-                // The pairs from before are not true any more, also if the new ones
-                // cannot be read. They are read here and not worked out: only the
-                // keyboard knows their order, and what else was changed in it.
-                self.slots[index].forget(Table::KeyPairs);
-                // Also while the page is hidden: this read is the end of the change.
-                self.read_table(index, Table::KeyPairs);
-                self.plan_unread_table(index, Table::KeyPairs);
+                self.follow_taken_table(index, Table::KeyPairs);
                 self.report(Msg::KeyPairTaken(key, change));
                 self.note_success(key, FailedAction::ChangeKeyPair, None);
             }

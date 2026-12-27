@@ -197,6 +197,7 @@ pub(crate) const PL: Strings = Strings {
     failure_read,
     failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
     failure_save: "Nie udało się zapisać ustawień w urządzeniu.",
+    failure_change_key: "Nie udało się zmienić działania klawisza.",
     reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",
     reason_timed_out: "Urządzenie nie odpowiedziało na czas.",
     reason_invalid_value: "Urządzenie nie przyjmuje tej wartości; niczego nie wysłano.",

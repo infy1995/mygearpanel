@@ -1,5 +1,5 @@
-//! The light, the key colors and the pairs of keys of the ALU104 Onionite from the page
-//! to the bytes: the app, the device worker and the real driver over a keyboard in
+//! The light, the key colors, the pairs of keys and the keys of the ALU104 Onionite from
+//! the page to the bytes: the app, the device worker and the real driver over a keyboard in
 //! memory.
 //!
 //! The bytes that the keyboard gives come from
@@ -22,8 +22,9 @@ use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
 use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
 use mygearpanel_core::{
-    Connection, DebounceLevel, Device, Error, KeyColors, KeyPair, PairRule, PartId, Result,
-    RgbColor, Setting, SettingKind, StoredLight, Transport, WaitHandle, is_whole_backup,
+    Connection, DebounceLevel, Device, Error, KeyChange, KeyColors, KeyLayer, KeyPair, KeyWork,
+    MediaKey, PairRule, PartId, Result, RgbColor, Setting, SettingKind, StoredLight, StoredWork,
+    Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_sonix::{Link, ONIONITE_LIGHT, SonixKeyboard};
@@ -36,12 +37,14 @@ const READ_SETTINGS: u8 = 0x11;
 const READ_KEYS: u8 = 0x12;
 const READ_LIGHTING: u8 = 0x13;
 const READ_KEY_COLORS: u8 = 0x14;
+const READ_FN_KEYS: u8 = 0x16;
 const WRITE_SETTINGS: u8 = 0x21;
 const WRITE_KEYS: u8 = 0x22;
 const WRITE_LIGHTING: u8 = 0x23;
 const WRITE_KEY_COLORS: u8 = 0x24;
+const WRITE_FN_KEYS: u8 = 0x26;
 /// The commands that read the keys, the keys with Fn and the key colors.
-const READ_TABLES: [u8; 3] = [READ_KEYS, 0x16, READ_KEY_COLORS];
+const READ_TABLES: [u8; 3] = [READ_KEYS, READ_FN_KEYS, READ_KEY_COLORS];
 /// No commands.
 const NOTHING: [u8; 0] = [];
 
@@ -117,8 +120,13 @@ impl FakeKeyboard {
 
     /// Returns the records of the keys that are not empty, with their positions.
     fn keys(&self) -> Vec<(usize, [u8; 4])> {
+        self.records(READ_KEYS)
+    }
+
+    /// Returns those of the block that `command` reads.
+    fn records(&self, command: u8) -> Vec<(usize, [u8; 4])> {
         let memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (records, _) = memory.blocks[&READ_KEYS].as_chunks::<4>();
+        let (records, _) = memory.blocks[&command].as_chunks::<4>();
         let records = records.iter().copied().enumerate();
         records.filter(|(_, record)| *record != [0; 4]).collect()
     }
@@ -173,7 +181,7 @@ impl Transport for FakeKeyboard {
         memory.commands.push(command);
         let data = if let Some(block) = memory.blocks.get(&command) {
             block[offset..offset + data_len].to_vec()
-        } else if [WRITE_SETTINGS, WRITE_KEYS, WRITE_KEY_COLORS].contains(&command) {
+        } else if [WRITE_SETTINGS, WRITE_KEYS, WRITE_KEY_COLORS, WRITE_FN_KEYS].contains(&command) {
             let written = report[9..9 + data_len].to_vec();
             // It reads back as it was written.
             if let Some(table) = memory.blocks.get_mut(&(command - 0x10)) {
@@ -686,4 +694,59 @@ fn chosen_pair_and_debounce_level_are_backed_up_stored_and_read_back() {
     assert_eq!(fs::read_to_string(dir.backup()).unwrap(), backup);
     run.worker.finish();
     assert!(!dir.settings().exists(), "both live in the keyboard");
+}
+
+#[test]
+fn chosen_work_of_a_key_with_fn_is_backed_up_stored_and_read_back() {
+    let dir = TempDir::new("stored-keys");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    // The usage of A on the keyboard, at the position 49.
+    let a = PartId(0x04);
+    let layer = KeyLayer::WithFn;
+    let mute = KeyWork::Media(MediaKey::Mute);
+    let change = |seen, wanted| Command::ChangeStoredKey {
+        device: KEY,
+        change: KeyChange {
+            layer,
+            part: a,
+            seen,
+            wanted,
+        },
+    };
+    keyboard.take_commands();
+
+    run.send(Command::SetStoredKeysInView(Some((KEY, layer))));
+    // Only this layer, once, in packets of 24 bytes.
+    assert_eq!(keyboard.take_requests(), requests(&[(READ_FN_KEYS, 22)]));
+    let work = |run: &Run| run.view().stored_keys[&layer].works[&a];
+    assert_eq!(work(&run), StoredWork::Default);
+    assert_eq!(run.view().stored_keys.len(), 1);
+
+    run.send(change(StoredWork::Default, Some(mute)));
+
+    assert!(dir.backup().exists());
+    let sent = keyboard.take_requests();
+    // The table as it is now, the write, the read back and the keys for the page.
+    let expected = requests(&[
+        (READ_FN_KEYS, 22),
+        (WRITE_FN_KEYS, 22),
+        (READ_FN_KEYS, 22 + 22),
+    ]);
+    let without_backup = sent.iter().position(|it| *it == WRITE_FN_KEYS).unwrap() - 22;
+    assert!(sent[without_backup..].starts_with(&expected), "{sent:02x?}");
+    let record = (49, [0x03, 0xE2, 0, 0]);
+    assert_eq!(keyboard.records(READ_FN_KEYS), [record]);
+    assert_eq!(keyboard.keys(), []);
+    assert_eq!(work(&run), StoredWork::Set(mute));
+
+    // The same choice again is read, but not written.
+    run.send(change(StoredWork::Set(mute), Some(mute)));
+    assert_eq!(keyboard.take_writes(), NOTHING);
+
+    run.send(change(StoredWork::Set(mute), None));
+    assert_eq!(keyboard.take_writes(), [WRITE_FN_KEYS; 22]);
+    assert_eq!(work(&run), StoredWork::Default);
+    run.worker.finish();
+    assert!(!dir.settings().exists(), "they live in the keyboard");
 }

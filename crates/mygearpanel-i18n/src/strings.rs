@@ -434,6 +434,8 @@ pub struct Strings {
     /// Saving pending changes to a device's own memory failed: "Could not save
     /// the settings on the device."
     pub failure_save: &'static str,
+    /// A keyboard did not store what one of its keys shall do.
+    pub failure_change_key: &'static str,
     /// Why a device failed, after one of the sentences above: "The device
     /// is asleep, off or out of range."
     pub reason_not_connected: &'static str,

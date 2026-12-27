@@ -484,6 +484,7 @@ mod tests {
                 strings.dismiss,
                 strings.failure_take_control,
                 strings.failure_save,
+                strings.failure_change_key,
                 strings.reason_not_connected,
                 strings.reason_timed_out,
                 strings.reason_invalid_value,

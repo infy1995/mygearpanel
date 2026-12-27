@@ -23,8 +23,8 @@
 //! levels of the batteries are written down: see the `batteries` module. The light
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
 //! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
-//! module, and the pairs of keys: see the `key_pairs` module. When such a table is read:
-//! see the `stored_tables` module.
+//! module, the pairs of keys: see the `key_pairs` module, and what single keys do: see the
+//! `stored_keys` module. When such a table is read: see the `stored_tables` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -66,8 +66,8 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
-    DeviceInfo, Equalizer, Error, KeyColors, KeyPairs, KeyboardLayout, Lighting, PartId, Setting,
-    SettingKind, WaitHandle,
+    DeviceInfo, Equalizer, Error, KeyChange, KeyColors, KeyLayer, KeyPairs, KeyboardLayout,
+    Lighting, PartId, Setting, SettingKind, StoredKeys, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -99,6 +99,7 @@ mod controlled;
 pub(crate) mod curve;
 mod key_colors;
 mod key_pairs;
+mod stored_keys;
 mod stored_light;
 mod stored_tables;
 
@@ -271,12 +272,30 @@ pub enum Command {
     /// Change one pair of keys of a keyboard, which it stores ([`Device::set_key_pair`],
     /// [`Device::separate_keys`]). It is answered with [`Msg::KeyPairTaken`] or
     /// [`Msg::KeyPairRefused`], unless a newer change for the same two keys takes its
-    /// place before it is sent.
+    /// place before it is sent. It does not if another change of one of these keys without
+    /// Fn waits between them, in a pair or alone.
     ChangeKeyPair {
         /// The keyboard.
         device: DeviceKey,
         /// What to do with which keys.
         change: PairChange,
+    },
+    /// Change what one key of a keyboard does, which it stores ([`Device::change_key`]).
+    /// It is answered with [`Msg::StoredKeyTaken`] or [`Msg::StoredKeyRefused`], unless a
+    /// newer change takes its place before it is sent.
+    ///
+    /// That happens if the newer one is about the same key on the same layer, and no
+    /// change of a pair with that key ([`Self::ChangeKeyPair`]) waits between them. A pair
+    /// is stored without Fn, so it never stands between two changes with Fn, and a change
+    /// on one layer never between two on the other. The newer one then has the
+    /// [`KeyChange::seen`] of the older one, also in its answer: match an answer by layer,
+    /// key and wanted work.
+    ChangeStoredKey {
+        /// The keyboard.
+        device: DeviceKey,
+        /// What to change. It was seen as the page shows it, with the changes that wait
+        /// for an answer: they are sent before it.
+        change: KeyChange,
     },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
@@ -316,6 +335,9 @@ pub enum Command {
     /// The page shows the pairs of keys that this keyboard stores now, in the window
     /// with the keyboard focus, or of none.
     SetKeyPairsInView(Option<DeviceKey>),
+    /// The page shows what the keys of this keyboard do on this layer now, as it stores
+    /// it, in the window with the keyboard focus, or nothing of it.
+    SetStoredKeysInView(Option<(DeviceKey, KeyLayer)>),
     /// The app exits, and waits for the worker until then. No command follows.
     ExitBy(Instant),
 }
@@ -410,6 +432,9 @@ pub struct DeviceView {
     /// Whether its pairs of keys are switched on, as it told last on this connection
     /// ([`DeviceEvent::PairsSwitched`]); `None`: it has not told.
     pub pairs_on: Option<bool>,
+    /// What its keys do on each layer, as it stores it and as it was read last. A layer
+    /// that is missing is not known.
+    pub stored_keys: BTreeMap<KeyLayer, StoredKeys>,
 }
 
 impl DeviceView {
@@ -446,6 +471,8 @@ pub enum FailedAction {
     ChangeKeyColors,
     /// Changing a pair of keys as the user asked ([`Command::ChangeKeyPair`]).
     ChangeKeyPair,
+    /// Changing what a key does as the user asked ([`Command::ChangeStoredKey`]).
+    ChangeStoredKey,
 }
 
 /// Why a device did not take or give a value.
@@ -495,7 +522,7 @@ pub struct DeviceFailure {
     pub action: FailedAction,
     /// The setting, or `None` when the failure concerns no single setting
     /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`],
-    /// [`FailedAction::ChangeKeyPair`]).
+    /// [`FailedAction::ChangeKeyPair`], [`FailedAction::ChangeStoredKey`]).
     pub setting: Option<SettingKind>,
     /// Why it failed.
     pub reason: FailureReason,
@@ -1121,6 +1148,8 @@ struct Slot {
     key_pairs: Option<KeyPairs>,
     /// Whether these are switched on, as it told last on this connection.
     pairs_on: Option<bool>,
+    /// What its keys do on each layer, as it stores it and as it was read last.
+    stored_keys: BTreeMap<KeyLayer, StoredKeys>,
     /// How many reads of each table that it stores failed in a row. The report that the
     /// device connects, or the user, starts anew.
     table_misses: BTreeMap<Table, usize>,
@@ -1406,6 +1435,9 @@ pub struct Worker<E, S> {
     /// The changes of those failures that a device which keeps its settings can have
     /// made all the same: the next read tells.
     unproven: Vec<(DeviceFailure, Change)>,
+    /// The change of a key that was refused last. The user can have chosen the next one
+    /// before the page told it.
+    refused_key: Option<(DeviceKey, KeyChange)>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1479,6 +1511,9 @@ pub struct Worker<E, S> {
     /// The keyboard whose pairs of keys the page shows now, in the window with the
     /// keyboard focus.
     key_pairs_in_view: Option<DeviceKey>,
+    /// The keyboard of whose keys the page shows now what they do, and the layer, in the
+    /// window with the keyboard focus.
+    stored_keys_in_view: Option<(DeviceKey, KeyLayer)>,
     /// Until when that light is read again and again.
     follows_light_until: Option<Instant>,
     /// The tables that are read in this turn, of the keyboard whose page shows them.
@@ -1524,6 +1559,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             pending: Vec::new(),
             failures: Vec::new(),
             unproven: Vec::new(),
+            refused_key: None,
             published: None,
             vendor_app_watches: Vec::new(),
             other_program_seen: None,
@@ -1553,6 +1589,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             lights_in_view: None,
             stored_light_in_view: None,
             key_pairs_in_view: None,
+            stored_keys_in_view: None,
             follows_light_until: None,
             tables_due: BTreeSet::new(),
             lights_reported: None,
@@ -1643,6 +1680,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Change::Setting(setting) => self.send_change(index, *setting),
                 Change::KeyColors(change) => self.send_key_color_change(index, change),
                 Change::KeyPair(change) => self.send_key_pair(index, *change),
+                Change::StoredKey(change) => self.send_stored_key(index, change),
             };
             self.log
                 .note(|| format!("apply {change} at exit: {}", outcome(&result)));
@@ -1670,7 +1708,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             // A curve can take longer than the app waits, and is one click away.
             Change::Setting(setting) => self.chosen_curve(index, *setting).is_some(),
             Change::KeyColors(change) => change.has_colors() && !self.has_time_for_table(end),
-            Change::KeyPair(_) => !self.has_time_for_table(end),
+            Change::KeyPair(_) | Change::StoredKey(_) => !self.has_time_for_table(end),
         };
         takes_too_long.then_some("takes too long")
     }
@@ -1928,6 +1966,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 turns_on,
             } => self.queue_key_colors(device, colors, turns_on),
             Command::ChangeKeyPair { device, change } => self.queue_key_pair(device, change),
+            Command::ChangeStoredKey { device, change } => self.queue_stored_key(device, change),
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -1989,6 +2028,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.key_pairs_in_view = device;
                 self.follow_table_view(Table::KeyPairs);
             }
+            Command::SetStoredKeysInView(shown) => self.set_stored_keys_in_view(shown),
             Command::ExitBy(end) => self.exit_by = Some(end),
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
@@ -2016,6 +2056,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Change::Setting(setting) => self.apply_requested(key, setting),
                 Change::KeyColors(change) => self.change_key_colors(key, change),
                 Change::KeyPair(change) => self.change_key_pair(key, change),
+                Change::StoredKey(change) => self.change_stored_key(key, &change),
             }
             if !self.take_commands(commands) {
                 return false;
@@ -2633,6 +2674,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             key_colors: old.and_then(|old| old.key_colors.clone()),
             key_pairs: old.and_then(|old| old.key_pairs.clone()),
             pairs_on: old.and_then(|old| old.pairs_on_over(device.connection())),
+            stored_keys: old.map_or_default(|old| old.stored_keys.clone()),
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
@@ -3206,6 +3248,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 key_colors: slot.key_colors.clone(),
                 key_pairs: slot.key_pairs.clone(),
                 pairs_on: slot.pairs_on,
+                stored_keys: slot.stored_keys.clone(),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -3684,7 +3727,7 @@ mod tests {
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
         LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor,
-        StoredEffect, StoredEffects, StoredLight, TableOutcome,
+        StoredEffect, StoredEffects, StoredKeysSpec, StoredLight, StoredWork, TableOutcome,
     };
 
     use super::*;
@@ -3698,6 +3741,7 @@ mod tests {
 
     mod key_colors;
     mod key_pairs;
+    mod stored_keys;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -13175,11 +13219,23 @@ mod tests {
         has_other_pairs: bool,
         /// What it was asked to change of them.
         changed_pairs: Vec<PairChange>,
+        /// What its keys do on each layer, if it stores that.
+        stored_keys: BTreeMap<KeyLayer, StoredKeys>,
+        /// How the next change of a key fails, although it is made.
+        key_error: Option<Error>,
+        /// Whether a change of a key that fails is not stored.
+        keeps_keys: bool,
+        /// The work that a key has from the factory: it is stored as the default.
+        reads_as_default: Option<mygearpanel_core::KeyWork>,
+        /// What it was asked to change of them.
+        changed_keys: Vec<KeyChange>,
+        /// The layer that is read with an odd reply.
+        odd_layer: Option<KeyLayer>,
         /// How long every change of a table takes.
         change_time: Duration,
         /// How long all of them have taken.
         busy: Arc<Mutex<Duration>>,
-        /// Runs during the next change of a pair, as if the UI did something.
+        /// Runs during the next change of a pair or a key, as if the UI did something.
         during_change: Option<Box<dyn FnOnce() + Send>>,
         /// Whether its pairs are read with an odd reply.
         has_odd_pairs: bool,
@@ -13205,11 +13261,7 @@ mod tests {
             make: impl FnOnce(&mut Vec<KeyPair>),
         ) -> mygearpanel_core::Result<TableOutcome> {
             self.ask("change key pair")?;
-            *self.busy.lock().unwrap() += self.change_time;
-            if let Some(during_change) = self.during_change.take() {
-                during_change();
-            }
-            self.is_silent = self.sleeps_after_change;
+            self.spend_change();
             self.changed_pairs.push(change);
             if self.has_other_pairs {
                 return Ok(TableOutcome::ChangedMeanwhile);
@@ -13222,6 +13274,15 @@ mod tests {
             self.key_pair_error
                 .take()
                 .map_or(Ok(TableOutcome::Stored), Err)
+        }
+
+        /// Lets the time of a change of a table pass, and what happens meanwhile.
+        fn spend_change(&mut self) {
+            *self.busy.lock().unwrap() += self.change_time;
+            if let Some(during_change) = self.during_change.take() {
+                during_change();
+            }
+            self.is_silent = self.sleeps_after_change;
         }
 
         /// Notes the request `name`; it fails while the keyboard is silent.
@@ -13332,7 +13393,12 @@ mod tests {
                     }),
                 }),
                 key_pairs: state.key_pairs.as_ref().map(|_| 40),
-                stored_keys: None,
+                stored_keys: (!state.stored_keys.is_empty()).then_some(StoredKeysSpec {
+                    kinds: &[],
+                    functions: &[],
+                    has_fn_layer: state.stored_keys.contains_key(&KeyLayer::WithFn),
+                    fixed: &[],
+                }),
                 debounce_levels: None,
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
@@ -13430,6 +13496,42 @@ mod tests {
             state.change_pairs(PairChange::Separate(first, second), |pairs| {
                 pairs.retain(|old| old.first != first);
             })
+        }
+
+        fn stored_keys(&mut self, layer: KeyLayer) -> mygearpanel_core::Result<StoredKeys> {
+            let mut state = self.state.lock().unwrap();
+            state.ask(match layer {
+                KeyLayer::Plain => "keys",
+                KeyLayer::WithFn => "keys with Fn",
+            })?;
+            if state.has_silent_table {
+                return Err(Error::Timeout);
+            }
+            let is_odd = state.odd_layer == Some(layer);
+            let keys = state.stored_keys.get(&layer).filter(|_| !is_odd);
+            keys.cloned().ok_or_else(odd_reply)
+        }
+
+        fn change_key(&mut self, change: &KeyChange) -> mygearpanel_core::Result<TableOutcome> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("change key")?;
+            state.spend_change();
+            state.changed_keys.push(*change);
+            let factory = state.reads_as_default;
+            let wanted = change.wanted.filter(|work| factory != Some(*work));
+            let wanted = wanted.map_or(StoredWork::Default, StoredWork::Set);
+            let error = state.key_error.take();
+            let is_stored = error.is_none() || !state.keeps_keys;
+            let works = state.stored_keys.get_mut(&change.layer);
+            let works = &mut works.ok_or_else(odd_reply)?.works;
+            let now = works[&change.part];
+            if now != change.seen && now != wanted {
+                return Ok(TableOutcome::ChangedMeanwhile);
+            }
+            if is_stored {
+                works.insert(change.part, wanted);
+            }
+            error.map_or(Ok(TableOutcome::Stored), Err)
         }
 
         fn takes_settings(&self) -> bool {

@@ -3,11 +3,11 @@
 //!
 //! They are many requests, on the thread that serves all devices. So a table is read
 //! only when the page that shows it comes into view, when the keyboard is back while
-//! it is in view, after a change that failed, and for the pairs of keys also as the end
-//! of one that was taken; never on a timer. It lives in the keyboard: the app never saves
-//! it or sends it on its own.
+//! it is in view, and after a change that failed. After one that was taken the pairs of
+//! keys and what single keys do are read too, even while they are hidden. Never on a timer.
+//! It lives in the keyboard: the app never saves it or sends it on its own.
 
-use mygearpanel_core::{Device, Error, TableOutcome};
+use mygearpanel_core::{Device, Error, KeyLayer, TableOutcome};
 
 use super::backup::ChangeError;
 use super::{Environment, Msg, SettingsAccess, Slot, Worker, is_link_error};
@@ -24,16 +24,37 @@ pub(super) enum Table {
     KeyColors,
     /// The pairs of them ([`Device::key_pairs`]).
     KeyPairs,
+    /// What they do on one layer ([`Device::stored_keys`]).
+    Keys(KeyLayer),
 }
 
 impl Table {
-    const ALL: [Self; 2] = [Self::KeyColors, Self::KeyPairs];
+    const ALL: [Self; 4] = [
+        Self::KeyColors,
+        Self::KeyPairs,
+        Self::Keys(KeyLayer::Plain),
+        Self::Keys(KeyLayer::WithFn),
+    ];
 
     /// Returns its name for the log.
     const fn name(self) -> &'static str {
         match self {
             Self::KeyColors => "key colors",
             Self::KeyPairs => "key pairs",
+            Self::Keys(KeyLayer::Plain) => "keys without Fn",
+            Self::Keys(KeyLayer::WithFn) => "keys with Fn",
+        }
+    }
+
+    /// Returns the tables that a change of this one makes old, also itself. A pair is
+    /// stored as what its two keys do without Fn.
+    const fn changed_with(self) -> &'static [Self] {
+        match self {
+            Self::KeyColors => &[Self::KeyColors],
+            Self::KeyPairs | Self::Keys(KeyLayer::Plain) => {
+                &[Self::KeyPairs, Self::Keys(KeyLayer::Plain)]
+            }
+            Self::Keys(KeyLayer::WithFn) => &[Self::Keys(KeyLayer::WithFn)],
         }
     }
 }
@@ -47,6 +68,10 @@ impl Slot {
                 stored.is_some_and(|stored| stored.key_colors)
             }
             Table::KeyPairs => self.capabilities.key_pairs.is_some(),
+            Table::Keys(layer) => {
+                let stored = self.capabilities.stored_keys;
+                stored.is_some_and(|stored| layer == KeyLayer::Plain || stored.has_fn_layer)
+            }
         }
     }
 
@@ -55,24 +80,32 @@ impl Slot {
         match table {
             Table::KeyColors => self.key_colors.is_some(),
             Table::KeyPairs => self.key_pairs.is_some(),
+            Table::Keys(layer) => self.stored_keys.contains_key(&layer),
         }
     }
 
     /// Forgets what `table` holds: it is not true any more.
-    pub(super) fn forget(&mut self, table: Table) {
+    fn forget(&mut self, table: Table) {
         match table {
             Table::KeyColors => self.key_colors = None,
             Table::KeyPairs => self.key_pairs = None,
+            Table::Keys(layer) => {
+                self.stored_keys.remove(&layer);
+            }
         }
     }
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Returns the keyboard whose `table` the page shows.
-    const fn table_in_view(&self, table: Table) -> Option<DeviceKey> {
+    fn table_in_view(&self, table: Table) -> Option<DeviceKey> {
         match table {
             Table::KeyColors => self.stored_light_in_view,
             Table::KeyPairs => self.key_pairs_in_view,
+            Table::Keys(layer) => {
+                let shown = self.stored_keys_in_view.filter(|shown| shown.1 == layer);
+                shown.map(|(device, _)| device)
+            }
         }
     }
 
@@ -139,7 +172,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Reads `table` of the device in slot `index`. If it cannot be read, what was read
     /// last stays.
-    pub(super) fn read_table(&mut self, index: usize, table: Table) {
+    fn read_table(&mut self, index: usize, table: Table) {
         let in_view = self.table_in_view(table);
         let slot = &mut self.slots[index];
         if !slot.connected || slot.access == SettingsAccess::Closed || !slot.stores(table) {
@@ -153,6 +186,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .key_colors()
                 .map(|colors| slot.key_colors = Some(colors)),
             Table::KeyPairs => device.key_pairs().map(|pairs| slot.key_pairs = Some(pairs)),
+            Table::Keys(layer) => device.stored_keys(layer).map(|keys| {
+                slot.stored_keys.insert(layer, keys);
+            }),
         };
         let name = &slot.info.name;
         self.log.note(|| {
@@ -177,11 +213,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.publish();
     }
 
-    /// Plans to read `table` of the device in slot `index` once more, if the read after a
+    /// Plans to read what the device in slot `index` has after a change of `table`, if it
+    /// is in view and not known: another table, or the same once more if the read after the
     /// change failed.
-    pub(super) fn plan_unread_table(&mut self, index: usize, table: Table) {
-        if !self.slots[index].knows(table) {
-            self.plan_table_again(index, table);
+    fn plan_unread_tables(&mut self, index: usize, table: Table) {
+        for &table in table.changed_with() {
+            if !self.slots[index].knows(table) {
+                self.plan_table_again(index, table);
+            }
         }
     }
 
@@ -208,6 +247,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Follows a change of `table` that the device in slot `index` has taken: what was
+    /// read before is not true any more, also if it cannot be read now. It is read and not
+    /// worked out: only the device knows what else was changed in it.
+    pub(super) fn follow_taken_table(&mut self, index: usize, table: Table) {
+        for &changed in table.changed_with() {
+            self.slots[index].forget(changed);
+        }
+        // Also while it is hidden: the user may try the keys in another window, and
+        // still see the page.
+        self.read_table(index, table);
+        self.plan_unread_tables(index, table);
+    }
+
     /// Follows the `error` of a change of `table` that was reported: what it held may
     /// not be true any more, and is read again if the page shows it.
     pub(super) fn follow_refused_table(&mut self, index: usize, table: Table, error: &ChangeError) {
@@ -220,13 +272,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         }
         self.follow_failed_table(index, table, error);
-        // One that is gone or silent now keeps what was read last, like every keyboard
-        // that sleeps: it is read once it is back.
-        if self.slots[index].connected {
-            self.slots[index].forget(table);
+        // One that is gone or silent now keeps what was read last of this table, like every
+        // keyboard that sleeps: it is read once it is back.
+        let slot = &mut self.slots[index];
+        for &changed in table.changed_with() {
+            if changed != table || slot.connected {
+                slot.forget(changed);
+            }
         }
         self.read_due_table(table);
-        self.plan_unread_table(index, table);
+        self.plan_unread_tables(index, table);
         self.publish();
     }
 

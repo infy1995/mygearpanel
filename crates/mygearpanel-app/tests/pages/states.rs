@@ -1,7 +1,7 @@
 //! The named states of the pages. A new device state or page gets a line in
 //! [`states`] or `settings_states`; every check of `layout` then covers it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 
 use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
@@ -1062,6 +1062,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         key_colors: None,
         key_pairs: None,
         pairs_on: None,
+        stored_keys: BTreeMap::new(),
     }
 }
 

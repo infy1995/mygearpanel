@@ -3,6 +3,7 @@
 //! not real device data. The app run with simulated mice keeps its files in
 //! [`folder`].
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use mygearpanel_core::{
@@ -292,6 +293,7 @@ pub fn sample_mouse() -> DeviceView {
         key_colors: None,
         key_pairs: None,
         pairs_on: None,
+        stored_keys: BTreeMap::new(),
     }
 }
 
@@ -940,6 +942,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         key_colors: None,
         key_pairs: None,
         pairs_on: None,
+        stored_keys: BTreeMap::new(),
     }
 }
 
@@ -1015,6 +1018,7 @@ fn other_device(
         key_colors: None,
         key_pairs: None,
         pairs_on: None,
+        stored_keys: BTreeMap::new(),
     }
 }
 
