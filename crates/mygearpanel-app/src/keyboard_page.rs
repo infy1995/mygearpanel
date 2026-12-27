@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Brightness, DeviceKind, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind,
-    PartLabel, PartName, Place, RgbColor, Setting, SettingKind, SleepTime,
+    Brightness, DeviceKind, Direction, KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId,
+    PartKind, PartLabel, PartName, Place, RgbColor, Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -22,7 +22,7 @@ use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme}
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
-use crate::effects::{Direction, EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::effects::{EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, preview};
 use crate::mouse_page::polling_rate_card;

@@ -360,6 +360,64 @@ impl fmt::Display for SleepTime {
     }
 }
 
+/// Where a lighting effect goes.
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::Direction;
+///
+/// assert_eq!("left".parse::<Direction>()?, Direction::Left);
+/// assert_eq!(Direction::Left.to_string(), "left");
+/// # Ok::<(), mygearpanel_core::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// To the right.
+    #[default]
+    Right,
+    /// To the left.
+    Left,
+    /// Away from the user.
+    Up,
+    /// Towards the user.
+    Down,
+}
+
+impl Direction {
+    /// Every direction in the order of a page.
+    pub const ALL: [Self; 4] = [Self::Right, Self::Left, Self::Up, Self::Down];
+}
+
+impl fmt::Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Right => "right",
+            Self::Left => "left",
+            Self::Up => "up",
+            Self::Down => "down",
+        };
+        f.write_str(name)
+    }
+}
+
+impl FromStr for Direction {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "right" => Ok(Self::Right),
+            "left" => Ok(Self::Left),
+            "up" => Ok(Self::Up),
+            "down" => Ok(Self::Down),
+            other => Err(Error::InvalidValue {
+                setting: SettingKind::Lighting,
+                reason: format!("{other:?} is not right, left, up or down"),
+            }),
+        }
+    }
+}
+
 /// Lighting mode of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lighting {
@@ -678,6 +736,34 @@ mod tests {
         assert_eq!(SleepTime::NEVER.minutes(), None);
         assert_eq!(SleepTime::NEVER.to_string(), "never");
         assert_eq!(SleepTime::after_minutes(5).unwrap().to_string(), "5 min");
+    }
+
+    #[test]
+    fn direction_parses_its_own_text() {
+        for (text, expected) in [
+            ("right", Direction::Right),
+            ("left", Direction::Left),
+            ("up", Direction::Up),
+            ("down", Direction::Down),
+        ] {
+            let parsed: Direction = text.parse().unwrap();
+
+            assert_eq!(parsed, expected);
+            assert_eq!(parsed.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn direction_parse_unknown_is_error() {
+        let result = "sideways".parse::<Direction>();
+
+        assert!(matches!(
+            result,
+            Err(Error::InvalidValue {
+                setting: SettingKind::Lighting,
+                ..
+            })
+        ));
     }
 
     #[test]

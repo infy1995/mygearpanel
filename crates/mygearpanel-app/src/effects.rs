@@ -15,7 +15,9 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor};
+use mygearpanel_core::{
+    Direction, KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor,
+};
 
 use crate::settings_store::DeviceKey;
 
@@ -306,34 +308,6 @@ impl Speed {
             Self::Normal => normal,
             Self::Fast => fast,
         })
-    }
-}
-
-/// Where a wave or a gradient goes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Direction {
-    /// To the right.
-    #[default]
-    Right,
-    /// To the left.
-    Left,
-    /// Away from the user.
-    Up,
-    /// Towards the user.
-    Down,
-}
-
-impl Direction {
-    /// Every direction in the order of the page.
-    pub const ALL: [Self; 4] = [Self::Right, Self::Left, Self::Up, Self::Down];
-
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::Right => "right",
-            Self::Left => "left",
-            Self::Up => "up",
-            Self::Down => "down",
-        }
     }
 }
 
@@ -629,7 +603,7 @@ impl fmt::Display for LightEffect {
             }
         }
         if self.kind.has_direction() || self.direction != usual.direction {
-            write!(f, " {}", self.direction.as_key())?;
+            write!(f, " {}", self.direction)?;
         }
         if self.kind.has_speed() || self.speed != usual.speed {
             write!(f, " {}", self.speed.as_key())?;
@@ -672,8 +646,7 @@ impl FromStr for LightEffect {
                 let is_usual = effect.kind.has_rainbow() && wave == effect.kind.usual_wave();
                 effect.wave = (is_picked || !is_usual).then_some(wave);
             } else {
-                let mut all = Direction::ALL.into_iter();
-                effect.direction = all.find(|one| one.as_key() == word).ok_or(())?;
+                effect.direction = word.parse().map_err(|_| ())?;
             }
         }
         Ok(effect)
