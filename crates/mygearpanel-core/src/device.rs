@@ -274,12 +274,32 @@ pub trait Device {
     /// Tells whether the device answers nothing while it sleeps, and reports
     /// [`DeviceEvent::Connected`] every time it wakes up, also when it did not
     /// report that it fell asleep. After a request without an answer the caller
-    /// then keeps the device open and asks it nothing until that report. Only
-    /// for a device that surely reports it, because nothing else brings it back.
+    /// then keeps the device open and asks it nothing that it would have to wait for
+    /// until that report. If the report [can be missing](Self::can_miss_waking), the
+    /// device must say so, because nothing else brings it back.
     /// The default is `false`: a device without an answer is asked again by its
     /// [schedule](Self::ask_schedule), or looked for if it has none.
     fn reports_waking(&self) -> bool {
         false
+    }
+
+    /// Tells whether the report of a device that [reports waking](Self::reports_waking)
+    /// can be missing. The caller then [asks it](Self::ask_if_awake) now and then while
+    /// the user sees it. The default is `false`.
+    fn can_miss_waking(&self) -> bool {
+        false
+    }
+
+    /// Asks a device that [can miss a report](Self::can_miss_waking) whether it is
+    /// awake after all. It must not wait for the answer, which comes as
+    /// [`DeviceEvent::Heard`]: a device that sleeps gives none. The default asks
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the question cannot be sent.
+    fn ask_if_awake(&mut self) -> Result<()> {
+        Ok(())
     }
 
     /// Returns how often the device wants to be asked for its battery, or `None`

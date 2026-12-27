@@ -69,8 +69,9 @@ const BACKUP_BLOCKS: [(&str, Block); 5] = [
 /// A Sonix keyboard, behind its receiver or on the cable.
 ///
 /// Created by [`SonixKeyboard::connect`]. One that did not answer then
-/// [is waiting](Device::is_waiting): it sends nothing any more and only reports
-/// what the receiver says, until the caller connects again.
+/// [is waiting](Device::is_waiting): it only reports what the receiver says and
+/// sends nothing but [the question](Device::ask_if_awake) whether the keyboard is awake,
+/// until the caller connects again.
 #[derive(Debug)]
 pub struct SonixKeyboard<T: Transport> {
     channel: Channel<T>,
@@ -110,7 +111,7 @@ impl<T: Transport> SonixKeyboard<T> {
         })
     }
 
-    /// Returns the channel for a request. A waiting keyboard is sent nothing; it
+    /// Returns the channel for a request. A waiting keyboard is sent none; it
     /// counts as one that did not answer, so that the caller keeps it open.
     const fn awake_channel(&mut self) -> Result<&mut Channel<T>> {
         if self.is_waiting {
@@ -248,6 +249,14 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     fn reports_waking(&self) -> bool {
         self.channel.link == Link::Receiver
     }
+
+    fn can_miss_waking(&self) -> bool {
+        self.channel.link == Link::Receiver
+    }
+
+    fn ask_if_awake(&mut self) -> Result<()> {
+        self.channel.ask_if_awake()
+    }
 }
 
 /// Returns what a keyboard of `model` is, on every connection.
@@ -285,6 +294,9 @@ enum Proof {
     NotNeeded,
     /// That it is awake, although it missed a request or was reported asleep.
     Wanted,
+    /// The same, but only a reply to [`Channel::ask_if_awake`] says it: others may
+    /// answer another program.
+    AnswerWanted,
     /// Nothing new: a reply was reported since then. If it misses all tries of a
     /// request all the same, it only answers another program, so the next reply says
     /// nothing either.
@@ -410,6 +422,16 @@ impl<T: Transport> Channel<T> {
         Err(Error::Timeout)
     }
 
+    /// Sends one read request and does not wait. A reply that comes later proves that
+    /// the keyboard is awake.
+    fn ask_if_awake(&mut self) -> Result<()> {
+        if self.proof != Proof::Wanted {
+            self.proof = Proof::AnswerWanted;
+        }
+        let request = encode_read(self.link, Block::Info, 0)?;
+        self.transport.write(&request)
+    }
+
     /// Sends `request` once and waits for its reply. No read waits past
     /// `deadline`, however many other reports come. Sending counts towards it, but
     /// has only the time limit of the transport, so the try may end later by that.
@@ -500,7 +522,16 @@ impl<T: Transport> Channel<T> {
     /// Keeps an event if `report`, which answers no request of ours any more, is a
     /// reply and proves that the keyboard is awake.
     fn take_proof(&mut self, report: &[u8]) {
-        if self.proof == Proof::Wanted && decode_reply(report).is_some() {
+        let Some(reply) = decode_reply(report) else {
+            return;
+        };
+        let is_proof = match self.proof {
+            Proof::NotNeeded | Proof::Given => false,
+            Proof::Wanted => true,
+            Proof::AnswerWanted => encode_read(self.link, Block::Info, 0)
+                .is_ok_and(|request| reply.data_for(&request).is_some()),
+        };
+        if is_proof {
             self.proof = Proof::Given;
             self.is_unanswered = false;
             self.is_online = true;

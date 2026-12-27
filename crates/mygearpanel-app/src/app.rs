@@ -5,6 +5,8 @@
 //! thread). [`view`] describes the screen; it only composes widgets of
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
+use std::collections::BTreeSet;
+
 use mygearpanel_core::{
     Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
     MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
@@ -824,6 +826,15 @@ pub fn shown(model: &Model) -> Shown {
         Some(view) if model.page == Page::Main => Shown::Device(view.key),
         _ => Shown::Window,
     }
+}
+
+/// Returns the devices that the user wants on the taskbar, for the device worker. One
+/// without a level yet has no widget, but gets one as soon as it is found.
+#[must_use]
+pub fn on_taskbar(model: &Model) -> BTreeSet<DeviceKey> {
+    let keys = model.device_views.iter().map(|view| view.key);
+    keys.filter(|&key| model.preferences.show_on_taskbar(key))
+        .collect()
 }
 
 /// Returns the device whose OLED display is drawn on the page the user sees,
@@ -4764,6 +4775,17 @@ mod tests {
         let on = update(&mut model, Msg::SetShowOnTaskbar(device.key, true));
         assert_eq!(on, Effect::SavePreferences);
         assert!(model.preferences.show_on_taskbar(device.key));
+    }
+
+    #[test]
+    fn device_whose_widget_is_switched_off_is_not_on_the_taskbar() {
+        let device = battery_mouse("Mouse", 1, None);
+        let mut model = model_with(device.clone());
+        assert_eq!(on_taskbar(&model), BTreeSet::from([device.key]));
+
+        update(&mut model, Msg::SetShowOnTaskbar(device.key, false));
+
+        assert_eq!(on_taskbar(&model), BTreeSet::new());
     }
 
     #[test]

@@ -228,6 +228,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
 #[derive(Default)]
 struct ToldView {
     shown: mygearpanel_app::devices::Shown,
+    on_taskbar: std::collections::BTreeSet<mygearpanel_app::settings_store::DeviceKey>,
     oled: Option<mygearpanel_app::settings_store::DeviceKey>,
     lights: Option<mygearpanel_app::settings_store::DeviceKey>,
     battery: Option<mygearpanel_app::settings_store::DeviceKey>,
@@ -245,6 +246,11 @@ fn report_view(model: &mygearpanel_app::app::Model, commands: &CommandSender, to
     if now_shown != told.shown {
         told.shown = now_shown;
         let _ = commands.send(Command::SetShown(now_shown));
+    }
+    let now_there = app::on_taskbar(model);
+    if now_there != told.on_taskbar {
+        told.on_taskbar.clone_from(&now_there);
+        let _ = commands.send(Command::SetOnTaskbar(now_there));
     }
     let now_in_view = app::oled_in_view(model);
     if now_in_view != told.oled {

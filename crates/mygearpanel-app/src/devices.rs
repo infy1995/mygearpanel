@@ -249,6 +249,8 @@ pub enum Command {
     WindowShown,
     /// The user sees something else of the app now.
     SetShown(Shown),
+    /// The user wants these devices on the taskbar now.
+    SetOnTaskbar(BTreeSet<DeviceKey>),
     /// The page draws the OLED display of this device now, or none.
     SetOledInView(Option<DeviceKey>),
     /// The page shows the effect of this keyboard now, in the window with the
@@ -516,6 +518,11 @@ pub trait Environment {
         awake_time()
     }
 
+    /// Returns how long nobody has used the computer; `None` if that is not known.
+    fn idle_time(&self) -> Option<Duration> {
+        idle_time()
+    }
+
     /// Returns what the clock on the wall shows at `unix`, also in seconds since
     /// 1970.
     fn local_time(&self, unix: u64) -> u64 {
@@ -777,6 +784,18 @@ const fn awake_time() -> Option<Duration> {
     None
 }
 
+/// Returns how long nobody has used the computer.
+#[cfg(windows)]
+fn idle_time() -> Option<Duration> {
+    mygearpanel_win::idle_time()
+}
+
+/// This is known only on Windows.
+#[cfg(not(windows))]
+const fn idle_time() -> Option<Duration> {
+    None
+}
+
 /// Local clocks are read only on Windows.
 #[cfg(not(windows))]
 const fn local_time(unix: u64) -> u64 {
@@ -946,6 +965,10 @@ impl SettingsAccess {
 }
 
 /// One device the worker knows, connected or not.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 struct Slot {
     key: DeviceKey,
     info: DeviceInfo,
@@ -977,6 +1000,10 @@ struct Slot {
     answered: Instant,
     /// When it is looked for once more ([`LOOK_AGAIN_AFTER`]).
     look_at: Option<Instant>,
+    /// Whether the user wants it on the taskbar.
+    is_on_taskbar: bool,
+    /// When it is asked whether it woke up without a report.
+    ask_if_awake_at: Option<Instant>,
     /// What is known of another program that talks to it.
     company: Company,
     /// What it looks like, if it is a keyboard whose layout is known.
@@ -1019,10 +1046,17 @@ impl Slot {
     }
 
     /// Tells whether the device is open and [reports](Device::reports_waking) when
-    /// it is back. A question would only hold up the other devices until then.
+    /// it is back. Waiting for an answer would only hold up the other devices until then.
     fn reports_waking(&self) -> bool {
         let device = self.device.as_ref();
         device.is_some_and(|device| device.reports_waking())
+    }
+
+    /// Tells whether the device is open and its report that it is back
+    /// [can be missing](Device::can_miss_waking).
+    fn can_miss_waking(&self) -> bool {
+        let device = self.device.as_ref();
+        device.is_some_and(|device| device.can_miss_waking())
     }
 
     /// Tells whether the device is open and does not answer now, but reports when it
@@ -1269,6 +1303,8 @@ pub struct Worker<E, S> {
     session_state: SessionState,
     /// What the user sees of the app.
     shown: Shown,
+    /// The devices that the user wants on the taskbar.
+    on_taskbar: BTreeSet<DeviceKey>,
     /// The device whose OLED display the page draws now.
     oled_in_view: Option<DeviceKey>,
     /// The keyboard whose effect the page shows now, in the window with the
@@ -1339,6 +1375,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             last_telemetry: WorkerTelemetrySample::default(),
             session_state: SessionState::Active,
             shown: Shown::default(),
+            on_taskbar: BTreeSet::new(),
             oled_in_view: None,
             lights_in_view: None,
             stored_light_in_view: None,
@@ -1518,6 +1555,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.save_now();
         }
         self.ask_devices(vendor_apps_checked);
+        self.ask_silent_if_awake();
         self.follow_batteries();
         self.report_battery();
         self.refresh_oleds(now);
@@ -1583,6 +1621,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
             .chain(self.slots.iter().map(|slot| slot.company.read_at))
             .chain(self.slots.iter().map(|slot| slot.look_at))
+            .chain(self.slots.iter().map(|slot| slot.ask_if_awake_at))
             .chain(
                 self.slots
                     .iter()
@@ -1701,6 +1740,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Command::SetShown(shown) => {
                 self.set_shown(shown);
                 self.stop_hidden_recording();
+                return;
+            }
+            Command::SetOnTaskbar(devices) => {
+                self.set_on_taskbar(devices);
                 return;
             }
             Command::SetOledInView(device) => {
@@ -2302,6 +2345,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // The next request would wait as long again.
         let is_silent = matches!(battery, Some(Err(Error::Timeout)))
             && (ask.is_some() || device.reports_waking());
+        let old = index.map(|index| &self.slots[index]);
         let slot = Slot {
             key,
             connected: !waiting,
@@ -2313,25 +2357,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 None => None,
                 Some(Ok(battery)) => battery,
                 // A failed read says nothing: keep what the slot knew.
-                Some(Err(_)) => index.and_then(|index| self.slots[index].battery),
+                Some(Err(_)) => old.and_then(|old| old.battery),
             },
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
-            kept: device.keeps_settings().then(|| {
-                index
-                    .and_then(|index| self.slots[index].kept.clone())
-                    .unwrap_or_default()
-            }),
+            kept: device
+                .keeps_settings()
+                .then(|| old.and_then(|old| old.kept.clone()).unwrap_or_default()),
             ask,
             closed_for,
             answered: self.now,
             look_at,
+            is_on_taskbar: self.on_taskbar.contains(&key),
+            ask_if_awake_at: None,
             company: Company::default(),
             layout: device.keyboard_layout(),
-            controlled: index
-                .map_or(&Controlled::default(), |index| {
-                    &self.slots[index].controlled
-                })
+            controlled: old
+                .map_or(&Controlled::default(), |old| &old.controlled)
                 .for_new_slot(control),
             oled_last_frame: None,
             oled_shown: false,
@@ -3670,6 +3712,8 @@ mod tests {
         unix: u64,
         /// For how many of them the computer slept.
         slept: u64,
+        /// How long nobody has used the computer.
+        idle: Option<Duration>,
     }
 
     impl Environment for FakeEnvironment {
@@ -3805,6 +3849,10 @@ mod tests {
 
         fn awake_time(&self) -> Option<Duration> {
             Some(Duration::from_secs(self.unix - self.slept))
+        }
+
+        fn idle_time(&self) -> Option<Duration> {
+            self.idle
         }
 
         /// The clock on the wall is two hours ahead.
@@ -12270,6 +12318,10 @@ mod tests {
         events: VecDeque<mygearpanel_core::Result<Option<DeviceEvent>>>,
         /// Everything it was asked for, in order.
         requests: Vec<&'static str>,
+        /// Whether nothing can be sent to it any more.
+        is_unplugged: bool,
+        /// How often it was asked whether it is awake.
+        awake_questions: usize,
     }
 
     impl SleeperState {
@@ -12310,7 +12362,7 @@ mod tests {
                 connection,
                 state: Arc::clone(state),
                 waiting: false,
-                reports_waking: connection == Connection::Wireless,
+                reports_waking: connection != Connection::Wired,
             })
         }
 
@@ -12440,6 +12492,22 @@ mod tests {
                 window: Duration::from_mins(1),
                 page: Duration::from_secs(20),
             }))
+        }
+
+        fn can_miss_waking(&self) -> bool {
+            self.reports_waking && self.connection == Connection::Wireless
+        }
+
+        fn ask_if_awake(&mut self) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.awake_questions += 1;
+            if state.is_unplugged {
+                return Err(Error::Disconnected);
+            }
+            if !state.is_silent {
+                state.events.push_back(Ok(Some(DeviceEvent::Heard)));
+            }
+            Ok(())
         }
 
         fn try_battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
@@ -13175,9 +13243,9 @@ mod tests {
     #[test]
     fn keyboard_that_is_asked_often_sleeps_after_three_misses_and_is_asked_less_then() {
         // On the cable it is asked on, but a try can hold up the others for seconds.
-        for (connection, silent) in [
-            (Connection::Wireless, &[][..]),
-            (Connection::Wired, &[45_u64, 65]),
+        for (connection, misses, silent) in [
+            (Connection::Wireless, [15, 17, 19], &[][..]),
+            (Connection::Wired, [15, 20, 25], &[45_u64, 65]),
         ] {
             let dir = TempDir::new("read-often");
             let (mut harness, state) = harness_with(&dir, |state| {
@@ -13190,12 +13258,12 @@ mod tests {
             assert_eq!(harness.battery_reads(&state, 6..=14), [10]);
 
             state.lock().unwrap().is_silent = true;
-            assert_eq!(harness.battery_reads(&state, 15..=24), [15, 20]);
+            assert_eq!(harness.battery_reads(&state, 15..misses[2]), misses[..2]);
             assert_eq!(harness.sleeper_view().connection, Some(connection));
-            assert_eq!(harness.battery_reads(&state, [25]), [25]);
+            assert_eq!(harness.battery_reads(&state, [misses[2]]), [misses[2]]);
 
             assert_eq!(harness.sleeper_view().connection, None);
-            assert_eq!(harness.battery_reads(&state, 26..=70), silent);
+            assert_eq!(harness.battery_reads(&state, misses[2] + 1..=70), silent);
 
             if connection == Connection::Wired {
                 state.lock().unwrap().is_silent = false;
@@ -13230,12 +13298,12 @@ mod tests {
         harness.take_messages();
 
         state.lock().unwrap().is_silent = true;
-        assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+        assert_eq!(harness.battery_reads(&state, 1..=62), [60, 62]);
         state.lock().unwrap().is_silent = false;
-        assert_eq!(harness.battery_reads(&state, 66..=130), [70, 130]);
+        assert_eq!(harness.battery_reads(&state, 63..=130), [64, 124]);
         // The misses before do not count any more.
         state.lock().unwrap().is_silent = true;
-        assert_eq!(harness.battery_reads(&state, 131..=195), [190, 195]);
+        assert_eq!(harness.battery_reads(&state, 131..=187), [184, 186]);
 
         assert_eq!(device_lists(&harness.take_messages()), 0);
         let slot = &harness.worker.slots[0];
@@ -13248,7 +13316,7 @@ mod tests {
         let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
         state.lock().unwrap().is_silent = true;
 
-        assert_eq!(harness.battery_reads(&state, 1..=70), [60, 65, 70]);
+        assert_eq!(harness.battery_reads(&state, 1..=70), [60, 62, 64]);
 
         harness.assert_waits_for_sleeper(1);
         assert_eq!(harness.battery_reads(&state, 71..=600), [0_u64; 0]);
@@ -13277,18 +13345,166 @@ mod tests {
         assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
     }
 
+    impl Harness {
+        /// Tells the worker that the taskbar shows the keyboard, or no device.
+        fn show_sleeper_on_taskbar(&self, is_shown: bool) {
+            let devices = is_shown.then_some(SLEEPER_KEY).into_iter().collect();
+            self.commands.send(Command::SetOnTaskbar(devices)).unwrap();
+        }
+
+        /// Runs one turn at each of `seconds` and returns those in which the
+        /// keyboard was asked whether it is awake.
+        fn awake_questions(
+            &mut self,
+            state: &Mutex<SleeperState>,
+            seconds: impl IntoIterator<Item = u64>,
+        ) -> Vec<u64> {
+            let mut asked = Vec::new();
+            for at in seconds {
+                self.turn_at_second(at);
+                let count = mem::take(&mut state.lock().unwrap().awake_questions);
+                assert!(count <= 1, "{count} questions at once");
+                asked.extend((count == 1).then_some(at));
+            }
+            asked
+        }
+    }
+
+    /// The times of the ALU104 Onionite.
+    const REAL_TIMES: mygearpanel_core::AskSchedule = mygearpanel_core::AskSchedule {
+        hidden: Duration::from_mins(1),
+        window: Duration::from_secs(20),
+        page: Duration::from_secs(5),
+    };
+
+    /// Starts a worker with the keyboard on its receiver, which reported that it
+    /// fell asleep at 1 second, while the taskbar shows it.
+    fn asleep_on_taskbar(dir: &TempDir) -> (Harness, Arc<Mutex<SleeperState>>) {
+        let (mut harness, state) = sleeper_harness(dir, Connection::Wireless);
+        harness.show_sleeper_on_taskbar(true);
+        fall_asleep(&mut harness, &state);
+        (harness, state)
+    }
+
+    #[test]
+    fn keyboard_on_the_taskbar_is_asked_as_with_an_open_window() {
+        for (connection, reads) in [
+            (Connection::Wireless, [21, 41, 61].as_slice()),
+            (Connection::Wired, &[60]),
+            (Connection::Bluetooth, &[60]),
+        ] {
+            let dir = TempDir::new("taskbar-reads");
+            let (mut harness, state) = harness_with(&dir, |state| {
+                state.lock().unwrap().schedule = Some(REAL_TIMES);
+                FakeSleeper::boxed(connection, state)
+            });
+            harness.show_sleeper_on_taskbar(true);
+
+            assert_eq!(harness.battery_reads(&state, 1..=61), reads);
+        }
+    }
+
+    #[test]
+    fn keyboard_that_leaves_the_taskbar_is_asked_every_minute_again() {
+        let dir = TempDir::new("taskbar-minute");
+        let (mut harness, state) = harness_with(&dir, |state| {
+            state.lock().unwrap().schedule = Some(REAL_TIMES);
+            FakeSleeper::boxed(Connection::Wireless, state)
+        });
+        harness.show_sleeper_on_taskbar(true);
+        assert_eq!(harness.battery_reads(&state, 1..=41), [21, 41]);
+
+        harness.show_sleeper_on_taskbar(false);
+
+        // The question that was planned already comes in its time.
+        assert_eq!(harness.battery_reads(&state, 42..=121), [61, 121]);
+    }
+
+    #[test]
+    fn sleeping_keyboard_that_leaves_the_taskbar_is_not_asked() {
+        let dir = TempDir::new("taskbar-left");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        assert_eq!(harness.awake_questions(&state, 2..=25), [11, 21]);
+
+        harness.show_sleeper_on_taskbar(false);
+
+        assert_eq!(harness.awake_questions(&state, 26..=200), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
+    #[test]
+    fn sleeping_keyboard_on_bluetooth_is_not_asked() {
+        let dir = TempDir::new("taskbar-bluetooth");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Bluetooth);
+        harness.show_sleeper_on_taskbar(true);
+        fall_asleep(&mut harness, &state);
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
+    #[test]
+    fn sleeping_keyboard_whose_receiver_was_pulled_out_is_asked_once() {
+        let dir = TempDir::new("taskbar-unplugged");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        state.lock().unwrap().is_unplugged = true;
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [11]);
+        assert!(harness.worker.slots[0].device.is_none());
+    }
+
+    #[test]
+    fn keyboard_that_woke_without_a_report_is_found_by_a_question() {
+        let dir = TempDir::new("taskbar-woke");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        assert_eq!(harness.awake_questions(&state, 2..=30), [11, 21]);
+        assert_eq!(take_requests(&state), [""; 0], "nothing waits for it");
+        assert_eq!(harness.sleeper_view().connection, None);
+
+        state.lock().unwrap().is_silent = false;
+        assert_eq!(harness.awake_questions(&state, 31..=100), [31]);
+
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+    }
+
+    #[test]
+    fn sleeping_keyboard_is_asked_only_while_somebody_uses_the_computer() {
+        let dir = TempDir::new("taskbar-idle");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        harness.worker.environment.idle = Some(Duration::from_mins(5));
+        assert_eq!(harness.awake_questions(&state, 2..=60), [0_u64; 0]);
+
+        harness.worker.environment.idle = Some(Duration::from_secs(3));
+
+        assert_eq!(harness.awake_questions(&state, 61..=71), [61, 71]);
+    }
+
+    #[test]
+    fn sleeping_keyboard_is_not_asked_on_a_locked_desktop() {
+        let dir = TempDir::new("taskbar-locked");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        harness.session(SessionState::Locked);
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
     #[test]
     fn late_answer_clears_the_misses_and_connects_a_silent_keyboard() {
-        for connection in [Connection::Wireless, Connection::Wired] {
+        for (connection, pause) in [(Connection::Wireless, 2), (Connection::Wired, 5)] {
+            let missed = [0, 1, 2, 3, 4].map(|misses| 60 + misses * pause);
             let dir = TempDir::new("read-heard");
             let (mut harness, state) = sleeper_harness(&dir, connection);
             state.lock().unwrap().is_silent = true;
-            assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+            assert_eq!(harness.battery_reads(&state, 1..=missed[1]), missed[..2]);
 
             report(&state, DeviceEvent::Heard);
-            assert_eq!(harness.battery_reads(&state, 66..=79), [70, 75]);
+            let next = missed[1] + 1..=missed[3];
+            assert_eq!(harness.battery_reads(&state, next), missed[2..4]);
             assert_eq!(harness.sleeper_view().connection, Some(connection));
-            assert_eq!(harness.battery_reads(&state, 80..=81), [80]);
+            let last = missed[3] + 1..=81;
+            assert_eq!(harness.battery_reads(&state, last), missed[4..]);
             assert_eq!(harness.sleeper_view().connection, None);
 
             state.lock().unwrap().is_silent = false;

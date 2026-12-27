@@ -23,7 +23,8 @@ conflict, lightness wins or the owner decides.
   its page is visible, and at most once a minute otherwise, only for a value
   shown elsewhere (the battery). A device that reports everything but its battery
   level is asked for that alone: at most once a minute, every 20 seconds while
-  the window is shown, or every 5 seconds while its page is visible, and only if
+  the window is shown (or the taskbar shows it, if its report that it fell asleep can be
+  missing), or every 5 seconds while its page is visible, and only if
   the notes show that this does not keep it awake. A setting that can be changed on the
   device without a report may be read with it while the page shows that setting,
   but only for a short while if that keeps the device awake.
@@ -32,7 +33,9 @@ conflict, lightness wins or the owner decides.
   Where its receiver keeps the changes until they are fetched, they may be fetched twice
   a second while the window is shown, if that sends the device nothing. Do none of this
   while the device is absent or asleep (one that cannot report that it is back may be
-  asked on, with one try at a time), the session is locked, the computer sleeps or the
+  asked on, with one try at a time; one whose report can be missing may be asked
+  every 10 seconds whether it is back, while the user sees it, with one request that
+  waits for no answer and is left out while nobody uses the computer), the session is locked, the computer sleeps or the
   vendor application runs. The only other timers are the refresh of an OLED display that
   the user turned on, a macro while it plays, a lighting effect that the user chose
   while it moves (at most 20 pictures a second), the same effect on the drawing of the

@@ -438,15 +438,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   both share a wakeup; not for the device whose page is shown.
   The Dark Project keyboard follows the same schedule, with one minute while the
   window is hidden, 20 seconds while it is shown and 5 seconds while its page is.
-  It reports when it wakes up, but not its level and not always that it falls asleep,
-  so it is only asked for its level (`Question::Level`), and only while it is connected;
+  On its receiver the taskbar counts as the window for that.
+  It does not report its level, and not always that it falls asleep or wakes up, so it is only asked for its level (`Question::Level`), and only while it is connected;
   any other read of the battery starts that time anew. Each question is one request
   (`Device::try_battery`). For 30 seconds after the user came to the tab with
   its light, or after that changed, the light is read right after the level, because
   changes with Fn are not reported; not for longer, because that keeps it awake.
-  A miss is followed by another 5 seconds later, so the
+  A miss is followed by another 5 seconds later (2 on the receiver), so the
   other devices never wait for three at once, and three misses in a row mean that it
-  sleeps: on its receiver no timer runs then until it reports waking. On the cable, where
+  sleeps. On its receiver it is then asked every 10 seconds whether it is awake, with a
+  request that nothing waits for (`Device::ask_if_awake`), while the window or the taskbar
+  shows it and somebody uses the computer; otherwise no timer runs until it reports waking. On the cable, where
   it reports nothing, its handle stays and it is asked on at the same times, but at most
   every 20 seconds and once each, until it answers; the handle is dropped only when the
   cable is pulled out. A reply that comes too late for its question, or that answers another program, proves that it is

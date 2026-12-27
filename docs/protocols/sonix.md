@@ -246,9 +246,10 @@ that nothing came is [O]:
 
 | What happens | Status collection | Request collection |
 | ------------ | ----------------- | ------------------ |
-| the keyboard wakes up or comes back to the receiver | `05 A6 FF 01`, once or twice | - |
+| it comes back to the receiver | `05 A6 FF 01`, once or twice | - |
+| it wakes up | `05 A6 FF 01`, once or twice, but not always | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
-| it falls asleep | - | `00 55 FC 04` in five of seven runs, else - |
+| it falls asleep | - | `00 55 FC 04` often, else - |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
@@ -264,11 +265,13 @@ Windows; it was plugged in and pulled out four times, and only the reads showed 
 charging can only be asked for there.
 
 Falling asleep was reported in the moment in which the light went out, once 179 s after the last
-key with a sleep time of 3 minutes, and waking at the key press. The keyboard was asked for
-something in all five runs with a report, every 5 seconds to every minute. In one of the two
-runs without a report it was asked nothing; for the other this was not noted. So requests may
-matter, but that is not known. The owner once saw it sleep and wake without any report,
-but the time is not known, so it is not certain that a recording ran.
+key with a sleep time of 3 minutes, and waking at the key press. In the
+first seven runs falling asleep was reported in five. On 2026-12-27, with a sleep time of one
+minute and a listener on all three collections, both reports were missing at times, each
+without the other: it slept without `00 55 FC 04` three times, and once it woke by a key press
+without `05 A6 FF 01` and answered a request 53 seconds later [O]. Other projects read
+`55 FC 04` as the receiver telling that the link was lost [S9]. When the reports are left out
+is not known.
 
 **The report of falling asleep must not be decoded further.** The bytes behind `00 55 FC 04` are
 what was left of the last reply, or zeros [O]. Twice they looked like a device info with the
@@ -316,11 +319,16 @@ the first one, and leaves out the levels of the first 15 seconds.
   another connection. Alone it means asleep. It does not come every time the keyboard
   falls asleep, so a request without an answer counts as asleep too.
 - **The battery is read every minute** while the keyboard is awake, every 20 seconds while the
-  window is shown and every 5 seconds while its page is shown: it does not report its level or
-  that it charges, and not always that it falls asleep. Asking every 5 to 7 seconds did not
-  keep it awake ("Report format" above), so never more often. One missed answer means
-  little, three in a row mean that it sleeps. The configurator is a web page, so nothing
-  tells when it is in use.
+  window is shown, or the taskbar shows it on the receiver, and every 5 seconds while its
+  page is shown: it does not report its level or that it charges, and not always that it
+  falls asleep. Asking every 5 to 7 seconds did not keep it awake ("Report format" above),
+  so never more often. One missed answer means little, three in a row mean that it sleeps;
+  on the receiver they follow 2 seconds apart, on the cable 5. The configurator is a web
+  page, so nothing tells when it is in use.
+- **A sleeping keyboard on the receiver is asked for its device info every 10 seconds**, because
+  the report that it woke up can be missing: only while the user sees it in the window or on
+  the taskbar and has used the computer in the last 20 seconds. The driver sends one request
+  and does not wait; any reply later means that the keyboard is awake.
 - **A write happens once**, when the user lets go of a control, and never when nothing
   changed, because of the blinking. Only without an answer is it sent again. With one
   color this can repeat a write that was taken, because the color cannot be read back.
@@ -377,8 +385,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 - `Fn+B` lights the keys 1, 2 and 3 at 35 %. Is that one key for every 10 %?
 - How long may a reply take? With a request every 20 seconds, 3 of 9 replies came
   later than 500 ms, so the wait must be longer than that of the configurator.
-- When does the receiver report that the keyboard fell asleep, and when not? Only while it is
-  asked for something?
+- When does the receiver report that the keyboard fell asleep or woke up, and when not?
 - Does it ever fall asleep on the cable?
 
 ## Sources
@@ -403,3 +410,5 @@ the first one, and leaves out the levels of the first 15 seconds.
   which it says it checked on its keyboard
 - [S8] [ak820pro-modder](https://github.com/wsclx/ak820pro-modder): the same block and
   mode numbers
+- [S9] [keymotion](https://github.com/cebersaban44-rgb/keymotion) and
+  [battery-hub](https://github.com/battery-hub/battery-hub): the report of the lost link

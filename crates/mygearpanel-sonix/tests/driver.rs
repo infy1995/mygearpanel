@@ -1065,6 +1065,49 @@ fn late_reply_seen_by_poll_event_is_thrown_away() {
 }
 
 #[test]
+fn silent_keyboard_is_asked_whether_it_is_awake_without_waiting() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&GONE);
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Disconnected]
+    );
+    transport.requests();
+
+    keyboard.ask_if_awake().unwrap();
+    keyboard.ask_if_awake().unwrap();
+    assert_eq!(transport.requests(), [(READ_INFO, 0); 2]);
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+
+    for _ in 0..2 {
+        transport.push(&replies(Link::Receiver, READ_INFO, &RECEIVER_INFO)[0]);
+    }
+    let heard = events(&mut keyboard, &transport).unwrap();
+    assert_eq!(heard, [DeviceEvent::Heard]);
+}
+
+#[test]
+fn only_the_answer_to_the_question_tells_that_a_keyboard_is_awake_again() {
+    let other = &replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0];
+    let answer = &replies(Link::Receiver, READ_INFO, &RECEIVER_INFO)[0];
+    // After the first, any reply was reported already; after the second, none counts.
+    for is_moved in [false, true] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        transport.push(if is_moved { &MOVED } else { &GONE });
+        transport.push(other);
+        events(&mut keyboard, &transport).unwrap();
+
+        keyboard.ask_if_awake().unwrap();
+        transport.push(other);
+        assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+        transport.push(answer);
+
+        let heard = events(&mut keyboard, &transport).unwrap();
+        assert_eq!(heard, [DeviceEvent::Heard], "{is_moved}");
+    }
+}
+
+#[test]
 fn moving_the_switch_reports_disconnected_once() {
     let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
     transport.push(&MOVED);

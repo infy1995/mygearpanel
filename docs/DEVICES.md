@@ -171,9 +171,11 @@ the light and the sleep time can be changed again after any key was pressed.
 The keyboard does not report its battery level, so MyGearPanel reads it when the keyboard
 connects or wakes up, when the window is shown or the session unlocked, and in between once a
 minute while it is awake, on the receiver and on the cable (every 20 seconds while the window is
-shown, every 5 seconds while its page is open). It does not report either that it charges, so
+shown or, on the receiver, the taskbar shows it, every 5 seconds while its page is open). It does not report either that it charges, so
 that shows after the same time. The reads also tell that it fell asleep when it does not report
-it: after about a minute and a quarter, or 20 seconds with its page open. Asking does
+it: on the receiver after about 25 seconds if the taskbar shows it, or 10 seconds with its page
+open. While it sleeps there, one short request every 10 seconds finds out that it woke up when
+it does not report that, as long as somebody uses the computer. Asking does
 not keep it awake. In our one test on the cable the keyboard did not fall asleep.
 
 The keyboard stores its settings itself, so MyGearPanel reads them. It saves only the light that

@@ -17,7 +17,7 @@
 //!   the look can be checked without opening a window,
 //! - tells the language Windows is shown in (`user_language`) and what the
 //!   clock on the wall shows at a moment (`local_time`), and how long the
-//!   computer was awake (`awake_time`),
+//!   computer was awake (`awake_time`), how long nobody used it (`idle_time`),
 //! - opens a folder in File Explorer (`open_folder`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `mygearpanel_core::Transport` over one collection (`HidTransport`) or
@@ -65,6 +65,8 @@ mod folder;
 mod hid;
 #[cfg(windows)]
 mod icon;
+#[cfg(windows)]
+mod idle_time;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
@@ -114,6 +116,8 @@ pub use error::Error;
 pub use folder::open_folder;
 #[cfg(windows)]
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
+#[cfg(windows)]
+pub use idle_time::idle_time;
 #[cfg(windows)]
 pub use instance::{SingleInstance, show_running_window};
 #[cfg(windows)]

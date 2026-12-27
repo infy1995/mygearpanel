@@ -17,7 +17,8 @@
 //! are closed while their vendor application runs
 //! ([`VendorApp::needs_device_alone`]). One that answers nothing while it sleeps
 //! and reports when it is back ([`Device::reports_waking`]) is asked nothing until
-//! then. It may also be awake and have missed its questions, so opening its page
+//! then, except whether it is awake if that report
+//! [can be missing](Device::can_miss_waking) and the user sees it. It may also be awake and have missed its questions, so opening its page
 //! looks for it once.
 //!
 //! How often a device is asked is its own choice ([`Device::ask_schedule`]). One
@@ -26,6 +27,7 @@
 //! is connected. For a while after the page began to show the light it stores, that is
 //! read with the level.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{AskSchedule, Battery, Connection, Device, Error, Setting};
@@ -54,8 +56,13 @@ const ASK_EARLIER_BY: Duration = Duration::from_secs(10);
 /// a device that is asked often is not asked much more often.
 const ASK_EARLIER_PART: u32 = 4;
 
-/// How long after a [`Question::Level`] without an answer the next one follows.
+/// How long after the start of a [`Question::Level`] without an answer the next one
+/// starts.
 const ASK_LEVEL_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
+/// The same for a device whose [reports can be missing](Device::can_miss_waking). If it
+/// only missed the questions, [`ASK_IF_AWAKE_EVERY`] soon finds it again.
+const ASK_SOONER_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
 /// How many of them in a row must stay without an answer until the device counts
 /// as asleep. Each holds up the other devices, so they are not asked at once.
@@ -64,6 +71,14 @@ const ASK_LEVEL_TRIES: usize = 3;
 /// How often at most a device that is silent, but does not report when it is back, is
 /// asked for its level: every try can hold up the others for more than a second.
 const ASK_SILENT_EVERY: Duration = Duration::from_secs(20);
+
+/// How often a silent device is [asked whether it is awake](Device::ask_if_awake)
+/// while the user sees it.
+const ASK_IF_AWAKE_EVERY: Duration = Duration::from_secs(10);
+
+/// How long after the last key press or mouse move that is still asked: nobody
+/// wakes a keyboard without using the computer.
+const IN_USE_FOR: Duration = Duration::from_secs(20);
 
 /// How often the changes that a connected device reported are collected while
 /// the window is shown: its sidebar also tells whether a microphone is muted.
@@ -186,10 +201,22 @@ impl Slot {
         }
     }
 
+    /// Returns what the user sees of this device while the app shows `shown`. The
+    /// taskbar tells whether a device is there, as the window does; that matters for
+    /// one whose [reports can be missing](Device::can_miss_waking).
+    fn shown_with(&self, shown: Shown) -> Shown {
+        let is_seen = self.is_on_taskbar && self.is_asked_for_level() && self.can_miss_waking();
+        if shown == Shown::Nothing && is_seen {
+            Shown::Window
+        } else {
+            shown
+        }
+    }
+
     /// Returns the time between two questions while the user sees `shown`.
     fn ask_pause(&self, shown: Shown) -> Duration {
         let schedule = self.ask.map_or(AskSchedule::DEFAULT, |next| next.schedule);
-        let pause = match shown {
+        let pause = match self.shown_with(shown) {
             Shown::Nothing => schedule.hidden,
             Shown::Device(key) if key == self.key => schedule.page,
             Shown::Window | Shown::Device(_) => schedule.window,
@@ -282,6 +309,52 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn look_for_all_silent(&mut self) {
         let silent = self.slots.iter().filter(|slot| slot.is_silent());
         self.look_for.extend(silent.map(|slot| slot.key));
+    }
+
+    /// Follows which devices the user wants on the taskbar. The next question for the
+    /// level of one that is new there comes after its shorter time from now.
+    pub(super) fn set_on_taskbar(&mut self, devices: BTreeSet<DeviceKey>) {
+        self.on_taskbar = devices;
+        for index in 0..self.slots.len() {
+            let slot = &mut self.slots[index];
+            slot.is_on_taskbar = self.on_taskbar.contains(&slot.key);
+            let soonest = self.next_ask(index);
+            let slot = &mut self.slots[index];
+            if slot.is_asked_for_level()
+                && let Some(next) = slot.ask.as_mut()
+            {
+                next.due = next.due.map(|due| soonest.map_or(due, |at| due.min(at)));
+            }
+        }
+    }
+
+    /// Asks the silent devices that the user sees whether they are awake: the
+    /// report that they woke up can be missing (sonix.md). It waits for no answer.
+    pub(super) fn ask_silent_if_awake(&mut self) {
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            let is_wanted = !slot.connected
+                && slot.can_miss_waking()
+                && slot.is_asked_for_level()
+                && slot.shown_with(self.shown) != Shown::Nothing
+                && self.session_state.is_active()
+                && !self.is_vendor_app_running(index);
+            let due = slot.ask_if_awake_at.filter(|_| is_wanted);
+            let next = self.now + ASK_IF_AWAKE_EVERY;
+            let is_due = due.is_some_and(|due| self.now >= due);
+            let slot = &mut self.slots[index];
+            slot.ask_if_awake_at = is_wanted.then(|| due.filter(|_| !is_due).unwrap_or(next));
+            if !is_due {
+                continue;
+            }
+            let is_in_use = |idle| idle < IN_USE_FOR;
+            if self.environment.idle_time().is_none_or(is_in_use)
+                && let Some(device) = slot.device.as_mut()
+                && let Err(error) = device.ask_if_awake()
+            {
+                self.lose_link(index, &error);
+            }
+        }
     }
 
     /// Returns when the device in slot `index`, asked in this turn, is asked
@@ -723,6 +796,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let ask_again = self.next_ask(index);
         let slot = &mut self.slots[index];
         let was_silent = !slot.connected;
+        let again_after = if slot.can_miss_waking() {
+            ASK_SOONER_AGAIN_AFTER
+        } else {
+            ASK_LEVEL_AGAIN_AFTER
+        };
         match result {
             Err(Error::Timeout) if was_silent => {
                 slot.ask = slot.ask.map(|next| next.anew(ask_again));
@@ -733,7 +811,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     && next.misses + 1 < ASK_LEVEL_TRIES =>
             {
                 next.misses += 1;
-                next.due = Some(self.now + ASK_LEVEL_AGAIN_AFTER);
+                next.due = Some(self.now + again_after);
                 return;
             }
             Err(error) if super::is_link_error(&error) => {
