@@ -192,6 +192,20 @@ impl Glyph {
     pub const CROSS: Self = Self('\u{E711}');
     /// The sign of a power button, for a light that is off.
     pub const OFF: Self = Self('\u{E7E8}');
+    /// The sign of Bluetooth.
+    pub const BLUETOOTH: Self = Self('\u{E702}');
+    /// Two arrows in opposite directions, for keys that work as a pair.
+    pub const PAIR: Self = Self('\u{E8AB}');
+    /// Sparkles, for a lighting effect.
+    pub const EFFECT: Self = Self('\u{F4A5}');
+    /// A palette, for a color.
+    pub const COLOR: Self = Self('\u{E790}');
+    /// Two triangles pointing right, for an effect that moves faster.
+    pub const FASTER: Self = Self('\u{EB9D}');
+    /// Two triangles pointing left, for an effect that moves slower.
+    pub const SLOWER: Self = Self('\u{EB9E}');
+    /// An arrow out of a frame, for a page that opens elsewhere.
+    pub const OPEN: Self = Self('\u{E8A7}');
     /// A triangle with an exclamation mark, for warnings.
     pub const WARNING: Self = Self('\u{E7BA}');
     /// A circle with an exclamation mark, for failures.

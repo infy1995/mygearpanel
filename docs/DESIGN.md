@@ -43,7 +43,7 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
 | `border` | a rare thin outline (a focusable control that needs an edge); cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
 | `accent` and its states | the brand color: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
-| `accent_subtle` | a faint tint behind a selected or connected item |
+| `accent_subtle` | a faint tint behind a selected or connected item, and on a key of a drawing that has a function (`PartTone::Tinted`) |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
 | `success`, `warning`, `danger` (and `warning_subtle`, `danger_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
 | `link` | clickable text |
@@ -147,6 +147,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   what is on a key shines in the color of the key over a dark face, lightened
   as far as it needs to be read; a picked part has an outline, so its color
   stays visible. The glow round a light stays inside the drawing.
+- **A map of what the keys do**: when only some keys of a drawing have a function,
+  those are tinted (`PartTone::Tinted`) and show its sign in place of their label
+  (`MapPart::sign`); the others are dim (`PartTone::Dim`), but can be read and
+  picked like any key. A picked key has the tint and an outline, also a dim one, whose
+  label then has the full text color. The Fn key stays plain with its own label: it is
+  held, and has no function of its own. The sign is a glyph
+  that says it at a glance, or two or three characters where there is none ("B1").
+  The card below says it in words, together with the real name of the key.
 - **A drawing without choices**: a keyboard with one color for all keys has the same
   drawing in that color, as bright as it looks at the chosen brightness. Nothing on
   it can be picked, so it is no stop for the Tab key. It is not lit while the
@@ -199,7 +207,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A color that the card would hide gets a thin `text_muted` outline. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; both mark the color with a white ring with a dark edge, filled with the color it points at. The device gets one change per drag |
 | an exact color as its code, `#rrggbb` | `HexField` |
-| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
+| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) |

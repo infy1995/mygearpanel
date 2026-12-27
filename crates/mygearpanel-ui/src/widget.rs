@@ -55,7 +55,7 @@ pub use label::Label;
 pub use level_chart::{LevelChart, LevelLine, LevelPoint, Readout};
 pub use nav_item::NavItem;
 pub use number_field::NumberField;
-pub use part_map::{MapLights, MapPart, MapPick, PartMap};
+pub use part_map::{MapLights, MapPart, MapPick, MapSign, PartMap, PartTone};
 pub use pixel_screen::PixelScreen;
 pub use progress_bar::ProgressBar;
 pub use ring_gauge::RingGauge;

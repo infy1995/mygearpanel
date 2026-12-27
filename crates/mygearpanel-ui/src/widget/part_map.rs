@@ -37,13 +37,40 @@ const SMALLEST_LABEL: f32 = 7.0;
 /// How much of the height of its place an icon takes at most.
 const ICON_PART: f32 = 0.7;
 
+/// How much of the face of a key a dim one keeps; the rest is the card.
+const DIM_FACE: f32 = 0.4;
+
+/// What stands on a [`MapPart`] in place of its label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapSign {
+    /// A picture that says it at a glance.
+    Icon(Glyph),
+    /// A few characters where no picture fits, e.g. "B1".
+    Text(String),
+}
+
+/// How much a key without a light stands out on a [`PartMap`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartTone {
+    /// Like every key.
+    #[default]
+    Plain,
+    /// Quieter than the others, e.g. a key without a function. It can still be
+    /// picked, and then looks like every picked part.
+    Dim,
+    /// With a tint, e.g. a key with a function. Color alone tells nothing: give
+    /// it a [`MapPart::sign`] too, or make the others dim.
+    Tinted,
+}
+
 /// One part of a [`PartMap`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapPart {
     rect: Rect,
     label: String,
-    icon: Option<Glyph>,
+    sign: Option<MapSign>,
     light: Option<Color>,
+    tone: PartTone,
     selected: bool,
     marked: bool,
     shape: Shape,
@@ -55,8 +82,9 @@ impl MapPart {
         Self {
             rect,
             label: label.into(),
-            icon: None,
+            sign: None,
             light: None,
+            tone: PartTone::Plain,
             selected: false,
             marked: false,
             shape: Shape::Key,
@@ -97,11 +125,38 @@ impl MapPart {
         self
     }
 
-    /// Returns the part showing `icon` in place of its label.
+    /// Returns the part showing `icon` in place of its label. It replaces a
+    /// sign set before ([`MapPart::sign`]); `None` brings the label back.
     #[must_use]
-    pub const fn icon(mut self, icon: Option<Glyph>) -> Self {
-        self.icon = icon;
+    pub fn icon(mut self, icon: Option<Glyph>) -> Self {
+        self.sign = icon.map(MapSign::Icon);
         self
+    }
+
+    /// Returns the part showing `sign` in place of its label, or of the icon it
+    /// has.
+    #[must_use]
+    pub fn sign(mut self, sign: MapSign) -> Self {
+        self.sign = Some(sign);
+        self
+    }
+
+    /// Returns the part standing out as `tone` says. It changes only a key
+    /// without a light ([`MapPart::light`]).
+    #[must_use]
+    pub const fn tone(mut self, tone: PartTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// Returns whether the part is quieter than the others now.
+    fn is_dim(&self) -> bool {
+        self.tone == PartTone::Dim && self.light.is_none() && !self.selected
+    }
+
+    /// Returns whether the face of the part has the tint of the accent.
+    fn is_tinted(&self) -> bool {
+        self.light.is_none() && (self.selected || self.tone == PartTone::Tinted)
     }
 
     /// Returns the part lit in the color `light`: what is on a key shines in
@@ -208,7 +263,8 @@ pub enum MapPick {
 /// mouse picks all it touches. The map is one stop for the Tab key; the arrow
 /// keys move from part to part ([`PartMap::cursor`]). Lit parts
 /// ([`MapPart::light`]) show their colors, also ones that move
-/// ([`PartMap::moving`]).
+/// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
+/// drawing into a map of what the parts do.
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
@@ -430,11 +486,11 @@ impl PartMap {
         };
         let (face, sign) = self.key_colors(part, is_framed, theme);
         canvas.fill_rect(rect, radius, Fill::Solid(face));
+        if self.enabled && part.is_tinted() {
+            canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
+        }
         if part.selected {
             let color = if self.enabled {
-                if part.light.is_none() {
-                    canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
-                }
                 theme.colors.accent
             } else {
                 theme.colors.text_muted
@@ -456,13 +512,19 @@ impl PartMap {
     /// Returns the colors of the face of a key and of what is on it.
     fn key_colors(&self, part: &MapPart, is_framed: bool, theme: &Theme) -> (Color, Color) {
         let colors = &theme.colors;
-        let plain = if is_framed {
-            colors.control_hover
+        let quiet = if part.is_dim() {
+            colors.surface.mix(colors.control, DIM_FACE)
         } else {
             colors.control
         };
+        let plain = if is_framed {
+            colors.control_hover
+        } else {
+            quiet
+        };
         match part.light {
-            _ if !self.enabled => (colors.control, colors.text_muted),
+            _ if !self.enabled => (quiet, colors.text_muted),
+            None if part.is_dim() => (plain, colors.text_muted),
             None => (plain, colors.text),
             Some(light) => {
                 let dark = if is_framed { plain } else { colors.background };
@@ -545,12 +607,16 @@ impl MapPart {
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
-        if self.icon.is_none() && self.label.is_empty() {
-            return;
-        }
-        if let Some(icon) = self.icon {
-            let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
-            canvas.icon(icon, rect, size, color);
+        let label = match &self.sign {
+            Some(MapSign::Icon(icon)) => {
+                let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
+                canvas.icon(*icon, rect, size, color);
+                return;
+            }
+            Some(MapSign::Text(text)) => text,
+            None => &self.label,
+        };
+        if label.is_empty() {
             return;
         }
         let mut style = crate::canvas::TextStyle {
@@ -560,12 +626,12 @@ impl MapPart {
                 .aligned(TextAlign::Center)
         };
         style.size *= scale.sign;
-        let needed = canvas.measure_text(&self.label, &style, ONE_LINE);
+        let needed = canvas.measure_text(label, &style, ONE_LINE);
         let fit = (rect.width / needed.width.max(1.0)).min(rect.height / needed.height.max(1.0));
         if fit < 1.0 {
             style.size = (style.size * fit).max(SMALLEST_LABEL);
         }
-        canvas.text_trimmed(&self.label, rect, &style);
+        canvas.text_trimmed(label, rect, &style);
     }
 }
 
@@ -943,5 +1009,135 @@ mod tests {
         );
         let shown: Element<()> = map().into();
         assert_eq!(shown.clickable_ids(), []);
+    }
+
+    /// Paints one part, on an enabled map or not.
+    fn painted(part: MapPart, enabled: bool) -> RecordingCanvas {
+        let map = PartMap::new(Size::new(1.0, 1.0), vec![part]).enabled(enabled);
+        render::<()>(map, Size::new(40.0, 40.0), None).1
+    }
+
+    fn key() -> MapPart {
+        MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "Q")
+    }
+
+    #[test]
+    fn part_map_dims_one_part_and_leaves_the_others_as_they_are() {
+        let colors = Theme::dark().colors;
+        let mut map = map();
+        map.parts[1] = map.parts[1].clone().tone(PartTone::Dim);
+
+        let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
+
+        let faces = canvas.fill_colors();
+        assert_eq!(
+            [faces[0], faces[2], faces[3]],
+            [colors.control; 3],
+            "{faces:?}"
+        );
+        assert!(faces[1].contrast(colors.surface) < colors.control.contrast(colors.surface));
+        assert_ne!(faces[1], colors.surface);
+        let labels = label_colors(&canvas);
+        assert_eq!(
+            labels,
+            [colors.text, colors.text_muted, colors.text, colors.text]
+        );
+        assert!(labels[1].contrast(faces[1]) >= 4.5);
+    }
+
+    #[test]
+    fn part_map_picks_a_dim_part_like_any_other_and_then_shows_it_like_them() {
+        let mut map = map().cursor(Some(1));
+        map.parts[1] = map.parts[1].clone().tone(PartTone::Dim);
+        let element = map.on_pick(Some);
+        let id = element.clickable_ids()[0];
+        let place = (1.5, 0.5);
+
+        assert_eq!(
+            element.pick(id, Pick::Area(area(place, place))),
+            Some(MapPick::Part(1))
+        );
+        assert_eq!(element.pick(id, Pick::Toggle), Some(MapPick::Part(1)));
+        assert_eq!(
+            painted(key().tone(PartTone::Dim).selected(true), true).calls(),
+            painted(key().selected(true), true).calls()
+        );
+    }
+
+    #[test]
+    fn part_map_shows_a_dim_part_under_a_frame() {
+        let part = key().tone(PartTone::Dim);
+        let (face, _) = map().key_colors(&part, true, &Theme::dark());
+
+        assert_eq!(face, Theme::dark().colors.control_hover);
+    }
+
+    #[test]
+    fn part_map_tints_a_tinted_part_once_and_outlines_only_a_picked_one() {
+        let colors = Theme::dark().colors;
+        let outlines = |canvas: &RecordingCanvas| {
+            let calls = canvas.calls().iter();
+            calls
+                .filter(|call| matches!(call, DrawCall::StrokeRect { .. }))
+                .count()
+        };
+
+        for (is_picked, expected) in [(false, 0), (true, 1)] {
+            let canvas = painted(key().tone(PartTone::Tinted).selected(is_picked), true);
+
+            assert_eq!(canvas.fill_colors(), [colors.control, colors.accent_subtle]);
+            assert_eq!(outlines(&canvas), expected);
+            assert_eq!(label_colors(&canvas), [colors.text]);
+        }
+    }
+
+    #[test]
+    fn part_map_that_is_disabled_tells_a_tinted_part_from_a_dim_one_without_the_accent() {
+        let colors = Theme::dark().colors;
+
+        let tinted = painted(key().tone(PartTone::Tinted), false);
+        let dim = painted(key().tone(PartTone::Dim), false);
+
+        assert_eq!(tinted.fill_colors(), [colors.control]);
+        assert_ne!(dim.fill_colors(), tinted.fill_colors());
+        assert_eq!(label_colors(&tinted), [colors.text_muted]);
+        assert_eq!(label_colors(&dim), [colors.text_muted]);
+    }
+
+    #[test]
+    fn part_map_shows_a_sign_in_place_of_the_label_and_of_the_usual_icon() {
+        let mute = key().icon(Some(Glyph::MUTE));
+
+        let text = painted(mute.clone().sign(MapSign::Text("B1".to_owned())), true);
+        let icon = painted(mute.sign(MapSign::Icon(Glyph::BLUETOOTH)), true);
+
+        assert_eq!(text.texts(), ["B1"]);
+        let icons = |canvas: &RecordingCanvas| {
+            let calls = canvas.calls().iter();
+            calls
+                .filter_map(|call| match call {
+                    DrawCall::Icon { glyph, .. } => Some(*glyph),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(icons(&text), []);
+        assert_eq!(icon.texts(), [] as [&str; 0]);
+        assert_eq!(icons(&icon), [Glyph::BLUETOOTH]);
+    }
+
+    #[test]
+    fn part_map_shrinks_a_long_sign_like_a_label() {
+        let text = "Bluetooth";
+        let label = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), text);
+
+        let sign = painted(key().sign(MapSign::Text(text.to_owned())), true);
+
+        assert_eq!(sign.calls(), painted(label, true).calls());
+        let usual = Theme::dark().text_style(TextRole::Caption).size;
+        assert!(sign.calls().iter().any(|call| matches!(
+            call,
+            DrawCall::Text { style, .. } if style.size < usual
+        )));
     }
 }

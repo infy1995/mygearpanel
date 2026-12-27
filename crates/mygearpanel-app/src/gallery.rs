@@ -11,9 +11,9 @@ use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
-    Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem,
-    PartMap, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
-    Tile, Tiles, Toggles,
+    Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
+    NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile,
+    Steps, Switch, Tabs, Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
@@ -220,6 +220,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("ColorField, ColorStrip", color_fields(gallery)),
             section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
+            section("PartMap, MapSign, PartTone", part_map_signs()),
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
             section("Tiles, SpanRow", span_tiles()),
@@ -607,6 +608,52 @@ fn part_maps() -> Element<Msg> {
             .enabled(false)
             .into(),
     ])
+}
+
+/// Returns maps of what the keys do: dim ones without a function, tinted ones
+/// with a sign in place of the label, a picked and a marked one of both, the plain Fn
+/// key, and the same disabled.
+fn part_map_signs() -> Element<Msg> {
+    let signs = [
+        MapSign::Text("B1".to_owned()),
+        MapSign::Icon(Glyph::BLUETOOTH),
+        MapSign::Icon(Glyph::REFRESH),
+        MapSign::Icon(Glyph::PAIR),
+        MapSign::Icon(Glyph::BATTERY),
+        MapSign::Icon(Glyph::EFFECT),
+        MapSign::Icon(Glyph::COLOR),
+        MapSign::Icon(Glyph::BRIGHTER),
+        MapSign::Icon(Glyph::DIMMER),
+        MapSign::Icon(Glyph::FASTER),
+        MapSign::Icon(Glyph::SLOWER),
+        MapSign::Icon(Glyph::OFF),
+        MapSign::Icon(Glyph::LOCK),
+        MapSign::Icon(Glyph::OPEN),
+        MapSign::Icon(Glyph::WARNING),
+    ];
+    let place = |column: u8, row: u8| {
+        let (x, y) = (f32::from(column) * 66.0, f32::from(row) * 66.0);
+        Rect::new(x, y, 64.0, 64.0)
+    };
+    let map = || {
+        let dim = |column, label| MapPart::new(place(column, 0), label).tone(PartTone::Dim);
+        let tinted = |column, row| MapPart::new(place(column, row), "").tone(PartTone::Tinted);
+        let mut parts = vec![
+            MapPart::new(place(0, 0), "Fn"),
+            dim(1, "W"),
+            dim(2, "Mute").icon(Some(Glyph::MUTE)),
+            dim(3, "E").marked(true),
+            dim(4, "R").selected(true),
+            tinted(5, 0).sign(MapSign::Icon(Glyph::OFF)).selected(true),
+            tinted(6, 0)
+                .sign(MapSign::Text("B2".to_owned()))
+                .marked(true),
+        ];
+        let signs = (0..).zip(signs.clone());
+        parts.extend(signs.map(|(column, sign)| tinted(column, 1).sign(sign)));
+        PartMap::new(Size::new(990.0, 132.0), parts)
+    };
+    equal_row(vec![map().into(), map().enabled(false).into()])
 }
 
 /// Returns tiles with the first one chosen, and disabled ones.
