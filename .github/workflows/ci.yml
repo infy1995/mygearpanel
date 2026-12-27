@@ -4,7 +4,7 @@
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
 # Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints,
 # tests and documents everything, including mygearpanel-win, on the platform we
-# ship for, builds the release executables, checks the size budget and renders
+# ship for, builds the release executables, prints the size of the app and renders
 # screenshots. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
@@ -98,9 +98,8 @@ jobs:
       - name: build release executables
         run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli
 
-      # Fails when mygearpanel.exe is larger than the budget in
-      # scripts/size-check.ps1.
-      - name: size budget
+      # Only prints it (CONTRIBUTING.md, "Stay light").
+      - name: size of mygearpanel.exe
         shell: pwsh
         run: ./scripts/size-check.ps1
 

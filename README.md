@@ -89,7 +89,7 @@ Everything except the window also builds and is tested on Linux
 
 GitHub Actions run the same checks on every pull request and every push to
 `main`, and also build the Windows executables. The other automatic checks
-(commit messages, size budget, licenses, ...) are listed in
+(commit messages, licenses, ...) are listed in
 [CONTRIBUTING.md](CONTRIBUTING.md#guardrails). All the documentation, by
 task: [docs/README.md](docs/README.md).
 
