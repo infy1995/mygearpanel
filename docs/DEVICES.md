@@ -58,9 +58,10 @@ colors of its own lighting, so the drawing is not lit while that is chosen.
 The app has a page with all of them. The protocol behind them:
 [protocols/turtle-beach.md](protocols/turtle-beach.md).
 
-The headset stores its settings itself, so MyGearPanel reads them and saves
-nothing. While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone:
-only one of the two programs can get its answers.
+The headset stores its settings itself, so MyGearPanel reads them. Only
+your own curve of an equalizer goes into `settings.txt` when you choose a preset,
+which overwrites it in the headset. "Custom" brings the last one back. While
+Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one of the two programs can get its answers.
 
 ### Corsair
 

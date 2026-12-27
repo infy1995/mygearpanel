@@ -1,9 +1,8 @@
 //! The equalizer curves of the user's own, kept while a preset is in use.
 //!
-//! A headset such as the Arctis Nova 7 has one curve per equalizer, and a preset
-//! overwrites it. So the curve is asked for right before a preset is sent and
-//! saved with the settings; only then, because the driver cannot tell a preset
-//! of another program from a curve of the user. It goes back to the headset only
+//! The headsets have one curve per equalizer, and a preset overwrites it. So the curve is asked for right before a preset is sent and
+//! saved with the settings; only then, because a driver may not be able to tell a
+//! preset of another program from a curve of the user. It goes back to the headset only
 //! when the user chooses "Custom", never on a connect.
 
 use mygearpanel_core::{Equalizer, Error, GamePreset, HeadsetSetting, MicPreset, Setting};

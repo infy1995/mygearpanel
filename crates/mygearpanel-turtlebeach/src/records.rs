@@ -2,6 +2,8 @@
 //!
 //! See `docs/protocols/turtle-beach.md`, "Settings".
 
+use std::collections::BTreeMap;
+
 use mygearpanel_core::{
     AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
     HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
@@ -175,6 +177,65 @@ pub(crate) fn address(kind: HeadsetSettingKind) -> Option<(Record, u16)> {
 /// Returns the key of a band: they follow the preset in steps of 0x10.
 fn band_key(preset: u16, band: Band) -> u16 {
     preset + 0x10 * (u16::from(band.index()) + 1)
+}
+
+/// The bands of an equalizer.
+pub(crate) const BAND_COUNT: usize = 10;
+
+/// Returns the record that holds `equalizer`.
+pub(crate) const fn equalizer_record(equalizer: Equalizer) -> Record {
+    match equalizer {
+        Equalizer::Game => Record::GameEqualizer,
+        Equalizer::Mic => Record::MicEqualizer,
+    }
+}
+
+/// Returns the key of the preset of `equalizer`.
+const fn preset_key(equalizer: Equalizer) -> u16 {
+    match equalizer {
+        Equalizer::Game => KEY_GAME_PRESET,
+        Equalizer::Mic => KEY_MIC_PRESET,
+    }
+}
+
+/// Returns the keys of the bands of `equalizer`, from the lowest frequency.
+pub(crate) fn band_keys(equalizer: Equalizer) -> impl Iterator<Item = u16> {
+    Band::all().map(move |band| band_key(preset_key(equalizer), band))
+}
+
+/// Tells whether `key` is the preset or a band of `equalizer`.
+pub(crate) fn is_key_of(equalizer: Equalizer, key: u16) -> bool {
+    key == preset_key(equalizer) || band_keys(equalizer).any(|it| it == key)
+}
+
+/// Returns whether `equalizer` uses a curve that is no preset, and the gains of its
+/// bands; `None` if one of the values is missing.
+pub(crate) fn equalizer_in(
+    equalizer: Equalizer,
+    values: &BTreeMap<u16, i16>,
+) -> Option<(bool, [i16; BAND_COUNT])> {
+    let preset = values.get(&preset_key(equalizer))?;
+    let gains: Option<Vec<i16>> = band_keys(equalizer)
+        .map(|key| values.get(&key).copied())
+        .collect();
+    Some((*preset == 0, gains?.try_into().ok()?))
+}
+
+/// Returns `gains` as text to keep, in tenths of a decibel. [`parse_curve`] reads
+/// it.
+pub(crate) fn curve_text(gains: &[i16; BAND_COUNT]) -> String {
+    gains.map(|gain| gain.to_string()).join(",")
+}
+
+/// Reads the gains from a text of [`curve_text`], or returns `None` if it is
+/// damaged: another number of bands or a gain out of range.
+pub(crate) fn parse_curve(text: &str) -> Option<[i16; BAND_COUNT]> {
+    let range = i16::from(-MAX_GAIN)..=i16::from(MAX_GAIN);
+    let gains: Option<Vec<i16>> = text
+        .split(',')
+        .map(|gain| gain.parse().ok().filter(|gain| range.contains(gain)))
+        .collect();
+    gains?.try_into().ok()
 }
 
 /// Returns the number that stands for the value of `setting`, or `None` if
