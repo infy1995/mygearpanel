@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use mygearpanel_core::{Setting, SettingKind, StoredColor, StoredLight};
 
-use super::{Environment, Msg, Worker};
+use super::{Environment, Msg, SettingsAccess, Worker};
 use crate::settings_store::{DeviceKey, SettingsStore};
 
 /// How long the light that the page shows is read again after the user came to it,
@@ -43,6 +43,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn follow_stored_light(&mut self, index: usize) {
         let slot = &mut self.slots[index];
         if self.stored_light_in_view != Some(slot.key)
+            || slot.access == SettingsAccess::Closed
             || self
                 .follows_light_until
                 .is_none_or(|until| self.now > until)

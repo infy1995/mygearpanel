@@ -1033,7 +1033,8 @@ impl Slot {
     }
 
     /// Takes over a new handle of the device while it is still asleep: it keeps what
-    /// it told when it was awake.
+    /// it told when it was awake. On another connection it is not connected until it
+    /// answers there, and what it told of its cable does not hold any more.
     fn take_silent(
         &mut self,
         device: Box<dyn Device + Send>,
@@ -1043,6 +1044,15 @@ impl Slot {
         if self.device.is_none() {
             // Found anew, not by another look.
             self.look_at = look_at;
+        }
+        if self.connection != device.connection() {
+            self.connection = device.connection();
+            self.access = SettingsAccess::of(device.as_ref());
+            self.connected = false;
+            self.battery = self.battery.map(|battery| Battery {
+                charging: false,
+                ..battery
+            });
         }
         self.device = Some(device);
         self.lost_since = None;
@@ -2263,6 +2273,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let may_be_awake = device.is_waiting() && device.reports_waking();
         let look_at = may_be_awake.then(|| self.now + LOOK_AGAIN_AFTER);
         if waiting && let Some(index) = index {
+            if self.slots[index].connected {
+                // It moved, and has not answered where it is now.
+                self.end_recording(index);
+                self.release_keys(index);
+                self.mark_battery_oleds_dirty();
+            }
             self.slots[index].take_silent(device, ask, look_at);
             self.events_waiting = true;
             return;

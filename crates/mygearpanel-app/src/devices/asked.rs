@@ -28,7 +28,7 @@
 
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{AskSchedule, Battery, Device, Error, Setting};
+use mygearpanel_core::{AskSchedule, Battery, Connection, Device, Error, Setting};
 
 use super::stored_light::complete_setting;
 use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, Slot, VendorApp, Worker};
@@ -581,8 +581,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.save_due.is_some() {
             self.save_now();
         }
-        let skip =
-            |vendor_id, product_id, _| !silent.contains(&DeviceKey::new(vendor_id, product_id));
+        // On Bluetooth only the handle that is open already can tell that it woke up.
+        let on_bluetooth: Vec<DeviceKey> = self
+            .slots
+            .iter()
+            .filter(|slot| slot.device.is_some() && slot.connection == Connection::Bluetooth)
+            .map(|slot| slot.key)
+            .collect();
+        let skip = |vendor_id, product_id, on| {
+            let key = DeviceKey::new(vendor_id, product_id);
+            !silent.contains(&key)
+                || on == Some(Connection::Bluetooth) && on_bluetooth.contains(&key)
+        };
         let mut failures = Vec::new();
         let found = self
             .environment
