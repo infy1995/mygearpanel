@@ -272,6 +272,18 @@ pub(crate) const PL: Strings = Strings {
     battery_low: "Niski",
     time_left: "Pozostały czas",
     hours_of_use,
+    lasts_until,
+    lasts_until_tomorrow: "Wystarczy do jutra",
+    lasts_over_a_month: "Wystarczy na ponad miesiąc",
+    until_weekdays: [
+        "poniedziałku",
+        "wtorku",
+        "środy",
+        "czwartku",
+        "piątku",
+        "soboty",
+        "niedzieli",
+    ],
     battery_charges: "Ładuje się",
     full_in,
     battery_full: "Naładowana",
@@ -284,6 +296,7 @@ pub(crate) const PL: Strings = Strings {
     last_week: "7 dni",
     last_month: "30 dni",
     not_measured: "brak pomiaru",
+    about_level,
     last_charge: "Ostatnie ładowanie",
     charged_to,
     no_charge_yet: "Jeszcze nie było",
@@ -637,6 +650,14 @@ fn hours_of_use(hours: u32) -> String {
         0 => "Mniej niż 1 h używania".to_owned(),
         _ => format!("Ok. {hours} h używania"),
     }
+}
+
+fn lasts_until(day: &str) -> String {
+    format!("Wystarczy do {day}")
+}
+
+fn about_level(level: f32) -> String {
+    format!("ok. {level:.0}%")
 }
 
 fn measured_of(points: u32, needed: u32) -> String {

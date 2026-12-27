@@ -7,7 +7,7 @@
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{LevelChart, LevelLine, LevelPoint, Readout};
 
-use crate::battery_history::{PowerState, Reading, with_unseen_charges};
+use crate::battery_history::{PowerState, Reading, calendar_drain, with_unseen_charges};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::BatteryPast;
 
@@ -49,6 +49,15 @@ impl BatteryRange {
         }
     }
 
+    /// Returns how much room the chart has for the time ahead.
+    const fn ahead(self) -> u64 {
+        match self {
+            Self::Day => 0,
+            Self::Week => 2 * SECONDS_PER_DAY,
+            Self::Month => 7 * SECONDS_PER_DAY,
+        }
+    }
+
     /// Returns the seconds between two named times.
     const fn step(self) -> u64 {
         match self {
@@ -82,8 +91,15 @@ pub(crate) fn battery_chart(
     };
     let now = past.now;
     let start = now.saturating_sub(range.seconds());
-    let along = move |time: u64| part(time.saturating_sub(start), range.seconds());
+    let whole = range.seconds() + range.ahead();
+    let along = move |time: u64| part(time.saturating_sub(start), whole);
     let lines = level_lines(&with_unseen_charges(&past.readings), start);
+    let expected = expected(past, range);
+    let ahead = expected.iter().map(|&(time, level)| LevelPoint {
+        along: along(time),
+        level,
+    });
+    let chart = chart.now(along(now), strings.now).expected(ahead.collect());
     let chart = lines.iter().fold(chart, |chart, line| {
         let points = line.points.iter().map(|&(time, level)| LevelPoint {
             along: along(time),
@@ -94,25 +110,63 @@ pub(crate) fn battery_chart(
     let step = range.step();
     let mut named = (start / step + 1) * step;
     let mut chart = chart;
-    while named < now {
+    while named < start + whole {
         chart = chart.time(along(named), range.time_name(named, strings));
         named += step;
     }
     let (weekdays, months) = (strings.weekdays, strings.months);
-    let not_measured = strings.not_measured;
-    chart.time(1.0, strings.now).on_hover(move |along| {
-        let time = start + seconds_until(along, range.seconds());
+    let words = (strings.not_measured, strings.about_level);
+    chart.on_hover(move |along| {
+        let time = start + seconds_until(along, whole);
         let day = match range {
             BatteryRange::Month => Date::of(time).day_and_month(&months),
             BatteryRange::Day | BatteryRange::Week => weekdays[weekday(time)].to_owned(),
         };
-        let level = level_at(&lines, time);
-        let shown = level.map_or_else(|| not_measured.to_owned(), |level| format!("{level:.0}%"));
+        let (level, shown) = level_text(&lines, &expected, now, time, words);
+        let text = format!("{day} {}  {shown}", clock_text(time));
         Readout {
             level,
-            text: format!("{day} {}  {shown}", clock_text(time)),
+            text: text.trim_end().to_owned(),
         }
     })
+}
+
+/// Returns how the level goes on from now, down to 0 or to the end of the chart, if
+/// the battery drains and it is known how fast.
+fn expected(past: &BatteryPast, range: BatteryRange) -> Vec<(u64, f32)> {
+    let now = past.now;
+    let last = past.readings.last();
+    let last = last.filter(|last| last.time >= now && last.power == PowerState::Battery);
+    let (Some(last), Some(pace)) = (last, calendar_drain(&past.readings, now)) else {
+        return Vec::new();
+    };
+    let passed = pace.seconds_for(last.percent).min(range.ahead());
+    if passed == 0 {
+        return Vec::new();
+    }
+    let end = pace.level_after(last.percent, passed);
+    vec![(now, last.percent.into()), (now + passed, end)]
+}
+
+/// Returns the level at `time` and how it is told: as `lines` have it, or after
+/// `now` as `expected`. Nothing is told of a time ahead that nobody can know.
+fn level_text(
+    lines: &[Line],
+    expected: &[(u64, f32)],
+    now: u64,
+    time: u64,
+    (not_measured, about_level): (&str, fn(f32) -> String),
+) -> (Option<f32>, String) {
+    if time > now {
+        let pair = expected.first().zip(expected.last());
+        let pair = pair.filter(|(_, last)| time <= last.0);
+        let level = pair.map(|(&first, &last)| level_between(first, last, time));
+        let text = level.map_or_default(about_level);
+        return (level, text);
+    }
+    let level = level_at(lines, time);
+    let text = level.map_or_else(|| not_measured.to_owned(), |level| format!("{level:.0}%"));
+    (level, text)
 }
 
 /// A line of the chart, with the time and the level of its points.
@@ -308,6 +362,85 @@ mod tests {
             assert_eq!(range.time_name(time, english), in_english);
             assert_eq!(range.time_name(time, polish), in_polish);
         }
+    }
+
+    /// Returns the past of a battery that has 60 % left and loses 10 points a day.
+    fn draining(power: PowerState) -> BatteryPast {
+        let readings = (0..=4).map(|day| Reading {
+            power: if day == 4 { power } else { PowerState::Battery },
+            ..reading(
+                day * 24,
+                100 - 10 * u8::try_from(day).unwrap(),
+                power,
+                Some(5),
+            )
+        });
+        BatteryPast {
+            device: crate::settings_store::DeviceKey::new(1, 2),
+            now: START + 96 * HOUR,
+            readings: readings.collect(),
+        }
+    }
+
+    #[test]
+    fn expected_line_goes_on_from_now_until_empty_or_the_end() {
+        let past = draining(PowerState::Battery);
+
+        assert_eq!(expected(&past, BatteryRange::Day), []);
+        assert_eq!(
+            expected(&past, BatteryRange::Week),
+            [(past.now, 60.0), (past.now + 48 * HOUR, 40.0)]
+        );
+        assert_eq!(
+            expected(&past, BatteryRange::Month),
+            [(past.now, 60.0), (past.now + 144 * HOUR, 0.0)]
+        );
+    }
+
+    #[test]
+    fn nothing_is_expected_on_the_cable_or_of_an_old_level() {
+        let charging = draining(PowerState::Charging);
+        let mut old = draining(PowerState::Battery);
+        old.now += HOUR;
+
+        assert_eq!(expected(&charging, BatteryRange::Week), []);
+        assert_eq!(expected(&old, BatteryRange::Week), []);
+    }
+
+    #[test]
+    fn chart_keeps_room_ahead_also_without_a_forecast() {
+        let strings = Language::English.strings();
+        for (range, now) in [
+            (BatteryRange::Day, "now: Some((1.0, "),
+            (BatteryRange::Week, "now: Some((0.7777778, "),
+            (BatteryRange::Month, "now: Some((0.8108108, "),
+        ] {
+            for past in [draining(PowerState::Battery), draining(PowerState::Cable)] {
+                let chart = battery_chart(Some(&past), range, 20, strings);
+
+                let text = format!("{chart:?}");
+                assert!(text.contains(now), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn readout_tells_the_expected_level_ahead_of_now() {
+        let strings = Language::English.strings();
+        let past = draining(PowerState::Battery);
+        let lines = level_lines(&past.readings, START);
+        let line = expected(&past, BatteryRange::Month);
+        let words = (strings.not_measured, strings.about_level);
+        let read = |hours| {
+            let time = past.now + hours * HOUR;
+            level_text(&lines, &line, past.now, time, words)
+        };
+
+        assert_eq!(read(0), (Some(60.0), "60%".to_owned()));
+        assert_eq!(read(24), (Some(50.0), "about 50%".to_owned()));
+        assert_eq!(read(150), (None, String::new()));
+        let before = level_text(&[], &[], past.now, START, words);
+        assert_eq!(before, (None, "not measured".to_owned()));
     }
 
     #[test]

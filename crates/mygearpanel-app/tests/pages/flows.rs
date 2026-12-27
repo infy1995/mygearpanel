@@ -704,14 +704,14 @@ fn battery_chart_shows_another_time_and_the_level_under_the_mouse() {
         day.map(|text| (*text).to_owned())
     };
     assert_eq!(readout(&app), None);
-    // Above the name of the right end.
+    // Above the name of now, a moment before it.
     let painted = app.painted();
-    let end = painted.calls().iter().find_map(|call| match call {
+    let now = painted.calls().iter().find_map(|call| match call {
         DrawCall::Text { text, rect, .. } if text == strings.now => Some(*rect),
         _ => None,
     });
-    let end = end.expect("the right end has a name");
-    let at = Point::new(end.right() - 2.0, end.y - 60.0);
+    let now = now.expect("now has a name");
+    let at = Point::new(now.x + now.width / 2.0 - 1.0, now.y - 60.0);
     app.event(InputEvent::PointerMoved(at));
     let text = readout(&app).expect("the time is shown");
     assert!(text.ends_with('%'), "{text}");

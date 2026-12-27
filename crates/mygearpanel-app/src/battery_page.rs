@@ -9,7 +9,8 @@ use mygearpanel_ui::{Element, Length, Space, TextRole};
 use crate::app::{HelpTopic, Msg};
 use crate::battery_chart::{BatteryRange, battery_chart};
 use crate::battery_history::{
-    ENOUGH_POINTS, Pace, Reading, charging, drain, drain_progress, last_charge, load_on_battery,
+    ENOUGH_POINTS, Pace, Reading, calendar_drain, charging, drain, drain_progress, last_charge,
+    load_on_battery,
 };
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::{BatteryPast, DeviceView};
@@ -69,12 +70,23 @@ enum Outlook {
         /// A full battery lasts so many.
         full: f64,
     },
+    /// It lasts until a day that is further away than tomorrow at this time.
+    Until {
+        now: u64,
+        time: u64,
+        /// The hours of use until then, if they are known.
+        hours: Option<f64>,
+        /// So many of the points that are needed for them were measured.
+        progress: u32,
+    },
     /// So many of the points that are needed were measured, if any can be.
     Unknown(Option<u32>),
 }
 
 impl Outlook {
-    fn of(view: &DeviceView, readings: &[Reading]) -> Self {
+    /// Returns the outlook of `view`, whose battery is low from `low_at` percent down.
+    fn of(view: &DeviceView, past: Option<&BatteryPast>, low_at: u8) -> Self {
+        let readings = readings(past);
         let Some(connection) = view.connection else {
             return Self::NotConnected;
         };
@@ -92,16 +104,25 @@ impl Outlook {
             let pace = charging(readings);
             return Self::Charging(pace.map(|pace| pace.hours_for(100 - percent)));
         }
-        drain_now(readings).map_or_else(
-            || {
-                let load = load_on_battery(readings).unwrap_or_default();
-                Self::Unknown(Some(drain_progress(readings, load)))
-            },
-            |pace| Self::Lasts {
-                hours: pace.hours_for(percent),
-                full: pace.hours_for(100),
-            },
-        )
+        let pace = drain_now(readings);
+        let load = load_on_battery(readings).unwrap_or_default();
+        let progress = drain_progress(readings, load);
+        if percent > low_at
+            && let Some(past) = past
+            && let Some(calendar) = calendar_drain(readings, past.now)
+            && calendar.hours_for(percent) >= 24.0
+        {
+            return Self::Until {
+                now: past.now,
+                time: past.now + calendar.seconds_for(percent),
+                hours: pace.map(|pace| pace.hours_for(percent)),
+                progress,
+            };
+        }
+        pace.map_or(Self::Unknown(Some(progress)), |pace| Self::Lasts {
+            hours: pace.hours_for(percent),
+            full: pace.hours_for(100),
+        })
     }
 
     /// Returns the large text.
@@ -111,6 +132,7 @@ impl Outlook {
             Self::Charging(_) => strings.battery_charges.to_owned(),
             Self::Full => strings.battery_full.to_owned(),
             Self::Lasts { hours, .. } => (strings.hours_of_use)(whole(hours)),
+            Self::Until { now, time, .. } => until_text(now, time, strings),
             Self::Unknown(_) => strings.not_enough_data.to_owned(),
         }
     }
@@ -127,9 +149,25 @@ impl Outlook {
             }
             Self::Full => strings.battery_full_hint.to_owned(),
             Self::Lasts { full, .. } => (strings.full_battery)(whole(full).max(1)),
-            Self::Unknown(Some(points)) => (strings.measured_of)(points, ENOUGH_POINTS),
+            Self::Until {
+                hours: Some(hours), ..
+            } => (strings.hours_of_use)(whole(hours)),
+            Self::Until { progress, .. } | Self::Unknown(Some(progress)) => {
+                (strings.measured_of)(progress, ENOUGH_POINTS)
+            }
             Self::Unknown(None) => strings.not_enough_data_hint.to_owned(),
         }
+    }
+}
+
+/// Returns until which day a battery lasts that is empty at `time`.
+fn until_text(now: u64, time: u64, strings: &Strings) -> String {
+    let days = (time / SECONDS_PER_DAY).saturating_sub(now / SECONDS_PER_DAY);
+    match days {
+        0 | 1 => strings.lasts_until_tomorrow.to_owned(),
+        2..=6 => (strings.lasts_until)(strings.until_weekdays[weekday(time)]),
+        7..=30 => (strings.lasts_until)(&Date::of(time).day_and_month(&strings.months)),
+        _ => strings.lasts_over_a_month.to_owned(),
     }
 }
 
@@ -152,7 +190,8 @@ fn whole(number: f64) -> u32 {
 /// Returns the card with the time left, the chart, and two facts below it.
 fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
     let readings = readings(state.past);
-    let outlook = Outlook::of(view, readings);
+    let low_at = state.preferences.low_battery(view.key);
+    let outlook = Outlook::of(view, state.past, low_at);
     let time_left = Element::column(vec![
         Label::new(outlook.text(strings))
             .role(TextRole::Display)
@@ -168,7 +207,6 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
         .iter()
         .position(|&range| range == state.range)
         .unwrap_or_default();
-    let low_at = state.preferences.low_battery(view.key);
     Card::new()
         .title(strings.time_left)
         .child(time_left)
@@ -286,31 +324,33 @@ mod tests {
     #[test]
     fn outlook_tells_the_progress_until_enough_was_measured() {
         let view = mouse(50, PollingRate::Hz2000);
-        let mut readings = sample_past(SampleState::Connected).readings;
-        let known = Outlook::of(&view, &readings);
-        readings.truncate(2);
-        readings[1].percent = readings[0].percent - 3;
+        let mut past = sample_past(SampleState::Connected);
+        // Known in hours only, for a day.
+        past.readings.drain(..past.readings.len() - 10);
+        let known = Outlook::of(&view, Some(&past), 20);
+        past.readings.drain(..past.readings.len() - 2);
+        past.readings[1].percent = past.readings[0].percent - 3;
 
         for (outlook, language, shown) in [
             (
-                Outlook::of(&view, &[]),
+                Outlook::of(&view, None, 20),
                 Language::English,
                 pair("Not enough data yet", "Measured 0 of 5% of use"),
             ),
             (
-                Outlook::of(&view, &readings),
+                Outlook::of(&view, Some(&past), 20),
                 Language::Polish,
                 pair("Za mało danych", "Zmierzono 3 z 5% zużycia"),
             ),
             (
                 known,
                 Language::English,
-                pair("About 23 h of use", "Full battery: about 45 h"),
+                pair("About 23 h of use", "Full battery: about 47 h"),
             ),
             (
                 known,
                 Language::Polish,
-                pair("Ok. 23 h używania", "Pełna bateria: ok. 45 h"),
+                pair("Ok. 23 h używania", "Pełna bateria: ok. 47 h"),
             ),
         ] {
             assert_eq!(texts(outlook, &view, language), shown);
@@ -318,27 +358,106 @@ mod tests {
     }
 
     #[test]
+    fn until_text_names_the_day() {
+        let day = |days: u64, language: Language| {
+            until_text(NOW, NOW + days * SECONDS_PER_DAY, language.strings())
+        };
+
+        for (days, text) in [
+            (1, "Lasts until tomorrow"),
+            (2, "Lasts until Thursday"),
+            (6, "Lasts until Monday"),
+            (7, "Lasts until 5 Jan"),
+            (30, "Lasts until 28 Jan"),
+            (31, "Lasts more than a month"),
+        ] {
+            assert_eq!(day(days, Language::English), text);
+        }
+        assert_eq!(day(1, Language::Polish), "Wystarczy do jutra");
+        assert_eq!(day(2, Language::Polish), "Wystarczy do czwartku");
+        assert_eq!(day(7, Language::Polish), "Wystarczy do 5 sty");
+        assert_eq!(day(31, Language::Polish), "Wystarczy na ponad miesiąc");
+    }
+
+    /// Returns the past of a battery that lost 10 points a day for four days and
+    /// has `percent` left, in use for `hours` of each.
+    fn slow_past(percent: u8, hours: Option<u64>) -> BatteryPast {
+        let readings = (0..=4).rev().map(|days: u8| Reading {
+            time: NOW - u64::from(days) * SECONDS_PER_DAY,
+            percent: percent + 10 * days,
+            power: PowerState::Battery,
+            used: hours.map(|hours| hours * 3600),
+            load: Load::default(),
+        });
+        BatteryPast {
+            device: sample_mouse().key,
+            now: NOW,
+            readings: readings.collect(),
+        }
+    }
+
+    #[test]
+    fn outlook_tells_the_day_only_when_it_is_far_enough() {
+        for (percent, hours, shown) in [
+            (
+                20,
+                Some(5),
+                pair("Lasts until Thursday", "About 10 h of use"),
+            ),
+            // The hours are still being learned.
+            (
+                20,
+                None,
+                pair("Lasts until Thursday", "Measured 0 of 5% of use"),
+            ),
+            // Not a whole day any more, and low.
+            (
+                9,
+                Some(5),
+                pair("About 5 h of use", "Full battery: about 50 h"),
+            ),
+            (
+                15,
+                Some(5),
+                pair("About 8 h of use", "Full battery: about 50 h"),
+            ),
+            (
+                9,
+                None,
+                pair("Not enough data yet", "Measured 0 of 5% of use"),
+            ),
+        ] {
+            let view = mouse(percent, PollingRate::Hz1000);
+            let past = slow_past(percent, hours);
+
+            let outlook = Outlook::of(&view, Some(&past), 15);
+
+            assert_eq!(texts(outlook, &view, Language::English), shown);
+        }
+    }
+
+    #[test]
     fn outlook_tells_what_the_battery_does_otherwise() {
         let polish = Language::Polish;
         let mut view = mouse(60, PollingRate::Hz1000);
-        let now = |view: &DeviceView, readings: &[Reading]| {
-            texts(Outlook::of(view, readings), view, polish)
+        let now = |view: &DeviceView, past: Option<&BatteryPast>| {
+            texts(Outlook::of(view, past, 20), view, polish)
         };
 
         view.battery = Battery::new(60, true).ok();
-        assert_eq!(now(&view, &[]), pair("Ładuje się", "60%"));
+        assert_eq!(now(&view, None), pair("Ładuje się", "60%"));
         view.connection = Some(Connection::Wired);
         view.battery = Battery::new(100, false).ok();
-        assert_eq!(now(&view, &[]), pair("Naładowana", "Podłączona do kabla"));
+        assert_eq!(now(&view, None), pair("Naładowana", "Podłączona do kabla"));
         view.connection = None;
-        assert_eq!(now(&view, &[]), pair("Brak połączenia", "ostatnio 100%"));
+        assert_eq!(now(&view, None), pair("Brak połączenia", "ostatnio 100%"));
         view.connection = Some(Connection::Wireless);
         view.battery = None;
         let unknown = pair("Za mało danych", "Pokaże się po kilku godzinach używania");
-        assert_eq!(now(&view, &[]), unknown);
+        assert_eq!(now(&view, None), unknown);
         view.battery = Battery::new(0, false).ok();
-        let readings = sample_past(SampleState::Connected).readings;
-        assert_eq!(now(&view, &readings).0, "Mniej niż 1 h używania");
+        let past = sample_past(SampleState::Connected);
+        assert_eq!(now(&view, Some(&past)).0, "Mniej niż 1 h używania");
     }
 
     #[test]
@@ -346,12 +465,12 @@ mod tests {
         let mut view = mouse(30, PollingRate::Hz1000);
         view.connection = Some(Connection::Wired);
         view.last_connection = Connection::Wired;
-        assert!(matches!(Outlook::of(&view, &[]), Outlook::Unknown(_)));
+        assert!(matches!(Outlook::of(&view, None, 20), Outlook::Unknown(_)));
 
         // A headset says that it charges as long as the cable is there.
         view.connection = Some(Connection::Wireless);
         view.battery = Battery::new(100, true).ok();
-        assert_eq!(Outlook::of(&view, &[]), Outlook::Full);
+        assert_eq!(Outlook::of(&view, None, 20), Outlook::Full);
     }
 
     #[test]

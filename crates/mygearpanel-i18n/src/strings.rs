@@ -615,6 +615,15 @@ pub struct Strings {
     /// How long a battery lasts, in hours: "About 66 h of use"; 0 is less than
     /// one.
     pub hours_of_use: fn(u32) -> String,
+    /// In place of the hours when the day is known: "Lasts until Thursday". It takes
+    /// one of `until_weekdays` or a date.
+    pub lasts_until: fn(&str) -> String,
+    /// The same for the next day: "Lasts until tomorrow".
+    pub lasts_until_tomorrow: &'static str,
+    /// The same for a day far away: "Lasts more than a month".
+    pub lasts_over_a_month: &'static str,
+    /// The days of the week from Monday on, as they follow "until".
+    pub until_weekdays: [&'static str; 7],
     /// In place of the hours while the battery charges: "Charging".
     pub battery_charges: &'static str,
     /// Below it, with the hours: "Full in about 2 hours".
@@ -640,6 +649,8 @@ pub struct Strings {
     pub last_month: &'static str,
     /// In the chart, in place of the level: "not measured".
     pub not_measured: &'static str,
+    /// In the chart, a level that is expected: "about 35%".
+    pub about_level: fn(f32) -> String,
     /// Name of the day of the last charge: "Last charge".
     pub last_charge: &'static str,
     /// The day of the last charge (today, a weekday or a date) and the level

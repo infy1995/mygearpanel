@@ -61,6 +61,11 @@ const ENOUGH_STEPS: usize = 2;
 /// How long a device must have been in use for that.
 const ENOUGH_USE: u64 = 3600;
 
+/// How long a battery must have drained, day and night, before it is told until
+/// when it lasts, and how far back that counts.
+const ENOUGH_DAYS: u64 = 3 * SECONDS_PER_DAY;
+const RECENT_DAYS: u64 = 14 * SECONDS_PER_DAY;
+
 /// Where the power of a device comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerState {
@@ -308,6 +313,24 @@ impl Pace {
         self.seconds as f64 / 3600.0 * f64::from(points) / f64::from(self.points)
     }
 
+    /// Returns the level after `seconds` more, when it is `percent` now and falls.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "months in seconds are far below 2^53, and a level needs no more than f32"
+    )]
+    pub fn level_after(self, percent: u8, seconds: u64) -> f32 {
+        let fallen = seconds as f64 * f64::from(self.points) / self.seconds as f64;
+        (f64::from(percent) - fallen).max(0.0) as f32
+    }
+
+    /// Returns how many seconds `points` percent take.
+    #[must_use]
+    pub fn seconds_for(self, points: u8) -> u64 {
+        self.seconds.saturating_mul(points.into()) / u64::from(self.points)
+    }
+
     /// Returns by how many points the level changes in an hour.
     #[must_use]
     pub fn points_per_hour(self) -> f64 {
@@ -346,6 +369,40 @@ fn drain_steps(readings: &[Reading], load: Load) -> Vec<Pace> {
     falls(&readings, PowerState::Battery, Some(load), |percent| {
         percent
     })
+}
+
+/// Returns how fast the battery drained in the last days, with nights and breaks
+/// but without the time on the cable, or `None` while too little is known since the
+/// load changed. `now` is by the clock of the readings.
+#[must_use]
+pub fn calendar_drain(readings: &[Reading], now: u64) -> Option<Pace> {
+    let load = load_on_battery(readings)?;
+    let oldest = now.saturating_sub(RECENT_DAYS);
+    let is_other = |reading: &Reading| {
+        reading.time < oldest || reading.power == PowerState::Battery && reading.load != load
+    };
+    let start = readings
+        .iter()
+        .rposition(is_other)
+        .map_or(0, |last| last + 1);
+    let readings = with_unseen_charges(&readings[start..]);
+    let mut pace = Pace {
+        points: 0,
+        seconds: 0,
+    };
+    let mut low = readings.first()?.percent;
+    for pair in readings.windows(2) {
+        let (before, after) = (pair[0], pair[1]);
+        let level = after.percent;
+        if before.power != PowerState::Battery || level >= low.saturating_add(UNSEEN_CHARGE) {
+            low = level;
+            continue;
+        }
+        pace.points += u32::from(low.saturating_sub(level));
+        pace.seconds += after.time.saturating_sub(before.time);
+        low = low.min(level);
+    }
+    (pace.points >= ENOUGH_POINTS && pace.seconds >= ENOUGH_DAYS).then_some(pace)
 }
 
 /// Returns how fast the battery charged, or `None` while too little was
@@ -885,6 +942,90 @@ mod tests {
         let pace = drain(&readings, ANY).unwrap();
 
         assert!((pace.hours_for(1) - 3.0).abs() < 1e-9);
+    }
+
+    /// Returns readings on battery, each so many hours after the first and with its
+    /// level; nobody measured the use.
+    fn over_hours(levels: &[(u64, u8)]) -> Vec<Reading> {
+        let levels = levels.iter();
+        levels
+            .map(|&(hours, percent)| Reading {
+                time: NOW + hours * HOUR,
+                ..on_battery(percent, None)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn calendar_drain_counts_nights_and_breaks() {
+        let readings = over_hours(&[(0, 90), (24, 85), (30, 70), (96, 60)]);
+
+        let pace = calendar_drain(&readings, NOW + 96 * HOUR);
+
+        assert_pace(pace, 30, 96 * HOUR);
+    }
+
+    #[test]
+    fn calendar_drain_needs_three_days_and_five_points() {
+        let now = NOW + 72 * HOUR;
+
+        assert_eq!(calendar_drain(&over_hours(&[(0, 90), (71, 60)]), now), None);
+        assert_eq!(calendar_drain(&over_hours(&[(0, 90), (72, 86)]), now), None);
+        assert_pace(
+            calendar_drain(&over_hours(&[(0, 90), (72, 85)]), now),
+            5,
+            72 * HOUR,
+        );
+        assert_eq!(calendar_drain(&[], now), None);
+    }
+
+    #[test]
+    fn calendar_drain_leaves_out_the_cable_and_charges_that_nobody_saw() {
+        let mut readings = over_hours(&[
+            (0, 60),
+            (48, 40),
+            (58, 100),
+            (106, 80),
+            (130, 95),
+            (154, 85),
+        ]);
+        readings[1].power = PowerState::Charging;
+        // On the cable it may have another polling rate.
+        readings[1].load.rate = Some(PollingRate::Hz1000);
+
+        let pace = calendar_drain(&readings, NOW + 154 * HOUR);
+
+        assert_pace(pace, 50, (48 + 48 + 24) * HOUR);
+    }
+
+    #[test]
+    fn calendar_drain_starts_anew_with_another_setting() {
+        let mut readings = over_hours(&[(0, 90), (120, 60), (144, 30), (200, 20)]);
+        for reading in &mut readings[1..] {
+            *reading = at_light(100, *reading);
+        }
+
+        let too_soon = calendar_drain(&readings[..3], NOW + 144 * HOUR);
+        let enough = calendar_drain(&readings, NOW + 200 * HOUR);
+
+        assert_eq!(too_soon, None);
+        assert_pace(enough, 40, 80 * HOUR);
+    }
+
+    #[test]
+    fn calendar_drain_looks_back_two_weeks() {
+        let day = 24;
+        let readings = over_hours(&[
+            (0, 90),
+            (day, 20),
+            (7 * day, 18),
+            (13 * day, 12),
+            (20 * day, 6),
+        ]);
+
+        let pace = calendar_drain(&readings, NOW + 20 * day * HOUR);
+
+        assert_pace(pace, 12, 13 * day * HOUR);
     }
 
     #[test]
