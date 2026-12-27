@@ -24,10 +24,10 @@ use crate::protocol::{
     encode_headset_eq_name_write, encode_headset_eq_read, encode_headset_eq_write,
     encode_headset_mic_volume, encode_headset_mute_led, encode_headset_power_read,
     encode_headset_save, encode_headset_sidetone, encode_headset_status_request,
-    encode_headset_volume_limiter, encode_oled_frame, encode_onboard_lighting,
+    encode_headset_volume_limiter, encode_oled_frame, encode_onboard_lighting, eq_curve_text,
     headset_game_preset_spec, headset_mic_preset_spec, is_headset_audio_reply,
     is_headset_eq_name_reply, is_headset_eq_reply, is_headset_power_reply, is_headset_status_reply,
-    match_headset_game_preset, match_headset_mic_preset,
+    match_headset_game_preset, match_headset_mic_preset, parse_eq_curve,
 };
 
 /// How long to wait for a `0xB0`, `0x20`, `0x32`, or `0xA0` reply from the Arctis Nova 7 transmitter.
@@ -567,6 +567,27 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
         self.transport.write(&encode_headset_save())?;
         self.unsaved_changes = false;
         Ok(())
+    }
+
+    fn custom_curve(&mut self, equalizer: Equalizer) -> Result<Option<String>> {
+        if self.link != HeadsetLink::Connected {
+            return Err(Error::Disconnected);
+        }
+        // Asked anew: another program may have changed it.
+        let bands = self.read_eq_cached(equalizer, true)?;
+        let is_custom = match equalizer {
+            Equalizer::Game => match_headset_game_preset(&bands) == GamePreset::Custom,
+            Equalizer::Mic => match_headset_mic_preset(&bands) == MicPreset::Custom,
+        };
+        Ok(is_custom.then(|| eq_curve_text(&bands)))
+    }
+
+    fn set_custom_curve(&mut self, equalizer: Equalizer, curve: &str) -> Result<()> {
+        let bands = parse_eq_curve(curve).ok_or_else(|| Error::InvalidValue {
+            setting: equalizer.preset_kind(),
+            reason: "the saved curve is damaged".to_owned(),
+        })?;
+        self.write_eq(equalizer, true, "Custom", &bands)
     }
 
     fn has_backup(&self) -> bool {

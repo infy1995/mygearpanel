@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, InputEvent, KeyboardLayout, Result, Setting,
-    SettingKind, WaitHandle,
+    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyboardLayout, Result,
+    Setting, SettingKind, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -273,6 +273,30 @@ pub trait Device {
     /// of the contents is never returned.
     fn backup(&mut self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Asks the device for the curve that `equalizer` uses now, as text for
+    /// [`Self::set_custom_curve`], if a preset would overwrite it for good: it is
+    /// none of the presets, and the device does not keep it anywhere else. The
+    /// default is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn custom_curve(&mut self, _equalizer: Equalizer) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Makes `equalizer` use `curve`, a text that [`Self::custom_curve`] returned
+    /// for a device of the same model. By default it is not supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`](crate::Error::InvalidValue) if `curve` is
+    /// not such a text, and nothing is sent then. Returns a transport/protocol
+    /// error if talking to the device fails.
+    fn set_custom_curve(&mut self, equalizer: Equalizer, _curve: &str) -> Result<()> {
+        Err(Error::UnsupportedSetting(equalizer.preset_kind()))
     }
 
     /// Tells, without asking the device, whether [`Self::backup`] has something
