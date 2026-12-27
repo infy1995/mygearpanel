@@ -64,6 +64,8 @@ pub(crate) struct TabState<'a> {
     pub help: Option<HelpTopic>,
     /// Where the user is on the card for a color.
     pub pick: Option<&'a ColorPick>,
+    /// The colors used last.
+    pub last_colors: &'a [RgbColor],
 }
 
 /// Color offered when the user first switches from onboard to static lighting.
@@ -844,9 +846,7 @@ fn lights_card(
         }
     }
     let body = match shown {
-        LightsView::Colors => {
-            picked_color_rows(view, layout, lights, brightness, state.pick, strings)
-        }
+        LightsView::Colors => picked_color_rows(view, layout, lights, brightness, state, strings),
         LightsView::Effect => {
             // The wave with two colors has every option there is.
             let tallest = LightEffect {
@@ -934,13 +934,14 @@ fn picked_color_rows(
     layout: &KeyboardLayout,
     lights: ControlledLights<'_>,
     shown: Brightness,
-    pick: Option<&ColorPick>,
+    tab: TabState<'_>,
     strings: &Strings,
 ) -> Element<Msg> {
     let card = ColorCard {
         target: lights.parts_target(view.key),
         current: color_of_parts(layout, lights.control, lights.selection.parts()),
-        pick,
+        last_colors: tab.last_colors,
+        pick: tab.pick,
         enabled: view.can_change(),
         held: HeldKey::Repeats,
     };
@@ -949,17 +950,17 @@ fn picked_color_rows(
 }
 
 /// Returns the rows of `card` and the `brightness` of the keyboard `key`, if there
-/// is one.
+/// is one. It stands above the ready colors, as the card grows with the first color
+/// used last.
 fn color_rows(
     key: DeviceKey,
     card: &ColorCard<'_>,
     brightness: Option<Brightness>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let mut rows = card.swatches(strings);
-    if let Some(brightness) = brightness {
-        rows.push(brightness_control(key, brightness, card.enabled, strings));
-    }
+    let brightness = brightness.map(|shown| brightness_control(key, shown, card.enabled, strings));
+    let rows = brightness.into_iter().chain(card.swatches(strings));
+    let rows = rows.collect();
     row_groups(vec![vec![card.picker()], rows])
 }
 
@@ -1003,6 +1004,7 @@ fn lighting_card(
             selected: is_static.then_some(state.color),
             start: state.color,
         },
+        last_colors: tab.last_colors,
         pick: tab.pick,
         enabled: view.can_change() && is_static,
         held: HeldKey::Repeats,
@@ -1028,9 +1030,7 @@ fn lighting_card(
 
     let mut card = Card::new().title(strings.lighting).child(modes);
     if caps.static_color {
-        for row in colors.rows(strings) {
-            card = card.child(row);
-        }
+        card = card.child(colors.picker());
     }
     if has_brightness {
         card = card.child(brightness_control(
@@ -1039,6 +1039,11 @@ fn lighting_card(
             colors.enabled,
             strings,
         ));
+    }
+    if caps.static_color {
+        for row in colors.swatches(strings) {
+            card = card.child(row);
+        }
     }
     Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
@@ -1181,6 +1186,7 @@ fn effect_rows(
         let card = ColorCard {
             target: lights.effect_target(key, slot),
             current: CurrentColor::one(color),
+            last_colors: state.last_colors,
             pick: state.pick,
             enabled: view.can_change(),
             held: HeldKey::Repeats,

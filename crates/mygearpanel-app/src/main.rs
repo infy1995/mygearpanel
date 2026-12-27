@@ -468,6 +468,12 @@ fn handle_effect(
                 let _ = commands.send(Command::Apply(device, setting));
             }
         }
+        Effect::SaveAndApply(device, setting) => {
+            save_preferences(preferences_sender, model);
+            if let Some(commands) = commands {
+                let _ = commands.send(Command::Apply(device, setting));
+            }
+        }
         Effect::UpdateOled(device, oled) => {
             save_preferences(preferences_sender, model);
             if let Some(commands) = commands {

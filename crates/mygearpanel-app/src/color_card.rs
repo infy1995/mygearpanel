@@ -35,6 +35,12 @@ const PRESETS: [RgbColor; 8] = [
 /// The color of a light that is off.
 const BLACK: RgbColor = RgbColor::new(0, 0, 0);
 
+/// Tells whether the card offers `color` by itself: a ready color, or the one
+/// for no light.
+pub(crate) fn is_ready_color(color: RgbColor) -> bool {
+    color == BLACK || PRESETS.contains(&color)
+}
+
 /// The names of the parts of a color, the same in every language.
 const CHANNELS: [&str; 3] = ["R", "G", "B"];
 
@@ -186,6 +192,8 @@ pub(crate) struct ColorCard<'a> {
     pub target: ColorTarget,
     /// The color it has.
     pub current: CurrentColor,
+    /// The colors used last, newest first, on all devices.
+    pub last_colors: &'a [RgbColor],
     /// Where the user is on a card, maybe on another one.
     pub pick: Option<&'a ColorPick>,
     /// Whether the color can be changed now.
@@ -323,8 +331,13 @@ impl ColorCard<'_> {
         };
         let presets = PRESETS.into_iter().chain([BLACK]).map(swatch);
         // Close together, so they fit beside another group of rows.
-        let presets = Element::row(presets.collect()).spacing(Space::Xs);
-        vec![named_row(strings.lighting_presets, presets)]
+        let row = |name, swatches| named_row(name, Element::row(swatches).spacing(Space::Xs));
+        let mut rows = vec![row(strings.lighting_presets, presets.collect())];
+        if !self.last_colors.is_empty() {
+            let last = self.last_colors.iter().copied().map(swatch).collect();
+            rows.push(row(strings.lighting_last_colors, last));
+        }
+        rows
     }
 
     /// Returns all rows of the card.

@@ -468,6 +468,7 @@ pub(crate) const EN: Strings = Strings {
     lighting_onboard: "Onboard",
     lighting_static: "Static color",
     lighting_presets: "Preset colors",
+    lighting_last_colors: "Last used",
     lighting_brightness: "Brightness",
     color_off: "Off",
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \

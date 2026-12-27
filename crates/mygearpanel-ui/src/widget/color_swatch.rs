@@ -13,8 +13,12 @@ const DISABLED_ALPHA: u8 = 0x55;
 /// drawn over the swatch color instead of a light one.
 const LIGHT_LUMA_THRESHOLD: u32 = 128_000;
 
+/// Contrast against a card below which a color needs an outline to be seen.
+const HIDDEN_CONTRAST: f32 = 1.5;
+
 /// A clickable square tile showing a [`Color`], e.g. a lighting preset.
 ///
+/// A color that a card would hide, such as black, has an outline that is seen.
 /// A selected swatch draws a check mark and an accent border. A swatch without
 /// a message ([`ColorSwatch::on_click`]) is shown disabled, except a
 /// [sample](ColorSwatch::sample).
@@ -116,7 +120,7 @@ impl SwatchFace {
     }
 
     /// Returns the border color and stroke width for `state`.
-    const fn border(self, theme: &Theme, state: State) -> (Color, f32) {
+    fn border(self, theme: &Theme, state: State) -> (Color, f32) {
         if self.selected {
             let color = if self.enabled {
                 theme.colors.accent
@@ -128,7 +132,13 @@ impl SwatchFace {
         if self.enabled && (state.hovered || state.pressed) {
             return (theme.colors.text, theme.metrics.focus_width);
         }
-        (theme.colors.border, theme.metrics.border_width)
+        let hidden = self.color.contrast(theme.colors.surface) < HIDDEN_CONTRAST;
+        let color = if hidden {
+            theme.colors.text_muted
+        } else {
+            theme.colors.border
+        };
+        (color, theme.metrics.border_width)
     }
 }
 
@@ -278,6 +288,32 @@ mod tests {
 
         assert_eq!(message_at(&element, Point::new(16.0, 16.0)), None);
         assert_eq!(canvas.fill_colors(), vec![red]);
+    }
+
+    #[test]
+    fn color_swatch_that_the_card_would_hide_has_an_outline() {
+        let theme = Theme::dark();
+        let outline = |swatch: ColorSwatch<u8>| {
+            let (_, canvas) = render(swatch, Size::new(32.0, 32.0), None);
+            canvas.calls().iter().find_map(|call| match call {
+                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                _ => None,
+            })
+        };
+        let dark = Color::from_hex(0x0a_0c_14);
+        let black = Color::from_hex(0);
+
+        for hidden in [
+            ColorSwatch::new(dark).on_click(1),
+            ColorSwatch::sample(dark),
+            ColorSwatch::new(black).sign(Glyph::OFF, "Off").on_click(1),
+        ] {
+            assert_eq!(outline(hidden), Some(theme.colors.text_muted));
+        }
+        for bright in [0xff_00_00, 0x00_55_ff, 0xff_ff_ff] {
+            let swatch = ColorSwatch::new(Color::from_hex(bright)).on_click(1);
+            assert_eq!(outline(swatch), Some(theme.colors.border), "{bright:06x}");
+        }
     }
 
     #[test]

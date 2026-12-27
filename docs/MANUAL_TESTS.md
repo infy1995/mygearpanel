@@ -127,6 +127,7 @@ still to be done by hand.
     "Onboard". Switch to "Static color", click the ready colors, adjust
     Brightness (`0..=100%`), type a code (`#rrggbb`) and drag on the color field:
     the drawing follows the drag, and the keys take each color once it is chosen.
+    A row "Last used" offers these colors again, also after a restart.
     Brightness scales the static color down to off
     at 0%. Restart MyGearPanel: the saved static color and brightness are
     restored automatically. Put the computer to sleep and wake it with a static
@@ -477,7 +478,8 @@ still to be done by hand.
       follow and the keyboard does nothing; let go: exactly one blink. Drag again and press
       Escape: no blink, and the old color is back. Hold an arrow key on the field: one blink.
       Drag the strip down to black and up again: the same hue comes back. Move the hue while
-      the color is black: no blink. Click on the color that is chosen: no blink. While the
+      the color is black: no blink. Click on the color that is chosen: no blink. Type a code and,
+      without Enter, click a color of "Last used": that color stays (two blinks: the code is sent first). While the
       keyboard sleeps, the card is dimmed and nothing can be chosen.
     - *Light, controls.* Drag the brightness and let go: the drawing follows, the keyboard blinks
       once, at the end. Hold an arrow key on it: one step, one blink.

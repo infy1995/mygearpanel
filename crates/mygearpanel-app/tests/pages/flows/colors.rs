@@ -144,15 +144,17 @@ fn release(app: &mut TestApp, at: Point) {
 }
 
 /// Returns the colors of all texts, which are those of the keys on the drawing too.
-/// Without a drawing only the sample beside the field shows the color.
+/// Without a drawing only the sample beside the field shows the color. The name of
+/// the colors used last is left out: that row comes with the first of them.
 fn drawn(app: &TestApp) -> Vec<Color> {
     let canvas = app.painted();
     if app.model().device_views[0].layout.is_none() {
         return vec![sample(app)];
     }
+    let name = app.strings().lighting_last_colors;
     let calls = canvas.calls().iter();
     let colors = calls.filter_map(|call| match call {
-        DrawCall::Text { style, .. } => Some(style.color),
+        DrawCall::Text { text, style, .. } if text != name => Some(style.color),
         _ => None,
     });
     colors.collect()
@@ -188,8 +190,10 @@ fn is_marked(app: &TestApp) -> bool {
 /// an effect that is not `RED`.
 fn sent_color(effect: &Effect) -> RgbColor {
     match effect {
-        Effect::ApplySetting(_, Setting::Lighting(Lighting::Static(color))) => *color,
-        Effect::ApplySetting(_, Setting::StoredLight(light)) => match light.color {
+        Effect::ApplySetting(_, Setting::Lighting(Lighting::Static(color)))
+        | Effect::SaveAndApply(_, Setting::Lighting(Lighting::Static(color))) => *color,
+        Effect::ApplySetting(_, Setting::StoredLight(light))
+        | Effect::SaveAndApply(_, Setting::StoredLight(light)) => match light.color {
             StoredColor::One(color) => color,
             other => panic!("no color: {other:?}"),
         },
@@ -634,7 +638,9 @@ fn color_changes_once_while_a_key_is_held_where_each_change_blinks() {
 fn held_arrow_is_taken_back_at_once() {
     let mut app = Place::Keys.app();
     let undo = app.strings().undo;
-    let start = app.model().preferences.clone();
+    // Not all preferences: a color taken back stays among those used last.
+    let choices = |app: &TestApp| app.model().preferences.control_configs();
+    let start = choices(&app);
     app.focus_element(field(&app));
     app.key(Key::Right);
     for _ in 0..20 {
@@ -642,17 +648,17 @@ fn held_arrow_is_taken_back_at_once() {
     }
     app.focus_element(strip(&app));
     app.key(Key::Down);
-    assert_ne!(app.model().preferences, start);
+    assert_ne!(choices(&app), start);
 
     app.click(undo);
-    assert_eq!(app.model().preferences, start);
+    assert_eq!(choices(&app), start);
 
     // Two colors chosen with the mouse are two changes, however close they are.
     app.click_at(hue(&app, 100.0));
-    let first = app.model().preferences.clone();
+    let first = choices(&app);
     app.click_at(hue(&app, 102.0));
     app.click(undo);
-    assert_eq!(app.model().preferences, first);
+    assert_eq!(choices(&app), first);
 }
 
 #[test]
@@ -889,4 +895,223 @@ fn color_of_a_keyboard_that_takes_no_settings_cannot_be_chosen() {
         app.worker(Msg::DevicesChanged(vec![keyboard]));
         cannot_choose(&mut app, target, place);
     }
+}
+
+/// Returns the colors used last.
+fn last_colors(app: &TestApp) -> Vec<RgbColor> {
+    app.model().preferences.last_colors.clone()
+}
+
+/// Returns whether the work asked for since the last call writes the preferences.
+fn saves(app: &mut TestApp) -> bool {
+    let effects = app.effects();
+    let [effect] = &effects[..] else {
+        panic!("one change: {effects:?}");
+    };
+    match effect {
+        Effect::SaveAndApply(..) | Effect::UpdateControl(..) => true,
+        Effect::ApplySetting(..) => false,
+        other => panic!("unexpected work: {other:?}"),
+    }
+}
+
+/// Tells whether a ready color or one used last can be clicked for `color`.
+fn offers_swatch(app: &TestApp, color: RgbColor) -> bool {
+    offered(app).iter().any(|msg| {
+        matches!(msg, Msg::PickColor { color: Picked::Exact(offered), .. } if *offered == color)
+    })
+}
+
+/// Returns where the swatch is that chooses `color`.
+fn swatch(app: &TestApp, color: RgbColor) -> Rect {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    let swatch = ids.find(|&id| {
+        matches!(root.message(id), Some(Msg::PickColor { color: Picked::Exact(offered), .. })
+            if *offered == color)
+    });
+    let swatch = swatch.expect("the swatch is there");
+    root.find(swatch).unwrap().rect()
+}
+
+/// Returns where the slider of the brightness is, if the page has one beside the
+/// color.
+fn brightness(app: &TestApp) -> Option<Rect> {
+    let root = app.program.root();
+    let theme = app.program.theme();
+    let sliders = root.clickable_ids().into_iter().filter(|&id| {
+        id != strip(app) && root.track_fraction(id, Point::default(), theme).is_some()
+    });
+    let sliders: Vec<_> = sliders.map(|id| root.find(id).unwrap().rect()).collect();
+    assert!(sliders.len() <= 1, "{sliders:?}");
+    sliders.first().copied()
+}
+
+/// Tells whether the swatch that chooses `color` has the mark of the chosen one.
+fn is_swatch_marked(app: &TestApp, color: RgbColor) -> bool {
+    let swatch = swatch(app, color);
+    let painted = app.painted();
+    let mut calls = painted.calls().iter();
+    calls.any(|call| {
+        matches!(call, DrawCall::Icon { glyph, rect, .. }
+            if *glyph == Glyph::CHECK && *rect == swatch)
+    })
+}
+
+#[test]
+fn color_used_last_is_offered_on_every_page_and_saved() {
+    for place in PLACES {
+        let mut app = place.app();
+        let name = app.strings().lighting_last_colors;
+        assert!(!app.shows(name), "{place:?}: no row while there is none");
+        assert_eq!(last_colors(&app), [], "{place:?}: red is a ready color");
+        let at = |app: &TestApp, id| app.program.root().find(id).unwrap().rect();
+        let others = |app: &TestApp| {
+            let color = (at(app, field(app)), at(app, strip(app)));
+            (color, brightness(app), swatch(app, RED))
+        };
+        let above = others(&app);
+        let has_brightness = !matches!(place, Place::Effect(_));
+        assert_eq!(above.1.is_some(), has_brightness, "{place:?}");
+        let blue = hue(&app, 240.0);
+        press_hue(&mut app, 120.0);
+        drag_to(&mut app, blue);
+        assert_eq!(last_colors(&app), [], "{place:?}: not while dragging");
+
+        release(&mut app, blue);
+
+        assert!(saves(&mut app), "{place:?}");
+        assert_eq!(last_colors(&app), [BLUE], "{place:?}");
+        assert!(app.shows(name), "{place:?}");
+        assert!(offers_swatch(&app, BLUE), "{place:?}");
+        assert!(is_swatch_marked(&app, BLUE), "{place:?}");
+        assert_eq!(others(&app), above, "{place:?}: nothing else moves");
+    }
+}
+
+#[test]
+fn color_card_ends_with_the_colors_used_last() {
+    for place in PLACES {
+        let mut app = place.app();
+        app.click_at(hue(&app, 240.0));
+        for window in WINDOWS {
+            app.program.resize(window, &mut app.canvas);
+            let last = swatch(&app, BLUE);
+            let ready = swatch(&app, RED);
+            assert!(ready.bottom() < last.y, "{place:?}, {window:?}");
+            let root = app.program.root();
+            let ids = root.clickable_ids().into_iter();
+            let below = ids.map(|id| root.find(id).unwrap().rect()).find(|other| {
+                // On a wide page other rows stand beside the color.
+                let is_in_column = other.x < last.right() && last.x < other.right();
+                is_in_column && other.y >= last.bottom()
+            });
+            assert_eq!(below, None, "{place:?}, {window:?}");
+            if let Some(brightness) = brightness(&app) {
+                assert!(brightness.bottom() < ready.y, "{place:?}, {window:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn click_after_typing_chooses_the_color_that_was_under_the_mouse() {
+    let old = [0x10, 0x20, 0x30].map(|level| RgbColor::new(level, 0x80, 0xC0));
+    // The code, and the red part of red.
+    let typed = [
+        (0, "1ec8fe", RgbColor::new(0x1E, 0xC8, 0xFE)),
+        (1, "7", RgbColor::new(0x07, 0x00, 0x00)),
+    ];
+    for place in PLACES {
+        for (number, text, typed) in typed {
+            for clicked in old {
+                let mut app = place.app();
+                let targets = offered(&app).into_iter().find_map(|msg| match msg {
+                    Msg::PickColor { target, .. } => Some(target),
+                    _ => None,
+                });
+                let target = targets.expect("a ready color");
+                for color in old {
+                    app.worker(Msg::PickColor {
+                        target: target.clone(),
+                        color: Picked::Exact(color),
+                        how: Picking::Released,
+                    });
+                }
+                click_color(&mut app, RED);
+                app.effects();
+                click_number(&mut app, number);
+                app.type_text(text);
+                let at = swatch(&app, clicked).center();
+
+                app.click_at(at);
+
+                let sent: Vec<_> = app.effects().iter().map(sent_color).collect();
+                assert_eq!(sent, [typed, clicked], "{place:?}, {text}");
+                assert_eq!(last_colors(&app)[0], typed, "{place:?}, {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn color_from_a_typed_value_is_used_last() {
+    for place in PLACES {
+        let mut app = place.app();
+        click_number(&mut app, 3);
+        app.type_text("9");
+        app.key(Key::Activate);
+
+        assert!(saves(&mut app), "{place:?}");
+        assert_eq!(last_colors(&app), [RgbColor::new(0xFF, 0x00, 0x09)]);
+    }
+}
+
+#[test]
+fn preview_arrow_and_cancel_add_no_color() {
+    for place in PLACES {
+        let mut app = place.app();
+        let blue = hue(&app, 240.0);
+        press(&mut app, blue);
+        app.key(Key::Escape);
+        release(&mut app, blue);
+        assert_eq!(app.effects(), [], "{place:?}");
+
+        app.focus_element(field(&app));
+        app.key(Key::Right);
+        let effects = app.effects();
+
+        assert_eq!(last_colors(&app), [], "{place:?}");
+        assert!(
+            !matches!(effects[..], [Effect::SaveAndApply(..)]),
+            "{place:?}: {effects:?}"
+        );
+    }
+}
+
+#[test]
+fn choice_that_leaves_the_list_as_it_is_writes_nothing_new() {
+    let mut app = Place::Stored.app();
+    let blue = hue(&app, 240.0);
+    let green = hue(&app, 120.0);
+    for at in [blue, green] {
+        app.click_at(at);
+        assert!(saves(&mut app));
+    }
+    let used = last_colors(&app);
+    assert_eq!(used, [RgbColor::new(0x00, 0xFF, 0x00), BLUE]);
+
+    // Used again: it keeps its place, so none moves under the pointer.
+    app.click_at(blue);
+    assert!(!saves(&mut app));
+    assert_eq!(last_colors(&app), used);
+
+    // A ready color.
+    click_color(&mut app, RED);
+    assert!(!saves(&mut app));
+    assert_eq!(last_colors(&app), used);
+
+    // The color it has already.
+    click_color(&mut app, RED);
+    assert_eq!(app.effects(), []);
 }

@@ -1011,6 +1011,8 @@ pub struct Strings {
     pub lighting_static: &'static str,
     /// Name of the row of preset color swatches: "Preset colors".
     pub lighting_presets: &'static str,
+    /// Name of the row of colors that the user chose last.
+    pub lighting_last_colors: &'static str,
     /// Caption above the brightness slider: "Brightness".
     pub lighting_brightness: &'static str,
     /// Name of the color black among the preset colors: "Off".

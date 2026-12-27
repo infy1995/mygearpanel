@@ -7,6 +7,7 @@
 //! close_to_tray = true
 //! start_with_windows = true
 //! taskbar.046d:40a9 = false
+//! last_colors = #1ec8ff #7a00ff
 //! ```
 //!
 //! The first profile of a keyboard that MyGearPanel controls has the lines
@@ -16,7 +17,8 @@
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
-//! another level than usual. Blank lines and `#` comments are skipped; any other line this
+//! another level than usual. `last_colors` are the colors that the user chose
+//! last, newest first. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
@@ -31,6 +33,7 @@ use std::thread::{self, JoinHandle};
 use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
+use crate::color_card::is_ready_color;
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
@@ -46,6 +49,10 @@ const TASKBAR_PREFIX: &str = "taskbar.";
 const LOW_BATTERY_PREFIX: &str = "low_battery.";
 const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
+const LAST_COLORS_KEY: &str = "last_colors";
+
+/// How many of the colors used last are kept.
+const MAX_LAST_COLORS: usize = 7;
 
 /// The options of the app.
 ///
@@ -80,6 +87,9 @@ pub struct Preferences {
     oled: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
     control: BTreeMap<DeviceKey, ControlProfiles>,
+    /// The colors used last, newest first ([`remember_color`]); one list for
+    /// all devices.
+    pub last_colors: Vec<RgbColor>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -95,6 +105,7 @@ impl fmt::Debug for Preferences {
             low_battery,
             oled,
             control,
+            last_colors,
             unknown_lines,
         } = self;
         f.debug_struct("Preferences")
@@ -104,6 +115,7 @@ impl fmt::Debug for Preferences {
             .field("low_battery", low_battery)
             .field("oled", oled)
             .field("control", control)
+            .field("last_colors", last_colors)
             .field("unknown_lines", &unknown_lines.len())
             .finish()
     }
@@ -118,6 +130,7 @@ impl Default for Preferences {
             low_battery: BTreeMap::new(),
             oled: BTreeMap::new(),
             control: BTreeMap::new(),
+            last_colors: Vec::new(),
             unknown_lines: Vec::new(),
         }
     }
@@ -209,6 +222,10 @@ impl Preferences {
         }
         if let Some(rest) = key.strip_prefix(CONTROL_PREFIX) {
             return apply_control(control, rest, value).is_some();
+        }
+        if key == LAST_COLORS_KEY {
+            self.last_colors = parse_last_colors(value);
+            return true;
         }
         if let Some(device) = key.strip_prefix(LOW_BATTERY_PREFIX) {
             let percent = value.parse().ok().filter(|percent| *percent <= 100);
@@ -325,6 +342,10 @@ impl Preferences {
                 write_profile(&mut text, &profile_start(*device, number), config);
             }
         }
+        if !self.last_colors.is_empty() {
+            let colors: Vec<String> = self.last_colors.iter().map(ToString::to_string).collect();
+            let _ = writeln!(text, "{LAST_COLORS_KEY} = {}", colors.join(" "));
+        }
         for line in &self.unknown_lines {
             text.push_str(line);
             text.push('\n');
@@ -440,6 +461,36 @@ impl Preferences {
             self.low_battery.insert(device, percent);
         }
     }
+}
+
+/// Puts `color` first among the colors used last, unless it is a ready color
+/// or black (the light off). One that is already there keeps its place, so
+/// none moves under the pointer. Returns whether the list changed.
+pub fn remember_color(colors: &mut Vec<RgbColor>, color: RgbColor) -> bool {
+    if !belongs_to_last_colors(colors, color) {
+        return false;
+    }
+    colors.insert(0, color);
+    colors.truncate(MAX_LAST_COLORS);
+    true
+}
+
+/// Tells whether `color` is one to add to the colors used last.
+fn belongs_to_last_colors(colors: &[RgbColor], color: RgbColor) -> bool {
+    !is_ready_color(color) && !colors.contains(&color)
+}
+
+/// Reads the colors used last: `#1ec8ff #102030`, newest first. An entry that
+/// is no such color is left out, so the others are not lost with it.
+fn parse_last_colors(text: &str) -> Vec<RgbColor> {
+    let mut colors = Vec::new();
+    for color in text.split_whitespace().filter_map(parse_color) {
+        if belongs_to_last_colors(&colors, color) {
+            colors.push(color);
+        }
+    }
+    colors.truncate(MAX_LAST_COLORS);
+    colors
 }
 
 /// What the lines read so far say of one keyboard.
@@ -718,6 +769,67 @@ mod tests {
                 crate::oled::OledMetric::CpuLoad,
             ]
         );
+    }
+
+    fn blue(level: u8) -> RgbColor {
+        RgbColor::new(0, 1, level)
+    }
+
+    #[test]
+    fn colors_used_last_are_seven_newest_first() {
+        let mut colors = Vec::new();
+        for level in 1..=9 {
+            assert!(remember_color(&mut colors, blue(level)));
+        }
+
+        let newest: Vec<RgbColor> = (3..=9).rev().map(blue).collect();
+        assert_eq!(colors, newest);
+    }
+
+    #[test]
+    fn color_used_again_keeps_its_place() {
+        let mut colors = vec![blue(2), blue(1)];
+
+        assert!(!remember_color(&mut colors, blue(1)));
+
+        assert_eq!(colors, [blue(2), blue(1)]);
+    }
+
+    #[test]
+    fn ready_colors_and_off_are_not_used_last() {
+        let mut colors = Vec::new();
+
+        for ready in [RgbColor::new(0xFF, 0, 0), RgbColor::new(0, 0, 0)] {
+            assert!(!remember_color(&mut colors, ready), "{ready}");
+        }
+
+        assert_eq!(colors, []);
+    }
+
+    #[test]
+    fn colors_used_last_round_trip() {
+        let mut preferences = Preferences::default();
+        assert!(!preferences.to_text().contains("last_colors"));
+        preferences.last_colors = vec![blue(0xff), blue(0x10)];
+
+        let text = preferences.to_text();
+
+        assert!(text.contains("last_colors = #0001ff #000110\n"), "{text}");
+        assert_eq!(Preferences::parse(&text), preferences);
+    }
+
+    #[test]
+    fn broken_color_used_last_is_left_out_and_the_others_are_kept() {
+        // Edited by hand: broken, doubled, ready, off and too many.
+        let text = "close_to_tray = false\n\
+            last_colors = #000101 #12 nonsense #000101 #ff0000 #000000 #000102 \
+            #000103 #000104 #000105 #000106 #000107 #000108\n";
+
+        let preferences = Preferences::parse(text);
+
+        let kept: Vec<RgbColor> = (1..=7).map(blue).collect();
+        assert_eq!(preferences.last_colors, kept);
+        assert!(!preferences.close_to_tray);
     }
 
     #[test]

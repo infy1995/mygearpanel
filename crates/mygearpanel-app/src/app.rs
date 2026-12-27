@@ -44,7 +44,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::preferences::Preferences;
+use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
@@ -481,6 +481,9 @@ pub enum Effect {
     /// Send [`Command::Apply`](crate::devices::Command::Apply) to the
     /// device worker.
     ApplySetting(DeviceKey, Setting),
+    /// Save preferences and send [`Command::Apply`](crate::devices::Command::Apply)
+    /// to the device worker: its color is new among the colors used last.
+    SaveAndApply(DeviceKey, Setting),
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
@@ -1429,7 +1432,7 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
         return Effect::None;
     };
     let device = target.device;
-    match &target.place {
+    let effect = match &target.place {
         ColorPlace::Parts(_, parts) => {
             let change = if parts.is_empty() {
                 ControlChange::Color(color)
@@ -1458,6 +1461,15 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
                 choose_light(model, device, light)
             })
         }
+    };
+    let is_sent = how == Picking::Released && effect != Effect::None;
+    if !(is_sent && remember_color(&mut model.preferences.last_colors, color)) {
+        return effect;
+    }
+    match effect {
+        Effect::ApplySetting(device, setting) => Effect::SaveAndApply(device, setting),
+        // A change of what MyGearPanel controls writes the preferences already.
+        other => other,
     }
 }
 
@@ -2151,6 +2163,7 @@ fn tab_content(
         app_runs,
         help: model.open_help,
         pick: model.color_pick.as_ref(),
+        last_colors: &model.preferences.last_colors,
     };
     match active {
         DeviceTab::Sensor => {

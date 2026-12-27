@@ -32,8 +32,10 @@ const LEVELS: usize = 5;
 const FREQUENCIES: [u16; 5] = [63, 250, 1000, 1600, 16000];
 
 /// Sample colors shown in the [`ColorSwatch`] section.
-const SWATCH_COLORS: [u32; 7] = [
-    0xff_00_00, 0xff_66_00, 0x00_cc_44, 0x00_cc_ff, 0x99_33_ff, 0xff_ff_ff, 0,
+const SWATCH_COLORS: [u32; 8] = [
+    0xff_00_00, 0xff_66_00, 0x00_cc_44, 0x00_cc_ff, 0x99_33_ff, 0xff_ff_ff,
+    // Nearly the color of the card.
+    0x0a_0c_14, 0,
 ];
 
 /// Number of sample tabs; every language has the same number.

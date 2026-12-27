@@ -160,7 +160,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     window instead of closing it, and removes the tray icon before the window is
     destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
     (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
-    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, written by a small thread of its own)
+    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `oled.<vid:pid>.*`,
+    `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)
     and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
     copied to `.bad` before it is written over)

@@ -3553,7 +3553,8 @@ fn asked_light(app: &mut TestApp) -> Option<String> {
     let effect = effects.next()?;
     assert_eq!(effects.next(), None, "more than one change");
     match effect {
-        Effect::ApplySetting(_, Setting::StoredLight(light)) => Some(light.to_string()),
+        Effect::ApplySetting(_, Setting::StoredLight(light))
+        | Effect::SaveAndApply(_, Setting::StoredLight(light)) => Some(light.to_string()),
         other => panic!("unexpected work: {other:?}"),
     }
 }

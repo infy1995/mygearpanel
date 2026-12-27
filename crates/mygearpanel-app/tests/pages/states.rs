@@ -284,6 +284,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .into_iter()
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
+    .chain(last_color_states(language))
     .collect()
 }
 
@@ -1025,6 +1026,32 @@ fn settings_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         ("settings-updated", restarted("0.2.0")),
         ("settings-not-updated", restarted("0.1.0")),
+    ]
+}
+
+/// Returns the states of a card with as many colors used last as there can be,
+/// by name.
+fn last_color_states(language: Language) -> [(&'static str, Model); 3] {
+    let filled = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        let mut model = model(Page::Main, language, msgs);
+        // As many as there can be.
+        let colors = (1..=7).map(|level| RgbColor::new(level * 30, 0x80, 0xC0));
+        model.preferences.last_colors = colors.collect();
+        model
+    };
+    let on = Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true));
+    let stored = devices_in(SampleState::KeyboardLightColor).remove(0);
+    [
+        ("keyboard-last-colors", filled(corsair_keyboard(), vec![on])),
+        (
+            "keyboard-last-colors-effect",
+            filled(corsair_keyboard(), effect_steps("wave two right 2")),
+        ),
+        (
+            "keyboard-last-colors-stored",
+            filled(stored, steps_in(SampleState::KeyboardLightColor)),
+        ),
     ]
 }
 

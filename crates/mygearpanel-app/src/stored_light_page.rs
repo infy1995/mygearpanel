@@ -231,6 +231,7 @@ pub(crate) fn stored_light_tab(
         last_color: state.last_color,
         help: tab.help,
         pick: tab.pick,
+        last_colors: tab.last_colors,
         strings,
     };
     let notice = if page.can_change {
@@ -274,6 +275,8 @@ struct Page<'a> {
     help: Option<HelpTopic>,
     /// Where the user is on the card for the color.
     pick: Option<&'a ColorPick>,
+    /// The colors used last.
+    last_colors: &'a [RgbColor],
     strings: &'static Strings,
 }
 
@@ -293,6 +296,7 @@ impl Page<'_> {
                 place: ColorPlace::StoredLight,
             },
             current: shown.current_color(self.last_color),
+            last_colors: self.last_colors,
             pick: self.pick,
             enabled: self.can_change,
             held: HeldKey::MovesOnce,
