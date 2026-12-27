@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Card, Choices, Label, MapPick, PartMap};
-use mygearpanel_ui::{Element, TextRole};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::color_card::CurrentColor;
@@ -21,6 +21,8 @@ use crate::setting_rows::titled_row;
 /// together, and the way back from a color.
 #[derive(Debug)]
 pub(crate) struct PickingCard<'a> {
+    /// The keyboard on the drawing.
+    pub layout: &'static KeyboardLayout,
     /// The drawing, lit and with the picked parts outlined.
     pub map: PartMap,
     /// What is picked on it.
@@ -49,31 +51,42 @@ impl PickingCard<'_> {
         } else {
             map.into()
         };
-        let mut row = group_buttons(enabled, strings);
-        row.push(Element::spacer());
-        if self.shows_undo {
-            let undo = Msg::Drawing(DrawingMsg::UndoColor);
-            row.push(button_when(enabled, strings.undo, undo));
-        }
+        let undo = Msg::Drawing(DrawingMsg::UndoColor);
+        let undo = button_when(enabled, strings.undo, undo);
+        // It keeps its place, so no group goes to another line when it comes.
+        let undo = if self.shows_undo {
+            undo
+        } else {
+            undo.only_place()
+        };
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
-        row.push(help.into());
-        Card::new().child(map).child(titled_row(row)).into()
+        let groups = Element::wrapping_row(group_buttons(self.layout, enabled, strings));
+        let row = Element::row(vec![
+            groups.spacing(Space::S).width(Length::Fill),
+            titled_row(vec![undo, help.into()]),
+        ]);
+        // Wider than between the groups, so "Undo" does not look like one of them.
+        let row = row.spacing(Space::M).align(Align::Start);
+        Card::new().child(map).child(row).into()
     }
 }
 
-/// Returns a button for each group of parts that are often picked together.
-fn group_buttons(enabled: bool, strings: &Strings) -> Vec<Element<Msg>> {
+/// Returns a button for each group of parts of `layout` that are often picked
+/// together.
+fn group_buttons(layout: &KeyboardLayout, enabled: bool, strings: &Strings) -> Vec<Element<Msg>> {
     let button = |group| {
         let name = match group {
             PartGroup::Wasd => "WASD",
             PartGroup::Letters => strings.group_letters,
             PartGroup::Arrows => strings.group_arrows,
+            PartGroup::FunctionKeys => strings.group_function_keys,
+            PartGroup::Digits => strings.group_digits,
             PartGroup::GKeys => strings.g_keys,
             PartGroup::Edge => strings.group_edge,
         };
         button_when(enabled, name, Msg::Drawing(DrawingMsg::PickGroup(group)))
     };
-    PartGroup::ALL.into_iter().map(button).collect()
+    PartGroup::of(layout).map(button).collect()
 }
 
 /// Returns the color of the parts of `picked`, or of all parts of `layout` if there
@@ -159,7 +172,10 @@ fn picked_text(
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_devices::K100_LAYOUT as LAYOUT;
+    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT as LAYOUT};
+    use mygearpanel_i18n::Language;
+    use mygearpanel_ui::element::Interaction;
+    use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
 
     use super::*;
 
@@ -184,5 +200,21 @@ mod tests {
         assert_eq!(color(&[7, 22]), CurrentColor::one(BLUE));
         assert_eq!(color(&[4, 7]), several(RED), "from the first part");
         assert_eq!(color(&[]), several(BASE), "from the base");
+    }
+
+    #[test]
+    fn group_buttons_are_only_for_what_the_keyboard_has() {
+        let texts = |layout| {
+            let buttons = group_buttons(layout, true, Language::English.strings());
+            let mut row = Element::row(buttons);
+            let (mut canvas, theme) = (RecordingCanvas::new(), Theme::dark());
+            row.layout(Rect::new(0.0, 0.0, 1000.0, 40.0), &mut canvas, &theme);
+            row.paint(&mut canvas, &theme, &Interaction::default());
+            canvas.texts().join(", ")
+        };
+
+        let common = "WASD, Letters, Arrows, F keys, Digits";
+        assert_eq!(texts(&LAYOUT), format!("{common}, G keys, Edge"));
+        assert_eq!(texts(&ALU104_LAYOUT), common);
     }
 }

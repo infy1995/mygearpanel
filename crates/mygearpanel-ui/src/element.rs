@@ -528,6 +528,20 @@ impl<Msg> Element<Msg> {
         Self::stack(Axis::Vertical, Align::Stretch, children)
     }
 
+    /// Creates a row that goes on in a next line where the room ends: children from
+    /// left to right, each as wide as it is by itself and in the middle of its line.
+    /// [`Element::spacing`] is the gap between the children and between the lines.
+    /// The order of the children stays the same, so the keyboard focus outlives the
+    /// change.
+    #[must_use]
+    pub fn wrapping_row(children: Vec<Self>) -> Self {
+        let mut row = Self::row(children);
+        if let Content::Stack(stack) = &mut row.content {
+            stack.wraps = true;
+        }
+        row
+    }
+
     /// Creates a grid: children from left to right in `columns` equally wide
     /// columns, then the next row. Each child is as tall as its row.
     ///
@@ -1500,6 +1514,7 @@ impl<Msg> Element<Msg> {
             padding: (Space::None, Space::None),
             background: None,
             shares_drag: false,
+            wraps: false,
             grid: None,
             is_titled: false,
             children,
@@ -1634,6 +1649,8 @@ struct Stack<Msg> {
     background: Option<Box<dyn Draw>>,
     /// See [`Element::share_drag`].
     shares_drag: bool,
+    /// See [`Element::wrapping_row`].
+    wraps: bool,
     /// See [`Element::grid`].
     grid: Option<Grid>,
     children: Vec<Element<Msg>>,
@@ -1658,6 +1675,13 @@ struct Grid {
 struct WideGrid {
     columns: usize,
     min_width: fn(&Theme) -> f32,
+}
+
+/// A line of a row that wraps (see [`Element::wrapping_row`]).
+struct Line {
+    size: Size,
+    /// The size of each child in it.
+    children: Vec<Size>,
 }
 
 impl Grid {
@@ -1692,6 +1716,15 @@ impl<Msg> Stack<Msg> {
             // Its columns share whatever width there is.
             return Size::new(available.width, height + 2.0 * padding.height);
         }
+        if self.wraps {
+            let lines = self.lines(inner.width, text, theme);
+            let width = lines.iter().map(|line| line.size.width);
+            let height = lines.iter().map(|line| line.size.height).sum::<f32>();
+            return Size::new(
+                width.fold(0.0, f32::max) + 2.0 * padding.width,
+                height + gaps(lines.len(), self.spacing, theme) + 2.0 * padding.height,
+            );
+        }
         if let Some((title, content)) = self.beside(inner.width, text, theme) {
             let height = title.height.max(content.height);
             return Size::new(available.width, height + 2.0 * padding.height);
@@ -1723,6 +1756,24 @@ impl<Msg> Stack<Msg> {
                     x += width + gap;
                 }
                 y += height + spacing;
+            }
+            return;
+        }
+        if self.wraps {
+            let spacing = theme.spacing.get(self.spacing);
+            let lines = self.lines(inner.width, text, theme);
+            let mut children = self.children.iter_mut();
+            let mut y = inner.y;
+            for line in lines {
+                let mut x = inner.x;
+                // The sizes come first, so no child of the next line is taken.
+                for (size, child) in line.children.into_iter().zip(children.by_ref()) {
+                    let top = y + (line.size.height - size.height) / 2.0;
+                    let rect = Rect::from_origin_size(Point::new(x, top), size);
+                    child.layout_with_ids(rect, text, theme, next_id);
+                    x += size.width + spacing;
+                }
+                y += line.size.height + spacing;
             }
             return;
         }
@@ -1769,6 +1820,32 @@ impl<Msg> Stack<Msg> {
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
+    }
+
+    /// Returns the lines of a row that wraps in `width`, see
+    /// [`Element::wrapping_row`].
+    fn lines(&self, width: f32, text: &mut dyn TextMeasure, theme: &Theme) -> Vec<Line> {
+        let spacing = theme.spacing.get(self.spacing);
+        let mut lines: Vec<Line> = Vec::new();
+        for child in &self.children {
+            let size = child.measure(Size::new(width, f32::INFINITY), text, theme);
+            let size = Size::new(size.width.min(width), size.height);
+            // One sum for the check and for the line: rounded in another order, a row
+            // could need more than the width it measured.
+            let longer = |line: &Line| line.size.width + spacing + size.width;
+            match lines.last_mut() {
+                Some(line) if longer(line) <= width => {
+                    line.size.width = longer(line);
+                    line.size.height = line.size.height.max(size.height);
+                    line.children.push(size);
+                }
+                _ => lines.push(Line {
+                    size,
+                    children: vec![size],
+                }),
+            }
+        }
+        lines
     }
 
     /// Returns the sizes of a title and its content where they stand side by side
@@ -2160,6 +2237,80 @@ mod tests {
 
         assert_eq!(measure(165.0), Size::new(165.0, 68.0));
         assert_eq!(measure(166.0), Size::new(166.0, 44.0));
+    }
+
+    /// Returns three blocks, 30, 40 and 50 wide, in a row that wraps.
+    fn wrapping_row() -> Element<u8> {
+        let blocks = [(30.0, 10.0), (40.0, 20.0), (50.0, 10.0)];
+        Element::wrapping_row(blocks.map(|(width, height)| block(width, height)).into())
+            .spacing(Space::S)
+    }
+
+    #[test]
+    fn wrapping_row_goes_on_in_the_next_line_where_the_room_ends() {
+        let gap = Theme::dark().spacing.s;
+        let places = |width| {
+            let row = laid_out(wrapping_row(), Size::new(width, 100.0));
+            let rects = row.children().iter().map(Element::rect);
+            rects.map(|rect| (rect.x, rect.y)).collect::<Vec<_>>()
+        };
+        let widths = |width| {
+            let row = laid_out(wrapping_row(), Size::new(width, 100.0));
+            let rects = row.children().iter().map(Element::rect);
+            rects.map(|rect| rect.width).collect::<Vec<_>>()
+        };
+        let one_line = 120.0 + 2.0 * gap;
+
+        // In the middle of its line, as in a row.
+        assert_eq!(
+            places(one_line),
+            [(0.0, 5.0), (30.0 + gap, 0.0), (70.0 + 2.0 * gap, 5.0)]
+        );
+        assert_eq!(
+            places(one_line - 1.0),
+            [(0.0, 5.0), (30.0 + gap, 0.0), (0.0, 20.0 + gap)]
+        );
+        // One that is too wide is alone, as wide as the room.
+        assert_eq!(
+            places(35.0),
+            [(0.0, 0.0), (0.0, 10.0 + gap), (0.0, 30.0 + 2.0 * gap)]
+        );
+        assert_eq!(widths(35.0), [30.0, 35.0, 35.0]);
+    }
+
+    #[test]
+    fn wrapping_row_measures_the_lines_it_has_at_that_width() {
+        let theme = Theme::dark();
+        let gap = theme.spacing.s;
+        let mut text = RecordingCanvas::new();
+        let mut size =
+            |width| wrapping_row().measure(Size::new(width, f32::INFINITY), &mut text, &theme);
+
+        assert_eq!(size(f32::INFINITY), Size::new(120.0 + 2.0 * gap, 20.0));
+        assert_eq!(size(100.0), Size::new(70.0 + gap, 30.0 + gap));
+    }
+
+    #[test]
+    fn wrapping_row_stays_in_one_line_at_its_own_width() {
+        for step in 1..200_u16 {
+            // Like measured texts, no width is a round number.
+            let part = f32::from(step) / 7.0;
+            let row = || {
+                let widths = [part, 31.1 + part, 47.3 - part / 3.0, 0.1 + part];
+                let blocks = widths.map(|width| block(width, 10.0));
+                Element::wrapping_row(blocks.into()).spacing(Space::S)
+            };
+            let size = row().measure(
+                Size::new(1000.0, 100.0),
+                &mut RecordingCanvas::new(),
+                &Theme::dark(),
+            );
+
+            let row = laid_out(row(), size);
+
+            let tops = row.children().iter().map(|child| child.rect().y);
+            assert_eq!(tops.collect::<Vec<_>>(), [0.0; 4], "{step}");
+        }
     }
 
     #[test]

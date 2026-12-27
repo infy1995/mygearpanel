@@ -347,6 +347,8 @@ pub(crate) const EN: Strings = Strings {
     windows_key: "Windows key",
     group_letters: "Letters",
     group_arrows: "Arrows",
+    group_function_keys: "F keys",
+    group_digits: "Digits",
     group_edge: "Edge",
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \

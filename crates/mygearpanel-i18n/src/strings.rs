@@ -769,6 +769,10 @@ pub struct Strings {
     pub group_letters: &'static str,
     /// Button that picks the arrow keys: "Arrows".
     pub group_arrows: &'static str,
+    /// Button that picks the keys F1 to F12: "F keys".
+    pub group_function_keys: &'static str,
+    /// Button that picks the digits above the letters, not the number pad: "Digits".
+    pub group_digits: &'static str,
     /// Button that picks the lights around a keyboard: "Edge".
     pub group_edge: &'static str,
     /// Explains how to color single keys on the drawing of a keyboard.

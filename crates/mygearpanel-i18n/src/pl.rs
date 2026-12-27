@@ -353,6 +353,8 @@ pub(crate) const PL: Strings = Strings {
     windows_key: "Klawisz Windows",
     group_letters: "Litery",
     group_arrows: "Strzałki",
+    group_function_keys: "Klawisze F",
+    group_digits: "Cyfry",
     group_edge: "Krawędź",
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \

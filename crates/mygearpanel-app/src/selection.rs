@@ -31,6 +31,10 @@ pub enum PartGroup {
     Letters,
     /// The arrow keys.
     Arrows,
+    /// The keys F1 to F12.
+    FunctionKeys,
+    /// The digits 1 to 9 and 0 above the letters.
+    Digits,
     /// The G keys.
     GKeys,
     /// The lights on the edge.
@@ -39,13 +43,21 @@ pub enum PartGroup {
 
 impl PartGroup {
     /// Every group in the order of the page.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Wasd,
         Self::Letters,
         Self::Arrows,
+        Self::FunctionKeys,
+        Self::Digits,
         Self::GKeys,
         Self::Edge,
     ];
+
+    /// Returns the groups that have parts in `layout`.
+    pub fn of(layout: &KeyboardLayout) -> impl Iterator<Item = Self> {
+        let all = Self::ALL.into_iter();
+        all.filter(|group| !group.parts(layout).is_empty())
+    }
 
     /// Returns the parts of `layout` in the group.
     #[must_use]
@@ -56,6 +68,8 @@ impl PartGroup {
                 Self::Wasd => matches!(part.id.0, 4 | 7 | 22 | 26),
                 Self::Letters => matches!(part.id.0, 4..=29),
                 Self::Arrows => matches!(part.id.0, 79..=82),
+                Self::FunctionKeys => matches!(part.id.0, 58..=69),
+                Self::Digits => matches!(part.id.0, 30..=39),
                 Self::GKeys => layout.macro_keys.contains(&part.id),
                 Self::Edge => part.kind == PartKind::Edge,
             })
@@ -184,7 +198,8 @@ impl Selection {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_devices::K100_LAYOUT as LAYOUT;
+    use mygearpanel_core::PartLabel;
+    use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT as LAYOUT};
     use mygearpanel_ui::widget::{MapPart, PartMap};
     use mygearpanel_ui::{Pick, Rect, Size};
 
@@ -230,7 +245,48 @@ mod tests {
     fn part_groups_of_the_k100_are_complete() {
         let counts = PartGroup::ALL.map(|group| group.parts(&LAYOUT).len());
 
-        assert_eq!(counts, [4, 26, 4, 6, 44]);
+        assert_eq!(counts, [4, 26, 4, 12, 10, 6, 44]);
+    }
+
+    #[test]
+    fn part_groups_of_f_keys_and_digits_have_the_keys_with_these_names() {
+        let names = |group: PartGroup, layout: &KeyboardLayout| -> Vec<&str> {
+            let picked = group.parts(layout);
+            let parts = layout.parts().filter(|part| picked.contains(&part.id));
+            parts
+                .filter_map(|part| match part.label {
+                    PartLabel::Printed(text) => Some(text),
+                    PartLabel::Named(_) => None,
+                })
+                .collect()
+        };
+        let f_keys = [
+            "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        ];
+        // Those of the number pad are no part of it.
+        let digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
+        for layout in [&LAYOUT, &ALU104_LAYOUT, &APEX_PRO_LAYOUT] {
+            assert_eq!(names(PartGroup::FunctionKeys, layout), f_keys);
+            assert_eq!(names(PartGroup::Digits, layout), digits);
+        }
+    }
+
+    #[test]
+    fn part_groups_of_a_keyboard_are_those_it_has_parts_in() {
+        let groups: Vec<_> = PartGroup::of(&ALU104_LAYOUT).collect();
+
+        assert_eq!(PartGroup::of(&LAYOUT).count(), PartGroup::ALL.len());
+        assert_eq!(
+            groups,
+            [
+                PartGroup::Wasd,
+                PartGroup::Letters,
+                PartGroup::Arrows,
+                PartGroup::FunctionKeys,
+                PartGroup::Digits,
+            ]
+        );
     }
 
     #[test]

@@ -2484,6 +2484,53 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
 }
 
 #[test]
+fn keyboard_groups_pick_the_f_keys_or_the_digits_and_nothing_else() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.effects();
+
+    for (name, ids) in [
+        (strings.group_function_keys, 58..=69),
+        (strings.group_digits, 30..=39),
+    ] {
+        app.click(name);
+
+        let picked = app.model().selection.parts().iter().map(|part| part.0);
+        assert_eq!(picked.collect::<Vec<u8>>(), ids.collect::<Vec<u8>>());
+        assert!(app.shows(strings.deselect), "{name}");
+    }
+    assert_eq!(app.effects(), [], "picking sends nothing");
+}
+
+#[test]
+fn keyboard_groups_keep_their_place_when_undo_comes() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    for language in Language::ALL {
+        for width in (880_u16..=1100).step_by(20) {
+            let size = Size::new(f32::from(width), WINDOW_SIZE.height);
+            let mut app = app_in(size, &keyboard, true);
+            app.worker(Msg::SetLanguage(language));
+            let strings = app.strings();
+            let places = |app: &TestApp| {
+                [strings.group_letters, strings.group_edge, strings.effect]
+                    .map(|name| app.clickables(name)[0].1)
+            };
+            let before = places(&app);
+
+            let red = ControlChange::Color(RgbColor::new(255, 0, 0));
+            app.worker(Msg::ChangeControl(key, red));
+
+            assert!(app.shows(strings.undo));
+            assert_eq!(places(&app), before, "{language:?}, {width}");
+        }
+    }
+}
+
+#[test]
 fn keyboard_page_says_when_the_color_is_for_several_colors() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;

@@ -296,6 +296,8 @@ mod tests {
                 strings.windows_key,
                 strings.group_letters,
                 strings.group_arrows,
+                strings.group_function_keys,
+                strings.group_digits,
                 strings.group_edge,
                 strings.key_colors_hint,
                 strings.whole_keyboard,

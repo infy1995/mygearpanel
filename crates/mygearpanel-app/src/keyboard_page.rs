@@ -689,6 +689,7 @@ fn drawing_card(
         }
     };
     let card = PickingCard {
+        layout,
         map,
         selection,
         shows_undo: selection.can_undo() && lights.view() == LightsView::Colors,
