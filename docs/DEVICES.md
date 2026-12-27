@@ -37,7 +37,10 @@ again every time the mouse connects, so keep it running.
 Change keyboard lighting and brightness in the app or with the
 `mygearpanel-cli` command ([CLI.md](CLI.md)); OLED live stats and headset
 settings are changed in the app. The Arctis Nova 7 Wireless stores its settings
-itself, so MyGearPanel reads them and saves nothing. The protocol behind
+itself, so MyGearPanel reads them. Before it changes one for the first time, it saves both
+equalizers of the headset in `%APPDATA%\MyGearPanel\backups\headset-1038-22a1.bak`. A
+preset overwrites the equalizer in the headset, so MyGearPanel saves your own curve in
+`settings.ini` when you choose one. "Custom" brings the last one back. The protocol behind
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
@@ -55,9 +58,11 @@ colors of its own lighting, so the drawing is not lit while that is chosen.
 The app has a page with all of them. The protocol behind them:
 [protocols/turtle-beach.md](protocols/turtle-beach.md).
 
-The headset stores its settings itself, so MyGearPanel reads them and saves
-nothing. While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone:
-only one of the two programs can get its answers.
+The headset stores its settings itself, so MyGearPanel reads them. Only
+your own curve of an equalizer goes into `settings.ini` when you choose a preset,
+which overwrites it in the headset. "Custom" brings the last one back. While
+Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
+of the two programs can get its answers.
 
 ### Corsair
 
@@ -83,7 +88,7 @@ an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
 That is off until you choose it on the page of the keyboard ("Let MyGearPanel control
 it"). MyGearPanel then receives every key press from the keyboard; it does not store,
 log or send them. The exception is a macro that you record: its keys are saved as text
-in `%APPDATA%\MyGearPanel\app.txt`, so do not record passwords. The profiles and
+in `%APPDATA%\MyGearPanel\app.ini`, so do not record passwords. The profiles and
 macros stored in the keyboard rest meanwhile. MyGearPanel keeps up to five
 profiles of its own, each with its colors, effect, keys, macros, wheel function and
 shortcuts to lock. You choose one on the page or go to the next one with the
@@ -135,9 +140,11 @@ window or the page.
 
 These can be changed: the light and the time after which the keyboard sleeps. The battery is
 shown. The keyboard runs its 19 light effects itself, also without MyGearPanel, and the tab
-"Lighting" chooses the effect, its speed, direction and color, and the brightness. The
-`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read all this. The driver is
-`mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
+"Lighting" chooses the effect, its speed, direction and color, and the brightness. It also
+gives each key a color of its own, which the keyboard stores beside the effect. The
+`mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the sleep time and the
+battery, not the colors of the keys. The driver is `mygearpanel-sonix`, after the maker of
+the controller. The protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the
@@ -151,16 +158,22 @@ on Bluetooth whether it charges, so the page never says that it does; the chart 
 by 3 points or more as a charge. The
 `mygearpanel-cli` command does not list it on Bluetooth.
 
-Not possible yet: colors for single keys, other work for keys, and macros. The keyboard
-keeps what it has of these.
+The tab "Lighting" has two views. "Colors" shows the stored colors of the keys, "Effect" the
+effects. Going from one to the other changes nothing on the keyboard: it shows its colors when
+you choose one or click "Turn on", and an effect when you choose that. The colors stay stored
+while an effect runs.
+
+Not possible yet: other work for keys, and macros. The keyboard keeps what it has of these.
 
 Every change of the light makes the keyboard blink once. It does not tell its color, so
 MyGearPanel remembers the one that it has set last. While the light has one color and
 MyGearPanel has set none yet, the page asks for a color before anything else of the light can be
 changed. A color that was changed with Fn or on another computer is not noticed: the page
-shows the old one until you choose a color. Any other change of the light with Fn shows only
-when the page is opened again, the window is shown or the session is unlocked. A change on an
-open page before that may put the old light back.
+shows the old one until you choose a color. If the color of the effect is not known when the
+key colors are turned on, that color is lost. The colors of single keys are read from the
+keyboard. Any other change of the light with Fn shows only when the page is opened again, the
+window is shown or the session is unlocked. A change on an open page before that may put the
+old light back.
 
 Only the white one (`WH` in the name of its receiver) was tested; other colors are found by
 the form of that name and must report the same product ID.
@@ -171,15 +184,17 @@ the light and the sleep time can be changed again after any key was pressed.
 The keyboard does not report its battery level, so MyGearPanel reads it when the keyboard
 connects or wakes up, when the window is shown or the session unlocked, and in between once a
 minute while it is awake, on the receiver and on the cable (every 20 seconds while the window is
-shown, every 5 seconds while its page is open). It does not report either that it charges, so
+shown or, on the receiver, the taskbar shows it, every 5 seconds while its page is open). It does not report either that it charges, so
 that shows after the same time. The reads also tell that it fell asleep when it does not report
-it: after about a minute and a quarter, or 20 seconds with its page open. Asking does
+it: on the receiver after about 25 seconds if the taskbar shows it, or 10 seconds with its page
+open. While it sleeps there, one short request every 10 seconds finds out that it woke up when
+it does not report that, as long as somebody uses the computer. Asking does
 not keep it awake. In our one test on the cable the keyboard did not fall asleep.
 
 The keyboard stores its settings itself, so MyGearPanel reads them. It saves only the light that
 it has set last, for what the keyboard does not tell, and never sends it on its own. Before the
 first change it saves once what the keyboard had stored, except for the color of the light and
-the macros, in `%APPDATA%\MyGearPanel\keyboard-backup-0c45-80cc.txt`.
+the macros, in `%APPDATA%\MyGearPanel\backups\keyboard-0c45-80cc.bak`.
 There is one such file per model, so a second keyboard of the same model gets none.
 MyGearPanel cannot write the file back to the keyboard yet.
 

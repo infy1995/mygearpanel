@@ -147,18 +147,20 @@ pub(crate) const EN: Strings = Strings {
     setting_brightness: "brightness",
     setting_sleep: "sleep time",
     setting_stored_light: "light effect",
+    setting_key_colors: "key colors",
     setting_all: "settings",
     failure_apply,
     failure_restore,
     failure_read,
     failure_take_control: "Could not take over the settings of the device.",
+    failure_save: "Could not save the settings on the device.",
     reason_not_connected: "The device is asleep, off or out of range.",
     reason_timed_out: "The device did not answer in time.",
     reason_invalid_value: "The device cannot take this value; nothing was sent.",
     reason_unsupported: "The device does not have this setting.",
     reason_protocol: "The device answered with an error.",
     reason_transport: "Windows could not talk to the device.",
-    reason_no_backup: "The settings of the keyboard could not be saved first, so nothing was \
+    reason_no_backup: "The settings of the device could not be saved first, so nothing was \
                        changed.",
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
                        (APPDATA). They last until MyGearPanel closes.",
@@ -177,6 +179,8 @@ pub(crate) const EN: Strings = Strings {
     update_up_to_date: "MyGearPanel is up to date.",
     update_available,
     update_failed,
+    cannot_run,
+    runs_as_administrator: "MyGearPanel already runs as administrator, so its window cannot be shown from here. Open it with its icon near the clock.",
     update_and_restart: "Update and restart",
     downloading_update: "Downloading...",
     update_try_again: "Try again",
@@ -343,6 +347,8 @@ pub(crate) const EN: Strings = Strings {
     windows_key: "Windows key",
     group_letters: "Letters",
     group_arrows: "Arrows",
+    group_function_keys: "F keys",
+    group_digits: "Digits",
     group_edge: "Edge",
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
@@ -424,7 +430,14 @@ pub(crate) const EN: Strings = Strings {
     stored_example_hint: "The drawing shows an example, not what you type.",
     stored_effects_hint: "The keyboard runs these effects itself, also without MyGearPanel, and blinks once at every change. At a brightness of 0% the light is off.\nThe keyboard does not tell its color. If you change it with Fn or on another computer, you see the old one here until you choose a color.\nThe small keyboard on a tile means that the effect answers the keys you press. Rest the mouse on a sign or click it to read about the effect. Without a mouse: press the right arrow key on a tile, then Space.",
     stored_color_unknown: "The keyboard does not tell its color. Choose one, and the other options work again.",
-    stored_key_colors: "The keyboard shows its own colors for single keys. An effect replaces them until you choose them again on the maker's page or with Fn.",
+    stored_key_colors: "The keyboard shows the colors of its keys now. An effect takes their place, but they stay stored: turn them on again under \"Colors\".",
+    stored_shows_effect,
+    stored_shows_nothing: "The light of the keyboard is off now.",
+    stored_shows_unknown: "The keyboard shows a light now that MyGearPanel does not know.",
+    stored_colors_wait: "It shows these colors when you turn them on or choose a color.",
+    stored_no_colors: "No key has a color yet. Choose one, and the keyboard shows it.",
+    stored_color_lost: "The color of the effect is then lost, because the keyboard does not tell it.",
+    turn_on: "Turn on",
     stored_light_unknown: "The keyboard shows a light that MyGearPanel does not know. Choose an effect or a color to replace it.",
     stored_one_color: "One color",
     direction_counterclockwise: "Counterclockwise",
@@ -441,8 +454,8 @@ pub(crate) const EN: Strings = Strings {
     effect_colors: "Colors",
     wave_rainbow: "Rainbow",
     wave_two_colors: "Two colors",
-    effect_color: "Effect color",
-    effect_second_color: "Second effect color",
+    effect_color: "First color",
+    effect_second_color: "Second color",
     color_of_rare_keys: "Pressed rarely",
     color_of_frequent_keys: "Pressed often",
     color_of_bar_bottom: "Bottom of the bars",
@@ -468,16 +481,19 @@ pub(crate) const EN: Strings = Strings {
     lighting_onboard: "Onboard",
     lighting_static: "Static color",
     lighting_presets: "Preset colors",
+    lighting_last_colors: "Last used",
     lighting_brightness: "Brightness",
-    lighting_red: "Red",
-    lighting_green: "Green",
-    lighting_blue: "Blue",
+    color_off: "Off",
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
 };
 
 fn ask_delete_profile(number: usize) -> String {
     format!("Delete profile {number}?")
+}
+
+fn stored_shows_effect(effect: &str) -> String {
+    format!("The keyboard shows the effect \"{effect}\" now.")
 }
 
 fn parts_selected(count: usize) -> String {
@@ -526,6 +542,10 @@ fn failure_read(setting: &str) -> String {
 
 fn update_available(version: &str) -> String {
     format!("MyGearPanel {version} is available.")
+}
+
+fn cannot_run(reason: &str) -> String {
+    format!("MyGearPanel cannot run:\n{reason}")
 }
 
 fn update_failed(reason: &str) -> String {

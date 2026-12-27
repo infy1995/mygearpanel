@@ -147,6 +147,9 @@ Source: [S1], the battery and charging also [S2].
 - The headset rounds the gain of a band to the nearest 5 (0.5 dB): `4` and `6`
   came back as `5`, `14` as `15`, `-11` as `-10` [S3]. The bands of a preset
   can lie between the steps, e.g. -11.
+- A preset overwrites the bands, and we know no way to get the user's own back
+  from the headset. The driver writes them again one by one, only those that
+  differ: ten took 1.1 to 1.4 s, and all came back as sent [S5].
 - `610` follows the microphone level of Windows. The vendor application first
   sets that level (USB audio request SET_CUR), the headset reports the new
   `610`, and only then the application writes `0x610` with the same value.
@@ -198,7 +201,8 @@ there.
   from its code or its files.
 - The headset keeps its settings, and it can be used with two computers. So
   the driver reads them on connect and writes a value only when the user
-  changes it.
+  changes it. The app saves only the user's own curve of an
+  equalizer, right before a preset overwrites it.
 
 ## Sources
 
@@ -218,3 +222,5 @@ from it.
 - [S4] Notebookcheck, news about the Stealth Pro II,
   <https://www.notebookcheck.net/Turtle-Beach-unveils-the-Stealth-Pro-II-ANC-wireless-gaming-headset-with-longer-battery-life.1274874.0.html>,
   read 2026-12-26: battery life of one pack.
+- [S5] Own test with the vendor application closed, 2026-12-27: for each equalizer, ten
+  bands written, a preset chosen, the bands written again, each step read back.

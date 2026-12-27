@@ -1,6 +1,6 @@
 //! The settings MyGearPanel remembers for each device.
 //!
-//! They live in a small text file, `%APPDATA%\MyGearPanel\settings.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\settings.ini`, one
 //! setting per line:
 //!
 //! ```text
@@ -10,6 +10,8 @@
 //! 046d:40a9.polling_rate.wireless = 1000
 //! 046d:40a9.lift_off = low
 //! 0c45:80cc.stored_light = on wave 100 3 right rainbow
+//! 1038:22a1.custom_curve.game = 20000100c302...
+//! 1038:22a1.custom_curve.game.unfinished = yes
 //! ```
 //!
 //! The part before the first dot is the device key (`vendor_id:product_id`,
@@ -17,33 +19,43 @@
 //! connection, the connection. Empty lines and lines starting with `#` are
 //! ignored. A line with an unknown setting name, an unknown connection or
 //! extra parts may come from a newer version: it is not corruption, it is
-//! kept as it is and written back on the next save. A value that is not
-//! understood counts as damaged, also the name of a newer version's effect.
+//! kept as it is and written back on the next save. So is a known setting with a
+//! value that is not understood, e.g. the name of a newer version's effect, until
+//! the user changes that setting.
+//! `custom_curve` is the last equalizer curve of the user's own, for a headset that
+//! forgets it when a preset is chosen: a text of its driver, for the game sound
+//! (`game`) or the microphone (`mic`). It is `unfinished` while it is written
+//! to the headset, and after that failed: the headset may have a part of it.
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
 //! The worker applies these values on every (re)connect, except a stored light,
-//! which only completes what the keyboard tells. So the file must never stop the app
+//! which only completes what the keyboard tells, and a curve, which is sent only when
+//! the user chooses it. So the file must never stop the app
 //! from starting: a line that cannot be understood costs only itself, and the damaged
 //! file is kept as a copy ([`crate::data_file`]).
 //! Temporary files an interrupted save of an earlier run left next to it
-//! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
+//! (`settings.ini.<pid>.<n>.tmp`) are removed when the file is loaded.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use mygearpanel_core::{
-    Brightness, Connection, Dpi, LiftOff, Lighting, PollingRate, Setting, SettingKind, SleepTime,
-    StoredLight,
+    Brightness, Connection, Dpi, Equalizer, PollingRate, Setting, SettingKind, SleepTime,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
 
 /// The sleep time of a device that never sleeps, in the file.
 const SLEEP_NEVER: &str = "never";
+
+/// The name of a curve of the user's own, in the file.
+const CUSTOM_CURVE: &str = "custom_curve";
+/// The last part of the name of the line that a curve is unfinished.
+const UNFINISHED: &str = "unfinished";
 
 /// What a line of the file is wrong with. Only used to word the message
 /// that goes to stderr.
@@ -134,16 +146,23 @@ pub struct SettingsStore {
     /// The text left of ` = ` (`046d:40a9.polling_rate.wired`) -> value.
     /// Sorted, so the file is written in a stable order.
     entries: BTreeMap<String, Setting>,
+    /// The same for values this version does not understand, as they were read.
+    /// They are written back rather than what `entries` holds.
+    unknown_values: BTreeMap<String, String>,
+    /// The curves of the user's own, e.g. of `1038:22a1.custom_curve.game`.
+    custom_curves: BTreeMap<String, String>,
+    /// Those of them, by the same text, that the headset may have only in part.
+    unfinished_curves: BTreeSet<String>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
 
 impl SettingsStore {
-    /// Returns the path of the settings file, `%APPDATA%\MyGearPanel\settings.txt`,
+    /// Returns the path of the settings file, `%APPDATA%\MyGearPanel\settings.ini`,
     /// or `None` if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        app_data_file("settings.txt")
+        app_data_file("settings.ini")
     }
 
     /// Loads the settings file.
@@ -196,23 +215,94 @@ impl SettingsStore {
 
     /// Remembers `setting` for `device`, replacing an earlier value of the
     /// same kind and connection. A headset keeps its settings itself, so
-    /// they are not remembered.
+    /// they are not remembered; its curves are ([`set_custom_curve`](Self::set_custom_curve)).
     pub fn set(&mut self, device: DeviceKey, setting: Setting, connection: Option<Connection>) {
         if matches!(setting, Setting::Headset(_)) {
             return;
         }
         let key = entry_key(device, setting.kind(), connection);
+        self.unknown_values.remove(&key);
         self.entries.insert(key, setting);
+    }
+
+    /// Remembers `setting` as [`set`](Self::set) does, but as what `device` has
+    /// now and not as a choice of the user: a value in the file that this version
+    /// does not understand stays there.
+    pub fn set_read(
+        &mut self,
+        device: DeviceKey,
+        setting: Setting,
+        connection: Option<Connection>,
+    ) {
+        let key = entry_key(device, setting.kind(), connection);
+        let unknown = self.unknown_values.remove(&key);
+        self.set(device, setting, connection);
+        self.unknown_values
+            .extend(unknown.map(|value| (key, value)));
+    }
+
+    /// Returns the last curve of the user's own that `equalizer` of `device` had,
+    /// if one is saved.
+    #[must_use]
+    pub fn custom_curve(&self, device: DeviceKey, equalizer: Equalizer) -> Option<&str> {
+        let curve = self.custom_curves.get(&curve_key(device, equalizer));
+        curve.map(String::as_str)
+    }
+
+    /// Remembers `curve`, one line of text, for `equalizer` of `device`. Returns
+    /// whether it is another one than before.
+    pub fn set_custom_curve(
+        &mut self,
+        device: DeviceKey,
+        equalizer: Equalizer,
+        curve: String,
+    ) -> bool {
+        let key = curve_key(device, equalizer);
+        let is_new = self.custom_curves.get(&key) != Some(&curve);
+        self.custom_curves.insert(key, curve);
+        is_new
+    }
+
+    /// Tells whether `device` may have only a part of the curve of `equalizer` that
+    /// is saved. Without a saved one there is nothing to keep.
+    #[must_use]
+    pub fn is_curve_unfinished(&self, device: DeviceKey, equalizer: Equalizer) -> bool {
+        let key = curve_key(device, equalizer);
+        self.custom_curves.contains_key(&key) && self.unfinished_curves.contains(&key)
+    }
+
+    /// Remembers whether `device` may have only a part of the saved curve of
+    /// `equalizer`. Returns whether that is new.
+    pub fn set_curve_unfinished(
+        &mut self,
+        device: DeviceKey,
+        equalizer: Equalizer,
+        is_unfinished: bool,
+    ) -> bool {
+        let key = curve_key(device, equalizer);
+        if is_unfinished {
+            self.unfinished_curves.insert(key)
+        } else {
+            self.unfinished_curves.remove(&key)
+        }
     }
 
     /// Renders the file text.
     fn to_text(&self) -> String {
         let mut text = String::new();
-        for (key, setting) in &self.entries {
-            text.push_str(key);
-            text.push_str(" = ");
-            text.push_str(&value_text(*setting));
-            text.push('\n');
+        let known = self.entries.iter();
+        let known = known.filter(|(key, _)| !self.unknown_values.contains_key(*key));
+        for (key, setting) in known {
+            let _ = writeln!(text, "{key} = {}", value_text(*setting));
+        }
+        for (key, value) in &self.unknown_values {
+            let _ = writeln!(text, "{key} = {value}");
+        }
+        for (key, curve) in &self.custom_curves {
+            let _ = writeln!(text, "{key} = {curve}");
+        }
+        for key in &self.unfinished_curves {
+            let _ = writeln!(text, "{key}.{UNFINISHED} = yes");
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -254,6 +344,19 @@ fn entry_key(device: DeviceKey, kind: SettingKind, connection: Option<Connection
         key.push_str(connection_name(connection));
     }
     key
+}
+
+/// `1038:22a1.custom_curve.game`
+fn curve_key(device: DeviceKey, equalizer: Equalizer) -> String {
+    format!("{device}.{CUSTOM_CURVE}.{}", equalizer_name(equalizer))
+}
+
+/// The name of an equalizer in the file.
+const fn equalizer_name(equalizer: Equalizer) -> &'static str {
+    match equalizer {
+        Equalizer::Game => "game",
+        Equalizer::Mic => "mic",
+    }
 }
 
 /// The text right of ` = `.
@@ -302,6 +405,21 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         return Err(format!("{key:?} is not device.setting"));
     };
     let device: DeviceKey = device.parse()?;
+    if *name == CUSTOM_CURVE
+        && let [name, rest @ ..] = rest
+        && let Some(equalizer) = Equalizer::ALL
+            .into_iter()
+            .find(|&it| equalizer_name(it) == *name)
+    {
+        if rest.is_empty() {
+            store.set_custom_curve(device, equalizer, value.to_owned());
+            return Ok(());
+        }
+        if *rest == [UNFINISHED] && value == "yes" {
+            store.set_curve_unfinished(device, equalizer, true);
+            return Ok(());
+        }
+    }
     // Anything else may be written by a newer version: keep it.
     let known = kind_from_name(name).and_then(|kind| match rest {
         [] => Some((kind, None)),
@@ -312,9 +430,16 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         store.unknown_lines.push(line.to_owned());
         return Ok(());
     };
-    store.set(device, parse_value(kind, value)?, connection);
+    if let Some(setting) = parse_value(kind, value) {
+        store.set(device, setting, connection);
+    } else {
+        let key = entry_key(device, kind, connection);
+        store.entries.remove(&key);
+        store.unknown_values.insert(key, value.to_owned());
+    }
     Ok(())
 }
+
 fn kind_from_name(name: &str) -> Option<SettingKind> {
     [
         SettingKind::Dpi,
@@ -340,64 +465,41 @@ fn connection_from_name(name: &str) -> Option<Connection> {
     .find(|connection| connection_name(*connection) == name)
 }
 
-fn parse_value(kind: SettingKind, value: &str) -> Result<Setting, LineError> {
-    let number = |text: &str| {
-        text.trim()
-            .parse::<u32>()
-            .map_err(|_| format!("{text:?} is not a number"))
-    };
-    let dpi = |text: &str| Dpi::new(number(text)?).map_err(|err| err.to_string());
+/// Parses the value of a setting; `None` if this version does not understand it.
+fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
+    let dpi = |text: &str| Dpi::new(text.trim().parse().ok()?).ok();
     match kind {
-        SettingKind::Dpi => Ok(Setting::Dpi(dpi(value)?)),
+        SettingKind::Dpi => dpi(value).map(Setting::Dpi),
         SettingKind::DpiXy => {
-            let (x, y) = value
-                .split_once(',')
-                .ok_or_else(|| format!("{value:?} is not x,y"))?;
-            Ok(Setting::DpiXy {
+            let (x, y) = value.split_once(',')?;
+            Some(Setting::DpiXy {
                 x: dpi(x)?,
                 y: dpi(y)?,
             })
         }
-        SettingKind::PollingRate => PollingRate::from_hz(number(value)?)
-            .map(Setting::PollingRate)
-            .map_err(|err| err.to_string()),
-        SettingKind::LiftOff => value
-            .parse::<LiftOff>()
-            .map(Setting::LiftOff)
-            .map_err(|err| err.to_string()),
-        SettingKind::Lighting => value
-            .parse::<Lighting>()
-            .map(Setting::Lighting)
-            .map_err(|err| err.to_string()),
-        SettingKind::Brightness => {
-            let raw = number(value)?;
-            let percent = u8::try_from(raw).map_err(|_| {
-                format!("{raw} is outside {}..={}", Brightness::MIN, Brightness::MAX)
-            })?;
-            Brightness::new(percent)
-                .map(Setting::Brightness)
-                .map_err(|err| err.to_string())
-        }
-        SettingKind::Sleep if value == SLEEP_NEVER => Ok(Setting::Sleep(SleepTime::NEVER)),
-        SettingKind::Sleep => {
-            let raw = number(value)?;
-            let minutes = u8::try_from(raw)
-                .map_err(|_| format!("{raw} is outside {}..={}", SleepTime::MIN, SleepTime::MAX))?;
-            SleepTime::after_minutes(minutes)
-                .map(Setting::Sleep)
-                .map_err(|err| err.to_string())
-        }
-        SettingKind::StoredLight => value
-            .parse::<StoredLight>()
-            .map(Setting::StoredLight)
-            .map_err(|err| err.to_string()),
-        SettingKind::Headset(_) => Err("headset settings are not saved".to_owned()),
+        SettingKind::PollingRate => PollingRate::from_hz(value.parse().ok()?)
+            .ok()
+            .map(Setting::PollingRate),
+        SettingKind::LiftOff => value.parse().ok().map(Setting::LiftOff),
+        SettingKind::Lighting => value.parse().ok().map(Setting::Lighting),
+        SettingKind::Brightness => Brightness::new(value.parse().ok()?)
+            .ok()
+            .map(Setting::Brightness),
+        SettingKind::Sleep if value == SLEEP_NEVER => Some(Setting::Sleep(SleepTime::NEVER)),
+        SettingKind::Sleep => SleepTime::after_minutes(value.parse().ok()?)
+            .ok()
+            .map(Setting::Sleep),
+        SettingKind::StoredLight => value.parse().ok().map(Setting::StoredLight),
+        // Never in the file, see `SettingsStore::set`.
+        SettingKind::Headset(_) => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use mygearpanel_core::{LiftOff, Lighting};
 
     use super::*;
     use crate::data_file::with_suffix;
@@ -417,7 +519,7 @@ mod tests {
         }
 
         fn file(&self) -> PathBuf {
-            self.0.join("settings.txt")
+            self.0.join("settings.ini")
         }
     }
 
@@ -458,17 +560,65 @@ mod tests {
     }
 
     #[test]
+    fn curves_are_read_and_written_back() {
+        let headset = DeviceKey::new(0x1038, 0x22a1);
+        let text = "1038:22a1.custom_curve.game = 2000\n1038:22a1.custom_curve.mic = 1f00\n";
+
+        let (mut store, errors) = parse(text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.custom_curve(headset, Equalizer::Game), Some("2000"));
+        assert_eq!(store.custom_curve(headset, Equalizer::Mic), Some("1f00"));
+        assert_eq!(store.custom_curve(KEY, Equalizer::Game), None);
+        assert_eq!(store.to_text(), text);
+        assert!(!store.set_custom_curve(headset, Equalizer::Game, "2000".to_owned()));
+        assert!(store.set_custom_curve(headset, Equalizer::Game, "2100".to_owned()));
+        assert_eq!(store.to_text(), text.replace("2000", "2100"));
+    }
+
+    #[test]
+    fn unfinished_curve_is_read_and_written_back() {
+        let headset = DeviceKey::new(0x1038, 0x22a1);
+        let curve = "1038:22a1.custom_curve.game = 2000\n";
+        let text = format!("{curve}1038:22a1.custom_curve.game.unfinished = yes\n");
+
+        let (mut store, errors) = parse(&text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.custom_curve(headset, Equalizer::Game), Some("2000"));
+        assert!(store.is_curve_unfinished(headset, Equalizer::Game));
+        assert!(!store.is_curve_unfinished(headset, Equalizer::Mic));
+        assert_eq!(store.to_text(), text);
+        assert!(!store.set_curve_unfinished(headset, Equalizer::Game, true));
+        assert!(store.set_curve_unfinished(headset, Equalizer::Game, false));
+        assert_eq!(store.to_text(), curve);
+
+        let (store, _) = parse(&text.replace(curve, ""));
+        assert!(!store.is_curve_unfinished(headset, Equalizer::Game));
+    }
+
+    #[test]
+    fn curve_of_an_unknown_equalizer_stays_in_the_file() {
+        let text = "1038:22a1.custom_curve.hub = 2000\n1038:22a1.custom_curve = 1\n";
+
+        let (store, errors) = parse(text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.to_text(), text);
+    }
+
+    #[test]
     fn load_removes_temp_files_of_earlier_runs_only() {
         let dir = TempDir::new("sweep");
         let path = dir.file();
-        let stale = dir.0.join("settings.txt.4000000001.7.tmp");
+        let stale = dir.0.join("settings.ini.4000000001.7.tmp");
         let own = dir
             .0
-            .join(format!("settings.txt.{}.7.tmp", std::process::id()));
+            .join(format!("settings.ini.{}.7.tmp", std::process::id()));
         let unrelated = [
             dir.0.join("other.txt.4000000001.7.tmp"),
-            dir.0.join("settings.txt.notes.tmp"),
-            dir.0.join("settings.txt.bad"),
+            dir.0.join("settings.ini.notes.tmp"),
+            dir.0.join("settings.ini.bad"),
         ];
         for file in std::iter::once(&stale).chain([&own]).chain(&unrelated) {
             fs::write(file, "").unwrap();
@@ -574,29 +724,66 @@ mod tests {
     fn sleep_time_is_read_as_minutes_or_never() {
         let parse = |value| parse_value(SettingKind::Sleep, value);
 
-        assert_eq!(parse("never"), Ok(Setting::Sleep(SleepTime::NEVER)));
+        assert_eq!(parse("never"), Some(Setting::Sleep(SleepTime::NEVER)));
         assert_eq!(
             parse("30"),
-            Ok(Setting::Sleep(SleepTime::after_minutes(30).unwrap()))
+            Some(Setting::Sleep(SleepTime::after_minutes(30).unwrap()))
         );
         assert_eq!(value_text(Setting::Sleep(SleepTime::NEVER)), "never");
         for bad in ["0", "31", "300", "soon"] {
-            assert!(parse(bad).is_err(), "{bad}");
+            assert!(parse(bad).is_none(), "{bad}");
         }
     }
 
     #[test]
-    fn stored_light_with_an_effect_of_a_newer_version_is_damaged() {
-        let light = "0c45:80cc.stored_light = off - 60 3 - 00ccff";
-        let newer = "0c45:80cc.stored_light = on laser 100 3 right rainbow";
+    fn value_of_a_newer_version_is_kept_until_the_setting_changes() {
+        let dir = TempDir::new("newer-value");
+        for (line, setting, connection) in [
+            (
+                "046d:40a9.polling_rate.wired = 16000",
+                Setting::PollingRate(PollingRate::Hz1000),
+                Some(Connection::Wired),
+            ),
+            (
+                "046d:40a9.lighting = rainbow",
+                Setting::Lighting(Lighting::Onboard),
+                None,
+            ),
+            (
+                "046d:40a9.stored_light = on laser 100 3 right rainbow",
+                Setting::StoredLight("on wave 100 3 right 00ccff".parse().unwrap()),
+                None,
+            ),
+        ] {
+            let text = format!("046d:40a9.dpi = 1600\n{line}\n");
 
-        let (store, errors) = parse(&format!("{light}\n{newer}\n"));
+            let (loaded, copy) = load_and_save(&dir, text.as_bytes());
 
-        assert_eq!(store.to_text(), format!("{light}\n"));
-        assert_eq!(
-            errors,
-            ["line 2: invalid value for light effect: \"laser\" is not an effect"]
-        );
+            assert_eq!((loaded.problem, copy), (None, None), "{line}");
+            assert_eq!(fs::read_to_string(dir.file()).unwrap(), text);
+            let mut store = loaded.content;
+            assert_eq!(store.get(KEY, setting.kind(), connection), None);
+
+            // What the device has now is used, and the line stays.
+            store.set_read(KEY, setting, connection);
+            assert_eq!(store.get(KEY, setting.kind(), connection), Some(setting));
+            assert_eq!(store.to_text(), text);
+
+            store.set(KEY, setting, connection);
+            assert!(!store.to_text().contains(line), "{}", store.to_text());
+            assert!(store.to_text().contains(&value_text(setting)));
+        }
+    }
+
+    #[test]
+    fn last_line_of_a_setting_wins_also_with_an_unknown_value() {
+        let (known, newer) = ("046d:40a9.lift_off = low", "046d:40a9.lift_off = tiny");
+        for (first, last) in [(known, newer), (newer, known)] {
+            let (store, errors) = parse(&format!("{first}\n{last}\n"));
+
+            assert_eq!(store.to_text(), format!("{last}\n"));
+            assert_eq!(errors, [""; 0]);
+        }
     }
 
     #[test]
@@ -660,10 +847,8 @@ mod tests {
     #[test]
     fn damaged_line_costs_only_itself_and_the_file_is_copied() {
         for damage in [
-            &b"046d:40a9.polling_rate.wired = fast"[..],
-            b"1038:1610.lighting = rainbow",
-            b"1038:1610.brightness = 150",
-            b"garbage",
+            &b"garbage"[..],
+            b"046d.dpi = 1600",
             b"\xff\xfe\x00\x80",
             b"\0\0\0\0",
         ] {
@@ -921,7 +1106,7 @@ mod tests {
     #[test]
     fn save_replaces_an_existing_file_and_creates_the_folder() {
         let dir = TempDir::new("replace");
-        let path = dir.0.join("MyGearPanel").join("settings.txt");
+        let path = dir.0.join("MyGearPanel").join("settings.ini");
         let mut store = SettingsStore::default();
         store.set(KEY, Setting::Dpi(dpi(800)), None);
         store.save(&mut DataFile::new(&path)).unwrap();

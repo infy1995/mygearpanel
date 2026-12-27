@@ -50,7 +50,7 @@ pub(crate) fn keys_tab(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     keys: KeysState<'_>,
-    state: TabState,
+    state: TabState<'_>,
     strings: &'static Strings,
 ) -> Element<Msg> {
     let page = KeysPage {

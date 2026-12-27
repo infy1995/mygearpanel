@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Connection, Device, DeviceEvent, Error, LightingCapabilities,
-    MockTransport, Result, Setting, SettingKind, SleepTime, Transport, WaitHandle, is_whole_backup,
+    Battery, BrightnessControl, Connection, Device, DeviceEvent, Error, KeyColors,
+    LightingCapabilities, MockTransport, PartId, Result, RgbColor, Setting, SettingKind, SleepTime,
+    Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
@@ -21,8 +22,10 @@ const READ_SETTINGS: u8 = 0x11;
 const WRITE_SETTINGS: u8 = 0x21;
 const READ_LIGHTING: u8 = 0x13;
 const WRITE_LIGHTING: u8 = 0x23;
+const READ_KEY_COLORS: u8 = 0x14;
+const WRITE_KEY_COLORS: u8 = 0x24;
 /// The commands that read what a backup holds, in its order.
-const READ_BACKUP: [u8; 5] = [READ_SETTINGS, READ_LIGHTING, 0x12, 0x16, 0x14];
+const READ_BACKUP: [u8; 5] = [READ_SETTINGS, READ_LIGHTING, 0x12, 0x16, READ_KEY_COLORS];
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Device info,
 // receiver: its first packet, the only one that is read
@@ -43,6 +46,26 @@ const WAVE: [u8; 16] = lighting(0x0B, 1, 5, 3);
 // light, receiver: a static red as it was written and as it was read after that
 const RED_WRITTEN: [u8; 16] = written_form(RED_READ, 0x01, [0xFF, 0x00, 0x00]);
 const RED_READ: [u8; 16] = lighting(0x01, 0, 5, 3);
+
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing tables,
+// receiver: Esc, W and Space
+const COLOR_RECORDS: [[u8; 4]; 3] = [
+    [0x00, 0x00, 0xFF, 0x00],
+    [0x22, 0xFF, 0x00, 0x00],
+    [0x53, 0x00, 0x00, 0xFF],
+];
+
+const RED: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
+const GREEN: RgbColor = RgbColor::new(0x00, 0xFF, 0x00);
+const BLUE: RgbColor = RgbColor::new(0x00, 0x00, 0xFF);
+const BLACK: RgbColor = RgbColor::new(0x00, 0x00, 0x00);
+
+const ESC: PartId = PartId(0x29);
+const SPACE: PartId = PartId(0x2C);
+const W: PartId = PartId(0x1A);
+const A: PartId = PartId(0x04);
+const S: PartId = PartId(0x16);
+const D: PartId = PartId(0x07);
 
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Reports sent on
 // their own, receiver
@@ -206,6 +229,44 @@ const fn written_form(read: [u8; 16], mode: u8, [r, g, b]: [u8; 3]) -> [u8; 16] 
     written
 }
 
+/// Returns a table of key colors that is dark except for `records`.
+fn key_color_table(records: &[[u8; 4]]) -> Vec<u8> {
+    let mut table: Vec<u8> = (0..128).flat_map(|position| [position, 0, 0, 0]).collect();
+    for record in records {
+        let start = usize::from(record[0]) * 4;
+        table[start..start + 4].copy_from_slice(record);
+    }
+    table
+}
+
+/// Returns a table that never held key colors, as far as it was recorded.
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Table packets,
+// receiver
+fn table_without_colors() -> Vec<u8> {
+    let mut table = vec![0; 512];
+    table[..8].copy_from_slice(&[0x01, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF]);
+    table[58..64].copy_from_slice(&[0xFF, 0x00, 0x00, 0x00, 0xAA, 0x55]);
+    table
+}
+
+/// Returns `color` for W, A, S and D, and the records of these keys.
+fn wasd(color: RgbColor) -> (KeyColors, [[u8; 4]; 4]) {
+    let RgbColor { r, g, b } = color;
+    (
+        [W, A, S, D].map(|part| (part, color)).into_iter().collect(),
+        [34, 49, 50, 51].map(|position| [position, r, g, b]),
+    )
+}
+
+/// Returns the data of the packets that write key colors, one after the other.
+fn written_key_colors(transport: &SharedTransport) -> Vec<u8> {
+    let writes = transport.writes(WRITE_KEY_COLORS);
+    let data = writes
+        .iter()
+        .flat_map(|report| &report[9..9 + usize::from(report[3])]);
+    data.copied().collect()
+}
+
 fn light(text: &str) -> Result<Setting> {
     text.parse().map(Setting::StoredLight)
 }
@@ -299,7 +360,10 @@ fn keyboard_offers_the_light_it_stores_and_its_layout_without_asking() {
             brightness: BrightnessControl::None,
             stored: Some(ONIONITE_LIGHT),
         };
-        assert_eq!(keyboard.capabilities().unwrap().lighting, Some(expected));
+        let lighting = keyboard.capabilities().unwrap().lighting;
+        assert_eq!(lighting, Some(expected));
+        let stored = lighting.and_then(|lighting| lighting.stored);
+        assert!(stored.is_some_and(|stored| stored.key_colors));
         assert_eq!(keyboard.keyboard_layout(), Some(&ALU104_LAYOUT));
         assert!(keyboard.computer_control().is_none());
         assert_eq!(transport.requests(), []);
@@ -1065,6 +1129,49 @@ fn late_reply_seen_by_poll_event_is_thrown_away() {
 }
 
 #[test]
+fn silent_keyboard_is_asked_whether_it_is_awake_without_waiting() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    transport.push(&GONE);
+    assert_eq!(
+        events(&mut keyboard, &transport).unwrap(),
+        [DeviceEvent::Disconnected]
+    );
+    transport.requests();
+
+    keyboard.ask_if_awake().unwrap();
+    keyboard.ask_if_awake().unwrap();
+    assert_eq!(transport.requests(), [(READ_INFO, 0); 2]);
+    assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+
+    for _ in 0..2 {
+        transport.push(&replies(Link::Receiver, READ_INFO, &RECEIVER_INFO)[0]);
+    }
+    let heard = events(&mut keyboard, &transport).unwrap();
+    assert_eq!(heard, [DeviceEvent::Heard]);
+}
+
+#[test]
+fn only_the_answer_to_the_question_tells_that_a_keyboard_is_awake_again() {
+    let other = &replies(Link::Receiver, READ_SETTINGS, &settings(3, 2))[0];
+    let answer = &replies(Link::Receiver, READ_INFO, &RECEIVER_INFO)[0];
+    // After the first, any reply was reported already; after the second, none counts.
+    for is_moved in [false, true] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        transport.push(if is_moved { &MOVED } else { &GONE });
+        transport.push(other);
+        events(&mut keyboard, &transport).unwrap();
+
+        keyboard.ask_if_awake().unwrap();
+        transport.push(other);
+        assert_eq!(events(&mut keyboard, &transport).unwrap(), []);
+        transport.push(answer);
+
+        let heard = events(&mut keyboard, &transport).unwrap();
+        assert_eq!(heard, [DeviceEvent::Heard], "{is_moved}");
+    }
+}
+
+#[test]
 fn moving_the_switch_reports_disconnected_once() {
     let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
     transport.push(&MOVED);
@@ -1361,4 +1468,213 @@ fn backup_of_a_waiting_keyboard_sends_nothing() {
 
     assert!(matches!(result, Err(Error::Timeout)));
     assert_eq!(transport.requests(), []);
+}
+
+#[test]
+fn key_colors_are_read_for_every_part_on_both_links() {
+    for (link, request_count) in [(Link::Receiver, 22), (Link::Cable, 10)] {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let table = key_color_table(&COLOR_RECORDS);
+        push_long_block(&transport, link, READ_KEY_COLORS, &table);
+
+        let colors = keyboard.key_colors().unwrap();
+
+        let expected = ALU104_LAYOUT.parts().map(|part| match part.id {
+            ESC => (ESC, GREEN),
+            W => (W, RED),
+            SPACE => (SPACE, BLUE),
+            other => (other, BLACK),
+        });
+        assert_eq!(colors, expected.collect());
+        assert_eq!(transport.requests().len(), request_count);
+    }
+}
+
+#[test]
+fn table_that_never_held_key_colors_is_read_as_dark() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    let table = table_without_colors();
+    push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &table);
+
+    let colors = keyboard.key_colors().unwrap();
+
+    let dark = ALU104_LAYOUT.parts().map(|part| (part.id, BLACK));
+    assert_eq!(colors, dark.collect());
+}
+
+#[test]
+fn key_colors_change_only_the_parts_asked_for() {
+    // Position 97 is a key of another keyboard, and its color stays too.
+    let [esc, _, space] = COLOR_RECORDS;
+    let others = [esc, space, [97, 1, 2, 3]];
+    let (colors, records) = wasd(RED);
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let current = key_color_table(&[&others[..], &[[34, 0, 0, 9]]].concat());
+        let wanted = key_color_table(&[&others[..], &records].concat());
+        push_long_block(&transport, link, READ_KEY_COLORS, &current);
+        push_long_block(&transport, link, WRITE_KEY_COLORS, &wanted);
+        push_long_block(&transport, link, READ_KEY_COLORS, &wanted);
+
+        keyboard.change_key_colors(&colors).unwrap();
+
+        assert_eq!(written_key_colors(&transport), wanted);
+        // The light that shows them is a change of its own.
+        assert_eq!(transport.writes(WRITE_LIGHTING).len(), 0);
+    }
+}
+
+#[test]
+fn key_colors_make_a_table_that_never_held_any_whole() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let (colors, records) = wasd(BLUE);
+    let wanted = key_color_table(&records);
+    let current = table_without_colors();
+    push_long_block(&transport, Link::Receiver, READ_KEY_COLORS, &current);
+    push_long_block(&transport, Link::Receiver, WRITE_KEY_COLORS, &wanted);
+    push_long_block(&transport, Link::Receiver, READ_KEY_COLORS, &wanted);
+
+    keyboard.change_key_colors(&colors).unwrap();
+
+    assert_eq!(written_key_colors(&transport), wanted);
+}
+
+#[test]
+fn key_colors_that_are_already_stored_write_nothing() {
+    for color in [RED, BLACK] {
+        let (colors, records) = wasd(color);
+        let table = key_color_table(&records);
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &table);
+
+        keyboard.change_key_colors(&colors).unwrap();
+
+        assert_eq!(transport.requests().len(), 10);
+        assert_eq!(transport.writes(WRITE_KEY_COLORS).len(), 0);
+    }
+}
+
+#[test]
+fn black_for_a_key_whose_record_holds_no_color_is_written() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    let colors = KeyColors::from_iter([(ESC, BLACK)]);
+    let (current, wanted) = (table_without_colors(), key_color_table(&[]));
+    push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &current);
+    push_long_block(&transport, Link::Cable, WRITE_KEY_COLORS, &wanted);
+    push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &wanted);
+
+    keyboard.change_key_colors(&colors).unwrap();
+
+    assert_eq!(written_key_colors(&transport), wanted);
+    // Read, written and read back.
+    assert_eq!(transport.requests().len(), 30);
+}
+
+#[test]
+fn key_colors_that_are_read_back_differently_are_a_protocol_error() {
+    // In a key that was asked for, in another one, and in a record without a key.
+    let (colors, records) = wasd(RED);
+    for (differing, difference) in [
+        ([34, 0xFF, 0, 1], "0x01 instead of 0x00 at offset 139"),
+        ([0, 1, 0, 0], "0x01 instead of 0x00 at offset 1"),
+        ([127, 1, 0, 0], "0x01 instead of 0x00 at offset 509"),
+    ] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        let wanted = key_color_table(&records);
+        let stored = key_color_table(&[&records[..], &[differing]].concat());
+        push_long_block(
+            &transport,
+            Link::Cable,
+            READ_KEY_COLORS,
+            &key_color_table(&[]),
+        );
+        push_long_block(&transport, Link::Cable, WRITE_KEY_COLORS, &wanted);
+        push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &stored);
+
+        let result = keyboard.change_key_colors(&colors);
+
+        let Err(Error::Protocol { message }) = result else {
+            panic!("unexpected result: {result:?}");
+        };
+        let expected = format!("block KeyColors has {difference} after a write");
+        assert_eq!(message, expected);
+        assert_eq!(written_key_colors(&transport), wanted);
+    }
+}
+
+#[test]
+fn key_colors_that_break_off_after_the_asked_keys_are_written_whole_once_more() {
+    let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+    let (colors, records) = wasd(RED);
+    let wanted = key_color_table(&records);
+    let current = table_without_colors();
+    // Ten packets with W, A, S and D arrive, the others do not.
+    let (taken, _) = wanted.split_at(240);
+    let mixed = [taken, &current[240..]].concat();
+    push_long_block(&transport, Link::Receiver, READ_KEY_COLORS, &current);
+    push_long_block(&transport, Link::Receiver, WRITE_KEY_COLORS, taken);
+    transport.push_silence(3);
+    push_long_block(&transport, Link::Receiver, READ_KEY_COLORS, &mixed);
+    push_long_block(&transport, Link::Receiver, WRITE_KEY_COLORS, &wanted);
+    push_long_block(&transport, Link::Receiver, READ_KEY_COLORS, &wanted);
+
+    keyboard.change_key_colors(&colors).unwrap();
+
+    let written = written_key_colors(&transport);
+    assert_eq!(transport.writes(WRITE_KEY_COLORS).len(), 10 + 3 + 22);
+    assert_eq!(written[written.len() - 512..], wanted);
+}
+
+#[test]
+fn key_colors_without_the_last_reply_that_were_stored_are_not_written_again() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    let (colors, records) = wasd(RED);
+    let wanted = key_color_table(&records);
+    push_long_block(
+        &transport,
+        Link::Cable,
+        READ_KEY_COLORS,
+        &key_color_table(&[]),
+    );
+    push_long_block(&transport, Link::Cable, WRITE_KEY_COLORS, &wanted[..504]);
+    transport.push_silence(3);
+    push_long_block(&transport, Link::Cable, READ_KEY_COLORS, &wanted);
+
+    keyboard.change_key_colors(&colors).unwrap();
+
+    assert_eq!(transport.writes(WRITE_KEY_COLORS).len(), 9 + 3);
+}
+
+#[test]
+fn key_colors_of_a_part_the_keyboard_does_not_have_send_nothing() {
+    // No usage, and the right Windows key, which its table of keys names.
+    for part in [PartId(0x00), PartId(0xE7)] {
+        let (mut keyboard, transport) = connected(Link::Receiver).unwrap();
+        let colors = KeyColors::from_iter([(ESC, RED), (part, RED)]);
+
+        let result = keyboard.change_key_colors(&colors);
+
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+        assert_eq!(transport.requests(), []);
+    }
+}
+
+#[test]
+fn key_colors_of_a_keyboard_that_sleeps_are_a_timeout_and_write_nothing() {
+    let (colors, _) = wasd(RED);
+    let (mut waiting, unasked) = waiting().unwrap();
+    let (mut silent, asked) = connected(Link::Receiver).unwrap();
+    asked.push_silence(3);
+
+    let results = [
+        waiting.key_colors().map(|_| ()),
+        waiting.change_key_colors(&colors),
+        silent.change_key_colors(&colors),
+    ];
+
+    for result in results {
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    }
+    assert_eq!(unasked.requests(), []);
+    assert_eq!(asked.requests(), [(READ_KEY_COLORS, 0); 3]);
 }

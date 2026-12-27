@@ -532,3 +532,136 @@ Microphone, `Clarity High Pitch`:
 > 32 02
 < 32 02 1f 00 04 88 c3 02 3e 00 01 88 c3 02 7d 00 01 d8 c3 02 fa 00 01 d8 c3 02 f4 01 01 00 c3 02 e8 03 01 00 c3 02 d0 07 01 1e c3 02 a0 0f 01 28 c3 02 40 1f 01 28 c3 02 80 3e 05 28 c3 02
 ```
+
+### Deferred save (`0x09`) and live update checks (2026-12-27)
+
+Recorded on `1038:22A1` (FW `2.31` / `2.29` / `2.31`) over `MI_03` (`0xFFC0:0x0001`)
+with audio playing and no vendor software running.
+
+1. Baseline readback:
+
+```text
+> b0
+< b0 03 4a 03 64 64 00 00 00 00
+> 20
+< 20 07 00 01
+> a6 00
+< a6 00 00 46 6c 61 74
+> 32 00
+< 32 00 20 00 01 00 86 05 40 00 01 00 86 05 7d 00 01 00 86 05 fa 00 01 00 86 05 f4 01 01 00 86 05 e8 03 01 00 86 05 d0 07 01 00 86 05 a0 0f 01 00 86 05 40 1f 01 00 86 05 80 3e 01 00 86 05
+```
+
+2. Equalizer writes without `0x09` (readback immediately returns the new values;
+   all changes take effect immediately in audio with no crackle):
+
+```text
+# Bass Boost via 0xA7 + 0x33 without 0x27 and without 0x09 (no crackle)
+> a7 00 00 42 61 73 73 20 42 6f 6f 73 74
+> 33 00 20 00 04 23 86 05 40 00 01 37 86 05 7d 00 01 28 86 05 fa 00 01 0a 86 05 f4 01 01 f1 86 05 e8 03 01 f1 86 05 d0 07 01 f6 86 05 a0 0f 01 f6 86 05 40 1f 01 f6 86 05 80 3e 05 f6 86 05
+> a6 00
+< a6 00 00 42 61 73 73 20 42 6f 6f 73 74
+> 32 00
+< 32 00 20 00 04 23 86 05 40 00 01 37 86 05 7d 00 01 28 86 05 fa 00 01 0a 86 05 f4 01 01 f1 86 05 e8 03 01 f1 86 05 d0 07 01 f6 86 05 a0 0f 01 f6 86 05 40 1f 01 f6 86 05 80 3e 05 f6 86 05
+
+# 0x27 alone without 0x09 (no crackle)
+> 27
+
+# Focus via 0xA7 + 0x33 + 0x27 without 0x09 (immediate audible change, no crackle)
+> a7 00 00 46 6f 63 75 73
+> 33 00 20 00 04 ce 86 05 40 00 01 dd 86 05 7d 00 01 f6 86 05 fa 00 01 dd 86 05 f4 01 01 e7 86 05 e8 03 01 28 86 05 d0 07 01 3c 86 05 a0 0f 01 23 86 05 40 1f 01 dd 86 05 80 3e 05 00 86 05
+> 27
+
+# Extreme curve (+12 dB low, -12 dB high) via 0x33 alone without 0x27 or 0x09 (immediate audible change, no crackle)
+> 33 00 20 00 04 78 86 05 40 00 01 78 86 05 7d 00 01 78 86 05 fa 00 01 00 86 05 f4 01 01 00 86 05 e8 03 01 88 86 05 d0 07 01 88 86 05 a0 0f 01 88 86 05 40 1f 01 88 86 05 80 3e 05 88 86 05
+```
+
+3. Audio/microphone setters without `0x09` (immediate audible effect, immediate
+   readback, no crackle), followed by one `0x09` and a headset power cycle (all
+   changes persisted):
+
+```text
+> 3a 00
+> 39 03
+> 37 03
+> 20
+< 20 03 03 00
+> 09
+
+# After switching headset off and back on:
+> 20
+< 20 03 03 00
+> a6 00
+< a6 00 00 46 6f 63 75 73
+> 32 00
+< 32 00 20 00 04 78 86 05 40 00 01 78 86 05 7d 00 01 78 86 05 fa 00 01 00 86 05 f4 01 01 00 86 05 e8 03 01 88 86 05 d0 07 01 88 86 05 a0 0f 01 88 86 05 40 1f 01 88 86 05 80 3e 05 88 86 05
+```
+
+4. Unsaved changes without `0x09` across a headset power cycle (all reverted to
+   the last `0x09`-saved values):
+
+```text
+# Sent Bass Boost (0xA7 + 0x33 + 0x27) and 0x3A 01, 0x39 00, 0x37 07 without 0x09
+> 20
+< 20 07 00 01
+> a6 00
+< a6 00 00 42 61 73 73 20 42 6f 6f 73 74
+
+# After switching headset off and back on:
+> 20
+< 20 03 03 00
+> a6 00
+< a6 00 00 46 6f 63 75 73
+> 32 00
+< 32 00 20 00 04 78 86 05 40 00 01 78 86 05 7d 00 01 78 86 05 fa 00 01 00 86 05 f4 01 01 00 86 05 e8 03 01 88 86 05 d0 07 01 88 86 05 a0 0f 01 88 86 05 40 1f 01 88 86 05 80 3e 05 88 86 05
+```
+
+5. Crackle isolation while audio is playing:
+   - 6x alternating `Bass Boost` / `Focus` via `0xA7` + `0x33` + `0x27` (400 ms
+     apart, without `0x09`): zero crackles.
+   - 6x `0x09` alone (500 ms apart) right after dirty unsaved changes: crackled
+     once on the first `0x09`, none on the five subsequent identical `0x09`
+     calls.
+
+6. Auto-off (`0xA3`), mute LED (`0xAE`), and Bluetooth settings (`0xB2`, `0xB3`)
+   without `0x09`:
+
+```text
+# Baseline:
+> a0
+< a0 14 03 01 00 ff
+> b0
+< b0 03 49 03 64 64 00 00 00 00
+
+# Write without 0x09, read back before 0x09, then send 0x09 once:
+> a3 0f
+> ae 01
+> b2 01
+> b3 01
+> a0
+< a0 0f 01 01 00 ff
+> b0
+< b0 03 49 03 64 64 00 01 01 00
+> 09
+
+# After power cycle 1 (all persisted):
+> a0
+< a0 0f 01 01 00 ff
+> b0
+< b0 03 4a 03 64 64 02 01 01 00
+
+# Write baseline values without 0x09, then power cycle 2 (all four already persisted without 0x09):
+> a3 14
+> ae 03
+> b2 00
+> b3 00
+> a0
+< a0 14 03 01 00 ff
+> b0
+< b0 03 4a 03 64 64 02 00 00 00
+
+# After power cycle 2:
+> a0
+< a0 14 03 01 00 ff
+> b0
+< b0 03 49 03 64 64 02 00 00 00
+```

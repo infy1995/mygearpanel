@@ -59,13 +59,7 @@ impl<Msg: 'static> From<HelpButton<Msg>> for Element<Msg> {
         };
         let element = Self::leaf(face).key("help").on_click(button.on_click);
         let text = button.text;
-        let explanation = move || {
-            let paragraphs = text.lines().map(|text| Label::new(text).into());
-            Self::column(paragraphs.collect())
-                .spacing(Space::S)
-                .padding(Space::M, Space::S)
-                .background(Surface::new(SurfaceTone::Popup))
-        };
+        let explanation = move || popup_text(&text);
         if button.opens_on_hover {
             element.popup_on_hover(explanation, button.is_open)
         } else if button.is_open {
@@ -74,6 +68,15 @@ impl<Msg: 'static> From<HelpButton<Msg>> for Element<Msg> {
             element
         }
     }
+}
+
+/// Returns the content of a popup with `text`; each line of it is a paragraph.
+pub(super) fn popup_text<Msg: 'static>(text: &str) -> Element<Msg> {
+    let paragraphs = text.lines().map(|text| Label::new(text).into());
+    Element::column(paragraphs.collect())
+        .spacing(Space::S)
+        .padding(Space::M, Space::S)
+        .background(Surface::new(SurfaceTone::Popup))
 }
 
 /// What a [`HelpButton`] paints.

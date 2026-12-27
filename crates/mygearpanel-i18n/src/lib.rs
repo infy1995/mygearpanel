@@ -217,6 +217,15 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_say_why_the_app_does_not_run() {
+        assert_translated(|strings| vec![strings.runs_as_administrator]);
+        for language in Language::ALL {
+            let text = (language.strings().cannot_run)("no window");
+            assert!(text.ends_with(":\nno window"), "{text}");
+        }
+    }
+
+    #[test]
     fn strings_pl_and_en_have_key_texts() {
         assert_translated(|strings| {
             [
@@ -287,6 +296,8 @@ mod tests {
                 strings.windows_key,
                 strings.group_letters,
                 strings.group_arrows,
+                strings.group_function_keys,
+                strings.group_digits,
                 strings.group_edge,
                 strings.key_colors_hint,
                 strings.whole_keyboard,
@@ -406,6 +417,12 @@ mod tests {
                 strings.stored_effects_hint,
                 strings.stored_color_unknown,
                 strings.stored_key_colors,
+                strings.stored_shows_nothing,
+                strings.stored_shows_unknown,
+                strings.stored_colors_wait,
+                strings.stored_no_colors,
+                strings.stored_color_lost,
+                strings.turn_on,
                 strings.stored_light_unknown,
                 strings.stored_one_color,
                 strings.direction_counterclockwise,
@@ -460,9 +477,11 @@ mod tests {
                 strings.sleep_never_hint,
                 strings.setting_sleep,
                 strings.setting_stored_light,
+                strings.setting_key_colors,
                 strings.in_use,
                 strings.dismiss,
                 strings.failure_take_control,
+                strings.failure_save,
                 strings.reason_not_connected,
                 strings.reason_timed_out,
                 strings.reason_invalid_value,

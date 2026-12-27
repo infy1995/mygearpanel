@@ -17,7 +17,7 @@
 //!   the look can be checked without opening a window,
 //! - tells the language Windows is shown in (`user_language`) and what the
 //!   clock on the wall shows at a moment (`local_time`), and how long the
-//!   computer was awake (`awake_time`),
+//!   computer was awake (`awake_time`), how long nobody used it (`idle_time`),
 //! - opens a folder in File Explorer (`open_folder`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `mygearpanel_core::Transport` over one collection (`HidTransport`) or
@@ -66,6 +66,8 @@ mod hid;
 #[cfg(windows)]
 mod icon;
 #[cfg(windows)]
+mod idle_time;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
 mod layered;
@@ -73,6 +75,8 @@ mod layered;
 mod local_time;
 #[cfg(windows)]
 mod locale;
+#[cfg(windows)]
+mod message;
 #[cfg(windows)]
 mod output_sound;
 #[cfg(windows)]
@@ -115,11 +119,15 @@ pub use folder::open_folder;
 #[cfg(windows)]
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
-pub use instance::{SingleInstance, show_running_window};
+pub use idle_time::idle_time;
+#[cfg(windows)]
+pub use instance::{RunningWindow, SingleInstance, show_running_window};
 #[cfg(windows)]
 pub use local_time::local_time;
 #[cfg(windows)]
 pub use locale::user_language;
+#[cfg(windows)]
+pub use message::show_error;
 #[cfg(windows)]
 pub use output_sound::{Activity, OutputSound, SoundBlock};
 #[cfg(windows)]
@@ -133,4 +141,4 @@ pub use user_input::{UserInput, is_caps_lock_on, send_input};
 #[cfg(windows)]
 pub use wake::{WakeEvent, wait_for_any};
 #[cfg(windows)]
-pub use window::{Shell, WindowConfig, is_app_in_front, run_app, shows_animations};
+pub use window::{Shell, WindowConfig, is_app_in_front, on_session_end, run_app, shows_animations};

@@ -188,6 +188,8 @@ impl Glyph {
     pub const ADD: Self = Self('\u{E710}');
     /// A cross, for nothing.
     pub const CROSS: Self = Self('\u{E711}');
+    /// The sign of a power button, for a light that is off.
+    pub const OFF: Self = Self('\u{E7E8}');
     /// A triangle with an exclamation mark, for warnings.
     pub const WARNING: Self = Self('\u{E7BA}');
     /// A circle with an exclamation mark, for failures.
@@ -416,6 +418,10 @@ pub struct Metrics {
     pub nav_bar_width: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
+    /// Height of a field to choose a color on, and of the strip beside it.
+    pub color_field_height: f32,
+    /// Width of the strip of the values of a color.
+    pub color_strip_width: f32,
     /// Diameter of the thumb of sliders.
     pub slider_thumb: f32,
     /// Height of the sliders of an equalizer.
@@ -555,6 +561,8 @@ impl Theme {
                 nav_item_height: 40.0,
                 nav_bar_width: 3.0,
                 progress_height: 6.0,
+                color_field_height: 160.0,
+                color_strip_width: 24.0,
                 slider_thumb: 18.0,
                 equalizer_height: 136.0,
                 bar_name_width: 72.0,

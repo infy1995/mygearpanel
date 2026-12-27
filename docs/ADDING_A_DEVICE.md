@@ -5,7 +5,8 @@
 The recipe from "I have a new device" to merged code. Follow the steps in
 order; each one produces something the next one needs. The coding rules are
 in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+[ARCHITECTURE.md](ARCHITECTURE.md). Agents can start this with the
+`mygearpanel-add-device` skill.
 
 ## 1. Identify the device
 
@@ -21,8 +22,9 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
 ## 2. Check what already exists
 
 - Search `crates/` for the protocol. If a driver for it exists, the device is
-  probably **one new row in that crate's `models.rs`** plus a test. Skip to
-  step 6, then step 8.
+  probably **one new row in that crate's `models.rs`** plus a test. Write
+  its IDs into the protocol notes (step 5), add the row (step 7) and the test
+  (step 9), then go on with step 12.
 - If the protocol exists but the device needs a new command, extend that
   driver; do not start a second driver for the same protocol.
 
@@ -57,7 +59,7 @@ Writing settings into the memory of a device has rules of its own, see
 - Start with `mygearpanel-cli hid list`: it shows every HID collection (IDs,
   usage page, usage). Write down the collections of every connection
   before you send anything, and send only to those.
-- `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>` writes
+- `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw` writes
   one report and prints what comes back within 500 ms ([CLI.md](CLI.md)). Give
   the usage when a usage page has several collections (a Logitech receiver
   has `ff00:0001` for short and `ff00:0002` for long reports), because only
@@ -172,6 +174,11 @@ while it is out of date.
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").
+When changes take effect immediately in RAM and a separate command writes them
+to flash, the driver leaves that save out of `Device::apply`, reports pending
+changes with `Device::has_unsaved_changes`, and writes them in
+`Device::save_changes`; the worker then saves once after changes pause, on
+exit, before sleep, and before closing the device for a vendor app.
 All questions follow one schedule (`devices/asked.rs`), and a device only states its
 values in `Device::ask_schedule`: how often it is asked while the window is hidden, while
 it is shown and while the page of the device is shown. One that must be asked has the
@@ -211,6 +218,11 @@ returned by `Device::keyboard_layout`:
   `SettingKind::StoredLight` in `Device::supported_settings`. The rest of
   `LightingCapabilities` then says no (`static_color`, `onboard`, `BrightnessControl::None`),
   unless a program can also set such a light. It also needs `Device::keeps_settings`.
+  - One that also stores a color for every key says so with `StoredEffects::key_colors` and
+    implements `Device::key_colors` and `Device::change_key_colors`. Nothing is written
+    if the asked keys hold their colors already, and what was written is read back. A key
+    whose record holds no color is read as dark. Black is still written to it when asked, but
+    the page takes it for dark already and does not ask for that alone.
   - `Device::read` returns the whole `StoredLight`. What the keyboard does not tell is
     `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last.
   - `Device::apply` gets the whole light too. Check it with `StoredEffects::check`, send it
@@ -221,8 +233,9 @@ returned by `Device::keyboard_layout`:
     name and an explanation in `mygearpanel-i18n`.
   - Test the whole way from the page to the bytes, and that connecting writes nothing, like
     `crates/mygearpanel-app/tests/onionite_light.rs`.
-- Colors for single keys, effects, other work for keys and profiles show only
-  with a `Device::computer_control`. `ComputerControl::control_capabilities` says
+- Effects that MyGearPanel computes, other work for keys and profiles show only
+  with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
+  them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says
   what the keyboard has besides lights, and the pages follow: the effects that follow
   the keys and the indicator of Caps Lock (`typing`), the tab "Keys" with the macros
   (`keys`), the shortcut lock (`shortcut_lock`). A keyboard with lights alone
@@ -334,7 +347,10 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
+| a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
+| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
+| something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, `KeyAction`, `Macro` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |

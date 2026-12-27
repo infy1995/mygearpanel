@@ -1,6 +1,6 @@
 //! Macros: keys recorded once and pressed again with one key.
 //!
-//! Pure rules: recording, the text in `app.txt` and what is sent when. A
+//! Pure rules: recording, the text in `app.ini` and what is sent when. A
 //! macro is what the user typed, so its `Debug` output shows no keys.
 
 use std::fmt::{self, Write as _};
@@ -120,7 +120,7 @@ impl Macro {
     }
 }
 
-/// As in `app.txt`: the mode, `recorded` or `quick` pauses, then each step as
+/// As in `app.ini`: the mode, `recorded` or `quick` pauses, then each step as
 /// the key in hexadecimal, `+` down or `-` up, and the pause before it:
 /// `once quick 43+0 43-85`.
 impl fmt::Display for Macro {

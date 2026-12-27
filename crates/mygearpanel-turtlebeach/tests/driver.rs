@@ -42,6 +42,8 @@ mod tests {
         /// The notification that follows the next write.
         notification: Option<String>,
         state: State,
+        /// After how many writes it is switched off, if it is.
+        writes_left: Option<u32>,
         /// How often it was asked for a report.
         asks: u32,
         /// Whether it was switched on and got no request yet.
@@ -136,6 +138,12 @@ mod tests {
             }
             self.requests
                 .push(String::from_utf8(message[21..].to_vec()).unwrap());
+            if let Some(left) = self.writes_left.as_mut() {
+                match left.checked_sub(1) {
+                    Some(fewer) => *left = fewer,
+                    None => self.state = State::Off,
+                }
+            }
             if self.state == State::Off {
                 return;
             }
@@ -615,6 +623,130 @@ mod tests {
         assert!(matches!(preset, Err(Error::InvalidValue { .. })));
         assert!(matches!(lift_off, Err(Error::UnsupportedSetting(_))));
         assert_eq!(link.take_requests(), Vec::<String>::new());
+    }
+
+    /// The game equalizer with the preset `preset` and `gains`, as the headset
+    /// tells it.
+    fn game_record(preset: u8, gains: [i8; 10]) -> String {
+        let keys = [
+            "1220", "1230", "1240", "1250", "1260", "1270", "1280", "1290", "12a0", "12b0",
+        ];
+        let bands = keys.iter().zip(gains);
+        let bands: Vec<String> = bands
+            .map(|(key, gain)| format!(r#","{key}":"{gain}""#))
+            .collect();
+        let bands = bands.concat();
+        format!(r#""1210":"{preset}"{bands}"#)
+    }
+
+    #[test]
+    fn custom_curve_is_asked_for_anew_and_only_while_no_preset_is_chosen() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        link.set_record("AQG", &game_record(1, [0; 10]));
+        headset.refresh().unwrap();
+        assert_eq!(headset.custom_curve(Equalizer::Game).unwrap(), None);
+        link.take_requests();
+        link.set_record("AQG", &game_record(0, [60, 45, -11, 0, 0, 0, 0, 0, 0, -90]));
+
+        let curve = headset.custom_curve(Equalizer::Game).unwrap();
+
+        assert_eq!(curve.as_deref(), Some("60,45,-11,0,0,0,0,0,0,-90"));
+        assert_eq!(link.take_requests(), ["AQG"]);
+    }
+
+    #[test]
+    fn custom_curve_without_a_whole_answer_is_an_error() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        link.set_record("AQG", &game_record(2, [60, 50, 40, 20, 0, 0, 0, 0, 0, 0]));
+        headset.refresh().unwrap();
+
+        // What it told before is no answer to the new question.
+        link.set_record("AQG", r#""1210":"0","1220":"5""#);
+        let missing_band = headset.custom_curve(Equalizer::Game);
+        link.0.borrow_mut().records.remove("AQG");
+        let refused = headset.custom_curve(Equalizer::Game);
+        link.0.borrow_mut().state = State::Off;
+        let silent = headset.custom_curve(Equalizer::Game);
+
+        for result in [missing_band, refused] {
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+        }
+        assert!(matches!(silent, Err(Error::Timeout)), "{silent:?}");
+        // The page still has every band.
+        let kind = HeadsetSettingKind::EqualizerBand(Equalizer::Game, Band::all().last().unwrap());
+        assert!(headset.read(SettingKind::Headset(kind)).unwrap().is_some());
+    }
+
+    #[test]
+    fn set_custom_curve_writes_only_the_bands_that_differ() {
+        let link = Link::new();
+        link.set_record("AQG", &game_record(2, [60, 50, 40, 20, 0, 0, 0, 0, 0, 0]));
+        let mut headset = link.driver();
+
+        let result = headset.set_custom_curve(Equalizer::Game, "60,45,40,20,0,0,0,0,0,-90");
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            link.take_requests(),
+            ["AQG", r#"{"0x1230":"45"}"#, r#"{"0x12b0":"-90"}"#, "AQG"]
+        );
+    }
+
+    #[test]
+    fn set_custom_curve_that_is_damaged_sends_nothing() {
+        for curve in [
+            "",
+            "0,0,0,0,0,0,0,0,0",
+            "0,0,0,0,0,0,0,0,0,0,0",
+            "0,0,0,0,0,0,0,0,0,95",
+            "0,0,0,0,x,0,0,0,0,0",
+        ] {
+            let link = Link::new();
+
+            let result = link.driver().set_custom_curve(Equalizer::Game, curve);
+
+            assert!(
+                matches!(result, Err(Error::InvalidValue { .. })),
+                "{curve:?}: {result:?}"
+            );
+            assert_eq!(link.take_requests(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn set_custom_curve_with_the_gains_of_the_preset_still_leaves_the_preset() {
+        let gains = [60, 50, 40, 20, 0, 0, 0, 0, 0, 0];
+        for (preset, written) in [(2, vec![r#"{"0x1220":"60"}"#]), (0, vec![])] {
+            let link = Link::new();
+            link.set_record("AQG", &game_record(preset, gains));
+
+            let result = link
+                .driver()
+                .set_custom_curve(Equalizer::Game, "60,50,40,20,0,0,0,0,0,0");
+
+            assert!(result.is_ok(), "{result:?}");
+            let requests = link.take_requests();
+            assert_eq!(requests[1..requests.len() - 1], written, "{preset}");
+        }
+    }
+
+    #[test]
+    fn set_custom_curve_ends_with_the_first_band_that_is_not_answered() {
+        let link = Link::new();
+        link.set_record("AQG", &game_record(1, [0; 10]));
+        link.0.borrow_mut().writes_left = Some(1);
+
+        let result = link
+            .driver()
+            .set_custom_curve(Equalizer::Game, "10,20,30,0,0,0,0,0,0,0");
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(
+            link.take_requests(),
+            ["AQG", r#"{"0x1220":"10"}"#, r#"{"0x1230":"20"}"#]
+        );
     }
 
     #[test]

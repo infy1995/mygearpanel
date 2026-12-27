@@ -23,7 +23,7 @@ use crate::protocol::{
     decode_response, decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi,
     encode_get_dpi_list, encode_get_feature, encode_get_rate, encode_get_sensor_capabilities,
     encode_request, encode_set_dpi, encode_set_lift_off, encode_set_onboard_mode, encode_set_rate,
-    is_reply_to, name_part,
+    is_reply_to, name_part, raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -164,9 +164,10 @@ impl<T: Transport> LogitechMouse<T> {
     /// Connects to the mouse and reads what it can do.
     ///
     /// `device_index` is the receiver slot (1 and up) or `0xFF` on a cable.
-    /// Looks up the feature indexes, switches the mouse to host mode if it
-    /// uses its onboard profiles, reads the DPI range, the report rates of
-    /// this connection and whether lift-off can be set. `model` gives the
+    /// Looks up the feature indexes, reads the DPI range, the report rates of
+    /// this connection and whether lift-off can be set. It changes nothing:
+    /// [`take_control`](Device::take_control) and every write switch the mouse to
+    /// host mode. `model` gives the
     /// IDs and the name; a mouse that is not a [`MODELS`] row is named by
     /// itself (0x0005) when it can be read.
     ///
@@ -215,10 +216,9 @@ impl<T: Transport> LogitechMouse<T> {
         }
     }
 
-    /// Reads everything the driver needs from the mouse.
+    /// Reads everything the driver needs from the mouse, and changes nothing.
     fn set_up(&mut self, model: &Model) -> Result<()> {
         self.features = self.look_up_features()?;
-        self.ensure_host_mode()?;
         self.read_capabilities()?;
         if !MODELS.contains(model) {
             // A name that cannot be read keeps the generic one: the mouse
@@ -370,7 +370,10 @@ impl<T: Transport> LogitechMouse<T> {
     /// Sets X and Y DPI, keeping the lift-off distance the mouse has now.
     fn set_dpi(&mut self, x: Dpi, y: Dpi) -> Result<()> {
         let current = self.read_dpi()?;
-        let lift_off = decode_lift_off(&current.params)?;
+        if self.supported.contains(&SettingKind::LiftOff) {
+            decode_lift_off(&current.params)?;
+        }
+        let lift_off = raw_lift_off(&current.params)?;
         self.request(
             self.features.dpi,
             DPI_SET,
@@ -398,6 +401,7 @@ impl<T: Transport> LogitechMouse<T> {
                 reason: format!("{rate} is not offered on this connection"),
             });
         }
+        self.ensure_host_mode()?;
         self.request(self.features.rate, RATE_SET, &encode_set_rate(rate))?;
         Ok(())
     }
@@ -466,7 +470,8 @@ impl<T: Transport> LogitechMouse<T> {
                 function: BATTERY_EVENT,
                 params,
             } if Some(feature_index) == self.features.battery => {
-                decode_battery(&params).ok().map(DeviceEvent::Battery)
+                let battery = decode_battery(&params).ok()?;
+                Some(battery.map_or(DeviceEvent::BatteryUnknown, DeviceEvent::Battery))
             }
             Notification::Event { .. } => None,
         }
@@ -504,6 +509,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
         &self.supported
     }
 
+    /// Sends one setting, in host mode: in onboard mode it may have no effect.
     fn apply(&mut self, setting: Setting) -> Result<()> {
         let kind = setting.kind();
         if !self.supported.contains(&kind) {
@@ -512,14 +518,19 @@ impl<T: Transport> Device for LogitechMouse<T> {
         match setting {
             Setting::Dpi(dpi) => {
                 self.check_dpi(kind, &[dpi])?;
+                self.ensure_host_mode()?;
                 self.set_dpi(dpi, dpi)
             }
             Setting::DpiXy { x, y } => {
                 self.check_dpi(kind, &[x, y])?;
+                self.ensure_host_mode()?;
                 self.set_dpi(x, y)
             }
             Setting::PollingRate(rate) => self.set_rate(rate),
-            Setting::LiftOff(lift_off) => self.set_lift_off(lift_off),
+            Setting::LiftOff(lift_off) => {
+                self.ensure_host_mode()?;
+                self.set_lift_off(lift_off)
+            }
             Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
@@ -574,7 +585,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
             return Ok(None);
         };
         let reply = self.request(battery, BATTERY_GET_STATUS, &[])?;
-        decode_battery(&reply.params).map(Some)
+        decode_battery(&reply.params)
     }
 
     fn take_control(&mut self) -> Result<()> {

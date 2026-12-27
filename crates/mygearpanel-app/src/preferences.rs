@@ -1,12 +1,13 @@
 //! The options of the app itself, as opposed to the settings of a device.
 //!
-//! They live in a small text file, `%APPDATA%\MyGearPanel\app.txt`, one
+//! They live in a small text file, `%APPDATA%\MyGearPanel\app.ini`, one
 //! `key = value` per line:
 //!
 //! ```text
 //! close_to_tray = true
 //! start_with_windows = true
 //! taskbar.046d:40a9 = false
+//! last_colors = #1ec8ff #7a00ff
 //! ```
 //!
 //! The first profile of a keyboard that MyGearPanel controls has the lines
@@ -16,7 +17,8 @@
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
-//! another level than usual. Blank lines and `#` comments are skipped; any other line this
+//! another level than usual. `last_colors` are the colors that the user chose
+//! last, newest first. Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
@@ -25,14 +27,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
+use crate::color_card::is_ready_color;
 use crate::control::ControlConfig;
-use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file};
+use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::indicators::Indicators;
 use crate::key_actions::KeyAction;
@@ -46,6 +50,10 @@ const TASKBAR_PREFIX: &str = "taskbar.";
 const LOW_BATTERY_PREFIX: &str = "low_battery.";
 const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
+const LAST_COLORS_KEY: &str = "last_colors";
+
+/// How many of the colors used last are kept.
+const MAX_LAST_COLORS: usize = 7;
 
 /// The options of the app.
 ///
@@ -80,6 +88,9 @@ pub struct Preferences {
     oled: BTreeMap<DeviceKey, OledConfig>,
     /// Whether and how MyGearPanel controls the keyboards.
     control: BTreeMap<DeviceKey, ControlProfiles>,
+    /// The colors used last, newest first ([`remember_color`]); one list for
+    /// all devices.
+    pub last_colors: Vec<RgbColor>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -95,6 +106,7 @@ impl fmt::Debug for Preferences {
             low_battery,
             oled,
             control,
+            last_colors,
             unknown_lines,
         } = self;
         f.debug_struct("Preferences")
@@ -104,6 +116,7 @@ impl fmt::Debug for Preferences {
             .field("low_battery", low_battery)
             .field("oled", oled)
             .field("control", control)
+            .field("last_colors", last_colors)
             .field("unknown_lines", &unknown_lines.len())
             .finish()
     }
@@ -118,17 +131,18 @@ impl Default for Preferences {
             low_battery: BTreeMap::new(),
             oled: BTreeMap::new(),
             control: BTreeMap::new(),
+            last_colors: Vec::new(),
             unknown_lines: Vec::new(),
         }
     }
 }
 
 impl Preferences {
-    /// Returns the path of the file, `%APPDATA%\MyGearPanel\app.txt`, or `None`
+    /// Returns the path of the file, `%APPDATA%\MyGearPanel\app.ini`, or `None`
     /// if `APPDATA` is not set or empty.
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        app_data_file("app.txt")
+        app_data_file("app.ini")
     }
 
     /// Loads the file. A missing or unreadable file gives the defaults, a
@@ -209,6 +223,10 @@ impl Preferences {
         }
         if let Some(rest) = key.strip_prefix(CONTROL_PREFIX) {
             return apply_control(control, rest, value).is_some();
+        }
+        if key == LAST_COLORS_KEY {
+            self.last_colors = parse_last_colors(value);
+            return true;
         }
         if let Some(device) = key.strip_prefix(LOW_BATTERY_PREFIX) {
             let percent = value.parse().ok().filter(|percent| *percent <= 100);
@@ -324,6 +342,10 @@ impl Preferences {
             for (number, config) in (1..).zip(profiles.all()) {
                 write_profile(&mut text, &profile_start(*device, number), config);
             }
+        }
+        if !self.last_colors.is_empty() {
+            let colors: Vec<String> = self.last_colors.iter().map(ToString::to_string).collect();
+            let _ = writeln!(text, "{LAST_COLORS_KEY} = {}", colors.join(" "));
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -442,6 +464,36 @@ impl Preferences {
     }
 }
 
+/// Puts `color` first among the colors used last, unless it is a ready color
+/// or black (the light off). One that is already there keeps its place, so
+/// none moves under the pointer. Returns whether the list changed.
+pub fn remember_color(colors: &mut Vec<RgbColor>, color: RgbColor) -> bool {
+    if !belongs_to_last_colors(colors, color) {
+        return false;
+    }
+    colors.insert(0, color);
+    colors.truncate(MAX_LAST_COLORS);
+    true
+}
+
+/// Tells whether `color` is one to add to the colors used last.
+fn belongs_to_last_colors(colors: &[RgbColor], color: RgbColor) -> bool {
+    !is_ready_color(color) && !colors.contains(&color)
+}
+
+/// Reads the colors used last: `#1ec8ff #102030`, newest first. An entry that
+/// is no such color is left out, so the others are not lost with it.
+fn parse_last_colors(text: &str) -> Vec<RgbColor> {
+    let mut colors = Vec::new();
+    for color in text.split_whitespace().filter_map(parse_color) {
+        if belongs_to_last_colors(&colors, color) {
+            colors.push(color);
+        }
+    }
+    colors.truncate(MAX_LAST_COLORS);
+    colors
+}
+
 /// What the lines read so far say of one keyboard.
 #[derive(Debug, Clone, Default)]
 struct ReadProfiles {
@@ -472,7 +524,8 @@ impl ReadProfiles {
 ///
 /// It writes what arrives at `receiver`, skipping what a newer one already
 /// replaced. It ends, after the last write, once the sender is dropped. A
-/// failed write goes to stderr and to `failed`.
+/// failed write goes to stderr and is tried again a few times and at the end;
+/// when no try is left, `failed` is told.
 ///
 /// # Errors
 ///
@@ -484,16 +537,46 @@ pub fn spawn_saver(
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
         .name("preferences".to_owned())
-        .spawn(move || {
-            while let Ok(first) = receiver.recv() {
-                let newest = receiver.try_iter().last().unwrap_or(first);
-                if let Err(err) = newest.save(&mut file) {
-                    eprintln!("error: cannot save {}: {err}", file.path().display());
-                    failed(err.kind());
-                }
-            }
-        })
+        .spawn(move || save_all(&mut file, &receiver, failed, &SAVE_RETRY_PAUSES))
 }
+
+/// Writes to `file` what arrives at `receiver`, until the sender is dropped (see
+/// [`spawn_saver`]). `pauses` are the times until a failed write is tried again.
+fn save_all(
+    file: &mut DataFile,
+    receiver: &Receiver<Preferences>,
+    failed: impl Fn(io::ErrorKind),
+    pauses: &[Duration],
+) {
+    // The preferences that could not be written, and how often that failed.
+    let mut unsaved: Option<(Preferences, usize)> = None;
+    loop {
+        let pause = unsaved
+            .as_ref()
+            .and_then(|(_, tries)| pauses.get(tries - 1));
+        let next = match pause {
+            Some(&pause) => receiver.recv_timeout(pause),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let is_last = next == Err(RecvTimeoutError::Disconnected);
+        let (newest, failures) = match (next, unsaved.take()) {
+            (Ok(first), _) => (receiver.try_iter().last().unwrap_or(first), 0),
+            (Err(_), Some(unsaved)) => unsaved,
+            (Err(_), None) => return,
+        };
+        if let Err(err) = newest.save(file) {
+            eprintln!("error: cannot save {}: {err}", file.path().display());
+            if is_last || failures == pauses.len() {
+                failed(err.kind());
+            }
+            unsaved = Some((newest, failures + 1));
+        }
+        if is_last {
+            return;
+        }
+    }
+}
+
 /// Whether a line that was not understood is damaged, not one of a newer
 /// version: it is no `key = value`, or a switch that is neither on nor off.
 fn is_damaged(line: &str) -> bool {
@@ -718,6 +801,67 @@ mod tests {
                 crate::oled::OledMetric::CpuLoad,
             ]
         );
+    }
+
+    fn blue(level: u8) -> RgbColor {
+        RgbColor::new(0, 1, level)
+    }
+
+    #[test]
+    fn colors_used_last_are_seven_newest_first() {
+        let mut colors = Vec::new();
+        for level in 1..=9 {
+            assert!(remember_color(&mut colors, blue(level)));
+        }
+
+        let newest: Vec<RgbColor> = (3..=9).rev().map(blue).collect();
+        assert_eq!(colors, newest);
+    }
+
+    #[test]
+    fn color_used_again_keeps_its_place() {
+        let mut colors = vec![blue(2), blue(1)];
+
+        assert!(!remember_color(&mut colors, blue(1)));
+
+        assert_eq!(colors, [blue(2), blue(1)]);
+    }
+
+    #[test]
+    fn ready_colors_and_off_are_not_used_last() {
+        let mut colors = Vec::new();
+
+        for ready in [RgbColor::new(0xFF, 0, 0), RgbColor::new(0, 0, 0)] {
+            assert!(!remember_color(&mut colors, ready), "{ready}");
+        }
+
+        assert_eq!(colors, []);
+    }
+
+    #[test]
+    fn colors_used_last_round_trip() {
+        let mut preferences = Preferences::default();
+        assert!(!preferences.to_text().contains("last_colors"));
+        preferences.last_colors = vec![blue(0xff), blue(0x10)];
+
+        let text = preferences.to_text();
+
+        assert!(text.contains("last_colors = #0001ff #000110\n"), "{text}");
+        assert_eq!(Preferences::parse(&text), preferences);
+    }
+
+    #[test]
+    fn broken_color_used_last_is_left_out_and_the_others_are_kept() {
+        // Edited by hand: broken, doubled, ready, off and too many.
+        let text = "close_to_tray = false\n\
+            last_colors = #000101 #12 nonsense #000101 #ff0000 #000000 #000102 \
+            #000103 #000104 #000105 #000106 #000107 #000108\n";
+
+        let preferences = Preferences::parse(text);
+
+        let kept: Vec<RgbColor> = (1..=7).map(blue).collect();
+        assert_eq!(preferences.last_colors, kept);
+        assert!(!preferences.close_to_tray);
     }
 
     #[test]
@@ -1223,7 +1367,7 @@ mod tests {
         fs::write(&blocker, "").unwrap();
         let (failures, failed) = mpsc::channel();
         let (sender, receiver) = mpsc::channel();
-        let file = DataFile::new(blocker.join("app.txt"));
+        let file = DataFile::new(blocker.join("app.ini"));
 
         let handle = spawn_saver(file, receiver, move |kind| failures.send(kind).unwrap()).unwrap();
         sender.send(Preferences::default()).unwrap();
@@ -1234,12 +1378,68 @@ mod tests {
         let _ = fs::remove_file(&blocker);
     }
 
+    /// Runs the saver over a file that cannot be written until `free` is done, and
+    /// returns what is on disk then and how many failures were told.
+    fn save_over_a_busy_file(name: &str, wait: Duration, pauses: &[Duration]) -> (bool, usize) {
+        let blocker =
+            std::env::temp_dir().join(format!("mygearpanel-{name}-{}", std::process::id()));
+        fs::write(&blocker, "").unwrap();
+        let path = blocker.join("app.ini");
+        let (failures, failed) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let preferences = Preferences {
+            close_to_tray: false,
+            ..Preferences::default()
+        };
+        sender.send(preferences.clone()).unwrap();
+        let free = {
+            let blocker = blocker.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                fs::remove_file(blocker).unwrap();
+                thread::sleep(wait);
+                drop(sender);
+            })
+        };
+
+        save_all(
+            &mut DataFile::new(&path),
+            &receiver,
+            |kind| failures.send(kind).unwrap(),
+            pauses,
+        );
+
+        free.join().unwrap();
+        let is_saved = Preferences::load(&path, || true).content == preferences;
+        let _ = fs::remove_dir_all(&blocker);
+        drop(failures);
+        (is_saved, failed.iter().count())
+    }
+
+    #[test]
+    fn failed_save_of_the_preferences_is_tried_again() {
+        let pauses = [Duration::from_millis(300)];
+
+        let result = save_over_a_busy_file("prefs-again", Duration::from_millis(600), &pauses);
+
+        assert_eq!(result, (true, 0));
+    }
+
+    #[test]
+    fn failed_save_of_the_preferences_is_tried_again_at_exit() {
+        let pauses = [Duration::from_mins(5)];
+
+        let result = save_over_a_busy_file("prefs-exit", Duration::ZERO, &pauses);
+
+        assert_eq!(result, (true, 0));
+    }
+
     #[test]
     fn spawn_saver_writes_the_last_preferences_before_it_ends() {
         let folder =
             std::env::temp_dir().join(format!("mygearpanel-prefs-saver-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let path = folder.join("app.txt");
+        let path = folder.join("app.ini");
         let mut preferences = Preferences::default();
 
         let (sender, receiver) = mpsc::channel();
@@ -1287,7 +1487,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("mygearpanel-prefs-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        let path = folder.join("MyGearPanel").join("app.txt");
+        let path = folder.join("MyGearPanel").join("app.ini");
         let mut preferences = Preferences::parse("future = 1\n");
         preferences.close_to_tray = false;
         preferences.set_show_on_taskbar(MOUSE, false);

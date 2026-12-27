@@ -64,7 +64,7 @@ impl OledMetric {
         Self::GpuTemp,
     ];
 
-    /// Returns the stable token stored in `app.txt`.
+    /// Returns the stable token stored in `app.ini`.
     #[must_use]
     pub const fn as_key(self) -> &'static str {
         match self {
@@ -132,7 +132,7 @@ impl OledInterval {
         }
     }
 
-    /// Parses a millisecond value saved in `app.txt`.
+    /// Parses a millisecond value saved in `app.ini`.
     #[must_use]
     pub const fn from_millis(ms: u64) -> Option<Self> {
         match ms {

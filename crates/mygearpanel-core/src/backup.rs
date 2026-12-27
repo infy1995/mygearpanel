@@ -46,8 +46,10 @@ pub fn is_whole_backup(content: &[u8], info: &DeviceInfo) -> bool {
 /// Returns the first line of a backup of the device `info`.
 fn first_line(info: &DeviceInfo) -> String {
     format!(
-        "mygearpanel-keyboard-backup 1 {:04x}:{:04x}",
-        info.vendor_id, info.product_id
+        "mygearpanel-{}-backup 1 {:04x}:{:04x}",
+        info.kind.name(),
+        info.vendor_id,
+        info.product_id
     )
 }
 
@@ -76,6 +78,18 @@ mod tests {
             "mygearpanel-keyboard-backup 1 0c45:80cc\nsettings 00ab\nkeys 0c\nend\n"
         );
         assert!(is_whole_backup(text.as_bytes(), &info(0x80CC)));
+    }
+
+    #[test]
+    fn backup_text_names_the_kind_of_the_device() {
+        let mut headset = info(0x80CC);
+        headset.kind = DeviceKind::Headset;
+
+        let text = backup_text(&headset, &[]);
+
+        assert_eq!(text, "mygearpanel-headset-backup 1 0c45:80cc\nend\n");
+        assert!(is_whole_backup(text.as_bytes(), &headset));
+        assert!(!is_whole_backup(text.as_bytes(), &info(0x80CC)));
     }
 
     #[test]

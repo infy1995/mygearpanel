@@ -1,7 +1,7 @@
 //! What a key of a keyboard does instead of its own work.
 //!
 //! Pure rules: which key of Windows a key of the drawing is, how an action
-//! is written in `app.txt` and what it sends.
+//! is written in `app.ini` and what it sends.
 
 use std::fmt;
 use std::str::FromStr;
@@ -308,7 +308,7 @@ impl KeyAction {
     }
 }
 
-/// As in `app.txt`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the last part is
+/// As in `app.ini`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the last part is
 /// a virtual-key code in hexadecimal.
 impl fmt::Display for KeyAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

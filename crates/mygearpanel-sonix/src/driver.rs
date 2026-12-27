@@ -2,18 +2,19 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs` and `lighting.rs`; the facts behind them, in
-//! `docs/protocols/sonix.md`.
+//! layouts live in `protocol.rs`, `lighting.rs` and `key_colors.rs`; the facts
+//! behind them, in `docs/protocols/sonix.md`.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Battery, BrightnessControl, Capabilities, Connection, Device, DeviceEvent,
-    DeviceInfo, Error, KeyboardLayout, LightingCapabilities, Result, Setting, SettingKind,
-    SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
+    DeviceInfo, Error, KeyColors, KeyboardLayout, LightingCapabilities, Result, Setting,
+    SettingKind, SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
 };
 
+use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
 use crate::layout::ALU104_LAYOUT;
 use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
@@ -69,8 +70,9 @@ const BACKUP_BLOCKS: [(&str, Block); 5] = [
 /// A Sonix keyboard, behind its receiver or on the cable.
 ///
 /// Created by [`SonixKeyboard::connect`]. One that did not answer then
-/// [is waiting](Device::is_waiting): it sends nothing any more and only reports
-/// what the receiver says, until the caller connects again.
+/// [is waiting](Device::is_waiting): it only reports what the receiver says and
+/// sends nothing but [the question](Device::ask_if_awake) whether the keyboard is awake,
+/// until the caller connects again.
 #[derive(Debug)]
 pub struct SonixKeyboard<T: Transport> {
     channel: Channel<T>,
@@ -110,7 +112,7 @@ impl<T: Transport> SonixKeyboard<T> {
         })
     }
 
-    /// Returns the channel for a request. A waiting keyboard is sent nothing; it
+    /// Returns the channel for a request. A waiting keyboard is sent none; it
     /// counts as one that did not answer, so that the caller keeps it open.
     const fn awake_channel(&mut self) -> Result<&mut Channel<T>> {
         if self.is_waiting {
@@ -235,6 +237,32 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         true
     }
 
+    fn key_colors(&mut self) -> Result<KeyColors> {
+        let contents = self.awake_channel()?.read_block(Block::KeyColors, TRIES)?;
+        decode_key_colors(&contents)
+    }
+
+    /// The table is written whole, and all of it is compared.
+    fn change_key_colors(&mut self, colors: &KeyColors) -> Result<()> {
+        check_parts(colors)?;
+        // It is asked again only after a write that broke off. The asked keys may have
+        // their colors then, but the rest of the table was not written.
+        let mut is_first = true;
+        self.awake_channel()?.change_block(
+            Block::KeyColors,
+            |current| {
+                let wanted = with_key_colors(current, colors)?;
+                let is_needed = if std::mem::take(&mut is_first) {
+                    !has_key_colors(current, colors)
+                } else {
+                    wanted != current
+                };
+                Ok(is_needed.then_some(wanted))
+            },
+            |stored, wanted| stored == wanted,
+        )
+    }
+
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
         Some(&ALU104_LAYOUT)
     }
@@ -247,6 +275,14 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     /// own").
     fn reports_waking(&self) -> bool {
         self.channel.link == Link::Receiver
+    }
+
+    fn can_miss_waking(&self) -> bool {
+        self.channel.link == Link::Receiver
+    }
+
+    fn ask_if_awake(&mut self) -> Result<()> {
+        self.channel.ask_if_awake()
     }
 }
 
@@ -285,6 +321,9 @@ enum Proof {
     NotNeeded,
     /// That it is awake, although it missed a request or was reported asleep.
     Wanted,
+    /// The same, but only a reply to [`Channel::ask_if_awake`] says it: others may
+    /// answer another program.
+    AnswerWanted,
     /// Nothing new: a reply was reported since then. If it misses all tries of a
     /// request all the same, it only answers another program, so the next reply says
     /// nothing either.
@@ -354,7 +393,7 @@ impl<T: Transport> Channel<T> {
     fn change_block(
         &mut self,
         block: Block,
-        change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
+        mut change: impl FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let mut is_second = false;
@@ -372,7 +411,7 @@ impl<T: Transport> Channel<T> {
         let stored = self.read_block(block, TRIES)?;
         if !is_stored(&stored, &written) {
             return Err(Error::Protocol {
-                message: format!("block {block:?} is {stored:02x?} after a write"),
+                message: difference_after_write(block, &stored, &written),
             });
         }
         Ok(())
@@ -408,6 +447,16 @@ impl<T: Transport> Channel<T> {
             self.proof = Proof::Wanted;
         }
         Err(Error::Timeout)
+    }
+
+    /// Sends one read request and does not wait. A reply that comes later proves that
+    /// the keyboard is awake.
+    fn ask_if_awake(&mut self) -> Result<()> {
+        if self.proof != Proof::Wanted {
+            self.proof = Proof::AnswerWanted;
+        }
+        let request = encode_read(self.link, Block::Info, 0)?;
+        self.transport.write(&request)
     }
 
     /// Sends `request` once and waits for its reply. No read waits past
@@ -500,7 +549,16 @@ impl<T: Transport> Channel<T> {
     /// Keeps an event if `report`, which answers no request of ours any more, is a
     /// reply and proves that the keyboard is awake.
     fn take_proof(&mut self, report: &[u8]) {
-        if self.proof == Proof::Wanted && decode_reply(report).is_some() {
+        let Some(reply) = decode_reply(report) else {
+            return;
+        };
+        let is_proof = match self.proof {
+            Proof::NotNeeded | Proof::Given => false,
+            Proof::Wanted => true,
+            Proof::AnswerWanted => encode_read(self.link, Block::Info, 0)
+                .is_ok_and(|request| reply.data_for(&request).is_some()),
+        };
+        if is_proof {
             self.proof = Proof::Given;
             self.is_unanswered = false;
             self.is_online = true;
@@ -544,6 +602,19 @@ impl<T: Transport> Channel<T> {
 /// from the other protocol errors.
 pub(crate) fn is_unknown_keyboard(error: &Error) -> bool {
     matches!(error, Error::Protocol { message } if message.starts_with(UNKNOWN_KEYBOARD))
+}
+
+/// Returns the error message for a `block` that is `stored` instead of `written`. Of
+/// the long table of key colors it names only the first byte that differs.
+fn difference_after_write(block: Block, stored: &[u8], written: &[u8]) -> String {
+    let mut pairs = stored.iter().zip(written).enumerate();
+    let difference = pairs.find(|(_, (is, wanted))| is != wanted);
+    match (block, difference) {
+        (Block::KeyColors, Some((offset, (is, wanted)))) => format!(
+            "block {block:?} has 0x{is:02x} instead of 0x{wanted:02x} at offset {offset} after a write"
+        ),
+        _ => format!("block {block:?} is {stored:02x?} after a write"),
+    }
 }
 
 #[cfg(test)]

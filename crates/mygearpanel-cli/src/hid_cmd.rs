@@ -4,7 +4,7 @@
 //! Windows only. The parsing and formatting are pure; only `interfaces` and
 //! the `hid_*` commands touch hardware.
 
-use crate::CliError;
+use crate::{CliError, parse_vid_pid};
 
 /// One HID interface, as the `hid` commands see it.
 ///
@@ -100,14 +100,33 @@ fn hid_caps(args: &[String]) -> Result<String, CliError> {
     ))
 }
 
+/// Returns `args` without `--yes-write-raw`, which must be there: the bytes go
+/// to the device unchecked.
+fn allowed_raw_write(args: &[String]) -> Result<Vec<String>, CliError> {
+    let (allowed, rest): (Vec<_>, Vec<_>) = args
+        .iter()
+        .cloned()
+        .partition(|arg| arg == "--yes-write-raw");
+    if allowed.is_empty() {
+        return Err(CliError::Usage(
+            "raw bytes can change or damage a device; add --yes-write-raw if you know what \
+             they do"
+                .to_owned(),
+        ));
+    }
+    Ok(rest)
+}
+
 /// `hid feature <VID:PID> <usage_page[:usage]> <hex bytes>`: sends one HID
 /// feature report to the chosen collection.
 fn hid_feature(args: &[String]) -> Result<String, CliError> {
     use mygearpanel_core::Transport;
 
-    let [ids, page, bytes @ ..] = args else {
+    let args = allowed_raw_write(args)?;
+    let [ids, page, bytes @ ..] = args.as_slice() else {
         return Err(CliError::Usage(
-            "usage: hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>".to_owned(),
+            "usage: hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw"
+                .to_owned(),
         ));
     };
     let (vendor_id, product_id) = parse_vid_pid(ids)?;
@@ -115,7 +134,7 @@ fn hid_feature(args: &[String]) -> Result<String, CliError> {
     let report = parse_hex_bytes(&bytes.join(" "))?;
 
     let all = interfaces()?;
-    let interface = find_interface(&all, vendor_id, product_id, usage_page, usage)?;
+    let interface = find_only_interface(&all, vendor_id, product_id, usage_page, usage)?;
     let mut transport = mygearpanel_win::HidTransport::open(&interface.path)
         .map_err(|err| CliError::Failed(format!("cannot open {}: {err}", interface.path)))?;
 
@@ -133,17 +152,18 @@ fn hid_feature(args: &[String]) -> Result<String, CliError> {
 /// `hid send <VID:PID> <usage_page[:usage]> <hex bytes>`: writes one report
 /// and prints every report that arrives within [`HID_READ_WINDOW`].
 ///
-/// Without a usage, the first collection with the usage page is used; a
-/// usage picks one collection of several (a Logitech receiver has `ff00:0001`
+/// Without a usage, the usage page must fit one collection only; a usage
+/// picks one collection of several (a Logitech receiver has `ff00:0001`
 /// for short and `ff00:0002` for long reports).
 fn hid_send(args: &[String]) -> Result<String, CliError> {
     use std::time::Instant;
 
     use mygearpanel_core::{Error, Transport};
 
-    let [ids, page, bytes @ ..] = args else {
+    let args = allowed_raw_write(args)?;
+    let [ids, page, bytes @ ..] = args.as_slice() else {
         return Err(CliError::Usage(
-            "usage: hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>".to_owned(),
+            "usage: hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw".to_owned(),
         ));
     };
     let (vendor_id, product_id) = parse_vid_pid(ids)?;
@@ -151,7 +171,7 @@ fn hid_send(args: &[String]) -> Result<String, CliError> {
     let report = parse_hex_bytes(&bytes.join(" "))?;
 
     let all = interfaces()?;
-    let interface = find_interface(&all, vendor_id, product_id, usage_page, usage)?;
+    let interface = find_only_interface(&all, vendor_id, product_id, usage_page, usage)?;
     let mut transport = mygearpanel_win::HidTransport::open(&interface.path)
         .map_err(|err| CliError::Failed(format!("cannot open {}: {err}", interface.path)))?;
 
@@ -304,19 +324,6 @@ fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, CliError> {
         .collect()
 }
 
-/// Parses `046d:c54d` into vendor and product id.
-fn parse_vid_pid(text: &str) -> Result<(u16, u16), CliError> {
-    let usage = || {
-        CliError::Usage(format!(
-            "expected VID:PID in hex, like 046d:c54d, got: {text}"
-        ))
-    };
-    let (vid, pid) = text.split_once(':').ok_or_else(usage)?;
-    let vid = u16::from_str_radix(vid, 16).map_err(|_| usage())?;
-    let pid = u16::from_str_radix(pid, 16).map_err(|_| usage())?;
-    Ok((vid, pid))
-}
-
 /// Parses a usage page in hex with an optional usage, like `ff00` or
 /// `ff00:0002`.
 fn parse_usage(text: &str) -> Result<(u16, Option<u16>), CliError> {
@@ -384,6 +391,31 @@ fn find_interface(
                 "no HID interface {vendor_id:04x}:{product_id:04x} with usage page {usage_page:04x} (see `mygearpanel-cli hid list`)"
             ))
         })
+}
+
+/// Like [`find_interface`], but without a usage the usage page must fit one
+/// collection only, so that nothing is written to one that was not meant.
+fn find_only_interface(
+    interfaces: &[HidInterface],
+    vendor_id: u16,
+    product_id: u16,
+    usage_page: u16,
+    usage: Option<u16>,
+) -> Result<&HidInterface, CliError> {
+    let fitting: Vec<HidInterface> = interfaces
+        .iter()
+        .filter(|i| {
+            (i.vendor_id, i.product_id, i.usage_page) == (vendor_id, product_id, usage_page)
+        })
+        .cloned()
+        .collect();
+    if usage.is_none() && fitting.len() > 1 {
+        return Err(CliError::Usage(format!(
+            "usage page {usage_page:04x} fits several collections, add the usage of one:\n{}",
+            format_hid_list(&fitting)
+        )));
+    }
+    find_interface(interfaces, vendor_id, product_id, usage_page, usage)
 }
 
 #[cfg(test)]
@@ -471,17 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_vid_pid_reads_hex_pair() {
-        assert_eq!(parse_vid_pid("046d:C54d"), Ok((0x046d, 0xc54d)));
-    }
-
-    #[test]
-    fn parse_vid_pid_rejects_missing_colon() {
-        assert!(matches!(parse_vid_pid("046dc54d"), Err(CliError::Usage(_))));
-        assert!(matches!(parse_vid_pid("046d:xyz"), Err(CliError::Usage(_))));
-    }
-
-    #[test]
     fn parse_usage_reads_hex_page_and_optional_usage() {
         assert_eq!(parse_usage("ff00"), Ok((0xff00, None)));
         assert_eq!(parse_usage("FF00:0002"), Ok((0xff00, Some(0x0002))));
@@ -539,6 +560,28 @@ mod tests {
         let found = find_interface(&all, 0x046d, 0xc54d, 0xff00, Some(2)).unwrap();
 
         assert_eq!(found.path, "long");
+    }
+
+    #[test]
+    fn find_only_interface_refuses_a_page_that_fits_several() {
+        let mut long = iface(0x046d, 0xc54d, 0xff00, "long");
+        long.usage = 2;
+        let all = [
+            iface(0x046d, 0xc54d, 0xff00, "short"),
+            long,
+            iface(0x046d, 0xc54d, 0xff01, "single"),
+        ];
+        let find = |page, usage| find_only_interface(&all, 0x046d, 0xc54d, page, usage);
+
+        let Err(CliError::Usage(text)) = find(0xff00, None) else {
+            panic!("an unclear collection was taken");
+        };
+        assert!(
+            text.contains("ff00:0001 short") && text.contains("ff00:0002 long"),
+            "{text}"
+        );
+        assert_eq!(find(0xff00, Some(2)).unwrap().path, "long");
+        assert_eq!(find(0xff01, None).unwrap().path, "single");
     }
 
     #[test]

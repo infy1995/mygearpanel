@@ -1,9 +1,9 @@
-//! The light of the ALU104 Onionite from the page to the bytes: the app, the
-//! device worker and the real driver over a keyboard in memory.
+//! The light and the key colors of the ALU104 Onionite from the page to the bytes:
+//! the app, the device worker and the real driver over a keyboard in memory.
 //!
 //! The bytes that the keyboard gives come from
 //! docs/protocols/captures/sonix-alu104-onionite.md, and how it answers a write
-//! from docs/protocols/sonix.md, "Lighting".
+//! from docs/protocols/sonix.md, "Lighting" and "Key colors".
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,7 +21,8 @@ use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::sample::{SampleState, devices_in};
 use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
 use mygearpanel_core::{
-    Connection, Device, Error, Result, Setting, StoredLight, Transport, WaitHandle, is_whole_backup,
+    Connection, Device, Error, KeyColors, PartId, Result, RgbColor, Setting, StoredLight,
+    Transport, WaitHandle, is_whole_backup,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_sonix::{Link, ONIONITE_LIGHT, SonixKeyboard};
@@ -32,9 +33,11 @@ const KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
 const READ_INFO: u8 = 0x10;
 const READ_SETTINGS: u8 = 0x11;
 const READ_LIGHTING: u8 = 0x13;
+const READ_KEY_COLORS: u8 = 0x14;
 const WRITE_LIGHTING: u8 = 0x23;
+const WRITE_KEY_COLORS: u8 = 0x24;
 /// The commands that read the keys, the keys with Fn and the key colors.
-const READ_TABLES: [u8; 3] = [0x12, 0x16, 0x14];
+const READ_TABLES: [u8; 3] = [0x12, 0x16, READ_KEY_COLORS];
 /// No commands.
 const NOTHING: [u8; 0] = [];
 
@@ -89,6 +92,25 @@ impl FakeKeyboard {
         })))
     }
 
+    /// Changes the light with Fn, which the keyboard does not tell.
+    fn press_fn(&self, light: [u8; 16]) {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        memory.blocks.insert(READ_LIGHTING, light.to_vec());
+    }
+
+    /// Returns the records of the key colors that are not dark, and how many do not
+    /// begin with their position.
+    fn key_colors(&self) -> (Vec<[u8; 4]>, usize) {
+        let memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (records, _) = memory.blocks[&READ_KEY_COLORS].as_chunks::<4>();
+        let lit = records.iter().filter(|record| record[1..] != [0; 3]);
+        let without_position = records
+            .iter()
+            .zip(0_u8..)
+            .filter(|(record, position)| record[0] != *position);
+        (lit.copied().collect(), without_position.count())
+    }
+
     /// Lets the keyboard keep `bytes` of the light in its own way from now on.
     fn keep_own(&self, bytes: &[(usize, u8)]) {
         let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -106,10 +128,15 @@ impl FakeKeyboard {
 
     /// Returns the commands since the last call, each only once in a row.
     fn take_commands(&self) -> Vec<u8> {
-        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut commands = std::mem::take(&mut memory.commands);
+        let mut commands = self.take_requests();
         commands.dedup();
         commands
+    }
+
+    /// Returns the command of every request since the last call.
+    fn take_requests(&self) -> Vec<u8> {
+        let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut memory.commands)
     }
 
     /// Returns what was written to the light since the last call.
@@ -128,6 +155,13 @@ impl Transport for FakeKeyboard {
         memory.commands.push(command);
         let data = if let Some(block) = memory.blocks.get(&command) {
             block[offset..offset + data_len].to_vec()
+        } else if command == WRITE_KEY_COLORS {
+            let written = report[9..9 + data_len].to_vec();
+            // It reads back as it was written.
+            if let Some(table) = memory.blocks.get_mut(&READ_KEY_COLORS) {
+                table[offset..offset + data_len].copy_from_slice(&written);
+            }
+            written
         } else {
             assert_eq!(command, WRITE_LIGHTING, "nothing else may be written");
             let written = report[9..9 + data_len].to_vec();
@@ -203,11 +237,11 @@ impl TempDir {
     }
 
     fn settings(&self) -> PathBuf {
-        self.0.join("settings.txt")
+        self.0.join("settings.ini")
     }
 
     fn backup(&self) -> PathBuf {
-        self.0.join("keyboard-backup-0c45-80cc.txt")
+        self.0.join("keyboard-0c45-80cc.bak")
     }
 }
 
@@ -437,4 +471,101 @@ fn light_whose_missing_options_come_back_differently_is_taken_and_can_be_changed
         assert_eq!(run.light().unwrap(), shown);
         assert!(ONIONITE_LIGHT.check(shown.parse().unwrap()).is_ok());
     }
+}
+
+/// Returns the command that gives the keys in `colors` their colors and turns them on.
+fn color_keys(colors: impl IntoIterator<Item = (PartId, RgbColor)>) -> Command {
+    Command::ChangeKeyColors {
+        device: KEY,
+        colors: KeyColors::from_iter(colors),
+        turns_on: true,
+    }
+}
+
+#[test]
+fn chosen_key_colors_are_backed_up_sent_with_the_light_and_read_back() {
+    let dir = TempDir::new("key-colors");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    // The usages of A and Esc on the keyboard, at the positions 49 and 0.
+    let (a, esc) = (PartId(0x04), PartId(0x29));
+    let red = RgbColor::new(0xFF, 0, 0);
+    let blue = RgbColor::new(0, 0, 0xFF);
+    keyboard.take_commands();
+
+    run.send(Command::SetStoredLightInView(Some(KEY)));
+    // The whole table once, in packets of 24 bytes.
+    let is_table = |command: &&u8| **command == READ_KEY_COLORS;
+    let requests = keyboard.take_requests();
+    assert_eq!(requests.iter().filter(is_table).count(), 22);
+    let dark = RgbColor::new(0, 0, 0);
+    let shown = run.view().key_colors.as_ref().unwrap();
+    assert!(shown.iter().count() == 108 && shown.iter().all(|(_, color)| color == dark));
+
+    run.send(color_keys([(a, red), (esc, blue)]));
+
+    // The backup; the table as it is now, the write and the read back; the light as
+    // it is now, for the worker and then for the write, the write and the read back.
+    let [keys, fn_keys, key_colors] = READ_TABLES;
+    let expected = [
+        &[READ_SETTINGS, READ_LIGHTING, keys, fn_keys, key_colors][..],
+        &[WRITE_KEY_COLORS, READ_KEY_COLORS],
+        &[READ_LIGHTING, WRITE_LIGHTING, READ_LIGHTING],
+    ]
+    .concat();
+    let commands = keyboard.take_commands();
+    assert!(commands.starts_with(&expected), "{commands:02x?}");
+    let writes = |commands: &[u8]| commands.iter().filter(|it| **it >= 0x20).count();
+    assert_eq!(writes(&commands), 2);
+    let records = vec![[0, 0, 0, 0xFF], [49, 0xFF, 0, 0]];
+    assert_eq!(keyboard.key_colors(), (records, 0));
+    let rainbow = [
+        0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 5, 3, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [rainbow]);
+    assert_eq!(run.light().unwrap(), "on key_colors 100 3 - rainbow");
+    let shown = run.view().key_colors.as_ref().unwrap();
+    assert_eq!((shown.color(a), shown.color(esc)), (Some(red), Some(blue)));
+    let backup = fs::read_to_string(dir.backup()).unwrap();
+    assert!(is_whole_backup(backup.as_bytes(), &run.view().info));
+
+    // The same colors again: nothing is written while they are shown.
+    run.send(color_keys([(a, red)]));
+    assert_eq!(keyboard.take_writes(), NOTHING);
+
+    // Fn has turned an effect on meanwhile, so only the light is written.
+    keyboard.press_fn(WAVE);
+    run.send(color_keys([(a, red)]));
+    assert_eq!(keyboard.take_writes(), [WRITE_LIGHTING]);
+    assert_eq!(keyboard.take_lights(), [rainbow]);
+
+    // Another color writes the 22 packets of the table once, and no light.
+    run.send(color_keys([(a, blue)]));
+    assert_eq!(keyboard.take_writes(), [WRITE_KEY_COLORS; 22]);
+    assert_eq!(fs::read_to_string(dir.backup()).unwrap(), backup);
+    run.worker.finish();
+    let saved = fs::read_to_string(dir.settings()).unwrap();
+    let light = "0c45:80cc.stored_light = on key_colors 100 3 - rainbow\n";
+    assert_eq!(saved, light, "the colors live in the keyboard");
+}
+
+#[test]
+fn turning_the_key_colors_on_writes_the_light_alone_and_keeps_its_known_color() {
+    let dir = TempDir::new("turn-on");
+    let keyboard = FakeKeyboard::new(WAVE);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    run.choose("off snow 50 4 - 00ccff").unwrap();
+    run.choose("on snow 50 4 - 00ccff").unwrap();
+    run.choose("off snow 50 4 - 00ccff").unwrap();
+    keyboard.take_commands();
+    keyboard.take_lights();
+
+    run.send(color_keys([]));
+
+    assert_eq!(keyboard.take_writes(), [WRITE_LIGHTING]);
+    let written = [
+        0x80, 0x00, 0xCC, 0xFF, 0xFF, 0, 0, 0, 0, 3, 4, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [written]);
+    assert_eq!(run.light().unwrap(), "on key_colors 50 4 - 00ccff");
 }

@@ -12,8 +12,11 @@ follows, and where to find the rest.
   Releases and updates (Velopack): [docs/RELEASING.md](docs/RELEASING.md).
 - Reviewing a pull request or your own branch: follow
   [docs/REVIEWING.md](docs/REVIEWING.md). The skill `mygearpanel-review` starts
-  it; it lies in `.agents/skills/` and `.claude/skills/` (Claude Code), and
-  both files must stay the same.
+  it.
+- Adding a device or extending a driver: the skill `mygearpanel-add-device`
+  starts it.
+- Skills lie in `.agents/skills/` and `.claude/skills/` (Claude Code); both
+  copies of a skill must stay the same.
 - After every change run `scripts/check.ps1` from PowerShell (fmt, clippy,
   test, doc, natively on Windows). Formatting fixes: `scripts/check.ps1 --fix`.
 - Git hooks (`.githooks/`: commit-msg, pre-commit) are installed; never

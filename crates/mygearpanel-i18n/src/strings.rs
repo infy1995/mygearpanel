@@ -349,6 +349,8 @@ pub struct Strings {
     pub setting_sleep: &'static str,
     /// A setting, as named in failure messages: "light effect".
     pub setting_stored_light: &'static str,
+    /// The colors of single keys, as named in failure messages: "key colors".
+    pub setting_key_colors: &'static str,
     /// Every setting at once, as named in failure messages: "settings".
     pub setting_all: &'static str,
     /// A device did not take a value the user chose, with the setting
@@ -363,6 +365,9 @@ pub struct Strings {
     /// A device that connected did not let MyGearPanel set its values: "Could
     /// not take over the settings of the device."
     pub failure_take_control: &'static str,
+    /// Saving pending changes to a device's own memory failed: "Could not save
+    /// the settings on the device."
+    pub failure_save: &'static str,
     /// Why a device failed, after one of the sentences above: "The device
     /// is asleep, off or out of range."
     pub reason_not_connected: &'static str,
@@ -377,7 +382,7 @@ pub struct Strings {
     pub reason_protocol: &'static str,
     /// Why a device failed: "Windows could not talk to the device."
     pub reason_transport: &'static str,
-    /// Why a keyboard was not changed: "The settings of the keyboard could not
+    /// Why a device was not changed: "The settings of the device could not
     /// be saved first, so nothing was changed."
     pub reason_no_backup: &'static str,
     /// The settings file has no place (APPDATA is a Windows folder
@@ -422,6 +427,13 @@ pub struct Strings {
     /// Result of the check when it failed, with the technical reason (in
     /// English): "Could not check for updates: no internet connection".
     pub update_failed: fn(&str) -> String,
+    /// Message box when the app cannot start or must stop, with the reason, which
+    /// may be in English: "MyGearPanel cannot run:" and the reason in a new line.
+    pub cannot_run: fn(&str) -> String,
+    /// Message box when the app is started while one that runs as administrator is
+    /// there: "MyGearPanel already runs as administrator, so its window cannot be
+    /// shown from here. Open it with its icon near the clock."
+    pub runs_as_administrator: &'static str,
     /// Button after a check found a newer version; it downloads and installs
     /// that version and restarts the app: "Update and restart".
     pub update_and_restart: &'static str,
@@ -757,6 +769,10 @@ pub struct Strings {
     pub group_letters: &'static str,
     /// Button that picks the arrow keys: "Arrows".
     pub group_arrows: &'static str,
+    /// Button that picks the keys F1 to F12: "F keys".
+    pub group_function_keys: &'static str,
+    /// Button that picks the digits above the letters, not the number pad: "Digits".
+    pub group_digits: &'static str,
     /// Button that picks the lights around a keyboard: "Edge".
     pub group_edge: &'static str,
     /// Explains how to color single keys on the drawing of a keyboard.
@@ -916,9 +932,27 @@ pub struct Strings {
     /// Note on the page of a keyboard whose light has one color, but nobody knows
     /// which. Only the colors can be used then.
     pub stored_color_unknown: &'static str,
-    /// Note on the page of a keyboard that shows the colors its user gave to single
-    /// keys.
+    /// Note beside the effects of a keyboard that shows the colors of its single keys
+    /// now. "Colors" is [`Self::effect_colors`].
     pub stored_key_colors: &'static str,
+    /// Start of the note beside the colors of single keys while the keyboard shows
+    /// the effect with this name in place of them.
+    pub stored_shows_effect: fn(&str) -> String,
+    /// Start of the same note while the light is off.
+    pub stored_shows_nothing: &'static str,
+    /// Start of the same note while the keyboard shows a light that the app does not
+    /// know.
+    pub stored_shows_unknown: &'static str,
+    /// After one of the three sentences before: when the keyboard shows the colors on
+    /// the drawing. [`Self::turn_on`] stands beside it.
+    pub stored_colors_wait: &'static str,
+    /// In place of that sentence while every key is dark, without the button.
+    pub stored_no_colors: &'static str,
+    /// After these sentences if the effect shown now has one color, but nobody knows
+    /// which.
+    pub stored_color_lost: &'static str,
+    /// Button beside that note: the keyboard shows the colors of its keys.
+    pub turn_on: &'static str,
     /// Note on the page of a keyboard that shows an effect which the app does not
     /// know.
     pub stored_light_unknown: &'static str,
@@ -953,9 +987,9 @@ pub struct Strings {
     pub wave_rainbow: &'static str,
     /// A wave, a spiral, an aurora or the music in two colors that the user picks.
     pub wave_two_colors: &'static str,
-    /// Caption of the color of an effect with one, and the first of two.
+    /// The first color of an effect with two.
     pub effect_color: &'static str,
-    /// Caption of the second color of an effect with two.
+    /// The second color of an effect with two.
     pub effect_second_color: &'static str,
     /// Caption of the color that a heat map gives to seldom pressed keys.
     pub color_of_rare_keys: &'static str,
@@ -1009,16 +1043,14 @@ pub struct Strings {
     /// Lighting mode that sets one solid RGB color across the keyboard:
     /// "Static color".
     pub lighting_static: &'static str,
-    /// Caption above the preset color swatches: "Preset colors".
+    /// Name of the row of preset color swatches: "Preset colors".
     pub lighting_presets: &'static str,
+    /// Name of the row of colors that the user chose last.
+    pub lighting_last_colors: &'static str,
     /// Caption above the brightness slider: "Brightness".
     pub lighting_brightness: &'static str,
-    /// Caption above the red RGB channel slider: "Red".
-    pub lighting_red: &'static str,
-    /// Caption above the green RGB channel slider: "Green".
-    pub lighting_green: &'static str,
-    /// Caption above the blue RGB channel slider: "Blue".
-    pub lighting_blue: &'static str,
+    /// Name of the color black among the preset colors: "Off".
+    pub color_off: &'static str,
     /// Explanation of the keyboard lighting: "Onboard leaves the
     /// keyboard's own lighting profile untouched. Brightness scales the static
     /// color."

@@ -200,6 +200,7 @@ examples the software ID is `x` (any of 1..15), the feature index `ii`
     levels), `[1]` level bits (bit 0 critical, 1 low, 2 good, 3 full),
     `[2]` charging status (0 discharging, 1 charging, 2 charging slowly,
     3 full, 4 error), `[3]` external power present.
+    A charge of 0 without the critical bit counts as unknown.
   - Source: [S2][S7]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (`5b 08 00 00`: 91 %,
     full, discharging, on the receiver; `5b 08 01 01` over the cable:
     charging, external power).
@@ -284,6 +285,8 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   because the device's own rejection of 0 is the strongest evidence.
   Confirmed for 1 and 2: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (set 1,
   getDpi `[9]` read 1; set 2, read 2). 3 is not yet tried.
+  A mouse whose capabilities have no lift-off flag gets the byte back that getDpi
+  gave, whatever it is; no such mouse was tried.
 - **Lift-off distance and surface mode**: G HUB (Polish UI) shows this
   setting as "Odległość czujnika od powierzchni (LOD)" and says it applies
   only when the surface mode is not Automatic. MyGearPanel's lift-off writes
@@ -572,11 +575,13 @@ number for 4000 and 8000 Hz, so there is none in the table.
   single flag, which is how Solaar handles this mouse [S5]. MyGearPanel only
   switches to host mode and then uses the 0x2202 and 0x8061 functions; it
   never writes profile memory. Cost: the values are not stored in the mouse,
-  so MyGearPanel sends them again on every connect. On exit MyGearPanel leaves
+  so the app sends them again on every connect. Reading changes nothing: the
+  switch comes right before a value is sent, and the app also makes it when it
+  finds the mouse or the mouse reconnects. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
 - **First run on a mouse in onboard mode.** With no saved settings MyGearPanel
-  reads the mouse's current values and saves them, but the driver switches
-  to host mode while it connects, so it reads them after the switch.
+  reads the mouse's current values and saves them, but it switches
+  to host mode first, so it reads them after the switch.
   Whether getDpi and getRate give the active onboard profile's values or
   the host-mode values is not known, so the first saved values may differ
   from what the mouse used in onboard mode. Reading them before the switch

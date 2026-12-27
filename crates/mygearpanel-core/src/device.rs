@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, InputEvent, KeyboardLayout, Result, Setting,
-    SettingKind, WaitHandle,
+    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyColors,
+    KeyboardLayout, Result, Setting, SettingKind, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -16,6 +16,18 @@ pub enum DeviceKind {
     Keyboard,
     /// A headset.
     Headset,
+}
+
+impl DeviceKind {
+    /// Returns the kind as one lower case word, for the names of files.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mouse => "mouse",
+            Self::Keyboard => "keyboard",
+            Self::Headset => "headset",
+        }
+    }
 }
 
 /// Static information that identifies a device.
@@ -51,6 +63,8 @@ pub enum DeviceEvent {
     Disconnected,
     /// The battery state changed.
     Battery(Battery),
+    /// The battery state changed, but the device does not tell the charge.
+    BatteryUnknown,
     /// A setting changed on the device itself (for example the microphone
     /// mute button on a headset).
     SettingChanged(Setting),
@@ -129,15 +143,16 @@ pub trait Device {
     /// if talking to the device fails.
     fn read(&mut self, kind: SettingKind) -> Result<Option<Setting>>;
 
-    /// Reads the battery, or `None` if the device has none.
+    /// Reads the battery, or `None` if the device has none or does not tell its
+    /// charge; [`Capabilities::battery`] tells the two apart.
     ///
     /// # Errors
     ///
     /// Returns a transport/protocol error if talking to the device fails.
     fn battery(&mut self) -> Result<Option<Battery>>;
 
-    /// Makes the device take its settings from the computer again after a
-    /// reconnect, before saved settings are sent.
+    /// Makes the device take its settings from the computer, before saved
+    /// settings are sent: when it is found and after a reconnect.
     ///
     /// Some devices fall back to settings stored in themselves when they
     /// wake up (a Logitech mouse returns to onboard mode). The default does
@@ -225,6 +240,24 @@ pub trait Device {
         true
     }
 
+    /// Tells whether changes sent to the device have not been saved in its
+    /// own memory yet and wait for [`Self::save_changes`]. The default is
+    /// `false`: every change is already saved or lives only while the device
+    /// runs.
+    fn has_unsaved_changes(&self) -> bool {
+        false
+    }
+
+    /// Writes pending changes to the device's own memory, if any wait
+    /// ([`Self::has_unsaved_changes`]). The default does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn save_changes(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Reads what the device has stored in the blocks that this driver knows how
     /// to write, as text for a file ([`backup_text`](crate::backup_text)). What
     /// the device does not give back, or the driver does not read, is missing;
@@ -242,6 +275,30 @@ pub trait Device {
         Ok(None)
     }
 
+    /// Asks the device for the curve that `equalizer` uses now, as text for
+    /// [`Self::set_custom_curve`], if a preset would overwrite it for good: it is
+    /// none of the presets, and the device does not keep it anywhere else. The
+    /// default is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn custom_curve(&mut self, _equalizer: Equalizer) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Makes `equalizer` use `curve`, a text that [`Self::custom_curve`] returned
+    /// for a device of the same model. By default it is not supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`](crate::Error::InvalidValue) if `curve` is
+    /// not such a text, and nothing is sent then. Returns a transport/protocol
+    /// error if talking to the device fails.
+    fn set_custom_curve(&mut self, equalizer: Equalizer, _curve: &str) -> Result<()> {
+        Err(Error::UnsupportedSetting(equalizer.preset_kind()))
+    }
+
     /// Tells, without asking the device, whether [`Self::backup`] has something
     /// to save. The caller uses it when there is no time to read a backup. The
     /// default is `false`.
@@ -254,6 +311,34 @@ pub trait Device {
     /// has it. The default is `None`.
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
         None
+    }
+
+    /// Reads the colors of single keys that a keyboard stores
+    /// ([`StoredEffects::key_colors`](crate::StoredEffects::key_colors)): one for
+    /// every part of its [layout](Self::keyboard_layout), black for a dark one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if the device stores none, which is the
+    /// default, or a transport/protocol error if talking to it fails.
+    fn key_colors(&mut self) -> Result<KeyColors> {
+        Err(no_key_colors())
+    }
+
+    /// Changes the stored colors of the parts in `colors` and keeps those of all
+    /// others. Nothing is written if they have these colors already; a part for which
+    /// the device holds no color has none, not even black. What the light shows is
+    /// not changed: it shows them only in the effect
+    /// [`StoredEffect::KeyColors`](crate::StoredEffect::KeyColors).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if the device does
+    /// not have one of the parts or stores no colors, which is the default.
+    /// Returns a transport/protocol error if talking to it fails; it may have
+    /// taken a part of the colors then.
+    fn change_key_colors(&mut self, _colors: &KeyColors) -> Result<()> {
+        Err(no_key_colors())
     }
 
     /// Returns the control over the lights of the device, and over what else it
@@ -274,12 +359,32 @@ pub trait Device {
     /// Tells whether the device answers nothing while it sleeps, and reports
     /// [`DeviceEvent::Connected`] every time it wakes up, also when it did not
     /// report that it fell asleep. After a request without an answer the caller
-    /// then keeps the device open and asks it nothing until that report. Only
-    /// for a device that surely reports it, because nothing else brings it back.
+    /// then keeps the device open and asks it nothing that it would have to wait for
+    /// until that report. If the report [can be missing](Self::can_miss_waking), the
+    /// device must say so, because nothing else brings it back.
     /// The default is `false`: a device without an answer is asked again by its
     /// [schedule](Self::ask_schedule), or looked for if it has none.
     fn reports_waking(&self) -> bool {
         false
+    }
+
+    /// Tells whether the report of a device that [reports waking](Self::reports_waking)
+    /// can be missing. The caller then [asks it](Self::ask_if_awake) now and then while
+    /// the user sees it. The default is `false`.
+    fn can_miss_waking(&self) -> bool {
+        false
+    }
+
+    /// Asks a device that [can miss a report](Self::can_miss_waking) whether it is
+    /// awake after all. It must not wait for the answer, which comes as
+    /// [`DeviceEvent::Heard`]: a device that sleeps gives none. The default asks
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the question cannot be sent.
+    fn ask_if_awake(&mut self) -> Result<()> {
+        Ok(())
     }
 
     /// Returns how often the device wants to be asked for its battery, or `None`
@@ -342,5 +447,12 @@ pub trait Device {
     /// the driver is connected itself. The default is `false`.
     fn is_waiting(&self) -> bool {
         false
+    }
+}
+
+/// Returns the error of a device that stores no colors of single keys.
+fn no_key_colors() -> Error {
+    Error::Protocol {
+        message: "the device stores no key colors".to_owned(),
     }
 }

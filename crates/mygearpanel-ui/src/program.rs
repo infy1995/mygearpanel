@@ -21,7 +21,9 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Adjust, Area, Draft, Edit, Element, Identity, Interaction, Pick, WidgetId};
+use crate::element::{
+    Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, WidgetId,
+};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 use crate::widget::ScrollBar;
@@ -52,7 +54,7 @@ pub enum InputEvent {
     /// it and send nothing, as no release will follow.
     PointerCancelled,
     /// The window lost the keyboard focus: like
-    /// [`InputEvent::PointerCancelled`], and digits typed into a number
+    /// [`InputEvent::PointerCancelled`], and digits typed into a
     /// field are dropped, not sent.
     FocusLost,
     /// The mouse wheel turned by `notches` (positive scrolls up).
@@ -79,7 +81,7 @@ pub enum Key {
     BackTab,
     /// Enter: click the focused element, or use the number typed into it.
     Activate,
-    /// Space: click the focused element; a number field ignores it.
+    /// Space: click the focused element; a typed field ignores it.
     Space,
     /// Escape: remove the keyboard focus.
     Escape,
@@ -101,7 +103,7 @@ pub enum Key {
     Home,
     /// End: the end of the focused slider.
     End,
-    /// Backspace: removes the last typed digit of the focused number field.
+    /// Backspace: removes the last typed digit of the focused typed field.
     Backspace,
 }
 
@@ -214,6 +216,32 @@ struct HeldBar {
     grip: f32,
 }
 
+/// An element under the mouse as the button went down on it.
+#[derive(Debug, Clone, Copy)]
+struct Aim {
+    id: WidgetId,
+    identity: Option<Identity>,
+    rect: Rect,
+}
+
+/// Where an element went that its own press moved (see [`Program::press`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Moved {
+    from: Rect,
+    to: Rect,
+}
+
+impl Moved {
+    /// Returns the place in the element now that was at `point` before.
+    fn follow(&self, point: Point) -> Point {
+        let Self { from, to } = self;
+        Point::new(
+            to.x + (point.x - from.x) * to.width / from.width,
+            to.y + (point.y - from.y) * to.height / from.height,
+        )
+    }
+}
+
 /// A model with its update and view functions and the current UI state.
 pub struct Program<Model, Msg> {
     model: Model,
@@ -231,9 +259,15 @@ pub struct Program<Model, Msg> {
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
+    /// Set while the pressed element is not under the mouse, because its press moved
+    /// it.
+    moved: Option<Moved>,
     /// The number of the region whose scroll bar is under the mouse.
     hovered_bar: Option<usize>,
     held_bar: Option<HeldBar>,
+    /// The drag of an element with [`Element::on_drag`], kept here as the
+    /// element may be gone when it ends.
+    drag_start: Option<DragStart<Msg>>,
     hint: Option<Hint>,
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
@@ -263,8 +297,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             interaction: Interaction::default(),
             focused: None,
             pressed_at: None,
+            moved: None,
             hovered_bar: None,
             held_bar: None,
+            drag_start: None,
             hint: None,
             time: Duration::ZERO,
             next_picture: None,
@@ -320,59 +356,24 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     return self.drag_bar(bar, point, text);
                 }
                 let dragged = self.drag_to(point);
+                if dragged {
+                    self.preview(text);
+                }
                 self.update_hover() || dragged
             }
             InputEvent::PointerLeft => {
                 self.pointer = None;
                 self.update_hover()
             }
-            InputEvent::PointerPressed(point) => {
-                self.pointer = Some(point);
-                if let Some(region) = self.bar_at(point) {
-                    self.press_bar(region, point, text);
-                    return true;
-                }
-                // Pressing anywhere but the field being typed into is
-                // leaving it: the typed number is used first.
-                if self.root.hit_test(point) != self.focused {
-                    self.commit_draft(text);
-                }
-                if !self.is_on_popup(point) {
-                    self.close_popup(text);
-                }
-                self.focused = None;
-                self.interaction.pressed = self.root.hit_test(point);
-                self.interaction.drag = self.interaction.pressed.and_then(|id| {
-                    let fraction = self.root.track_fraction(id, point, &self.theme)?;
-                    Some((id, fraction))
-                });
-                self.interaction.area = self.interaction.pressed.and_then(|id| {
-                    let from = self.root.position_in(id, point)?;
-                    let area = Area { from, to: from };
-                    self.root.is_pickable(id).then_some((id, area))
-                });
-                // Pressing one of these focuses it, so the keys work on it
-                // after the click.
-                self.focused = self.interaction.drag.map(|(id, _)| id).or_else(|| {
-                    self.interaction
-                        .pressed
-                        .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
-                });
-                self.pressed_at = self
-                    .interaction
-                    .pressed
-                    .and_then(|id| self.content_rect(id));
-                self.update_hover();
-                true
-            }
+            InputEvent::PointerPressed(point) => self.press(point, text),
             InputEvent::PointerCancelled => {
                 let was_active = self.is_pressing();
-                self.forget_press();
+                self.cancel_press(text);
                 was_active
             }
             InputEvent::FocusLost => {
                 let was_active = self.is_pressing();
-                self.forget_press();
+                self.cancel_press(text);
                 self.drop_draft() || was_active
             }
             InputEvent::PointerReleased(point) => {
@@ -382,16 +383,21 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     return true;
                 }
                 self.drag_to(point);
+                // The release has the last word, also if its change takes the
+                // element away.
+                let start = self.drag_start.take();
                 let pressed = self.interaction.pressed.take();
+                let clicked = pressed.filter(|&id| self.is_on_pressed(id, point));
                 self.pressed_at = None;
-                if let Some((id, area)) = self.interaction.area.take() {
+                self.moved = None;
+                if let Some(start) = start {
+                    self.release_previewed(&start, text);
+                } else if let Some((id, area)) = self.interaction.area.take() {
                     self.pick(id, Pick::Area(area), text);
                 } else if let Some((id, fraction)) = self.interaction.drag.take() {
                     // The one message of a drag: its final position.
                     self.adjust(id, Adjust::To(fraction), text);
-                } else if let Some(id) = pressed
-                    && self.root.hit_test(point) == Some(id)
-                {
+                } else if let Some(id) = clicked {
                     self.click(id, text);
                 }
                 self.update_hover();
@@ -404,20 +410,120 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let before = self.scroll_of(region);
                 self.scroll_to(region, before - notches * WHEEL_STEP, text);
                 // The track moved under the mouse.
-                if let Some(point) = self.pointer {
-                    self.drag_to(point);
-                }
+                let dragged = self.pointer.is_some_and(|point| self.drag_to(point));
                 self.hold_bar_again();
                 let scrolled = (self.scroll_of(region) - before).abs() > f32::EPSILON;
                 if scrolled {
                     self.close_popup(text);
                 }
-                scrolled
+                let previewed = scrolled && dragged && self.preview(text);
+                scrolled || previewed
             }
             InputEvent::Key(key) => self.handle_key(key, text),
             InputEvent::KeyRepeat(key) => !self.ignores_repeat(key) && self.handle_key(key, text),
             InputEvent::Text(character) => self.type_character(character),
         }
+    }
+
+    /// Takes the main mouse button going down at `point`; returns whether the
+    /// window must be painted again.
+    ///
+    /// It counts for the element that stands there as the button goes down. The press
+    /// first uses a number typed elsewhere and closes the popup, and both can change
+    /// the page. If that moves the element, the mouse holds it as if it had not moved,
+    /// until the button is let go: a release where the element stood is a click, and a
+    /// drag goes on from the value that was under the mouse. If the element is gone or
+    /// disabled then, the press does nothing.
+    fn press(&mut self, point: Point, text: &mut dyn TextMeasure) -> bool {
+        self.pointer = Some(point);
+        // A drag that never got its release.
+        if self.drag_start.is_some() {
+            self.cancel_press(text);
+        }
+        if let Some(region) = self.bar_at(point) {
+            self.press_bar(region, point, text);
+            return true;
+        }
+        // Pressing anywhere but the field being typed into is
+        // leaving it: the typed number is used first.
+        let aim = self.aim_at(point);
+        if aim.map(|aim| aim.id) != self.focused {
+            self.commit_draft(text);
+        }
+        if !self.is_on_popup(point) {
+            self.close_popup(text);
+        }
+        self.focused = None;
+        let pressed = aim.and_then(|aim| Some((aim, self.find_aimed(&aim)?)));
+        self.interaction.pressed = pressed.map(|(_, id)| id);
+        self.moved = pressed.and_then(|(aim, id)| {
+            let (from, to) = (aim.rect, self.root.find(id)?.rect());
+            (!same_place(from, to)).then_some(Moved { from, to })
+        });
+        let point = self.place_of(point);
+        self.interaction.drag = self.interaction.pressed.and_then(|id| {
+            let fraction = self.root.track_fraction(id, point, &self.theme)?;
+            Some((id, fraction))
+        });
+        self.interaction.area = self.interaction.pressed.and_then(|id| {
+            let from = self.root.position_in(id, point, &self.theme)?;
+            let area = Area { from, to: from };
+            self.root.is_pickable(id).then_some((id, area))
+        });
+        // Pressing one of these focuses it, so the keys work on it
+        // after the click.
+        self.focused = self.interaction.drag.map(|(id, _)| id).or_else(|| {
+            self.interaction
+                .pressed
+                .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
+        });
+        self.pressed_at = self
+            .interaction
+            .pressed
+            .and_then(|id| self.content_rect(id));
+        self.drag_start = self.dragged().and_then(|id| self.root.drag_start(id));
+        self.update_hover();
+        self.preview(text);
+        true
+    }
+
+    /// Returns the element that a press at `point` is for.
+    fn aim_at(&self, point: Point) -> Option<Aim> {
+        let id = self.root.hit_test(point)?;
+        Some(Aim {
+            id,
+            identity: self.root.identity(id),
+            rect: self.root.find(id)?.rect(),
+        })
+    }
+
+    /// Returns the element of `aim` in the tree that is there now; `None` if it is
+    /// gone or disabled. One without a key counts only where it stood.
+    fn find_aimed(&self, aim: &Aim) -> Option<WidgetId> {
+        let stayed = || {
+            let element = self.root.find(aim.id)?;
+            let is_same = self.root.identity(aim.id) == aim.identity;
+            (is_same && same_place(element.rect(), aim.rect)).then_some(aim.id)
+        };
+        let named = aim.identity.and_then(|name| self.root.find_identity(name));
+        let id = named.or_else(stayed)?;
+        self.root.clickable_ids().contains(&id).then_some(id)
+    }
+
+    /// Returns where the mouse at `point` is for the pressed element, which may have
+    /// moved away from under it (see [`Program::press`]).
+    fn place_of(&self, point: Point) -> Point {
+        self.moved.map_or(point, |moved| moved.follow(point))
+    }
+
+    /// Returns whether the mouse at `point` is on the pressed element `id`.
+    fn is_on_pressed(&self, id: WidgetId, point: Point) -> bool {
+        if self.moved.is_none() {
+            return self.root.hit_test(point) == Some(id);
+        }
+        // It may be out of view where it stands now.
+        let element = self.root.find(id);
+        element.is_some_and(|element| element.rect().contains(self.place_of(point)))
     }
 
     /// Updates the model with `msg` and rebuilds the tree.
@@ -449,7 +555,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .draft
             .filter(|&(id, _)| Some(id) == before)
             .and_then(|(_, draft)| Some((self.focused?, draft)));
-        self.settle();
+        self.settle(text);
     }
 
     /// Returns the element whose popup opens when the mouse has rested on it for
@@ -598,7 +704,49 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.interaction.drag = None;
         self.interaction.area = None;
         self.pressed_at = None;
+        self.moved = None;
         self.held_bar = None;
+    }
+
+    /// Ends the press without a release: a drag that previews tells the app.
+    fn cancel_press(&mut self, text: &mut dyn TextMeasure) {
+        self.forget_press();
+        if let Some(start) = self.drag_start.take() {
+            self.dispatch(start.cancelled, text);
+        }
+    }
+
+    /// Ends a drag with previews at its release: one message, the change from
+    /// where it started or, when there is none, `cancelled`.
+    fn release_previewed(&mut self, start: &DragStart<Msg>, text: &mut dyn TextMeasure) {
+        let area = self.interaction.area.take();
+        let drag = self.interaction.drag.take();
+        let change = match area {
+            Some((_, area)) => start.pick(Pick::Area(area)),
+            None => drag.and_then(|(_, fraction)| start.adjustment(Adjust::To(fraction))),
+        };
+        self.dispatch(change.unwrap_or_else(|| start.cancelled.clone()), text);
+    }
+
+    /// Returns the element being dragged along, or across which a frame is
+    /// being drawn.
+    fn dragged(&self) -> Option<WidgetId> {
+        let area = self.interaction.area.map(|(id, _)| id);
+        area.or_else(|| self.interaction.drag.map(|(id, _)| id))
+    }
+
+    /// Tells the app where the drag is; returns whether there was a message.
+    fn preview(&mut self, text: &mut dyn TextMeasure) -> bool {
+        let along = |(id, fraction)| (id, Drag::Along(fraction));
+        let at = |(id, area): (WidgetId, Area)| (id, Drag::At(area.to));
+        let msg = (self.interaction.area.map(at))
+            .or_else(|| self.interaction.drag.map(along))
+            .and_then(|(id, drag)| self.root.drag_preview(id, drag));
+        let has_msg = msg.is_some();
+        if let Some(msg) = msg {
+            self.dispatch(msg, text);
+        }
+        has_msg
     }
 
     /// Returns whether the mouse button holds something.
@@ -702,11 +850,6 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             Key::Up => Pick::Move(0, -1),
             Key::Down => Pick::Move(0, 1),
             Key::Activate | Key::Space => Pick::Toggle,
-            // First the frame being drawn goes, then what was picked before.
-            Key::Escape if self.interaction.area.is_some() => {
-                self.forget_press();
-                return Some(true);
-            }
             Key::Escape => return self.pick(id, Pick::Clear, text).then_some(true),
             Key::Tab
             | Key::BackTab
@@ -723,8 +866,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Moves the dragged element's position, or the corner of the frame being
     /// drawn, to `point`; returns whether there is a drag to repaint.
     fn drag_to(&mut self, point: Point) -> bool {
+        let point = self.place_of(point);
         if let Some((id, area)) = self.interaction.area {
-            if let Some(to) = self.root.position_in(id, point) {
+            if let Some(to) = self.root.position_in(id, point, &self.theme) {
                 self.interaction.area = Some((id, Area { to, ..area }));
             }
             return true;
@@ -743,9 +887,12 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused.filter(|&id| self.root.is_editable(id))
     }
 
-    /// Adds a typed digit to the focused number field; returns whether it
-    /// changed.
+    /// Adds a typed digit to the focused field; returns whether it changed.
     fn type_character(&mut self, character: char) -> bool {
+        // Tab may have gone to a field during a drag, which has the keyboard.
+        if self.dragged().is_some() {
+            return false;
+        }
         let Some(id) = self.focused_field() else {
             return false;
         };
@@ -793,9 +940,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
     }
 
-    /// Handles a key on the focused number field `id`.
+    /// Handles a key on the focused field `id`.
     fn handle_field_key(&mut self, id: WidgetId, key: Key, text: &mut dyn TextMeasure) -> bool {
         let step = match key {
+            // Nothing to step, and the typed digits stay.
+            Key::Up | Key::Down if !self.root.takes_steps(id) => return false,
             Key::Up => 1,
             Key::Down => -1,
             Key::Backspace => {
@@ -870,6 +1019,18 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
+        // A drag has the keyboard: Escape ends it and does nothing else, and
+        // no key changes a value beside it.
+        if self.dragged().is_some() {
+            if key == Key::Escape {
+                self.cancel_press(text);
+                return true;
+            }
+            let is_click = matches!(key, Key::Activate | Key::Space);
+            if key.adjust().is_some() || is_click || key == Key::Backspace {
+                return false;
+            }
+        }
         if matches!(key, Key::Escape | Key::Tab | Key::BackTab) {
             let had_popup = self.close_popup(text) | self.end_hint();
             if had_popup && key == Key::Escape {
@@ -912,7 +1073,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     None => unfocused,
                 }
             }
-            // Backspace only edits a number field (handled above). The
+            // Backspace only edits a typed field (handled above). The
             // others are unreachable: `Key::adjust` took them above. Listed
             // so a new key must be handled here or there.
             Key::Backspace
@@ -994,7 +1155,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Lays the same tree out again, e.g. after scrolling.
     fn relayout(&mut self, text: &mut dyn TextMeasure) {
         self.place(text);
-        self.settle();
+        self.settle(text);
     }
 
     /// Lays the tree out for the viewport and scroll position.
@@ -1018,7 +1179,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Drops the focus, typed digits and mouse press whose element is gone
     /// after a layout, and finds the hovered element again.
-    fn settle(&mut self) {
+    fn settle(&mut self, text: &mut dyn TextMeasure) {
         let clickable = self.root.clickable_ids();
         self.focused = self.focused.filter(|id| clickable.contains(id));
         // Typed digits stay only while their field keeps the focus.
@@ -1038,8 +1199,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     .zip(self.pressed_at)
                     .is_none_or(|(now, before)| !same_place(now, before))
         });
-        if moved {
-            self.forget_press();
+        // Something else may have taken the place of an element that previews.
+        let replaced = (self.dragged().zip(self.drag_start.as_ref()))
+            .is_some_and(|(id, start)| !self.root.is_dragged_from(id, start));
+        if moved || replaced {
+            self.cancel_press(text);
         }
         if let Some(held) = self.held_bar {
             let bars = self.bars();
@@ -1183,7 +1347,7 @@ mod tests {
 
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
-    use crate::element::{Draw, Length, State};
+    use crate::element::{Align, Draw, Length, State};
     use crate::theme::Space;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2335,5 +2499,574 @@ mod tests {
     #[test]
     fn next_focus_without_clickable_elements_is_none() {
         assert_eq!(next_focus(&[], None, false), None);
+    }
+
+    /// What a drag tells the app (see [`Element::on_drag`]).
+    mod drags {
+        use super::*;
+        use crate::element::{Adjust, Drag, Pick};
+        use crate::widget::Slider;
+
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Msg {
+            Preview(Drag),
+            Change(Drag),
+            Cancelled,
+            LeftPage,
+            Show(Shape),
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Kind {
+            Slider,
+            Pick,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Shape {
+            Alone,
+            /// Another element before the dragged one, which keeps its place.
+            Renumbered,
+            Removed,
+            /// A button where the dragged element was, with its number.
+            Replaced,
+            /// Another element that previews, in the same place.
+            OtherKey,
+        }
+
+        struct Board {
+            shape: Shape,
+            sent: Vec<Msg>,
+        }
+
+        const BOTH: [Kind; 2] = [Kind::Slider, Kind::Pick];
+
+        fn target(kind: Kind, previews: bool) -> Element<Msg> {
+            let block = Element::leaf(Block)
+                .key("target")
+                .width(Length::Fill)
+                .height(Length::Fixed(40.0));
+            let block = match kind {
+                Kind::Slider => block.on_adjust(|adjust| {
+                    let fraction = match adjust {
+                        Adjust::To(fraction) => fraction,
+                        _ => -1.0,
+                    };
+                    Some(Msg::Change(Drag::Along(fraction)))
+                }),
+                Kind::Pick => block.on_pick(|pick| {
+                    let point = match pick {
+                        Pick::Area(area) => area.to,
+                        _ => Point::new(-1.0, -1.0),
+                    };
+                    Some(Msg::Change(Drag::At(point)))
+                }),
+            };
+            if previews {
+                block.on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled)
+            } else {
+                block
+            }
+        }
+
+        fn program(kind: Kind, previews: bool) -> (Program<Board, Msg>, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let board = Board {
+                shape: Shape::Alone,
+                sent: Vec::new(),
+            };
+            let update = |board: &mut Board, msg| match msg {
+                Msg::Show(shape) => board.shape = shape,
+                msg => board.sent.push(msg),
+            };
+            let view = move |board: &Board| {
+                let first = Element::leaf(Block)
+                    .height(Length::Fixed(0.0))
+                    .on_click(Msg::LeftPage);
+                let children = match board.shape {
+                    Shape::Alone => vec![target(kind, previews)],
+                    Shape::Renumbered => vec![first, target(kind, previews)],
+                    Shape::Removed => vec![],
+                    Shape::OtherKey => vec![target(kind, previews).key("other")],
+                    Shape::Replaced => vec![
+                        Element::leaf(Block)
+                            .width(Length::Fill)
+                            .height(Length::Fixed(40.0))
+                            .on_click(Msg::LeftPage),
+                    ],
+                };
+                Element::column(children).on_escape(Msg::LeftPage)
+            };
+            let mut program = Program::new(board, update, view, Theme::dark());
+            program.resize(Size::new(100.0, 100.0), &mut text);
+            (program, text)
+        }
+
+        /// The value of `kind` with the mouse at `x`, half way down.
+        fn at(kind: Kind, x: f32) -> Drag {
+            match kind {
+                Kind::Slider => Drag::Along(x / 100.0),
+                Kind::Pick => Drag::At(Point::new(x / 100.0, 0.5)),
+            }
+        }
+
+        fn press(x: f32) -> InputEvent {
+            InputEvent::PointerPressed(Point::new(x, 20.0))
+        }
+
+        fn moved(x: f32) -> InputEvent {
+            InputEvent::PointerMoved(Point::new(x, 20.0))
+        }
+
+        fn release(x: f32) -> InputEvent {
+            InputEvent::PointerReleased(Point::new(x, 20.0))
+        }
+
+        /// Presses at 25, lets `interrupt` happen and releases at 50; returns
+        /// what the app was told after the preview of the press.
+        fn interrupted(
+            kind: Kind,
+            interrupt: impl FnOnce(&mut Program<Board, Msg>, &mut RecordingCanvas),
+        ) -> Vec<Msg> {
+            let (mut program, mut text) = program(kind, true);
+            program.handle(press(25.0), &mut text);
+            interrupt(&mut program, &mut text);
+            program.handle(release(50.0), &mut text);
+            let mut sent = program.model().sent.clone();
+            assert_eq!(sent.remove(0), Msg::Preview(at(kind, 25.0)), "{kind:?}");
+            sent
+        }
+
+        #[test]
+        fn program_drag_previews_the_press_and_every_move_and_changes_once() {
+            for kind in BOTH {
+                let (mut program, mut text) = program(kind, true);
+                for event in [press(25.0), moved(50.0), moved(75.0), release(75.0)] {
+                    assert!(program.handle(event, &mut text));
+                }
+                program.handle(moved(10.0), &mut text);
+                let expected = [
+                    Msg::Preview(at(kind, 25.0)),
+                    Msg::Preview(at(kind, 50.0)),
+                    Msg::Preview(at(kind, 75.0)),
+                    Msg::Change(at(kind, 75.0)),
+                ];
+                assert_eq!(program.model().sent, expected, "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn program_drag_ended_by_escape_is_cancelled_and_nothing_else_happens() {
+            for kind in BOTH {
+                let sent = interrupted(kind, |program, text| {
+                    assert!(program.handle(InputEvent::Key(Key::Escape), text));
+                });
+                assert_eq!(sent, [Msg::Cancelled], "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn program_drag_ignores_the_keys_that_change_a_value() {
+            let keys = [
+                Key::Left,
+                Key::Right,
+                Key::Up,
+                Key::Down,
+                Key::PageUp,
+                Key::PageDown,
+                Key::Home,
+                Key::End,
+                Key::Activate,
+                Key::Space,
+                Key::Backspace,
+            ];
+            for kind in BOTH {
+                let sent = interrupted(kind, |program, text| {
+                    for key in keys {
+                        assert!(!program.handle(InputEvent::Key(key), text), "{key:?}");
+                        assert!(!program.handle(InputEvent::KeyRepeat(key), text));
+                    }
+                });
+                assert_eq!(sent, [Msg::Change(at(kind, 50.0))], "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn program_drag_is_cancelled_when_the_press_is_taken_away() {
+            for kind in BOTH {
+                for event in [InputEvent::PointerCancelled, InputEvent::FocusLost] {
+                    let sent = interrupted(kind, |program, text| {
+                        assert!(program.handle(event, text));
+                        program.handle(event, text);
+                    });
+                    assert_eq!(sent, [Msg::Cancelled], "{kind:?} {event:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn program_drag_is_cancelled_when_a_resize_moves_the_element() {
+            for kind in BOTH {
+                let sent = interrupted(kind, |program, text| {
+                    program.resize(Size::new(80.0, 100.0), text);
+                });
+                assert_eq!(sent, [Msg::Cancelled], "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn program_drag_goes_on_when_a_rebuild_renumbers_the_elements() {
+            for kind in BOTH {
+                let sent = interrupted(kind, |program, text| {
+                    program.dispatch(Msg::Show(Shape::Renumbered), text);
+                    program.handle(moved(40.0), text);
+                });
+                let expected = [Msg::Preview(at(kind, 40.0)), Msg::Change(at(kind, 50.0))];
+                assert_eq!(sent, expected, "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn program_drag_is_cancelled_when_a_rebuild_takes_the_element() {
+            for kind in BOTH {
+                for shape in [Shape::Removed, Shape::Replaced, Shape::OtherKey] {
+                    let sent = interrupted(kind, |program, text| {
+                        program.dispatch(Msg::Show(shape), text);
+                        program.handle(moved(40.0), text);
+                    });
+                    assert_eq!(sent, [Msg::Cancelled], "{kind:?} {shape:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn program_drag_is_cancelled_by_a_press_without_a_release() {
+            for kind in BOTH {
+                let sent = interrupted(kind, |program, text| {
+                    program.handle(press(40.0), text);
+                });
+                let expected = [
+                    Msg::Cancelled,
+                    Msg::Preview(at(kind, 40.0)),
+                    Msg::Change(at(kind, 50.0)),
+                ];
+                assert_eq!(sent, expected, "{kind:?}");
+            }
+        }
+
+        /// A real slider with eleven positions whose preview moves it, as an
+        /// app does; the model is its position and what the drag told.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a position from 0 to 10"
+        )]
+        fn slider_program(position: usize) -> (Program<(usize, Vec<Told>), Told>, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let update = |board: &mut (usize, Vec<Told>), told: Told| {
+                if let Told::Preview(position) | Told::Change(position) = told {
+                    board.0 = position;
+                }
+                board.1.push(told);
+            };
+            let view = |board: &(usize, Vec<Told>)| {
+                let slider = Element::from(Slider::new(board.0, 11, Told::Change));
+                let preview = |drag| match drag {
+                    Drag::Along(fraction) => {
+                        Some(Told::Preview((fraction * 10.0).round() as usize))
+                    }
+                    Drag::At(_) => None,
+                };
+                Element::column(vec![slider.on_drag(preview, Told::Cancelled)])
+            };
+            let mut program = Program::new((position, Vec::new()), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 100.0), &mut text);
+            (program, text)
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Told {
+            Preview(usize),
+            Change(usize),
+            Cancelled,
+        }
+
+        #[test]
+        fn program_drag_of_a_slider_that_follows_the_preview_still_changes_once() {
+            let (mut program, mut text) = slider_program(5);
+            for event in [press(99.0), release(99.0)] {
+                program.handle(event, &mut text);
+            }
+            assert_eq!(program.model().1, [Told::Preview(10), Told::Change(10)]);
+        }
+
+        #[test]
+        fn program_drag_of_a_slider_released_where_it_started_is_cancelled() {
+            let (mut program, mut text) = slider_program(10);
+            for event in [press(0.0), moved(100.0), release(100.0)] {
+                program.handle(event, &mut text);
+            }
+            let expected = [Told::Preview(0), Told::Preview(10), Told::Cancelled];
+            assert_eq!(program.model().1, expected);
+        }
+
+        #[test]
+        fn program_drag_whose_pick_makes_nothing_of_the_release_is_cancelled() {
+            let mut text = RecordingCanvas::new();
+            let update = |sent: &mut Vec<Msg>, msg| sent.push(msg);
+            let view = |_: &Vec<Msg>| {
+                let part = Element::leaf(Block)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(40.0))
+                    .on_pick(|_| None)
+                    .on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled);
+                Element::column(vec![part])
+            };
+            let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 100.0), &mut text);
+            for event in [press(25.0), release(25.0)] {
+                program.handle(event, &mut text);
+            }
+            assert_eq!(program.model().last(), Some(&Msg::Cancelled));
+            assert_eq!(program.model().len(), 2);
+        }
+
+        #[test]
+        fn program_drag_takes_no_typed_characters() {
+            let mut text = RecordingCanvas::new();
+            let update = |sent: &mut Vec<Msg>, msg| sent.push(msg);
+            let view = |_: &Vec<Msg>| {
+                let field = Element::leaf(Block).on_edit(5, 3, |_| Some(Msg::LeftPage));
+                Element::column(vec![target(Kind::Slider, true), field])
+            };
+            let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 100.0), &mut text);
+            program.handle(press(25.0), &mut text);
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+            assert!(!program.handle(InputEvent::Text('7'), &mut text));
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+            assert_eq!(*program.model(), [Msg::Preview(Drag::Along(0.25))]);
+        }
+
+        #[test]
+        fn program_drag_previews_again_when_the_wheel_scrolls_under_the_mouse() {
+            let mut text = RecordingCanvas::new();
+            let update = |sent: &mut Vec<Msg>, msg| sent.push(msg);
+            let view = |_: &Vec<Msg>| {
+                let tall = Element::leaf(Block).height(Length::Fixed(400.0));
+                Element::column(vec![target(Kind::Pick, true), tall])
+            };
+            let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 100.0), &mut text);
+            program.handle(press(25.0), &mut text);
+            assert!(program.handle(InputEvent::Wheel { notches: -0.25 }, &mut text));
+            let y = 0.5 + 0.25 * WHEEL_STEP / 40.0;
+            let expected = [
+                Msg::Preview(at(Kind::Pick, 25.0)),
+                Msg::Preview(Drag::At(Point::new(0.25, y.min(1.0)))),
+            ];
+            assert_eq!(*program.model(), expected);
+        }
+
+        #[test]
+        fn program_drag_without_a_preview_tells_only_the_change() {
+            for kind in BOTH {
+                let (mut program, mut text) = program(kind, false);
+                for event in [press(25.0), moved(50.0), release(75.0)] {
+                    program.handle(event, &mut text);
+                }
+                assert_eq!(program.model().sent, [Msg::Change(at(kind, 75.0))]);
+                for event in [
+                    press(25.0),
+                    InputEvent::Key(Key::Right),
+                    InputEvent::Key(Key::Escape),
+                    release(75.0),
+                ] {
+                    program.handle(event, &mut text);
+                }
+                assert_eq!(program.model().sent.len(), 1, "{kind:?}");
+            }
+        }
+    }
+
+    /// A press that ends the typing in a field: using the typed number changes the
+    /// page before the element under the mouse gets the press.
+    mod press_after_typing {
+        use super::*;
+
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Msg {
+            Typed(u32),
+            Preview(Drag),
+            Change(Drag),
+            Cancelled,
+            Clicked(&'static str),
+        }
+
+        /// What the typed number does to the elements below the field.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Commit {
+            ChangesNothing,
+            /// Another button comes before them.
+            Inserts,
+            RemovesA,
+            DisablesA,
+            /// Something comes left of them, so they are narrower too.
+            Narrows,
+        }
+
+        fn block(height: f32) -> Element<Msg> {
+            let block = Element::leaf(Block).width(Length::Fill);
+            block.height(Length::Fixed(height))
+        }
+
+        fn button(name: &'static str) -> Element<Msg> {
+            block(40.0).key(name).on_click(Msg::Clicked(name))
+        }
+
+        /// A slider or an element with parts to pick, which previews.
+        fn dragged(is_slider: bool) -> Element<Msg> {
+            let block = block(40.0).key("dragged");
+            let block = if is_slider {
+                block.on_adjust(|adjust| match adjust {
+                    Adjust::To(at) => Some(Msg::Change(Drag::Along(at))),
+                    _ => None,
+                })
+            } else {
+                block.on_pick(|pick| match pick {
+                    Pick::Area(area) => Some(Msg::Change(Drag::At(area.to))),
+                    _ => None,
+                })
+            };
+            block.on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled)
+        }
+
+        /// Types 5 into a field that is 40 high, presses at `press` and releases at
+        /// `release`. Below the field are the elements that `below` makes, once the
+        /// number is used as `commit` says. Returns what the app was told after the
+        /// number.
+        fn told(
+            commit: Commit,
+            below: impl Fn() -> Vec<Element<Msg>> + 'static,
+            press: Point,
+            moves: &[Point],
+            release: Point,
+        ) -> Vec<Msg> {
+            let mut text = RecordingCanvas::new();
+            let update = |sent: &mut Vec<Msg>, msg| sent.push(msg);
+            let view = move |sent: &Vec<Msg>| {
+                let field = block(40.0).key("field").on_edit(1, 3, |edit| match edit {
+                    Edit::Commit(value) => Some(Msg::Typed(value)),
+                    Edit::Step(_) => None,
+                });
+                let mut below = below();
+                let mut left = Vec::new();
+                if !sent.is_empty() {
+                    match commit {
+                        Commit::ChangesNothing => {}
+                        Commit::Inserts => below.insert(0, button("new")),
+                        Commit::RemovesA => drop(below.remove(0)),
+                        Commit::DisablesA => below[0] = block(40.0).key("a"),
+                        Commit::Narrows => {
+                            left.push(block(40.0).width(Length::Fixed(20.0)));
+                            below.insert(0, block(10.0));
+                        }
+                    }
+                }
+                left.push(Element::column(below).width(Length::Fill));
+                Element::column(vec![field, Element::row(left).align(Align::Start)])
+            };
+            let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 300.0), &mut text);
+            let field = Point::new(50.0, 20.0);
+            program.handle(InputEvent::PointerPressed(field), &mut text);
+            program.handle(InputEvent::PointerReleased(field), &mut text);
+            program.handle(InputEvent::Text('5'), &mut text);
+            program.handle(InputEvent::PointerPressed(press), &mut text);
+            for &at in moves {
+                program.handle(InputEvent::PointerMoved(at), &mut text);
+            }
+            program.handle(InputEvent::PointerReleased(release), &mut text);
+            let mut sent = program.model().clone();
+            assert_eq!(sent.remove(0), Msg::Typed(5), "{commit:?}");
+            sent
+        }
+
+        fn buttons() -> Vec<Element<Msg>> {
+            vec![button("a"), button("b"), button("c")]
+        }
+
+        const ON_A: Point = Point::new(50.0, 60.0);
+        const ON_B: Point = Point::new(50.0, 100.0);
+
+        #[test]
+        fn program_press_counts_for_what_stood_there_before_the_typed_number_was_used() {
+            for (at, name) in [(ON_A, "a"), (ON_B, "b")] {
+                for commit in [Commit::ChangesNothing, Commit::Inserts, Commit::Narrows] {
+                    let sent = told(commit, buttons, at, &[], at);
+                    assert_eq!(sent, [Msg::Clicked(name)], "{commit:?}");
+                }
+            }
+            // What stood before it is gone, so it moved up.
+            for commit in [Commit::RemovesA, Commit::DisablesA] {
+                let sent = told(commit, buttons, ON_B, &[], ON_B);
+                assert_eq!(sent, [Msg::Clicked("b")], "{commit:?}");
+            }
+        }
+
+        #[test]
+        fn program_press_on_what_the_typed_number_removes_or_disables_does_nothing() {
+            for commit in [Commit::RemovesA, Commit::DisablesA] {
+                assert_eq!(told(commit, buttons, ON_A, &[], ON_A), [], "{commit:?}");
+            }
+            // Nothing stood there, and then the last button does.
+            let below = Point::new(50.0, 180.0);
+            assert_eq!(told(Commit::Inserts, buttons, below, &[], below), []);
+        }
+
+        #[test]
+        fn program_release_beside_where_the_moved_element_was_pressed_does_not_click() {
+            // "new" and "b" stand there now.
+            for release in [Point::new(50.0, 60.0), Point::new(50.0, 140.0)] {
+                assert_eq!(told(Commit::Inserts, buttons, ON_B, &[], release), []);
+            }
+        }
+
+        #[test]
+        fn program_press_on_an_element_without_a_key_counts_only_where_it_stayed() {
+            let unnamed = || {
+                let button = |name| block(40.0).on_click(Msg::Clicked(name));
+                vec![button("a"), button("b")]
+            };
+            let sent = told(Commit::ChangesNothing, unnamed, ON_B, &[], ON_B);
+            assert_eq!(sent, [Msg::Clicked("b")]);
+            assert_eq!(told(Commit::Narrows, unnamed, ON_B, &[], ON_B), []);
+        }
+
+        #[test]
+        fn program_drag_of_an_element_that_the_typed_number_moves_starts_where_it_was_pressed() {
+            let commits = [Commit::ChangesNothing, Commit::Inserts, Commit::Narrows];
+            for (is_slider, commit) in [true, false]
+                .into_iter()
+                .flat_map(|is_slider| commits.map(|commit| (is_slider, commit)))
+            {
+                let below = move || vec![dragged(is_slider)];
+                let at = |x: f32| Point::new(x, 60.0);
+                let sent = told(commit, below, at(25.0), &[at(50.0)], at(75.0));
+                let value = |x: f32| {
+                    if is_slider {
+                        Drag::Along(x)
+                    } else {
+                        Drag::At(Point::new(x, 0.5))
+                    }
+                };
+                let expected = [
+                    Msg::Preview(value(0.25)),
+                    Msg::Preview(value(0.5)),
+                    Msg::Change(value(0.75)),
+                ];
+                assert_eq!(sent, expected, "slider {is_slider}, {commit:?}");
+            }
+        }
     }
 }

@@ -407,10 +407,16 @@ Each 6-byte band record:
     (`00 09`) and after Bluetooth default on power-up (`06 09`).
   - After sending `0x09`, GG waited roughly 2.5–3.5 s before clearing the save
     button.
-  - Confirmed on `1038:22A1` (FW `2.31` / `2.29`) to persist mic volume,
-    sidetone, volume limiter, auto-off, mute LED brightness, Bluetooth default
-    on power-up, Bluetooth call attenuation, and 2.4 GHz / mic EQ presets
-    across both headset power cycles and USB transmitter unplug/replug.
+  - Confirmed on `1038:22A1` (FW `2.31` / `2.29`) that all setters (`0x37`,
+    `0x39`, `0x3A`, `0xA3`, `0xAE`, `0xB2`, `0xB3`, and `0xA7`/`0x33`/`0x27`)
+    take effect immediately and read back their new values before `0x09`.
+    A single `0x09` persists multiple prior changes across headset power cycles
+    and USB transmitter unplug/replug; without `0x09`, audio and equalizer
+    changes (`0x37`, `0x39`, `0x3A`, `0xA7`/`0x33`) revert on power cycle,
+    while `0xA3`, `0xAE`, `0xB2` and `0xB3` survived a power cycle without
+    `0x09`.
+  - Sending `0x09` with dirty changes while audio is playing can cause a brief
+    audible crackle; `0x27` and live writes without `0x09` did not crackle.
 - Source: [S4], [S5]
 
 ### Notifications (`MI_05`, `0xFF00:0x0001`, `ep=0x86`)
@@ -441,8 +447,13 @@ until enough was measured there.
   volume limiter, auto-off, mute LED brightness, Bluetooth default on power-up,
   Bluetooth call attenuation, and both 2.4 GHz and microphone EQ presets/bands.
   The headset stores its settings in onboard memory (`keeps_settings = true`),
-  so the driver reads them on connect and writes `0x09` after each change
-  without resending them on reconnect.
+  so the driver reads them on connect and does not resend them on reconnect.
+  Because `0x09` only persists pending changes to flash and can crackle while
+  audio is playing, the driver leaves `0x09` out of individual `apply` calls,
+  reports unsaved changes, and sends one `0x09` when asked (debounced 2 s after
+  the last change, or immediately on exit or sleep).
+  Equalizer writes keep `0x27` as in the vendor's software because its exact
+  role is still unknown.
 - Because `MI_05` (`ep=0x86`) pushes battery, charging, connection, mic mute and
   ChatMix updates without polling, the driver does not poll in the background
   (matching CONTRIBUTING.md "Stay light").
@@ -467,8 +478,6 @@ unconfirmed setters to a device.
   (reply `14 ff`).
 - Untested value endpoints: microphone volume `0x00..=0x01` / `0x05..=0x06`
   (HeadsetControl [S5] lists `0..=7`).
-- Whether `0x09` is required for settings to take effect immediately or only to
-  persist them across power cycles.
 - Purpose of the 515-byte feature report on `MI_03` (`0xFFC0:0x0001`).
 - Whether connecting the headset directly over USB-C exposes a separate HID
   interface or PID.

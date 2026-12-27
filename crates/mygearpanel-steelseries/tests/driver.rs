@@ -672,28 +672,23 @@ fn headset_apply_writes_command_followed_by_save() {
         )))
         .unwrap();
 
+    assert!(headset.has_unsaved_changes());
+    headset.save_changes().unwrap();
+    assert!(!headset.has_unsaved_changes());
+
     let written = transport.written();
-    assert_eq!(written.len(), 21);
+    assert_eq!(written.len(), 12);
     assert_eq!(&written[1][..3], &[0x00, 0x3A, 0x01]);
-    assert_eq!(&written[2][..2], &[0x00, 0x09]);
-    assert_eq!(&written[3][..3], &[0x00, 0x37, 0x03]);
-    assert_eq!(&written[4][..2], &[0x00, 0x09]);
-    assert_eq!(&written[5][..3], &[0x00, 0x39, 0x00]);
-    assert_eq!(&written[6][..2], &[0x00, 0x09]);
-    assert_eq!(&written[7][..3], &[0x00, 0x39, 0x01]);
-    assert_eq!(&written[8][..2], &[0x00, 0x09]);
-    assert_eq!(&written[9][..3], &[0x00, 0x39, 0x02]);
-    assert_eq!(&written[10][..2], &[0x00, 0x09]);
-    assert_eq!(&written[11][..3], &[0x00, 0x39, 0x03]);
-    assert_eq!(&written[12][..2], &[0x00, 0x09]);
-    assert_eq!(&written[13][..3], &[0x00, 0xA3, 0x0A]);
-    assert_eq!(&written[14][..2], &[0x00, 0x09]);
-    assert_eq!(&written[15][..3], &[0x00, 0xAE, 0x03]);
-    assert_eq!(&written[16][..2], &[0x00, 0x09]);
-    assert_eq!(&written[17][..3], &[0x00, 0xB2, 0x01]);
-    assert_eq!(&written[18][..2], &[0x00, 0x09]);
-    assert_eq!(&written[19][..3], &[0x00, 0xB3, 0x02]);
-    assert_eq!(&written[20][..2], &[0x00, 0x09]);
+    assert_eq!(&written[2][..3], &[0x00, 0x37, 0x03]);
+    assert_eq!(&written[3][..3], &[0x00, 0x39, 0x00]);
+    assert_eq!(&written[4][..3], &[0x00, 0x39, 0x01]);
+    assert_eq!(&written[5][..3], &[0x00, 0x39, 0x02]);
+    assert_eq!(&written[6][..3], &[0x00, 0x39, 0x03]);
+    assert_eq!(&written[7][..3], &[0x00, 0xA3, 0x0A]);
+    assert_eq!(&written[8][..3], &[0x00, 0xAE, 0x03]);
+    assert_eq!(&written[9][..3], &[0x00, 0xB2, 0x01]);
+    assert_eq!(&written[10][..3], &[0x00, 0xB3, 0x02]);
+    assert_eq!(&written[11][..2], &[0x00, 0x09]);
 }
 
 #[test]
@@ -976,9 +971,10 @@ fn headset_reads_ten_eq_bands_from_one_query_and_applies_single_band() {
         }))
         .unwrap();
 
+    assert!(headset.has_unsaved_changes());
     let written = transport.written();
-    // +1 read (0x32 00) + 4 write frames (0xA7, 0x33, 0x27, 0x09).
-    assert_eq!(written.len(), 8);
+    // +1 read (0x32 00) + 3 write frames (0xA7, 0x33, 0x27); 0x09 waits for save_changes.
+    assert_eq!(written.len(), 7);
     assert_eq!(&written[3][..3], &[0x00, 0x32, 0x00]);
     assert_eq!(
         &written[4][..10],
@@ -989,7 +985,10 @@ fn headset_reads_ten_eq_bands_from_one_query_and_applies_single_band() {
         &[0x00, 0x33, 0x00, 0x20, 0x00, 0x01, 0x3C, 0x86, 0x05]
     );
     assert_eq!(&written[6][..2], &[0x00, 0x27]);
-    assert_eq!(&written[7][..2], &[0x00, 0x09]);
+
+    headset.save_changes().unwrap();
+    assert!(!headset.has_unsaved_changes());
+    assert_eq!(&transport.written()[7][..2], &[0x00, 0x09]);
 }
 
 #[test]
@@ -1090,8 +1089,9 @@ fn headset_reads_and_applies_game_and_mic_presets() {
         )))
         .unwrap();
 
+    assert!(headset.has_unsaved_changes());
     let written = transport.written();
-    assert_eq!(written.len(), 11);
+    assert_eq!(written.len(), 9);
     assert_eq!(
         &written[3][..14],
         &[
@@ -1103,16 +1103,18 @@ fn headset_reads_and_applies_game_and_mic_presets() {
         &[0x00, 0x33, 0x00, 0x20, 0x00, 0x04, 0x23, 0x86, 0x05]
     );
     assert_eq!(&written[5][..2], &[0x00, 0x27]);
-    assert_eq!(&written[6][..2], &[0x00, 0x09]);
 
-    assert_eq!(&written[7][..4], &[0x00, 0xA7, 0x02, 0x00]);
-    assert_eq!(&written[7][4..22], b"Clarity High Pitch");
+    assert_eq!(&written[6][..4], &[0x00, 0xA7, 0x02, 0x00]);
+    assert_eq!(&written[6][4..22], b"Clarity High Pitch");
     assert_eq!(
-        &written[8][..9],
+        &written[7][..9],
         &[0x00, 0x33, 0x02, 0x1F, 0x00, 0x04, 0x88, 0xC3, 0x02]
     );
-    assert_eq!(&written[9][..2], &[0x00, 0x27]);
-    assert_eq!(&written[10][..2], &[0x00, 0x09]);
+    assert_eq!(&written[8][..2], &[0x00, 0x27]);
+
+    headset.save_changes().unwrap();
+    assert!(!headset.has_unsaved_changes());
+    assert_eq!(&transport.written()[9][..2], &[0x00, 0x09]);
 }
 
 #[test]
@@ -1146,4 +1148,137 @@ fn headset_backup_reads_both_equalizer_names_and_band_tables() {
     assert_eq!(&written[2][..3], &[0x00, 0x32, 0x00]);
     assert_eq!(&written[3][..3], &[0x00, 0xA6, 0x02]);
     assert_eq!(&written[4][..3], &[0x00, 0x32, 0x02]);
+}
+
+#[test]
+fn headset_save_changes_sends_nothing_when_clean_and_clears_on_disconnect() {
+    let transport = ScriptedMock::with_replies([
+        vec![
+            0x00, 0xB0, 0x03, 0x57, 0x03, 0x64, 0x64, 0x00, 0x00, 0x01, 0x00,
+        ],
+        vec![0x00, 0xB9, 0x02],
+    ]);
+    let mut headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1]).unwrap();
+    let initial_writes = transport.written().len();
+
+    assert!(!headset.has_unsaved_changes());
+    headset.save_changes().unwrap();
+    assert_eq!(transport.written().len(), initial_writes);
+
+    headset
+        .apply(Setting::Headset(HeadsetSetting::VolumeLimiter(true)))
+        .unwrap();
+    assert!(headset.has_unsaved_changes());
+    assert_eq!(transport.written().len(), initial_writes + 1);
+
+    assert_eq!(
+        headset.poll_event(Duration::ZERO).unwrap(),
+        Some(DeviceEvent::Disconnected)
+    );
+    assert!(!headset.has_unsaved_changes());
+    headset.save_changes().unwrap();
+    assert_eq!(transport.written().len(), initial_writes + 1);
+}
+
+/// Returns a headset that is connected and answers with `replies`, and its transport.
+fn headset_answering(
+    replies: impl IntoIterator<Item = Vec<u8>>,
+) -> mygearpanel_core::Result<(SteelSeriesHeadset<ScriptedMock>, ScriptedMock)> {
+    let status = vec![
+        0x00, 0xB0, 0x03, 0x57, 0x03, 0x64, 0x64, 0x00, 0x00, 0x01, 0x00,
+    ];
+    let transport = ScriptedMock::with_replies(std::iter::once(status).chain(replies));
+    let headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1])?;
+    Ok((headset, transport))
+}
+
+#[test]
+fn headset_custom_curve_is_read_and_written_back_byte_for_byte() {
+    for (equalizer, recorded) in [
+        (Equalizer::Game, FLAT_GAME_EQ),
+        (Equalizer::Mic, BALANCED_MIC_EQ),
+    ] {
+        let mut curve = recorded.to_vec();
+        // Built here: other gains, a shelf and a Q that no preset has.
+        curve[5..9].copy_from_slice(&[0x04, 0xD3, 0x10, 0x04]);
+        curve[12] = 0x2D;
+        let (mut headset, transport) = headset_answering([curve.clone()]).unwrap();
+
+        let text = headset.custom_curve(equalizer).unwrap().unwrap();
+        headset.set_custom_curve(equalizer, &text).unwrap();
+
+        let written = transport.written();
+        // The status, the question, and the name, the curve and the end of the write.
+        assert_eq!(written.len(), 5);
+        assert_eq!(&written[1][1..3], &curve[1..3]);
+        assert_eq!(
+            &written[2][1..10],
+            &[0xA7, curve[2], 0x01, b'C', b'u', b's', b't', b'o', b'm']
+        );
+        assert_eq!(&written[3][1..3], &[0x33, curve[2]]);
+        assert_eq!(&written[3][3..63], &curve[3..63]);
+        assert_eq!(&written[4][..2], &[0x00, 0x27]);
+        assert!(headset.has_unsaved_changes());
+    }
+}
+
+#[test]
+fn headset_curve_of_a_preset_is_not_a_custom_one() {
+    let (mut headset, _) =
+        headset_answering([FLAT_GAME_EQ.to_vec(), BALANCED_MIC_EQ.to_vec()]).unwrap();
+
+    assert_eq!(headset.custom_curve(Equalizer::Game).unwrap(), None);
+    assert_eq!(headset.custom_curve(Equalizer::Mic).unwrap(), None);
+}
+
+#[test]
+fn headset_custom_curve_is_asked_for_anew() {
+    let mut changed = FLAT_GAME_EQ.to_vec();
+    changed[6] = 0x0A;
+    let (mut headset, _) = headset_answering([FLAT_GAME_EQ.to_vec(), changed]).unwrap();
+    let preset = SettingKind::Headset(HeadsetSettingKind::GamePreset);
+    headset.read(preset).unwrap();
+
+    assert!(headset.custom_curve(Equalizer::Game).unwrap().is_some());
+}
+
+#[test]
+fn headset_writes_nothing_for_a_damaged_curve() {
+    let whole = "20000100c302".repeat(10);
+    let too_loud = whole.replacen("0100", "0179", 1);
+    let damaged = [
+        "",
+        "loud",
+        &whole[2..],
+        &format!("{whole}00"),
+        &whole.replacen('2', "g", 1),
+        &whole.replacen("20", "é", 1),
+        &too_loud,
+    ];
+    for text in damaged {
+        let (mut headset, transport) = headset_answering([]).unwrap();
+
+        let result = headset.set_custom_curve(Equalizer::Game, text);
+
+        assert!(
+            matches!(result, Err(Error::InvalidValue { .. })),
+            "{text:?}: {result:?}"
+        );
+        assert_eq!(transport.written().len(), 1, "{text:?}");
+    }
+    let (mut headset, _) = headset_answering([]).unwrap();
+    headset.set_custom_curve(Equalizer::Game, &whole).unwrap();
+}
+
+#[test]
+fn headset_that_is_off_has_no_curve_to_give_or_take() {
+    let transport = ScriptedMock::with_replies([vec![0x00, 0xB0, 0x02, 0x2F, 0x00, 0x64, 0x64]]);
+    let mut headset = SteelSeriesHeadset::connect(transport, &MODELS[1]).unwrap();
+    let whole = "20000100c302".repeat(10);
+
+    let read = headset.custom_curve(Equalizer::Game);
+    let written = headset.set_custom_curve(Equalizer::Game, &whole);
+
+    assert!(matches!(read, Err(Error::Disconnected)), "{read:?}");
+    assert!(matches!(written, Err(Error::Disconnected)), "{written:?}");
 }

@@ -4,6 +4,7 @@
 //!
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`autostart`]: whether the app is installed, for starting at sign-in,
+//! - [`color_card`]: the card that chooses one color,
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
 //!   losing what a damaged one held,
 //! - [`devices`]: the device worker that keeps saved settings applied,
@@ -48,7 +49,9 @@ pub mod battery_chart;
 pub mod battery_history;
 mod battery_page;
 mod calendar;
+pub mod color_card;
 pub mod control;
+pub mod crash_log;
 pub mod data_file;
 pub mod devices;
 pub mod effects;
@@ -65,6 +68,7 @@ pub mod macros;
 pub mod mouse_page;
 pub mod oled;
 pub mod options;
+mod part_colors;
 pub mod preferences;
 pub mod profiles;
 pub mod sample;
@@ -73,6 +77,7 @@ mod setting_rows;
 pub mod settings_store;
 pub mod simulated;
 pub mod sound_levels;
+pub mod stored_keys;
 mod stored_light_page;
 pub mod updates;
 pub mod wake;

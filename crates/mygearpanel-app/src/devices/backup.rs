@@ -1,6 +1,6 @@
-//! The backup of what a keyboard has stored, saved before the first change.
+//! The backup of what a device has stored, saved before the first change.
 //!
-//! Such a keyboard keeps its settings itself, so a change overwrites what was
+//! Such a device keeps its settings itself, so a change overwrites what was
 //! there. Everything it has stored therefore goes into a file first
 //! ([`Device::backup`]); without the file nothing is changed. One whole backup
 //! per model is enough: a later one would hold what the app has changed already.
@@ -75,8 +75,9 @@ impl Backups {
     fn place(&self, key: DeviceKey, info: &DeviceInfo) -> io::Result<Place> {
         let folder = self.folder.as_ref();
         let folder = folder.ok_or_else(|| io::Error::other("there is no folder for it"))?;
-        let name = format!("keyboard-backup-{}", key.to_string().replace(':', "-"));
-        let mut path = folder.join(format!("{name}.txt"));
+        let kind = info.kind.name();
+        let name = format!("{kind}-{}", key.to_string().replace(':', "-"));
+        let mut path = folder.join(format!("{name}.bak"));
         let mut number = 1;
         loop {
             match read_patiently(&path) {
@@ -88,7 +89,7 @@ impl Backups {
                 Err(error) => return Err(error),
             }
             number += 1;
-            path = folder.join(format!("{name}-{number}.txt"));
+            path = folder.join(format!("{name}-{number}.bak"));
         }
     }
 }
@@ -128,8 +129,8 @@ impl From<Error> for ChangeError {
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
-    /// Sets the folder for the backups of keyboards. Without one, a keyboard
-    /// that has a backup to make is not changed.
+    /// Sets the folder for the backups. Without one, a device that
+    /// has a backup to make is not changed.
     pub fn set_backup_folder(&mut self, folder: PathBuf) {
         self.backups.folder = Some(folder);
     }

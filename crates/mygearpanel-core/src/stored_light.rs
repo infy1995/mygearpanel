@@ -326,6 +326,9 @@ pub struct StoredEffects {
     /// Distance between two values of the brightness in percent; the first
     /// value is one step.
     pub brightness_step: u8,
+    /// Whether it stores a color for every key
+    /// ([`Device::key_colors`](crate::Device::key_colors)).
+    pub key_colors: bool,
 }
 
 impl StoredEffects {
@@ -418,6 +421,7 @@ mod tests {
             },
         ],
         brightness_step: 20,
+        key_colors: false,
     };
 
     fn light(text: &str) -> StoredLight {

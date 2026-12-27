@@ -9,6 +9,7 @@
 mod bluetooth;
 mod discovery;
 mod driver;
+mod key_colors;
 mod layout;
 mod lighting;
 mod models;

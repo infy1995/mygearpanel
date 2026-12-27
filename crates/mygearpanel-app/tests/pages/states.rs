@@ -23,8 +23,8 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId, RgbColor,
-    Setting, SettingKind, SleepTime, StoredEffect,
+    Equalizer, GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId,
+    RgbColor, Setting, SettingKind, SleepTime, StoredEffect,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::widget::MapPick;
@@ -284,6 +284,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .into_iter()
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
+    .chain(last_color_states(language))
     .collect()
 }
 
@@ -298,8 +299,10 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
     let help = |effect| vec![Msg::ToggleHelp(HelpTopic::StoredEffect(effect))];
     let mut never_read = devices_in(SampleState::KeyboardLightAsleep).remove(0);
     never_read.settings = Vec::new();
+    never_read.key_colors = None;
     let mut new_on_bluetooth = devices_in(SampleState::KeyboardLightBluetooth).remove(0);
     new_on_bluetooth.settings = Vec::new();
+    new_on_bluetooth.key_colors = None;
     new_on_bluetooth.battery = None;
     vec![
         ("keyboard-light", sample(SampleState::KeyboardLight)),
@@ -315,6 +318,14 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-light-keys",
             sample(SampleState::KeyboardLightKeys),
+        ),
+        (
+            "keyboard-light-keys-note",
+            sample(SampleState::KeyboardLightKeysNote),
+        ),
+        (
+            "keyboard-light-keys-picked",
+            sample(SampleState::KeyboardLightKeysPicked),
         ),
         (
             "keyboard-light-asleep",
@@ -757,6 +768,12 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         }
     }
     let custom = [Msg::DevicesChanged(custom), Msg::SelectTab(0)];
+    // A preset is chosen, and a curve of the user's own is saved.
+    let mut saved_curve = devices_in(SampleState::HeadsetSimple);
+    for device in &mut saved_curve {
+        device.custom_curves = vec![Equalizer::Game];
+    }
+    let saved_curve = [Msg::DevicesChanged(saved_curve), Msg::SelectTab(0)];
     let help = |index, topic| {
         let msgs = [
             Msg::DevicesChanged(devices_in(SampleState::Headset)),
@@ -784,6 +801,10 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ("headset-off-battery", tab(SampleState::HeadsetOff, 3)),
         ("headset-off-device", tab(SampleState::HeadsetOff, 4)),
         ("headset-simple-sound", tab(SampleState::HeadsetSimple, 0)),
+        (
+            "headset-simple-sound-saved-curve",
+            model(Page::Main, language, saved_curve),
+        ),
         (
             "headset-simple-microphone",
             tab(SampleState::HeadsetSimple, 1),
@@ -884,6 +905,8 @@ pub fn steelseries_keyboard() -> DeviceView {
         last_connection: Connection::Wired,
         keeps_settings: false,
         takes_settings: true,
+        custom_curves: Vec::new(),
+        unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
         control: None,
@@ -907,6 +930,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         supported: vec![SettingKind::Brightness, SettingKind::Lighting],
         settings: Vec::new(),
         battery: None,
+        key_colors: None,
     }
 }
 
@@ -1025,6 +1049,32 @@ fn settings_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         ("settings-updated", restarted("0.2.0")),
         ("settings-not-updated", restarted("0.1.0")),
+    ]
+}
+
+/// Returns the states of a card with as many colors used last as there can be,
+/// by name.
+fn last_color_states(language: Language) -> [(&'static str, Model); 3] {
+    let filled = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        let mut model = model(Page::Main, language, msgs);
+        // As many as there can be.
+        let colors = (1..=7).map(|level| RgbColor::new(level * 30, 0x80, 0xC0));
+        model.preferences.last_colors = colors.collect();
+        model
+    };
+    let on = Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true));
+    let stored = devices_in(SampleState::KeyboardLightColor).remove(0);
+    [
+        ("keyboard-last-colors", filled(corsair_keyboard(), vec![on])),
+        (
+            "keyboard-last-colors-effect",
+            filled(corsair_keyboard(), effect_steps("wave two right 2")),
+        ),
+        (
+            "keyboard-last-colors-stored",
+            filled(stored, steps_in(SampleState::KeyboardLightColor)),
+        ),
     ]
 }
 

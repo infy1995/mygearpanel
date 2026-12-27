@@ -68,7 +68,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorSwatch`, `Icon`, `Label`, `LevelChart`, `NavItem`, `NumberField`, `PartMap`, `ProgressBar`,
+    `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `HexField`, `Icon`, `Label`, `LevelChart`, `NavItem`,
+    `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `Tiles`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
@@ -79,13 +80,16 @@ know nothing about devices, and the drivers know nothing about windows. Only
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
-    (recreating the render target when the graphics device is lost), turns
-    mouse and keyboard messages into `InputEvent`s, renders a tree to a
-    PNG file through WIC for `--screenshot`, and tells the Windows display
+    (recreating the render target when the graphics device is lost or, a few times,
+    after another error, and holding nothing of the graphics while the window is
+    hidden or minimized), turns mouse and keyboard messages into `InputEvent`s,
+    renders a tree to a PNG file through WIC for `--screenshot`, and tells the Windows display
     language (`user_language`). It also keeps one copy of the app running per
     Windows session (`SingleInstance`, a named mutex): a second copy brings
     the window of the first to the front (`show_running_window`) and exits;
-    started with `--hidden` it only exits. On other systems the crate is
+    started with `--hidden` it only exits. When the first runs as administrator,
+    Windows lets nothing through to its window, and the second says so in a message
+    box (`show_error`), as the app also does when it cannot run. On other systems the crate is
     empty.
   - `mygearpanel-i18n`: every user-visible text, English and Polish. One
     `Strings` struct with a field per text and one `const` per language, so
@@ -116,13 +120,13 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
     `headset`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-effect-help`, `keyboard-music`,
+    `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-asleep`,
-    `keyboard-light-bluetooth`;
+    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
+    `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -157,33 +161,41 @@ know nothing about devices, and the drivers know nothing about windows. Only
     notification waits for these tries and is dropped after the last;
     `paint.rs` paints the main window; `window.rs` (`Shell`) hides the
     window instead of closing it, and removes the tray icon before the window is
-    destroyed on exit. `mygearpanel-app` keeps `preferences.rs`
-    (`%APPDATA%\MyGearPanel\app.txt`: `close_to_tray`, `start_with_windows`,
-    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, written by a small thread of its own)
-    and `data_file.rs` (`app.txt` and `settings.txt` never stop the app from
+    destroyed on exit; at the end of the Windows session the app does its exit work
+    before the window answers (`on_session_end`). `mygearpanel-app` keeps `preferences.rs`
+    (`%APPDATA%\MyGearPanel\app.ini`: `close_to_tray`, `start_with_windows`,
+    `taskbar.<vid:pid>`, `low_battery.<vid:pid>`, `oled.<vid:pid>.*`,
+    `control.<vid:pid>.*` and `last_colors`, written by a small thread of its own)
+    and `data_file.rs` (`app.ini` and `settings.ini` never stop the app from
     starting: readable lines are used, and a damaged or unreadable file is
-    copied to `.bad` before it is written over)
+    copied to `.bad` before it is written over; a known setting of
+    a device with a value of a newer version stays in `settings.ini` until the
+    user changes it)
     and `low_battery.rs` (one notification per drop, also with the widget off).
-    `battery_history.rs` keeps `battery.txt` beside them: one line per change of a
+    `battery_history.rs` keeps `battery.dat` beside them: one line per change of a
     battery (time, device, percent, power, seconds in use since the line before,
     polling rate), only appended while the app runs and shortened at the start.
     From these lines it works out how fast a battery drains and charges, and when
     it was charged last. `battery_page.rs` words that, `battery_chart.rs` draws it, and
     until enough was measured the page takes the hours that a test or the maker gives
     (`rated_battery_hours` in `mygearpanel-devices`) and says so.
-    A keyboard that has a backup to make (`Device::backup`) gets one file more in the
-    same folder, `keyboard-backup-<vid>-<pid>.txt`: what it had stored before the app
-    changed it for the first time (`devices/backup.rs`). It is written whole or not
-    at all, and without it the change is refused. The first line names the format and the
-    device, the last one is `end`, and each line between is a block and its contents in
+    A device that has a backup to make (`Device::backup`) gets one file more in
+    the folder `backups` beside them, `keyboard-<vid>-<pid>.bak` or `headset-...`: what
+    it had stored before the app changed it for the first time (`devices/backup.rs`). It is
+    written whole or not at all, and without it the change is refused. The first line
+    names the format and the device, the last one is `end`, and each line between is a block and its contents in
     hexadecimal digits, with no serial number or address (`backup.rs` in `mygearpanel-core`).
     Only a file with the right first and last line counts. Another one is left alone, and
-    the backup goes under the next free name (`-2`, `-3`, ... before `.txt`). There is one
-    backup per model, so a second keyboard of the same model on the same computer gets
+    the backup goes under the next free name (`-2`, `-3`, ... before `.bak`). There is one
+    backup per model, so a second device of the same model on the same computer gets
     none of its own. At the exit there is no time for a backup: a change that still needs
     one is left out.
-    So the folder holds `app.txt`, `settings.txt`, `battery.txt`, the backups and
-    the log (see "UI flow").
+    The curve that a user made on a headset without room for one goes into `settings.ini`
+    right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
+    goes back only when the user chooses "Custom". While it is written to the headset, the
+    file marks it as `unfinished`, so that a part of it never replaces the whole.
+    So the folder holds `app.ini`, `settings.ini`, `battery.dat` and the folders
+    `backups` and `logs` (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -246,9 +258,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Connected` sooner than that takes the next step; with none left it gets one
   last rescan 10 s after the previous one, once per budget. A rescan that
   succeeds does not refill it (a device that fails again would loop). This is
-  not periodic scanning: with nothing failed the worker sleeps. On a reconnect
-  it first calls `Device::take_control` (Logitech: back to host mode, the
-  mouse wakes in onboard mode), then sends the values. Requests for the same
+  not periodic scanning: with nothing failed the worker sleeps. When it finds a
+  device and on a reconnect it first calls `Device::take_control` (Logitech: to
+  host mode, the mouse wakes in onboard mode), then sends the values. Requests for the same
   setting are merged, so only the latest value is sent. Between turns the
   worker sleeps until a device's HID read event (`Device::wait_handles`), a
   command (the UI's `wake::CommandSender` sets an event after every send and
@@ -267,7 +279,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a vendor app runs, the worker holds its process open
   (`mygearpanel_win::ProcessWatch`) and waits on it with the devices. The worker
   always appends a diagnostic log to
-  `%APPDATA%\MyGearPanel\mygearpanel.log` (`devices::log_path`: raw
+  `%APPDATA%\MyGearPanel\logs\mygearpanel.log` (`devices::log_path`: raw
   bytes of the notifications of features MyGearPanel uses, once per connection
   the index of each other feature that sends some, device events, rescans,
   once per run why a device that answered is not supported, every value sent
@@ -277,6 +289,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   stays out of `%LOCALAPPDATA%\MyGearPanel`, the
   install folder: any file there makes the installer say that MyGearPanel is
   already installed.
+  `crash_log.rs` adds why the app cannot run and the place of a crash, also when
+  the worker does not run; quoted text of a crash is left out, as the user may have
+  typed it.
   Some devices are the other way round. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach and SteelSeries headsets and the
   Corsair keyboard)
@@ -287,6 +302,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   these gaps whenever it is read (`devices/stored_light.rs`), and is never sent on connect.
   After a failed change to another color the saved color is unknown, because the keyboard
   may have taken it.
+  Colors of single keys that a keyboard stores (`Device::key_colors`) are never saved here.
+  They cost many requests, so they are not read with the settings, but only when the page
+  that shows them comes into view, when the keyboard is back meanwhile, and after a failed
+  change (`devices/key_colors.rs`). A change of them (`Command::ChangeKeyColors`) waits in the
+  same queue as the settings: colors of several changes are merged, and of the light and the
+  key colors the keyboard shows what was asked for last.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads
@@ -357,7 +378,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   while a bar is not yet where the levels want it. A color or a choice that the user did
   not make is saved as the usual one of that effect, and each effect has its own usual
   ones; one that the user picked and that is the usual one anyway has a "!" after it in
-  `app.txt`, so other effects keep it. The rainbow around the edge (`EdgeLight`) has a
+  `app.ini`, so other effects keep it. The rainbow around the edge (`EdgeLight`) has a
   clock of its own, so it does not jump with another effect or speed; it needs a timer
   (10 pictures a second) also around keys that stand still. Over all of that lie the
   indicators (`indicators.rs`, pure): `ControlConfig::picture` paints them last, so the
@@ -438,15 +459,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   both share a wakeup; not for the device whose page is shown.
   The Dark Project keyboard follows the same schedule, with one minute while the
   window is hidden, 20 seconds while it is shown and 5 seconds while its page is.
-  It reports when it wakes up, but not its level and not always that it falls asleep,
-  so it is only asked for its level (`Question::Level`), and only while it is connected;
+  On its receiver the taskbar counts as the window for that.
+  It does not report its level, and not always that it falls asleep or wakes up, so it is only asked for its level (`Question::Level`), and only while it is connected;
   any other read of the battery starts that time anew. Each question is one request
   (`Device::try_battery`). For 30 seconds after the user came to the tab with
   its light, or after that changed, the light is read right after the level, because
   changes with Fn are not reported; not for longer, because that keeps it awake.
-  A miss is followed by another 5 seconds later, so the
+  A miss is followed by another 5 seconds later (2 on the receiver), so the
   other devices never wait for three at once, and three misses in a row mean that it
-  sleeps: on its receiver no timer runs then until it reports waking. On the cable, where
+  sleeps. On its receiver it is then asked every 10 seconds whether it is awake, with a
+  request that nothing waits for (`Device::ask_if_awake`), while the window or the taskbar
+  shows it and somebody uses the computer; otherwise no timer runs until it reports waking. On the cable, where
   it reports nothing, its handle stays and it is asked on at the same times, but at most
   every 20 seconds and once each, until it answers; the handle is dropped only when the
   cable is pulled out. A reply that comes too late for its question, or that answers another program, proves that it is
@@ -479,7 +502,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - **OLED live stats (`oled.rs`, `keyboard_page.rs`, `mygearpanel-win/src/telemetry.rs`):**
   off by default, stored per device under `oled.<vid:pid>.enabled`,
   `oled.<vid:pid>.interval_ms` (`2000`, `5000`, `10000`) and
-  `oled.<vid:pid>.metrics` in `app.txt` (`preferences.rs`). The device worker
+  `oled.<vid:pid>.metrics` in `app.ini` (`preferences.rs`). The device worker
   renders 128×40 monochrome bitmaps in `oled.rs` and sends them through
   `Device::write_oled` only when the pixel buffer changes, shifting the image
   by 1–2 pixels inside the free margins every 5 minutes (`OLED_SHIFT_INTERVAL`)
@@ -525,15 +548,20 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `Debug` output.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::control` whether MyGearPanel can run the keyboard
-  (`Device::computer_control`). Only the second one brings colors for single keys,
-  profiles and effects; a layout alone brings a drawing that is only looked at. A
+  (`Device::computer_control`). Only the second one brings profiles and the effects that
+  MyGearPanel computes; a layout alone brings a drawing that is only looked at. A
   keyboard that computes its effects itself (`LightingCapabilities::stored`) gets another tab
   "Lighting" (`stored_light_page.rs`). It does not tell what its keys show, so the
   drawing moves by our own pictures of these effects (`effects/stored.rs`, pure: the layout,
   the light and the time give a picture), always with sample keys for those that follow the
   keys. A control previews there and sends the whole light once, when it is let go, and
   only if something differs, because the keyboard blinks at every write; only a click on a
-  color always sends, because it may have been changed elsewhere. What
+  color always sends, because it may have been changed elsewhere. If such a keyboard stores a
+  color for each key too (`StoredEffects::key_colors`), keys can be picked on its drawing and the
+  tab has the views "Colors" and "Effect". The model keeps what was asked for until the keyboard
+  answers (`stored_keys.rs`); a failed change goes back and takes its step of "Undo" with it,
+  and a failed "Undo" can be done again (`Msg::KeyColorsRefused` tells which colors failed;
+  later ones still wait). What
   the keyboard has besides lights is told by `ControlCapabilities`: `typing` brings
   the effects that follow the keys and the indicator of Caps Lock, `keys` the tab
   "Keys" with the macros, and `shortcut_lock` the lock and its indicator.

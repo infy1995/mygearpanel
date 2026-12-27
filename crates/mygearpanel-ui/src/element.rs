@@ -115,8 +115,9 @@ pub struct State {
     /// stack that shares its drag ([`Element::share_drag`]), every element
     /// gets the drag of the adjustable element in it.
     pub drag: Option<f32>,
-    /// While digits are typed into the element (see [`Element::on_edit`]):
-    /// the digits typed so far, shown instead of the value.
+    /// While digits are typed into the element (see [`Element::on_edit`] and
+    /// [`Element::on_edit_hex`]): the digits typed so far, shown instead of
+    /// the value.
     pub draft: Option<Draft>,
     /// The frame being drawn across the element (see [`Element::on_pick`]).
     pub area: Option<Area>,
@@ -219,8 +220,8 @@ pub enum Pick {
     Clear,
 }
 
-/// One request to an editable element (a number field), see
-/// [`Element::on_edit`].
+/// One request to an editable element (a typed field), see
+/// [`Element::on_edit`] and [`Element::on_edit_hex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edit {
     /// Use this typed number (Enter, or the focus moved away). A draft
@@ -230,18 +231,73 @@ pub enum Edit {
     Step(i32),
 }
 
+/// Where a drag that is still going on is, see [`Element::on_drag`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Drag {
+    /// On an adjustable element: the position along its track, as in
+    /// [`Adjust::To`], from 0.0 (start) to 1.0 (end).
+    Along(f32),
+    /// On an element whose parts are picked: where the mouse is, as in
+    /// [`Area::to`], from (0, 0), its top left corner, to (1, 1).
+    At(Point),
+}
+
+/// What an element tells while it is dragged, see [`Element::on_drag`].
+struct DragPreview<Msg> {
+    preview: Rc<dyn Fn(Drag) -> Option<Msg>>,
+    cancelled: Msg,
+}
+
+/// What the program keeps of an element with [`Element::on_drag`] from the
+/// press on: the view its preview rebuilds knows nothing of where the drag
+/// started.
+pub(crate) struct DragStart<Msg> {
+    pub(crate) identity: Option<Identity>,
+    pub(crate) cancelled: Msg,
+    on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
+    on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+}
+
+impl<Msg> DragStart<Msg> {
+    /// Returns the message for `adjust` as the element was at the press.
+    pub(crate) fn adjustment(&self, adjust: Adjust) -> Option<Msg> {
+        self.on_adjust
+            .as_ref()
+            .and_then(|on_adjust| on_adjust(adjust))
+    }
+
+    /// Returns the message for `pick` as the element was at the press.
+    pub(crate) fn pick(&self, pick: Pick) -> Option<Msg> {
+        self.on_pick.as_ref().and_then(|on_pick| on_pick(pick))
+    }
+}
+
 /// The digits typed into an editable element so far, at most its limit
-/// (never more than [`Draft::MAX_DIGITS`]).
+/// (never more than [`Draft::MAX_DIGITS`]). A draft of a color code takes
+/// hexadecimal digits, see [`Draft::hex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Draft {
     digits: [u8; Self::MAX_DIGITS],
     len: usize,
     limit: usize,
+    base: Base,
+}
+
+/// What the digits of an editable element are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Base {
+    /// A number of any length up to the limit.
+    Decimal,
+    /// A color code: every one of its [`Draft::HEX_DIGITS`] digits counts.
+    Hex,
 }
 
 impl Draft {
     /// The most digits a draft can hold. Nine digits always fit a `u32`.
     pub const MAX_DIGITS: usize = 9;
+
+    /// The digits of a color code (`rrggbb`).
+    pub const HEX_DIGITS: usize = 6;
 
     /// Creates an empty draft taking at most `limit` digits (1 to
     /// [`Draft::MAX_DIGITS`]).
@@ -258,7 +314,15 @@ impl Draft {
             digits: [0; Self::MAX_DIGITS],
             len: 0,
             limit,
+            base: Base::Decimal,
         }
+    }
+
+    /// Creates an empty draft of a color code.
+    const fn empty_hex() -> Self {
+        let mut draft = Self::new(Self::HEX_DIGITS);
+        draft.base = Base::Hex;
+        draft
     }
 
     /// Creates a draft holding the digits of `value`, as many as `limit`
@@ -267,6 +331,17 @@ impl Draft {
     pub fn of(value: u32, limit: usize) -> Self {
         let mut draft = Self::new(limit);
         for character in value.to_string().chars() {
+            draft.push(character);
+        }
+        draft
+    }
+
+    /// Creates a draft of a color code holding the six digits of `value`
+    /// (`0xrrggbb`), leading zeros included.
+    #[must_use]
+    pub fn hex(value: u32) -> Self {
+        let mut draft = Self::empty_hex();
+        for character in format!("{value:06x}").chars() {
             draft.push(character);
         }
         draft
@@ -284,10 +359,14 @@ impl Draft {
         let Ok(byte) = u8::try_from(character) else {
             return false;
         };
-        if !byte.is_ascii_digit() {
+        let is_digit = match self.base {
+            Base::Decimal => byte.is_ascii_digit(),
+            Base::Hex => byte.is_ascii_hexdigit(),
+        };
+        if !is_digit {
             return false;
         }
-        *slot = byte;
+        *slot = byte.to_ascii_lowercase();
         self.len += 1;
         true
     }
@@ -306,10 +385,15 @@ impl Draft {
         std::str::from_utf8(digits).unwrap_or_default()
     }
 
-    /// Returns the typed number; `None` when there are no digits.
+    /// Returns the typed number; `None` when there are no digits, or fewer
+    /// than all of a color code.
     #[must_use]
     pub fn value(&self) -> Option<u32> {
-        self.as_str().parse().ok()
+        match self.base {
+            Base::Decimal => self.as_str().parse().ok(),
+            Base::Hex if self.len < self.limit => None,
+            Base::Hex => u32::from_str_radix(self.as_str(), 16).ok(),
+        }
     }
 }
 
@@ -317,6 +401,7 @@ impl Draft {
 struct Editable<Msg> {
     value: u32,
     digits: usize,
+    base: Base,
     on_edit: Rc<dyn Fn(Edit) -> Option<Msg>>,
 }
 
@@ -343,7 +428,8 @@ pub trait Draw {
     }
 
     /// Returns the part of `rect` along which the mouse picks a value, for
-    /// adjustable elements (see [`Element::on_adjust`]).
+    /// adjustable elements (see [`Element::on_adjust`]) and those
+    /// whose parts are picked (see [`Element::on_pick`]).
     fn track(&self, rect: Rect, theme: &Theme) -> Rect {
         let _ = theme;
         rect
@@ -364,6 +450,7 @@ pub struct Element<Msg> {
     on_click: Option<Msg>,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+    on_drag: Option<DragPreview<Msg>>,
     edit: Option<Editable<Msg>>,
     /// See [`Element::once_per_press`].
     once_per_press: bool,
@@ -439,6 +526,20 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn column(children: Vec<Self>) -> Self {
         Self::stack(Axis::Vertical, Align::Stretch, children)
+    }
+
+    /// Creates a row that goes on in a next line where the room ends: children from
+    /// left to right, each as wide as it is by itself and in the middle of its line.
+    /// [`Element::spacing`] is the gap between the children and between the lines.
+    /// The order of the children stays the same, so the keyboard focus outlives the
+    /// change.
+    #[must_use]
+    pub fn wrapping_row(children: Vec<Self>) -> Self {
+        let mut row = Self::row(children);
+        if let Content::Stack(stack) = &mut row.content {
+            stack.wraps = true;
+        }
+        row
     }
 
     /// Creates a grid: children from left to right in `columns` equally wide
@@ -592,7 +693,7 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns the page sending `msg` when Escape is pressed outside a
-    /// number field (e.g. back to the main page). Set it on the root of the
+    /// typed field (e.g. back to the main page). Set it on the root of the
     /// page; elsewhere it is ignored.
     #[must_use]
     pub fn on_escape(mut self, msg: Msg) -> Self {
@@ -695,6 +796,31 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the element telling where a drag is before it ends, so the
+    /// app can show the value without sending it on. Only for elements with
+    /// [`Element::on_adjust`] or [`Element::on_pick`].
+    ///
+    /// `preview` gets the press and every move. The drag then ends with one
+    /// message. A release sends what `on_adjust` or `on_pick`, as they were
+    /// at the press, make of it. `cancelled` is sent instead when that is
+    /// nothing (released at the value it started from), or when there is no
+    /// release: Escape, the press taken away, or the element moved or gone
+    /// after a rebuild or a resize. An element is gone when its identity is:
+    /// give it an [`Element::key`] of its own, and name what it edits with that
+    /// key or with one around it.
+    #[must_use]
+    pub fn on_drag(
+        mut self,
+        preview: impl Fn(Drag) -> Option<Msg> + 'static,
+        cancelled: Msg,
+    ) -> Self {
+        self.on_drag = Some(DragPreview {
+            preview: Rc::new(preview),
+            cancelled,
+        });
+        self
+    }
+
     /// Returns the element painted anew with every move of the mouse over it,
     /// which it gets as [`State::pointer`] (a chart that tells the value
     /// there). It cannot be clicked because of that.
@@ -724,6 +850,29 @@ impl<Msg> Element<Msg> {
         self.edit = Some(Editable {
             value,
             digits,
+            base: Base::Decimal,
+            on_edit: Rc::new(on_edit),
+        });
+        self
+    }
+
+    /// Returns the element taking a typed color code (a hex field).
+    ///
+    /// Like [`Element::on_edit`] with [`Draft::hex`] drafts: the element
+    /// shows `value` (`0xrrggbb`) and takes the hexadecimal digits of a
+    /// code. [`Edit::Commit`] is sent only for all six of them; fewer are
+    /// dropped. Arrow up and down do nothing, so [`Edit::Step`] is never
+    /// sent.
+    #[must_use]
+    pub fn on_edit_hex(
+        mut self,
+        value: u32,
+        on_edit: impl Fn(Edit) -> Option<Msg> + 'static,
+    ) -> Self {
+        self.edit = Some(Editable {
+            value,
+            digits: Draft::HEX_DIGITS,
+            base: Base::Hex,
             on_edit: Rc::new(on_edit),
         });
         self
@@ -1175,6 +1324,35 @@ impl<Msg> Element<Msg> {
         on_pick(pick)
     }
 
+    /// Returns the message for a drag that is at `drag` on element `id`.
+    pub(crate) fn drag_preview(&self, id: WidgetId, drag: Drag) -> Option<Msg> {
+        let on_drag = self.find(id)?.on_drag.as_ref()?;
+        (on_drag.preview)(drag)
+    }
+
+    /// Returns what to keep of element `id` while it is dragged; `None` if
+    /// it has no [`Element::on_drag`].
+    pub(crate) fn drag_start(&self, id: WidgetId) -> Option<DragStart<Msg>>
+    where
+        Msg: Clone,
+    {
+        let element = self.find(id)?;
+        Some(DragStart {
+            identity: self.identity(id),
+            cancelled: element.on_drag.as_ref()?.cancelled.clone(),
+            on_adjust: element.on_adjust.clone(),
+            on_pick: element.on_pick.clone(),
+        })
+    }
+
+    /// Returns whether element `id` is still the one `start` was taken from.
+    pub(crate) fn is_dragged_from(&self, id: WidgetId, start: &DragStart<Msg>) -> bool {
+        let has_preview = self
+            .find(id)
+            .is_some_and(|element| element.on_drag.is_some());
+        has_preview && self.identity(id) == start.identity
+    }
+
     /// Returns whether the parts of element `id` can be picked.
     #[must_use]
     pub fn is_pickable(&self, id: WidgetId) -> bool {
@@ -1183,10 +1361,15 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns where `point` lies in element `id`, from (0, 0) to (1, 1);
-    /// a point outside counts as the nearest one inside.
+    /// a point outside counts as the nearest one inside
+    /// (for a leaf: inside its [`Draw::track`]).
     #[must_use]
-    pub fn position_in(&self, id: WidgetId, point: Point) -> Option<Point> {
-        let rect = self.find(id)?.rect;
+    pub fn position_in(&self, id: WidgetId, point: Point, theme: &Theme) -> Option<Point> {
+        let element = self.find(id)?;
+        let rect = match &element.content {
+            Content::Leaf(draw) => draw.track(element.rect, theme),
+            Content::Stack(_) => element.rect,
+        };
         let part = |distance: f32, length: f32| {
             if length > 0.0 {
                 (distance / length).clamp(0.0, 1.0)
@@ -1221,15 +1404,24 @@ impl<Msg> Element<Msg> {
         self.find(id).is_some_and(|element| element.edit.is_some())
     }
 
+    /// Returns whether arrow up and down step the value of editable element
+    /// `id`; a color code has no steps.
+    #[must_use]
+    pub(crate) fn takes_steps(&self, id: WidgetId) -> bool {
+        let editable = self.find(id).and_then(|element| element.edit.as_ref());
+        editable.is_some_and(|editable| editable.base == Base::Decimal)
+    }
+
     /// Returns a draft for editable element `id`: empty, or holding the
     /// value it shows (`with_value`); `None` if it is not editable.
     #[must_use]
     pub fn draft(&self, id: WidgetId, with_value: bool) -> Option<Draft> {
         let editable = self.find(id)?.edit.as_ref()?;
-        Some(if with_value {
-            Draft::of(editable.value, editable.digits)
-        } else {
-            Draft::new(editable.digits)
+        Some(match (editable.base, with_value) {
+            (Base::Decimal, true) => Draft::of(editable.value, editable.digits),
+            (Base::Decimal, false) => Draft::new(editable.digits),
+            (Base::Hex, true) => Draft::hex(editable.value),
+            (Base::Hex, false) => Draft::empty_hex(),
         })
     }
 
@@ -1297,6 +1489,7 @@ impl<Msg> Element<Msg> {
             on_click: None,
             on_adjust: None,
             on_pick: None,
+            on_drag: None,
             edit: None,
             once_per_press: false,
             on_escape: None,
@@ -1321,6 +1514,7 @@ impl<Msg> Element<Msg> {
             padding: (Space::None, Space::None),
             background: None,
             shares_drag: false,
+            wraps: false,
             grid: None,
             is_titled: false,
             children,
@@ -1455,6 +1649,8 @@ struct Stack<Msg> {
     background: Option<Box<dyn Draw>>,
     /// See [`Element::share_drag`].
     shares_drag: bool,
+    /// See [`Element::wrapping_row`].
+    wraps: bool,
     /// See [`Element::grid`].
     grid: Option<Grid>,
     children: Vec<Element<Msg>>,
@@ -1479,6 +1675,13 @@ struct Grid {
 struct WideGrid {
     columns: usize,
     min_width: fn(&Theme) -> f32,
+}
+
+/// A line of a row that wraps (see [`Element::wrapping_row`]).
+struct Line {
+    size: Size,
+    /// The size of each child in it.
+    children: Vec<Size>,
 }
 
 impl Grid {
@@ -1513,6 +1716,15 @@ impl<Msg> Stack<Msg> {
             // Its columns share whatever width there is.
             return Size::new(available.width, height + 2.0 * padding.height);
         }
+        if self.wraps {
+            let lines = self.lines(inner.width, text, theme);
+            let width = lines.iter().map(|line| line.size.width);
+            let height = lines.iter().map(|line| line.size.height).sum::<f32>();
+            return Size::new(
+                width.fold(0.0, f32::max) + 2.0 * padding.width,
+                height + gaps(lines.len(), self.spacing, theme) + 2.0 * padding.height,
+            );
+        }
         if let Some((title, content)) = self.beside(inner.width, text, theme) {
             let height = title.height.max(content.height);
             return Size::new(available.width, height + 2.0 * padding.height);
@@ -1544,6 +1756,24 @@ impl<Msg> Stack<Msg> {
                     x += width + gap;
                 }
                 y += height + spacing;
+            }
+            return;
+        }
+        if self.wraps {
+            let spacing = theme.spacing.get(self.spacing);
+            let lines = self.lines(inner.width, text, theme);
+            let mut children = self.children.iter_mut();
+            let mut y = inner.y;
+            for line in lines {
+                let mut x = inner.x;
+                // The sizes come first, so no child of the next line is taken.
+                for (size, child) in line.children.into_iter().zip(children.by_ref()) {
+                    let top = y + (line.size.height - size.height) / 2.0;
+                    let rect = Rect::from_origin_size(Point::new(x, top), size);
+                    child.layout_with_ids(rect, text, theme, next_id);
+                    x += size.width + spacing;
+                }
+                y += line.size.height + spacing;
             }
             return;
         }
@@ -1590,6 +1820,32 @@ impl<Msg> Stack<Msg> {
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
+    }
+
+    /// Returns the lines of a row that wraps in `width`, see
+    /// [`Element::wrapping_row`].
+    fn lines(&self, width: f32, text: &mut dyn TextMeasure, theme: &Theme) -> Vec<Line> {
+        let spacing = theme.spacing.get(self.spacing);
+        let mut lines: Vec<Line> = Vec::new();
+        for child in &self.children {
+            let size = child.measure(Size::new(width, f32::INFINITY), text, theme);
+            let size = Size::new(size.width.min(width), size.height);
+            // One sum for the check and for the line: rounded in another order, a row
+            // could need more than the width it measured.
+            let longer = |line: &Line| line.size.width + spacing + size.width;
+            match lines.last_mut() {
+                Some(line) if longer(line) <= width => {
+                    line.size.width = longer(line);
+                    line.size.height = line.size.height.max(size.height);
+                    line.children.push(size);
+                }
+                _ => lines.push(Line {
+                    size,
+                    children: vec![size],
+                }),
+            }
+        }
+        lines
     }
 
     /// Returns the sizes of a title and its content where they stand side by side
@@ -1981,6 +2237,80 @@ mod tests {
 
         assert_eq!(measure(165.0), Size::new(165.0, 68.0));
         assert_eq!(measure(166.0), Size::new(166.0, 44.0));
+    }
+
+    /// Returns three blocks, 30, 40 and 50 wide, in a row that wraps.
+    fn wrapping_row() -> Element<u8> {
+        let blocks = [(30.0, 10.0), (40.0, 20.0), (50.0, 10.0)];
+        Element::wrapping_row(blocks.map(|(width, height)| block(width, height)).into())
+            .spacing(Space::S)
+    }
+
+    #[test]
+    fn wrapping_row_goes_on_in_the_next_line_where_the_room_ends() {
+        let gap = Theme::dark().spacing.s;
+        let places = |width| {
+            let row = laid_out(wrapping_row(), Size::new(width, 100.0));
+            let rects = row.children().iter().map(Element::rect);
+            rects.map(|rect| (rect.x, rect.y)).collect::<Vec<_>>()
+        };
+        let widths = |width| {
+            let row = laid_out(wrapping_row(), Size::new(width, 100.0));
+            let rects = row.children().iter().map(Element::rect);
+            rects.map(|rect| rect.width).collect::<Vec<_>>()
+        };
+        let one_line = 120.0 + 2.0 * gap;
+
+        // In the middle of its line, as in a row.
+        assert_eq!(
+            places(one_line),
+            [(0.0, 5.0), (30.0 + gap, 0.0), (70.0 + 2.0 * gap, 5.0)]
+        );
+        assert_eq!(
+            places(one_line - 1.0),
+            [(0.0, 5.0), (30.0 + gap, 0.0), (0.0, 20.0 + gap)]
+        );
+        // One that is too wide is alone, as wide as the room.
+        assert_eq!(
+            places(35.0),
+            [(0.0, 0.0), (0.0, 10.0 + gap), (0.0, 30.0 + 2.0 * gap)]
+        );
+        assert_eq!(widths(35.0), [30.0, 35.0, 35.0]);
+    }
+
+    #[test]
+    fn wrapping_row_measures_the_lines_it_has_at_that_width() {
+        let theme = Theme::dark();
+        let gap = theme.spacing.s;
+        let mut text = RecordingCanvas::new();
+        let mut size =
+            |width| wrapping_row().measure(Size::new(width, f32::INFINITY), &mut text, &theme);
+
+        assert_eq!(size(f32::INFINITY), Size::new(120.0 + 2.0 * gap, 20.0));
+        assert_eq!(size(100.0), Size::new(70.0 + gap, 30.0 + gap));
+    }
+
+    #[test]
+    fn wrapping_row_stays_in_one_line_at_its_own_width() {
+        for step in 1..200_u16 {
+            // Like measured texts, no width is a round number.
+            let part = f32::from(step) / 7.0;
+            let row = || {
+                let widths = [part, 31.1 + part, 47.3 - part / 3.0, 0.1 + part];
+                let blocks = widths.map(|width| block(width, 10.0));
+                Element::wrapping_row(blocks.into()).spacing(Space::S)
+            };
+            let size = row().measure(
+                Size::new(1000.0, 100.0),
+                &mut RecordingCanvas::new(),
+                &Theme::dark(),
+            );
+
+            let row = laid_out(row(), size);
+
+            let tops = row.children().iter().map(|child| child.rect().y);
+            assert_eq!(tops.collect::<Vec<_>>(), [0.0; 4], "{step}");
+        }
     }
 
     #[test]

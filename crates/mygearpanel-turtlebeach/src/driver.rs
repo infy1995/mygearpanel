@@ -16,7 +16,8 @@ use crate::protocol::{
     is_just_switched_on, message_start,
 };
 use crate::records::{
-    KEY_BATTERY, KEY_CHARGING, Record, address, decode_value, decode_values, encode_value,
+    BAND_COUNT, KEY_BATTERY, KEY_CHARGING, Record, address, band_keys, curve_text, decode_value,
+    decode_values, encode_value, equalizer_in, equalizer_record, is_key_of, parse_curve,
     setting_kinds,
 };
 
@@ -114,6 +115,25 @@ impl<T: Transport> TurtleBeachHeadset<T> {
         self.exchange(&requests).map(|_| ())
     }
 
+    /// Reads `equalizer` anew. Returns whether it uses a curve that is no preset, and
+    /// the gains of its bands.
+    fn fetch_equalizer(&mut self, equalizer: Equalizer) -> Result<(bool, [i16; BAND_COUNT])> {
+        // Without the old values, which are no answer.
+        let old = self.values.clone();
+        self.values.retain(|&key, _| !is_key_of(equalizer, key));
+        let result = self.fetch(&[equalizer_record(equalizer)]).and_then(|()| {
+            equalizer_in(equalizer, &self.values).ok_or_else(|| Error::Protocol {
+                message: "the headset did not send its whole equalizer".to_owned(),
+            })
+        });
+        if result.is_err() {
+            for (key, value) in old {
+                self.values.entry(key).or_insert(value);
+            }
+        }
+        result
+    }
+
     /// Sends `requests` and waits until every one is answered. Returns
     /// whether the headset accepted all of them.
     fn exchange(&mut self, requests: &[Request]) -> Result<bool> {
@@ -151,6 +171,35 @@ impl<T: Transport> TurtleBeachHeadset<T> {
             }
         }
         Ok(accepted)
+    }
+
+    /// Writes `value` to `key`, which holds the setting `kind`.
+    fn write(&mut self, kind: SettingKind, key: u16, value: i16) -> Result<()> {
+        // Before the new value: a notification that still waits holds an
+        // older one.
+        self.take_waiting_reports()?;
+        let id = self.take_id();
+        let request = Request {
+            id,
+            report: encode_write(id, TOKEN_BASE | u64::from(key), key, value),
+        };
+        // Taken over before the answer: a notification right behind it holds
+        // the value the headset really took.
+        let old = self.values.insert(key, value);
+        let result = match self.exchange(&[request]) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Protocol {
+                message: format!("the headset refused to change the {kind}"),
+            }),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            match old {
+                Some(old) => self.values.insert(key, old),
+                None => self.values.remove(&key),
+            };
+        }
+        result
     }
 
     /// Takes the reports that waited in the transmitter, so an answer is not
@@ -258,36 +307,14 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
                 reason: "the headset chooses this value itself".to_owned(),
             });
         };
-        // Before the new value: a notification that still waits holds an
-        // older one.
-        self.take_waiting_reports()?;
-        let id = self.take_id();
-        let request = Request {
-            id,
-            report: encode_write(id, TOKEN_BASE | u64::from(key), key, value),
-        };
-        // Taken over before the answer: a notification right behind it holds
-        // the value the headset really took.
-        let old = self.values.insert(key, value);
-        let result = match self.exchange(&[request]) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(Error::Protocol {
-                message: format!("the headset refused to change the {kind}"),
-            }),
-            Err(error) => Err(error),
-        };
-        if result.is_err() {
-            match old {
-                Some(old) => self.values.insert(key, old),
-                None => self.values.remove(&key),
-            };
-        } else if matches!(record, Record::GameEqualizer | Record::MicEqualizer) {
+        self.write(kind, key, value)?;
+        if matches!(record, Record::GameEqualizer | Record::MicEqualizer) {
             // A preset changes every band and a band the preset, and a gain
             // is rounded. The change itself was taken, so without an answer
             // now the values come with a later request.
             let _ = self.fetch(&[record]);
         }
-        result
+        Ok(())
     }
 
     fn connection(&self) -> Connection {
@@ -363,6 +390,34 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
 
     fn keeps_settings(&self) -> bool {
         true
+    }
+
+    fn custom_curve(&mut self, equalizer: Equalizer) -> Result<Option<String>> {
+        let (is_custom, gains) = self.fetch_equalizer(equalizer)?;
+        Ok(is_custom.then(|| curve_text(&gains)))
+    }
+
+    /// Writes the bands one by one: the headset knows no other way, and chooses
+    /// "custom" itself then.
+    fn set_custom_curve(&mut self, equalizer: Equalizer, curve: &str) -> Result<()> {
+        let kind = equalizer.preset_kind();
+        let gains = parse_curve(curve).ok_or_else(|| Error::InvalidValue {
+            setting: kind,
+            reason: "the saved curve is damaged".to_owned(),
+        })?;
+        let (is_custom, current) = self.fetch_equalizer(equalizer)?;
+        // Every write takes a tenth of a second or two. Without a difference one
+        // band is written all the same, so that the preset is left.
+        let is_same = !is_custom && gains == current;
+        for (index, (key, gain)) in band_keys(equalizer).zip(gains).enumerate() {
+            if current[index] != gain || (is_same && index == 0) {
+                self.write(kind, key, gain)?;
+            }
+        }
+        // The gains are rounded. They were taken, so without an answer now the
+        // values come with a later request.
+        let _ = self.fetch(&[equalizer_record(equalizer)]);
+        Ok(())
     }
 
     fn must_be_asked(&self) -> bool {

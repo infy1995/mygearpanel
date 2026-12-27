@@ -19,11 +19,12 @@ is described here. A new or changed command updates this page.
 ## Device settings
 
 `list`, `get` and `set` look for the connected devices first (Windows
-only; elsewhere none are found). A mouse or a wireless keyboard that is
-asleep or switched off is not found: move the mouse or press a key and run the
-command again. When a known model is
-connected by cable and through its receiver, it is listed once, on the
-cable; an unknown model may be listed twice.
+only; elsewhere none are found). When the one that the command needs is missing,
+they look once more after a second, because Windows needs a moment after a cable
+was plugged in or pulled out. A mouse or a wireless keyboard that is asleep or
+switched off is not found: move the mouse or press a key and run the command
+again. When a known model is connected by cable and through its receiver, it is
+listed once, on the cable; an unknown model may be listed twice.
 
 A Turtle Beach headset is found as long as its transmitter is plugged in; when
 it is switched off, `list` shows `battery unknown`. While Turtle Beach Swarm II
@@ -37,7 +38,10 @@ level from time to time, and its settings can be neither read nor changed. Conne
 its cable or its receiver, or use the app, which shows its level.
 
 `get` and `set` work on the first device in `list` that supports the
-requested setting. `get battery` reads only the battery of a mouse, so that the
+requested setting. With several devices, `--device <VID:PID>` picks one by the IDs that
+`list` shows, e.g. `mygearpanel-cli set dpi 1600 --device 046d:40a9`; no other device is
+used then. Two devices of the same model cannot be told apart: only one of them is found.
+Without `--device`, `get battery` reads only the battery of a mouse, so that the
 level of another device never passes for it; `list` shows the battery of
 keyboards and headsets too. The live stats on a
 keyboard's OLED display are set only in the app.
@@ -56,7 +60,7 @@ name; any other mouse shows the name it gives itself.
 
 Without a device it prints `No supported devices found.`
 
-### `mygearpanel-cli get <SETTING>`
+### `mygearpanel-cli get <SETTING> [--device <VID:PID>]`
 
 Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
 `brightness`, `sleep` or `battery`.
@@ -75,7 +79,8 @@ medium
 ```
 
 `sleep` is the time without typing after which a keyboard sleeps: `3 min`, or
-`never`. A charging battery shows as `92%, charging`. Write-only settings (such as
+`never`. A charging battery shows as `92%, charging`. A mouse that
+only tells whether its battery is low, good or full shows `unknown`. Write-only settings (such as
 lighting and brightness on the Apex Pro) cannot be read back from the
 hardware and exit with code 1 (`this device cannot report its lighting`).
 
@@ -90,9 +95,9 @@ is off.
 on wave 100 3 right rainbow
 ```
 
-### `mygearpanel-cli set <SETTING> <VALUE>`
+### `mygearpanel-cli set <SETTING> <VALUE> [--device <VID:PID>]`
 
-Changes one setting. The value is checked before anything is sent: DPI
+Changes one setting and prints the name of the device it changed. The value is checked before anything is sent: DPI
 must be in the mouse's range and on its step, the polling rate must be one
 the connection in use offers, lift-off is `low`, `medium` or `high`
 (lower case; `Low` is refused), lighting is `onboard` or a 6-digit hex
@@ -102,19 +107,19 @@ and brightness is `0` to `100` on devices with separate hardware brightness.
 
 ```text
 > mygearpanel-cli set dpi 1600
-DPI set to 1600 DPI
+PRO X SUPERLIGHT 2: DPI set to 1600 DPI
 > mygearpanel-cli set dpi-xy 1600 800
-DPI (X/Y) set to X 1600 DPI, Y 800 DPI
+PRO X SUPERLIGHT 2: DPI (X/Y) set to X 1600 DPI, Y 800 DPI
 > mygearpanel-cli set lift-off low
-lift-off distance set to low
+PRO X SUPERLIGHT 2: lift-off distance set to low
 > mygearpanel-cli set polling-rate 2000
-polling rate set to 2000 Hz
+PRO X SUPERLIGHT 2: polling rate set to 2000 Hz
 > mygearpanel-cli set lighting 00aaff
-lighting set to #00aaff
+Apex Pro: lighting set to #00aaff
 > mygearpanel-cli set lighting 00aaff 80
-lighting set to #00aaff at 80%
+Apex Pro: lighting set to #00aaff at 80%
 > mygearpanel-cli set lighting onboard
-lighting set to onboard
+Apex Pro: lighting set to onboard
 ```
 
 `brightness` works on a keyboard with separate hardware brightness (the K100
@@ -130,7 +135,8 @@ the app saves a backup of the stored settings before it changes them. For the sa
 reason `set lighting` leaves out a keyboard that stores its light (the ALU104
 Onionite); without another device it exits with code 1.
 
-The mouse does not store these values: it is switched to host mode
+`list` and `get` change nothing. `set` switches a mouse to host mode, because the
+mouse does not store these values
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
 they last until it is switched off or another program changes them.
 
@@ -161,16 +167,18 @@ using \\?\HID#VID_1038&PID_1610&MI_01#...
 input=65 output=65 feature=643
 ```
 
-### `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw`
 
-Writes one report to the first collection with these IDs and usage page
+Writes one report to the collection with these IDs and usage page
 (and usage, if given), then prints every report that collection receives
 within 500 ms. The usage picks one of several collections with the same
 usage page, e.g. `ff00:0002` for the long HID++ collection of a Logitech
-receiver. Only the chosen collection is read.
+receiver; without it, a usage page that fits several collections is refused
+with their list. Only the chosen collection is read. The bytes go out unchecked, so the
+command needs `--yes-write-raw`.
 
 ```text
-> mygearpanel-cli hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a
+> mygearpanel-cli hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a --yes-write-raw
 using \\?\HID#VID_046D&PID_C54D&MI_02&Col01#...
 > 10 01 00 1a 00 00 5a
 < 10 01 8f 00 1a 08 00
@@ -199,13 +207,14 @@ listening for 30 s
 Only collections with a vendor usage page (`ff00` and above) are read: the
 others of a keyboard or mouse carry what the user types and clicks.
 
-### `mygearpanel-cli hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw`
 
 Sends one HID feature report (`HidD_SetFeature`) to the matching collection,
 padding shorter reports with zeros up to the declared feature report length.
+The collection and `--yes-write-raw` work as for `hid send`.
 
 ```text
-> mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 61 00
+> mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 61 00 --yes-write-raw
 using \\?\HID#VID_1038&PID_1610&MI_01#...
 > 00 61 00 (3 bytes)
 ```
@@ -229,6 +238,8 @@ Errors go to stderr, starting with `error:`.
 | Message | Why | What to do |
 | ------- | --- | ---------- |
 | `no supported device found` | no device is connected, or the device is asleep or off; for `get battery`: no mouse was found | move or switch on the mouse, press a key on the keyboard, check the cable or receiver |
+| `no supported device ... found` | the device chosen with `--device` is not connected, or it is asleep or off | compare the IDs with `mygearpanel-cli list` |
+| `this device has no battery` | the device chosen with `--device` runs on its cable only | - |
 | `device not connected` | the device went to sleep or out of range during the command, or its cable was unplugged | wake the device and run the command again |
 | `timed out` | the device did not answer in time: at most one second, the ALU104 Onionite keyboard about five | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |

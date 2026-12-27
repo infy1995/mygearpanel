@@ -5,25 +5,28 @@
 //! thread). [`view`] describes the screen; it only composes widgets of
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
+use std::collections::BTreeSet;
+
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
-    MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
-    StoredLight,
+    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyColors, Lighting, PartId,
+    RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
+    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem, Picking,
     ProgressBar, Sidebar, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
+use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
+use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown,
     VendorApp,
@@ -41,11 +44,12 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::preferences::Preferences;
+use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::selection::{DrawingMsg, Selection};
 use crate::settings_store::DeviceKey;
-use crate::stored_light_page::{self, ShownLight, StoredState};
+use crate::stored_keys::{PendingKeyColors, ShownKeys};
+use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
@@ -225,6 +229,9 @@ pub struct Model {
     pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
     /// Light asked of a keyboard that stores it, and not reported yet.
     pub pending_stored_light: Vec<(DeviceKey, StoredLight)>,
+    /// Colors of single keys asked of a keyboard that stores them, and not taken
+    /// yet, with the light that shows them.
+    pub pending_key_colors: Vec<(DeviceKey, PendingKeyColors)>,
     /// Settings asked of a headset that it has not taken yet.
     pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
     /// Last static RGB color chosen or reported for a device, recalled when
@@ -245,6 +252,12 @@ pub struct Model {
     /// Which controls of the lights of the selected keyboard the user asked
     /// for.
     pub lights_view: Option<LightsView>,
+    /// Which color of an effect with two the user changes: the first (0) or the
+    /// second one. An effect with fewer shows its last one.
+    pub color_slot: usize,
+    /// Where the user is on the card for a color. It stays after the color was
+    /// sent, because only it knows the hue of black.
+    pub color_pick: Option<ColorPick>,
     /// The keyboard and the effect in view whose samples ended, because the user
     /// pressed a key or something was played. It goes when something else is in view.
     pub pressed_effect: Option<(DeviceKey, EffectKind)>,
@@ -360,6 +373,20 @@ pub enum Msg {
     /// The user chose this light of a keyboard that stores it. If the page shows
     /// it already, nothing is sent: every change makes the keyboard blink.
     ChooseLight(DeviceKey, StoredLight),
+    /// The user wants a keyboard to show the colors of single keys that it stores.
+    TurnKeyColorsOn(DeviceKey),
+    /// The user is choosing a color. The device gets it once the user is done with
+    /// it, unless it has it already.
+    PickColor {
+        /// What the color is for.
+        target: ColorTarget,
+        /// The color.
+        color: Picked,
+        /// Whether the user drags, is done or gave up.
+        how: Picking,
+    },
+    /// The user chose which color of an effect with two to change.
+    ChooseColorSlot(usize),
     /// The user picked a DPI (from a slider or a preset) for some axes of
     /// a device.
     SetDpi(DeviceKey, DpiAxis, u32),
@@ -378,6 +405,13 @@ pub enum Msg {
     /// A device that keeps its settings itself took this one; the value it
     /// has now was reported before.
     SettingTaken(DeviceKey, Setting),
+    /// A keyboard has these colors of single keys now, as the user asked
+    /// ([`Command::ChangeKeyColors`](crate::devices::Command::ChangeKeyColors)).
+    /// Whether it shows them is told with its light.
+    KeyColorsTaken(DeviceKey, KeyColors),
+    /// A keyboard did not take these colors of single keys. What was asked for after
+    /// them still waits. [`Self::ApplyFailed`] with the reason follows.
+    KeyColorsRefused(DeviceKey, KeyColors),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// The settings or the preferences were not saved; the values stay in
@@ -460,6 +494,23 @@ pub enum Effect {
     /// Send [`Command::Apply`](crate::devices::Command::Apply) to the
     /// device worker.
     ApplySetting(DeviceKey, Setting),
+    /// Save preferences and send [`Command::Apply`](crate::devices::Command::Apply)
+    /// to the device worker: its color is new among the colors used last.
+    SaveAndApply(DeviceKey, Setting),
+    /// Send
+    /// [`Command::ChangeKeyColors`](crate::devices::Command::ChangeKeyColors) to the
+    /// device worker.
+    ChangeKeyColors {
+        /// The keyboard that stores them.
+        device: DeviceKey,
+        /// The colors to change; none only switches the light.
+        colors: KeyColors,
+        /// Whether the keyboard shows them then.
+        turns_on: bool,
+        /// Whether to save preferences first: the color is new among the colors
+        /// used last.
+        saves: bool,
+    },
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
@@ -600,6 +651,9 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::ApplySetting(device, setting) => apply_setting(model, device, setting),
         Msg::ChooseLight(device, light) => choose_light(model, device, light),
+        Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
+        Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
+        Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => {
@@ -608,20 +662,16 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::FileProblem(problem) => show_file_problem(model, Some(problem)),
         Msg::DismissFileProblem => show_file_problem(model, None),
-        Msg::SearchingDevices => {
-            model.searching = true;
-            Effect::None
-        }
+        Msg::SearchingDevices => searching_devices(model),
         Msg::DevicesChanged(views) => devices_changed(model, views),
         Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
+        Msg::KeyColorsTaken(device, colors) => key_colors_taken(model, device, &colors),
+        Msg::KeyColorsRefused(device, colors) => key_colors_refused(model, device, &colors),
         Msg::ApplyFailed(failure) => {
             apply_failed(model, failure);
             Effect::None
         }
-        Msg::SaveFailed(failure) => {
-            model.device_problem = Some(DeviceProblem::NotSaved(failure));
-            Effect::None
-        }
+        Msg::SaveFailed(failure) => save_failed(model, failure),
         Msg::DeviceWorkerFailed(kind) => {
             model.searching = false;
             model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
@@ -700,7 +750,11 @@ fn close_help_of_lights(model: &mut Model) {
     model.open_help.take_if(|topic| {
         matches!(
             topic,
-            HelpTopic::Indicators | HelpTopic::Effects | HelpTopic::Effect(_)
+            HelpTopic::Indicators
+                | HelpTopic::Effects
+                | HelpTopic::Effect(_)
+                | HelpTopic::StoredEffects
+                | HelpTopic::StoredEffect(_)
         )
     });
 }
@@ -760,7 +814,49 @@ fn setting_taken(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     model
         .pending_stored_light
         .retain(|&(key, asked)| key != device || Setting::StoredLight(asked) != setting);
+    change_pending_key_colors(model, device, |pending| pending.setting_taken(setting));
     Effect::None
+}
+
+/// Shows the `colors` that the keyboard `device` has now in place of those asked of
+/// it.
+fn key_colors_taken(model: &mut Model, device: DeviceKey, colors: &KeyColors) -> Effect {
+    change_pending_key_colors(model, device, |pending| pending.colors_taken(colors));
+    if is_selected(model, device) {
+        model.selection.stored_taken(colors);
+    }
+    Effect::None
+}
+
+/// Drops the `colors` that the keyboard `device` did not take. The page shows the ones
+/// from before, or those that were asked for later.
+fn key_colors_refused(model: &mut Model, device: DeviceKey, colors: &KeyColors) -> Effect {
+    change_pending_key_colors(model, device, |pending| pending.colors_refused(colors));
+    if is_selected(model, device) {
+        model.selection.stored_refused(colors);
+    }
+    Effect::None
+}
+
+/// Tells whether the page of `device` is the one that is or was open last.
+fn is_selected(model: &Model, device: DeviceKey) -> bool {
+    let selected = model.device_views.get(model.selected_device);
+    selected.is_some_and(|view| view.key == device)
+}
+
+/// Lets `change` drop what is answered of the key colors asked of `device`.
+fn change_pending_key_colors(
+    model: &mut Model,
+    device: DeviceKey,
+    change: impl FnOnce(&mut PendingKeyColors),
+) {
+    let mut pending = model.pending_key_colors.iter_mut();
+    if let Some((_, pending)) = pending.find(|(key, _)| *key == device) {
+        change(pending);
+    }
+    model
+        .pending_key_colors
+        .retain(|(_, pending)| !pending.is_empty());
 }
 
 /// Opens the explanation of `topic`, or closes it.
@@ -773,6 +869,12 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
 const fn close_what_is_open(model: &mut Model) {
     model.open_help = None;
     model.asks_delete_profile = None;
+}
+
+/// Forgets where the user was on the card for a color, for another device or profile.
+fn forget_color(model: &mut Model) {
+    model.color_slot = 0;
+    model.color_pick = None;
 }
 
 /// Shows `page` without what was open on the last one.
@@ -791,6 +893,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.selected_tab = 0;
             model.selection = Selection::default();
             model.lights_view = None;
+            forget_color(model);
             model.key_editor = KeyEditor::default();
             close_what_is_open(model);
         }
@@ -824,6 +927,15 @@ pub fn shown(model: &Model) -> Shown {
         Some(view) if model.page == Page::Main => Shown::Device(view.key),
         _ => Shown::Window,
     }
+}
+
+/// Returns the devices that the user wants on the taskbar, for the device worker. One
+/// without a level yet has no widget, but gets one as soon as it is found.
+#[must_use]
+pub fn on_taskbar(model: &Model) -> BTreeSet<DeviceKey> {
+    let keys = model.device_views.iter().map(|view| view.key);
+    keys.filter(|&key| model.preferences.show_on_taskbar(key))
+        .collect()
 }
 
 /// Returns the device whose OLED display is drawn on the page the user sees,
@@ -1084,6 +1196,12 @@ fn frame(header: Vec<Element<Msg>>, sections: Vec<Element<Msg>>) -> Element<Msg>
         .spacing(Space::L)
 }
 
+/// Notes that the device worker looks for the devices.
+const fn searching_devices(model: &mut Model) -> Effect {
+    model.searching = true;
+    Effect::None
+}
+
 /// Replaces the device list with `views`; the selection follows the device
 /// that was selected (and keeps its tab) to its new place, or goes to the
 /// first device that is no headset, and its first tab, when that device is
@@ -1119,6 +1237,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         close_what_is_open(model);
         model.selection = Selection::default();
         model.lights_view = None;
+        forget_color(model);
         model.key_editor = KeyEditor::default();
     }
     // Without the keyboard nothing can be answered.
@@ -1216,6 +1335,11 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
                 && stored_light_page::stored_light(view) != Some(expected)
         })
     });
+    // What it took goes with `Msg::KeyColorsTaken` and `Msg::SettingTaken`.
+    model.pending_key_colors.retain(|(key, _)| {
+        let mut views = views.iter();
+        views.any(|view| view.key == *key && view.can_change())
+    });
     // What it took goes with `Msg::SettingTaken`: the headset may round it.
     model.pending_headset.retain(|&(key, _)| {
         views
@@ -1241,11 +1365,13 @@ fn set_low_battery(model: &mut Model, device: DeviceKey, percent: u8) -> Effect 
 /// again on the next connect, so no banner is shown; a value the user chose
 /// is always reported.
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
-    failure.action != FailedAction::Apply
-        && matches!(
-            failure.reason,
-            FailureReason::NotConnected | FailureReason::TimedOut
-        )
+    !matches!(
+        failure.action,
+        FailedAction::Apply | FailedAction::Save | FailedAction::ChangeKeyColors
+    ) && matches!(
+        failure.reason,
+        FailureReason::NotConnected | FailureReason::TimedOut
+    )
 }
 
 /// Sends the DPI `value` for `axis`; the other axis keeps its value.
@@ -1337,15 +1463,17 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         Setting::StoredLight(light) => {
             model.pending_stored_light.retain(|&(key, _)| key != device);
             model.pending_stored_light.push((device, light));
+            change_pending_key_colors(model, device, PendingKeyColors::drop_light);
             if let StoredColor::One(color) = light.color {
                 remember_static_color(model, device, color);
             }
         }
-        // The chosen button of bands the user set: only the headset picks it.
-        Setting::Headset(
-            HeadsetSetting::GamePreset(GamePreset::Custom)
-            | HeadsetSetting::MicPreset(MicPreset::Custom),
-        ) => return Effect::None,
+        // Without a saved curve there is nothing to send.
+        _ if equalizer_of_custom(setting).is_some()
+            && !brings_curve_back(model, device, setting) =>
+        {
+            return Effect::None;
+        }
         Setting::Headset(setting) => {
             model
                 .pending_headset
@@ -1358,34 +1486,274 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
     Effect::ApplySetting(device, setting)
 }
 
+/// Tells whether `setting`, "Custom" of an equalizer, changes what the page of
+/// `device` shows, or the headset has only a part of the curve, and one is saved.
+fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool {
+    let mut views = model.device_views.iter();
+    views.find(|view| view.key == device).is_some_and(|view| {
+        let asked = asked_of_headset(model, device);
+        let Some(equalizer) = equalizer_of_custom(setting) else {
+            return false;
+        };
+        // A curve that the headset has only in part can be sent again.
+        let shown = if view.unfinished_curves.contains(&equalizer) {
+            asked
+        } else {
+            headset_page::shown_settings(view, &asked)
+        };
+        view.custom_curves.contains(&equalizer)
+            && !shown.into_iter().any(|it| Setting::Headset(it) == setting)
+    })
+}
+
+/// Returns the settings asked of the headset `device` that it has not reported yet.
+fn asked_of_headset(model: &Model, device: DeviceKey) -> Vec<HeadsetSetting> {
+    let pending = model.pending_headset.iter();
+    let asked = pending.filter(|(key, _)| *key == device);
+    asked.map(|&(_, setting)| setting).collect()
+}
+
 /// Asks for the `light` of a keyboard that stores it, unless its page shows it
 /// already.
 fn choose_light(model: &mut Model, device: DeviceKey, light: StoredLight) -> Effect {
     let mut views = model.device_views.iter();
-    let shown = views.find(|view| view.key == device).and_then(|view| {
-        let effects = stored_light_page::stored_effects(view)?;
-        Some(ShownLight::new(
-            shown_stored_light(model, view).light?,
-            effects,
-        ))
-    });
+    let shown = views
+        .find(|view| view.key == device)
+        .and_then(|view| shown_light(model, view));
     if shown.is_some_and(|shown| !shown.is_changed_by(light)) {
         return Effect::None;
     }
     apply_setting(model, device, Setting::StoredLight(light))
 }
 
-/// Returns the light to display for a keyboard that stores it.
-fn shown_stored_light(model: &Model, view: &DeviceView) -> StoredState {
-    let mut pending = model.pending_stored_light.iter();
-    let light = pending
-        .find(|(key, _)| *key == view.key)
-        .map(|&(_, light)| light)
-        .or_else(|| stored_light_page::stored_light(view));
-    StoredState {
-        light,
-        last_color: last_static_color(model, view.key),
+/// Gives `color` to the keys of `picked` on a keyboard that stores their colors, or
+/// to all, and turns the colors on. Keys that have it already are not written again.
+fn color_keys(
+    model: &mut Model,
+    device: DeviceKey,
+    picked: &BTreeSet<PartId>,
+    color: RgbColor,
+    how: Picking,
+) -> Effect {
+    let Some((keys, light)) = changeable_keys(model, device) else {
+        return Effect::None;
+    };
+    let colors = match keys.change(picked, color) {
+        Some(change) => {
+            let colors = change.colors.clone();
+            model.selection.remember_stored(picked, change, how);
+            colors
+        }
+        // Turning dark keys on would only end the light that is shown.
+        None if light.has_key_colors() || !keys.has_light() => return Effect::None,
+        None => KeyColors::from_iter([]),
+    };
+    change_key_colors(model, device, colors, Some(light.with_key_colors()))
+}
+
+/// Lets the keyboard `device` show the colors that it stores, if it does not yet and
+/// there are any.
+fn turn_key_colors_on(model: &mut Model, device: DeviceKey) -> Effect {
+    match changeable_keys(model, device) {
+        Some((keys, light)) if keys.has_light() && !light.has_key_colors() => {
+            let light = Some(light.with_key_colors());
+            change_key_colors(model, device, KeyColors::from_iter([]), light)
+        }
+        _ => Effect::None,
     }
+}
+
+/// Gives the keys of `device` the colors before the last change that still makes a
+/// difference. The light stays as it is.
+fn undo_key_colors(model: &mut Model, device: DeviceKey) -> Effect {
+    let Some((keys, _)) = changeable_keys(model, device) else {
+        return Effect::None;
+    };
+    let colors = model.selection.undo_stored(&keys);
+    colors.map_or(Effect::None, |colors| {
+        change_key_colors(model, device, colors, None)
+    })
+}
+
+/// Asks the keyboard `device` for `colors` and shows them until it answers. With
+/// `light`, the one that shows them, it turns them on.
+fn change_key_colors(
+    model: &mut Model,
+    device: DeviceKey,
+    colors: KeyColors,
+    light: Option<StoredLight>,
+) -> Effect {
+    if light.is_some() {
+        // The device worker drops a light that waits, without an answer.
+        model.pending_stored_light.retain(|&(key, _)| key != device);
+    }
+    let pending = &mut model.pending_key_colors;
+    if !pending.iter().any(|(key, _)| *key == device) {
+        pending.push((device, PendingKeyColors::default()));
+    }
+    change_pending_key_colors(model, device, |pending| pending.ask(&colors, light));
+    Effect::ChangeKeyColors {
+        device,
+        colors,
+        turns_on: light.is_some(),
+        saves: false,
+    }
+}
+
+/// Returns the colors of the keys and the light that the page of `device` shows, if
+/// it stores such colors and they can be changed now.
+fn changeable_keys(model: &Model, device: DeviceKey) -> Option<(ShownKeys, ShownLight)> {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device && view.can_change())?;
+    Some((shown_keys(model, view)?, shown_light(model, view)?))
+}
+
+/// Returns the colors of the keys that the page of `view` shows, once they are read.
+fn shown_keys(model: &Model, view: &DeviceView) -> Option<ShownKeys> {
+    let layout = stored_light_page::key_colors_layout(view)?;
+    let asked = pending_key_colors(model, view.key);
+    Some(ShownKeys::new(layout, view.key_colors.as_ref()?, asked))
+}
+
+/// Returns the key colors asked of `device` that wait for an answer.
+fn pending_key_colors(model: &Model, device: DeviceKey) -> Option<&PendingKeyColors> {
+    let mut pending = model.pending_key_colors.iter();
+    pending
+        .find(|(key, _)| *key == device)
+        .map(|(_, pending)| pending)
+}
+
+/// Shows the color `slot` of the effect on the card.
+const fn choose_color_slot(model: &mut Model, slot: usize) -> Effect {
+    model.color_slot = slot;
+    Effect::None
+}
+
+/// Follows the user on the card for the color of `target`: `color` is only shown
+/// while the user drags and goes to the device once, unless it has that color.
+fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picking) -> Effect {
+    let Some(current) = current_color(model, target) else {
+        model.color_pick = None;
+        return Effect::None;
+    };
+    let pick = model.color_pick.take().filter(|pick| pick.is_for(target));
+    let mut pick = pick.unwrap_or_else(|| ColorPick::new(target.clone(), current.start));
+    let done = pick.follow(current.start, color, how);
+    model.color_pick = Some(pick);
+    let Some(color) = done.filter(|&color| current.selected != Some(color)) else {
+        return Effect::None;
+    };
+    let device = target.device;
+    let effect = match &target.place {
+        ColorPlace::Parts(_, parts) => {
+            let change = if parts.is_empty() {
+                ControlChange::Color(color)
+            } else {
+                ControlChange::Paint(BTreeSet::clone(parts), color)
+            };
+            change_control_by(model, device, &change, how)
+        }
+        ColorPlace::Effect(_, slot) => {
+            let mut effect = model.preferences.control_config(device).effect;
+            if let Some(chosen) = effect.colors.get_mut(*slot) {
+                *chosen = Some(color);
+            }
+            change_control_by(model, device, &ControlChange::Effect(effect), how)
+        }
+        ColorPlace::Static => {
+            let lighting = Lighting::Static(color);
+            apply_setting(model, device, Setting::Lighting(lighting))
+        }
+        ColorPlace::StoredLight => {
+            let mut views = model.device_views.iter();
+            let view = views.find(|view| view.key == device);
+            let light = view.and_then(|view| shown_light(model, view));
+            light.map_or(Effect::None, |light| {
+                let light = light.with_color(StoredColor::One(color));
+                choose_light(model, device, light)
+            })
+        }
+        ColorPlace::StoredKeys(picked) => color_keys(model, device, picked, color, how),
+    };
+    let is_sent = how == Picking::Released && effect != Effect::None;
+    if !(is_sent && remember_color(&mut model.preferences.last_colors, color)) {
+        return effect;
+    }
+    match effect {
+        Effect::ApplySetting(device, setting) => Effect::SaveAndApply(device, setting),
+        Effect::ChangeKeyColors {
+            device,
+            colors,
+            turns_on,
+            ..
+        } => Effect::ChangeKeyColors {
+            device,
+            colors,
+            turns_on,
+            saves: true,
+        },
+        // A change of what MyGearPanel controls writes the preferences already.
+        other => other,
+    }
+}
+
+/// Returns the color that `target` has now; `None` if it has none that can be
+/// changed.
+fn current_color(model: &Model, target: &ColorTarget) -> Option<CurrentColor> {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == target.device && view.can_change())?;
+    let control = |profile| {
+        let is_active = active_profile(model, view.key) == profile;
+        is_active.then(|| model.preferences.control_config(view.key))
+    };
+    match &target.place {
+        ColorPlace::Parts(profile, parts) => {
+            let layout = view.controlled_layout()?;
+            let control = control(*profile)?;
+            Some(keyboard_page::color_of_parts(layout, &control, parts))
+        }
+        ColorPlace::Effect(profile, slot) => {
+            let colors = control(*profile)?.effect.shown_colors();
+            colors.get(*slot).copied().map(CurrentColor::one)
+        }
+        ColorPlace::Static => match shown_lighting(model, view).mode {
+            Lighting::Static(color) => Some(CurrentColor::one(color)),
+            Lighting::Onboard => None,
+        },
+        ColorPlace::StoredLight => {
+            let last = last_static_color(model, view.key);
+            Some(shown_light(model, view)?.current_color(last))
+        }
+        ColorPlace::StoredKeys(picked) => {
+            let (keys, light) = changeable_keys(model, view.key)?;
+            let last = last_static_color(model, view.key);
+            Some(light.color_of_keys(&keys, picked, last))
+        }
+    }
+}
+
+/// Returns the number of the profile in force of the keyboard `device`.
+fn active_profile(model: &Model, device: DeviceKey) -> usize {
+    model.preferences.control_profiles(device).active()
+}
+
+/// Returns the light that the page of `view` shows, if the keyboard stores one.
+fn shown_light(model: &Model, view: &DeviceView) -> Option<ShownLight> {
+    let effects = stored_light_page::stored_effects(view)?;
+    let light = shown_stored_light(model, view)?;
+    Some(ShownLight::new(light, effects))
+}
+
+/// Returns the light to display for a keyboard that stores it.
+fn shown_stored_light(model: &Model, view: &DeviceView) -> Option<StoredLight> {
+    let mut pending = model.pending_stored_light.iter();
+    pending_key_colors(model, view.key)
+        .and_then(PendingKeyColors::light)
+        .or_else(|| {
+            let pending = pending.find(|(key, _)| *key == view.key);
+            pending.map(|&(_, light)| light)
+        })
+        .or_else(|| stored_light_page::stored_light(view))
 }
 
 /// Returns the last color of the device `key`, or the one to start with.
@@ -1454,8 +1822,20 @@ fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
     Effect::None
 }
 
+/// Shows that a file of the settings could not be written.
+fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
+    model.device_problem = Some(DeviceProblem::NotSaved(failure));
+    Effect::None
+}
+
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) {
+    if failure.action == FailedAction::ChangeKeyColors {
+        // It names no setting, but is about none of those that wait either. The
+        // colors themselves went with `Msg::KeyColorsRefused`.
+        model.device_problem = Some(DeviceProblem::Failed(failure));
+        return;
+    }
     let dpi_failed = matches!(
         failure.setting,
         Some(SettingKind::Dpi | SettingKind::DpiXy) | None
@@ -1482,6 +1862,7 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) {
         model
             .pending_stored_light
             .retain(|&(key, _)| key != failure.device);
+        change_pending_key_colors(model, failure.device, PendingKeyColors::drop_light);
     }
     model.pending_headset.retain(|&(key, setting)| {
         key != failure.device
@@ -1519,6 +1900,16 @@ fn update_oled(
 /// Applies `change` to how `device` is controlled; saves and notifies the
 /// worker if that changed something.
 fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) -> Effect {
+    change_control_by(model, device, change, Picking::Released)
+}
+
+/// Like [`change_control`]; `how` says whether it is a step with a key.
+fn change_control_by(
+    model: &mut Model,
+    device: DeviceKey,
+    change: &ControlChange,
+    how: Picking,
+) -> Effect {
     if matches!(change, ControlChange::Key(..)) {
         // The next click on the drawing must not change the key again.
         model.key_editor.choose(false);
@@ -1533,8 +1924,13 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
     }
     if config.effect.kind != before.effect.kind {
         close_help_of_lights(model);
+        model.color_slot = 0;
     }
-    model.selection.remember(&before, change);
+    if config.effect.colors != before.effect.colors {
+        // It has the color from before; the worker sends the next one.
+        model.lights_picture = None;
+    }
+    model.selection.remember(&before, change, how);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
 }
@@ -1546,8 +1942,7 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
 /// profile that was left, like a macro that is just being recorded.
 fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effect {
     let mut profiles = model.preferences.control_profiles(device);
-    let selected = model.device_views.get(model.selected_device);
-    let is_selected = selected.is_some_and(|view| view.key == device);
+    let is_selected = is_selected(model, device);
     if is_selected {
         let asks =
             msg == ProfileMsg::AskDelete(true) && profiles.is_enabled() && profiles.can_delete();
@@ -1572,6 +1967,7 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
     if is_selected {
         model.selection = Selection::default();
         model.key_editor = KeyEditor::default();
+        forget_color(model);
         close_help_of_lights(model);
     }
     if model.recording.is_some_and(|(key, _)| key == device) {
@@ -1588,7 +1984,9 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
     let Some(view) = model.device_views.get(model.selected_device) else {
         return Effect::None;
     };
-    let (device, Some(layout)) = (view.key, view.controlled_layout()) else {
+    let device = view.key;
+    let controlled = view.controlled_layout();
+    let Some(layout) = controlled.or_else(|| stored_light_page::key_colors_layout(view)) else {
         return Effect::None;
     };
     match msg {
@@ -1603,6 +2001,7 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
             model.lights_view = Some(LightsView::Colors);
             model.selection.pick_group(layout, *group);
         }
+        DrawingMsg::UndoColor if controlled.is_none() => return undo_key_colors(model, device),
         DrawingMsg::UndoColor => {
             let config = model.preferences.control_config(device);
             if let Some(config) = model.selection.undo(&config) {
@@ -1982,6 +2381,8 @@ fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> Contro
         shown: model.lights_view,
         presses,
         states: states.unwrap_or_default(),
+        slot: model.color_slot,
+        profile: shown.map_or(0, |view| active_profile(model, view.key)),
     }
 }
 
@@ -1998,6 +2399,8 @@ fn tab_content(
     let keyboard = keyboard_page::TabState {
         app_runs,
         help: model.open_help,
+        pick: model.color_pick.as_ref(),
+        last_colors: &model.preferences.last_colors,
     };
     match active {
         DeviceTab::Sensor => {
@@ -2007,9 +2410,19 @@ fn tab_content(
         }
         DeviceTab::Lighting => {
             if let Some(effects) = stored_light_page::stored_effects(view) {
-                let light = shown_stored_light(model, view);
+                let layout = stored_light_page::key_colors_layout(view);
+                let state = StoredState {
+                    light: shown_stored_light(model, view),
+                    last_color: last_static_color(model, view.key),
+                    keys: layout.map(|layout| KeysState {
+                        layout,
+                        colors: shown_keys(model, view),
+                        selection: &model.selection,
+                        shown: model.lights_view,
+                    }),
+                };
                 return stored_light_page::stored_light_tab(
-                    view, effects, light, keyboard, strings,
+                    view, effects, &state, keyboard, strings,
                 );
             }
             let lighting = shown_lighting(model, view);
@@ -2058,12 +2471,7 @@ fn tab_content(
             battery_page::battery_tab(view, state, notice.flatten(), strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
-            let asked: Vec<HeadsetSetting> = model
-                .pending_headset
-                .iter()
-                .filter(|(key, _)| *key == view.key)
-                .map(|&(_, setting)| setting)
-                .collect();
+            let asked = asked_of_headset(model, view.key);
             let settings = headset_page::shown_settings(view, &asked);
             let notice =
                 (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
@@ -2259,7 +2667,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain};
+    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain, GamePreset};
     use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
 
@@ -2721,6 +3129,8 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -2736,6 +3146,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let mut model = Model::new(
             Page::Main,
@@ -2839,6 +3250,8 @@ mod tests {
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -2875,6 +3288,7 @@ mod tests {
                 Setting::LiftOff(LiftOff::Low),
             ],
             battery: Some(Battery::new(85, false).unwrap()),
+            key_colors: None,
         }
     }
 
@@ -2947,6 +3361,8 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -2965,6 +3381,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -3030,6 +3447,8 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3048,6 +3467,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -3500,7 +3920,7 @@ mod tests {
     }
 
     #[test]
-    fn view_headset_custom_preset_shows_only_while_chosen_and_sends_nothing() {
+    fn view_headset_custom_preset_without_a_saved_curve_shows_only_while_chosen() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
         let custom = Setting::Headset(HeadsetSetting::GamePreset(GamePreset::Custom));
         let text = model.strings().preset_custom.to_owned();
@@ -3516,6 +3936,52 @@ mod tests {
         let effect = update(&mut model, Msg::ApplySetting(headset.key, custom));
         assert_eq!(effect, Effect::None);
         assert_eq!(model.pending_headset, []);
+    }
+
+    #[test]
+    fn view_headset_custom_preset_with_a_saved_curve_can_be_chosen() {
+        let (mut model, headset) = model_with_headset(DeviceTab::Sound);
+        let custom = HeadsetSetting::GamePreset(GamePreset::Custom);
+        let text = model.strings().preset_custom.to_owned();
+        let choose = |model: &mut Model| {
+            update(
+                model,
+                Msg::ApplySetting(headset.key, Setting::Headset(custom)),
+            )
+        };
+        // The curve of the microphone is not the one of the game sound.
+        let mut other = headset.clone();
+        other.custom_curves = vec![Equalizer::Mic];
+        update(&mut model, Msg::DevicesChanged(vec![other]));
+        assert!(!content_texts(&model).contains(&text));
+        assert_eq!(choose(&mut model), Effect::None);
+
+        let mut saved = headset.clone();
+        saved.custom_curves = vec![Equalizer::Game];
+        update(&mut model, Msg::DevicesChanged(vec![saved]));
+
+        assert!(content_texts(&model).contains(&text));
+        assert_eq!(
+            choose(&mut model),
+            Effect::ApplySetting(headset.key, Setting::Headset(custom))
+        );
+        assert_eq!(model.pending_headset, [(headset.key, custom)]);
+        // It is shown as chosen already.
+        assert_eq!(choose(&mut model), Effect::None);
+
+        // The headset uses a part of the curve: it can be sent again, but not twice.
+        let mut partly = headset.clone();
+        partly.custom_curves = vec![Equalizer::Game];
+        partly.unfinished_curves = vec![Equalizer::Game];
+        for setting in &mut partly.settings {
+            if setting.kind() == Setting::Headset(custom).kind() {
+                *setting = Setting::Headset(custom);
+            }
+        }
+        model.pending_headset.clear();
+        update(&mut model, Msg::DevicesChanged(vec![partly]));
+        assert_ne!(choose(&mut model), Effect::None);
+        assert_eq!(choose(&mut model), Effect::None);
     }
 
     #[test]
@@ -4082,6 +4548,8 @@ mod tests {
         for (action, reason) in [
             (FailedAction::Apply, FailureReason::NotConnected),
             (FailedAction::Apply, FailureReason::TimedOut),
+            (FailedAction::Save, FailureReason::NotConnected),
+            (FailedAction::ChangeKeyColors, FailureReason::TimedOut),
             (FailedAction::Restore, FailureReason::Protocol),
             (FailedAction::Read, FailureReason::Transport),
         ] {
@@ -4092,6 +4560,19 @@ mod tests {
 
             assert_eq!(model.device_problem, Some(DeviceProblem::Failed(failure)));
         }
+    }
+
+    #[test]
+    fn update_failed_key_colors_leave_the_light_that_waits() {
+        let mut failure = failure(FailedAction::ChangeKeyColors, FailureReason::Protocol);
+        failure.setting = None;
+        let light = "on wave 100 3 right rainbow".parse().unwrap();
+        let mut model = Model::default();
+        model.pending_stored_light.push((failure.device, light));
+
+        update(&mut model, Msg::ApplyFailed(failure));
+
+        assert_eq!(model.pending_stored_light, [(failure.device, light)]);
     }
 
     #[test]
@@ -4467,6 +4948,8 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -4490,6 +4973,7 @@ mod tests {
             supported: vec![SettingKind::Brightness, SettingKind::Lighting],
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
 
         assert_eq!(
@@ -4531,6 +5015,8 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
+            unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -4546,6 +5032,7 @@ mod tests {
             supported: Vec::new(),
             settings: Vec::new(),
             battery: None,
+            key_colors: None,
         };
         let model = model_with(keyboard);
         let strings = model.strings();
@@ -4764,6 +5251,17 @@ mod tests {
         let on = update(&mut model, Msg::SetShowOnTaskbar(device.key, true));
         assert_eq!(on, Effect::SavePreferences);
         assert!(model.preferences.show_on_taskbar(device.key));
+    }
+
+    #[test]
+    fn device_whose_widget_is_switched_off_is_not_on_the_taskbar() {
+        let device = battery_mouse("Mouse", 1, None);
+        let mut model = model_with(device.clone());
+        assert_eq!(on_taskbar(&model), BTreeSet::from([device.key]));
+
+        update(&mut model, Msg::SetShowOnTaskbar(device.key, false));
+
+        assert_eq!(on_taskbar(&model), BTreeSet::new());
     }
 
     #[test]

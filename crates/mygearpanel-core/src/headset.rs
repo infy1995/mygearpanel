@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::SettingKind;
+
 /// One change to a headset, together with its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeadsetSetting {
@@ -281,6 +283,20 @@ pub enum Equalizer {
     Game,
     /// What the microphone records.
     Mic,
+}
+
+impl Equalizer {
+    /// Both equalizers.
+    pub const ALL: [Self; 2] = [Self::Game, Self::Mic];
+
+    /// Returns the kind of the setting that holds the chosen preset.
+    #[must_use]
+    pub const fn preset_kind(self) -> SettingKind {
+        SettingKind::Headset(match self {
+            Self::Game => HeadsetSettingKind::GamePreset,
+            Self::Mic => HeadsetSettingKind::MicPreset,
+        })
+    }
 }
 
 /// A light on the charging hub of a headset.

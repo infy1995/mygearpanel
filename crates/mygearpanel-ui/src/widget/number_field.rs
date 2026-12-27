@@ -148,62 +148,108 @@ impl Face {
 
 impl Draw for Face {
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let style = theme.text_style(TextRole::Body);
         let widest = "0".repeat(self.digits.max(1));
-        let number = text.measure_text(&widest, &style, f32::INFINITY).width;
-        let width = number + self.unit_width(text, theme) + 2.0 * theme.metrics.control_padding;
-        Size::new(width, theme.metrics.control_height)
+        let unit_width = self.unit_width(text, theme);
+        box_size(&widest, unit_width, text, theme)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
-        let colors = &theme.colors;
-        let metrics = &theme.metrics;
-        let radius = theme.radii.medium;
-        let background = if self.enabled && state.hovered {
-            colors.control_hover
-        } else {
-            colors.control
-        };
-        canvas.fill_rect(rect, radius, Fill::Solid(background));
-        let border = if state.draft.is_some() {
-            colors.accent
-        } else {
-            colors.border
-        };
-        let width = metrics.border_width;
-        canvas.stroke_rect(
-            rect.inset(width / 2.0, width / 2.0),
-            radius,
-            Stroke::solid(border, width),
-        );
-
         let shown = match (state.draft, state.drag, &self.live) {
             (Some(draft), _, _) => draft.as_str().to_owned(),
             (None, Some(fraction), Some(live)) => live(fraction).to_string(),
             _ => self.value.to_string(),
         };
-        let mut style = theme.text_style(TextRole::Body);
-        if !self.enabled {
-            style.color = colors.text_muted;
-        }
         let unit_width = self.unit_width(canvas, theme);
-        let inner = rect.inset(metrics.control_padding, 0.0);
+        let inner = rect.inset(theme.metrics.control_padding, 0.0);
         let (number_area, unit_area) = inner.split_left(inner.width - unit_width);
-        canvas.text(&shown, number_area, &style.aligned(TextAlign::End));
-        if state.draft.is_some() {
-            // The caret, after the last typed digit.
-            let caret = Rect::new(
-                number_area.right(),
-                rect.y + metrics.control_padding / 2.0,
-                metrics.border_width,
-                rect.height - metrics.control_padding,
-            );
-            canvas.fill_rect(caret, 0.0, Fill::Solid(colors.text));
-        }
+        paint_box(rect, canvas, theme, state, self.enabled);
+        paint_typed(
+            rect,
+            number_area,
+            &shown,
+            canvas,
+            theme,
+            state,
+            self.enabled,
+        );
         if let Some(unit) = &self.unit {
             let (_, unit_rect) = unit_area.split_left(theme.spacing.xs);
             canvas.text(unit, unit_rect, &theme.text_style(TextRole::Muted));
         }
+    }
+}
+
+/// Returns the size of a box for typing: as wide as `widest` and what
+/// follows it (`after`).
+pub(super) fn box_size(
+    widest: &str,
+    after: f32,
+    text: &mut dyn TextMeasure,
+    theme: &Theme,
+) -> Size {
+    let style = theme.text_style(TextRole::Body);
+    let width = text.measure_text(widest, &style, f32::INFINITY).width;
+    Size::new(
+        width + after + 2.0 * theme.metrics.control_padding,
+        theme.metrics.control_height,
+    )
+}
+
+/// Paints the box of a field that is typed into: its background and border.
+pub(super) fn paint_box(
+    rect: Rect,
+    canvas: &mut dyn Canvas,
+    theme: &Theme,
+    state: State,
+    enabled: bool,
+) {
+    let colors = &theme.colors;
+    let radius = theme.radii.medium;
+    let background = if enabled && state.hovered {
+        colors.control_hover
+    } else {
+        colors.control
+    };
+    canvas.fill_rect(rect, radius, Fill::Solid(background));
+    let border = if state.draft.is_some() {
+        colors.accent
+    } else {
+        colors.border
+    };
+    let width = theme.metrics.border_width;
+    canvas.stroke_rect(
+        rect.inset(width / 2.0, width / 2.0),
+        radius,
+        Stroke::solid(border, width),
+    );
+}
+
+/// Paints `shown` at the end of `area` inside the box at `rect`, with the
+/// caret after it while it is typed.
+pub(super) fn paint_typed(
+    rect: Rect,
+    area: Rect,
+    shown: &str,
+    canvas: &mut dyn Canvas,
+    theme: &Theme,
+    state: State,
+    enabled: bool,
+) {
+    let metrics = &theme.metrics;
+    let mut style = theme.text_style(TextRole::Body);
+    if !enabled {
+        style.color = theme.colors.text_muted;
+    }
+    canvas.text(shown, area, &style.aligned(TextAlign::End));
+    if state.draft.is_some() {
+        // The caret, after the last typed digit.
+        let caret = Rect::new(
+            area.right(),
+            rect.y + metrics.control_padding / 2.0,
+            metrics.border_width,
+            rect.height - metrics.control_padding,
+        );
+        canvas.fill_rect(caret, 0.0, Fill::Solid(theme.colors.text));
     }
 }
 

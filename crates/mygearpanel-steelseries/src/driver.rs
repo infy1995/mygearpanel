@@ -24,10 +24,10 @@ use crate::protocol::{
     encode_headset_eq_name_write, encode_headset_eq_read, encode_headset_eq_write,
     encode_headset_mic_volume, encode_headset_mute_led, encode_headset_power_read,
     encode_headset_save, encode_headset_sidetone, encode_headset_status_request,
-    encode_headset_volume_limiter, encode_oled_frame, encode_onboard_lighting,
+    encode_headset_volume_limiter, encode_oled_frame, encode_onboard_lighting, eq_curve_text,
     headset_game_preset_spec, headset_mic_preset_spec, is_headset_audio_reply,
     is_headset_eq_name_reply, is_headset_eq_reply, is_headset_power_reply, is_headset_status_reply,
-    match_headset_game_preset, match_headset_mic_preset,
+    match_headset_game_preset, match_headset_mic_preset, parse_eq_curve,
 };
 
 /// How long to wait for a `0xB0`, `0x20`, `0x32`, or `0xA0` reply from the Arctis Nova 7 transmitter.
@@ -239,6 +239,17 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
     }
 }
 
+/// Link state of a [`SteelSeriesHeadset`] behind its USB transmitter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeadsetLink {
+    /// Opened while switched off; waiting for the first `Connected` event.
+    Waiting,
+    /// Switched on and reachable over the wireless link.
+    Connected,
+    /// Switched off or out of range after having been connected.
+    Disconnected,
+}
+
 /// A SteelSeries Arctis Nova 7 wireless headset behind its USB transmitter.
 ///
 /// Reads and applies onboard settings over `MI_03` (`0x20`, `0x32`, `0xA0`,
@@ -252,8 +263,8 @@ pub struct SteelSeriesHeadset<T: Transport> {
     connection: Connection,
     has_battery: bool,
     supported: Vec<SettingKind>,
-    connected: bool,
-    waiting: bool,
+    link: HeadsetLink,
+    unsaved_changes: bool,
     battery: Option<Battery>,
     game_eq: Option<[HeadsetEqBand; HEADSET_EQ_BAND_COUNT]>,
     mic_eq: Option<[HeadsetEqBand; HEADSET_EQ_BAND_COUNT]>,
@@ -278,16 +289,14 @@ impl<T: Transport> SteelSeriesHeadset<T> {
         let status = headset.query_status()?;
         match status {
             HeadsetStatus::Connected(battery) => {
-                headset.connected = true;
-                headset.waiting = false;
+                headset.link = HeadsetLink::Connected;
                 headset.battery = Some(battery);
                 // Notifications read ahead of a connected 0xB0 reply are
                 // superseded by the status reply itself.
                 headset.pending_events.clear();
             }
             HeadsetStatus::Disconnected => {
-                headset.connected = false;
-                headset.waiting = true;
+                headset.link = HeadsetLink::Waiting;
                 headset.battery = None;
             }
         }
@@ -309,8 +318,8 @@ impl<T: Transport> SteelSeriesHeadset<T> {
             connection: model.connection,
             has_battery: model.battery,
             supported: headset_supported_settings(),
-            connected: false,
-            waiting: true,
+            link: HeadsetLink::Waiting,
+            unsaved_changes: false,
             battery: None,
             game_eq: None,
             mic_eq: None,
@@ -444,7 +453,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
         name: &str,
         bands: &[HeadsetEqBand; HEADSET_EQ_BAND_COUNT],
     ) -> Result<()> {
-        if self.waiting || !self.connected {
+        if self.link != HeadsetLink::Connected {
             return Err(Error::Disconnected);
         }
         self.transport
@@ -452,7 +461,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
         self.transport
             .write(&encode_headset_eq_write(equalizer, bands))?;
         self.transport.write(&encode_headset_eq_commit())?;
-        self.transport.write(&encode_headset_save())?;
+        self.unsaved_changes = true;
         *self.eq_slot_mut(equalizer) = None;
         Ok(())
     }
@@ -462,17 +471,17 @@ impl<T: Transport> SteelSeriesHeadset<T> {
     fn event_of(&mut self, notification: HeadsetNotification) -> Option<DeviceEvent> {
         match notification {
             HeadsetNotification::Connected => {
-                if self.waiting || !self.connected {
-                    self.waiting = false;
-                    self.connected = true;
-                    Some(DeviceEvent::Connected)
-                } else {
+                if self.link == HeadsetLink::Connected {
                     None
+                } else {
+                    self.link = HeadsetLink::Connected;
+                    Some(DeviceEvent::Connected)
                 }
             }
             HeadsetNotification::Disconnected => {
-                if self.connected {
-                    self.connected = false;
+                if self.link == HeadsetLink::Connected {
+                    self.link = HeadsetLink::Disconnected;
+                    self.unsaved_changes = false;
                     self.clear_eq_cache();
                     Some(DeviceEvent::Disconnected)
                 } else {
@@ -480,7 +489,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
                 }
             }
             HeadsetNotification::BatteryPercent(percent) => {
-                if !self.connected || self.waiting {
+                if self.link != HeadsetLink::Connected {
                     return None;
                 }
                 let charging = self.battery.is_some_and(|battery| battery.charging);
@@ -492,7 +501,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
                 Some(DeviceEvent::Battery(next))
             }
             HeadsetNotification::Charging(charging) => {
-                if !self.connected || self.waiting {
+                if self.link != HeadsetLink::Connected {
                     return None;
                 }
                 let current = self.battery?;
@@ -504,7 +513,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
                 Some(DeviceEvent::Battery(next))
             }
             HeadsetNotification::MicMuted(muted) => {
-                if !self.connected || self.waiting {
+                if self.link != HeadsetLink::Connected {
                     return None;
                 }
                 Some(DeviceEvent::SettingChanged(Setting::Headset(
@@ -543,12 +552,50 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
         true
     }
 
+    fn has_unsaved_changes(&self) -> bool {
+        self.unsaved_changes
+    }
+
+    fn save_changes(&mut self) -> Result<()> {
+        if !self.unsaved_changes {
+            return Ok(());
+        }
+        if self.link != HeadsetLink::Connected {
+            self.unsaved_changes = false;
+            return Err(Error::Disconnected);
+        }
+        self.transport.write(&encode_headset_save())?;
+        self.unsaved_changes = false;
+        Ok(())
+    }
+
+    fn custom_curve(&mut self, equalizer: Equalizer) -> Result<Option<String>> {
+        if self.link != HeadsetLink::Connected {
+            return Err(Error::Disconnected);
+        }
+        // Asked anew: another program may have changed it.
+        let bands = self.read_eq_cached(equalizer, true)?;
+        let is_custom = match equalizer {
+            Equalizer::Game => match_headset_game_preset(&bands) == GamePreset::Custom,
+            Equalizer::Mic => match_headset_mic_preset(&bands) == MicPreset::Custom,
+        };
+        Ok(is_custom.then(|| eq_curve_text(&bands)))
+    }
+
+    fn set_custom_curve(&mut self, equalizer: Equalizer, curve: &str) -> Result<()> {
+        let bands = parse_eq_curve(curve).ok_or_else(|| Error::InvalidValue {
+            setting: equalizer.preset_kind(),
+            reason: "the saved curve is damaged".to_owned(),
+        })?;
+        self.write_eq(equalizer, true, "Custom", &bands)
+    }
+
     fn has_backup(&self) -> bool {
         true
     }
 
     fn backup(&mut self) -> Result<Option<String>> {
-        if self.waiting || !self.connected {
+        if self.link != HeadsetLink::Connected {
             return Err(Error::Disconnected);
         }
         let game_name = self.query_eq_name_raw(Equalizer::Game)?;
@@ -595,7 +642,7 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
                 gain,
                 ..
             }) => {
-                if self.waiting || !self.connected {
+                if self.link != HeadsetLink::Connected {
                     return Err(Error::Disconnected);
                 }
                 let mut bands = self.query_eq(equalizer)?;
@@ -632,11 +679,11 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
             }
             _ => return Err(Error::UnsupportedSetting(setting.kind())),
         };
-        if self.waiting || !self.connected {
+        if self.link != HeadsetLink::Connected {
             return Err(Error::Disconnected);
         }
         self.transport.write(&report)?;
-        self.transport.write(&encode_headset_save())?;
+        self.unsaved_changes = true;
         Ok(())
     }
 
@@ -645,7 +692,7 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
     }
 
     fn is_waiting(&self) -> bool {
-        self.waiting
+        self.link == HeadsetLink::Waiting
     }
 
     fn capabilities(&mut self) -> Result<Capabilities> {
@@ -690,7 +737,7 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
         if !self.supported.contains(&kind) {
             return Err(Error::UnsupportedSetting(kind));
         }
-        if self.waiting || !self.connected {
+        if self.link != HeadsetLink::Connected {
             return Ok(None);
         }
         match kind {
@@ -767,18 +814,19 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
     }
 
     fn battery(&mut self) -> Result<Option<Battery>> {
-        if self.waiting {
+        if self.link == HeadsetLink::Waiting {
             return Ok(None);
         }
         match self.query_status()? {
             HeadsetStatus::Connected(battery) => {
-                self.connected = true;
+                self.link = HeadsetLink::Connected;
                 self.battery = Some(battery);
                 Ok(Some(battery))
             }
             HeadsetStatus::Disconnected => {
-                if self.connected {
-                    self.connected = false;
+                if self.link == HeadsetLink::Connected {
+                    self.link = HeadsetLink::Disconnected;
+                    self.unsaved_changes = false;
                     self.clear_eq_cache();
                     self.pending_events.push_back(DeviceEvent::Disconnected);
                 }
@@ -790,14 +838,15 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
     fn take_control(&mut self) -> Result<()> {
         match self.query_status()? {
             HeadsetStatus::Connected(battery) => {
-                self.connected = true;
+                self.link = HeadsetLink::Connected;
                 self.battery = Some(battery);
                 self.pending_events.push_back(DeviceEvent::Battery(battery));
                 Ok(())
             }
             HeadsetStatus::Disconnected => {
-                if self.connected {
-                    self.connected = false;
+                if self.link == HeadsetLink::Connected {
+                    self.link = HeadsetLink::Disconnected;
+                    self.unsaved_changes = false;
                     self.clear_eq_cache();
                     self.pending_events.push_back(DeviceEvent::Disconnected);
                 }
@@ -809,8 +858,7 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         if let Some(event) = self.pending_events.pop_front() {
             if event == DeviceEvent::Connected {
-                self.waiting = false;
-                self.connected = true;
+                self.link = HeadsetLink::Connected;
             }
             return Ok(Some(event));
         }

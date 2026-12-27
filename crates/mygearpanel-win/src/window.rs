@@ -44,8 +44,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
     WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE,
     WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -54,7 +54,8 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use crate::Error;
 use crate::icon::WindowIcons;
 use crate::paint::{
-    PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, window_dpi,
+    PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, validate,
+    window_dpi,
 };
 use crate::taskbar::{
     TaskbarWidgets, WM_APP_WIDGET, WidgetAction, is_taskbar_created, process_of, taskbar_created,
@@ -113,7 +114,9 @@ pub(crate) const TRAY_RETRY_TIMER: usize = 9;
 /// The timer for the next picture of something that moves in the window.
 const PICTURE_TIMER: usize = 10;
 /// The timer for the popup of something that the mouse rests on. It fires once.
-const HINT_TIMER: usize = 11;
+const HINT_TIMER: usize = 12;
+/// The timer that paints the window again after a paint that failed.
+const REPAINT_TIMER: usize = 13;
 
 /// The shortest time between two pictures: no eye needs more of them.
 const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
@@ -231,6 +234,22 @@ impl Shell {
             tray.notify(title, body);
         }
     }
+}
+
+thread_local! {
+    /// What [`on_session_end`] was given. Not in the [`WindowState`], which may be
+    /// in use when Windows ends the session.
+    static SESSION_END: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+/// Registers what the app must finish when Windows signs out or shuts down while
+/// the window of this thread runs ([`run_app`]). An installer that closes the app
+/// counts too.
+///
+/// Windows may end the process as soon as `finish` returned, so [`run_app`]
+/// mostly does not return then. It waits about five seconds for it.
+pub fn on_session_end(finish: impl FnOnce() + 'static) {
+    SESSION_END.set(Some(Box::new(finish)));
 }
 
 /// Opens a window showing `view(&model)` and runs until it is closed.
@@ -741,7 +760,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         config: &WindowConfig,
     ) -> Result<Self, Error> {
         let mut painter = PaintTarget::new(&config.theme)?;
-        // Not on the screen yet (see `follow_visibility`).
+        // Not on the screen yet (see `tell_visibility`).
         painter.text().keep_layouts(false);
         Ok(Self {
             program,
@@ -829,12 +848,21 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.follow_focus(hwnd);
     }
 
-    /// Tells the app when the window came on the screen or left it.
+    /// Tells the app when the window came on the screen or left it. A window that
+    /// is not there gives its graphics back: the threads of the graphics driver
+    /// wake many times a second as long as anything is held.
     fn follow_visibility(&mut self, hwnd: HWND) {
-        // SAFETY: plain query of a window handle.
-        let shown = unsafe { IsWindowVisible(hwnd) }.as_bool();
-        // SAFETY: plain query of a window handle.
-        let visible = shown && !unsafe { IsIconic(hwnd) }.as_bool();
+        let visible = is_on_screen(hwnd);
+        self.tell_visibility(hwnd, visible);
+        // Also when the app knew: a window that another copy showed may have
+        // painted before that was told.
+        if !visible {
+            self.painter.release();
+        }
+    }
+
+    /// Tells the app whether the window is on the screen, unless it knows.
+    fn tell_visibility(&mut self, hwnd: HWND, visible: bool) {
         if visible == self.visible || self.hooks.closed.get() {
             return;
         }
@@ -905,7 +933,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if focused == self.focused || self.hooks.closed.get() {
             return;
         }
-        // As in `follow_visibility`.
+        // As in `tell_visibility`.
         let Some(state) = &self.shell_host.current else {
             return;
         };
@@ -1201,12 +1229,25 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn paint(&mut self, hwnd: HWND) {
+        if !is_on_screen(hwnd) {
+            // Nobody would see it, and the graphics would be made again for it.
+            validate(hwnd);
+            return;
+        }
         let program = &self.program;
-        self.painter
+        let repaint = self
+            .painter
             .paint(hwnd, self.dpi, program.theme(), |canvas, _| {
                 program.paint(canvas);
             });
-        self.wait_for_picture(hwnd);
+        if let Some(pause) = repaint {
+            // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+            unsafe { SetTimer(Some(hwnd), REPAINT_TIMER, pause, None) };
+        }
+        // After a failed paint only the repaints above are tried, a few times.
+        if self.painter.has_target() {
+            self.wait_for_picture(hwnd);
+        }
         self.wait_for_hint(hwnd);
     }
 
@@ -1252,8 +1293,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.picture_since = (timer != 0).then(Instant::now);
     }
 
-    /// Handles the messages that make what moves go on, and the one that opens a
-    /// popup. Returns whether `msg` is one of them.
+    /// Handles the messages that make what moves go on, the one that opens a popup
+    /// and the one that paints again after a failure. Returns whether `msg` is one of them.
     fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         match msg {
             WM_TIMER if wparam.0 == PICTURE_TIMER => {
@@ -1263,6 +1304,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                     self.program.advance(since.elapsed());
                     invalidate(hwnd);
                 }
+                true
+            }
+            WM_TIMER if wparam.0 == REPAINT_TIMER => {
+                stop_timer(hwnd, REPAINT_TIMER);
+                invalidate(hwnd);
                 true
             }
             WM_TIMER if wparam.0 == HINT_TIMER => {
@@ -1280,6 +1326,14 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             _ => false,
         }
     }
+}
+
+/// Tells whether `hwnd` is neither hidden nor minimized.
+fn is_on_screen(hwnd: HWND) -> bool {
+    // SAFETY: plain query of a window handle.
+    let is_shown = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    // SAFETY: plain query of a window handle.
+    is_shown && !unsafe { IsIconic(hwnd) }.as_bool()
 }
 
 /// Tells whether `hwnd`, a window of this thread, has the keyboard focus.
@@ -1546,6 +1600,15 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
             // SAFETY: `hwnd` is still valid during WM_NCDESTROY.
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
         }
+        // Zero: another program refused, and the session goes on.
+        WM_ENDSESSION if wparam.0 != 0 => {
+            if let Some(finish) = SESSION_END.take() {
+                finish();
+            }
+            // SAFETY: plain call without pointers.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
         _ => {}
     }
     // SAFETY: reads a value stored on our own window.
@@ -1659,13 +1722,42 @@ pub(crate) fn size_of_u32<T>() -> u32 {
     u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
 }
 
+/// Returns a hidden window of a class of Windows, for a test that destroys it.
+#[cfg(test)]
+pub(crate) fn hidden_window() -> HWND {
+    // SAFETY: plain call; the class is one of Windows and the window has no parent.
+    unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            None,
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            100,
+            100,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::sync::Once;
+
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
-        ReleaseDC, SelectObject,
+        ReleaseDC, SelectObject, UpdateWindow,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
 
     use super::*;
 
@@ -1741,7 +1833,12 @@ mod tests {
             let told = Rc::clone(&told);
             move |(): &mut (), msg| told.borrow_mut().push(msg)
         };
-        let view = |(): &()| Element::column(vec![Element::spacer()]).on_click(3);
+        let view = |(): &()| {
+            Element::column(vec![Element::spacer()])
+                .on_click(3)
+                .popup_on_hover(Element::spacer, false)
+                .key("all")
+        };
         let hooks = ShellHooks {
             shell: Box::new(|()| shell_state()),
             close_to_background: Box::new(|()| false),
@@ -1796,24 +1893,7 @@ mod tests {
     fn with_missed_focus(
         test: impl FnOnce(HWND, &RefCell<WindowState<(), u8>>, &RefCell<Vec<u8>>),
     ) {
-        // SAFETY: a hidden window of a class of Windows; destroyed below.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                None,
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                100,
-                100,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .unwrap();
+        let hwnd = hidden_window();
         let (state, told) = focused_state(hwnd);
         let state = Box::new(RefCell::new(state));
         let address = std::ptr::from_ref(&*state).expose_provenance();
@@ -1832,8 +1912,238 @@ mod tests {
         unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 
+    /// Runs `test` with a window that is shown beside the screen, its state and
+    /// where its messages go (see [`focused_state`]; 4 for hidden). Windows sends
+    /// its messages to the real window procedure.
+    fn with_shown_window(
+        test: impl FnOnce(HWND, &RefCell<WindowState<(), u8>>, &RefCell<Vec<u8>>),
+    ) {
+        static CLASS: Once = Once::new();
+        let class_name = w!("MyGearPanelTestWindow");
+        CLASS.call_once(|| {
+            let class = WNDCLASSEXW {
+                cbSize: size_of_u32::<WNDCLASSEXW>(),
+                lpfnWndProc: Some(window_proc::<(), u8>),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            // SAFETY: `class` is valid; its strings are static.
+            assert_ne!(unsafe { RegisterClassExW(&raw const class) }, 0);
+        });
+        // SAFETY: a window of the class above; destroyed below.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class_name,
+                None,
+                WS_OVERLAPPEDWINDOW,
+                -5000,
+                0,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let (mut state, told) = focused_state(hwnd);
+        state.focused = false;
+        state.shell_host.current.as_mut().unwrap().on_window_hidden = Some(4);
+        let state = Box::new(RefCell::new(state));
+        let address = std::ptr::from_ref(&*state).expose_provenance();
+        // SAFETY: `state` outlives the window.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address.cast_signed()) };
+        show_as(hwnd, SW_SHOWNOACTIVATE);
+        send(hwnd, WM_PAINT);
+        assert!(state.borrow().painter.has_target());
+
+        test(hwnd, &state, &told);
+
+        // SAFETY: the state is not reached any more.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    /// Shows `hwnd` as [`WindowState::show`] does, but not in front of the others.
+    fn show_again(hwnd: HWND, state: &RefCell<WindowState<(), u8>>) {
+        show_as(hwnd, SW_SHOWNOACTIVATE);
+        let mut state = state.borrow_mut();
+        state.resize(hwnd);
+        state.follow_visibility(hwnd);
+    }
+
+    fn show_as(hwnd: HWND, how: SHOW_WINDOW_CMD) {
+        // SAFETY: the window belongs to this thread; the result is not an error.
+        let _ = unsafe { ShowWindow(hwnd, how) };
+    }
+
+    fn send(hwnd: HWND, msg: u32) {
+        // SAFETY: the window belongs to this thread; `msg` has no arguments.
+        unsafe { SendMessageW(hwnd, msg, None, None) };
+    }
+
+    #[test]
+    fn hidden_window_holds_no_graphics_and_gets_them_again() {
+        with_shown_window(|hwnd, state, told| {
+            state.borrow_mut().visible = true;
+            for _ in 0..3 {
+                state.borrow_mut().hide(hwnd);
+                assert!(!state.borrow().painter.has_target());
+
+                // A stray paint makes nothing.
+                send(hwnd, WM_PAINT);
+                assert!(!state.borrow().painter.has_target());
+
+                show_again(hwnd, state);
+                send(hwnd, WM_PAINT);
+                assert!(state.borrow().painter.has_target());
+            }
+            assert_eq!(*told.borrow(), [4; 3]);
+        });
+    }
+
+    #[test]
+    fn minimized_window_holds_no_graphics_and_gets_them_again() {
+        with_shown_window(|hwnd, state, told| {
+            state.borrow_mut().visible = true;
+
+            show_as(hwnd, SW_SHOWMINNOACTIVE);
+            assert!(!state.borrow().painter.has_target());
+            send(hwnd, WM_PAINT);
+            assert!(!state.borrow().painter.has_target());
+            assert_eq!(*told.borrow(), [4]);
+
+            show_as(hwnd, SW_SHOWNOACTIVATE);
+            send(hwnd, WM_PAINT);
+            assert!(state.borrow().painter.has_target());
+
+            // Hidden while it is minimized: told once.
+            show_as(hwnd, SW_SHOWMINNOACTIVE);
+            state.borrow_mut().hide(hwnd);
+            assert!(!state.borrow().painter.has_target());
+            assert_eq!(*told.borrow(), [4, 4]);
+        });
+    }
+
+    #[test]
+    fn graphics_made_before_the_app_knew_of_the_window_go_when_it_hides() {
+        with_shown_window(|hwnd, state, told| {
+            // As after another copy showed it and it painted at once.
+            state.borrow_mut().visible = false;
+
+            state.borrow_mut().hide(hwnd);
+
+            assert!(!state.borrow().painter.has_target());
+            assert_eq!(*told.borrow(), [0; 0]);
+        });
+    }
+
+    #[test]
+    fn window_whose_paint_failed_is_painted_by_the_timer() {
+        with_shown_window(|hwnd, state, _| {
+            // As after an error: painted for Windows, and nothing to show.
+            state.borrow_mut().painter.release();
+            validate(hwnd);
+
+            send_to(hwnd, WM_TIMER, REPAINT_TIMER);
+            // SAFETY: the window belongs to this thread.
+            let _ = unsafe { UpdateWindow(hwnd) };
+
+            assert!(state.borrow().painter.has_target());
+        });
+    }
+
+    #[test]
+    fn paint_while_hidden_starts_no_timer() {
+        with_shown_window(|hwnd, state, _| {
+            state.borrow_mut().hide(hwnd);
+            let rest = InputEvent::PointerMoved(Point::new(5.0, 5.0));
+            {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                state.program.handle(rest, state.painter.text());
+                assert!(state.program.awaited_hint().is_some());
+            }
+
+            send(hwnd, WM_PAINT);
+            assert_eq!(state.borrow().hint, None);
+
+            show_as(hwnd, SW_SHOWNOACTIVATE);
+            send(hwnd, WM_PAINT);
+            assert!(state.borrow().hint.is_some());
+        });
+    }
+
+    #[test]
+    fn popup_opens_after_the_mouse_rested_on_its_sign() {
+        with_shown_window(|hwnd, state, told| {
+            let rest = InputEvent::PointerMoved(Point::new(5.0, 5.0));
+            {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                state.program.handle(rest, state.painter.text());
+            }
+            send(hwnd, WM_PAINT);
+            assert!(state.borrow().program.awaited_hint().is_some());
+            state.borrow_mut().focused = true;
+
+            send_to(hwnd, WM_TIMER, HINT_TIMER);
+
+            assert_eq!(state.borrow().program.awaited_hint(), None);
+            // The keyboard focus stays, so typing and recording go on.
+            assert!(state.borrow().focused);
+            assert_eq!(*told.borrow(), [0; 0]);
+        });
+    }
+
+    #[test]
+    fn every_timer_has_a_number_of_its_own() {
+        let timers = [
+            NOTIFY_TIMER,
+            SETTLE_TIMER,
+            MISSED_TASKBAR_TIMER,
+            MISSED_DISPLAY_TIMER,
+            MISSED_SESSION_LOCK_TIMER,
+            MISSED_SESSION_UNLOCK_TIMER,
+            MISSED_SUSPEND_TIMER,
+            MISSED_RESUME_TIMER,
+            MISSED_FOCUS_TIMER,
+            TRAY_RETRY_TIMER,
+            PICTURE_TIMER,
+            HINT_TIMER,
+            REPAINT_TIMER,
+        ];
+
+        assert_eq!(HashSet::from(timers).len(), timers.len());
+    }
+
     fn send_to(hwnd: HWND, msg: u32, wparam: usize) {
         window_proc::<(), u8>(hwnd, msg, WPARAM(wparam), LPARAM(0));
+    }
+
+    #[test]
+    fn end_of_the_session_finishes_once_also_while_the_window_is_busy() {
+        with_shown_window(|hwnd, state, _| {
+            let finished = Rc::new(Cell::new(0));
+            let count = Rc::clone(&finished);
+            on_session_end(move || count.set(count.get() + 1));
+
+            // Another program refused to close.
+            send_to(hwnd, WM_ENDSESSION, 0);
+            assert_eq!(finished.get(), 0);
+
+            let busy = state.borrow_mut();
+            send_to(hwnd, WM_ENDSESSION, 1);
+            drop(busy);
+            send_to(hwnd, WM_ENDSESSION, 1);
+            assert_eq!(finished.get(), 1);
+
+            // The message loop ends, in case Windows leaves the process.
+            message_loop().unwrap();
+        });
     }
 
     /// Tells whether the timer for a missed loss of the focus runs, and stops it.

@@ -1,5 +1,5 @@
 //! What the batteries of the devices did in the last months, kept in
-//! `%APPDATA%\MyGearPanel\battery.txt`, and what follows from it: how fast a
+//! `%APPDATA%\MyGearPanel\battery.dat`, and what follows from it: how fast a
 //! battery drains and when it was charged.
 //!
 //! The device worker adds a line whenever something changes, never by the
@@ -494,7 +494,7 @@ mod tests {
             let name = format!("mygearpanel-battery-{name}-{}", std::process::id());
             let folder = std::env::temp_dir().join(name);
             let _ = fs::remove_dir_all(&folder);
-            Self(folder.join("battery.txt"))
+            Self(folder.join("battery.dat"))
         }
 
         fn with(name: &str, text: &str) -> Self {

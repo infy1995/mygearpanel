@@ -10,11 +10,12 @@ use std::rc::Rc;
 use mygearpanel_core::PollingRate;
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorSwatch, Equalizer, HelpButton, Label,
-    LevelChart, LevelLine, LevelPoint, MapPart, NavItem, PartMap, PixelScreen, ProgressBar,
-    Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
+    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
+    Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, NavItem,
+    PartMap, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
+    Tile, Tiles, Toggles,
 };
-use mygearpanel_ui::{Align, Color, Element, Glyph, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{Msg, page};
 use crate::mouse_page;
@@ -31,8 +32,10 @@ const LEVELS: usize = 5;
 const FREQUENCIES: [u16; 5] = [63, 250, 1000, 1600, 16000];
 
 /// Sample colors shown in the [`ColorSwatch`] section.
-const SWATCH_COLORS: [u32; 6] = [
+const SWATCH_COLORS: [u32; 8] = [
     0xff_00_00, 0xff_66_00, 0x00_cc_44, 0x00_cc_ff, 0x99_33_ff, 0xff_ff_ff,
+    // Nearly the color of the card.
+    0x0a_0c_14, 0,
 ];
 
 /// Number of sample tabs; every language has the same number.
@@ -73,6 +76,10 @@ pub struct Gallery {
     pub help: bool,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
+    /// Color of the sample color field and strip.
+    pub picked: Hsv,
+    /// Color of the sample hex field, as `0xrrggbb`.
+    pub code: u32,
     /// Gains of the sample equalizer, in tenths of a decibel.
     pub gains: [i32; 5],
 }
@@ -89,6 +96,8 @@ impl Default for Gallery {
             switch: false,
             help: false,
             swatch: 3,
+            picked: Hsv::new(195, 85, 90),
+            code: 0x00_cc_ff,
             gains: [60, 35, 0, -20, -45],
         }
     }
@@ -115,6 +124,10 @@ pub enum GalleryMsg {
     ToggleHelp,
     /// A color swatch was picked.
     SelectSwatch(usize),
+    /// A color was chosen on the sample field or strip.
+    PickColor(Hsv),
+    /// A color code was typed into the sample hex field.
+    SetCode(u32),
     /// A band of the sample equalizer (its index) was set to a gain.
     SetGain(usize, i32),
     /// The action of a sample banner was clicked; the banner stays.
@@ -124,6 +137,14 @@ pub enum GalleryMsg {
 /// Changes `gallery` for `msg`; indexes out of range are ignored.
 pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
     let (index, count, field) = match msg {
+        GalleryMsg::PickColor(color) => {
+            gallery.picked = color;
+            return;
+        }
+        GalleryMsg::SetCode(code) => {
+            gallery.code = code;
+            return;
+        }
         GalleryMsg::SetSensitivity(value) => {
             gallery.sensitivity = value;
             return;
@@ -194,7 +215,9 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Steps", steps(gallery)),
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
-            section("ColorSwatch", color_swatches(gallery)),
+            section("ColorSwatch", color_swatches(gallery, strings)),
+            section("ColorField, ColorStrip", color_fields(gallery)),
+            section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
@@ -324,6 +347,9 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
 fn banners(strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Banner::note(strings.keyboard_asleep).into(),
+        Banner::note(strings.stored_colors_wait)
+            .button(strings.turn_on, gallery_msg(GalleryMsg::DismissSample))
+            .into(),
         Banner::warning(strings.g_hub_running).into(),
         Banner::danger(format!(
             "{} {}",
@@ -448,6 +474,38 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     ])
 }
 
+/// Returns a color field with its strip and their disabled look.
+fn color_fields(gallery: &Gallery) -> Element<Msg> {
+    let pair = |enabled: bool| {
+        let pick = |color, _| gallery_msg(GalleryMsg::PickColor(color));
+        let field = ColorField::new(gallery.picked)
+            .enabled(enabled)
+            .on_pick(pick);
+        let strip = ColorStrip::new(gallery.picked)
+            .enabled(enabled)
+            .on_pick(pick);
+        // Both pairs are on one row, so they need keys of their own.
+        Element::row(vec![field.into(), strip.into()])
+            .spacing(Space::M)
+            .key(enabled)
+    };
+    equal_row(vec![pair(true), pair(false)])
+}
+
+/// Returns a hex field and its disabled look.
+fn hex_fields(gallery: &Gallery) -> Element<Msg> {
+    let field = |enabled| {
+        HexField::new(Color::from_hex(gallery.code))
+            .enabled(enabled)
+            .on_commit(|color| {
+                let code = u32::from_be_bytes([0, color.r, color.g, color.b]);
+                Some(gallery_msg(GalleryMsg::SetCode(code)))
+            })
+            .into()
+    };
+    Element::row(vec![field(true), field(false)]).spacing(Space::L)
+}
+
 /// Returns rising bars and their disabled look.
 fn steps(gallery: &Gallery) -> Element<Msg> {
     let bars = |enabled| {
@@ -460,19 +518,27 @@ fn steps(gallery: &Gallery) -> Element<Msg> {
     Element::row(vec![bars(true), bars(false)]).spacing(Space::L)
 }
 
-/// Returns clickable sample color swatches followed by a disabled one.
-fn color_swatches(gallery: &Gallery) -> Element<Msg> {
+/// Returns clickable sample color swatches, a disabled one and one that only
+/// shows the chosen color.
+fn color_swatches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let mut items: Vec<Element<Msg>> = SWATCH_COLORS
         .iter()
         .enumerate()
         .map(|(index, &rgb)| {
-            ColorSwatch::new(Color::from_hex(rgb))
+            let swatch = ColorSwatch::new(Color::from_hex(rgb));
+            let swatch = if rgb == 0 {
+                swatch.sign(Glyph::OFF, strings.color_off)
+            } else {
+                swatch
+            };
+            swatch
                 .selected(index == gallery.swatch)
                 .on_click(gallery_msg(GalleryMsg::SelectSwatch(index)))
                 .into()
         })
         .collect();
     items.push(ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0])).into());
+    items.push(ColorSwatch::sample(Color::from_hex(SWATCH_COLORS[gallery.swatch])).into());
     Element::row(items).spacing(Space::S)
 }
 
@@ -687,6 +753,16 @@ mod tests {
         update(&mut gallery, GalleryMsg::SelectSwatch(1));
 
         assert_eq!(gallery.swatch, 1);
+    }
+
+    #[test]
+    fn gallery_update_picks_color() {
+        let mut gallery = Gallery::default();
+        let color = Hsv::new(30, 40, 50);
+
+        update(&mut gallery, GalleryMsg::PickColor(color));
+
+        assert_eq!(gallery.picked, color);
     }
 
     #[test]

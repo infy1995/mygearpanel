@@ -192,7 +192,8 @@ model [S1]; the number of a direction is at offset 11, the usual one first.
 
 ### Key colors
 
-128 records of 4 bytes, `position, R, G, B`; record `n` is for key position `n`.
+128 records of 4 bytes, `position, R, G, B`; record `n` is for key position `n`
+("Key positions").
 `00 00 00` is dark. Shown in the lighting mode `0x80`. The whole table reads back
 as it was written, on both connections; the colors were seen on the right keys on
 the receiver [O].
@@ -202,6 +203,15 @@ Before its key colors were set, the keyboard held other bytes: record 0 began wi
 but not shown as colors: a record counts only when its first byte is its position.
 Writing a whole table over it did no harm, and position 15 (Mute) is a record like the
 others then [O].
+
+On 2026-12-27 the driver changed key colors on the receiver [O]:
+
+- Reading the table took 0.3 s, a whole change (read, write, read back) 1.05 s, and switching
+  the light 0.05 s.
+- The colors came to the right keys. The brightness of the light works on them too, at 25, 50,
+  75 and 100 %.
+- About 3 blinks were seen while the table was written 3 more times and the light 5 times.
+  When they came was not noted, so which of the writes blink is not known.
 
 ### Keys
 
@@ -220,6 +230,40 @@ always the second, `4` none of them (**single source** [S1]).
 
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. It stays where it was read and is
 never offered or written for another key.
+
+### Key positions
+
+Which key has which position, the record number in the tables of keys and of key
+colors. Read from the table of keys of our keyboard before anything in it was
+changed; the cable gave the same bytes [C] [O].
+
+| Positions | Keys, in the order of the positions |
+| --------- | ----------------------------------- |
+| `0..12` | Esc, F1 to F12 |
+| `13..15` | volume up, volume down, mute |
+| `16..28` | `` ` ``, 1 to 9, 0, `-`, `=` |
+| `29..31` | number pad: Num Lock, `/`, `*` |
+| `32..44` | Tab, Q W E R T Y U I O P, `[`, `]` |
+| `45..47` | number pad: 7, 8, 9 |
+| `48..60` | Caps Lock, A S D F G H J K L, `;`, `'`, `\` |
+| `61..63` | number pad: 4, 5, 6 |
+| `64..76` | left Shift, Z X C V B N M, `,`, `.`, `/`, right Shift, Enter |
+| `77..79` | number pad: 1, 2, 3 |
+| `80..87` | left Ctrl, left Windows, left Alt, space, right Alt, Fn, menu, right Ctrl |
+| `88..91` | left, down, up, right |
+| `92` | Backspace |
+| `93..95` | number pad: 0, `.`, Enter |
+| `96` | calculator |
+| `99`, `100`, `102` | Print Screen, Scroll Lock, Pause |
+| `103..108` | Insert, Home, Page Up, Delete, End, Page Down |
+| `109`, `110` | number pad: `-`, `+` |
+
+- These are the 108 parts of the drawing in the app, each with one position.
+- `49` (A) and `51` (D) held a pair of keys that cancel each other. The recording
+  names the key of each [C].
+- Fn holds `02 00 AF 00`, which looks like a key with the usage `AF` [C].
+- The positions `97`, `98`, `101` and `111..119` are filled too [C]. No key of this keyboard
+  has them. Probably they are for other layouts, which is an assumption.
 
 ### Layout of the ALU104 Onionite
 
@@ -246,9 +290,10 @@ that nothing came is [O]:
 
 | What happens | Status collection | Request collection |
 | ------------ | ----------------- | ------------------ |
-| the keyboard wakes up or comes back to the receiver | `05 A6 FF 01`, once or twice | - |
+| it comes back to the receiver | `05 A6 FF 01`, once or twice | - |
+| it wakes up | `05 A6 FF 01`, once or twice, but not always | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
-| it falls asleep | - | `00 55 FC 04` in five of seven runs, else - |
+| it falls asleep | - | `00 55 FC 04` often, else - |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
@@ -264,11 +309,13 @@ Windows; it was plugged in and pulled out four times, and only the reads showed 
 charging can only be asked for there.
 
 Falling asleep was reported in the moment in which the light went out, once 179 s after the last
-key with a sleep time of 3 minutes, and waking at the key press. The keyboard was asked for
-something in all five runs with a report, every 5 seconds to every minute. In one of the two
-runs without a report it was asked nothing; for the other this was not noted. So requests may
-matter, but that is not known. The owner once saw it sleep and wake without any report,
-but the time is not known, so it is not certain that a recording ran.
+key with a sleep time of 3 minutes, and waking at the key press. In the
+first seven runs falling asleep was reported in five. On 2026-12-27, with a sleep time of one
+minute and a listener on all three collections, both reports were missing at times, each
+without the other: it slept without `00 55 FC 04` three times, and once it woke by a key press
+without `05 A6 FF 01` and answered a request 53 seconds later [O]. Other projects read
+`55 FC 04` as the receiver telling that the link was lost [S9]. When the reports are left out
+is not known.
 
 **The report of falling asleep must not be decoded further.** The bytes behind `00 55 FC 04` are
 what was left of the last reply, or zeros [O]. Twice they looked like a device info with the
@@ -316,11 +363,16 @@ the first one, and leaves out the levels of the first 15 seconds.
   another connection. Alone it means asleep. It does not come every time the keyboard
   falls asleep, so a request without an answer counts as asleep too.
 - **The battery is read every minute** while the keyboard is awake, every 20 seconds while the
-  window is shown and every 5 seconds while its page is shown: it does not report its level or
-  that it charges, and not always that it falls asleep. Asking every 5 to 7 seconds did not
-  keep it awake ("Report format" above), so never more often. One missed answer means
-  little, three in a row mean that it sleeps. The configurator is a web page, so nothing
-  tells when it is in use.
+  window is shown, or the taskbar shows it on the receiver, and every 5 seconds while its
+  page is shown: it does not report its level or that it charges, and not always that it
+  falls asleep. Asking every 5 to 7 seconds did not keep it awake ("Report format" above),
+  so never more often. One missed answer means little, three in a row mean that it sleeps;
+  on the receiver they follow 2 seconds apart, on the cable 5. The configurator is a web
+  page, so nothing tells when it is in use.
+- **A sleeping keyboard on the receiver is asked for its device info every 10 seconds**, because
+  the report that it woke up can be missing: only while the user sees it in the window or on
+  the taskbar and has used the computer in the last 20 seconds. The driver sends one request
+  and does not wait; any reply later means that the keyboard is awake.
 - **A write happens once**, when the user lets go of a control, and never when nothing
   changed, because of the blinking. Only without an answer is it sent again. With one
   color this can repeat a write that was taken, because the color cannot be read back.
@@ -332,7 +384,8 @@ the first one, and leaves out the levels of the first 15 seconds.
   taken it.
 - **While the color is unknown and the light has one color** (rainbow `0`), nothing of the
   light is written before the user has chosen a color: any other write would replace theirs
-  unseen.
+  unseen. The one exception is turning the key colors on, which the user asks for: the
+  color of the effect is lost then and becomes the rainbow.
 - **The color of the light cannot be saved before the first write**, because it cannot be
   read. The user is told so. Macros are not in the backup either: the app does not read
   or change them. The settings, the light, the keys with and without Fn and the key
@@ -348,6 +401,34 @@ the first one, and leaves out the levels of the first 15 seconds.
   keyboard does not tell its color. So the app sends it only when the user asks for it.
 - **Tables of keys are read again right before a write**, since the configurator may
   have changed them.
+- **A change of key colors touches only the keys that were asked for.** The table is
+  written whole, and every byte of it must read back as written. A record that holds no
+  color is written as a dark one at its position, also where no key is. Nothing is written
+  when the records of the asked keys hold their colors already; one without a color does not
+  hold black. A table whose write broke off is written whole once more, unless all of it
+  was stored.
+- **Key colors are written before the light that shows them**, so that the old ones never
+  show. The light is read after them and written only if it does not show the key colors
+  yet, because Fn may have changed it. Its brightness, speed and known color stay.
+- **At the exit a waiting change of key colors is still sent**, unless there is no backup yet.
+  The app waits 2 s for it, and a whole change took 1.05 s on the receiver [O]. One that comes
+  right after another, or breaks off and is repeated, may not fit; then some keys can keep
+  their old colors, which the page shows when it reads them.
+- **Only the user turns the key colors on**: with a new color or with the button for it. Looking
+  at them on the page writes nothing, and taking a color back writes the table alone, so an
+  effect goes on.
+- **One choice is one write of the table.** A drag shows its colors on the page and is written
+  when the mouse is let go; a held key makes one step. The reason: a change takes about 1 s on
+  the receiver and may blink [O]. A color that all the asked keys have already writes no table.
+  A key whose record holds no color counts as dark there: the driver would write black to it,
+  but the page takes it for dark already and does not ask for that alone.
+- **The view of the key colors has the brightness too**, because it works on them [O].
+- **The key colors are read only for the page that shows them**: when it comes into view, when
+  the keyboard is back while it is, and after a failed change. That is the whole table, 22
+  requests on the receiver and 10 on the cable, so never on a timer. A read that
+  failed is tried once more when the keyboard answers again, as it may have slept. After
+  two in a row, only the report of waking, a new connection or the user is a reason for the
+  next one: a keyboard that answers everything else would be read again and again.
 - **Fn shortcuts are not reported**, so the settings are read again when the
   keyboard wakes and when its page is opened. The light is also read with the battery,
   every 5 seconds, but only for 30 seconds after the user came to the page that shows it, or
@@ -371,14 +452,15 @@ the first one, and leaves out the levels of the first 15 seconds.
 ## Open questions
 
 - How fast may writes follow? Light writes 0.6 s apart were all answered.
-- Does a write of the settings or of the key colors blink too?
+- Which write of the key colors blinks: that of the table, that of the light that shows them,
+  or both? About 3 blinks came with 3 writes of the table and 5 of the light.
+- Does a write of the settings blink too?
 - What does byte `18` of the device info say when the battery is full?
 - What do the settings bytes `1`, `2`, `5..55` do?
 - `Fn+B` lights the keys 1, 2 and 3 at 35 %. Is that one key for every 10 %?
 - How long may a reply take? With a request every 20 seconds, 3 of 9 replies came
   later than 500 ms, so the wait must be longer than that of the configurator.
-- When does the receiver report that the keyboard fell asleep, and when not? Only while it is
-  asked for something?
+- When does the receiver report that the keyboard fell asleep or woke up, and when not?
 - Does it ever fall asleep on the cable?
 
 ## Sources
@@ -386,7 +468,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
   and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`,
-  the video of them and Bluetooth on 2026-12-27
+  the video of them, Bluetooth and the change of key colors on 2026-12-27
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code
@@ -403,3 +485,5 @@ the first one, and leaves out the levels of the first 15 seconds.
   which it says it checked on its keyboard
 - [S8] [ak820pro-modder](https://github.com/wsclx/ak820pro-modder): the same block and
   mode numbers
+- [S9] [keymotion](https://github.com/cebersaban44-rgb/keymotion) and
+  [battery-hub](https://github.com/battery-hub/battery-hub): the report of the lost link

@@ -1,5 +1,7 @@
 //! Pure functions that build and parse SteelSeries HID reports.
 
+use std::fmt::Write as _;
+
 use mygearpanel_core::{
     AutoShutOff, Battery, BluetoothCallAttenuation, Brightness, Equalizer, Error, Gain, GamePreset,
     Level, MicPreset, MuteLedBrightness, Result, RgbColor,
@@ -767,6 +769,39 @@ pub fn encode_headset_eq_write(
         report[offset + 5] = q[1];
     }
     report
+}
+
+/// Returns `bands` as text to keep: the sixty bytes of the ten band records in
+/// hexadecimal digits. [`parse_eq_curve`] reads it.
+#[must_use]
+pub fn eq_curve_text(bands: &[HeadsetEqBand; HEADSET_EQ_BAND_COUNT]) -> String {
+    let report = encode_headset_eq_write(Equalizer::Game, bands);
+    let mut text = String::new();
+    for byte in &report[3..3 + HEADSET_EQ_BAND_COUNT * HEADSET_EQ_BAND_LEN] {
+        // Writing to a string cannot fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+/// Reads the ten bands from a text of [`eq_curve_text`], or returns `None` if it
+/// is damaged: another length, other characters or a gain out of range.
+#[must_use]
+pub fn parse_eq_curve(text: &str) -> Option<[HeadsetEqBand; HEADSET_EQ_BAND_COUNT]> {
+    let length = HEADSET_EQ_BAND_COUNT * HEADSET_EQ_BAND_LEN;
+    if text.len() != 2 * length || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    // The records in the text are those of a reply.
+    let mut reply = vec![
+        HEADSET_REPORT_ID,
+        HEADSET_EQ_READ_COMMAND,
+        eq_domain(Equalizer::Game),
+    ];
+    for index in 0..length {
+        reply.push(u8::from_str_radix(&text[2 * index..2 * index + 2], 16).ok()?);
+    }
+    decode_headset_eq(&reply, Equalizer::Game).ok()
 }
 
 /// Builds the 65-byte equalizer commit report (`0x27`) sent between `0x33` and `0x09`.

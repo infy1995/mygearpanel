@@ -23,7 +23,8 @@ conflict, lightness wins or the owner decides.
   its page is visible, and at most once a minute otherwise, only for a value
   shown elsewhere (the battery). A device that reports everything but its battery
   level is asked for that alone: at most once a minute, every 20 seconds while
-  the window is shown, or every 5 seconds while its page is visible, and only if
+  the window is shown (or the taskbar shows it, if its report that it fell asleep can be
+  missing), or every 5 seconds while its page is visible, and only if
   the notes show that this does not keep it awake. A setting that can be changed on the
   device without a report may be read with it while the page shows that setting,
   but only for a short while if that keeps the device awake.
@@ -32,7 +33,9 @@ conflict, lightness wins or the owner decides.
   Where its receiver keeps the changes until they are fetched, they may be fetched twice
   a second while the window is shown, if that sends the device nothing. Do none of this
   while the device is absent or asleep (one that cannot report that it is back may be
-  asked on, with one try at a time), the session is locked, the computer sleeps or the
+  asked on, with one try at a time; one whose report can be missing may be asked
+  every 10 seconds whether it is back, while the user sees it, with one request that
+  waits for no answer and is left out while nobody uses the computer), the session is locked, the computer sleeps or the
   vendor application runs. The only other timers are the refresh of an OLED display that
   the user turned on, a macro while it plays, a lighting effect that the user chose
   while it moves (at most 20 pictures a second), the same effect on the drawing of the
@@ -44,9 +47,14 @@ conflict, lightness wins or the owner decides.
 - **One small process.** No helper services, no web engine, no account, no
   telemetry.
 - **Every dependency has a price.** Prefer a little code of our own to a big
-  crate. The size budget goes up only on purpose.
+  crate.
 - **Measure, don't guess.** A change to background work states its idle
-  wakeups before and after in the pull request.
+  wakeups before and after in the pull request. Measure with the window hidden, open
+  and hidden again: `scripts/usage-check.ps1` does it, and fails when a window that
+  was closed still costs more than 20 MiB or 5 wakeups per second. Run it after a
+  change to background work, the window or drawing, and before a release. CI cannot:
+  its machines have no graphics card, and the driver of the card causes the wakeups.
+  The size of the executable has no limit; CI only prints it.
 
 ## Workspace layout
 
@@ -121,17 +129,18 @@ docs/
 .github/dependabot.yml  weekly dependency update pull requests
 .github/pull_request_template.md  what a pull request description asks for
 .github/ISSUE_TEMPLATE/ bug report, feature request, new device support
-.agents/skills/, .claude/skills/  the `mygearpanel-review` skill for agents (same files)
+.agents/skills/, .claude/skills/  the skills for agents: review, add a device (same files)
 .githooks/              git hooks: commit-msg, pre-commit
 scripts/check.{sh,ps1}  the checks CI and you run
 scripts/check-commit-msg.sh  the commit message rule (hook + CI)
 scripts/setup-hooks.ps1 enables .githooks/ (once after cloning)
-scripts/size-check.ps1  the size budget of mygearpanel.exe
+scripts/size-check.ps1  prints the size of mygearpanel.exe
 scripts/licenses.ps1    collects the license texts shipped with the app
 scripts/license-texts.ps1  what licenses.ps1 and velopack-licenses.ps1 share
 scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
+scripts/usage-check.ps1 measures memory and wakeups of the running app
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
 scripts/new-contributors.ps1  lists a release's new contributors
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
@@ -698,7 +707,8 @@ problem instead.
 |-------|---------------|----------------|
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
-| Size budget of `mygearpanel.exe` | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
+| Size of `mygearpanel.exe`, only printed | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
+| Memory and wakeups of the app with its window hidden, open and hidden again | nowhere: needs a graphics card | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-commit hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
@@ -712,10 +722,6 @@ Where each rule lives, so it is defined only once:
 
 - **Commit messages**: `scripts/check-commit-msg.sh` (the types and the
   pattern). The hook `.githooks/commit-msg` and the CI job both call it.
-- **Size budget**: `$BudgetMiB` in `scripts/size-check.ps1`. Raising it is a
-  deliberate decision: its own commit (`build: raise the size budget to
-  ...`) whose message says what grew and why that is worth it. Never raise
-  it in the same commit as the code that needs it.
 - **Dependencies**: `deny.toml`. Allowed licenses must be compatible with
   GPL-3.0-or-later. A license that only one crate needs goes into
   `[[licenses.exceptions]]` for that crate, and every ignored advisory has a

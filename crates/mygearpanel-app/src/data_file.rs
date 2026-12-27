@@ -23,6 +23,14 @@ const READ_TRIES: u32 = 5;
 /// The time between two tries to read a file.
 const READ_PAUSE: Duration = Duration::from_millis(50);
 
+/// How long after a failed save the file is written again, once after each: it
+/// may only be busy for a moment. The app also tries once more when it exits.
+pub(crate) const SAVE_RETRY_PAUSES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+
 /// Saves in this process take turns, so the last one to start is the last
 /// one to finish and its full content is what ends up in the file.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -254,7 +262,7 @@ fn write_synced(path: &Path, text: &str) -> io::Result<()> {
     file.sync_all()
 }
 
-/// `settings.txt` -> `settings.txt.bad`
+/// `settings.ini` -> `settings.ini.bad`
 pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);

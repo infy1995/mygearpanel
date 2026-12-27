@@ -150,18 +150,20 @@ pub(crate) const PL: Strings = Strings {
     setting_brightness: "jasność",
     setting_sleep: "czas usypiania",
     setting_stored_light: "efekt podświetlenia",
+    setting_key_colors: "kolory klawiszy",
     setting_all: "wszystkie ustawienia",
     failure_apply,
     failure_restore,
     failure_read,
     failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
+    failure_save: "Nie udało się zapisać ustawień w urządzeniu.",
     reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",
     reason_timed_out: "Urządzenie nie odpowiedziało na czas.",
     reason_invalid_value: "Urządzenie nie przyjmuje tej wartości; niczego nie wysłano.",
     reason_unsupported: "Urządzenie nie ma tego ustawienia.",
     reason_protocol: "Urządzenie odpowiedziało błędem.",
     reason_transport: "Windows nie może połączyć się z urządzeniem.",
-    reason_no_backup: "Nie udało się najpierw zapisać kopii ustawień klawiatury, więc nic nie \
+    reason_no_backup: "Nie udało się najpierw zapisać kopii ustawień urządzenia, więc nic nie \
                        zmieniono.",
     save_no_location: "Nie można zapisać ustawień: Windows nie wskazuje dla nich folderu \
                        (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
@@ -181,6 +183,8 @@ pub(crate) const PL: Strings = Strings {
     update_up_to_date: "Masz najnowszą wersję MyGearPanel.",
     update_available,
     update_failed,
+    cannot_run,
+    runs_as_administrator: "MyGearPanel już działa jako administrator, dlatego nie można stąd pokazać jego okna. Otwórz je ikoną obok zegara.",
     update_and_restart: "Zaktualizuj i uruchom ponownie",
     downloading_update: "Pobieranie...",
     update_try_again: "Spróbuj ponownie",
@@ -349,6 +353,8 @@ pub(crate) const PL: Strings = Strings {
     windows_key: "Klawisz Windows",
     group_letters: "Litery",
     group_arrows: "Strzałki",
+    group_function_keys: "Klawisze F",
+    group_digits: "Cyfry",
     group_edge: "Krawędź",
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
@@ -430,7 +436,14 @@ pub(crate) const PL: Strings = Strings {
     stored_example_hint: "Rysunek pokazuje przykład, a nie to, co piszesz.",
     stored_effects_hint: "Te efekty działają w samej klawiaturze, także bez MyGearPanel, a przy każdej zmianie klawiatura raz mrugnie. Przy jasności 0% podświetlenie jest wyłączone.\nKlawiatura nie podaje swojego koloru. Jeśli zmienisz go skrótem z Fn albo na innym komputerze, tutaj zobaczysz stary, dopóki nie wybierzesz koloru.\nMała klawiatura na kafelku oznacza, że efekt reaguje na klawisze, które naciskasz. Najedź na znaczek albo go kliknij, aby przeczytać opis efektu. Bez myszy: na kafelku naciśnij strzałkę w prawo, a potem spację.",
     stored_color_unknown: "Klawiatura nie podaje swojego koloru. Wybierz kolor, a pozostałe opcje znów zadziałają.",
-    stored_key_colors: "Klawiatura pokazuje własne kolory pojedynczych klawiszy. Efekt je zastąpi. Wrócą, gdy wybierzesz je ponownie na stronie producenta albo skrótem z Fn.",
+    stored_key_colors: "Klawiatura świeci teraz kolorami klawiszy. Efekt je zastąpi, ale zostaną w pamięci klawiatury: włączysz je ponownie pod „Kolory”.",
+    stored_shows_effect,
+    stored_shows_nothing: "Klawiatura ma teraz wyłączone podświetlenie.",
+    stored_shows_unknown: "Klawiatura świeci teraz w sposób, którego MyGearPanel nie zna.",
+    stored_colors_wait: "Te kolory pokaże, gdy je włączysz albo wybierzesz nowy kolor.",
+    stored_no_colors: "Żaden klawisz nie ma jeszcze koloru. Wybierz kolor, a klawiatura go pokaże.",
+    stored_color_lost: "Kolor efektu wtedy przepadnie, bo klawiatura go nie podaje.",
+    turn_on: "Włącz kolory",
     stored_light_unknown: "Klawiatura świeci w sposób, którego MyGearPanel nie zna. Aby to zmienić, wybierz efekt albo kolor.",
     stored_one_color: "Jeden kolor",
     direction_counterclockwise: "Przeciwnie do zegara",
@@ -447,8 +460,8 @@ pub(crate) const PL: Strings = Strings {
     effect_colors: "Kolory",
     wave_rainbow: "Tęcza",
     wave_two_colors: "Dwa kolory",
-    effect_color: "Kolor efektu",
-    effect_second_color: "Drugi kolor efektu",
+    effect_color: "Pierwszy kolor",
+    effect_second_color: "Drugi kolor",
     color_of_rare_keys: "Rzadko naciskane",
     color_of_frequent_keys: "Często naciskane",
     color_of_bar_bottom: "Dół słupków",
@@ -474,16 +487,19 @@ pub(crate) const PL: Strings = Strings {
     lighting_onboard: "Wbudowane",
     lighting_static: "Stały kolor",
     lighting_presets: "Gotowe kolory",
+    lighting_last_colors: "Ostatnio używane",
     lighting_brightness: "Jasność",
-    lighting_red: "Czerwony",
-    lighting_green: "Zielony",
-    lighting_blue: "Niebieski",
+    color_off: "Zgaszone",
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
 };
 
 fn ask_delete_profile(number: usize) -> String {
     format!("Usunąć profil {number}?")
+}
+
+fn stored_shows_effect(effect: &str) -> String {
+    format!("Klawiatura świeci teraz efektem „{effect}”.")
 }
 
 fn parts_selected(count: usize) -> String {
@@ -533,6 +549,10 @@ fn failure_read(setting: &str) -> String {
 
 fn update_available(version: &str) -> String {
     format!("Dostępna jest nowa wersja: MyGearPanel {version}.")
+}
+
+fn cannot_run(reason: &str) -> String {
+    format!("MyGearPanel nie może działać:\n{reason}")
 }
 
 fn update_failed(reason: &str) -> String {

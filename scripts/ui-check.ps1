@@ -497,7 +497,7 @@ function Close-TrayOverflow {
 # --- The app -----------------------------------------------------------------
 
 # Starts the app with one simulated mouse, a clean sample folder and
-# $Preferences as the lines of its app.txt, and waits for its window.
+# $Preferences as the lines of its app.ini, and waits for its window.
 function Start-App([string[]]$Arguments = @(), [string[]]$Preferences = @()) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) 'MyGearPanel-sample'
     if (Test-Path $folder) {
@@ -506,7 +506,7 @@ function Start-App([string[]]$Arguments = @(), [string[]]$Preferences = @()) {
     New-Item -ItemType Directory $folder | Out-Null
     # An empty file would count as damaged.
     if ($Preferences) {
-        Set-Content (Join-Path $folder 'app.txt') $Preferences -Encoding Ascii
+        Set-Content (Join-Path $folder 'app.ini') $Preferences -Encoding Ascii
     }
 
     $start = New-Object Diagnostics.ProcessStartInfo $Exe, ((@('--sample-devices') + $Arguments) -join ' ')

@@ -132,8 +132,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). Its height is that of its
   tallest content at the current width (`Element::room_for`), so nothing moves
-  when something else is chosen. The last card of a page may end below its last
-  row instead, with that room kept under it. A button that can do
+  when something else is chosen. A choice between whole views, like the colors, the
+  effect and the indicators of a keyboard, keeps no room for the others. The
+  last card of a page may end below its last row instead, with that room kept under it. A button that can do
   nothing now (one profile more than there can be) is not shown; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -190,9 +191,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | Need | Widget |
 | ---- | ------ |
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
+| parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place, so no button moves when it comes |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts twice as many in a row where they stay readable |
-| a preset RGB color | `ColorSwatch` |
+| a color of a device | the shared card `ColorCard` in `color_card.rs`: the field with the strip, the color as numbers, then ready colors and, once there are any, the colors used last in rows of their own. That last row comes with the first color, so nothing stands below it: a brightness goes between the numbers and the ready colors |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A color that the card would hide gets a thin `text_muted` outline. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
+| any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; both mark the color with a white ring with a dark edge, filled with the color it points at. The device gets one change per drag |
+| an exact color as its code, `#rrggbb` | `HexField` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
@@ -200,7 +205,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color |
+| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on" |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
@@ -223,7 +228,8 @@ its page, with the controls disabled and a note why.
   color token or a text on a new surface is added to those tests.
 - Everything that can be clicked can be reached with the keyboard: Tab and
   Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
-  Space activates. Arrow keys adjust sliders, Up and Down step a number
+  Space activates. Arrow keys adjust sliders and move on a color field and
+  strip (the strip also takes the Page keys), Up and Down step a number
   field; a held key goes on, except for a value whose every change costs the
   device something (`once_per_press`). The focused element shows the `focus`
   ring. It keeps the focus when the page changes around it; when the element

@@ -11,9 +11,9 @@
 //! redraws OLED displays and sends saved settings again to connected devices
 //! with lighting, in case volatile lighting RAM was reset while asleep. The
 //! first time a device is seen it has no saved settings: its current values
-//! are read and saved, and nothing is sent. The Logitech driver reads them
-//! after it switched the mouse to host mode, so a mouse first seen in onboard
-//! mode may give the host-mode values rather than those of its active onboard
+//! are read and saved, and nothing is sent. The worker switches a Logitech
+//! mouse to host mode before it reads them, so a mouse first seen in onboard mode
+//! may give the host-mode values rather than those of its active onboard
 //! profile (`docs/protocols/logitech.md`, "Decisions").
 //!
 //! A headset that keeps its settings itself is read instead, and one that
@@ -22,7 +22,8 @@
 //! stored is saved before its first change: see the `backup` module. How the
 //! levels of the batteries are written down: see the `batteries` module. The light
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
-//! `stored_light` module.
+//! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
+//! module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -63,8 +64,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo, Error,
-    KeyboardLayout, Lighting, PartId, Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo,
+    Equalizer, Error, KeyColors, KeyboardLayout, Lighting, PartId, Setting, SettingKind,
+    WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -73,7 +75,9 @@ use crate::app::Msg;
 use crate::battery_history::BatteryHistory;
 use crate::calendar::{Date, SECONDS_PER_DAY};
 use crate::control::{ControlConfig, Output};
-use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, app_data_folder};
+use crate::data_file::{
+    DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file, app_data_folder,
+};
 use crate::effects::LightsPicture;
 use crate::indicators::IndicatorStates;
 use crate::oled::{
@@ -91,6 +95,8 @@ mod asked;
 mod backup;
 mod batteries;
 mod controlled;
+pub(crate) mod curve;
+mod key_colors;
 mod stored_light;
 
 use asked::NextQuestion;
@@ -102,6 +108,7 @@ use backup::{Backups, ChangeError};
 use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
+use key_colors::Change;
 
 /// How long after a failed rescan the next one runs: the first retry, the
 /// second, the third. After them the worker sleeps until an event.
@@ -202,6 +209,10 @@ pub const LOG_LIMIT: u64 = 1024 * 1024;
 /// within this time are saved together.
 pub const SAVE_DELAY: Duration = Duration::from_millis(500);
 
+/// How long after the last change pending settings are saved to a device's own
+/// memory ([`Device::save_changes`]); changes within this time are saved once.
+pub const DEVICE_SAVE_DELAY: Duration = Duration::from_secs(2);
+
 /// How long a keyboard may be away after a change of its polling rate until
 /// it counts as not connected; it takes about one second.
 const RESTART_TIME: Duration = Duration::from_secs(5);
@@ -226,6 +237,17 @@ const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5);
 pub enum Command {
     /// Send this setting to the device and save it.
     Apply(DeviceKey, Setting),
+    /// Give single keys of a keyboard new colors, which it stores
+    /// ([`Device::change_key_colors`]).
+    ChangeKeyColors {
+        /// The keyboard.
+        device: DeviceKey,
+        /// The keys to change. If there are none, no color is read or written.
+        colors: KeyColors,
+        /// Whether the keyboard shows its key colors then, whatever it shows now. If
+        /// not, its light stays.
+        turns_on: bool,
+    },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
     /// Change whether and how MyGearPanel controls a keyboard.
@@ -249,6 +271,8 @@ pub enum Command {
     WindowShown,
     /// The user sees something else of the app now.
     SetShown(Shown),
+    /// The user wants these devices on the taskbar now.
+    SetOnTaskbar(BTreeSet<DeviceKey>),
     /// The page draws the OLED display of this device now, or none.
     SetOledInView(Option<DeviceKey>),
     /// The page shows the effect of this keyboard now, in the window with the
@@ -335,8 +359,16 @@ pub struct DeviceView {
     pub supported: Vec<SettingKind>,
     /// Its saved settings (the polling rate of its current connection).
     pub settings: Vec<Setting>,
+    /// The equalizers for which a curve of the user's own is saved.
+    pub custom_curves: Vec<Equalizer>,
+    /// Those of them that the device may have only in part, because it did not take
+    /// all of it.
+    pub unfinished_curves: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
+    /// The colors of single keys that it stores, as they were read last or taken
+    /// since then. A key that is missing is not known; `None`: none is.
+    pub key_colors: Option<KeyColors>,
 }
 
 impl DeviceView {
@@ -362,9 +394,15 @@ pub enum FailedAction {
     Restore,
     /// Reading the current value of a device seen for the first time.
     Read,
-    /// Making a device that reconnected take its settings from the
-    /// computer again (Logitech: host mode).
+    /// Making a device that was found or reconnected take its settings from
+    /// the computer (Logitech: host mode).
     TakeControl,
+    /// Saving pending changes to the device's own memory
+    /// ([`Device::save_changes`]).
+    Save,
+    /// Sending the colors of single keys that the user asked for
+    /// ([`Command::ChangeKeyColors`]). The light that shows them is a setting.
+    ChangeKeyColors,
 }
 
 /// Why a device did not take or give a value.
@@ -410,7 +448,7 @@ pub struct DeviceFailure {
     /// What the worker was doing.
     pub action: FailedAction,
     /// The setting, or `None` when the failure concerns no single setting
-    /// ([`FailedAction::TakeControl`]).
+    /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`]).
     pub setting: Option<SettingKind>,
     /// Why it failed.
     pub reason: FailureReason,
@@ -514,6 +552,11 @@ pub trait Environment {
     /// there is none.
     fn awake_time(&self) -> Option<Duration> {
         awake_time()
+    }
+
+    /// Returns how long nobody has used the computer; `None` if that is not known.
+    fn idle_time(&self) -> Option<Duration> {
+        idle_time()
     }
 
     /// Returns what the clock on the wall shows at `unix`, also in seconds since
@@ -753,7 +796,7 @@ impl Environment for SystemEnvironment {
 }
 
 /// Returns the time in seconds since 1970, UTC.
-fn unix_time() -> u64 {
+pub(crate) fn unix_time() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
@@ -777,16 +820,38 @@ const fn awake_time() -> Option<Duration> {
     None
 }
 
+/// Returns how long nobody has used the computer.
+#[cfg(windows)]
+fn idle_time() -> Option<Duration> {
+    mygearpanel_win::idle_time()
+}
+
+/// This is known only on Windows.
+#[cfg(not(windows))]
+const fn idle_time() -> Option<Duration> {
+    None
+}
+
 /// Local clocks are read only on Windows.
 #[cfg(not(windows))]
 const fn local_time(unix: u64) -> u64 {
     unix
 }
 
-/// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\mygearpanel.log`,
+/// The name of the folder for the backups.
+const BACKUP_FOLDER: &str = "backups";
+
+/// Returns the folder for the backups, `%APPDATA%\MyGearPanel\backups`, or `None` if
+/// `APPDATA` is not set or empty.
+fn backup_folder() -> Option<PathBuf> {
+    app_data_folder().map(|folder| folder.join(BACKUP_FOLDER))
+}
+
+/// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\logs\mygearpanel.log`,
 /// or `None` if `APPDATA` is not set or empty.
 ///
-/// It lies next to the settings and not in `%LOCALAPPDATA%\MyGearPanel`: that is
+/// The logs have a folder of their own, which is opened for a bug report. It lies
+/// next to the settings and not in `%LOCALAPPDATA%\MyGearPanel`: that is
 /// the install folder, and the installer takes any file in it for an installed
 /// MyGearPanel.
 ///
@@ -794,7 +859,7 @@ const fn local_time(unix: u64) -> u64 {
 /// one before, and started anew.
 #[must_use]
 pub fn log_path() -> Option<PathBuf> {
-    app_data_file("mygearpanel.log")
+    app_data_folder().map(|folder| folder.join("logs").join("mygearpanel.log"))
 }
 
 /// The diagnostic log: one line per device event, rescan result and
@@ -904,6 +969,12 @@ enum OledDirty {
     Full,
 }
 
+impl OledDirty {
+    const fn initial(ready: bool) -> Self {
+        if ready { Self::Full } else { Self::None }
+    }
+}
+
 /// A keyboard that restarts after a change of its polling rate.
 #[derive(Debug, Clone, Copy)]
 struct Restart {
@@ -946,6 +1017,10 @@ impl SettingsAccess {
 }
 
 /// One device the worker knows, connected or not.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 struct Slot {
     key: DeviceKey,
     info: DeviceInfo,
@@ -961,6 +1036,12 @@ struct Slot {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     battery: Option<Battery>,
+    /// The colors of its keys that it stores, as they were read last or taken since
+    /// then.
+    key_colors: Option<KeyColors>,
+    /// How many reads of them in a row failed. The report that the device connects, or
+    /// the user, starts anew.
+    key_colors_misses: usize,
     /// The current values of a device that keeps its settings itself;
     /// `None`: its settings are saved here. Only a light that it stores is saved
     /// too.
@@ -977,6 +1058,13 @@ struct Slot {
     answered: Instant,
     /// When it is looked for once more ([`LOOK_AGAIN_AFTER`]).
     look_at: Option<Instant>,
+    /// Whether the user wants it on the taskbar.
+    is_on_taskbar: bool,
+    /// When it is asked whether it woke up without a report.
+    ask_if_awake_at: Option<Instant>,
+    /// When pending changes are saved to the device's own memory
+    /// ([`DEVICE_SAVE_DELAY`]); `None` while nothing waits.
+    device_save_due: Option<Instant>,
     /// What is known of another program that talks to it.
     company: Company,
     /// What it looks like, if it is a keyboard whose layout is known.
@@ -1019,10 +1107,17 @@ impl Slot {
     }
 
     /// Tells whether the device is open and [reports](Device::reports_waking) when
-    /// it is back. A question would only hold up the other devices until then.
+    /// it is back. Waiting for an answer would only hold up the other devices until then.
     fn reports_waking(&self) -> bool {
         let device = self.device.as_ref();
         device.is_some_and(|device| device.reports_waking())
+    }
+
+    /// Tells whether the device is open and its report that it is back
+    /// [can be missing](Device::can_miss_waking).
+    fn can_miss_waking(&self) -> bool {
+        let device = self.device.as_ref();
+        device.is_some_and(|device| device.can_miss_waking())
     }
 
     /// Tells whether the device is open and does not answer now, but reports when it
@@ -1108,6 +1203,17 @@ impl Slot {
         self.oled_cpu_warmup = true;
         self.oled_dirty = OledDirty::None;
     }
+}
+
+/// What is left to do after a failed write of the settings file.
+#[derive(Debug, Default)]
+struct SaveRetry {
+    /// The file lacks the last change, also when no try is planned any more.
+    is_needed: bool,
+    /// The next try, if one is planned.
+    due: Option<Instant>,
+    /// Failed writes in a row.
+    tries: usize,
 }
 
 /// The budget of rescans after failures: one at once, then one after each of
@@ -1209,8 +1315,8 @@ pub struct Worker<E, S> {
     store: SettingsStore,
     store_file: Option<DataFile>,
     slots: Vec<Slot>,
-    /// Requested settings not sent yet, at most one per device and kind.
-    pending: Vec<(DeviceKey, Setting)>,
+    /// Requested changes not sent yet, at most one per device and kind.
+    pending: Vec<(DeviceKey, Change)>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1245,6 +1351,8 @@ pub struct Worker<E, S> {
     /// When the settings file is written next; `None` while nothing
     /// changed since the last write.
     save_due: Option<Instant>,
+    /// Whether the last write failed, and when it is tried again.
+    save_retry: SaveRetry,
     /// Whether a device may have events no OS event announces: it still
     /// had some after [`DRAIN_LIMIT`] of them, or a device was attached
     /// after the drain (its requests may have read notifications). The
@@ -1269,6 +1377,8 @@ pub struct Worker<E, S> {
     session_state: SessionState,
     /// What the user sees of the app.
     shown: Shown,
+    /// The devices that the user wants on the taskbar.
+    on_taskbar: BTreeSet<DeviceKey>,
     /// The device whose OLED display the page draws now.
     oled_in_view: Option<DeviceKey>,
     /// The keyboard whose effect the page shows now, in the window with the
@@ -1279,6 +1389,8 @@ pub struct Worker<E, S> {
     stored_light_in_view: Option<DeviceKey>,
     /// Until when that light is read again and again.
     follows_light_until: Option<Instant>,
+    /// Whether the key colors of that keyboard are read in this turn.
+    key_colors_due: bool,
     /// The picture of its lights that the page has.
     lights_reported: Option<LightsPicture>,
     /// What the batteries did, and do.
@@ -1329,6 +1441,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             newest_arrival: None,
             retries: Retries::default(),
             save_due: None,
+            save_retry: SaveRetry::default(),
             events_waiting: false,
             oled_configs: BTreeMap::new(),
             oled_reported: None,
@@ -1339,10 +1452,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             last_telemetry: WorkerTelemetrySample::default(),
             session_state: SessionState::Active,
             shown: Shown::default(),
+            on_taskbar: BTreeSet::new(),
             oled_in_view: None,
             lights_in_view: None,
             stored_light_in_view: None,
             follows_light_until: None,
+            key_colors_due: false,
             lights_reported: None,
             batteries: Batteries::default(),
             backups: Backups::default(),
@@ -1401,10 +1516,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
-    /// connects. A change that would need a backup first is left out.
+    /// connects. A change that would need a backup first is left out, and so is a saved
+    /// curve, which takes too long to write.
     pub fn finish(&mut self) {
         let unsent = self.remember_pending();
-        if self.save_due.is_some() {
+        if self.save_due.is_some() || self.save_retry.is_needed {
             self.save_now();
         }
         self.end_batteries();
@@ -1418,45 +1534,62 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             slot.clear_oled();
         }
         self.environment.release_telemetry();
-        for (index, setting) in unsent {
+        for (index, change) in unsent {
             // There is no time to read one, and a change must not end in the middle
             // of its write.
             if self.lacks_backup(index) {
                 self.log
-                    .note(|| format!("apply {setting:?} at exit: left out, no backup yet"));
+                    .note(|| format!("apply {change} at exit: left out, no backup yet"));
                 continue;
             }
-            let result = self.send_change(index, setting);
+            // It can take longer than the app waits, and is one click away.
+            if let Change::Setting(setting) = change
+                && self.chosen_curve(index, setting).is_some()
+            {
+                self.log
+                    .note(|| format!("apply {change} at exit: left out, takes too long"));
+                continue;
+            }
+            let result = match &change {
+                Change::Setting(setting) => self.send_change(index, *setting),
+                Change::KeyColors(change) => self.send_key_color_change(index, change),
+            };
             self.log
-                .note(|| format!("apply {setting:?} at exit: {}", outcome(&result)));
+                .note(|| format!("apply {change} at exit: {}", outcome(&result)));
             // The light of a keyboard is saved only now, and the next change may
             // take too long.
             if self.save_due.is_some() {
                 self.save_now();
             }
         }
+        self.save_all_devices();
+        // Last, because the file may be free again by now.
+        if self.save_retry.is_needed {
+            self.write_settings();
+        }
     }
 
-    /// Takes the changes that were not sent yet and stores those their
+    /// Takes the changes that were not sent yet and stores the settings their
     /// device can take, also when its link just broke. Returns those of
     /// connected devices, with the index of the device's slot.
-    fn remember_pending(&mut self) -> Vec<(usize, Setting)> {
+    fn remember_pending(&mut self) -> Vec<(usize, Change)> {
         let mut unsent = Vec::new();
-        for (key, setting) in mem::take(&mut self.pending) {
+        for (key, change) in mem::take(&mut self.pending) {
             let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
                 continue;
             };
-            let slot = &self.slots[index];
-            let connected = slot.connected;
-            if check(setting, &slot.capabilities, &slot.supported).is_err() {
-                continue;
+            if let Change::Setting(setting) = change {
+                if self.check_setting(index, setting).is_err() {
+                    continue;
+                }
+                let slot = &self.slots[index];
+                if slot.kept.is_none() {
+                    self.remember(index, setting, slot.connection);
+                    self.schedule_save();
+                }
             }
-            if slot.kept.is_none() {
-                self.remember(index, setting, slot.connection);
-                self.schedule_save();
-            }
-            if connected {
-                unsent.push((index, setting));
+            if self.slots[index].connected {
+                unsent.push((index, change));
             }
         }
         unsent
@@ -1516,8 +1649,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         if self.save_due.is_some_and(|due| now >= due) {
             self.save_now();
+        } else if self.save_retry.due.is_some_and(|due| now >= due) {
+            self.write_settings();
         }
+        self.save_due_devices(now);
         self.ask_devices(vendor_apps_checked);
+        self.ask_silent_if_awake();
+        // After everything that can bring a keyboard back.
+        self.read_due_key_colors();
         self.follow_batteries();
         self.report_battery();
         self.refresh_oleds(now);
@@ -1576,20 +1715,27 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the worker sleeps until something wakes it.
     fn next_deadline(&self) -> Option<Instant> {
         let restart_ends = self.restart.map(|restart| restart.until);
-        [self.save_due, self.retries.due, restart_ends]
-            .into_iter()
-            .chain(self.slots.iter().map(Slot::forget_at))
-            .chain(self.slots.iter().map(|slot| slot.oled_next_due))
-            .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
-            .chain(self.slots.iter().map(|slot| slot.company.read_at))
-            .chain(self.slots.iter().map(|slot| slot.look_at))
-            .chain(
-                self.slots
-                    .iter()
-                    .map(|slot| slot.next_question().and_then(NextQuestion::wakes_at)),
-            )
-            .flatten()
-            .min()
+        [
+            self.save_due,
+            self.save_retry.due,
+            self.retries.due,
+            restart_ends,
+        ]
+        .into_iter()
+        .chain(self.slots.iter().map(Slot::forget_at))
+        .chain(self.slots.iter().map(|slot| slot.oled_next_due))
+        .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
+        .chain(self.slots.iter().map(|slot| slot.company.read_at))
+        .chain(self.slots.iter().map(|slot| slot.look_at))
+        .chain(self.slots.iter().map(|slot| slot.ask_if_awake_at))
+        .chain(self.slots.iter().map(|slot| slot.device_save_due))
+        .chain(
+            self.slots
+                .iter()
+                .map(|slot| slot.next_question().and_then(NextQuestion::wakes_at)),
+        )
+        .flatten()
+        .min()
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -1611,6 +1757,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.poll_events();
         }
         let before = mem::replace(&mut self.session_state, state);
+        if state == SessionState::Asleep && before != SessionState::Asleep {
+            self.save_all_devices();
+        }
         if before != state {
             // After a failure the unlock is a new chance.
             self.may_listen |= state.is_active();
@@ -1653,11 +1802,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Queues `command`; a newer value takes the place of the waiting ones
-    /// it [`replaces`].
+    /// Queues a change, and does at once what every other `command` asks for.
     fn queue(&mut self, command: Command) {
-        let (key, setting) = match command {
-            Command::Apply(key, setting) => (key, setting),
+        match command {
+            Command::Apply(key, setting) => self.queue_setting(key, setting),
+            Command::ChangeKeyColors {
+                device,
+                colors,
+                turns_on,
+            } => self.queue_key_colors(device, colors, turns_on),
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -1670,7 +1823,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         slot.oled_dirty = OledDirty::Full;
                     }
                 }
-                return;
             }
             Command::SetControl(key, config) => {
                 self.control_configs.insert(key, config);
@@ -1678,46 +1830,39 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     slot.controlled.forgive();
                     slot.controlled.refresh();
                 }
-                return;
             }
             Command::SwitchProfile(key, config) => {
                 self.switch_profile(key);
                 self.may_listen = true;
                 self.queue(Command::SetControl(key, config));
-                return;
             }
             Command::StartRecording(key, part) => {
                 self.start_recording(key, part);
-                return;
             }
             Command::StopRecording => {
                 self.stop_recording();
-                return;
             }
             Command::SetSession(state) => {
                 self.follow_session(state);
-                return;
             }
             Command::SetShown(shown) => {
                 self.set_shown(shown);
                 self.stop_hidden_recording();
-                return;
+            }
+            Command::SetOnTaskbar(devices) => {
+                self.set_on_taskbar(devices);
             }
             Command::SetOledInView(device) => {
                 self.oled_in_view = device;
-                return;
             }
             Command::SetBatteryInView(device) => {
                 self.set_battery_in_view(device);
-                return;
             }
             Command::SetLightsInView(device) => {
                 self.set_lights_in_view(device);
-                return;
             }
             Command::SetStoredLightInView(device) => {
                 self.set_stored_light_in_view(device);
-                return;
             }
             Command::WindowShown => {
                 self.vendor_app_check_due = true;
@@ -1732,20 +1877,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.retries.refill();
                     self.rescan_due = true;
                 }
-                return;
             }
-        };
-        self.pending
-            .retain(|(other, queued)| *other != key || !replaces(setting.kind(), queued.kind()));
-        self.pending.push((key, setting));
+        }
     }
 
-    /// Sends the pending settings one by one, taking new commands after
+    /// Sends the pending changes one by one, taking new commands after
     /// each, so a burst never sends values that were already replaced.
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
         while !self.pending.is_empty() && !self.stopped {
-            let (key, setting) = self.pending.remove(0);
-            self.apply_requested(key, setting);
+            let (key, change) = self.pending.remove(0);
+            match change {
+                Change::Setting(setting) => self.apply_requested(key, setting),
+                Change::KeyColors(change) => self.change_key_colors(key, change),
+            }
             if !self.take_commands(commands) {
                 return false;
             }
@@ -1792,6 +1936,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.remember(index, setting, connection);
                     self.schedule_save();
                 }
+                if self.slots[index]
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.has_unsaved_changes())
+                {
+                    self.slots[index].device_save_due = Some(self.now + DEVICE_SAVE_DELAY);
+                }
                 self.publish();
                 if keeps {
                     self.report(Msg::SettingTaken(key, setting));
@@ -1803,14 +1954,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     // It was not changed, and it answered.
                     return;
                 };
-                // Nothing was sent to a device that must be asked or reports
-                // when it wakes up, and does not answer now: its handle is fine.
-                let slot = &self.slots[index];
-                let is_off = !slot.connected && slot.must_be_asked();
-                let unsent = slot.closed_for.is_some() || is_off || slot.is_silent();
-                if is_link_error(&error) && !unsent {
+                if !self.can_have_been_asked(index) {
+                    return;
+                }
+                if is_link_error(&error) {
                     self.lose_link(index, &error);
-                } else if !unsent && slot.kept.is_some() {
+                } else if self.slots[index].kept.is_some() {
                     // It may have taken the value all the same.
                     self.read_after_change(index);
                     self.publish();
@@ -1819,13 +1968,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Tells whether a change that failed can have been sent to the device in slot
+    /// `index`. Nothing is sent to one that must be asked or reports when it wakes up,
+    /// and does not answer now: its handle is fine.
+    fn can_have_been_asked(&self, index: usize) -> bool {
+        let slot = &self.slots[index];
+        let is_off = !slot.connected && slot.must_be_asked();
+        slot.closed_for.is_none() && !is_off && !slot.is_silent()
+    }
+
     /// Sends a change the user asked for, after a backup of what the device has
-    /// stored if there is one to make. A light that the device stores is saved here.
+    /// stored if there is one to make. A light that the device stores is saved here,
+    /// and so is a curve that a preset overwrites.
     fn send_change(&mut self, index: usize, setting: Setting) -> Result<(), ChangeError> {
         self.check_change(index, setting)?;
         self.save_backup(index)?;
+        self.save_custom_curve(index, setting)?;
         let result = self.send_checked(index, setting);
         self.save_light(index, setting, result.is_ok());
+        // A damaged curve was not sent.
+        if matches!(result, Ok(()) | Err(Error::InvalidValue { .. })) {
+            self.finish_curve(index, setting);
+        }
         Ok(result?)
     }
 
@@ -1838,10 +2002,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Checks `setting` against what the device reported, and that the device is
     /// there and may be talked to.
     fn check_change(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
+        self.check_setting(index, setting)?;
+        self.check_access(index, setting.kind())
+    }
+
+    /// Checks that the device in slot `index` is there and that its settings, such as
+    /// `kind`, may be changed now.
+    fn check_access(&mut self, index: usize, kind: SettingKind) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
-        check(setting, &slot.capabilities, &slot.supported)?;
         if slot.connected && slot.access == SettingsAccess::Closed {
-            return Err(Error::UnsupportedSetting(setting.kind()));
+            return Err(Error::UnsupportedSetting(kind));
         }
         // Its vendor application would lose its answers to us.
         if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
@@ -1858,11 +2028,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Sends the checked `setting`; a timeout is tried once more, except on a
     /// device that is asleep then and reports when it wakes up.
     fn send_checked(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
+        let curve = self.chosen_curve(index, setting);
+        let curve = curve.map(|(equalizer, curve)| (equalizer, curve.to_owned()));
         let slot = &mut self.slots[index];
         let is_tried_once = slot.reports_waking();
         let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
-        match device.apply(setting) {
-            Err(Error::Timeout) if !is_tried_once => device.apply(setting),
+        let mut send = || match &curve {
+            Some((equalizer, curve)) => device.set_custom_curve(*equalizer, curve),
+            None => device.apply(setting),
+        };
+        match send() {
+            Err(Error::Timeout) if !is_tried_once => send(),
             result => result,
         }
     }
@@ -1967,6 +2143,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let slept = slot.connected;
                 slot.connected = true;
                 slot.lost_since = None;
+                if awake == DeviceEvent::Connected {
+                    slot.key_colors_misses = 0;
+                }
                 if slept {
                     // It did not tell, so the time until now is not all use.
                     self.settle_use(index, false);
@@ -2002,6 +2181,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Ok(Some(DeviceEvent::Battery(battery))) => {
                 self.take_battery(index, battery);
+                self.publish();
+            }
+            Ok(Some(DeviceEvent::BatteryUnknown)) => {
+                self.slots[index].battery = None;
+                self.mark_battery_oleds_dirty();
                 self.publish();
             }
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
@@ -2119,7 +2303,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let g_hub_stopped = was_running.contains(&VendorApp::LogitechGHub)
             && !running.contains(&VendorApp::LogitechGHub);
         if g_hub_stopped {
-            // G HUB left the mouse in onboard mode in a test; connecting
+            // G HUB left the mouse in onboard mode in a test; `take_control`
             // switches it back.
             let logitech_vid = VendorApp::LogitechGHub.vendor_id();
             for slot in &mut self.slots {
@@ -2296,12 +2480,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let closed_for = self.closed_for(info.vendor_id);
         let waiting = waiting || closed_for.is_some();
         let battery = (!waiting).then(|| device.battery());
-        if matches!(battery, Some(Ok(_))) {
+        if matches!(battery, Some(Ok(Some(_)))) {
             self.batteries.note_level(key);
         }
         // The next request would wait as long again.
         let is_silent = matches!(battery, Some(Err(Error::Timeout)))
             && (ask.is_some() || device.reports_waking());
+        let old = index.map(|index| &self.slots[index]);
         let slot = Slot {
             key,
             connected: !waiting,
@@ -2313,25 +2498,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 None => None,
                 Some(Ok(battery)) => battery,
                 // A failed read says nothing: keep what the slot knew.
-                Some(Err(_)) => index.and_then(|index| self.slots[index].battery),
+                Some(Err(_)) => old.and_then(|old| old.battery),
             },
+            key_colors: old.and_then(|old| old.key_colors.clone()),
+            key_colors_misses: 0,
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
-            kept: device.keeps_settings().then(|| {
-                index
-                    .and_then(|index| self.slots[index].kept.clone())
-                    .unwrap_or_default()
-            }),
+            kept: device
+                .keeps_settings()
+                .then(|| old.and_then(|old| old.kept.clone()).unwrap_or_default()),
             ask,
             closed_for,
             answered: self.now,
             look_at,
+            is_on_taskbar: self.on_taskbar.contains(&key),
+            ask_if_awake_at: None,
+            device_save_due: None,
             company: Company::default(),
             layout: device.keyboard_layout(),
-            controlled: index
-                .map_or(&Controlled::default(), |index| {
-                    &self.slots[index].controlled
-                })
+            controlled: old
+                .map_or(&Controlled::default(), |old| &old.controlled)
                 .for_new_slot(control),
             oled_last_frame: None,
             oled_shown: false,
@@ -2339,11 +2525,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_shift_due: None,
             oled_shift_step: 0,
             oled_cpu_warmup: true,
-            oled_dirty: if !waiting && has_oled {
-                OledDirty::Full
-            } else {
-                OledDirty::None
-            },
+            oled_dirty: OledDirty::initial(!waiting && has_oled),
             info,
             device: closed_for.is_none().then_some(device),
         };
@@ -2363,16 +2545,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.lose_link(index, &Error::Timeout);
         } else if !waiting {
             self.plan_level(index);
-            self.sync(index);
+            // One that keeps its settings has nothing to take from the computer.
+            if self.slots[index].kept.is_some() || self.take_control(index) {
+                self.sync(index);
+            }
         }
         // Notifications read while waiting for the replies stay in the
         // driver; the next turn collects them before the worker sleeps.
         self.events_waiting = true;
     }
 
-    /// Makes a device that reconnected take its settings from the computer
-    /// again (it may have woken up in onboard mode). Returns whether the
-    /// saved settings can be sent now.
+    /// Makes a device that was found or reconnected take its settings from the
+    /// computer (a mouse may be in onboard mode, also after it woke up). Returns
+    /// whether the saved settings can be sent now.
     fn take_control(&mut self, index: usize) -> bool {
         let Some(device) = self.slots[index].device.as_mut() else {
             return false;
@@ -2393,7 +2578,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.drop_handle(index);
             return false;
         }
-        // Not fatal: the values may still take effect.
+        // Not fatal: values without a saved one can still be read. A driver that
+        // needs the control to write says so for each of them.
         true
     }
 
@@ -2406,6 +2592,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.log.note(|| format!("read {name}: {error}"));
                 self.lose_link(index, &error);
             }
+            self.plan_key_colors_on_connect(index);
             return;
         }
         let slot = &self.slots[index];
@@ -2432,7 +2619,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         FailedAction::Read,
                         result.map(|setting| {
                             if let Some(setting) = setting {
-                                self.store.set(key, setting, scope);
+                                self.store.set_read(key, setting, scope);
                                 changed = true;
                             }
                         }),
@@ -2533,6 +2720,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // One that is off is asked again and again: only the first time counts.
         let had_battery = slot.connected && slot.battery.is_some();
         slot.connected = false;
+        slot.device_save_due = None;
         slot.stop_asking_for_level();
         slot.oled_shown = false;
         slot.oled_last_frame = None;
@@ -2547,6 +2735,63 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// later change moves it again.
     fn schedule_save(&mut self) {
         self.save_due = Some(self.now + SAVE_DELAY);
+    }
+
+    /// Saves pending changes to every device whose [`DEVICE_SAVE_DELAY`] has
+    /// elapsed at `now`.
+    fn save_due_devices(&mut self, now: Instant) {
+        for index in 0..self.slots.len() {
+            if self.slots[index]
+                .device_save_due
+                .is_some_and(|due| now >= due)
+            {
+                self.save_device_changes(index);
+            }
+        }
+    }
+
+    /// Saves pending changes to every connected device that has any waiting.
+    fn save_all_devices(&mut self) {
+        for index in 0..self.slots.len() {
+            let needs_save = self.slots[index].device_save_due.is_some()
+                || self.slots[index]
+                    .device
+                    .as_ref()
+                    .is_some_and(|device| device.has_unsaved_changes());
+            if needs_save {
+                self.save_device_changes(index);
+            }
+        }
+    }
+
+    /// Saves pending changes to the device in slot `index`, if it is connected
+    /// and reports unsaved changes.
+    pub(super) fn save_device_changes(&mut self, index: usize) {
+        self.slots[index].device_save_due = None;
+        if !self.slots[index].connected {
+            return;
+        }
+        let Some(device) = self.slots[index].device.as_mut() else {
+            return;
+        };
+        if !device.has_unsaved_changes() {
+            return;
+        }
+        let result = device.save_changes();
+        let name = &self.slots[index].info.name;
+        self.log
+            .note(|| format!("save {name}: {}", outcome(&result)));
+        if let Err(error) = result {
+            self.report(Msg::ApplyFailed(DeviceFailure {
+                device: self.slots[index].key,
+                action: FailedAction::Save,
+                setting: None,
+                reason: FailureReason::from_error(&error),
+            }));
+            if is_link_error(&error) {
+                self.lose_link(index, &error);
+            }
+        }
     }
 
     /// Marks OLED slots displaying device battery dirty so they redraw on the
@@ -2726,10 +2971,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Writes the settings file now; a failure is reported and the values
-    /// stay in memory, to be saved with the next change.
+    /// Writes the settings file now. After a failure the values stay in memory and
+    /// are tried again after each of [`SAVE_RETRY_PAUSES`], with the next change and
+    /// at exit.
     fn save_now(&mut self) {
         self.save_due = None;
+        self.save_retry = SaveRetry::default();
+        self.write_settings();
+    }
+
+    /// Writes the settings file; a failure is reported when no try is left.
+    fn write_settings(&mut self) {
+        let SaveRetry { tries, .. } = mem::take(&mut self.save_retry);
         let failure = if let Some(file) = &mut self.store_file {
             let Err(error) = self.store.save(file) else {
                 return;
@@ -2738,6 +2991,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 "mygearpanel: cannot save {}: {error}",
                 file.path().display()
             );
+            let pause = SAVE_RETRY_PAUSES.get(tries);
+            self.save_retry = SaveRetry {
+                is_needed: true,
+                due: pause.map(|&pause| self.now + pause),
+                tries: tries + 1,
+            };
+            if pause.is_some() {
+                return;
+            }
             SaveFailure::Io(error.kind())
         } else {
             eprintln!("mygearpanel: cannot save the settings: APPDATA is not set");
@@ -2790,7 +3052,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         })
                         .collect()
                 }),
+                custom_curves: Equalizer::ALL
+                    .into_iter()
+                    .filter(|&it| self.store.custom_curve(slot.key, it).is_some())
+                    .collect(),
+                unfinished_curves: Equalizer::ALL
+                    .into_iter()
+                    .filter(|&it| self.store.is_curve_unfinished(slot.key, it))
+                    .collect(),
                 battery: slot.battery,
+                key_colors: slot.key_colors.clone(),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -2912,8 +3183,8 @@ pub fn spawn(
         inbox,
         Files {
             settings: path,
-            batteries: app_data_file("battery.txt"),
-            backups: app_data_folder(),
+            batteries: app_data_file("battery.dat"),
+            backups: backup_folder(),
             log: log_path(),
         },
         (oled_configs, control_configs),
@@ -2937,9 +3208,9 @@ pub fn spawn_simulated(
         proxy,
         inbox,
         Files {
-            settings: Some(folder.join("settings.txt")),
-            batteries: Some(folder.join("battery.txt")),
-            backups: Some(folder.to_owned()),
+            settings: Some(folder.join("settings.ini")),
+            batteries: Some(folder.join("battery.dat")),
+            backups: Some(folder.join(BACKUP_FOLDER)),
             log: None,
         },
         (BTreeMap::new(), BTreeMap::new()),
@@ -3008,7 +3279,7 @@ fn spawn_worker<E: Environment>(
 /// `2026-12-21 13:57:30 UTC`, for the log.
 ///
 /// UTC, so a log from any time zone reads the same; no OS call is needed.
-fn utc_text(unix: u64) -> String {
+pub(crate) fn utc_text(unix: u64) -> String {
     let Date { year, month, day } = Date::of(unix);
     let time = unix % SECONDS_PER_DAY;
     format!(
@@ -3187,7 +3458,7 @@ mod tests {
 
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
-        HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
+        GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
         LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor, StoredEffect,
         StoredEffects, StoredLight,
     };
@@ -3200,6 +3471,8 @@ mod tests {
     use crate::macros::MAX_STEPS;
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
+
+    mod key_colors;
 
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
@@ -3670,6 +3943,8 @@ mod tests {
         unix: u64,
         /// For how many of them the computer slept.
         slept: u64,
+        /// How long nobody has used the computer.
+        idle: Option<Duration>,
     }
 
     impl Environment for FakeEnvironment {
@@ -3807,6 +4082,10 @@ mod tests {
             Some(Duration::from_secs(self.unix - self.slept))
         }
 
+        fn idle_time(&self) -> Option<Duration> {
+            self.idle
+        }
+
         /// The clock on the wall is two hours ahead.
         fn local_time(&self, unix: u64) -> u64 {
             unix + 7200
@@ -3835,7 +4114,7 @@ mod tests {
         }
 
         fn file(&self) -> PathBuf {
-            self.0.join("settings.txt")
+            self.0.join("settings.ini")
         }
     }
 
@@ -4176,11 +4455,57 @@ mod tests {
             sorted(saved_settings(Connection::Wireless))
         );
         // Host mode first, before any value (the mouse wakes in onboard mode).
-        assert_eq!(script.lock().unwrap().take_control_calls, [0]);
+        assert_eq!(script.lock().unwrap().take_control_calls, [0, 0]);
         assert_eq!(
             harness.last_view().unwrap().connection,
             Some(Connection::Wireless)
         );
+    }
+
+    #[test]
+    fn battery_that_becomes_unknown_shows_no_old_level() {
+        let dir = TempDir::new("battery-unknown");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        assert!(harness.last_view().unwrap().battery.is_some());
+        script
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::BatteryUnknown)));
+
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(harness.last_view().unwrap().battery, None);
+    }
+
+    #[test]
+    fn found_device_takes_control_before_any_value_is_sent() {
+        for (name, error, is_sent) in [
+            ("ok", None, true),
+            (
+                "refused",
+                Some(Error::Protocol {
+                    message: "refused".to_owned(),
+                }),
+                true,
+            ),
+            ("gone", Some(Error::Disconnected), false),
+        ] {
+            let dir = TempDir::new(&format!("found-control-{name}"));
+            let mut harness = Harness::new(&dir.file(), saved_store());
+            let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+            script.lock().unwrap().take_control_errors.extend(error);
+            harness.will_find(vec![device]);
+
+            harness.worker.start(harness.start);
+
+            let script = script.lock().unwrap();
+            assert_eq!(script.take_control_calls, [0], "{name}");
+            assert_eq!(!script.apply_calls.is_empty(), is_sent, "{name}");
+        }
     }
 
     #[test]
@@ -4223,15 +4548,18 @@ mod tests {
     }
 
     #[test]
-    fn log_lies_in_the_folder_of_the_preferences() {
+    fn log_and_backups_have_folders_of_their_own_beside_the_preferences() {
         let preferences = Preferences::default_path();
+        let folder = preferences.as_deref().and_then(Path::parent);
 
         let log = log_path();
+        let backups = backup_folder();
 
         assert_eq!(
-            log.as_deref().and_then(Path::parent),
-            preferences.as_deref().and_then(Path::parent)
+            log,
+            folder.map(|it| it.join("logs").join("mygearpanel.log"))
         );
+        assert_eq!(backups, folder.map(|it| it.join("backups")));
     }
 
     #[test]
@@ -4448,6 +4776,37 @@ mod tests {
             harness.on_disk(SettingKind::Dpi, None),
             Some(Setting::Dpi(dpi(2050)))
         );
+    }
+
+    #[test]
+    fn value_of_a_newer_version_stays_until_the_user_changes_the_setting() {
+        let dir = TempDir::new("newer-value-connect");
+        let newer = "046d:40a9.lift_off = tiny";
+        fs::write(dir.file(), format!("{newer}\n")).unwrap();
+        let mut harness = Harness::new(&dir.file(), SettingsStore::load(&dir.file()).content);
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+
+        // The device has a value of its own, which is shown but not saved.
+        harness.worker.start(harness.start);
+        harness.worker.finish();
+
+        let shown = harness.last_view().unwrap().settings;
+        let lift_off = |setting: &&Setting| setting.kind() == SettingKind::LiftOff;
+        assert!(shown.iter().any(|setting| lift_off(&setting)), "{shown:?}");
+        assert_eq!(applied(&script), []);
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(text.contains(newer), "{text}");
+
+        harness.apply(Setting::LiftOff(LiftOff::High));
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(
+            harness.saved(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::High))
+        );
+        let text = fs::read_to_string(dir.file()).unwrap();
+        assert!(!text.contains(newer), "{text}");
     }
 
     #[test]
@@ -4881,7 +5240,7 @@ mod tests {
         // A file where the folder of the settings file should be.
         let blocker = dir.0.join("blocker");
         fs::write(&blocker, "").unwrap();
-        let mut harness = Harness::new(&blocker.join("settings.txt"), saved_store());
+        let mut harness = Harness::new(&blocker.join("settings.ini"), saved_store());
         let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
         harness.will_find(vec![device]);
         harness.worker.start(harness.start);
@@ -4889,7 +5248,22 @@ mod tests {
         harness.apply(Setting::LiftOff(LiftOff::Medium));
         harness.turn_at(Duration::from_millis(10));
 
-        harness.turn_at(Duration::from_millis(10) + SAVE_DELAY);
+        let mut now = Duration::from_millis(10) + SAVE_DELAY;
+        harness.turn_at(now);
+        // Not yet: the file may only be busy for a moment.
+        let failures = |harness: &Harness| {
+            let messages = harness.messages.lock().unwrap();
+            let failed = |msg: &&Msg| matches!(msg, Msg::SaveFailed(SaveFailure::Io(_)));
+            messages.iter().filter(failed).count()
+        };
+        assert_eq!(failures(&harness), 0);
+        for pause in SAVE_RETRY_PAUSES {
+            now += pause;
+            harness.turn_at(now);
+        }
+        // No timer goes on after the last try.
+        harness.turn_at(now + Duration::from_mins(5));
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None));
 
         let view = harness.last_view().unwrap();
         assert!(view.settings.contains(&Setting::LiftOff(LiftOff::Medium)));
@@ -4901,10 +5275,60 @@ mod tests {
         assert_eq!(saves.len(), 1, "{messages:?}");
         // The worker keeps going.
         harness.apply(Setting::LiftOff(LiftOff::Low));
-        harness.turn_at(Duration::from_millis(20) + SAVE_DELAY);
+        harness.turn_at(now + Duration::from_mins(5) + SAVE_DELAY);
         assert_eq!(
             applied(&script).last(),
             Some(&Setting::LiftOff(LiftOff::Low))
+        );
+    }
+
+    /// A worker whose change could not be written, because a file is where the
+    /// folder of the settings file should be; returned with the time of the try.
+    fn harness_after_a_failed_save(blocker: &Path) -> (Harness, Duration) {
+        fs::write(blocker, "").unwrap();
+        let mut harness = Harness::new(&blocker.join("settings.ini"), saved_store());
+        let (device, _script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.apply(Setting::LiftOff(LiftOff::Medium));
+        harness.turn_at(Duration::from_millis(10));
+        let tried = Duration::from_millis(10) + SAVE_DELAY;
+        harness.turn_at(tried);
+        (harness, tried)
+    }
+
+    #[test]
+    fn failed_save_is_tried_again_after_a_moment() {
+        let dir = TempDir::new("save-again");
+        let blocker = dir.0.join("blocker");
+        let (mut harness, tried) = harness_after_a_failed_save(&blocker);
+        fs::remove_file(&blocker).unwrap();
+
+        harness.turn_at(tried + SAVE_RETRY_PAUSES[0]);
+
+        assert_eq!(
+            harness.on_disk(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
+        );
+        let messages = harness.take_messages();
+        assert!(
+            !messages.iter().any(|msg| matches!(msg, Msg::SaveFailed(_))),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn failed_save_is_tried_again_at_exit() {
+        let dir = TempDir::new("save-again-at-exit");
+        let blocker = dir.0.join("blocker");
+        let (mut harness, _) = harness_after_a_failed_save(&blocker);
+        fs::remove_file(&blocker).unwrap();
+
+        harness.worker.finish();
+
+        assert_eq!(
+            harness.on_disk(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::Medium))
         );
     }
 
@@ -8487,6 +8911,7 @@ mod tests {
                     has_color: true,
                 }],
                 brightness_step: 20,
+                key_colors: false,
             }),
             ..caps
         });
@@ -12249,6 +12674,10 @@ mod tests {
     const SLEEPER_KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
 
     #[derive(Default)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "independent faults, set by the tests"
+    )]
     struct SleeperState {
         brightness: u8,
         percent: u8,
@@ -12262,6 +12691,16 @@ mod tests {
         light: Option<StoredLight>,
         /// How the next change of the light fails, although it is made.
         light_error: Option<Error>,
+        /// The colors of its keys, if it stores them.
+        key_colors: Option<KeyColors>,
+        /// Whether reads of them get no answer, unlike everything else.
+        has_silent_table: bool,
+        /// How the next change of the key colors fails, although it is made.
+        key_colors_error: Option<Error>,
+        /// What it was asked to change of them.
+        changed_colors: Vec<KeyColors>,
+        /// What its light is changed to with Fn during the next change of them.
+        fn_light: Option<StoredLight>,
         /// What it reports while it is asked next.
         during_request: Vec<DeviceEvent>,
         /// How often it is asked, if not as [`FakeSleeper`] says.
@@ -12270,6 +12709,10 @@ mod tests {
         events: VecDeque<mygearpanel_core::Result<Option<DeviceEvent>>>,
         /// Everything it was asked for, in order.
         requests: Vec<&'static str>,
+        /// Whether nothing can be sent to it any more.
+        is_unplugged: bool,
+        /// How often it was asked whether it is awake.
+        awake_questions: usize,
     }
 
     impl SleeperState {
@@ -12310,7 +12753,7 @@ mod tests {
                 connection,
                 state: Arc::clone(state),
                 waiting: false,
-                reports_waking: connection == Connection::Wireless,
+                reports_waking: connection != Connection::Wired,
             })
         }
 
@@ -12365,6 +12808,7 @@ mod tests {
         }
 
         fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            let state = self.state.lock().unwrap();
             Ok(Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -12374,7 +12818,10 @@ mod tests {
                     static_color: false,
                     onboard: false,
                     brightness: mygearpanel_core::BrightnessControl::Independent,
-                    stored: self.state.lock().unwrap().light.map(|_| STORED_EFFECTS),
+                    stored: state.light.map(|_| StoredEffects {
+                        key_colors: state.key_colors.is_some(),
+                        ..STORED_EFFECTS
+                    }),
                 }),
                 level_steps: Vec::new(),
                 equalizers: Vec::new(),
@@ -12420,6 +12867,27 @@ mod tests {
             self.state.lock().unwrap().stored.is_some()
         }
 
+        fn key_colors(&mut self) -> mygearpanel_core::Result<KeyColors> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("key colors")?;
+            if state.has_silent_table {
+                return Err(Error::Timeout);
+            }
+            state.key_colors.clone().ok_or_else(odd_reply)
+        }
+
+        fn change_key_colors(&mut self, colors: &KeyColors) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.ask("change key colors")?;
+            state.is_silent = state.sleeps_after_change;
+            state.changed_colors.push(colors.clone());
+            if let Some(stored) = state.key_colors.as_mut() {
+                stored.merge(colors.clone());
+            }
+            state.light = state.fn_light.take().or(state.light);
+            state.key_colors_error.take().map_or(Ok(()), Err)
+        }
+
         fn takes_settings(&self) -> bool {
             self.connection != Connection::Bluetooth
         }
@@ -12440,6 +12908,22 @@ mod tests {
                 window: Duration::from_mins(1),
                 page: Duration::from_secs(20),
             }))
+        }
+
+        fn can_miss_waking(&self) -> bool {
+            self.reports_waking && self.connection == Connection::Wireless
+        }
+
+        fn ask_if_awake(&mut self) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            state.awake_questions += 1;
+            if state.is_unplugged {
+                return Err(Error::Disconnected);
+            }
+            if !state.is_silent {
+                state.events.push_back(Ok(Some(DeviceEvent::Heard)));
+            }
+            Ok(())
         }
 
         fn try_battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
@@ -12472,6 +12956,7 @@ mod tests {
             },
         ],
         brightness_step: 20,
+        key_colors: false,
     };
 
     /// Returns what a keyboard tells of its `light`: not its color, and while it is
@@ -13175,9 +13660,9 @@ mod tests {
     #[test]
     fn keyboard_that_is_asked_often_sleeps_after_three_misses_and_is_asked_less_then() {
         // On the cable it is asked on, but a try can hold up the others for seconds.
-        for (connection, silent) in [
-            (Connection::Wireless, &[][..]),
-            (Connection::Wired, &[45_u64, 65]),
+        for (connection, misses, silent) in [
+            (Connection::Wireless, [15, 17, 19], &[][..]),
+            (Connection::Wired, [15, 20, 25], &[45_u64, 65]),
         ] {
             let dir = TempDir::new("read-often");
             let (mut harness, state) = harness_with(&dir, |state| {
@@ -13190,12 +13675,12 @@ mod tests {
             assert_eq!(harness.battery_reads(&state, 6..=14), [10]);
 
             state.lock().unwrap().is_silent = true;
-            assert_eq!(harness.battery_reads(&state, 15..=24), [15, 20]);
+            assert_eq!(harness.battery_reads(&state, 15..misses[2]), misses[..2]);
             assert_eq!(harness.sleeper_view().connection, Some(connection));
-            assert_eq!(harness.battery_reads(&state, [25]), [25]);
+            assert_eq!(harness.battery_reads(&state, [misses[2]]), [misses[2]]);
 
             assert_eq!(harness.sleeper_view().connection, None);
-            assert_eq!(harness.battery_reads(&state, 26..=70), silent);
+            assert_eq!(harness.battery_reads(&state, misses[2] + 1..=70), silent);
 
             if connection == Connection::Wired {
                 state.lock().unwrap().is_silent = false;
@@ -13230,12 +13715,12 @@ mod tests {
         harness.take_messages();
 
         state.lock().unwrap().is_silent = true;
-        assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+        assert_eq!(harness.battery_reads(&state, 1..=62), [60, 62]);
         state.lock().unwrap().is_silent = false;
-        assert_eq!(harness.battery_reads(&state, 66..=130), [70, 130]);
+        assert_eq!(harness.battery_reads(&state, 63..=130), [64, 124]);
         // The misses before do not count any more.
         state.lock().unwrap().is_silent = true;
-        assert_eq!(harness.battery_reads(&state, 131..=195), [190, 195]);
+        assert_eq!(harness.battery_reads(&state, 131..=187), [184, 186]);
 
         assert_eq!(device_lists(&harness.take_messages()), 0);
         let slot = &harness.worker.slots[0];
@@ -13248,7 +13733,7 @@ mod tests {
         let (mut harness, state) = sleeper_harness(&dir, Connection::Wireless);
         state.lock().unwrap().is_silent = true;
 
-        assert_eq!(harness.battery_reads(&state, 1..=70), [60, 65, 70]);
+        assert_eq!(harness.battery_reads(&state, 1..=70), [60, 62, 64]);
 
         harness.assert_waits_for_sleeper(1);
         assert_eq!(harness.battery_reads(&state, 71..=600), [0_u64; 0]);
@@ -13277,18 +13762,166 @@ mod tests {
         assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
     }
 
+    impl Harness {
+        /// Tells the worker that the taskbar shows the keyboard, or no device.
+        fn show_sleeper_on_taskbar(&self, is_shown: bool) {
+            let devices = is_shown.then_some(SLEEPER_KEY).into_iter().collect();
+            self.commands.send(Command::SetOnTaskbar(devices)).unwrap();
+        }
+
+        /// Runs one turn at each of `seconds` and returns those in which the
+        /// keyboard was asked whether it is awake.
+        fn awake_questions(
+            &mut self,
+            state: &Mutex<SleeperState>,
+            seconds: impl IntoIterator<Item = u64>,
+        ) -> Vec<u64> {
+            let mut asked = Vec::new();
+            for at in seconds {
+                self.turn_at_second(at);
+                let count = mem::take(&mut state.lock().unwrap().awake_questions);
+                assert!(count <= 1, "{count} questions at once");
+                asked.extend((count == 1).then_some(at));
+            }
+            asked
+        }
+    }
+
+    /// The times of the ALU104 Onionite.
+    const REAL_TIMES: mygearpanel_core::AskSchedule = mygearpanel_core::AskSchedule {
+        hidden: Duration::from_mins(1),
+        window: Duration::from_secs(20),
+        page: Duration::from_secs(5),
+    };
+
+    /// Starts a worker with the keyboard on its receiver, which reported that it
+    /// fell asleep at 1 second, while the taskbar shows it.
+    fn asleep_on_taskbar(dir: &TempDir) -> (Harness, Arc<Mutex<SleeperState>>) {
+        let (mut harness, state) = sleeper_harness(dir, Connection::Wireless);
+        harness.show_sleeper_on_taskbar(true);
+        fall_asleep(&mut harness, &state);
+        (harness, state)
+    }
+
+    #[test]
+    fn keyboard_on_the_taskbar_is_asked_as_with_an_open_window() {
+        for (connection, reads) in [
+            (Connection::Wireless, [21, 41, 61].as_slice()),
+            (Connection::Wired, &[60]),
+            (Connection::Bluetooth, &[60]),
+        ] {
+            let dir = TempDir::new("taskbar-reads");
+            let (mut harness, state) = harness_with(&dir, |state| {
+                state.lock().unwrap().schedule = Some(REAL_TIMES);
+                FakeSleeper::boxed(connection, state)
+            });
+            harness.show_sleeper_on_taskbar(true);
+
+            assert_eq!(harness.battery_reads(&state, 1..=61), reads);
+        }
+    }
+
+    #[test]
+    fn keyboard_that_leaves_the_taskbar_is_asked_every_minute_again() {
+        let dir = TempDir::new("taskbar-minute");
+        let (mut harness, state) = harness_with(&dir, |state| {
+            state.lock().unwrap().schedule = Some(REAL_TIMES);
+            FakeSleeper::boxed(Connection::Wireless, state)
+        });
+        harness.show_sleeper_on_taskbar(true);
+        assert_eq!(harness.battery_reads(&state, 1..=41), [21, 41]);
+
+        harness.show_sleeper_on_taskbar(false);
+
+        // The question that was planned already comes in its time.
+        assert_eq!(harness.battery_reads(&state, 42..=121), [61, 121]);
+    }
+
+    #[test]
+    fn sleeping_keyboard_that_leaves_the_taskbar_is_not_asked() {
+        let dir = TempDir::new("taskbar-left");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        assert_eq!(harness.awake_questions(&state, 2..=25), [11, 21]);
+
+        harness.show_sleeper_on_taskbar(false);
+
+        assert_eq!(harness.awake_questions(&state, 26..=200), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
+    #[test]
+    fn sleeping_keyboard_on_bluetooth_is_not_asked() {
+        let dir = TempDir::new("taskbar-bluetooth");
+        let (mut harness, state) = sleeper_harness(&dir, Connection::Bluetooth);
+        harness.show_sleeper_on_taskbar(true);
+        fall_asleep(&mut harness, &state);
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
+    #[test]
+    fn sleeping_keyboard_whose_receiver_was_pulled_out_is_asked_once() {
+        let dir = TempDir::new("taskbar-unplugged");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        state.lock().unwrap().is_unplugged = true;
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [11]);
+        assert!(harness.worker.slots[0].device.is_none());
+    }
+
+    #[test]
+    fn keyboard_that_woke_without_a_report_is_found_by_a_question() {
+        let dir = TempDir::new("taskbar-woke");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        assert_eq!(harness.awake_questions(&state, 2..=30), [11, 21]);
+        assert_eq!(take_requests(&state), [""; 0], "nothing waits for it");
+        assert_eq!(harness.sleeper_view().connection, None);
+
+        state.lock().unwrap().is_silent = false;
+        assert_eq!(harness.awake_questions(&state, 31..=100), [31]);
+
+        let view = harness.sleeper_view();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+    }
+
+    #[test]
+    fn sleeping_keyboard_is_asked_only_while_somebody_uses_the_computer() {
+        let dir = TempDir::new("taskbar-idle");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        harness.worker.environment.idle = Some(Duration::from_mins(5));
+        assert_eq!(harness.awake_questions(&state, 2..=60), [0_u64; 0]);
+
+        harness.worker.environment.idle = Some(Duration::from_secs(3));
+
+        assert_eq!(harness.awake_questions(&state, 61..=71), [61, 71]);
+    }
+
+    #[test]
+    fn sleeping_keyboard_is_not_asked_on_a_locked_desktop() {
+        let dir = TempDir::new("taskbar-locked");
+        let (mut harness, state) = asleep_on_taskbar(&dir);
+        harness.session(SessionState::Locked);
+
+        assert_eq!(harness.awake_questions(&state, 2..=100), [0_u64; 0]);
+        assert_eq!(wait_timeouts(&harness).last(), Some(&None), "no timer");
+    }
+
     #[test]
     fn late_answer_clears_the_misses_and_connects_a_silent_keyboard() {
-        for connection in [Connection::Wireless, Connection::Wired] {
+        for (connection, pause) in [(Connection::Wireless, 2), (Connection::Wired, 5)] {
+            let missed = [0, 1, 2, 3, 4].map(|misses| 60 + misses * pause);
             let dir = TempDir::new("read-heard");
             let (mut harness, state) = sleeper_harness(&dir, connection);
             state.lock().unwrap().is_silent = true;
-            assert_eq!(harness.battery_reads(&state, 1..=65), [60, 65]);
+            assert_eq!(harness.battery_reads(&state, 1..=missed[1]), missed[..2]);
 
             report(&state, DeviceEvent::Heard);
-            assert_eq!(harness.battery_reads(&state, 66..=79), [70, 75]);
+            let next = missed[1] + 1..=missed[3];
+            assert_eq!(harness.battery_reads(&state, next), missed[2..4]);
             assert_eq!(harness.sleeper_view().connection, Some(connection));
-            assert_eq!(harness.battery_reads(&state, 80..=81), [80]);
+            let last = missed[3] + 1..=81;
+            assert_eq!(harness.battery_reads(&state, last), missed[4..]);
             assert_eq!(harness.sleeper_view().connection, None);
 
             state.lock().unwrap().is_silent = false;
@@ -13601,6 +14234,386 @@ mod tests {
         );
     }
 
+    /// Device key of [`CurveHeadset`].
+    const CURVE_KEY: DeviceKey = DeviceKey::new(0x1038, 0x22A1);
+
+    /// What a [`CurveHeadset`] has and was sent, shared with the test.
+    struct CurveState {
+        preset: GamePreset,
+        /// The curve that is in use while the preset is "Custom".
+        curve: String,
+        /// Every change it took, oldest first.
+        taken: Vec<String>,
+        /// How many questions for its curve it does not answer.
+        unanswered: u32,
+        /// Whether it goes off while a curve is written, and keeps "part" of it.
+        breaks_off: bool,
+        /// The settings file, and what it held at every change.
+        file: PathBuf,
+        file_at_change: Vec<String>,
+    }
+
+    impl CurveState {
+        fn note_file(&mut self) {
+            let text = fs::read_to_string(&self.file).unwrap_or_default();
+            self.file_at_change.push(text);
+        }
+    }
+
+    /// A headset that keeps its settings and forgets its curve when a preset is
+    /// chosen.
+    struct CurveHeadset {
+        info: DeviceInfo,
+        state: Arc<Mutex<CurveState>>,
+    }
+
+    impl CurveHeadset {
+        fn boxed(state: &Arc<Mutex<CurveState>>) -> Box<dyn Device + Send> {
+            Box::new(Self {
+                info: DeviceInfo {
+                    vendor_id: 0x1038,
+                    product_id: 0x22A1,
+                    name: "Arctis Nova 7 Wireless".to_owned(),
+                    kind: DeviceKind::Headset,
+                },
+                state: Arc::clone(state),
+            })
+        }
+    }
+
+    impl Device for CurveHeadset {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            const KINDS: [SettingKind; 1] = [SettingKind::Headset(HeadsetSettingKind::GamePreset)];
+            &KINDS
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let Setting::Headset(HeadsetSetting::GamePreset(preset)) = setting else {
+                return Err(Error::UnsupportedSetting(setting.kind()));
+            };
+            let mut state = self.state.lock().unwrap();
+            state.taken.push(format!("{preset:?}"));
+            state.note_file();
+            state.preset = preset;
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            let presets = vec![GamePreset::Flat, GamePreset::Bass];
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                battery: false,
+                oled: None,
+                lighting: None,
+                level_steps: Vec::new(),
+                equalizers: vec![mygearpanel_core::EqualizerSpec {
+                    equalizer: Equalizer::Game,
+                    frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000],
+                    max_gain: 120,
+                    presets: mygearpanel_core::EqualizerPresets::Game(presets),
+                }],
+            })
+        }
+
+        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Ok(Some(game_preset(self.state.lock().unwrap().preset)))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+
+        fn keeps_settings(&self) -> bool {
+            true
+        }
+
+        fn custom_curve(
+            &mut self,
+            _equalizer: Equalizer,
+        ) -> mygearpanel_core::Result<Option<String>> {
+            let mut state = self.state.lock().unwrap();
+            if state.unanswered > 0 {
+                state.unanswered -= 1;
+                return Err(Error::Timeout);
+            }
+            Ok((state.preset == GamePreset::Custom).then(|| state.curve.clone()))
+        }
+
+        fn set_custom_curve(
+            &mut self,
+            equalizer: Equalizer,
+            curve: &str,
+        ) -> mygearpanel_core::Result<()> {
+            if curve == "damaged" {
+                return Err(Error::InvalidValue {
+                    setting: equalizer.preset_kind(),
+                    reason: "the saved curve is damaged".to_owned(),
+                });
+            }
+            let mut state = self.state.lock().unwrap();
+            state.taken.push(format!("curve {curve}"));
+            state.preset = GamePreset::Custom;
+            state.note_file();
+            if state.breaks_off {
+                "part".clone_into(&mut state.curve);
+                return Err(Error::Timeout);
+            }
+            curve.clone_into(&mut state.curve);
+            Ok(())
+        }
+    }
+
+    fn game_preset(preset: GamePreset) -> Setting {
+        Setting::Headset(HeadsetSetting::GamePreset(preset))
+    }
+
+    /// Starts a worker with a [`CurveHeadset`] that uses the curve "own" and with
+    /// `saved` in the settings.
+    fn curve_harness(
+        dir: &TempDir,
+        preset: GamePreset,
+        saved: Option<&str>,
+    ) -> (Harness, Arc<Mutex<CurveState>>) {
+        let state = Arc::new(Mutex::new(CurveState {
+            preset,
+            curve: "own".to_owned(),
+            taken: Vec::new(),
+            unanswered: 0,
+            breaks_off: false,
+            file: dir.file(),
+            file_at_change: Vec::new(),
+        }));
+        let mut store = SettingsStore::default();
+        if let Some(curve) = saved {
+            store.set_custom_curve(CURVE_KEY, Equalizer::Game, curve.to_owned());
+        }
+        let mut harness = Harness::new(&dir.file(), store);
+        harness.will_find(vec![CurveHeadset::boxed(&state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    impl Harness {
+        fn choose_preset(&mut self, preset: GamePreset, at: u64) {
+            let command = Command::Apply(CURVE_KEY, game_preset(preset));
+            self.commands.send(command).unwrap();
+            self.turn_at(Duration::from_secs(at));
+        }
+    }
+
+    #[test]
+    fn preset_saves_the_own_curve_and_custom_brings_it_back() {
+        let dir = TempDir::new("curve-back");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+        assert_eq!(harness.last_view_for(CURVE_KEY).unwrap().custom_curves, []);
+
+        harness.choose_preset(GamePreset::Bass, 1);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.custom_curves, [Equalizer::Game]);
+        assert_eq!(view.settings, [game_preset(GamePreset::Bass)]);
+        // From one preset to the next, the saved curve stays.
+        harness.choose_preset(GamePreset::Flat, 2);
+        harness.choose_preset(GamePreset::Custom, 3);
+
+        assert_eq!(state.lock().unwrap().taken, ["Bass", "Flat", "curve own"]);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.settings, [game_preset(GamePreset::Custom)]);
+        assert_eq!(failure_reasons(&harness), []);
+        harness.worker.finish();
+        assert_eq!(
+            fs::read_to_string(&harness.path).unwrap(),
+            "1038:22a1.custom_curve.game = own\n"
+        );
+    }
+
+    #[test]
+    fn saved_curve_is_not_sent_on_connect() {
+        let dir = TempDir::new("curve-connect");
+
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("saved"));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(state.lock().unwrap().taken, [""; 0]);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.custom_curves, [Equalizer::Game]);
+    }
+
+    #[test]
+    fn custom_chosen_right_after_a_preset_keeps_the_curve_in_use() {
+        let dir = TempDir::new("curve-quick");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, Some("older"));
+
+        // The second one replaces the first one before it is sent.
+        let command = Command::Apply(CURVE_KEY, game_preset(GamePreset::Bass));
+        harness.commands.send(command).unwrap();
+        harness.choose_preset(GamePreset::Custom, 1);
+
+        assert_eq!(state.lock().unwrap().taken, ["curve own"]);
+    }
+
+    #[test]
+    fn preset_is_not_sent_when_the_curve_cannot_be_read() {
+        // One lost answer is asked for again.
+        for (unanswered, taken) in [(1, vec!["Bass"]), (2, vec![])] {
+            let dir = TempDir::new("curve-silent");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+            state.lock().unwrap().unanswered = unanswered;
+
+            harness.choose_preset(GamePreset::Bass, 1);
+
+            assert_eq!(state.lock().unwrap().taken, taken);
+            assert_eq!(
+                failure_reasons(&harness).len(),
+                usize::from(taken.is_empty())
+            );
+        }
+    }
+
+    const SAVED_CURVE: &str = "1038:22a1.custom_curve.game = own\n";
+    const UNFINISHED: &str = "1038:22a1.custom_curve.game.unfinished = yes\n";
+
+    #[test]
+    fn curve_is_in_the_file_before_the_headset_forgets_it() {
+        let dir = TempDir::new("curve-first");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+
+        harness.choose_preset(GamePreset::Bass, 1);
+        harness.choose_preset(GamePreset::Custom, 2);
+        harness.turn_at(Duration::from_secs(20));
+
+        let unfinished = format!("{SAVED_CURVE}{UNFINISHED}");
+        assert_eq!(
+            state.lock().unwrap().file_at_change,
+            [SAVED_CURVE, &unfinished]
+        );
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), SAVED_CURVE);
+    }
+
+    #[test]
+    fn part_of_a_curve_never_replaces_the_whole_one() {
+        // Also after a restart of the app.
+        for restarts in [false, true] {
+            let dir = TempDir::new("curve-part");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            state.lock().unwrap().breaks_off = true;
+            harness.choose_preset(GamePreset::Custom, 1);
+            assert_eq!(failure_reasons(&harness).len(), 1);
+            let text = fs::read_to_string(&harness.path).unwrap();
+            assert_eq!(text, format!("{SAVED_CURVE}{UNFINISHED}"));
+            state.lock().unwrap().breaks_off = false;
+            state.lock().unwrap().taken.clear();
+            if restarts {
+                harness = Harness::new(&dir.file(), SettingsStore::load(&dir.file()).content);
+            }
+            harness.will_find(vec![CurveHeadset::boxed(&state)]);
+            harness.worker.start(harness.start);
+            harness.turn_at(Duration::from_secs(2));
+            let view = harness.last_view_for(CURVE_KEY).unwrap();
+            assert_eq!(view.settings, [game_preset(GamePreset::Custom)]);
+            assert_eq!(view.unfinished_curves, [Equalizer::Game]);
+
+            harness.choose_preset(GamePreset::Flat, 3);
+            let view = harness.last_view_for(CURVE_KEY).unwrap();
+            assert_eq!(view.unfinished_curves, []);
+            harness.choose_preset(GamePreset::Custom, 4);
+
+            assert_eq!(state.lock().unwrap().taken, ["Flat", "curve own"]);
+        }
+    }
+
+    #[test]
+    fn change_finishes_the_curve_of_its_own_equalizer_only() {
+        let band = |equalizer| HeadsetSetting::EqualizerBand {
+            equalizer,
+            band: mygearpanel_core::Band::all().next().unwrap(),
+            gain: mygearpanel_core::Gain::ZERO,
+            frequency_hz: None,
+        };
+        let mic_preset = HeadsetSetting::MicPreset(mygearpanel_core::MicPreset::Flat);
+        for (setting, left) in [
+            (mic_preset, Equalizer::Game),
+            (band(Equalizer::Mic), Equalizer::Game),
+            (band(Equalizer::Game), Equalizer::Mic),
+        ] {
+            let dir = TempDir::new("curve-equalizers");
+            let (mut harness, _state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            let store = &mut harness.worker.store;
+            store.set_custom_curve(CURVE_KEY, Equalizer::Mic, "voice".to_owned());
+            for equalizer in Equalizer::ALL {
+                store.set_curve_unfinished(CURVE_KEY, equalizer, true);
+            }
+
+            harness.worker.finish_curve(0, Setting::Headset(setting));
+
+            let store = &harness.worker.store;
+            let mut unfinished = Equalizer::ALL.to_vec();
+            unfinished.retain(|&it| store.is_curve_unfinished(CURVE_KEY, it));
+            assert_eq!(unfinished, [left], "{setting:?}");
+        }
+    }
+
+    #[test]
+    fn custom_chosen_right_before_the_exit_is_left_out() {
+        let dir = TempDir::new("curve-exit-custom");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        let custom = Change::Setting(game_preset(GamePreset::Custom));
+        harness.worker.pending.push((CURVE_KEY, custom));
+
+        harness.worker.finish();
+
+        assert_eq!(state.lock().unwrap().taken, [""; 0]);
+    }
+
+    #[test]
+    fn custom_without_a_whole_saved_curve_sends_nothing_and_says_so() {
+        for saved in [None, Some("damaged")] {
+            let dir = TempDir::new("curve-damaged");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, saved);
+
+            harness.choose_preset(GamePreset::Custom, 1);
+
+            assert_eq!(state.lock().unwrap().taken, [""; 0], "{saved:?}");
+            assert_eq!(
+                failure_reasons(&harness),
+                [FailureReason::InvalidValue],
+                "{saved:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn preset_chosen_right_before_the_exit_saves_the_curve() {
+        let dir = TempDir::new("curve-exit");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+        let bass = Change::Setting(game_preset(GamePreset::Bass));
+        harness.worker.pending.push((CURVE_KEY, bass));
+
+        harness.worker.finish();
+
+        assert_eq!(state.lock().unwrap().taken, ["Bass"]);
+        assert_eq!(
+            fs::read_to_string(&harness.path).unwrap(),
+            "1038:22a1.custom_curve.game = own\n"
+        );
+    }
+
     /// What the keyboard has stored, as a whole backup.
     const STORED: &str = "mygearpanel-keyboard-backup 1 0c45:80cc\nsettings 03\nend\n";
 
@@ -13614,7 +14627,7 @@ mod tests {
         state.lock().unwrap().stored = Some(STORED);
         let folder = dir.0.join("backups");
         harness.worker.set_backup_folder(folder.clone());
-        let file = folder.join("keyboard-backup-0c45-80cc.txt");
+        let file = folder.join("keyboard-0c45-80cc.bak");
         (harness, state, file)
     }
 
@@ -13692,8 +14705,8 @@ mod tests {
             let dir = TempDir::new("backup-damaged");
             let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
-            let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
-            let third = file.with_file_name("keyboard-backup-0c45-80cc-3.txt");
+            let second = file.with_file_name("keyboard-0c45-80cc-2.bak");
+            let third = file.with_file_name("keyboard-0c45-80cc-3.bak");
             fs::write(&file, content).unwrap();
             fs::write(&second, content).unwrap();
 
@@ -13712,7 +14725,7 @@ mod tests {
         let dir = TempDir::new("backup-second-file");
         let (mut harness, state, file) = backup_harness(&dir, Connection::Wireless);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let second = file.with_file_name("keyboard-backup-0c45-80cc-2.txt");
+        let second = file.with_file_name("keyboard-0c45-80cc-2.bak");
         fs::write(&file, "").unwrap();
         fs::write(&second, STORED).unwrap();
 
@@ -13861,7 +14874,7 @@ mod tests {
             if let Some(content) = in_file {
                 fs::write(&file, content).unwrap();
             }
-            harness.worker.pending = vec![(SLEEPER_KEY, brightness(50))];
+            harness.worker.pending = vec![(SLEEPER_KEY, Change::Setting(brightness(50)))];
 
             harness.worker.finish();
 
@@ -14647,7 +15660,7 @@ mod tests {
     fn battery_read_at_the_exit_is_in_the_file_for_the_next_run() {
         let dir = TempDir::new("battery-exit");
         let (mut harness, _) = battery_harness(&dir);
-        let path = dir.0.join("battery.txt");
+        let path = dir.0.join("battery.dat");
         harness
             .worker
             .set_battery_history(BatteryHistory::load(&path, 0));
@@ -15073,7 +16086,7 @@ mod tests {
             let (mut harness, state) = light_harness(&dir, "on snow 60 3 - rainbow");
             harness.change_light("on snow 60 3 - 00ccff", 1);
             state.lock().unwrap().light_error = error;
-            let change = stored_light("on wave 100 3 right ff0000");
+            let change = Change::Setting(stored_light("on wave 100 3 right ff0000"));
             harness.worker.pending.push((SLEEPER_KEY, change));
 
             harness.worker.finish();
@@ -15173,5 +16186,382 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    struct DeferredSaveState {
+        saved_limiter: bool,
+        live_limiter: bool,
+        unsaved: bool,
+        save_calls: usize,
+        save_error: Option<Error>,
+        events: VecDeque<mygearpanel_core::Result<Option<DeviceEvent>>>,
+    }
+
+    struct DeferredSaveDevice {
+        info: DeviceInfo,
+        supported: Vec<SettingKind>,
+        state: Arc<Mutex<DeferredSaveState>>,
+    }
+
+    impl DeferredSaveDevice {
+        fn boxed(
+            vendor_id: u16,
+            product_id: u16,
+            initial_limiter: bool,
+        ) -> (Box<dyn Device + Send>, Arc<Mutex<DeferredSaveState>>) {
+            let state = Arc::new(Mutex::new(DeferredSaveState {
+                saved_limiter: initial_limiter,
+                live_limiter: initial_limiter,
+                unsaved: false,
+                save_calls: 0,
+                save_error: None,
+                events: VecDeque::new(),
+            }));
+            let device = Self {
+                info: DeviceInfo {
+                    vendor_id,
+                    product_id,
+                    name: "Deferred Headset".to_owned(),
+                    kind: DeviceKind::Headset,
+                },
+                supported: vec![SettingKind::Headset(HeadsetSettingKind::VolumeLimiter)],
+                state: Arc::clone(&state),
+            };
+            (Box::new(device), state)
+        }
+    }
+
+    impl Device for DeferredSaveDevice {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &self.supported
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let Setting::Headset(HeadsetSetting::VolumeLimiter(enabled)) = setting else {
+                return Err(Error::UnsupportedSetting(setting.kind()));
+            };
+            let mut state = self.state.lock().unwrap();
+            state.live_limiter = enabled;
+            state.unsaved = true;
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                battery: true,
+                oled: None,
+                lighting: None,
+                level_steps: Vec::new(),
+                equalizers: Vec::new(),
+            })
+        }
+
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            if kind != SettingKind::Headset(HeadsetSettingKind::VolumeLimiter) {
+                return Err(Error::UnsupportedSetting(kind));
+            }
+            let state = self.state.lock().unwrap();
+            Ok(Some(Setting::Headset(HeadsetSetting::VolumeLimiter(
+                state.live_limiter,
+            ))))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(Some(Battery::new(80, false).unwrap()))
+        }
+
+        fn keeps_settings(&self) -> bool {
+            true
+        }
+
+        fn has_unsaved_changes(&self) -> bool {
+            self.state.lock().unwrap().unsaved
+        }
+
+        fn save_changes(&mut self) -> mygearpanel_core::Result<()> {
+            let mut state = self.state.lock().unwrap();
+            if !state.unsaved {
+                return Ok(());
+            }
+            state.save_calls += 1;
+            if let Some(error) = state.save_error.take() {
+                return Err(error);
+            }
+            state.saved_limiter = state.live_limiter;
+            state.unsaved = false;
+            Ok(())
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            let mut state = self.state.lock().unwrap();
+            let event = state.events.pop_front().transpose()?.flatten();
+            if event == Some(DeviceEvent::Disconnected) {
+                state.unsaved = false;
+                state.live_limiter = state.saved_limiter;
+            }
+            Ok(event)
+        }
+    }
+
+    #[test]
+    fn deferred_device_save_batches_changes_and_sets_no_timer_when_idle() {
+        let dir = TempDir::new("deferred-save-batch");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1038, 0x22A1);
+        let (device, state) = DeferredSaveDevice::boxed(0x1038, 0x22A1, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        // Idle: no timer is scheduled and nothing is saved.
+        harness.turn_at(Duration::from_millis(10));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+        assert_eq!(harness.worker.next_deadline(), None);
+
+        // First change schedules a save 2 seconds later.
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+        assert_eq!(
+            harness.worker.next_deadline(),
+            Some(harness.start + Duration::from_millis(100) + DEVICE_SAVE_DELAY)
+        );
+
+        // Second change before the deadline moves it 2 seconds from the last change.
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(false)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(1500));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+        assert_eq!(
+            harness.worker.next_deadline(),
+            Some(harness.start + Duration::from_millis(1500) + DEVICE_SAVE_DELAY)
+        );
+
+        // Once 2 seconds pass after the last change, save runs once and no timer stays.
+        harness.turn_at(Duration::from_millis(1500) + DEVICE_SAVE_DELAY);
+        assert_eq!(state.lock().unwrap().save_calls, 1);
+        assert!(!state.lock().unwrap().unsaved);
+        assert_eq!(harness.worker.next_deadline(), None);
+    }
+
+    #[test]
+    fn deferred_device_save_sends_nothing_without_a_change() {
+        let dir = TempDir::new("deferred-save-clean");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let (device, state) = DeferredSaveDevice::boxed(0x1B1C, 0x1B7C, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::from_millis(10));
+
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Asleep))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(20));
+
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Active))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(30));
+
+        harness
+            .worker
+            .environment
+            .icue
+            .store(true, Ordering::SeqCst);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_millis(40));
+
+        harness.worker.finish();
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+    }
+
+    #[test]
+    fn deferred_device_save_flushes_at_exit() {
+        let dir = TempDir::new("deferred-save-exit");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1038, 0x22A1);
+        let (device, state) = DeferredSaveDevice::boxed(0x1038, 0x22A1, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+
+        harness.worker.finish();
+        assert_eq!(state.lock().unwrap().save_calls, 1);
+        assert!(state.lock().unwrap().saved_limiter);
+    }
+
+    #[test]
+    fn deferred_device_save_flushes_before_sleep() {
+        let dir = TempDir::new("deferred-save-sleep");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1038, 0x22A1);
+        let (device, state) = DeferredSaveDevice::boxed(0x1038, 0x22A1, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Asleep))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(200));
+        assert_eq!(state.lock().unwrap().save_calls, 1);
+        assert_eq!(harness.worker.next_deadline(), None);
+    }
+
+    #[test]
+    fn deferred_device_save_flushes_before_closing_for_vendor_app() {
+        let dir = TempDir::new("deferred-save-vendor-app");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1B1C, 0x1B7C);
+        let (device, state) = DeferredSaveDevice::boxed(0x1B1C, 0x1B7C, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+
+        harness
+            .worker
+            .environment
+            .icue
+            .store(true, Ordering::SeqCst);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_millis(200));
+        assert_eq!(state.lock().unwrap().save_calls, 1);
+        assert!(state.lock().unwrap().saved_limiter);
+    }
+
+    #[test]
+    fn deferred_device_save_forgotten_on_disconnect_and_reloaded_on_reconnect() {
+        let dir = TempDir::new("deferred-save-disconnect");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1038, 0x22A1);
+        let (device, state) = DeferredSaveDevice::boxed(0x1038, 0x22A1, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+
+        // Headset switched off before 2 s: pending save is forgotten.
+        state
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Disconnected)));
+        harness.turn_at(Duration::from_millis(500));
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+        assert_eq!(harness.worker.next_deadline(), None);
+
+        // Advancing past 2 s does not try to save.
+        harness.turn_at(Duration::from_millis(100) + DEVICE_SAVE_DELAY);
+        assert_eq!(state.lock().unwrap().save_calls, 0);
+
+        // Reconnect reads back the previously saved value (false).
+        state
+            .lock()
+            .unwrap()
+            .events
+            .push_back(Ok(Some(DeviceEvent::Connected)));
+        harness.turn_at(Duration::from_secs(4));
+        let views = harness.last_views();
+        let headset = views.iter().find(|view| view.key == key).unwrap();
+        assert!(
+            headset
+                .settings
+                .contains(&Setting::Headset(HeadsetSetting::VolumeLimiter(false)))
+        );
+    }
+
+    #[test]
+    fn deferred_device_save_failure_is_reported_without_retrying_in_loop() {
+        let dir = TempDir::new("deferred-save-failure");
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let key = DeviceKey::new(0x1038, 0x22A1);
+        let (device, state) = DeferredSaveDevice::boxed(0x1038, 0x22A1, false);
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+
+        harness
+            .commands
+            .send(Command::Apply(
+                key,
+                Setting::Headset(HeadsetSetting::VolumeLimiter(true)),
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_millis(100));
+
+        state.lock().unwrap().save_error = Some(Error::Protocol {
+            message: "flash busy".to_owned(),
+        });
+        harness.turn_at(Duration::from_millis(100) + DEVICE_SAVE_DELAY);
+
+        assert_eq!(state.lock().unwrap().save_calls, 1);
+        assert_eq!(harness.worker.next_deadline(), None);
+        let messages = harness.take_messages();
+        assert!(messages.contains(&Msg::ApplyFailed(DeviceFailure {
+            device: key,
+            action: FailedAction::Save,
+            setting: None,
+            reason: FailureReason::Protocol,
+        })));
     }
 }

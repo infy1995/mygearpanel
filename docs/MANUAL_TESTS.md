@@ -86,7 +86,7 @@ still to be done by hand.
     says "Mouse: not connected, last 87%". Switch the mouse on: the widget is
     as before. Script: `device-lost`, without the tooltip; judge its screenshot.
 16. **Log folder.** In Settings click "Open log folder". File Explorer opens
-    `%APPDATA%\MyGearPanel` with `mygearpanel.log` in it; if the folder was
+    `%APPDATA%\MyGearPanel\logs` with `mygearpanel.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
     does nothing.
 17. **Install an update.** Install a version older than the newest release and
@@ -124,9 +124,11 @@ still to be done by hand.
 22. **Apex Pro lighting and brightness.** With a SteelSeries Apex Pro plugged
     in and SteelSeries GG closed, start MyGearPanel with a fresh settings file:
     the keyboard's onboard lighting stays untouched and the Lighting tab shows
-    "Onboard". Switch to "Static color", click preset swatches, adjust
-    Brightness (`0..=100%`) and the Red/Green/Blue sliders (`0..=255`): all
-    keys update immediately and Brightness scales the static color down to off
+    "Onboard". Switch to "Static color", click the ready colors, adjust
+    Brightness (`0..=100%`), type a code (`#rrggbb`) and drag on the color field:
+    the drawing follows the drag, and the keys take each color once it is chosen.
+    A row "Last used" offers these colors again, also after a restart.
+    Brightness scales the static color down to off
     at 0%. Restart MyGearPanel: the saved static color and brightness are
     restored automatically. Put the computer to sleep and wake it with a static
     color active: the static color stays or is restored on wake. Switch back to
@@ -144,7 +146,8 @@ still to be done by hand.
     Microphone, Controls, Device) and put it back: the headset follows, and
     after hiding and showing the window the page shows the same values. Drag
     a band of each equalizer: the value follows the mouse, and after the
-    release the preset is "Custom"; choose a preset: all bands move to it.
+    release the preset is "Custom"; choose a preset: all bands move to it,
+    and "Custom" stays beside the presets. Choose it: the bands go back.
     Mute the microphone by moving it with the Microphone tab open: within a
     second a badge beside the title and an icon in the device list say so, and
     both go away when it is unmuted. The icon does the same while the page of
@@ -155,6 +158,7 @@ still to be done by hand.
     listed with its brightness and polling rate, and nothing on it changes. Drag
     the brightness slider and let go: the lights change once, without a flicker,
     and the keyboard keeps typing.
+    Drag it again and press Escape before you let go: the old brightness is back.
     Choose another polling rate: the page says for a moment that the keyboard
     is restarting, then it comes back with the new rate and types; from 2000 Hz
     on a line under the rates says that the processor has more work. Unplug it:
@@ -172,7 +176,9 @@ still to be done by hand.
     page of the keyboard and click "Let MyGearPanel control it" (tab "Lighting" or
     "Keys", or "Controlled by" on the tab "Device"): within a
     second all lights take the chosen color, and the keyboard keeps typing. Pick
-    another color and drag the color sliders: the lights follow. Pick each row of
+    another color and drag on the color field and the strip beside it: the drawing
+    follows, and the lights change once, when you let go. Hold an arrow key on the field:
+    the lights follow, and one "Undo" takes it all back. Pick each row of
     keys, the edge, the logo and the ring of the wheel on the drawing and color
     them: exactly these light up. "Undo" brings the last colors back. On the tab
     "Keys" pick the wheel on the drawing and try every function of the wheel in a browser with a long page and
@@ -184,7 +190,7 @@ still to be done by hand.
     within about a minute and the keyboard types all the time. Start iCUE while
     MyGearPanel is in control: iCUE takes over without an error; quit it: the
     color is back. Unplug the keyboard with a G key held down, and lock the
-    desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel` names no key. Choose "The
+    desktop with one held down: no key stays pressed. The log in `%APPDATA%\MyGearPanel\logs` names no key. Choose "The
     keyboard" at the end.
 27. **Keys and shortcut lock of the Corsair K100 RGB.** With MyGearPanel in
     control, open the tab "Keys". Give Caps Lock the shortcut Ctrl + C: it
@@ -241,7 +247,8 @@ still to be done by hand.
     every effect. Record a macro during "Key glow": the keys glow but do
     not type, and after "Stop" they do both. Hammer on one
     key, about five times a second: it stays lit and does not flash. Change speed, direction and color
-    of each effect: it goes on without a flash. Give two profiles different
+    of each effect: it goes on without a flash. While you drag a color, the drawing (or
+    the sample beside the field) has it already, the keyboard not yet. Give two profiles different
     effects and press the profile button: the other effect starts at once. Lock
     the desktop, let the computer sleep, unplug the keyboard, start iCUE, each in
     turn: afterwards the effect is back. Note the processor load of MyGearPanel
@@ -364,7 +371,9 @@ still to be done by hand.
     closes it. Do the same with music playing and "Music" chosen, with a touch
     screen if there is one, and with "Animation effects" off in the settings of
     Windows. With Tab go to a tile, press the right arrow key and Space: its
-    explanation opens; the left arrow key goes back.
+    explanation opens; the left arrow key goes back. Rest the mouse on a
+    sign while you type digits into a field and while a macro is being recorded:
+    the explanation opens, and the typing or recording goes on.
 40. **Scroll bar.** Make the window so low that a page does not fit. A slim bar
     shows at the right edge, and the content fades out at the bottom. Under the
     mouse the bar gets brighter and wider. Drag it, also with the mouse beside the
@@ -409,14 +418,25 @@ still to be done by hand.
     microphone sensitivity, microphone monitoring (sidetone), game and
     microphone 10-band equalizers (±12 dB) and presets, auto shut-off,
     mute light brightness, Bluetooth on power-up and Bluetooth call audio: each
-    change takes effect and stays after switching the headset off and back on.
+    change takes effect and stays after waiting a few seconds and switching the
+    headset off and back on. While audio is playing, switch between several
+    equalizer presets or drag bands in quick succession: audio changes smoothly
+    without repeated crackles, and saving happens once about 2 seconds after
+    the last change (or at once on exit). Switch the headset off within those
+    2 seconds after a change: when it is switched back on, the page shows the
+    previously saved values reported by the headset.
     Press the microphone mute button on the headset: the badge "Muted" on the
     tab "Microphone" appears and disappears with it at once, and also shows
     immediately when the headset connects while muted. Plug the
     USB-C charging cable in and out: the charging state updates live. With the
     headset on and untouched, MyGearPanel stays at 0 % CPU.
+    Move a few bands of an equalizer, then choose a preset: "Custom" stays beside the
+    presets. Close MyGearPanel, start it again and choose "Custom": the bands are where you
+    left them and it sounds as before. The same for the other equalizer. In
+    `%APPDATA%\MyGearPanel\backups` is `headset-1038-22a1.bak` with what the headset had
+    stored before the first change.
 45. **Dark Project ALU104 Onionite.** Close the web page of its maker and rename
-    `keyboard-backup-0c45-80cc.txt` in `%APPDATA%\MyGearPanel` if it is there. Note the
+    `keyboard-0c45-80cc.bak` in `%APPDATA%\MyGearPanel\backups` if it is there. Note the
     sleep time and the light (effect, brightness, speed, color), to put them back at the end.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
@@ -440,7 +460,7 @@ still to be done by hand.
       not connected and all tabs have the notice; the tab "Device" has nothing else, and on the
       tab "Lighting" the drawing is dark and no effect is chosen. With
       a battery history from before, the tab "Battery" has the card "Time left" with "Not
-      connected" and the chart. Without one (rename `battery.txt` in the same folder while
+      connected" and the chart. Without one (rename `battery.dat` in `%APPDATA%\MyGearPanel` while
       MyGearPanel is closed, and put it back at the end) that card is missing, and only the
       one with the low battery level is there. Press a key: the values come.
     - *Sleep time.* Move the slider and let go once: the new time stays, also after a
@@ -449,7 +469,7 @@ still to be done by hand.
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
-      `settings.txt` in the same folder if it is there, and give the light one color, not the
+      `settings.ini` in `%APPDATA%\MyGearPanel` if it is there, and give the light one color, not the
       rainbow, with Fn on the keyboard or on the page of its maker (close that again). Start
       MyGearPanel and open the tab "Lighting": it asks for a color, none is chosen, and the
       effects, the brightness, the speed and the direction cannot be changed. The keyboard
@@ -468,9 +488,15 @@ still to be done by hand.
       and the fastest speed of one effect, and every step of the brightness. After every
       change: exactly one blink, no message, and the control stays where it was put (the
       keyboard gives back what was written). Click on the chosen effect again: no blink.
+    - *Light, a color.* Drag on the color field for some seconds: the drawing and the sample
+      follow and the keyboard does nothing; let go: exactly one blink. Drag again and press
+      Escape: no blink, and the old color is back. Hold an arrow key on the field: one blink.
+      Drag the strip down to black and up again: the same hue comes back. Move the hue while
+      the color is black: no blink. Click on the color that is chosen: no blink. Type a code and,
+      without Enter, click a color of "Last used": that color stays (two blinks: the code is sent first). While the
+      keyboard sleeps, the card is dimmed and nothing can be chosen.
     - *Light, controls.* Drag the brightness and let go: the drawing follows, the keyboard blinks
-      once, at the end. Hold an arrow key on it: one step, one blink. Click on the color that is
-      chosen already: it is sent again, one blink.
+      once, at the end. Hold an arrow key on it: one step, one blink.
     - *Light off and on.* Move the brightness to 0 %: the keyboard is dark, and so is the
       drawing. Restart MyGearPanel: still dark, 0 %, the effect from before is still
       chosen, and nothing blinks. Raise the brightness: the same effect comes back in the same
@@ -486,9 +512,21 @@ still to be done by hand.
       Change one thing in the app: the others stay. A
       color that was changed with Fn is not noticed: the page shows the old one until you
       choose one.
-    - *Light, key colors.* If the keyboard can show its own colors for single keys (with Fn or
-      through the page of its maker), switch to them: the page says so, no effect is chosen, the
-      brightness can be changed without leaving them, and an effect replaces them.
+    - *Light, key colors.* While an effect runs, open "Colors": the drawing shows the stored
+      colors, a note names the effect, and the keyboard does not blink. Click "Turn on": the
+      keyboard shows what the drawing shows, and the note is gone. Pick W, A, S and D, by a
+      frame and by the button, and choose a color: only these keys change. Drag on the color
+      field: the drawing follows, and the keyboard changes once, when you let go. Hold an arrow
+      key on the field: one step. Click "Deselect", choose a color: every key has it. "Undo"
+      brings back one change after the other. Change the brightness, also to 0 % and back: the
+      view stays, and so do the colors. Choose an effect under "Effect", then "Undo" under
+      "Colors": the drawing changes, the effect goes on. Choose a color: the colors are on
+      again. Restart MyGearPanel: the page shows the same colors. Do one color and "Turn on" on
+      the cable too. Change a color right after the keyboard fell asleep: the drawing goes back
+      and a message says that it failed. With a second keyboard that MyGearPanel controls
+      connected, type on it and run a macro with it while you choose a color here: note
+      whether a key or the macro is late or lost, as a change holds the device worker for
+      about 1 s.
     - *Light while it falls asleep.* Change the light right after the keyboard went dark by
       itself: the control goes back and a message says that it failed. After a key press the
       keyboard has its light from before. If another color was chosen, the page may ask for the
@@ -525,6 +563,26 @@ still to be done by hand.
       CPU in Task Manager, unless the moving drawing on the tab "Lighting" is in view. Note the
       load with it, and that it falls to 0 % on another tab and with the window minimized.
       Another receiver or keyboard with the vendor ID `0C45`, if there is one, is not listed.
+
+46. **The window gives its graphics back.** Close the window and open it from the
+    tray; minimize it and restore it from the taskbar and with Win+D; do both after
+    moving it to a second screen, and after locking the computer and after its sleep
+    with the window closed. It is never white (its dark background may show for a
+    moment), nothing is missing, and the taskbar still shows its preview while it is
+    minimized. What it costs: `scripts/usage-check.ps1`.
+47. **Sign-out and shutdown.** Change the DPI of a mouse and a choice in Settings and
+    sign out at once: after the sign-in both are as you left them, and Windows did
+    not wait for MyGearPanel. Do the same with a restart of the computer. A keyboard
+    that MyGearPanel controls has its own light back at the sign-in screen, and the
+    display of a keyboard is empty.
+48. **Started next to a copy that runs as administrator.** Start MyGearPanel as
+    administrator, then start it normally: a message says that it already runs as
+    administrator, and there is still one tray icon. Start the second one with
+    `--hidden`: nothing shows. Close the first one and start it normally twice: the
+    window of the first comes to the front, without a message.
+49. **MyGearPanel cannot run.** Only with a build that is made to fail: a message says
+    why, in the language of Windows, and the log has the same line. A crash adds a line
+    with its place in the code to the log, and nothing that was typed.
 
 ## Results
 
@@ -578,5 +636,8 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 41 Maximized window | owner, 2026-12-26: the maximized window looks good; the other steps: not yet run |
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
-| 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, and 10-band ±12 dB game/microphone equalizers and presets verified |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 47 Sign-out and shutdown | not yet run |
+| 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
+| 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

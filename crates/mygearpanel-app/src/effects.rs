@@ -349,7 +349,7 @@ impl EdgeLight {
     /// Every choice in the order of the page.
     pub const ALL: [Self; 3] = [Self::Own, Self::LikeKeys, Self::Rainbow];
 
-    /// Returns the word for `app.txt`. There were only the first two once, as
+    /// Returns the word for `app.ini`. There were only the first two once, as
     /// a switch.
     pub(crate) const fn as_key(self) -> &'static str {
         match self {
@@ -372,7 +372,7 @@ impl FromStr for EdgeLight {
 /// An effect with its options. Those that the effect does not have are kept
 /// for the ones that do.
 ///
-/// In `app.txt` it is the name of the effect and its options, and of the other
+/// In `app.ini` it is the name of the effect and its options, and of the other
 /// options those the user changed. What the user picked has a `!` after it if
 /// the effect has the same anyway, for the effects that do not.
 ///
@@ -578,7 +578,7 @@ impl LightEffect {
     }
 }
 
-/// Marks an option of an effect in `app.txt` that the user picked, though it is
+/// Marks an option of an effect in `app.ini` that the user picked, though it is
 /// the usual one of that effect.
 const PICKED: char = '!';
 
