@@ -18,9 +18,9 @@ use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, keyboard_map, map_part, tab_section,
+    PickingMap, TabState, button_when, keyboard_map, map_part, settings_notice,
 };
-use crate::setting_rows::{named_row, short_row, titled_row};
+use crate::setting_rows::{device_page, named_row, short_row, titled_row};
 
 /// What the tab shows of the keys. Whoever keeps what they do makes one, so
 /// that the tab is the same for every keyboard.
@@ -32,7 +32,13 @@ pub(crate) struct KeysView {
     pub is_recording: bool,
     /// The parts with a dot: those with work of their own.
     pub marked: BTreeSet<PartId>,
-    /// What is told of the picked part.
+    /// What the drawing is for and how to use it.
+    pub help: String,
+    /// What the card says while nothing is picked.
+    pub nothing_picked: &'static str,
+    /// What is told of the picked part: that of [`KeyEditor::part`], which has the
+    /// outline on the drawing. Both must be the same part, or the card would change
+    /// another key than the one that looks picked.
     pub picked: Option<PickedKey>,
     /// The rows of the tallest cards, which always have room.
     pub tallest: Vec<Vec<KeyRow>>,
@@ -122,7 +128,7 @@ pub(crate) fn keys_tab(
         strings,
     };
     let cards = [page.drawing_card(), page.key_card()];
-    tab_section(view, cards, state, strings)
+    device_page(cards.into(), settings_notice(view, state.app_runs, strings))
 }
 
 /// Everything the cards of the tab are made from.
@@ -193,7 +199,7 @@ impl KeysPage<'_> {
     fn nothing_picked(&self) -> Element<Msg> {
         titled_row(vec![
             Element::spacer(),
-            Label::new(self.strings.pick_a_key)
+            Label::new(self.keys.nothing_picked)
                 .role(TextRole::Muted)
                 .into(),
             self.help_button(),
@@ -204,7 +210,7 @@ impl KeysPage<'_> {
     fn help_button(&self) -> Element<Msg> {
         let topic = HelpTopic::Keys;
         let is_open = self.help == Some(topic);
-        HelpButton::new(self.strings.keys_hint, is_open, Msg::ToggleHelp(topic)).into()
+        HelpButton::new(self.keys.help.as_str(), is_open, Msg::ToggleHelp(topic)).into()
     }
 
     /// Returns the line with the `name` of the picked part and its `work` of
@@ -261,7 +267,7 @@ impl KeysPage<'_> {
             .iter()
             .map(|option| (option.name.to_owned(), option.msg.clone()));
         Choices::new(names, selected.unwrap_or(usize::MAX))
-            .icons(options.iter().filter_map(|option| option.icon))
+            .icons(options.iter().map(|option| option.icon))
             .enabled(self.is_enabled())
             .into()
     }
@@ -403,22 +409,118 @@ impl KeysPage<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::theme::Theme;
-    use mygearpanel_ui::{Program, RecordingCanvas, Size};
+    use mygearpanel_ui::widget::MapPick;
+    use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Size};
 
     use super::*;
+    use crate::control::ControlChange;
     use crate::sample::{SampleState, devices_in};
 
-    #[test]
-    fn tab_shows_only_the_kinds_and_options_of_the_view() {
-        let option = |name| KeyOption {
+    const A: PartId = PartId(4);
+    const G: PartId = PartId(10);
+
+    /// The tab on the drawing of a keyboard, and what it was asked for.
+    struct Tab {
+        program: Program<(), Msg>,
+        sent: Rc<RefCell<Vec<Msg>>>,
+    }
+
+    impl Tab {
+        /// Shows `keys` with `picked` picked, on a keyboard that takes settings or not.
+        fn new(keys: KeysView, picked: Option<PartId>, takes_settings: bool) -> Self {
+            // Any keyboard with a drawing will do.
+            let mut device = devices_in(SampleState::Keyboard).remove(0);
+            device.takes_settings = takes_settings;
+            let mut editor = KeyEditor::default();
+            if let Some(part) = picked {
+                let index = key_parts(&LAYOUT).position(|key| key.id == part).unwrap();
+                editor.pick(&LAYOUT, &MapPick::Part(index), Some);
+            }
+            let show = move |(): &()| {
+                let state = TabState {
+                    app_runs: false,
+                    help: None,
+                    pick: None,
+                    last_colors: &[],
+                };
+                let strings = Language::English.strings();
+                keys_tab(&device, &LAYOUT, &keys, &editor, state, strings)
+            };
+            let sent = Rc::new(RefCell::new(Vec::new()));
+            let sink = Rc::clone(&sent);
+            let update = move |(): &mut (), msg| sink.borrow_mut().push(msg);
+            let mut program = Program::new((), update, show, Theme::dark());
+            program.resize(Size::new(1200.0, 900.0), &mut RecordingCanvas::new());
+            Self { program, sent }
+        }
+
+        fn painted(&self) -> RecordingCanvas {
+            let mut canvas = RecordingCanvas::new();
+            self.program.paint(&mut canvas);
+            canvas
+        }
+
+        fn shows(&self, text: &str) -> bool {
+            self.painted().texts().contains(&text)
+        }
+
+        /// Returns how many dots are on the keys.
+        fn dots(&self) -> usize {
+            let painted = self.painted();
+            let calls = painted.calls().iter();
+            calls
+                .filter(|call| {
+                    matches!(call, DrawCall::FillRect { rect, .. } if rect.width.max(rect.height) < 8.0)
+                })
+                .count()
+        }
+
+        /// Clicks `text` and returns what that sent.
+        fn click(&mut self, text: &str) -> Vec<Msg> {
+            let painted = self.painted();
+            let mut calls = painted.calls().iter();
+            let at = calls.find_map(|call| match call {
+                DrawCall::Text {
+                    text: shown, rect, ..
+                } => (&**shown == text).then(|| rect.center()),
+                _ => None,
+            });
+            let at = at.expect("the text is painted");
+            for event in [
+                InputEvent::PointerMoved(at),
+                InputEvent::PointerPressed(at),
+                InputEvent::PointerReleased(at),
+            ] {
+                self.program.handle(event, &mut RecordingCanvas::new());
+            }
+            self.sent.take()
+        }
+    }
+
+    fn option(name: &'static str, part: PartId) -> KeyOption {
+        KeyOption {
             name,
             icon: None,
             is_chosen: false,
-            msg: Msg::Keys(KeysMsg::StopRecording),
-        };
+            msg: option_msg(part),
+        }
+    }
+
+    /// Returns a message that tells the options apart.
+    fn option_msg(part: PartId) -> Msg {
+        let device = devices_in(SampleState::Keyboard).remove(0).key;
+        Msg::ChangeControl(device, ControlChange::Key(part, None))
+    }
+
+    /// Returns a view with G picked, which has two kinds and two options.
+    fn view() -> KeysView {
         let kinds = [ActionKind::Usual, ActionKind::Media];
         let rows = vec![
             KeyRow::Kinds {
@@ -428,14 +530,16 @@ mod tests {
                 chosen: ActionKind::Media,
             },
             KeyRow::Buttons {
-                options: vec![option("one"), option("two")],
+                options: vec![option("one", A), option("two", G)],
                 columns: 1,
             },
         ];
-        let keys = KeysView {
+        KeysView {
             can_change: true,
             is_recording: false,
             marked: BTreeSet::new(),
+            help: String::new(),
+            nothing_picked: "nothing is picked",
             picked: Some(PickedKey {
                 name: "Fn + G".to_owned(),
                 work: "work of now".to_owned(),
@@ -443,41 +547,14 @@ mod tests {
                 rows,
             }),
             tallest: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn tab_shows_only_the_kinds_and_options_of_the_view() {
+        let tab = Tab::new(view(), Some(G), true);
+
         let strings = Language::English.strings();
-
-        let show = move |(): &()| {
-            // Any keyboard with a drawing will do.
-            let device = devices_in(SampleState::Keyboard).remove(0);
-            let state = TabState {
-                app_runs: false,
-                help: None,
-                pick: None,
-                last_colors: &[],
-            };
-            let layout = &mygearpanel_devices::ALU104_LAYOUT;
-            keys_tab(
-                &device,
-                layout,
-                &keys,
-                &KeyEditor::default(),
-                state,
-                strings,
-            )
-        };
-        let mut program = Program::new((), |(), _: Msg| {}, show, Theme::dark());
-        let mut canvas = RecordingCanvas::new();
-        program.resize(Size::new(1200.0, 900.0), &mut canvas);
-        program.paint(&mut canvas);
-
-        let texts: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::Text { text, .. } => Some(&**text),
-                _ => None,
-            })
-            .collect();
         for shown in [
             "Fn + G",
             "work of now",
@@ -486,14 +563,57 @@ mod tests {
             "one",
             "two",
         ] {
-            assert!(texts.contains(&shown), "{shown}: {texts:?}");
+            assert!(tab.shows(shown), "{shown}");
         }
         for hidden in [
             strings.key_macro,
             strings.wheel_nothing,
             strings.wheel_pressing,
+            "nothing is picked",
         ] {
-            assert!(!texts.contains(&hidden), "{hidden}: {texts:?}");
+            assert!(!tab.shows(hidden), "{hidden}");
         }
+    }
+
+    #[test]
+    fn tab_sends_what_the_clicked_option_says_only_while_the_view_can_change() {
+        let mut tab = Tab::new(view(), Some(G), true);
+        assert_eq!(tab.click("two"), [option_msg(G)]);
+        let open = Msg::Keys(KeysMsg::Open(ActionKind::Media));
+        let media = Language::English.strings().key_media;
+        assert_eq!(tab.click(media), [open]);
+
+        let asleep = KeysView {
+            can_change: false,
+            ..view()
+        };
+        let mut tab = Tab::new(asleep, Some(G), true);
+        for text in ["two", media, "A"] {
+            assert_eq!(tab.click(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn tab_has_a_dot_on_each_marked_key() {
+        let marked = KeysView {
+            marked: [A, G].into(),
+            ..view()
+        };
+
+        let plain = Tab::new(view(), None, true).dots();
+        assert_eq!(Tab::new(marked, None, true).dots(), plain + 2);
+    }
+
+    #[test]
+    fn tab_says_what_can_be_picked_and_why_nothing_can_be_changed() {
+        let nothing = KeysView {
+            picked: None,
+            ..view()
+        };
+        let notice = Language::English.strings().keyboard_on_bluetooth;
+
+        let tab = Tab::new(nothing.clone(), None, true);
+        assert!(tab.shows("nothing is picked") && !tab.shows(notice));
+        assert!(Tab::new(nothing, None, false).shows(notice));
     }
 }

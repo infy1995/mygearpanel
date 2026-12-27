@@ -14,7 +14,7 @@ use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 #[derive(Debug, Clone)]
 pub struct Choices<Msg> {
     options: Vec<(String, Msg)>,
-    icons: Vec<Glyph>,
+    icons: Vec<Option<Glyph>>,
     selected: usize,
     enabled: bool,
     once_per_press: bool,
@@ -42,10 +42,10 @@ impl<Msg> Choices<Msg> {
         self
     }
 
-    /// Returns the choices with one of `icons` before each label, in the order
-    /// of the options.
+    /// Returns the choices with their `icons` before the labels, one for each
+    /// option in its order; `None` for an option without one.
     #[must_use]
-    pub fn icons(mut self, icons: impl IntoIterator<Item = Glyph>) -> Self {
+    pub fn icons(mut self, icons: impl IntoIterator<Item = Option<Glyph>>) -> Self {
         self.icons = icons.into_iter().collect();
         self
     }
@@ -72,7 +72,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 let key = label.clone();
                 let button = Self::leaf(Choice {
                     label,
-                    icon: icons.get(index).copied(),
+                    icon: icons.get(index).copied().flatten(),
                     selected: index == selected,
                     enabled,
                 })
@@ -313,10 +313,27 @@ mod tests {
     fn choices_with_icons_paint_them_before_the_labels() {
         let icons = [Glyph::STOP, Glyph::PLAY, Glyph::NEXT, Glyph::MUTE];
 
-        let (element, canvas) = render(dpi_choices(0).icons(icons), SIZE, None);
+        let (element, canvas) = render(dpi_choices(0).icons(icons.map(Some)), SIZE, None);
 
         assert_eq!(glyphs(&canvas), icons);
         assert!(element.children()[0].rect().width > rects(0)[0].width);
+    }
+
+    #[test]
+    fn choices_without_an_icon_leave_no_place_and_shift_no_other_icon() {
+        let icons = [None, Some(Glyph::PLAY), None];
+
+        let (element, canvas) = render(dpi_choices(0).icons(icons), SIZE, None);
+
+        assert_eq!(glyphs(&canvas), [Glyph::PLAY]);
+        let widths = |rects: Vec<Rect>| rects.iter().map(|rect| rect.width).collect::<Vec<_>>();
+        let plain = widths(rects(0));
+        let shown = widths(element.children().iter().map(Element::rect).collect());
+        assert_eq!(
+            [shown[0], shown[2], shown[3]],
+            [plain[0], plain[2], plain[3]]
+        );
+        assert!(shown[1] > plain[1]);
     }
 
     #[test]

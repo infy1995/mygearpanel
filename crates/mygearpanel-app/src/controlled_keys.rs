@@ -61,6 +61,8 @@ impl ControlledKeys<'_> {
             can_change: self.device.connection.is_some(),
             is_recording: self.is_recording,
             marked: changed.map(|part| part.id).collect(),
+            help: self.strings.keys_hint.to_owned(),
+            nothing_picked: self.strings.pick_a_key,
             picked: picked.map(|part| self.picked(part)),
             tallest: tallest.into(),
         }
@@ -482,6 +484,38 @@ mod tests {
         assert_eq!(*chosen, ActionKind::Keyboard);
         assert!(options.iter().all(|option| !option.is_chosen));
         assert_eq!(options.len(), KeyFunction::KEYBOARD.len());
+    }
+
+    #[test]
+    fn view_of_a_macro_names_its_keys_and_how_it_plays() {
+        let recorded = "once recorded a2+0 43+80 43-60 a2-40".parse();
+        let control = changed(A, "macro")
+            .with(ControlChange::MacroKeys(A, recorded.unwrap()))
+            .with(ControlChange::MacroMode(A, PlayMode::UntilPressed))
+            .with(ControlChange::MacroPauses(A, true));
+        let picked = picked_of(&control, A, None);
+
+        let [
+            _,
+            KeyRow::Macro {
+                keys,
+                modes,
+                pauses,
+            },
+        ] = &picked.rows[..]
+        else {
+            panic!("{:?}", picked.rows);
+        };
+        assert_eq!(keys, "Ctrl · C");
+        let chosen: Vec<_> = modes.iter().map(|mode| mode.is_chosen).collect();
+        assert_eq!(chosen, [false, false, true]);
+        let once = ControlChange::MacroMode(A, PlayMode::Once);
+        assert_eq!(change_in(&modes[0].msg), &once);
+        assert!(pauses.is_chosen);
+        assert_eq!(
+            change_in(&pauses.msg),
+            &ControlChange::MacroPauses(A, false)
+        );
     }
 
     #[test]
