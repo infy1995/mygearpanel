@@ -19,12 +19,12 @@ is described here. A new or changed command updates this page.
 ## Device settings
 
 `list`, `get` and `set` look for the connected devices first (Windows
-only; elsewhere none are found). When there is none, they look once more after a second,
-because Windows needs a moment after a cable was plugged in or pulled out. A mouse or a wireless keyboard that is
-asleep or switched off is not found: move the mouse or press a key and run the
-command again. When a known model is
-connected by cable and through its receiver, it is listed once, on the
-cable; an unknown model may be listed twice.
+only; elsewhere none are found). When the one that the command needs is missing,
+they look once more after a second, because Windows needs a moment after a cable
+was plugged in or pulled out. A mouse or a wireless keyboard that is asleep or
+switched off is not found: move the mouse or press a key and run the command
+again. When a known model is connected by cable and through its receiver, it is
+listed once, on the cable; an unknown model may be listed twice.
 
 A Turtle Beach headset is found as long as its transmitter is plugged in; when
 it is switched off, `list` shows `battery unknown`. While Turtle Beach Swarm II

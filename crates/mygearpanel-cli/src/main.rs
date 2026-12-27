@@ -1,8 +1,8 @@
 //! `mygearpanel-cli` command line tool.
 //!
-//! All logic lives in [`run`], which takes the arguments and a way to find
-//! devices and returns the text to print. `main` only does I/O and picks the
-//! exit code, so `run` can be unit tested without spawning a process or
+//! All logic lives in [`execute`], which takes the arguments, a way to find
+//! devices and a pause, and returns the text to print. `main` only does I/O and
+//! picks the exit code, so `execute` can be unit tested without spawning a process or
 //! touching hardware.
 
 #![forbid(unsafe_code)]
@@ -155,24 +155,31 @@ fn connected_devices() -> Devices {
     connected_devices_except(&|vendor_id, _| skipped.contains(&vendor_id))
 }
 
-/// How long after a look that found nothing the devices are looked for again.
+/// How long after a look that did not find the wanted device the devices are looked
+/// for again.
 /// Windows needs a moment after a cable was plugged in or pulled out.
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
-/// Returns the devices that `discover` finds; when there are none, it looks once
-/// more after `pause`.
-fn look_twice(discover: impl Fn() -> Devices, pause: impl FnOnce()) -> Devices {
+/// Returns the devices that `discover` finds; when none of them `is_wanted`, it
+/// looks once more after `pause`.
+fn look_twice(
+    discover: impl Fn() -> Devices,
+    pause: impl FnOnce(),
+    is_wanted: impl Fn(&dyn Device) -> bool,
+) -> Devices {
     let devices = discover();
-    if !devices.is_empty() {
+    if devices.iter().any(|device| is_wanted(device.as_ref())) {
         return devices;
     }
+    // They are opened anew by the second look.
+    drop(devices);
     pause();
     discover()
 }
 
 fn main() -> ExitCode {
-    let discover = || look_twice(connected_devices, || std::thread::sleep(LOOK_AGAIN_AFTER));
-    match run(std::env::args().skip(1), discover) {
+    let pause = || std::thread::sleep(LOOK_AGAIN_AFTER);
+    match execute(std::env::args().skip(1), connected_devices, pause) {
         Ok(output) => {
             println!("{output}");
             ExitCode::SUCCESS
@@ -197,9 +204,14 @@ use hid_cmd::hid;
 
 /// Executes the command given by `args` (without the program name).
 ///
-/// `discover` finds the devices; it is called only by commands that need
-/// them. Returns what should be printed on stdout.
-fn run<I, S>(args: I, discover: impl FnOnce() -> Devices) -> Result<String, CliError>
+/// `discover` finds the devices; it is called only by commands that need them, and
+/// once more after `pause` when the device that the command is for is missing.
+/// Returns what should be printed on stdout.
+fn execute<I, S>(
+    args: I,
+    discover: impl Fn() -> Devices,
+    pause: impl FnOnce(),
+) -> Result<String, CliError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -215,17 +227,25 @@ where
         "-V" | "--version" => no_arguments(&rest).map(|()| format!("mygearpanel-cli {VERSION}")),
         "list" => {
             no_arguments(&rest)?;
-            Ok(list(&mut discover()))
+            Ok(list(&mut look_twice(discover, pause, |_| true)))
         }
         "get" => {
             let chosen = take_device_option(&mut rest)?;
             let query = parse_get(&rest)?;
-            get(query, chosen, &mut only_chosen(discover(), chosen)?)
+            let devices = look_twice(discover, pause, |device| {
+                is_wanted(device, chosen, || answers(device, query, chosen))
+            });
+            get(query, chosen, &mut only_chosen(devices, chosen)?)
         }
         "set" => {
             let chosen = take_device_option(&mut rest)?;
             let setting = parse_set(&rest)?;
-            set(setting, &mut only_chosen(discover(), chosen)?)
+            let devices = look_twice(discover, pause, |device| {
+                is_wanted(device, chosen, || {
+                    device.supported_settings().contains(&setting.kind())
+                })
+            });
+            set(setting, &mut only_chosen(devices, chosen)?)
         }
         "hid" => hid(&rest),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
@@ -247,17 +267,45 @@ fn take_device_option(args: &mut Vec<String>) -> Result<Option<DeviceIds>, CliEr
     Ok(Some(ids))
 }
 
+/// Tells whether `device` has the IDs `chosen`, or none was chosen.
+fn is_chosen(device: &dyn Device, chosen: Option<DeviceIds>) -> bool {
+    let info = device.info();
+    chosen.is_none_or(|ids| ids == (info.vendor_id, info.product_id))
+}
+
+/// Tells whether a command is for `device`: it is the one `chosen`, or none was
+/// chosen and it `can_do` what is asked.
+fn is_wanted(
+    device: &dyn Device,
+    chosen: Option<DeviceIds>,
+    can_do: impl FnOnce() -> bool,
+) -> bool {
+    is_chosen(device, chosen) && (chosen.is_some() || can_do())
+}
+
+/// Tells whether `query` is one for `device`; `chosen` tells whether the user picked
+/// the device.
+fn answers(device: &dyn Device, query: Query, chosen: Option<DeviceIds>) -> bool {
+    let supported = device.supported_settings();
+    match query {
+        // The level of a headset or a keyboard would pass for the one of a mouse
+        // that is asleep; `list` names the device.
+        Query::Battery => chosen.is_some() || device.info().kind == DeviceKind::Mouse,
+        Query::Setting(SettingKind::Lighting) => {
+            supported.contains(&SettingKind::Lighting)
+                || supported.contains(&SettingKind::StoredLight)
+        }
+        Query::Setting(kind) => supported.contains(&kind),
+    }
+}
+
 /// Returns the device with the IDs `chosen` out of `devices`, or all of them if
 /// none was chosen.
 fn only_chosen(mut devices: Devices, chosen: Option<DeviceIds>) -> Result<Devices, CliError> {
-    let Some((vendor_id, product_id)) = chosen else {
-        return Ok(devices);
-    };
-    devices.retain(|device| {
-        let info = device.info();
-        (info.vendor_id, info.product_id) == (vendor_id, product_id)
-    });
-    if devices.is_empty() {
+    devices.retain(|device| is_chosen(device.as_ref(), chosen));
+    if let Some((vendor_id, product_id)) = chosen
+        && devices.is_empty()
+    {
         return Err(CliError::Failed(format!(
             "no supported device {vendor_id:04x}:{product_id:04x} found"
         )));
@@ -430,18 +478,26 @@ fn has_battery(device: &mut dyn Device) -> bool {
 fn get(query: Query, chosen: Option<DeviceIds>, devices: &mut Devices) -> Result<String, CliError> {
     match query {
         Query::Battery => {
-            // The level of a headset or a keyboard would pass for the one of a
-            // mouse that is asleep; `list` names the device.
             let devices = devices
                 .iter_mut()
-                .filter(|device| chosen.is_some() || device.info().kind == DeviceKind::Mouse);
+                .filter(|device| answers(device.as_ref(), query, chosen));
+            // A level comes before one that is unknown, and that before an error.
+            let mut is_unknown = false;
+            let mut first_error = None;
             for device in devices {
-                if let Some(battery) = device.battery()? {
-                    return Ok(format_battery(battery));
+                match device.battery() {
+                    Ok(Some(battery)) => return Ok(format_battery(battery)),
+                    Ok(None) => is_unknown |= has_battery(device.as_mut()),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
                 }
-                if has_battery(device.as_mut()) {
-                    return Ok("unknown".to_owned());
-                }
+            }
+            if is_unknown {
+                return Ok("unknown".to_owned());
+            }
+            if let Some(error) = first_error {
+                return Err(error.into());
             }
             Err(CliError::Failed(
                 if chosen.is_some() {
@@ -477,6 +533,16 @@ fn light_kind(devices: &Devices) -> SettingKind {
         .copied()
         .find(|kind| matches!(kind, SettingKind::Lighting | SettingKind::StoredLight))
         .unwrap_or(SettingKind::Lighting)
+}
+
+impl SetRequest {
+    /// The setting that a device must support to take the request.
+    fn kind(self) -> SettingKind {
+        match self {
+            Self::One(setting) => setting.kind(),
+            Self::LightingWithBrightness { .. } => SettingKind::Lighting,
+        }
+    }
 }
 
 /// Applies `request` to the first device that supports it, and says which it was.
@@ -594,6 +660,8 @@ mod tests {
         info: DeviceInfo,
         dpi: Dpi,
         battery: Option<Battery>,
+        /// Whether it does not answer when asked for its battery.
+        is_silent: bool,
     }
 
     impl FakeMouse {
@@ -623,6 +691,7 @@ mod tests {
                 },
                 dpi: Dpi::new(800).unwrap(),
                 battery: Some(Battery::new(80, true).unwrap()),
+                is_silent: false,
             }
         }
     }
@@ -674,6 +743,9 @@ mod tests {
         }
 
         fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            if self.is_silent {
+                return Err(mygearpanel_core::Error::Timeout);
+            }
             Ok(self.battery)
         }
 
@@ -742,6 +814,14 @@ mod tests {
 
     fn no_devices() -> Devices {
         Vec::new()
+    }
+
+    /// Runs `args` without the pause between two looks for the devices.
+    fn run<S: AsRef<str>>(
+        args: impl IntoIterator<Item = S>,
+        discover: impl Fn() -> Devices,
+    ) -> Result<String, CliError> {
+        execute(args, discover, || {})
     }
 
     fn one_mouse() -> Devices {
@@ -1011,7 +1091,7 @@ mod tests {
         fn pair(
             independent_brightness: bool,
         ) -> (
-            impl FnOnce() -> Devices,
+            impl Fn() -> Devices,
             std::sync::Arc<std::sync::Mutex<Vec<Setting>>>,
         ) {
             let applied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1025,7 +1105,7 @@ mod tests {
                         kind: DeviceKind::Keyboard,
                     },
                     independent_brightness,
-                    applied,
+                    applied: std::sync::Arc::clone(&applied),
                 })]
             };
             (discover, log)
@@ -1296,6 +1376,25 @@ mod tests {
     }
 
     #[test]
+    fn known_battery_comes_before_an_unknown_one_and_that_before_an_error() {
+        let silent = || -> Box<dyn Device + Send> {
+            let mut mouse = FakeMouse::new(DeviceKind::Mouse);
+            mouse.is_silent = true;
+            Box::new(mouse)
+        };
+        let known = Ok("80%, charging".to_owned());
+        let timeout = Err(mygearpanel_core::Error::Timeout.into());
+        let battery = |mice: &dyn Fn() -> Devices| run(["get", "battery"], mice);
+
+        let unknown_first = || vec![FakeMouse::without_charge(), FakeMouse::boxed()];
+        assert_eq!(battery(&unknown_first), known);
+        assert_eq!(battery(&|| vec![silent(), FakeMouse::boxed()]), known);
+        let error_last = || vec![FakeMouse::without_charge(), silent()];
+        assert_eq!(battery(&error_last), Ok("unknown".to_owned()));
+        assert_eq!(battery(&|| vec![silent()]), timeout);
+    }
+
+    #[test]
     fn run_get_battery_leaves_a_headset_out() {
         let headset = || vec![FakeMouse::of_kind(DeviceKind::Headset)];
 
@@ -1465,23 +1564,87 @@ mod tests {
     }
 
     #[test]
-    fn devices_are_looked_for_once_more_only_when_there_are_none() {
-        for (found_at, looks, count) in [(1, 1, 1), (2, 2, 1), (3, 2, 0)] {
+    fn devices_are_looked_for_once_more_only_when_the_wanted_one_is_missing() {
+        let not_found = |text: &str| Err(CliError::Failed(text.to_owned()));
+        for (text, first, second, looks, expected) in [
+            (
+                "get dpi",
+                one_mouse as fn() -> Devices,
+                no_devices as fn() -> Devices,
+                1,
+                Ok("800 DPI".to_owned()),
+            ),
+            (
+                "get dpi",
+                no_devices,
+                one_mouse,
+                2,
+                Ok("800 DPI".to_owned()),
+            ),
+            // The keyboard is there, the mouse was just plugged in.
+            (
+                "get dpi",
+                one_keyboard,
+                keyboard_and_mouse,
+                2,
+                Ok("800 DPI".to_owned()),
+            ),
+            (
+                "set dpi 1600",
+                one_keyboard,
+                keyboard_and_mouse,
+                2,
+                Ok("Test Mouse: DPI set to 1600 DPI".to_owned()),
+            ),
+            (
+                "get battery",
+                one_keyboard,
+                keyboard_and_mouse,
+                2,
+                Ok("80%, charging".to_owned()),
+            ),
+            (
+                "get dpi --device 046d:c09b",
+                one_mouse,
+                several_devices,
+                2,
+                Ok("400 DPI".to_owned()),
+            ),
+            (
+                "get dpi",
+                one_keyboard,
+                one_keyboard,
+                2,
+                not_found("no supported device found"),
+            ),
+            (
+                "get dpi",
+                no_devices,
+                no_devices,
+                2,
+                not_found("no supported device found"),
+            ),
+            // The chosen one is there: a second look would find it as it is.
+            (
+                "get dpi --device 1038:1610",
+                one_keyboard,
+                no_devices,
+                1,
+                not_found("no supported device found"),
+            ),
+            ("list", no_devices, no_devices, 2, run(["list"], no_devices)),
+        ] {
             let look = Cell::new(0);
             let pauses = Cell::new(0);
             let discover = || {
                 look.set(look.get() + 1);
-                if look.get() >= found_at {
-                    one_mouse()
-                } else {
-                    no_devices()
-                }
+                if look.get() == 1 { first() } else { second() }
             };
 
-            let devices = look_twice(discover, || pauses.set(pauses.get() + 1));
+            let result = execute(words(text), discover, || pauses.set(pauses.get() + 1));
 
-            assert_eq!((look.get(), devices.len()), (looks, count), "{found_at}");
-            assert_eq!(pauses.get(), looks - 1, "{found_at}");
+            assert_eq!(result, expected, "{text}");
+            assert_eq!((look.get(), pauses.get()), (looks, looks - 1), "{text}");
         }
     }
 
