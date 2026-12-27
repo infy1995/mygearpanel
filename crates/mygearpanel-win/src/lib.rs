@@ -54,6 +54,8 @@ mod autostart;
 #[cfg(windows)]
 mod awake_time;
 #[cfg(windows)]
+mod bluetooth;
+#[cfg(windows)]
 mod canvas;
 #[cfg(windows)]
 mod error;
@@ -104,6 +106,8 @@ pub use arrivals::DeviceArrivals;
 pub use autostart::{autostart_registered, register_autostart, unregister_autostart};
 #[cfg(windows)]
 pub use awake_time::awake_time;
+#[cfg(windows)]
+pub use bluetooth::{BluetoothBattery, BluetoothDeviceInfo, bluetooth_devices};
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]

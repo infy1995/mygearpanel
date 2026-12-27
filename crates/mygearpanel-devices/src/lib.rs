@@ -52,6 +52,10 @@ pub const SUPPORTED_VENDOR_IDS: &[u16] = &[
     SONIX_VENDOR_ID,
 ];
 
+/// Every vendor ID whose devices MyGearPanel also discovers on Bluetooth LE.
+#[cfg(windows)]
+pub const BLUETOOTH_VENDOR_IDS: &[u16] = &[SONIX_VENDOR_ID];
+
 #[cfg(windows)]
 mod hid;
 

@@ -573,6 +573,7 @@ impl SystemEnvironment {
             #[cfg(windows)]
             arrivals: match mygearpanel_win::DeviceArrivals::start(
                 mygearpanel_devices::SUPPORTED_VENDOR_IDS,
+                mygearpanel_devices::BLUETOOTH_VENDOR_IDS,
             ) {
                 Ok(arrivals) => Some(arrivals),
                 Err(error) => {

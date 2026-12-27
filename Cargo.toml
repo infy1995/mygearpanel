@@ -44,8 +44,10 @@ serde_json = "1.0.157"
 # build time and binary size down. The standard library has no GUI, so
 # there is no way around it; it is Microsoft's official crate.
 windows = { version = "0.101.0", features = [
+    "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D",

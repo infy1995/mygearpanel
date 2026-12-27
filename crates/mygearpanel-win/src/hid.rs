@@ -65,7 +65,7 @@ const LIST_ATTEMPTS: usize = 3;
 const PRODUCT_UNITS: usize = 127;
 
 /// The device interface class of all HID interfaces.
-static HID_CLASS: GUID = GUID_DEVINTERFACE_HID;
+pub(crate) static HID_CLASS: GUID = GUID_DEVINTERFACE_HID;
 
 /// One HID interface of a device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -579,14 +579,14 @@ enum WaitFailure {
 ///
 /// Returns [`Error::Windows`] if Windows cannot list the interfaces.
 pub fn hid_devices() -> Result<Vec<HidDeviceInfo>, Error> {
-    Ok(interface_paths()?
+    Ok(interface_paths(&HID_CLASS)?
         .into_iter()
         .filter_map(|path| device_info(path).ok())
         .collect())
 }
 
-/// Returns the paths of all present HID interfaces.
-fn interface_paths() -> Result<Vec<String>, Error> {
+/// Returns the paths of all present interfaces of `class`.
+pub(crate) fn interface_paths(class: &GUID) -> Result<Vec<String>, Error> {
     for _ in 0..LIST_ATTEMPTS {
         let mut length = 0_u32;
         // SAFETY: writes the needed length (in UTF-16 units) to the live
@@ -594,7 +594,7 @@ fn interface_paths() -> Result<Vec<String>, Error> {
         let sized = unsafe {
             CM_Get_Device_Interface_List_SizeW(
                 &raw mut length,
-                &raw const HID_CLASS,
+                class,
                 PCWSTR::null(),
                 CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
             )
@@ -605,7 +605,7 @@ fn interface_paths() -> Result<Vec<String>, Error> {
         // the slice carries.
         let listed = unsafe {
             CM_Get_Device_Interface_ListW(
-                &raw const HID_CLASS,
+                class,
                 PCWSTR::null(),
                 &mut buffer,
                 CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
@@ -646,7 +646,7 @@ fn device_info(path: String) -> Result<HidDeviceInfo, Error> {
 }
 
 /// Opens `path` with `access` rights, shared for reading and writing.
-fn open_path(
+pub(crate) fn open_path(
     path: &str,
     access: u32,
     flags: FILE_FLAGS_AND_ATTRIBUTES,
@@ -721,7 +721,7 @@ fn raw(handle: &OwnedHandle) -> HANDLE {
 }
 
 /// Turns a Configuration Manager result into `Ok` or an error.
-fn check_configret(result: CONFIGRET) -> Result<(), Error> {
+pub(crate) fn check_configret(result: CONFIGRET) -> Result<(), Error> {
     if result == CR_SUCCESS {
         Ok(())
     } else {
