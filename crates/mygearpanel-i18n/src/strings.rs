@@ -19,6 +19,8 @@ pub struct Strings {
     /// Second line of that card, telling the user what to do: "Plug in a
     /// supported mouse, keyboard or headset; it shows up here."
     pub no_devices_hint: &'static str,
+    /// Button below it that opens the list of them in the browser: "Supported devices".
+    pub supported_devices: &'static str,
     /// Title of the card with app information: "About".
     pub about: &'static str,
     /// What the app is, in the "About" card: "One lightweight app for the
@@ -670,6 +672,9 @@ pub struct Strings {
     /// Switch that keeps the app running after its window is closed: "Keep
     /// running when the window is closed".
     pub close_to_tray: &'static str,
+    /// Below that switch while it is on: where the app is then, and how to end it. It
+    /// must be true with a battery on the taskbar and with an icon in the tray.
+    pub close_to_tray_hint: &'static str,
     /// Switch that starts the app, hidden, when the user signs in to Windows:
     /// "Start with Windows".
     pub start_with_windows: &'static str,

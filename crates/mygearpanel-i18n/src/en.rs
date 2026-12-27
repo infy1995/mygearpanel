@@ -7,6 +7,7 @@ pub(crate) const EN: Strings = Strings {
     devices: "Devices",
     no_devices: "No supported devices found.",
     no_devices_hint: "Plug in a supported mouse, keyboard or headset; it shows up here.",
+    supported_devices: "Supported devices",
     about: "About",
     about_description: "One lightweight app for the settings of your mouse, keyboard and \
                         headset, whatever the brand. Open source under GPL-3.0-or-later.",
@@ -302,6 +303,8 @@ pub(crate) const EN: Strings = Strings {
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     background: "Background",
     close_to_tray: "Keep running when the window is closed",
+    close_to_tray_hint: "MyGearPanel stays near the clock: as the battery of your devices or as an \
+                         icon. Right-click it to exit.",
     start_with_windows: "Start with Windows",
     tray_open: "Open",
     tray_exit: "Exit",

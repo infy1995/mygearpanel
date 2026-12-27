@@ -7,6 +7,7 @@ pub(crate) const PL: Strings = Strings {
     devices: "Urządzenia",
     no_devices: "Nie znaleziono obsługiwanych urządzeń.",
     no_devices_hint: "Podłącz obsługiwaną mysz, klawiaturę lub słuchawki – pojawią się tutaj.",
+    supported_devices: "Obsługiwane urządzenia",
     about: "O programie",
     about_description: "Jedna lekka aplikacja do ustawień myszy, klawiatury i słuchawek, \
                         bez względu na producenta. Otwarte oprogramowanie na licencji \
@@ -308,6 +309,8 @@ pub(crate) const PL: Strings = Strings {
     weekdays: ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
     background: "Praca w tle",
     close_to_tray: "Działaj dalej po zamknięciu okna",
+    close_to_tray_hint: "MyGearPanel zostaje przy zegarze: jako bateria urządzeń albo jako ikona. \
+                         Aby zakończyć, kliknij prawym przyciskiem.",
     start_with_windows: "Uruchamiaj razem z Windows",
     tray_open: "Otwórz",
     tray_exit: "Zakończ",

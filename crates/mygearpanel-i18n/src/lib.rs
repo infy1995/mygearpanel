@@ -502,6 +502,8 @@ mod tests {
                 strings.low_battery_level_hint,
                 strings.background,
                 strings.close_to_tray,
+                strings.close_to_tray_hint,
+                strings.supported_devices,
                 strings.start_with_windows,
                 strings.open_log_folder,
                 strings.tray_open,

@@ -63,6 +63,7 @@ pub mod key_editor;
 pub mod keyboard_page;
 mod keys_page;
 mod light_preview;
+pub mod links;
 pub mod low_battery;
 pub mod macros;
 pub mod mouse_page;

@@ -592,6 +592,11 @@ fn handle_effect(
                 open_log_folder();
             }
         }
+        Effect::OpenLink(link) => {
+            if !simulated && let Err(err) = mygearpanel_win::open_link(link.uri()) {
+                eprintln!("error: cannot open {}: {err}", link.uri());
+            }
+        }
     }
 }
 

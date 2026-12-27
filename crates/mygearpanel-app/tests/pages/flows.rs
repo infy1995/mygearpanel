@@ -20,6 +20,7 @@ use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture
 use mygearpanel_app::indicators::{Indicator, IndicatorStates};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
+use mygearpanel_app::links::Link;
 use mygearpanel_app::macros::Macro;
 use mygearpanel_app::oled::{OLED_BITMAP_LEN, OledInterval, OledMetric, OledPicture};
 use mygearpanel_app::preferences::Preferences;
@@ -962,6 +963,17 @@ fn selected_device_gone_shows_the_first_one() {
     assert!(app.shows(strings.exact_value));
     assert!(app.shows(&mouse().info.name));
     assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn supported_devices_button_opens_their_list() {
+    let mut app = TestApp::new(Vec::new());
+    let strings = app.strings();
+
+    app.click(strings.supported_devices);
+
+    let link = Effect::OpenLink(Link::SupportedDevices);
+    assert_eq!(app.effects(), vec![link]);
 }
 
 #[test]

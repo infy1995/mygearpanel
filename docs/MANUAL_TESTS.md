@@ -88,7 +88,8 @@ still to be done by hand.
 16. **Log folder.** In Settings click "Open log folder". File Explorer opens
     `%APPDATA%\MyGearPanel\logs` with `mygearpanel.log` in it; if the folder was
     deleted before, it is created first. With `--sample-devices` the button
-    does nothing.
+    does nothing. Without a device, "Supported devices" on the main page opens the
+    list of them in the browser.
 17. **Install an update.** Install a version older than the newest release and
     change a device setting and a preference. In Settings click "Check for
     updates", then "Update and restart". The percent and the bar grow and the

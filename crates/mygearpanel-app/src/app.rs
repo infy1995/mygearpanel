@@ -41,6 +41,7 @@ use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
+use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
 use crate::macros::Macro;
 use crate::mouse_page;
@@ -463,6 +464,8 @@ pub enum Msg {
     SetStartWithWindows(bool),
     /// The user asked for the folder of the diagnostic log.
     OpenLogFolder,
+    /// The user asked for this page outside the app.
+    OpenLink(Link),
     /// The user turned OLED live stats on (`true`) or off for a device.
     SetOledEnabled(DeviceKey, bool),
     /// The user picked an OLED refresh interval for a device.
@@ -584,6 +587,8 @@ pub enum Effect {
     /// Open the folder of the diagnostic log
     /// ([`log_path`](crate::devices::log_path)) in File Explorer.
     OpenLogFolder,
+    /// Open this page in the browser or the Windows settings.
+    OpenLink(Link),
 }
 
 /// What an explanation behind the help button of a card is about.
@@ -670,6 +675,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::ShowPage(page) => show_page(model, page),
         Msg::OpenLogFolder => Effect::OpenLogFolder,
+        Msg::OpenLink(link) => Effect::OpenLink(link),
         Msg::SelectDevice(index) => {
             select_device(model, index);
             Effect::None
@@ -2758,6 +2764,9 @@ fn settings_page(model: &Model) -> Element<Msg> {
         Switch::new(strings.close_to_tray, close_to_tray)
             .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
     );
+    if close_to_tray {
+        background = background.child(Label::new(strings.close_to_tray_hint).role(TextRole::Muted));
+    }
     if !model.portable {
         background = background.child(
             Switch::new(strings.start_with_windows, start_with_windows)
@@ -2805,12 +2814,16 @@ fn empty_devices_card(model: &Model) -> Element<Msg> {
                 Label::new(strings.no_devices_hint)
                     .role(TextRole::Muted)
                     .into(),
+                // In a row, so the button keeps the width of its label.
+                Element::row(vec![
+                    Button::secondary(strings.supported_devices)
+                        .on_click(Msg::OpenLink(Link::SupportedDevices))
+                        .into(),
+                ]),
             ],
         )
     };
-    let text = Element::column(lines)
-        .spacing(Space::Xs)
-        .width(Length::Fill);
+    let text = Element::column(lines).spacing(Space::S).width(Length::Fill);
     let content = Element::row(vec![
         Icon::new(glyph).large().tone(IconTone::Muted).into(),
         text,
@@ -5854,6 +5867,34 @@ mod tests {
             "{rendered:?}"
         );
         assert!(rendered.contains(&strings.close_to_tray.to_owned()));
+    }
+
+    #[test]
+    fn settings_page_says_where_the_app_stays_only_while_it_does() {
+        let mut model = settings_model();
+        let hint = model.strings().close_to_tray_hint.to_owned();
+        update(&mut model, Msg::SetCloseToTray(true));
+        let stays = texts(&model);
+
+        update(&mut model, Msg::SetCloseToTray(false));
+
+        assert!(stays.contains(&hint), "{stays:?}");
+        assert!(!texts(&model).contains(&hint));
+    }
+
+    #[test]
+    fn empty_page_links_the_supported_devices_once_the_search_is_over() {
+        let mut model = Model::default();
+        let link = Msg::OpenLink(Link::SupportedDevices);
+        update(&mut model, Msg::SearchingDevices);
+        let while_searching = messages(&model);
+
+        update(&mut model, Msg::DevicesChanged(Vec::new()));
+        let effect = update(&mut model, link.clone());
+
+        assert!(!while_searching.contains(&link));
+        assert!(messages(&model).contains(&link));
+        assert_eq!(effect, Effect::OpenLink(Link::SupportedDevices));
     }
 
     #[test]

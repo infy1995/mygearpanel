@@ -18,7 +18,8 @@
 //! - tells the language Windows is shown in (`user_language`) and what the
 //!   clock on the wall shows at a moment (`local_time`), and how long the
 //!   computer was awake (`awake_time`), how long nobody used it (`idle_time`),
-//! - opens a folder in File Explorer (`open_folder`),
+//! - opens a folder in File Explorer (`open_folder`) and a web page or a page of
+//!   the Windows settings (`open_link`),
 //! - lists HID interfaces (`hid_devices`) and implements
 //!   `mygearpanel_core::Transport` over one collection (`HidTransport`) or
 //!   over all collections of one interface (`HidInterfaceTransport`),
@@ -115,7 +116,7 @@ pub use bluetooth::{BluetoothBattery, BluetoothDeviceInfo, bluetooth_devices};
 #[cfg(windows)]
 pub use error::Error;
 #[cfg(windows)]
-pub use folder::open_folder;
+pub use folder::{open_folder, open_link};
 #[cfg(windows)]
 pub use hid::{HidDeviceInfo, HidInterfaceTransport, HidTransport, hid_devices};
 #[cfg(windows)]
