@@ -23,8 +23,8 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId, RgbColor,
-    Setting, SettingKind, SleepTime, StoredEffect,
+    Equalizer, GamePreset, HeadsetSetting, Lighting, LightingCapabilities, OledSpec, PartId,
+    RgbColor, Setting, SettingKind, SleepTime, StoredEffect,
 };
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::widget::MapPick;
@@ -758,6 +758,12 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         }
     }
     let custom = [Msg::DevicesChanged(custom), Msg::SelectTab(0)];
+    // A preset is chosen, and a curve of the user's own is saved.
+    let mut saved_curve = devices_in(SampleState::HeadsetSimple);
+    for device in &mut saved_curve {
+        device.custom_curves = vec![Equalizer::Game];
+    }
+    let saved_curve = [Msg::DevicesChanged(saved_curve), Msg::SelectTab(0)];
     let help = |index, topic| {
         let msgs = [
             Msg::DevicesChanged(devices_in(SampleState::Headset)),
@@ -785,6 +791,10 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ("headset-off-battery", tab(SampleState::HeadsetOff, 3)),
         ("headset-off-device", tab(SampleState::HeadsetOff, 4)),
         ("headset-simple-sound", tab(SampleState::HeadsetSimple, 0)),
+        (
+            "headset-simple-sound-saved-curve",
+            model(Page::Main, language, saved_curve),
+        ),
         (
             "headset-simple-microphone",
             tab(SampleState::HeadsetSimple, 1),
@@ -885,6 +895,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         last_connection: Connection::Wired,
         keeps_settings: false,
         takes_settings: true,
+        custom_curves: Vec::new(),
         restarts: false,
         layout: None,
         control: None,

@@ -8,9 +8,8 @@
 use std::collections::BTreeSet;
 
 use mygearpanel_core::{
-    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, GamePreset, HeadsetSetting, Lighting,
-    MicPreset, PartId, RgbColor, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
-    StoredLight,
+    Battery, Brightness, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, Lighting, PartId, RgbColor,
+    Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -27,6 +26,7 @@ use crate::battery_page::{self, BatteryState};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
+use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, Shown,
     VendorApp,
@@ -1381,11 +1381,12 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 remember_static_color(model, device, color);
             }
         }
-        // The chosen button of bands the user set: only the headset picks it.
-        Setting::Headset(
-            HeadsetSetting::GamePreset(GamePreset::Custom)
-            | HeadsetSetting::MicPreset(MicPreset::Custom),
-        ) => return Effect::None,
+        // Without a saved curve there is nothing to send.
+        _ if equalizer_of_custom(setting).is_some()
+            && !brings_curve_back(model, device, setting) =>
+        {
+            return Effect::None;
+        }
         Setting::Headset(setting) => {
             model
                 .pending_headset
@@ -1396,6 +1397,25 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         }
     }
     Effect::ApplySetting(device, setting)
+}
+
+/// Tells whether `setting`, "Custom" of an equalizer, changes what the page of
+/// `device` shows and a curve is saved for it.
+fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool {
+    let mut views = model.device_views.iter();
+    views.find(|view| view.key == device).is_some_and(|view| {
+        let asked = asked_of_headset(model, device);
+        let shown = headset_page::shown_settings(view, &asked);
+        equalizer_of_custom(setting).is_some_and(|it| view.custom_curves.contains(&it))
+            && !shown.into_iter().any(|it| Setting::Headset(it) == setting)
+    })
+}
+
+/// Returns the settings asked of the headset `device` that it has not reported yet.
+fn asked_of_headset(model: &Model, device: DeviceKey) -> Vec<HeadsetSetting> {
+    let pending = model.pending_headset.iter();
+    let asked = pending.filter(|(key, _)| *key == device);
+    asked.map(|&(_, setting)| setting).collect()
 }
 
 /// Asks for the `light` of a keyboard that stores it, unless its page shows it
@@ -2224,12 +2244,7 @@ fn tab_content(
             battery_page::battery_tab(view, state, notice.flatten(), strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
-            let asked: Vec<HeadsetSetting> = model
-                .pending_headset
-                .iter()
-                .filter(|(key, _)| *key == view.key)
-                .map(|&(_, setting)| setting)
-                .collect();
+            let asked = asked_of_headset(model, view.key);
             let settings = headset_page::shown_settings(view, &asked);
             let notice =
                 (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
@@ -2425,7 +2440,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 }
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain};
+    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain, GamePreset};
     use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
 
@@ -2887,6 +2902,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3005,6 +3021,7 @@ mod tests {
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3113,6 +3130,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3196,6 +3214,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -3666,7 +3685,7 @@ mod tests {
     }
 
     #[test]
-    fn view_headset_custom_preset_shows_only_while_chosen_and_sends_nothing() {
+    fn view_headset_custom_preset_without_a_saved_curve_shows_only_while_chosen() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
         let custom = Setting::Headset(HeadsetSetting::GamePreset(GamePreset::Custom));
         let text = model.strings().preset_custom.to_owned();
@@ -3682,6 +3701,38 @@ mod tests {
         let effect = update(&mut model, Msg::ApplySetting(headset.key, custom));
         assert_eq!(effect, Effect::None);
         assert_eq!(model.pending_headset, []);
+    }
+
+    #[test]
+    fn view_headset_custom_preset_with_a_saved_curve_can_be_chosen() {
+        let (mut model, headset) = model_with_headset(DeviceTab::Sound);
+        let custom = HeadsetSetting::GamePreset(GamePreset::Custom);
+        let text = model.strings().preset_custom.to_owned();
+        let choose = |model: &mut Model| {
+            update(
+                model,
+                Msg::ApplySetting(headset.key, Setting::Headset(custom)),
+            )
+        };
+        // The curve of the microphone is not the one of the game sound.
+        let mut other = headset.clone();
+        other.custom_curves = vec![Equalizer::Mic];
+        update(&mut model, Msg::DevicesChanged(vec![other]));
+        assert!(!content_texts(&model).contains(&text));
+        assert_eq!(choose(&mut model), Effect::None);
+
+        let mut saved = headset.clone();
+        saved.custom_curves = vec![Equalizer::Game];
+        update(&mut model, Msg::DevicesChanged(vec![saved]));
+
+        assert!(content_texts(&model).contains(&text));
+        assert_eq!(
+            choose(&mut model),
+            Effect::ApplySetting(headset.key, Setting::Headset(custom))
+        );
+        assert_eq!(model.pending_headset, [(headset.key, custom)]);
+        // It is shown as chosen already.
+        assert_eq!(choose(&mut model), Effect::None);
     }
 
     #[test]
@@ -4634,6 +4685,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,
@@ -4698,6 +4750,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             takes_settings: true,
+            custom_curves: Vec::new(),
             restarts: false,
             layout: None,
             control: None,

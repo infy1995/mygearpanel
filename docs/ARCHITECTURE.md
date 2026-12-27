@@ -191,6 +191,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     backup per model, so a second device of the same model on the same computer gets
     none of its own. At the exit there is no time for a backup: a change that still needs
     one is left out.
+    The curve that a user made on a headset without room for one goes into `settings.txt`
+    right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
+    goes back only when the user chooses "Custom".
     So the folder holds `app.txt`, `settings.txt`, `battery.txt`, the backups and
     the log (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.

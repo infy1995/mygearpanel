@@ -10,6 +10,7 @@
 //! 046d:40a9.polling_rate.wireless = 1000
 //! 046d:40a9.lift_off = low
 //! 0c45:80cc.stored_light = on wave 100 3 right rainbow
+//! 1038:22a1.custom_curve.game = 20000100c302...
 //! ```
 //!
 //! The part before the first dot is the device key (`vendor_id:product_id`,
@@ -20,11 +21,15 @@
 //! kept as it is and written back on the next save. So is a known setting with a
 //! value that is not understood, e.g. the name of a newer version's effect, until
 //! the user changes that setting.
+//! `custom_curve` is the last equalizer curve of the user's own, for a headset that
+//! forgets it when a preset is chosen: a text of its driver, for the game sound
+//! (`game`) or the microphone (`mic`).
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
 //! The worker applies these values on every (re)connect, except a stored light,
-//! which only completes what the keyboard tells. So the file must never stop the app
+//! which only completes what the keyboard tells, and a curve, which is sent only when
+//! the user chooses it. So the file must never stop the app
 //! from starting: a line that cannot be understood costs only itself, and the damaged
 //! file is kept as a copy ([`crate::data_file`]).
 //! Temporary files an interrupted save of an earlier run left next to it
@@ -36,12 +41,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use mygearpanel_core::{Brightness, Connection, Dpi, PollingRate, Setting, SettingKind, SleepTime};
+use mygearpanel_core::{
+    Brightness, Connection, Dpi, Equalizer, PollingRate, Setting, SettingKind, SleepTime,
+};
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
 
 /// The sleep time of a device that never sleeps, in the file.
 const SLEEP_NEVER: &str = "never";
+
+/// The name of a curve of the user's own, in the file.
+const CUSTOM_CURVE: &str = "custom_curve";
 
 /// What a line of the file is wrong with. Only used to word the message
 /// that goes to stderr.
@@ -135,6 +145,8 @@ pub struct SettingsStore {
     /// The same for values this version does not understand, as they were read.
     /// They are written back rather than what `entries` holds.
     unknown_values: BTreeMap<String, String>,
+    /// The curves of the user's own, e.g. of `1038:22a1.custom_curve.game`.
+    custom_curves: BTreeMap<String, String>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -197,7 +209,7 @@ impl SettingsStore {
 
     /// Remembers `setting` for `device`, replacing an earlier value of the
     /// same kind and connection. A headset keeps its settings itself, so
-    /// they are not remembered.
+    /// they are not remembered; its curves are ([`set_custom_curve`](Self::set_custom_curve)).
     pub fn set(&mut self, device: DeviceKey, setting: Setting, connection: Option<Connection>) {
         if matches!(setting, Setting::Headset(_)) {
             return;
@@ -223,6 +235,28 @@ impl SettingsStore {
             .extend(unknown.map(|value| (key, value)));
     }
 
+    /// Returns the last curve of the user's own that `equalizer` of `device` had,
+    /// if one is saved.
+    #[must_use]
+    pub fn custom_curve(&self, device: DeviceKey, equalizer: Equalizer) -> Option<&str> {
+        let curve = self.custom_curves.get(&curve_key(device, equalizer));
+        curve.map(String::as_str)
+    }
+
+    /// Remembers `curve`, one line of text, for `equalizer` of `device`. Returns
+    /// whether it is another one than before.
+    pub fn set_custom_curve(
+        &mut self,
+        device: DeviceKey,
+        equalizer: Equalizer,
+        curve: String,
+    ) -> bool {
+        let key = curve_key(device, equalizer);
+        let is_new = self.custom_curves.get(&key) != Some(&curve);
+        self.custom_curves.insert(key, curve);
+        is_new
+    }
+
     /// Renders the file text.
     fn to_text(&self) -> String {
         let mut text = String::new();
@@ -233,6 +267,9 @@ impl SettingsStore {
         }
         for (key, value) in &self.unknown_values {
             let _ = writeln!(text, "{key} = {value}");
+        }
+        for (key, curve) in &self.custom_curves {
+            let _ = writeln!(text, "{key} = {curve}");
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -274,6 +311,19 @@ fn entry_key(device: DeviceKey, kind: SettingKind, connection: Option<Connection
         key.push_str(connection_name(connection));
     }
     key
+}
+
+/// `1038:22a1.custom_curve.game`
+fn curve_key(device: DeviceKey, equalizer: Equalizer) -> String {
+    format!("{device}.{CUSTOM_CURVE}.{}", equalizer_name(equalizer))
+}
+
+/// The name of an equalizer in the file.
+const fn equalizer_name(equalizer: Equalizer) -> &'static str {
+    match equalizer {
+        Equalizer::Game => "game",
+        Equalizer::Mic => "mic",
+    }
 }
 
 /// The text right of ` = `.
@@ -322,6 +372,15 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         return Err(format!("{key:?} is not device.setting"));
     };
     let device: DeviceKey = device.parse()?;
+    if *name == CUSTOM_CURVE
+        && let [name] = rest
+        && let Some(equalizer) = Equalizer::ALL
+            .into_iter()
+            .find(|&it| equalizer_name(it) == *name)
+    {
+        store.set_custom_curve(device, equalizer, value.to_owned());
+        return Ok(());
+    }
     // Anything else may be written by a newer version: keep it.
     let known = kind_from_name(name).and_then(|kind| match rest {
         [] => Some((kind, None)),
@@ -459,6 +518,33 @@ mod tests {
         );
         // Not corruption: the file stays where it is.
         assert!(path.exists());
+    }
+
+    #[test]
+    fn curves_are_read_and_written_back() {
+        let headset = DeviceKey::new(0x1038, 0x22a1);
+        let text = "1038:22a1.custom_curve.game = 2000\n1038:22a1.custom_curve.mic = 1f00\n";
+
+        let (mut store, errors) = parse(text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.custom_curve(headset, Equalizer::Game), Some("2000"));
+        assert_eq!(store.custom_curve(headset, Equalizer::Mic), Some("1f00"));
+        assert_eq!(store.custom_curve(KEY, Equalizer::Game), None);
+        assert_eq!(store.to_text(), text);
+        assert!(!store.set_custom_curve(headset, Equalizer::Game, "2000".to_owned()));
+        assert!(store.set_custom_curve(headset, Equalizer::Game, "2100".to_owned()));
+        assert_eq!(store.to_text(), text.replace("2000", "2100"));
+    }
+
+    #[test]
+    fn curve_of_an_unknown_equalizer_stays_in_the_file() {
+        let text = "1038:22a1.custom_curve.hub = 2000\n1038:22a1.custom_curve = 1\n";
+
+        let (store, errors) = parse(text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.to_text(), text);
     }
 
     #[test]

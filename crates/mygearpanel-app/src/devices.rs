@@ -63,8 +63,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo, Error,
-    KeyboardLayout, Lighting, PartId, Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, ControlCapabilities, Device, DeviceEvent, DeviceInfo,
+    Equalizer, Error, KeyboardLayout, Lighting, PartId, Setting, SettingKind, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -93,6 +93,7 @@ mod asked;
 mod backup;
 mod batteries;
 mod controlled;
+pub(crate) mod curve;
 mod stored_light;
 
 use asked::NextQuestion;
@@ -343,6 +344,8 @@ pub struct DeviceView {
     pub supported: Vec<SettingKind>,
     /// Its saved settings (the polling rate of its current connection).
     pub settings: Vec<Setting>,
+    /// The equalizers for which a curve of the user's own is saved.
+    pub custom_curves: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
 }
@@ -1520,11 +1523,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
                 continue;
             };
-            let slot = &self.slots[index];
-            let connected = slot.connected;
-            if check(setting, &slot.capabilities, &slot.supported).is_err() {
+            if self.check_setting(index, setting).is_err() {
                 continue;
             }
+            let slot = &self.slots[index];
+            let connected = slot.connected;
             if slot.kept.is_none() {
                 self.remember(index, setting, slot.connection);
                 self.schedule_save();
@@ -1919,10 +1922,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sends a change the user asked for, after a backup of what the device has
-    /// stored if there is one to make. A light that the device stores is saved here.
+    /// stored if there is one to make. A light that the device stores is saved here,
+    /// and so is a curve that a preset overwrites.
     fn send_change(&mut self, index: usize, setting: Setting) -> Result<(), ChangeError> {
         self.check_change(index, setting)?;
         self.save_backup(index)?;
+        self.save_custom_curve(index, setting)?;
         let result = self.send_checked(index, setting);
         self.save_light(index, setting, result.is_ok());
         Ok(result?)
@@ -1937,8 +1942,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Checks `setting` against what the device reported, and that the device is
     /// there and may be talked to.
     fn check_change(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
+        self.check_setting(index, setting)?;
         let slot = &self.slots[index];
-        check(setting, &slot.capabilities, &slot.supported)?;
         if slot.connected && slot.access == SettingsAccess::Closed {
             return Err(Error::UnsupportedSetting(setting.kind()));
         }
@@ -1957,11 +1962,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Sends the checked `setting`; a timeout is tried once more, except on a
     /// device that is asleep then and reports when it wakes up.
     fn send_checked(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
+        let curve = self.chosen_curve(index, setting);
+        let curve = curve.map(|(equalizer, curve)| (equalizer, curve.to_owned()));
         let slot = &mut self.slots[index];
         let is_tried_once = slot.reports_waking();
         let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
-        match device.apply(setting) {
-            Err(Error::Timeout) if !is_tried_once => device.apply(setting),
+        let mut send = || match &curve {
+            Some((equalizer, curve)) => device.set_custom_curve(*equalizer, curve),
+            None => device.apply(setting),
+        };
+        match send() {
+            Err(Error::Timeout) if !is_tried_once => send(),
             result => result,
         }
     }
@@ -2968,6 +2979,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         })
                         .collect()
                 }),
+                custom_curves: Equalizer::ALL
+                    .into_iter()
+                    .filter(|&it| self.store.custom_curve(slot.key, it).is_some())
+                    .collect(),
                 battery: slot.battery,
             })
             .collect();
@@ -3365,7 +3380,7 @@ mod tests {
 
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
-        HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
+        GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
         LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor, StoredEffect,
         StoredEffects, StoredLight,
     };
@@ -14092,6 +14107,265 @@ mod tests {
                 "90 80 battery 60 -",
                 "5000 79 battery - -"
             ]
+        );
+    }
+
+    /// Device key of [`CurveHeadset`].
+    const CURVE_KEY: DeviceKey = DeviceKey::new(0x1038, 0x22A1);
+
+    /// What a [`CurveHeadset`] has and was sent, shared with the test.
+    struct CurveState {
+        preset: GamePreset,
+        /// The curve that is in use while the preset is "Custom".
+        curve: String,
+        /// Every change it took, oldest first.
+        taken: Vec<String>,
+        /// Whether it does not tell its curve.
+        is_silent: bool,
+    }
+
+    /// A headset that keeps its settings and forgets its curve when a preset is
+    /// chosen.
+    struct CurveHeadset {
+        info: DeviceInfo,
+        state: Arc<Mutex<CurveState>>,
+    }
+
+    impl CurveHeadset {
+        fn boxed(state: &Arc<Mutex<CurveState>>) -> Box<dyn Device + Send> {
+            Box::new(Self {
+                info: DeviceInfo {
+                    vendor_id: 0x1038,
+                    product_id: 0x22A1,
+                    name: "Arctis Nova 7 Wireless".to_owned(),
+                    kind: DeviceKind::Headset,
+                },
+                state: Arc::clone(state),
+            })
+        }
+    }
+
+    impl Device for CurveHeadset {
+        fn info(&self) -> &DeviceInfo {
+            &self.info
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            const KINDS: [SettingKind; 1] = [SettingKind::Headset(HeadsetSettingKind::GamePreset)];
+            &KINDS
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let Setting::Headset(HeadsetSetting::GamePreset(preset)) = setting else {
+                return Err(Error::UnsupportedSetting(setting.kind()));
+            };
+            let mut state = self.state.lock().unwrap();
+            state.taken.push(format!("{preset:?}"));
+            state.preset = preset;
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wireless
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            let presets = vec![GamePreset::Flat, GamePreset::Bass];
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                battery: false,
+                oled: None,
+                lighting: None,
+                level_steps: Vec::new(),
+                equalizers: vec![mygearpanel_core::EqualizerSpec {
+                    equalizer: Equalizer::Game,
+                    frequencies: [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000],
+                    max_gain: 120,
+                    presets: mygearpanel_core::EqualizerPresets::Game(presets),
+                }],
+            })
+        }
+
+        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Ok(Some(game_preset(self.state.lock().unwrap().preset)))
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+
+        fn keeps_settings(&self) -> bool {
+            true
+        }
+
+        fn custom_curve(
+            &mut self,
+            _equalizer: Equalizer,
+        ) -> mygearpanel_core::Result<Option<String>> {
+            let state = self.state.lock().unwrap();
+            if state.is_silent {
+                return Err(Error::Timeout);
+            }
+            Ok((state.preset == GamePreset::Custom).then(|| state.curve.clone()))
+        }
+
+        fn set_custom_curve(
+            &mut self,
+            equalizer: Equalizer,
+            curve: &str,
+        ) -> mygearpanel_core::Result<()> {
+            if curve == "damaged" {
+                return Err(Error::InvalidValue {
+                    setting: equalizer.preset_kind(),
+                    reason: "the saved curve is damaged".to_owned(),
+                });
+            }
+            let mut state = self.state.lock().unwrap();
+            state.taken.push(format!("curve {curve}"));
+            state.preset = GamePreset::Custom;
+            curve.clone_into(&mut state.curve);
+            Ok(())
+        }
+    }
+
+    fn game_preset(preset: GamePreset) -> Setting {
+        Setting::Headset(HeadsetSetting::GamePreset(preset))
+    }
+
+    /// Starts a worker with a [`CurveHeadset`] that uses the curve "own" and with
+    /// `saved` in the settings.
+    fn curve_harness(
+        dir: &TempDir,
+        preset: GamePreset,
+        saved: Option<&str>,
+    ) -> (Harness, Arc<Mutex<CurveState>>) {
+        let state = Arc::new(Mutex::new(CurveState {
+            preset,
+            curve: "own".to_owned(),
+            taken: Vec::new(),
+            is_silent: false,
+        }));
+        let mut store = SettingsStore::default();
+        if let Some(curve) = saved {
+            store.set_custom_curve(CURVE_KEY, Equalizer::Game, curve.to_owned());
+        }
+        let mut harness = Harness::new(&dir.file(), store);
+        harness.will_find(vec![CurveHeadset::boxed(&state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    impl Harness {
+        fn choose_preset(&mut self, preset: GamePreset, at: u64) {
+            let command = Command::Apply(CURVE_KEY, game_preset(preset));
+            self.commands.send(command).unwrap();
+            self.turn_at(Duration::from_secs(at));
+        }
+    }
+
+    #[test]
+    fn preset_saves_the_own_curve_and_custom_brings_it_back() {
+        let dir = TempDir::new("curve-back");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+        assert_eq!(harness.last_view_for(CURVE_KEY).unwrap().custom_curves, []);
+
+        harness.choose_preset(GamePreset::Bass, 1);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.custom_curves, [Equalizer::Game]);
+        assert_eq!(view.settings, [game_preset(GamePreset::Bass)]);
+        // From one preset to the next, the saved curve stays.
+        harness.choose_preset(GamePreset::Flat, 2);
+        harness.choose_preset(GamePreset::Custom, 3);
+
+        assert_eq!(state.lock().unwrap().taken, ["Bass", "Flat", "curve own"]);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.settings, [game_preset(GamePreset::Custom)]);
+        assert_eq!(failure_reasons(&harness), []);
+        harness.worker.finish();
+        assert_eq!(
+            fs::read_to_string(&harness.path).unwrap(),
+            "1038:22a1.custom_curve.game = own\n"
+        );
+    }
+
+    #[test]
+    fn saved_curve_is_not_sent_on_connect() {
+        let dir = TempDir::new("curve-connect");
+
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("saved"));
+        harness.turn_at(Duration::from_secs(20));
+
+        assert_eq!(state.lock().unwrap().taken, [""; 0]);
+        let view = harness.last_view_for(CURVE_KEY).unwrap();
+        assert_eq!(view.custom_curves, [Equalizer::Game]);
+    }
+
+    #[test]
+    fn custom_chosen_right_after_a_preset_keeps_the_curve_in_use() {
+        let dir = TempDir::new("curve-quick");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, Some("older"));
+
+        // The second one replaces the first one before it is sent.
+        let command = Command::Apply(CURVE_KEY, game_preset(GamePreset::Bass));
+        harness.commands.send(command).unwrap();
+        harness.choose_preset(GamePreset::Custom, 1);
+
+        assert_eq!(state.lock().unwrap().taken, ["curve own"]);
+    }
+
+    #[test]
+    fn preset_is_not_sent_when_the_curve_cannot_be_read() {
+        let dir = TempDir::new("curve-silent");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+        state.lock().unwrap().is_silent = true;
+
+        harness.choose_preset(GamePreset::Bass, 1);
+
+        assert_eq!(state.lock().unwrap().taken, [""; 0]);
+        assert_eq!(failure_reasons(&harness).len(), 1);
+    }
+
+    #[test]
+    fn custom_without_a_whole_saved_curve_sends_nothing_and_says_so() {
+        for saved in [None, Some("damaged")] {
+            let dir = TempDir::new("curve-damaged");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, saved);
+
+            harness.choose_preset(GamePreset::Custom, 1);
+
+            assert_eq!(state.lock().unwrap().taken, [""; 0], "{saved:?}");
+            assert_eq!(
+                failure_reasons(&harness),
+                [FailureReason::InvalidValue],
+                "{saved:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn preset_chosen_right_before_the_exit_saves_the_curve() {
+        let dir = TempDir::new("curve-exit");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, None);
+        harness
+            .worker
+            .pending
+            .push((CURVE_KEY, game_preset(GamePreset::Bass)));
+
+        harness.worker.finish();
+
+        assert_eq!(state.lock().unwrap().taken, ["Bass"]);
+        assert_eq!(
+            fs::read_to_string(&harness.path).unwrap(),
+            "1038:22a1.custom_curve.game = own\n"
         );
     }
 

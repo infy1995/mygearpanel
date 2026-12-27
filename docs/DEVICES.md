@@ -38,8 +38,10 @@ Change keyboard lighting and brightness in the app or with the
 `mygearpanel-cli` command ([CLI.md](CLI.md)); OLED live stats and headset
 settings are changed in the app. The Arctis Nova 7 Wireless stores its settings
 itself, so MyGearPanel reads them. Before it changes one for the first time, it saves both
-equalizers of the headset in `%APPDATA%\MyGearPanel\headset-backup-1038-22a1.txt`. The
-protocol behind them: [protocols/steelseries.md](protocols/steelseries.md).
+equalizers of the headset in `%APPDATA%\MyGearPanel\headset-backup-1038-22a1.txt`. A
+preset overwrites the equalizer in the headset, so MyGearPanel saves your own curve in
+`settings.txt` when you choose one. "Custom" brings the last one back. The protocol behind
+them: [protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
 "OLED" what MyGearPanel drew last on the small screen. The keyboard does not report the

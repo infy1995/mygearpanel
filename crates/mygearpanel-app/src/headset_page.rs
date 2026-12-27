@@ -166,6 +166,7 @@ pub(crate) fn tab(
         enabled: view.connection.is_some(),
         is_mic_muted: is_mic_muted(view),
         capabilities: &view.capabilities,
+        custom_curves: &view.custom_curves,
         settings,
         help,
         strings,
@@ -207,6 +208,8 @@ struct Page<'a> {
     enabled: bool,
     is_mic_muted: bool,
     capabilities: &'a Capabilities,
+    /// The equalizers for which a curve of the user's own is saved.
+    custom_curves: &'a [Equalizer],
     settings: Vec<HeadsetSetting>,
     help: Option<HelpTopic>,
     strings: &'a Strings,
@@ -496,6 +499,24 @@ impl Page<'_> {
         Some(card.into())
     }
 
+    /// Returns `presets` of `equalizer`, and `custom` after them if a curve is saved
+    /// for it, or while it is the `current` one: the headset chooses it when a band
+    /// is moved.
+    fn with_custom<T: Copy + PartialEq>(
+        &self,
+        equalizer: Equalizer,
+        presets: &[T],
+        current: T,
+        custom: T,
+    ) -> Vec<T> {
+        let is_shown = current == custom || self.custom_curves.contains(&equalizer);
+        presets
+            .iter()
+            .copied()
+            .chain(is_shown.then_some(custom))
+            .collect()
+    }
+
     fn game_presets(&self) -> Option<Choices<Msg>> {
         let strings = self.strings;
         let current = self.find(|setting| match setting {
@@ -520,7 +541,7 @@ impl Page<'_> {
             GamePreset::Vocal => strings.preset_vocal,
             GamePreset::Focus => strings.preset_focus,
         };
-        let presets = with_custom(offered, current, GamePreset::Custom);
+        let presets = self.with_custom(Equalizer::Game, offered, current, GamePreset::Custom);
         Some(self.choices(&presets, current, true, label, HeadsetSetting::GamePreset))
     }
 
@@ -546,7 +567,7 @@ impl Page<'_> {
             MicPreset::Smooth => strings.preset_smooth,
             MicPreset::Balanced => strings.preset_balanced,
         };
-        let presets = with_custom(offered, current, MicPreset::Custom);
+        let presets = self.with_custom(Equalizer::Mic, offered, current, MicPreset::Custom);
         Some(self.choices(&presets, current, true, label, HeadsetSetting::MicPreset))
     }
 
@@ -735,13 +756,6 @@ impl Page<'_> {
         }
         Some(card.into())
     }
-}
-
-/// Returns `presets`, and `custom` after them while it is the `current` one:
-/// the headset chooses it when a band is moved.
-fn with_custom<T: Copy + PartialEq>(presets: &[T], current: T, custom: T) -> Vec<T> {
-    let custom = (current == custom).then_some(custom);
-    presets.iter().copied().chain(custom).collect()
 }
 
 /// Returns the message that asks the headset `key` to take `setting`.

@@ -429,6 +429,11 @@ still to be done by hand.
     immediately when the headset connects while muted. Plug the
     USB-C charging cable in and out: the charging state updates live. With the
     headset on and untouched, MyGearPanel stays at 0 % CPU.
+    Move a few bands of an equalizer, then choose a preset: "Custom" stays beside the
+    presets. Close MyGearPanel, start it again and choose "Custom": the bands are where you
+    left them and it sounds as before. The same for the other equalizer. In
+    `%APPDATA%\MyGearPanel` is `headset-backup-1038-22a1.txt` with what the headset had
+    stored before the first change.
 45. **Dark Project ALU104 Onionite.** Close the web page of its maker and rename
     `keyboard-backup-0c45-80cc.txt` in `%APPDATA%\MyGearPanel` if it is there. Note the
     sleep time and the light (effect, brightness, speed, color), to put them back at the end.
