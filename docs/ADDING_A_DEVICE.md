@@ -5,7 +5,8 @@
 The recipe from "I have a new device" to merged code. Follow the steps in
 order; each one produces something the next one needs. The coding rules are
 in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+[ARCHITECTURE.md](ARCHITECTURE.md). Agents can start this with the
+`mygearpanel-add-device` skill.
 
 ## 1. Identify the device
 
@@ -21,8 +22,9 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md), the layers in
 ## 2. Check what already exists
 
 - Search `crates/` for the protocol. If a driver for it exists, the device is
-  probably **one new row in that crate's `models.rs`** plus a test. Skip to
-  step 6, then step 8.
+  probably **one new row in that crate's `models.rs`** plus a test. Write
+  its IDs into the protocol notes (step 5), add the row (step 7) and the test
+  (step 9), then go on with step 12.
 - If the protocol exists but the device needs a new command, extend that
   driver; do not start a second driver for the same protocol.
 

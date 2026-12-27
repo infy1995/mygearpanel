@@ -129,7 +129,7 @@ docs/
 .github/dependabot.yml  weekly dependency update pull requests
 .github/pull_request_template.md  what a pull request description asks for
 .github/ISSUE_TEMPLATE/ bug report, feature request, new device support
-.agents/skills/, .claude/skills/  the `mygearpanel-review` skill for agents (same files)
+.agents/skills/, .claude/skills/  the skills for agents: review, add a device (same files)
 .githooks/              git hooks: commit-msg, pre-commit
 scripts/check.{sh,ps1}  the checks CI and you run
 scripts/check-commit-msg.sh  the commit message rule (hook + CI)
