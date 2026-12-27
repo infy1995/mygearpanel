@@ -57,7 +57,7 @@ Writing settings into the memory of a device has rules of its own, see
 - Start with `mygearpanel-cli hid list`: it shows every HID collection (IDs,
   usage page, usage). Write down the collections of every connection
   before you send anything, and send only to those.
-- `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>` writes
+- `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw` writes
   one report and prints what comes back within 500 ms ([CLI.md](CLI.md)). Give
   the usage when a usage page has several collections (a Logitech receiver
   has `ff00:0001` for short and `ff00:0002` for long reports), because only

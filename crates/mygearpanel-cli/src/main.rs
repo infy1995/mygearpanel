@@ -46,12 +46,15 @@ COMMANDS:
     hid list        List HID interfaces (developer tool, Windows only)
     hid caps <VID:PID> <USAGE_PAGE[:USAGE]>
                     Print the declared input, output and feature report lengths
-    hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>
+    hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw
                     Write one report, print the reports read for 500 ms
     hid listen <VID:PID> <USAGE_PAGE[:USAGE]>... <SECONDS>
                     Print the reports a device sends on its own
-    hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>
-                    Send one HID feature report to the chosen collection
+    hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw
+                    Send one HID feature report to the chosen collection.
+                    WARNING: hid send and hid feature send your bytes as
+                    they are. Wrong ones can change or damage a device, so
+                    both need --yes-write-raw.
 
 OPTIONS:
     -h, --help      Print this help
@@ -1472,6 +1475,20 @@ mod tests {
             run(["hid", "caps", "1038:1610"], no_devices),
             Err(CliError::Usage(_))
         ));
+    }
+
+    // The hid commands exist only on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn raw_writes_need_their_option() {
+        for command in ["send", "feature"] {
+            let result = run(["hid", command, "ffff:ffff", "ff00", "10"], no_devices);
+
+            assert!(
+                matches!(&result, Err(CliError::Usage(text)) if text.contains("--yes-write-raw")),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]

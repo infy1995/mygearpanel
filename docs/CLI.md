@@ -166,16 +166,18 @@ using \\?\HID#VID_1038&PID_1610&MI_01#...
 input=65 output=65 feature=643
 ```
 
-### `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid send <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw`
 
-Writes one report to the first collection with these IDs and usage page
+Writes one report to the collection with these IDs and usage page
 (and usage, if given), then prints every report that collection receives
 within 500 ms. The usage picks one of several collections with the same
 usage page, e.g. `ff00:0002` for the long HID++ collection of a Logitech
-receiver. Only the chosen collection is read.
+receiver; without it, a usage page that fits several collections is refused
+with their list. Only the chosen collection is read. The bytes go out unchecked, so the
+command needs `--yes-write-raw`.
 
 ```text
-> mygearpanel-cli hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a
+> mygearpanel-cli hid send 046d:c54d ff00:0001 10 01 00 1a 00 00 5a --yes-write-raw
 using \\?\HID#VID_046D&PID_C54D&MI_02&Col01#...
 > 10 01 00 1a 00 00 5a
 < 10 01 8f 00 1a 08 00
@@ -204,13 +206,14 @@ listening for 30 s
 Only collections with a vendor usage page (`ff00` and above) are read: the
 others of a keyboard or mouse carry what the user types and clicks.
 
-### `mygearpanel-cli hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES>`
+### `mygearpanel-cli hid feature <VID:PID> <USAGE_PAGE[:USAGE]> <HEX BYTES> --yes-write-raw`
 
 Sends one HID feature report (`HidD_SetFeature`) to the matching collection,
 padding shorter reports with zeros up to the declared feature report length.
+The collection and `--yes-write-raw` work as for `hid send`.
 
 ```text
-> mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 61 00
+> mygearpanel-cli hid feature 1038:1610 ffc0:0001 00 61 00 --yes-write-raw
 using \\?\HID#VID_1038&PID_1610&MI_01#...
 > 00 61 00 (3 bytes)
 ```
