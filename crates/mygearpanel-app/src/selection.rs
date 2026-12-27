@@ -4,15 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
-use mygearpanel_ui::widget::MapPick;
+use mygearpanel_ui::widget::{MapPick, Picking};
 
 use crate::control::{ControlChange, ControlConfig};
 
 /// How many color changes can be taken back.
 const UNDO_LIMIT: usize = 50;
-
-/// Most that one key press moves a color slider.
-const SMALL_STEP: u8 = 26;
 
 /// Something the user did on the drawing of the selected keyboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,9 +77,9 @@ pub struct Selection {
     parts: BTreeSet<PartId>,
     cursor: Option<usize>,
     undo: Vec<Colors>,
-    /// What the last change colored, `None` for the whole keyboard, and with
-    /// which color.
-    last: Option<(Option<BTreeSet<PartId>>, RgbColor)>,
+    /// What the last change colored if it was a step with a key: these parts, none
+    /// for the whole keyboard.
+    stepped: Option<BTreeSet<PartId>>,
 }
 
 impl Selection {
@@ -140,12 +137,12 @@ impl Selection {
 
     /// Remembers the colors of `config` before `change`.
     ///
-    /// A key held on a color slider makes many small changes; they are taken
-    /// back together.
-    pub fn remember(&mut self, config: &ControlConfig, change: &ControlChange) {
-        let now = match change {
-            ControlChange::Color(color) => (None, *color),
-            ControlChange::Paint(parts, color) => (Some(parts.clone()), *color),
+    /// The steps of a key on the card for a color ([`Picking::Stepped`]) are many
+    /// small changes; those of the same parts are taken back together.
+    pub fn remember(&mut self, config: &ControlConfig, change: &ControlChange, how: Picking) {
+        let parts = match change {
+            ControlChange::Color(_) => BTreeSet::new(),
+            ControlChange::Paint(parts, _) => parts.clone(),
             ControlChange::Enabled(_)
             | ControlChange::Effect(_)
             | ControlChange::Edge(_)
@@ -157,11 +154,9 @@ impl Selection {
             | ControlChange::Indicator(..)
             | ControlChange::Shortcut(..) => return,
         };
-        let goes_on = self
-            .last
-            .as_ref()
-            .is_some_and(|(parts, color)| *parts == now.0 && is_small_step(*color, now.1));
-        self.last = Some(now);
+        let stepped = (how == Picking::Stepped).then_some(parts);
+        let goes_on = stepped.is_some() && self.stepped == stepped;
+        self.stepped = stepped;
         if goes_on {
             return;
         }
@@ -178,24 +173,13 @@ impl Selection {
     /// one.
     pub fn undo(&mut self, config: &ControlConfig) -> Option<ControlConfig> {
         let colors = self.undo.pop()?;
-        self.last = None;
+        self.stepped = None;
         Some(ControlConfig {
             color: colors.base,
             colors: colors.own,
             ..config.clone()
         })
     }
-}
-
-/// Tells whether one color slider moved a little between two colors.
-fn is_small_step(from: RgbColor, to: RgbColor) -> bool {
-    let steps = [
-        from.r.abs_diff(to.r),
-        from.g.abs_diff(to.g),
-        from.b.abs_diff(to.b),
-    ];
-    steps.iter().filter(|&&step| step > 0).count() == 1
-        && steps.iter().all(|&step| step <= SMALL_STEP)
 }
 
 #[cfg(test)]
@@ -250,16 +234,14 @@ mod tests {
     }
 
     #[test]
-    fn selection_takes_a_held_slider_key_back_at_once() {
+    fn selection_takes_the_steps_of_a_key_back_at_once() {
         let mut selection = Selection::default();
         let start = ControlConfig::default();
         let mut config = start.clone();
-        for red in 1..=60 {
-            let change = ControlChange::Color(RgbColor {
-                r: red,
-                ..start.color
-            });
-            selection.remember(&config, &change);
+        // However far apart the colors are.
+        for level in [0, 250, 7, 130] {
+            let change = ControlChange::Color(RgbColor::new(level, 255 - level, level));
+            selection.remember(&config, &change, Picking::Stepped);
             config = config.with(change);
         }
 
@@ -270,13 +252,34 @@ mod tests {
     }
 
     #[test]
+    fn selection_takes_steps_for_other_parts_and_other_changes_back_alone() {
+        let mut selection = Selection::default();
+        let config = ControlConfig::default();
+        let red = RgbColor::new(255, 0, 0);
+        let whole = ControlChange::Color(red);
+        let part = ControlChange::Paint([PartId(4)].into(), red);
+        for (change, how, count) in [
+            (&whole, Picking::Stepped, 1),
+            (&part, Picking::Stepped, 2),
+            (&part, Picking::Stepped, 2),
+            (&part, Picking::Released, 3),
+            (&part, Picking::Released, 4),
+            (&part, Picking::Stepped, 5),
+        ] {
+            selection.remember(&config, change, how);
+
+            assert_eq!(selection.undo.len(), count, "{change:?}, {how:?}");
+        }
+    }
+
+    #[test]
     fn selection_forgets_the_oldest_change_past_the_limit() {
         let mut selection = Selection::default();
         let config = ControlConfig::default();
         for turn in 0..=UNDO_LIMIT {
             let level = if turn % 2 == 0 { 0 } else { 255 };
             let color = RgbColor::new(level, level, level);
-            selection.remember(&config, &ControlChange::Color(color));
+            selection.remember(&config, &ControlChange::Color(color), Picking::Released);
         }
 
         let steps = std::iter::from_fn(|| selection.undo(&config)).count();
@@ -362,7 +365,7 @@ mod tests {
             color: red,
             ..first.clone()
         };
-        selection.remember(&first, &ControlChange::Color(red));
+        selection.remember(&first, &ControlChange::Color(red), Picking::Released);
 
         let back = selection.undo(&second).unwrap();
 

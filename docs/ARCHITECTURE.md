@@ -117,7 +117,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `connected`, `low-battery`, `charging`, `not-connected`, `several`,
     `headset`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-effect-help`, `keyboard-music`,
+    `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,

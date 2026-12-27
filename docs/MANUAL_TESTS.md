@@ -124,9 +124,10 @@ still to be done by hand.
 22. **Apex Pro lighting and brightness.** With a SteelSeries Apex Pro plugged
     in and SteelSeries GG closed, start MyGearPanel with a fresh settings file:
     the keyboard's onboard lighting stays untouched and the Lighting tab shows
-    "Onboard". Switch to "Static color", click preset swatches, adjust
-    Brightness (`0..=100%`) and the Red/Green/Blue sliders (`0..=255`): all
-    keys update immediately and Brightness scales the static color down to off
+    "Onboard". Switch to "Static color", click the ready colors, adjust
+    Brightness (`0..=100%`), type a code (`#rrggbb`) and drag on the color field:
+    the drawing follows the drag, and the keys take each color once it is chosen.
+    Brightness scales the static color down to off
     at 0%. Restart MyGearPanel: the saved static color and brightness are
     restored automatically. Put the computer to sleep and wake it with a static
     color active: the static color stays or is restored on wake. Switch back to
@@ -173,7 +174,9 @@ still to be done by hand.
     page of the keyboard and click "Let MyGearPanel control it" (tab "Lighting" or
     "Keys", or "Controlled by" on the tab "Device"): within a
     second all lights take the chosen color, and the keyboard keeps typing. Pick
-    another color and drag the color sliders: the lights follow. Pick each row of
+    another color and drag on the color field and the strip beside it: the drawing
+    follows, and the lights change once, when you let go. Hold an arrow key on the field:
+    the lights follow, and one "Undo" takes it all back. Pick each row of
     keys, the edge, the logo and the ring of the wheel on the drawing and color
     them: exactly these light up. "Undo" brings the last colors back. On the tab
     "Keys" pick the wheel on the drawing and try every function of the wheel in a browser with a long page and
@@ -242,7 +245,8 @@ still to be done by hand.
     every effect. Record a macro during "Key glow": the keys glow but do
     not type, and after "Stop" they do both. Hammer on one
     key, about five times a second: it stays lit and does not flash. Change speed, direction and color
-    of each effect: it goes on without a flash. Give two profiles different
+    of each effect: it goes on without a flash. While you drag a color, the drawing (or
+    the sample beside the field) has it already, the keyboard not yet. Give two profiles different
     effects and press the profile button: the other effect starts at once. Lock
     the desktop, let the computer sleep, unplug the keyboard, start iCUE, each in
     turn: afterwards the effect is back. Note the processor load of MyGearPanel
@@ -469,9 +473,14 @@ still to be done by hand.
       and the fastest speed of one effect, and every step of the brightness. After every
       change: exactly one blink, no message, and the control stays where it was put (the
       keyboard gives back what was written). Click on the chosen effect again: no blink.
+    - *Light, a color.* Drag on the color field for some seconds: the drawing and the sample
+      follow and the keyboard does nothing; let go: exactly one blink. Drag again and press
+      Escape: no blink, and the old color is back. Hold an arrow key on the field: one blink.
+      Drag the strip down to black and up again: the same hue comes back. Move the hue while
+      the color is black: no blink. Click on the color that is chosen: no blink. While the
+      keyboard sleeps, the card is dimmed and nothing can be chosen.
     - *Light, controls.* Drag the brightness and let go: the drawing follows, the keyboard blinks
-      once, at the end. Hold an arrow key on it: one step, one blink. Click on the color that is
-      chosen already: it is sent again, one blink.
+      once, at the end. Hold an arrow key on it: one step, one blink.
     - *Light off and on.* Move the brightness to 0 %: the keyboard is dark, and so is the
       drawing. Restart MyGearPanel: still dark, 0 %, the effect from before is still
       chosen, and nothing blinks. Raise the brightness: the same effect comes back in the same

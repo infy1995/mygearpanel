@@ -447,8 +447,8 @@ pub(crate) const PL: Strings = Strings {
     effect_colors: "Kolory",
     wave_rainbow: "Tęcza",
     wave_two_colors: "Dwa kolory",
-    effect_color: "Kolor efektu",
-    effect_second_color: "Drugi kolor efektu",
+    effect_color: "Pierwszy kolor",
+    effect_second_color: "Drugi kolor",
     color_of_rare_keys: "Rzadko naciskane",
     color_of_frequent_keys: "Często naciskane",
     color_of_bar_bottom: "Dół słupków",
@@ -475,9 +475,7 @@ pub(crate) const PL: Strings = Strings {
     lighting_static: "Stały kolor",
     lighting_presets: "Gotowe kolory",
     lighting_brightness: "Jasność",
-    lighting_red: "Czerwony",
-    lighting_green: "Zielony",
-    lighting_blue: "Niebieski",
+    color_off: "Zgaszone",
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
 };

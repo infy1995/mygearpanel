@@ -19,11 +19,11 @@ use mygearpanel_ui::widget::{Banner, Card, Choices, Label, Steps, Tile};
 use mygearpanel_ui::{Element, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
+use crate::color_card::{ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
 use crate::keyboard_page::{
-    TabState, channel_controls, effect_grid, help_button, lights_map, plain_drawing_card,
-    settings_notice, swatches, ui_color,
+    TabState, effect_grid, help_button, lights_map, plain_drawing_card, settings_notice, ui_color,
 };
 use crate::light_preview::{stored_picture, stored_preview};
 use crate::setting_rows::{
@@ -140,12 +140,30 @@ impl ShownLight {
     }
 
     /// Returns the light in `color`; without an effect it stands still.
-    fn with_color(self, color: StoredColor) -> StoredLight {
+    pub fn with_color(self, color: StoredColor) -> StoredLight {
         let light = match self.light.effect {
             Some(_) => self.on(),
             None => self.with_effect_named(StoredEffect::Static),
         };
         StoredLight { color, ..light }
+    }
+
+    /// Returns the color that the card for it shows; `last` stands for one that
+    /// the keyboard does not tell.
+    pub const fn current_color(self, last: RgbColor) -> CurrentColor {
+        match self.light.color {
+            // Choosing any color switches the light on, or replaces an effect that
+            // the app does not know.
+            StoredColor::One(color) if !self.light.is_on || self.is_unknown() => CurrentColor {
+                selected: None,
+                start: color,
+            },
+            StoredColor::One(color) => CurrentColor::one(color),
+            StoredColor::Rainbow | StoredColor::Unknown => CurrentColor {
+                selected: None,
+                start: last,
+            },
+        }
     }
 
     /// Returns the light with a brightness of `percent`; 0 switches it off and
@@ -200,7 +218,7 @@ pub(crate) fn stored_light_tab(
     view: &DeviceView,
     effects: StoredEffects,
     state: StoredState,
-    tab: TabState,
+    tab: TabState<'_>,
     strings: &'static Strings,
 ) -> Element<Msg> {
     let shown = state.light.map(|light| ShownLight::new(light, effects));
@@ -212,6 +230,7 @@ pub(crate) fn stored_light_tab(
         can_change: view.can_change(),
         last_color: state.last_color,
         help: tab.help,
+        pick: tab.pick,
         strings,
     };
     let notice = if page.can_change {
@@ -244,7 +263,7 @@ fn note(shown: ShownLight, strings: &Strings) -> Option<Banner<Msg>> {
 
 /// What every part of the tab needs.
 #[derive(Clone, Copy)]
-struct Page {
+struct Page<'a> {
     key: DeviceKey,
     layout: Option<&'static KeyboardLayout>,
     effects: StoredEffects,
@@ -253,20 +272,31 @@ struct Page {
     can_change: bool,
     last_color: RgbColor,
     help: Option<HelpTopic>,
+    /// Where the user is on the card for the color.
+    pick: Option<&'a ColorPick>,
     strings: &'static Strings,
 }
 
-impl Page {
+impl Page<'_> {
     /// Returns the message for a choice that makes the light `light`. Nothing is
     /// sent if it is that already.
     const fn choose(self, light: StoredLight) -> Msg {
         Msg::ChooseLight(self.key, light)
     }
 
-    /// Returns the message for a click on a color. It is always sent: the one that
-    /// is shown may have been changed elsewhere.
-    const fn paint(self, light: StoredLight) -> Msg {
-        Msg::ApplySetting(self.key, Setting::StoredLight(light))
+    /// Returns the card for the color of `shown`. One that the keyboard does not
+    /// tell starts from the last color, and choosing even that one sends it.
+    fn color_card(&self, shown: ShownLight) -> ColorCard<'_> {
+        ColorCard {
+            target: ColorTarget {
+                device: self.key,
+                place: ColorPlace::StoredLight,
+            },
+            current: shown.current_color(self.last_color),
+            pick: self.pick,
+            enabled: self.can_change,
+            held: HeldKey::MovesOnce,
+        }
     }
 
     /// Returns the light whose card has the most rows.
@@ -290,7 +320,15 @@ impl Page {
     /// Returns the card with the drawing of the keyboard. It is not lit while the
     /// keyboard shows colors that the app does not know, and moves only while the
     /// keyboard is there.
+    /// While the user drags a color, it is the one that the keyboard gets then.
     fn drawing(self, layout: &'static KeyboardLayout, shown: Option<ShownLight>) -> Element<Msg> {
+        let shown = shown.map(|shown| match self.color_card(shown).preview() {
+            Some(color) => ShownLight {
+                light: shown.with_color(StoredColor::One(color)),
+                ..shown
+            },
+            None => shown,
+        });
         let is_known = |shown: &ShownLight| !shown.light.is_on || shown.options().is_some();
         let scene = shown.filter(is_known).map(|shown| StoredScene {
             layout,
@@ -384,6 +422,8 @@ impl Page {
     fn movement_rows(self, shown: ShownLight) -> Vec<Element<Msg>> {
         let strings = self.strings;
         let works = self.can_change && !shown.asks_for_color();
+        // The page does not live as long as the controls.
+        let key = self.key;
         let mut rows = vec![stepped_percent_row(
             strings.lighting_brightness,
             shown.percent(),
@@ -393,7 +433,7 @@ impl Page {
             },
             works && !shown.is_unknown(),
             HeldKey::MovesOnce,
-            move |percent| self.choose(shown.with_brightness(percent)),
+            move |percent| Msg::ChooseLight(key, shown.with_brightness(percent)),
         )];
         let Some(options) = shown.options() else {
             return rows;
@@ -403,10 +443,11 @@ impl Page {
             let at = speeds.iter().position(|&speed| speed == shown.light.speed);
             let steps = Steps::new(at.unwrap_or_default(), speeds.len(), move |at| {
                 let speed = speeds.get(at).copied().unwrap_or(LightSpeed::DEFAULT);
-                self.choose(StoredLight {
+                let light = StoredLight {
                     speed,
                     ..shown.on()
-                })
+                };
+                Msg::ChooseLight(key, light)
             });
             rows.push(named_row(strings.effect_speed, steps.enabled(works).into()));
         }
@@ -430,8 +471,7 @@ impl Page {
         rows
     }
 
-    /// Returns the rows that choose the rainbow or one color. An unknown color is
-    /// one of the presets or none of them, and its parts are not known either.
+    /// Returns the rows that choose the rainbow or one color.
     fn color_rows(self, shown: ShownLight) -> Vec<Element<Msg>> {
         let strings = self.strings;
         let color = shown.light.color;
@@ -451,22 +491,7 @@ impl Page {
         if color == StoredColor::Rainbow {
             return rows;
         }
-        let on_color = move |color| self.paint(shown.with_color(StoredColor::One(color)));
-        let one = match color {
-            StoredColor::One(color) => Some(color),
-            _ => None,
-        };
-        let presets = swatches(one, self.can_change, HeldKey::MovesOnce, on_color);
-        rows.push(named_row(strings.lighting_presets, presets));
-        if let Some(color) = one {
-            rows.extend(channel_controls(
-                color,
-                self.can_change,
-                HeldKey::MovesOnce,
-                &on_color,
-                strings,
-            ));
-        }
+        rows.extend(self.color_card(shown).rows(strings));
         rows
     }
 }

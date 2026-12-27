@@ -22,7 +22,7 @@
 //!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
 //!   `several`, `headset`, `headset-off`, `keyboard`,
 //!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
-//!   `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
+//!   `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
 //!   `keyboard-macro`, `keyboard-wheel`, `keyboard-lock`,
 //!   `keyboard-one-color`, `keyboard-wireless`,
 //!   `keyboard-wireless-charging`, `keyboard-asleep`,

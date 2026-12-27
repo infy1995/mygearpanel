@@ -188,6 +188,8 @@ impl Glyph {
     pub const ADD: Self = Self('\u{E710}');
     /// A cross, for nothing.
     pub const CROSS: Self = Self('\u{E711}');
+    /// The sign of a power button, for a light that is off.
+    pub const OFF: Self = Self('\u{E7E8}');
     /// A triangle with an exclamation mark, for warnings.
     pub const WARNING: Self = Self('\u{E7BA}');
     /// A circle with an exclamation mark, for failures.

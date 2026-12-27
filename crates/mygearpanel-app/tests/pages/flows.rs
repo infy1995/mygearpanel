@@ -10,6 +10,7 @@ use mygearpanel_app::app::{
     self, Effect, HelpTopic, Model, Msg, Page, UpdateState, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use mygearpanel_app::battery_chart::BatteryRange;
+use mygearpanel_app::color_card::{ColorPlace, Picked};
 use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -39,14 +40,16 @@ use mygearpanel_ui::element::{Adjust, Interaction, WidgetId};
 use mygearpanel_ui::shell::SessionState;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::{
-    Color, Element, InputEvent, Key, Point, Program, RecordingCanvas, Rect, Size, TextMeasure,
-    Theme,
+    Color, Element, InputEvent, Key, Pick, Point, Program, RecordingCanvas, Rect, Size,
+    TextMeasure, Theme,
 };
 
 use crate::states::{
     apex_pro, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light, many_mice, mouse,
     pick_key, sleep_after, steelseries_keyboard,
 };
+
+mod colors;
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
 /// one with more room, and a maximized one on a large screen.
@@ -203,13 +206,18 @@ impl TestApp {
         self.click_at(found[0].1);
     }
 
-    /// Returns the sliders that can be used now, from top to bottom.
+    /// Returns the sliders that can be used now, from top to bottom. The strip of a
+    /// color stands upright and is none of them.
     fn sliders(&self) -> Vec<WidgetId> {
         let root = self.program.root();
         let theme = self.program.theme();
         root.clickable_ids()
             .into_iter()
             .filter(|&id| root.track_fraction(id, Point::default(), theme).is_some())
+            .filter(|&id| {
+                let rect = root.find(id).expect("the slider is in the tree").rect();
+                rect.width > rect.height
+            })
             .collect()
     }
 
@@ -1145,7 +1153,7 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     let red = RgbColor::new(255, 0, 0);
     app.click(strings.lighting);
     app.effects();
-    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Color(red)));
+    app.focus(|msg| is_color(msg, red));
     app.key(Key::Activate);
     assert_eq!(config(&app).color, red);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
@@ -1195,7 +1203,6 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert!(!app.can_send(&glow), "the colors are shown first");
     app.click(strings.effect);
     assert!(!app.shows(strings.effect_speed), "nothing moves yet");
-    let of = |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     let all = Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::LikeKeys));
     // The effects are at the end of the page.
     let scroll = |app: &mut TestApp, notches| {
@@ -1250,9 +1257,8 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     app.click(strings.speed_fast);
     app.click(strings.direction_up);
     app.click(strings.wave_two_colors);
-    let mut effect = config(&app).effect;
-    effect.colors[1] = Some(RgbColor::new(255, 0, 0));
-    app.focus(|msg| *msg == of(effect));
+    app.click(strings.effect_second_color);
+    app.focus(|msg| is_color(msg, RED));
     app.key(Key::Activate);
     app.focus(|msg| *msg == all);
     app.key(Key::Activate);
@@ -1272,9 +1278,9 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert_eq!(config(&app).effect.to_string(), text);
     assert_eq!(app.model().selection.parts().len(), 1);
 
-    // The colors keep the height of the page too.
+    // The colors need less room than the effects.
     app.worker(Msg::ShowLights(LightsView::Colors));
-    assert_eq!(end(&app), height);
+    assert!(end(&app) < height);
     assert!(!app.shows(strings.effect_wave));
 }
 
@@ -1286,9 +1292,7 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     let strings = app.strings();
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.click(strings.effect);
-    // The effects are at the end of the page.
-    app.event(InputEvent::PointerMoved(Point::new(700.0, 400.0)));
-    app.event(InputEvent::Wheel { notches: -100.0 });
+    scroll_to_effects(&mut app);
 
     app.click(strings.effect_wave);
     assert!(app.program.next_picture().is_some());
@@ -1742,8 +1746,7 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     assert!(app.shows(&(strings.parts_selected)(4)));
     assert_eq!(app.effects(), [], "picking sends nothing");
 
-    let paint = ControlChange::Paint(app.model().selection.parts().clone(), red);
-    app.focus(|msg| *msg == Msg::ChangeControl(key, paint.clone()));
+    app.focus(|msg| is_color(msg, red));
     app.key(Key::Activate);
     assert_eq!(config(&app).colors.len(), 4);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
@@ -2603,12 +2606,11 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
             Setting::Lighting(Lighting::Static(RgbColor::new(0x00, 0xCC, 0xFF)))
         )]
     );
-    // Brightness + R/G/B = 4 enabled sliders.
-    assert_eq!(app.sliders().len(), 4);
+    assert_eq!(app.sliders().len(), 1, "the brightness");
 
     // Pick a preset ColorSwatch (Red #ff0000) via keyboard focus + Activate.
     let red = RgbColor::new(0xFF, 0x00, 0x00);
-    app.focus(|msg| *msg == Msg::ApplySetting(key, Setting::Lighting(Lighting::Static(red))));
+    app.focus(|msg| is_color(msg, red));
     app.key(Key::Activate);
     assert_eq!(
         app.effects(),
@@ -2618,7 +2620,7 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
         )]
     );
 
-    // Adjust brightness slider via drag and green slider via keyboard arrow.
+    // Adjust the brightness slider via drag and green in its field via keyboard arrow.
     app.press_slider(0, 0.5);
     app.release_slider(0, 0.5);
     assert_eq!(
@@ -2628,9 +2630,9 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
             Setting::Brightness(Brightness::new(50).unwrap())
         )]
     );
-    let green_slider = app.sliders()[2];
-    app.focus_element(green_slider);
-    app.key(Key::Right);
+    // The code and red come before it.
+    app.click_field(2);
+    app.key(Key::Up);
     assert_eq!(
         app.effects(),
         [Effect::ApplySetting(
@@ -3032,10 +3034,11 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
     let named = app.texts().into_iter().filter(|text| text == "OLED");
     assert_eq!(named.count(), 2);
     assert_eq!(app.clickables("W"), []);
-    // The two tabs, the device and Settings, two modes, eight colors, four
-    // sliders with a field and the explanation: the drawing is no stop.
+    // The two tabs, the device and Settings, two modes, the field and the strip of
+    // the color, its code and parts, nine ready colors, the brightness with a field
+    // and the explanation: the drawing is no stop.
     let stops = app.program.root().clickable_ids().len();
-    assert_eq!(stops, 4 + 2 + 8 + 4 * 2 + 1);
+    assert_eq!(stops, 4 + 2 + 2 + 4 + 9 + 2 + 1);
 
     // Only what this keyboard has.
     let absent = [strings.keys, strings.profile, strings.effect, "WASD"];
@@ -3068,7 +3071,7 @@ fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
     app.click(strings.lighting_onboard);
 
     assert!(app.shows(strings.keyboard_in_control));
-    assert!(!app.shows(strings.lighting_presets) && !app.shows(strings.lighting_red));
+    assert!(!app.shows(strings.lighting_presets) && !shows_code(&app));
     assert_ne!(text_color(&app, "W"), purple);
     assert_eq!(app.page_height(), height);
 
@@ -3119,20 +3122,20 @@ fn keyboard_indicators_are_switched_by_mouse_and_keyboard() {
         |indicator, is_on| Msg::ChangeControl(key, ControlChange::Indicator(indicator, is_on));
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.effects();
-    let height = app.page_height();
     let drawing = app.clickables("W")[0].1;
 
     app.click(strings.indicators);
+    let height = app.page_height();
 
     assert_eq!(app.effects(), [], "nothing is sent");
     assert!(app.shows("Caps Lock") && app.shows(strings.shortcut_lock));
     assert!(!app.shows(strings.lighting_presets));
-    assert_eq!(app.page_height(), height);
     assert_eq!(app.clickables("W")[0].1, drawing);
     assert_eq!(switched(&app), [false, true], "the lock as always");
 
     app.click("Caps Lock");
     assert_eq!(switched(&app), [true, true]);
+    assert_eq!(app.page_height(), height);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
     app.focus(|msg| *msg == change(Indicator::ShortcutLock, false));
     app.key(Key::Activate);
@@ -3333,16 +3336,14 @@ fn keyboard_effects_stand_in_two_rows_and_all_fits_in_a_maximized_window() {
 }
 
 #[test]
-fn keyboard_lighting_keeps_its_height_at_every_width() {
+fn keyboard_lighting_keeps_its_height_with_every_effect_at_every_width() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     for size in WINDOWS {
         let mut app = app_in(size, &keyboard, true);
-        let height = app.page_height();
         let strings = app.strings();
-        app.click(strings.indicators);
-        assert_eq!(app.page_height(), height, "indicators, {size:?}");
         app.click(strings.effect);
+        let height = app.page_height();
         for kind in EffectKind::ALL {
             let effect = LightEffect {
                 kind,
@@ -3350,6 +3351,11 @@ fn keyboard_lighting_keeps_its_height_at_every_width() {
             };
             app.worker(Msg::ChangeControl(key, ControlChange::Effect(effect)));
             assert_eq!(app.page_height(), height, "{kind:?}, {size:?}");
+        }
+        // The other views end below their last row.
+        for view in [LightsView::Colors, LightsView::Indicators] {
+            app.worker(Msg::ShowLights(view));
+            assert!(app.page_height() < height, "{view:?}, {size:?}");
         }
     }
 }
@@ -3562,33 +3568,42 @@ fn offered_lights(app: &TestApp) -> Vec<StoredLight> {
         Adjust::Step(-1),
         Adjust::To(0.5),
     ];
+    let arrows = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     let sent = root.clickable_ids().into_iter().flat_map(|id| {
         let adjusted = moves.map(|adjust| root.adjustment(id, adjust));
+        let picked = arrows.map(|(right, down)| root.pick(id, Pick::Move(right, down)));
         root.message(id)
             .cloned()
             .into_iter()
-            .chain(adjusted.into_iter().flatten())
+            .chain(adjusted.into_iter().chain(picked).flatten())
     });
     sent.filter_map(|msg| match msg {
-        Msg::ChooseLight(_, light) | Msg::ApplySetting(_, Setting::StoredLight(light)) => {
-            Some(light)
-        }
+        Msg::ChooseLight(_, light) => Some(light),
+        // Which light a color makes is up to the app.
+        Msg::PickColor { .. } => match app::update(&mut app.model().clone(), msg) {
+            Effect::ApplySetting(_, Setting::StoredLight(light)) => Some(light),
+            _ => None,
+        },
         _ => None,
     })
     .collect()
 }
 
-/// Clicks the preset `color` of the page.
+/// Tells whether `msg` is for a click on the ready color `color`.
+fn is_color(msg: &Msg, color: RgbColor) -> bool {
+    matches!(msg, Msg::PickColor { color: Picked::Exact(picked), .. } if *picked == color)
+}
+
+/// Tells whether the code of a color is on the page.
+fn shows_code(app: &TestApp) -> bool {
+    app.texts().iter().any(|text| text.starts_with('#'))
+}
+
+/// Clicks the ready color `color` of the page.
 fn click_color(app: &mut TestApp, color: RgbColor) {
     let root = app.program.root();
     let mut ids = root.clickable_ids().into_iter();
-    let id = ids.find(|&id| {
-        matches!(
-            root.message(id),
-            Some(Msg::ApplySetting(_, Setting::StoredLight(light)))
-                if light.color == StoredColor::One(color)
-        )
-    });
+    let id = ids.find(|&id| root.message(id).is_some_and(|msg| is_color(msg, color)));
     let at = root.find(id.expect("the color is there")).unwrap().rect();
     app.click_at(at.center());
 }
@@ -3632,12 +3647,11 @@ fn stored_light_is_chosen_with_every_control() {
     let expected = Some("on tilt 100 3 right ff0000".to_owned());
     assert_eq!(asked_light(&mut app), expected);
 
-    // Brightness, speed, red, green, blue.
-    assert_eq!(app.sliders().len(), 5);
+    // Brightness and speed.
+    assert_eq!(app.sliders().len(), 2);
     for (slider, fraction, expected) in [
         (0, 0.4, "on tilt 50 3 right ff0000"),
         (1, 0.9, "on tilt 50 5 right ff0000"),
-        (3, 1.0, "on tilt 50 5 right ffff00"),
     ] {
         app.press_slider(slider, fraction);
         assert_eq!(asked_light(&mut app), None, "sent before it is let go");
@@ -3647,7 +3661,7 @@ fn stored_light_is_chosen_with_every_control() {
 }
 
 #[test]
-fn stored_light_that_is_shown_already_is_sent_only_by_a_click_on_its_color() {
+fn stored_light_that_is_shown_already_is_not_sent_again() {
     let mut app = app_with_light("on wave 100 3 right ff0000");
     let strings = app.strings();
 
@@ -3660,8 +3674,7 @@ fn stored_light_that_is_shown_already_is_sent_only_by_a_click_on_its_color() {
         assert_eq!(asked_light(&mut app), None, "{name}");
     }
     click_color(&mut app, RED);
-    let expected = Some("on wave 100 3 right ff0000".to_owned());
-    assert_eq!(asked_light(&mut app), expected);
+    assert_eq!(asked_light(&mut app), None, "its color");
 
     // The color of an effect without one says nothing.
     let mut app = app_with_light("on color_cycle 100 3 - unknown");
@@ -3675,7 +3688,6 @@ fn stored_light_changes_once_while_a_key_is_held() {
     for (slider, expected) in [
         (0, "on wave 75 3 right 000000"),
         (1, "on wave 75 4 right 000000"),
-        (2, "on wave 75 4 right 010000"),
     ] {
         app.focus_element(app.sliders()[slider]);
         app.key(Key::Right);
@@ -3685,9 +3697,10 @@ fn stored_light_changes_once_while_a_key_is_held() {
 
         assert_eq!(asked_light(&mut app).as_deref(), Some(expected));
     }
+    // The brightness, and red after the code of the color.
     for (field, expected) in [
-        (0, "on wave 100 4 right 010000"),
-        (1, "on wave 100 4 right 020000"),
+        (0, "on wave 100 4 right 000000"),
+        (2, "on wave 100 4 right 010000"),
     ] {
         app.click_field(field);
         app.key(Key::Up);
@@ -3712,9 +3725,14 @@ fn stored_light_is_sent_once_while_enter_or_space_is_held() {
         for (index, is_wanted) in controls.into_iter().enumerate() {
             let mut app = app_with_light(shown);
             app.focus(|msg| match msg {
-                Msg::ChooseLight(_, light) | Msg::ApplySetting(_, Setting::StoredLight(light)) => {
-                    is_wanted(light)
-                }
+                Msg::ChooseLight(_, light) => is_wanted(light),
+                Msg::PickColor {
+                    color: Picked::Exact(color),
+                    ..
+                } => is_wanted(&StoredLight {
+                    color: StoredColor::One(*color),
+                    ..shown.parse().unwrap()
+                }),
                 _ => false,
             });
             app.key(key);
@@ -3741,7 +3759,7 @@ fn colors_of_a_keyboard_that_a_program_lights_follow_a_held_key() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let mut app = app_in(LARGE_WINDOW, &keyboard, true);
     app.effects();
-    app.focus(|msg| matches!(msg, Msg::ChangeControl(_, ControlChange::Color(RED))));
+    app.focus(|msg| is_color(msg, RED));
     app.key(Key::Activate);
     app.event(InputEvent::KeyRepeat(Key::Activate));
 
@@ -3878,7 +3896,7 @@ fn stored_light_shows_only_the_options_of_its_effect() {
         assert_eq!(app.shows(strings.effect_direction), direction, "{light}");
         assert_eq!(app.shows(strings.effect_colors), colors, "{light}");
         assert_eq!(app.shows(strings.lighting_presets), one_color, "{light}");
-        assert_eq!(app.shows(strings.lighting_red), one_color, "{light}");
+        assert_eq!(shows_code(&app), one_color, "{light}");
     }
 }
 
@@ -3913,7 +3931,6 @@ fn stored_light_of_an_unknown_color_asks_for_one_and_sends_nothing_else() {
     let strings = app.strings();
 
     assert!(app.shows(strings.stored_color_unknown));
-    assert!(!app.shows(strings.lighting_red), "its parts are not known");
     for name in [strings.effect_wave, strings.effect_breathing] {
         assert_eq!(app.clickables(name), [], "{name}");
     }

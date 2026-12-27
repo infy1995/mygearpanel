@@ -17,13 +17,14 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
+    Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem, Picking,
     ProgressBar, Sidebar, Switch, Tabs,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
 
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
+use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::devices::{
@@ -247,6 +248,12 @@ pub struct Model {
     /// Which controls of the lights of the selected keyboard the user asked
     /// for.
     pub lights_view: Option<LightsView>,
+    /// Which color of an effect with two the user changes: the first (0) or the
+    /// second one. An effect with fewer shows its last one.
+    pub color_slot: usize,
+    /// Where the user is on the card for a color. It stays after the color was
+    /// sent, because only it knows the hue of black.
+    pub color_pick: Option<ColorPick>,
     /// The keyboard and the effect in view whose samples ended, because the user
     /// pressed a key or something was played. It goes when something else is in view.
     pub pressed_effect: Option<(DeviceKey, EffectKind)>,
@@ -362,6 +369,18 @@ pub enum Msg {
     /// The user chose this light of a keyboard that stores it. If the page shows
     /// it already, nothing is sent: every change makes the keyboard blink.
     ChooseLight(DeviceKey, StoredLight),
+    /// The user is choosing a color. The device gets it once the user is done with
+    /// it, unless it has it already.
+    PickColor {
+        /// What the color is for.
+        target: ColorTarget,
+        /// The color.
+        color: Picked,
+        /// Whether the user drags, is done or gave up.
+        how: Picking,
+    },
+    /// The user chose which color of an effect with two to change.
+    ChooseColorSlot(usize),
     /// The user picked a DPI (from a slider or a preset) for some axes of
     /// a device.
     SetDpi(DeviceKey, DpiAxis, u32),
@@ -602,6 +621,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::ApplySetting(device, setting) => apply_setting(model, device, setting),
         Msg::ChooseLight(device, light) => choose_light(model, device, light),
+        Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
+        Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => {
@@ -620,10 +641,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             apply_failed(model, failure);
             Effect::None
         }
-        Msg::SaveFailed(failure) => {
-            model.device_problem = Some(DeviceProblem::NotSaved(failure));
-            Effect::None
-        }
+        Msg::SaveFailed(failure) => save_failed(model, failure),
         Msg::DeviceWorkerFailed(kind) => {
             model.searching = false;
             model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
@@ -777,6 +795,12 @@ const fn close_what_is_open(model: &mut Model) {
     model.asks_delete_profile = None;
 }
 
+/// Forgets where the user was on the card for a color, for another device or profile.
+fn forget_color(model: &mut Model) {
+    model.color_slot = 0;
+    model.color_pick = None;
+}
+
 /// Shows `page` without what was open on the last one.
 const fn show_page(model: &mut Model, page: Page) {
     model.page = page;
@@ -793,6 +817,7 @@ fn select_device(model: &mut Model, index: usize) {
             model.selected_tab = 0;
             model.selection = Selection::default();
             model.lights_view = None;
+            forget_color(model);
             model.key_editor = KeyEditor::default();
             close_what_is_open(model);
         }
@@ -1130,6 +1155,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         close_what_is_open(model);
         model.selection = Selection::default();
         model.lights_view = None;
+        forget_color(model);
         model.key_editor = KeyEditor::default();
     }
     // Without the keyboard nothing can be answered.
@@ -1373,17 +1399,108 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
 /// already.
 fn choose_light(model: &mut Model, device: DeviceKey, light: StoredLight) -> Effect {
     let mut views = model.device_views.iter();
-    let shown = views.find(|view| view.key == device).and_then(|view| {
-        let effects = stored_light_page::stored_effects(view)?;
-        Some(ShownLight::new(
-            shown_stored_light(model, view).light?,
-            effects,
-        ))
-    });
+    let shown = views
+        .find(|view| view.key == device)
+        .and_then(|view| shown_light(model, view));
     if shown.is_some_and(|shown| !shown.is_changed_by(light)) {
         return Effect::None;
     }
     apply_setting(model, device, Setting::StoredLight(light))
+}
+
+/// Shows the color `slot` of the effect on the card.
+const fn choose_color_slot(model: &mut Model, slot: usize) -> Effect {
+    model.color_slot = slot;
+    Effect::None
+}
+
+/// Follows the user on the card for the color of `target`: `color` is only shown
+/// while the user drags and goes to the device once, unless it has that color.
+fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picking) -> Effect {
+    let Some(current) = current_color(model, target) else {
+        model.color_pick = None;
+        return Effect::None;
+    };
+    let pick = model.color_pick.take().filter(|pick| pick.is_for(target));
+    let mut pick = pick.unwrap_or_else(|| ColorPick::new(target.clone(), current.start));
+    let done = pick.follow(current.start, color, how);
+    model.color_pick = Some(pick);
+    let Some(color) = done.filter(|&color| current.selected != Some(color)) else {
+        return Effect::None;
+    };
+    let device = target.device;
+    match &target.place {
+        ColorPlace::Parts(_, parts) => {
+            let change = if parts.is_empty() {
+                ControlChange::Color(color)
+            } else {
+                ControlChange::Paint(BTreeSet::clone(parts), color)
+            };
+            change_control_by(model, device, &change, how)
+        }
+        ColorPlace::Effect(_, slot) => {
+            let mut effect = model.preferences.control_config(device).effect;
+            if let Some(chosen) = effect.colors.get_mut(*slot) {
+                *chosen = Some(color);
+            }
+            change_control_by(model, device, &ControlChange::Effect(effect), how)
+        }
+        ColorPlace::Static => {
+            let lighting = Lighting::Static(color);
+            apply_setting(model, device, Setting::Lighting(lighting))
+        }
+        ColorPlace::StoredLight => {
+            let mut views = model.device_views.iter();
+            let view = views.find(|view| view.key == device);
+            let light = view.and_then(|view| shown_light(model, view));
+            light.map_or(Effect::None, |light| {
+                let light = light.with_color(StoredColor::One(color));
+                choose_light(model, device, light)
+            })
+        }
+    }
+}
+
+/// Returns the color that `target` has now; `None` if it has none that can be
+/// changed.
+fn current_color(model: &Model, target: &ColorTarget) -> Option<CurrentColor> {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == target.device && view.can_change())?;
+    let control = |profile| {
+        let is_active = active_profile(model, view.key) == profile;
+        is_active.then(|| model.preferences.control_config(view.key))
+    };
+    match &target.place {
+        ColorPlace::Parts(profile, parts) => {
+            let layout = view.controlled_layout()?;
+            let control = control(*profile)?;
+            Some(keyboard_page::color_of_parts(layout, &control, parts))
+        }
+        ColorPlace::Effect(profile, slot) => {
+            let colors = control(*profile)?.effect.shown_colors();
+            colors.get(*slot).copied().map(CurrentColor::one)
+        }
+        ColorPlace::Static => match shown_lighting(model, view).mode {
+            Lighting::Static(color) => Some(CurrentColor::one(color)),
+            Lighting::Onboard => None,
+        },
+        ColorPlace::StoredLight => {
+            let last = last_static_color(model, view.key);
+            Some(shown_light(model, view)?.current_color(last))
+        }
+    }
+}
+
+/// Returns the number of the profile in force of the keyboard `device`.
+fn active_profile(model: &Model, device: DeviceKey) -> usize {
+    model.preferences.control_profiles(device).active()
+}
+
+/// Returns the light that the page of `view` shows, if the keyboard stores one.
+fn shown_light(model: &Model, view: &DeviceView) -> Option<ShownLight> {
+    let effects = stored_light_page::stored_effects(view)?;
+    let light = shown_stored_light(model, view).light?;
+    Some(ShownLight::new(light, effects))
 }
 
 /// Returns the light to display for a keyboard that stores it.
@@ -1465,6 +1582,12 @@ fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
     Effect::None
 }
 
+/// Shows that a file of the settings could not be written.
+fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
+    model.device_problem = Some(DeviceProblem::NotSaved(failure));
+    Effect::None
+}
+
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) {
     let dpi_failed = matches!(
@@ -1530,6 +1653,16 @@ fn update_oled(
 /// Applies `change` to how `device` is controlled; saves and notifies the
 /// worker if that changed something.
 fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) -> Effect {
+    change_control_by(model, device, change, Picking::Released)
+}
+
+/// Like [`change_control`]; `how` says whether it is a step with a key.
+fn change_control_by(
+    model: &mut Model,
+    device: DeviceKey,
+    change: &ControlChange,
+    how: Picking,
+) -> Effect {
     if matches!(change, ControlChange::Key(..)) {
         // The next click on the drawing must not change the key again.
         model.key_editor.choose(false);
@@ -1544,8 +1677,13 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
     }
     if config.effect.kind != before.effect.kind {
         close_help_of_lights(model);
+        model.color_slot = 0;
     }
-    model.selection.remember(&before, change);
+    if config.effect.colors != before.effect.colors {
+        // It has the color from before; the worker sends the next one.
+        model.lights_picture = None;
+    }
+    model.selection.remember(&before, change, how);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
 }
@@ -1583,6 +1721,7 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
     if is_selected {
         model.selection = Selection::default();
         model.key_editor = KeyEditor::default();
+        forget_color(model);
         close_help_of_lights(model);
     }
     if model.recording.is_some_and(|(key, _)| key == device) {
@@ -1993,6 +2132,8 @@ fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> Contro
         shown: model.lights_view,
         presses,
         states: states.unwrap_or_default(),
+        slot: model.color_slot,
+        profile: shown.map_or(0, |view| active_profile(model, view.key)),
     }
 }
 
@@ -2009,6 +2150,7 @@ fn tab_content(
     let keyboard = keyboard_page::TabState {
         app_runs,
         help: model.open_help,
+        pick: model.color_pick.as_ref(),
     };
     match active {
         DeviceTab::Sensor => {

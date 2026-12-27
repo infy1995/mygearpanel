@@ -953,9 +953,9 @@ pub struct Strings {
     pub wave_rainbow: &'static str,
     /// A wave, a spiral, an aurora or the music in two colors that the user picks.
     pub wave_two_colors: &'static str,
-    /// Caption of the color of an effect with one, and the first of two.
+    /// The first color of an effect with two.
     pub effect_color: &'static str,
-    /// Caption of the second color of an effect with two.
+    /// The second color of an effect with two.
     pub effect_second_color: &'static str,
     /// Caption of the color that a heat map gives to seldom pressed keys.
     pub color_of_rare_keys: &'static str,
@@ -1009,16 +1009,12 @@ pub struct Strings {
     /// Lighting mode that sets one solid RGB color across the keyboard:
     /// "Static color".
     pub lighting_static: &'static str,
-    /// Caption above the preset color swatches: "Preset colors".
+    /// Name of the row of preset color swatches: "Preset colors".
     pub lighting_presets: &'static str,
     /// Caption above the brightness slider: "Brightness".
     pub lighting_brightness: &'static str,
-    /// Caption above the red RGB channel slider: "Red".
-    pub lighting_red: &'static str,
-    /// Caption above the green RGB channel slider: "Green".
-    pub lighting_green: &'static str,
-    /// Caption above the blue RGB channel slider: "Blue".
-    pub lighting_blue: &'static str,
+    /// Name of the color black among the preset colors: "Off".
+    pub color_off: &'static str,
     /// Explanation of the keyboard lighting: "Onboard leaves the
     /// keyboard's own lighting profile untouched. Brightness scales the static
     /// color."

@@ -32,8 +32,8 @@ const LEVELS: usize = 5;
 const FREQUENCIES: [u16; 5] = [63, 250, 1000, 1600, 16000];
 
 /// Sample colors shown in the [`ColorSwatch`] section.
-const SWATCH_COLORS: [u32; 6] = [
-    0xff_00_00, 0xff_66_00, 0x00_cc_44, 0x00_cc_ff, 0x99_33_ff, 0xff_ff_ff,
+const SWATCH_COLORS: [u32; 7] = [
+    0xff_00_00, 0xff_66_00, 0x00_cc_44, 0x00_cc_ff, 0x99_33_ff, 0xff_ff_ff, 0,
 ];
 
 /// Number of sample tabs; every language has the same number.
@@ -213,7 +213,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Steps", steps(gallery)),
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
-            section("ColorSwatch", color_swatches(gallery)),
+            section("ColorSwatch", color_swatches(gallery, strings)),
             section("ColorField, ColorStrip", color_fields(gallery)),
             section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
@@ -513,19 +513,27 @@ fn steps(gallery: &Gallery) -> Element<Msg> {
     Element::row(vec![bars(true), bars(false)]).spacing(Space::L)
 }
 
-/// Returns clickable sample color swatches followed by a disabled one.
-fn color_swatches(gallery: &Gallery) -> Element<Msg> {
+/// Returns clickable sample color swatches, a disabled one and one that only
+/// shows the chosen color.
+fn color_swatches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let mut items: Vec<Element<Msg>> = SWATCH_COLORS
         .iter()
         .enumerate()
         .map(|(index, &rgb)| {
-            ColorSwatch::new(Color::from_hex(rgb))
+            let swatch = ColorSwatch::new(Color::from_hex(rgb));
+            let swatch = if rgb == 0 {
+                swatch.sign(Glyph::OFF, strings.color_off)
+            } else {
+                swatch
+            };
+            swatch
                 .selected(index == gallery.swatch)
                 .on_click(gallery_msg(GalleryMsg::SelectSwatch(index)))
                 .into()
         })
         .collect();
     items.push(ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0])).into());
+    items.push(ColorSwatch::sample(Color::from_hex(SWATCH_COLORS[gallery.swatch])).into());
     Element::row(items).spacing(Space::S)
 }
 

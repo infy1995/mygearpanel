@@ -441,8 +441,8 @@ pub(crate) const EN: Strings = Strings {
     effect_colors: "Colors",
     wave_rainbow: "Rainbow",
     wave_two_colors: "Two colors",
-    effect_color: "Effect color",
-    effect_second_color: "Second effect color",
+    effect_color: "First color",
+    effect_second_color: "Second color",
     color_of_rare_keys: "Pressed rarely",
     color_of_frequent_keys: "Pressed often",
     color_of_bar_bottom: "Bottom of the bars",
@@ -469,9 +469,7 @@ pub(crate) const EN: Strings = Strings {
     lighting_static: "Static color",
     lighting_presets: "Preset colors",
     lighting_brightness: "Brightness",
-    lighting_red: "Red",
-    lighting_green: "Green",
-    lighting_blue: "Blue",
+    color_off: "Off",
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
 };

@@ -334,6 +334,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
+| a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, `KeyAction`, `Macro` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |

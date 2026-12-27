@@ -132,8 +132,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). Its height is that of its
   tallest content at the current width (`Element::room_for`), so nothing moves
-  when something else is chosen. The last card of a page may end below its last
-  row instead, with that room kept under it. A button that can do
+  when something else is chosen. A choice between whole views, like the colors, the
+  effect and the indicators of a keyboard, keeps no room for the others. The
+  last card of a page may end below its last row instead, with that room kept under it. A button that can do
   nothing now (one profile more than there can be) is not shown; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -192,7 +193,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a glyph helps to find it | `Tiles`: equally wide, the glyph or a strip of colors over a short name. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts twice as many in a row where they stay readable |
-| a preset RGB color | `ColorSwatch` |
+| a color of a device | the shared card `ColorCard` in `color_card.rs`: the field with the strip, the color as numbers, then ready colors in rows of their own |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; both mark the color with a white ring with a dark edge, filled with the color it points at. The device gets one change per drag |
 | an exact color as its code, `#rrggbb` | `HexField` |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick |
