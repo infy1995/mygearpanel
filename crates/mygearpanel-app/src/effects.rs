@@ -25,6 +25,7 @@ use crate::settings_store::DeviceKey;
 mod flashes;
 mod music;
 mod patterns;
+pub mod stored;
 
 pub use music::Bars;
 use patterns::{Aurora, Burst, fire_at};
@@ -1041,19 +1042,12 @@ impl Scene<'_> {
     /// same one.
     #[must_use]
     pub fn sample(&self, own: &LightFrame) -> Vec<RgbColor> {
-        let rows = self.layout.rows;
-        let is_key = |part: &&KeyboardPart| part.kind == PartKind::Key;
         // Only this row is worked out.
-        let widest = (0..rows.len()).max_by_key(|&row| rows[row].iter().filter(is_key).count());
-        let Some(row) = widest else {
-            return Vec::new();
-        };
         let layout = KeyboardLayout {
-            rows: &rows[row..=row],
+            rows: widest_row(self.layout),
             ..*self.layout
         };
-        let mut keys: Vec<_> = layout.parts().filter(|part| is_key(part)).collect();
-        keys.sort_by_key(|part| part.place.x);
+        let keys = keys_across(layout.rows);
         let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
         let period = self.effect.period();
         let scene = Scene {
@@ -1369,8 +1363,14 @@ impl Round {
     /// Returns the round of the key or lane `which` at `turn`. Neither the
     /// next round nor the next turn makes a jump.
     fn of(which: u32, turn: u32) -> Self {
+        Self::late(which, turn, 0)
+    }
+
+    /// Returns the same for a place in the lane where each round starts `later`,
+    /// as a part of [`WHOLE`].
+    fn late(which: u32, turn: u32, later: u32) -> Self {
         let start = random(which, ROUNDS) % WHOLE;
-        let at = turn * ROUNDS + start;
+        let at = (turn + WHOLE) * ROUNDS + start - later;
         Self {
             number: random(which, at / WHOLE % ROUNDS),
             share: at % WHOLE,
@@ -1383,6 +1383,21 @@ fn paint(frame: &mut LightFrame, part: &KeyboardPart, color: RgbColor) {
     for light in 0..part.lights {
         frame.set(PartId(part.id.0.saturating_add(light)), color);
     }
+}
+
+/// Returns the row of `layout` with the most keys; none if it has no rows.
+fn widest_row(layout: &KeyboardLayout) -> &'static [&'static [KeyboardPart]] {
+    let rows = layout.rows;
+    let widest = (0..rows.len()).max_by_key(|&row| keys_across(&rows[row..=row]).len());
+    widest.map_or(&[], |row| &rows[row..=row])
+}
+
+/// Returns the keys of `rows` from left to right.
+fn keys_across(rows: &[&'static [KeyboardPart]]) -> Vec<&'static KeyboardPart> {
+    let parts = rows.iter().copied().flatten();
+    let mut keys: Vec<_> = parts.filter(|part| part.kind == PartKind::Key).collect();
+    keys.sort_by_key(|part| part.place.x);
+    keys
 }
 
 /// Returns where the middle of `part` is, from the left and from the top.
@@ -1435,10 +1450,12 @@ fn share_of(time: Duration, period: Duration) -> u32 {
     fraction(millis(passed), millis(period))
 }
 
-/// Returns how many times `period` is in `time`, in parts of [`WHOLE`].
+/// Returns how many times `period` is in `time`, in parts of [`WHOLE`]. A number
+/// that is too large stays the largest one, so what is long over never comes
+/// back.
 fn periods(time: Duration, period: Duration) -> u32 {
-    let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
-    fraction(millis(time), millis(period))
+    let parts = time.as_millis() * u128::from(WHOLE) / period.as_millis().max(1);
+    u32::try_from(parts).unwrap_or(u32::MAX)
 }
 
 /// Returns `time` in microseconds.

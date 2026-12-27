@@ -110,25 +110,36 @@ pub(crate) fn preview(
     }
 }
 
-/// Returns the last presses of someone who types one key after the other, at
-/// `time`. Always the same keys: nothing here comes from the keyboard.
-fn sample_presses(
+/// Returns the last keys that someone presses who types one after the other, at
+/// `time`, each with its own time. Always the same keys: nothing here comes from
+/// the keyboard.
+pub(crate) fn sample_keys(
     layout: &'static KeyboardLayout,
-    effect: LightEffect,
     time: Duration,
-) -> Vec<Press> {
+) -> impl Iterator<Item = (PartId, Duration)> {
     let keys: Vec<_> = layout
         .parts()
         .filter(|part| part.kind == PartKind::Key && !layout.is_silent(part.id))
         .collect();
     let last = time.as_millis() / SAMPLE_PRESS.as_millis();
-    let mut presses = Vec::new();
-    for press in last.saturating_sub(SAMPLE_PRESSES)..=last {
+    let presses = last.saturating_sub(SAMPLE_PRESSES)..=last;
+    presses.filter_map(move |press| {
         let press = u32::try_from(press).unwrap_or(0);
         let key = (press as usize * SAMPLE_STEP) % keys.len().max(1);
-        if let Some(part) = keys.get(key) {
-            effect.press(&mut presses, part.id, SAMPLE_PRESS * press);
-        }
+        let part = keys.get(key)?;
+        Some((part.id, SAMPLE_PRESS * press))
+    })
+}
+
+/// Returns the [sample keys](sample_keys) as presses of `effect`.
+fn sample_presses(
+    layout: &'static KeyboardLayout,
+    effect: LightEffect,
+    time: Duration,
+) -> Vec<Press> {
+    let mut presses = Vec::new();
+    for (part, at) in sample_keys(layout, time) {
+        effect.press(&mut presses, part, at);
     }
     presses
 }
