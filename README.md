@@ -124,6 +124,6 @@ only to name the devices and apps it is about.
 GPL-3.0-or-later, see [LICENSE](LICENSE).
 
 The licenses of the third-party software in MyGearPanel are in
-`THIRD-PARTY-NOTICES.txt` and `RUST-LIBRARY-NOTICES.html`, next to the installed
-app. The source code of every release is on its page in
-[GitHub Releases](../../releases).
+`THIRD-PARTY-NOTICES.txt`, `VELOPACK-NOTICES.txt` and
+`RUST-LIBRARY-NOTICES.html`, next to the installed app. The source code of
+every release is on its page in [GitHub Releases](../../releases).

@@ -135,8 +135,17 @@ them from the crates themselves, so there is no list to maintain. It fails
 when a crate ships no license file: then add its text from its repository as
 `assets/licenses/<crate>.txt`.
 
+The installer and the updater come ready-made with Velopack and contain more
+libraries. Their notices are in `assets/licenses/velopack-programs.txt`, which
+`scripts/velopack-licenses.ps1` writes from the source of Velopack.
+
 ## Updating Velopack
 
 The `velopack` crate in `Cargo.toml` and `VPK_VERSION` in the release
-workflow must always have the same version. Change both in one commit.
-Compare `assets/licenses/velopack.txt` with the `LICENSE` of the new version, too.
+workflow must always have the same version. When
+Dependabot updates the crate, its pull request fails until these follow in it:
+
+1. Set `VPK_VERSION` to the new version.
+2. Run `.\scripts\velopack-licenses.ps1`. It stops when a new library ships no
+   license file: add its text like above.
+3. Compare `assets/licenses/velopack.txt` with the `LICENSE` of the new version.

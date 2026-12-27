@@ -7,8 +7,9 @@
 # crates, `ci(deps)` for GitHub Actions.
 #
 # The `velopack` crate and VPK_VERSION in release.yml must have the same
-# version (docs/RELEASING.md): update VPK_VERSION in the velopack pull
-# request before merging it.
+# version, and so must the notices of Velopack's programs. A test fails in the
+# velopack pull request until both follow (docs/RELEASING.md, "Updating
+# Velopack").
 version: 2
 updates:
   - package-ecosystem: "cargo"

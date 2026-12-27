@@ -91,7 +91,7 @@ crates/
                         lighting and Arctis Nova 7 headset;
                         `mygearpanel-turtlebeach`: Stealth Pro II headset)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
-assets/licenses/        license texts of crates that ship none
+assets/licenses/        license texts of crates that ship none, notices of Velopack
 assets/screenshots/     the screenshot in README.md
 docs/
   README.md             the map: which doc to read for which task
@@ -123,6 +123,8 @@ scripts/check-commit-msg.sh  the commit message rule (hook + CI)
 scripts/setup-hooks.ps1 enables .githooks/ (once after cloning)
 scripts/size-check.ps1  the size budget of mygearpanel.exe
 scripts/licenses.ps1    collects the license texts shipped with the app
+scripts/license-texts.ps1  what licenses.ps1 and velopack-licenses.ps1 share
+scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
@@ -694,6 +696,7 @@ problem instead.
 | Size budget of `mygearpanel.exe` | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
+| `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-commit hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
 | Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |
 | Licenses, RustSec advisories, duplicate crates, sources | CI `cargo-deny` (Linux); advisories also weekly (`security-audit.yml`) | `cargo install --locked cargo-deny`, then `cargo deny check` |
