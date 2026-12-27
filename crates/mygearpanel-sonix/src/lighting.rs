@@ -60,12 +60,12 @@ pub const ONIONITE_EFFECTS: &[EffectOptions] = &[
     effect(StoredEffect::Launch),
 ];
 
-/// The light of the ALU104 Onionite: [`ONIONITE_EFFECTS`] and its five levels
-/// of brightness.
+/// The light of the ALU104 Onionite: [`ONIONITE_EFFECTS`], its five levels
+/// of brightness, and a color for every key.
 pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
     effects: ONIONITE_EFFECTS,
     brightness_step: BRIGHTNESS_STEP,
-    key_colors: false,
+    key_colors: true,
 };
 
 /// Returns the light in the contents of [`Block::Lighting`] as the keyboard

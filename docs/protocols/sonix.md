@@ -204,6 +204,15 @@ but not shown as colors: a record counts only when its first byte is its positio
 Writing a whole table over it did no harm, and position 15 (Mute) is a record like the
 others then [O].
 
+On 2026-12-27 the driver changed key colors on the receiver [O]:
+
+- Reading the table took 0.3 s, a whole change (read, write, read back) 1.05 s, and switching
+  the light 0.05 s.
+- The colors came to the right keys. The brightness of the light works on them too, at 25, 50,
+  75 and 100 %.
+- About 3 blinks were seen while the table was written 3 more times and the light 5 times.
+  When they came was not noted, so which of the writes blink is not known.
+
 ### Keys
 
 128 records of 4 bytes, one per key position; the same positions in both tables.
@@ -391,6 +400,12 @@ the first one, and leaves out the levels of the first 15 seconds.
   keyboard does not tell its color. So the app sends it only when the user asks for it.
 - **Tables of keys are read again right before a write**, since the configurator may
   have changed them.
+- **A change of key colors touches only the keys that were asked for.** The table is
+  written whole, and every byte of it must read back as written. A record that holds no
+  color is written as a dark one at its position, also where no key is. Nothing is written
+  when the records of the asked keys hold their colors already; one without a color does not
+  hold black. A table whose write broke off is written whole once more, unless all of it
+  was stored.
 - **Fn shortcuts are not reported**, so the settings are read again when the
   keyboard wakes and when its page is opened. The light is also read with the battery,
   every 5 seconds, but only for 30 seconds after the user came to the page that shows it, or
@@ -414,7 +429,9 @@ the first one, and leaves out the levels of the first 15 seconds.
 ## Open questions
 
 - How fast may writes follow? Light writes 0.6 s apart were all answered.
-- Does a write of the settings or of the key colors blink too?
+- Which write of the key colors blinks: that of the table, that of the light that shows them,
+  or both? About 3 blinks came with 3 writes of the table and 5 of the light.
+- Does a write of the settings blink too?
 - What does byte `18` of the device info say when the battery is full?
 - What do the settings bytes `1`, `2`, `5..55` do?
 - `Fn+B` lights the keys 1, 2 and 3 at 35 %. Is that one key for every 10 %?
@@ -428,7 +445,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
   and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`,
-  the video of them and Bluetooth on 2026-12-27
+  the video of them, Bluetooth and the change of key colors on 2026-12-27
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code

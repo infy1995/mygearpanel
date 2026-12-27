@@ -1,4 +1,5 @@
-//! The drawing of the ALU104 Onionite: where its keys are.
+//! The drawing of the ALU104 Onionite: where its keys are, and which position each
+//! has in its tables.
 //!
 //! Where the places come from is written down in `docs/protocols/sonix.md`,
 //! "Layout of the ALU104 Onionite". They are our own drawing of the US
@@ -46,6 +47,26 @@ const BOTTOM_LEFT: &[KeyboardPart] = &[
     KeyboardPart::key(0xE4, "Ctrl", 1375, BOTTOM, 125, 100),
 ];
 
+/// What stands in [`PARTS_BY_POSITION`] for a position without a key of this
+/// keyboard. No key has this usage.
+const NO_PART: u8 = 0x00;
+/// The number of the part at each position of the tables of keys and of key colors
+/// (sonix.md, "Key positions"), ten in a row. No key is behind the last one.
+const PARTS_BY_POSITION: [u8; 111] = [
+    0x29, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, //
+    0x43, 0x44, 0x45, 0xF4, 0xF3, 0xF2, 0x35, 0x1E, 0x1F, 0x20, //
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x53, //
+    0x54, 0x55, 0x2B, 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, //
+    0x0C, 0x12, 0x13, 0x2F, 0x30, 0x5F, 0x60, 0x61, 0x39, 0x04, //
+    0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, //
+    0x31, 0x5C, 0x5D, 0x5E, 0xE1, 0x1D, 0x1B, 0x06, 0x19, 0x05, //
+    0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0x28, 0x59, 0x5A, 0x5B, //
+    0xE0, 0xE3, 0xE2, 0x2C, 0xE6, 0xF0, 0x65, 0xE4, 0x50, 0x51, //
+    0x52, 0x4F, 0x2A, 0x62, 0x63, 0x58, 0xF1, NO_PART, NO_PART, 0x46, //
+    0x47, NO_PART, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x56, //
+    0x57,
+];
+
 /// The full-size ALU104 Onionite.
 pub const ALU104_LAYOUT: KeyboardLayout = KeyboardLayout {
     size: (WIDTH, HEIGHT),
@@ -67,6 +88,13 @@ pub const ALU104_LAYOUT: KeyboardLayout = KeyboardLayout {
     profile_button: None,
     has_wheel: false,
 };
+
+/// Returns the part at `position` of the tables of keys and of key colors, or `None`
+/// if this keyboard has no key there.
+pub(crate) fn part_at(position: u8) -> Option<PartId> {
+    let id = PARTS_BY_POSITION.get(usize::from(position)).copied()?;
+    (id != NO_PART).then_some(PartId(id))
+}
 
 /// Returns a key above the number pad, which has a sign on it instead of letters.
 const fn named(id: u8, name: PartName, x: u16) -> KeyboardPart {
@@ -90,6 +118,48 @@ mod tests {
         // The 104 keys of a US keyboard and the four above the number pad.
         assert_eq!(ALU104_LAYOUT.parts().count(), 108);
         assert_eq!(ids.len(), 108);
+    }
+
+    #[test]
+    fn every_part_of_alu104_has_exactly_one_position() {
+        let mut parts: Vec<_> = ALU104_LAYOUT.parts().map(|part| part.id).collect();
+        let mut placed: Vec<_> = (0..=u8::MAX).filter_map(part_at).collect();
+        parts.sort_unstable();
+        placed.sort_unstable();
+
+        assert_eq!(placed, parts);
+    }
+
+    #[test]
+    fn part_at_matches_capture() {
+        // capture: docs/protocols/captures/sonix-alu104-onionite.md, Positions of
+        // the keys, receiver; Keys; Keys with Fn; and Writing tables, receiver
+        for (position, id) in [
+            (0, Some(0x29)),
+            (13, Some(0xF4)),
+            (14, Some(0xF3)),
+            (15, Some(0xF2)),
+            (34, Some(0x1A)),
+            (49, Some(0x04)),
+            (50, Some(0x16)),
+            (51, Some(0x07)),
+            (66, Some(0x1B)),
+            (69, Some(0x05)),
+            (83, Some(0x2C)),
+            (85, Some(0xF0)),
+            (89, Some(0x51)),
+            (90, Some(0x52)),
+            (96, Some(0xF1)),
+            (97, None),
+            (101, None),
+            (102, Some(0x48)),
+            (106, Some(0x4C)),
+            (110, Some(0x57)),
+            (111, None),
+            (127, None),
+        ] {
+            assert_eq!(part_at(position), id.map(PartId), "position {position}");
+        }
     }
 
     #[test]

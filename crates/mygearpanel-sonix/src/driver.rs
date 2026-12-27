@@ -2,18 +2,19 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs` and `lighting.rs`; the facts behind them, in
-//! `docs/protocols/sonix.md`.
+//! layouts live in `protocol.rs`, `lighting.rs` and `key_colors.rs`; the facts
+//! behind them, in `docs/protocols/sonix.md`.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Battery, BrightnessControl, Capabilities, Connection, Device, DeviceEvent,
-    DeviceInfo, Error, KeyboardLayout, LightingCapabilities, Result, Setting, SettingKind,
-    SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
+    DeviceInfo, Error, KeyColors, KeyboardLayout, LightingCapabilities, Result, Setting,
+    SettingKind, SleepTime, StoredColor, StoredLight, Transport, WaitHandle, backup_text,
 };
 
+use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
 use crate::layout::ALU104_LAYOUT;
 use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
@@ -236,6 +237,32 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         true
     }
 
+    fn key_colors(&mut self) -> Result<KeyColors> {
+        let contents = self.awake_channel()?.read_block(Block::KeyColors, TRIES)?;
+        decode_key_colors(&contents)
+    }
+
+    /// The table is written whole, and all of it is compared.
+    fn change_key_colors(&mut self, colors: &KeyColors) -> Result<()> {
+        check_parts(colors)?;
+        // It is asked again only after a write that broke off. The asked keys may have
+        // their colors then, but the rest of the table was not written.
+        let mut is_first = true;
+        self.awake_channel()?.change_block(
+            Block::KeyColors,
+            |current| {
+                let wanted = with_key_colors(current, colors)?;
+                let is_needed = if std::mem::take(&mut is_first) {
+                    !has_key_colors(current, colors)
+                } else {
+                    wanted != current
+                };
+                Ok(is_needed.then_some(wanted))
+            },
+            |stored, wanted| stored == wanted,
+        )
+    }
+
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
         Some(&ALU104_LAYOUT)
     }
@@ -366,7 +393,7 @@ impl<T: Transport> Channel<T> {
     fn change_block(
         &mut self,
         block: Block,
-        change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
+        mut change: impl FnMut(&[u8]) -> Result<Option<Vec<u8>>>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let mut is_second = false;
@@ -384,7 +411,7 @@ impl<T: Transport> Channel<T> {
         let stored = self.read_block(block, TRIES)?;
         if !is_stored(&stored, &written) {
             return Err(Error::Protocol {
-                message: format!("block {block:?} is {stored:02x?} after a write"),
+                message: difference_after_write(block, &stored, &written),
             });
         }
         Ok(())
@@ -575,6 +602,19 @@ impl<T: Transport> Channel<T> {
 /// from the other protocol errors.
 pub(crate) fn is_unknown_keyboard(error: &Error) -> bool {
     matches!(error, Error::Protocol { message } if message.starts_with(UNKNOWN_KEYBOARD))
+}
+
+/// Returns the error message for a `block` that is `stored` instead of `written`. Of
+/// the long table of key colors it names only the first byte that differs.
+fn difference_after_write(block: Block, stored: &[u8], written: &[u8]) -> String {
+    let mut pairs = stored.iter().zip(written).enumerate();
+    let difference = pairs.find(|(_, (is, wanted))| is != wanted);
+    match (block, difference) {
+        (Block::KeyColors, Some((offset, (is, wanted)))) => format!(
+            "block {block:?} has 0x{is:02x} instead of 0x{wanted:02x} at offset {offset} after a write"
+        ),
+        _ => format!("block {block:?} is {stored:02x?} after a write"),
+    }
 }
 
 #[cfg(test)]
