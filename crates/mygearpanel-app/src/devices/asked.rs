@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{AskSchedule, Battery, Device, Error, Setting};
 
+use super::stored_light::complete_setting;
 use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, Slot, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
 
@@ -413,7 +414,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Takes the values a device that keeps its settings has now. A value
-    /// that cannot be read stays as it was.
+    /// that cannot be read stays as it was. What the device does not tell of its
+    /// light comes from the settings file.
     ///
     /// # Errors
     ///
@@ -431,7 +433,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     Err(_) => continue,
                 };
                 kept.retain(|old| old.kind() != kind);
-                kept.extend(setting);
+                kept.extend(
+                    setting.map(|setting| complete_setting(&self.store, slot.key, setting)),
+                );
             }
         }
         Ok(())
@@ -474,9 +478,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Remembers a value that a device which keeps its settings has taken.
     pub(super) fn keep(&mut self, index: usize, setting: Setting) {
-        if let Some(kept) = self.slots[index].kept.as_mut() {
+        let slot = &mut self.slots[index];
+        if let Some(kept) = slot.kept.as_mut() {
             kept.retain(|old| old.kind() != setting.kind());
-            kept.push(setting);
+            kept.push(complete_setting(&self.store, slot.key, setting));
         }
     }
 

@@ -274,11 +274,16 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`Device::keeps_settings`, the Turtle Beach and SteelSeries headsets and the
   Corsair keyboard)
   is read on connect, when the window is shown or its page opened, after a
-  change and when the session is unlocked; nothing of it is saved. The keyboard is
-  also read half a second after another program, such as `mygearpanel-cli`, last got
-  an answer from it (`DeviceEvent::OtherProgram`), only while its page is shown and
-  at most every 5 seconds. With the settings the worker reads the battery
-  (`Device::battery`), but not after a change and not for a device that must be asked.
+  change and when the session is unlocked; nothing of it is saved, except the light
+  that a keyboard stores (`Setting::StoredLight`). A keyboard does not tell all of that: not the
+  color, nor the effect while it is off. The light it took last is therefore saved, fills
+  these gaps whenever it is read (`devices/stored_light.rs`), and is never sent on connect.
+  After a failed change to another color the saved color is unknown, because the keyboard
+  may have taken it.
+  The Corsair keyboard is also read half a second after another program, such as
+  `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
+  while its page is shown and at most every 5 seconds. With the settings the worker reads
+  the battery (`Device::battery`), but not after a change and not for a device that must be asked.
   One that promises to report when it wakes up (`Device::reports_waking`) answers
   nothing while it sleeps, and every
   request would hold up the other devices for seconds. Without an answer it is

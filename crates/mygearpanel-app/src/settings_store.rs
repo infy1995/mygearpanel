@@ -22,9 +22,10 @@
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
-//! The worker applies these values on every (re)connect, so the file must
-//! never stop the app from starting: a line that cannot be understood costs
-//! only itself, and the damaged file is kept as a copy ([`crate::data_file`]).
+//! The worker applies these values on every (re)connect, except a stored light,
+//! which only completes what the keyboard tells. So the file must never stop the app
+//! from starting: a line that cannot be understood costs only itself, and the damaged
+//! file is kept as a copy ([`crate::data_file`]).
 //! Temporary files an interrupted save of an earlier run left next to it
 //! (`settings.txt.<pid>.<n>.tmp`) are removed when the file is loaded.
 

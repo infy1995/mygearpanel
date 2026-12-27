@@ -20,11 +20,14 @@
 //! never reports on its own is asked, see the `asked` module, also for a
 //! wireless keyboard that keeps its settings and sleeps. What a keyboard has
 //! stored is saved before its first change: see the `backup` module. How the
-//! levels of the batteries are written down: see the `batteries` module.
+//! levels of the batteries are written down: see the `batteries` module. The light
+//! that a keyboard stores is saved too, because it does not tell all of it: see the
+//! `stored_light` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
-//! saved once the device took it; only at the exit it is saved first.
+//! saved once the device took it; only at the exit it is saved first, but not the
+//! light that a keyboard stores.
 //!
 //! A keyboard that MyGearPanel controls while it runs: see the `controlled`
 //! module.
@@ -88,6 +91,7 @@ mod asked;
 mod backup;
 mod batteries;
 mod controlled;
+mod stored_light;
 
 use asked::NextQuestion;
 pub use asked::{
@@ -925,7 +929,8 @@ struct Slot {
     supported: Vec<SettingKind>,
     battery: Option<Battery>,
     /// The current values of a device that keeps its settings itself;
-    /// `None`: its settings are saved here.
+    /// `None`: its settings are saved here. Only a light that it stores is saved
+    /// too.
     kept: Option<Vec<Setting>>,
     /// The next question for a device that must be asked, or for the level that a
     /// device does not report; `None`: it reports everything.
@@ -1355,6 +1360,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let result = self.send_change(index, setting);
             self.log
                 .note(|| format!("apply {setting:?} at exit: {}", outcome(&result)));
+            // The light of a keyboard is saved only now, and the next change may
+            // take too long.
+            if self.save_due.is_some() {
+                self.save_now();
+            }
         }
     }
 
@@ -1737,11 +1747,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sends a change the user asked for, after a backup of what the device has
-    /// stored if there is one to make.
+    /// stored if there is one to make. A light that the device stores is saved here.
     fn send_change(&mut self, index: usize, setting: Setting) -> Result<(), ChangeError> {
         self.check_change(index, setting)?;
         self.save_backup(index)?;
-        Ok(self.send_checked(index, setting)?)
+        let result = self.send_checked(index, setting);
+        self.save_light(index, setting, result.is_ok());
+        Ok(result?)
     }
 
     /// Checks `setting` like [`Self::check_change`], then sends it.
@@ -3055,7 +3067,8 @@ mod tests {
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         HeadsetSetting, HeadsetSettingKind, InputEvent, Level, LiftOff, LightFrame,
-        LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredEffect, StoredEffects,
+        LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor, StoredEffect,
+        StoredEffects, StoredLight,
     };
 
     use super::*;
@@ -12118,6 +12131,10 @@ mod tests {
         stored: Option<&'static str>,
         /// Whether it falls asleep right after the next change.
         sleeps_after_change: bool,
+        /// The light it shows, if its light is what can be changed.
+        light: Option<StoredLight>,
+        /// How the next change of the light fails, although it is made.
+        light_error: Option<Error>,
         /// What it reports while it is asked next.
         during_request: Vec<DeviceEvent>,
         /// How often it is asked, if not as [`FakeSleeper`] says.
@@ -12197,17 +12214,23 @@ mod tests {
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
-            &[SettingKind::Brightness]
+            if self.state.lock().unwrap().light.is_some() {
+                &[SettingKind::StoredLight]
+            } else {
+                &[SettingKind::Brightness]
+            }
         }
 
         fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
             let mut state = self.state.lock().unwrap();
             state.ask("apply")?;
             state.is_silent = state.sleeps_after_change;
-            if let Setting::Brightness(brightness) = setting {
-                state.brightness = brightness.get();
+            match setting {
+                Setting::Brightness(brightness) => state.brightness = brightness.get(),
+                Setting::StoredLight(light) => state.light = Some(light),
+                _ => {}
             }
-            Ok(())
+            state.light_error.take().map_or(Ok(()), Err)
         }
 
         fn connection(&self) -> Connection {
@@ -12224,7 +12247,7 @@ mod tests {
                     static_color: false,
                     onboard: false,
                     brightness: mygearpanel_core::BrightnessControl::Independent,
-                    stored: None,
+                    stored: self.state.lock().unwrap().light.map(|_| STORED_EFFECTS),
                 }),
                 level_steps: Vec::new(),
             })
@@ -12233,7 +12256,10 @@ mod tests {
         fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
             let mut state = self.state.lock().unwrap();
             state.ask("read")?;
-            Ok(Some(brightness(state.brightness)))
+            Ok(Some(state.light.map_or_else(
+                || brightness(state.brightness),
+                |light| Setting::StoredLight(told(light)),
+            )))
         }
 
         fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
@@ -12288,6 +12314,45 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             state.ask("try")?;
             Battery::new(state.percent, false).map(Some)
+        }
+    }
+
+    /// What a [`FakeSleeper`] with a light offers.
+    const STORED_EFFECTS: StoredEffects = StoredEffects {
+        effects: &[
+            EffectOptions {
+                effect: StoredEffect::Wave,
+                has_speed: true,
+                directions: &[Direction::Right, Direction::Left],
+                has_color: true,
+            },
+            EffectOptions {
+                effect: StoredEffect::Snow,
+                has_speed: true,
+                directions: &[],
+                has_color: true,
+            },
+            EffectOptions {
+                effect: StoredEffect::ColorCycle,
+                has_speed: true,
+                directions: &[],
+                has_color: false,
+            },
+        ],
+        brightness_step: 20,
+    };
+
+    /// Returns what a keyboard tells of its `light`: not its color, and while it is
+    /// off not its effect.
+    fn told(light: StoredLight) -> StoredLight {
+        StoredLight {
+            effect: light.effect.filter(|_| light.is_on),
+            direction: light.direction.filter(|_| light.is_on),
+            color: match light.color {
+                StoredColor::Rainbow => StoredColor::Rainbow,
+                StoredColor::One(_) | StoredColor::Unknown => StoredColor::Unknown,
+            },
+            ..light
         }
     }
 
@@ -14551,5 +14616,235 @@ mod tests {
 
         let view = harness.last_view_for(HEADSET_KEY).unwrap();
         assert_eq!(view.settings, [monitoring(0), unmuted]);
+    }
+
+    fn stored_light(text: &str) -> Setting {
+        Setting::StoredLight(text.parse().unwrap())
+    }
+
+    /// Starts a worker with the file in `dir` as an earlier run left it, and with
+    /// an awake keyboard that shows `light`.
+    fn light_harness(dir: &TempDir, light: &str) -> (Harness, Arc<Mutex<SleeperState>>) {
+        let state = Arc::new(Mutex::new(SleeperState {
+            percent: 80,
+            light: Some(light.parse().unwrap()),
+            ..SleeperState::default()
+        }));
+        let store = SettingsStore::load(&dir.file()).content;
+        let mut harness = Harness::new(&dir.file(), store);
+        harness.will_find(vec![FakeSleeper::boxed(Connection::Wireless, &state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    impl Harness {
+        /// Changes the light of the keyboard to `light` at `second`.
+        fn change_light(&mut self, light: &str, second: u64) {
+            self.apply_to_sleeper(stored_light(light));
+            self.turn_at(Duration::from_secs(second));
+        }
+
+        /// Checks which light the UI is told.
+        fn assert_light(&self, light: &str) {
+            assert_eq!(self.sleeper_view().settings, [stored_light(light)]);
+        }
+
+        /// The light in the settings file as it is now.
+        fn light_on_disk(&self) -> Option<Setting> {
+            let store = SettingsStore::load(&self.path).content;
+            store.get(SLEEPER_KEY, SettingKind::StoredLight, None)
+        }
+    }
+
+    #[test]
+    fn color_of_a_light_that_was_never_set_stays_unknown_and_nothing_is_sent() {
+        let dir = TempDir::new("light-first");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right 00ccff");
+
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at(Duration::from_secs(1));
+        harness.worker.finish();
+
+        harness.assert_light("on wave 100 3 right unknown");
+        assert!(!take_requests(&state).contains(&"apply"));
+        assert_eq!(harness.light_on_disk(), None);
+    }
+
+    #[test]
+    fn color_of_a_light_is_known_after_a_change_a_reconnect_and_a_restart() {
+        let dir = TempDir::new("light-color");
+        let light = "on wave 100 3 right 00ccff";
+        let (mut harness, state) = light_harness(&dir, "on snow 100 3 - rainbow");
+        harness.assert_light("on snow 100 3 - rainbow");
+
+        harness.change_light(light, 1);
+        harness.assert_light(light);
+        take_requests(&state);
+        fall_asleep_at(&mut harness, &state, Duration::from_secs(2));
+        state.lock().unwrap().is_silent = false;
+        report(&state, DeviceEvent::Connected);
+        harness.turn_at(Duration::from_secs(20));
+
+        harness.assert_light(light);
+        assert_eq!(harness.light_on_disk(), Some(stored_light(light)));
+        assert_eq!(take_requests(&state), ["read", "battery"]);
+        drop(harness);
+        let (harness, state) = light_harness(&dir, light);
+        harness.assert_light(light);
+        assert!(!take_requests(&state).contains(&"apply"));
+    }
+
+    #[test]
+    fn light_that_is_off_has_its_effect_after_a_restart() {
+        let dir = TempDir::new("light-off");
+        let off = "off wave 60 3 left 00ccff";
+        let (mut harness, _state) = light_harness(&dir, "on snow 60 3 - rainbow");
+
+        harness.change_light(off, 1);
+        harness.assert_light(off);
+        harness.worker.finish();
+        drop(harness);
+
+        let (mut harness, state) = light_harness(&dir, off);
+        harness.assert_light(off);
+        assert!(!take_requests(&state).contains(&"apply"));
+        harness.change_light("on wave 80 3 left 00ccff", 1);
+        harness.assert_light("on wave 80 3 left 00ccff");
+    }
+
+    #[test]
+    fn light_changed_on_the_keyboard_is_shown_with_the_color_set_last() {
+        let dir = TempDir::new("light-fn");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+        // The keyboard does not tell that its color was changed too.
+        state.lock().unwrap().light = Some("on snow 40 5 - ff0000".parse().unwrap());
+
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at(Duration::from_secs(2));
+
+        harness.assert_light("on snow 40 5 - 00ccff");
+    }
+
+    #[test]
+    fn light_without_a_color_of_its_own_keeps_the_saved_color() {
+        let dir = TempDir::new("light-colorless");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+
+        harness.change_light("on color_cycle 100 3 - unknown", 2);
+
+        harness.assert_light("on color_cycle 100 3 - 00ccff");
+        state.lock().unwrap().light = Some("on snow 100 3 - 00ccff".parse().unwrap());
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at(Duration::from_secs(3));
+        harness.assert_light("on snow 100 3 - 00ccff");
+        harness.worker.finish();
+        assert_eq!(
+            harness.light_on_disk(),
+            Some(stored_light("on color_cycle 100 3 - 00ccff"))
+        );
+    }
+
+    /// Returns a keyboard's reply that makes no sense.
+    fn odd_reply() -> Error {
+        Error::Protocol {
+            message: "odd reply".to_owned(),
+        }
+    }
+
+    #[test]
+    fn failed_change_to_another_color_makes_the_color_unknown() {
+        for (new, falls_asleep, expected) in [
+            ("on wave 100 3 right ff0000", false, "unknown"),
+            ("on wave 100 3 right ff0000", true, "unknown"),
+            ("on wave 100 3 right 00ccff", false, "00ccff"),
+            ("on wave 100 3 right 00ccff", true, "00ccff"),
+        ] {
+            let dir = TempDir::new("light-failed");
+            let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+            harness.change_light("on wave 60 3 right 00ccff", 1);
+            {
+                let mut state = state.lock().unwrap();
+                state.sleeps_after_change = falls_asleep;
+                let error = if falls_asleep {
+                    Error::Timeout
+                } else {
+                    odd_reply()
+                };
+                state.light_error = Some(error);
+            }
+
+            harness.change_light(new, 2);
+
+            let brightness = if falls_asleep { 60 } else { 100 };
+            harness.assert_light(&format!("on wave {brightness} 3 right {expected}"));
+            assert_eq!(failures(&harness.messages.lock().unwrap()).len(), 1);
+            state.lock().unwrap().is_silent = false;
+            report(&state, DeviceEvent::Connected);
+            harness.turn_at(Duration::from_secs(20));
+            let light = format!("on wave 100 3 right {expected}");
+            harness.assert_light(&light);
+            harness.worker.finish();
+            drop(harness);
+            let (harness, _state) = light_harness(&dir, new);
+            harness.assert_light(&light);
+        }
+    }
+
+    #[test]
+    fn change_that_is_never_sent_keeps_the_color() {
+        let dir = TempDir::new("light-unsent");
+        let light = "on wave 100 3 right 00ccff";
+        let saved = format!("0c45:80cc.stored_light = {light}\n");
+        fs::write(dir.file(), saved).unwrap();
+        let (mut harness, state) = light_harness(&dir, light);
+
+        // Not an effect of this keyboard, then no folder for the backup.
+        harness.change_light("on rings 100 3 - ff0000", 2);
+        state.lock().unwrap().stored = Some(STORED);
+        harness.change_light("on wave 100 3 right ff0000", 3);
+
+        assert!(!take_requests(&state).contains(&"apply"));
+        harness.assert_light(light);
+        harness.worker.finish();
+        assert_eq!(harness.light_on_disk(), Some(stored_light(light)));
+    }
+
+    #[test]
+    fn light_changed_at_the_exit_is_saved_once_it_was_taken() {
+        for (error, expected) in [
+            (None, "on wave 100 3 right ff0000"),
+            (Some(Error::Timeout), "on snow 60 3 - unknown"),
+        ] {
+            let dir = TempDir::new("light-exit");
+            let (mut harness, state) = light_harness(&dir, "on snow 60 3 - rainbow");
+            harness.change_light("on snow 60 3 - 00ccff", 1);
+            state.lock().unwrap().light_error = error;
+            let change = stored_light("on wave 100 3 right ff0000");
+            harness.worker.pending.push((SLEEPER_KEY, change));
+
+            harness.worker.finish();
+
+            assert_eq!(harness.light_on_disk(), Some(stored_light(expected)));
+        }
+    }
+
+    #[test]
+    fn file_of_an_older_version_gets_the_light_beside_its_other_lines() {
+        let dir = TempDir::new("light-older-file");
+        let older = "046d:40a9.dpi = 1600\n";
+        fs::write(dir.file(), older).unwrap();
+        let (mut harness, _state) = light_harness(&dir, "on snow 60 3 - 00ccff");
+        harness.assert_light("on snow 60 3 - unknown");
+
+        harness.change_light("on snow 60 3 - ff0000", 1);
+        harness.worker.finish();
+
+        assert_eq!(
+            fs::read_to_string(dir.file()).unwrap(),
+            format!("{older}0c45:80cc.stored_light = on snow 60 3 - ff0000\n")
+        );
     }
 }

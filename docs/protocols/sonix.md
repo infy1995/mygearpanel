@@ -231,8 +231,8 @@ measured them or compared them with the keyboard yet.
   and volume up [S1].
 - The row of the space bar: Ctrl, Windows, Alt, space, Alt, Fn, menu, Ctrl [S1], seven
   keys as wide as 1.25 letters and a space bar of 6.25. The widths are those of a common
-  keyboard. The configurator calls the key right of Fn "Super"; that it is the menu key is
-  our reading of a common keyboard and must be compared with the real one.
+  keyboard. The configurator calls the key right of Fn "Super"; its cap has the sign
+  of the menu key [O].
 - The key IDs are the HID usages. Fn and the media keys have none on the keyboard page, so
   they got `0xF0` to `0xF4`, which are our own numbers and not known to the keyboard.
 
@@ -296,9 +296,15 @@ battery [C], because that had been read last.
 - **A write happens once**, when the user lets go of a control, and never when nothing
   changed, because of the blinking. Only without an answer is it sent again. With one
   color this can repeat a write that was taken, because the color cannot be read back.
-- **The app remembers the color** it has set and shows it as unknown otherwise. While it
-  is unknown and the light has one color (rainbow `0`), nothing of the light is written
-  before the user has chosen a color: any other write would replace theirs unseen.
+- **The app remembers the light it has set last**, in its settings file, and takes from it
+  what the keyboard does not tell: the color, and the effect and direction while the light
+  is off. It never sends it on its own. If the color was changed with Fn or on another
+  computer, the app cannot know and shows the old one until the user chooses a color.
+  After a failed change to another color it is unknown, because the keyboard may have
+  taken it.
+- **While the color is unknown and the light has one color** (rainbow `0`), nothing of the
+  light is written before the user has chosen a color: any other write would replace theirs
+  unseen.
 - **The color of the light cannot be saved before the first write**, because it cannot be
   read. The user is told so. Macros are not in the backup either: the app does not read
   or change them. The settings, the light, the keys with and without Fn and the key
