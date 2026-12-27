@@ -191,6 +191,7 @@ fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
             "battery-headset",
             battery_tab(SampleState::Headset, 3, week),
         ),
+        ("battery-mouse-first-days", first_days(language)),
         (
             "battery-mouse-new",
             model(
@@ -200,6 +201,19 @@ fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
             ),
         ),
     ]
+}
+
+/// Returns the Battery tab before the first charge.
+fn first_days(language: Language) -> Model {
+    let mut msgs = vec![Msg::DevicesChanged(devices_in(SampleState::Connected))];
+    msgs.extend(steps_in(SampleState::Connected));
+    for msg in &mut msgs {
+        if let Msg::BatteryPast(past) = msg {
+            past.readings.drain(..past.readings.len() - 10);
+        }
+    }
+    msgs.push(Msg::SelectTab(1));
+    model(Page::Main, language, msgs)
 }
 
 /// Returns the states of the keyboard page, by name.

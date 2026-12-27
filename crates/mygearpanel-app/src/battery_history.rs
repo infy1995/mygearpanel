@@ -66,6 +66,15 @@ const ENOUGH_USE: u64 = 3600;
 const ENOUGH_DAYS: u64 = 3 * SECONDS_PER_DAY;
 const RECENT_DAYS: u64 = 14 * SECONDS_PER_DAY;
 
+/// By how many points the level must rise to begin a new cycle, and must have fallen
+/// in one that is over. Smaller charges are a part of the one that goes on.
+const CYCLE_CHARGE: u8 = 10;
+
+/// How many cycles must be over, and by how many points each must have fallen,
+/// before it is told how long a battery usually lasts.
+const ENOUGH_CYCLES: usize = 2;
+const ENOUGH_FALL: u32 = 30;
+
 /// Where the power of a device comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerState {
@@ -542,6 +551,133 @@ pub fn last_charge(readings: &[Reading]) -> Option<Charge> {
         before = Some(percent);
     }
     last
+}
+
+/// The time from the end of one charge to the start of the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cycle {
+    /// When it began and ended, in seconds since 1970; the last reading for one
+    /// that goes on.
+    pub start: u64,
+    /// See `start`.
+    pub end: u64,
+    /// The level at its start.
+    pub from: u8,
+    /// The level at its end.
+    pub to: u8,
+    /// By how many points the level fell: more than from the start to the end
+    /// after a small charge.
+    pub points: u32,
+    /// For how many seconds the device was in use, as far as it was measured.
+    pub used: u64,
+    /// Whether at most a tenth of the points fell while nobody measured.
+    pub is_use_complete: bool,
+    /// Whether the next charge ended it.
+    pub is_over: bool,
+}
+
+impl Cycle {
+    /// Returns the cycle of `readings`; `None` if the level did not fall.
+    fn of(readings: &[Reading], is_over: bool) -> Option<Self> {
+        let (first, last) = (readings.first()?, readings.last()?);
+        let (mut points, mut unmeasured, mut used) = (0, 0, 0_u64);
+        let mut low = first.percent;
+        for pair in readings.windows(2) {
+            let (before, after) = (pair[0], pair[1]);
+            let level = after.percent;
+            if before.power != PowerState::Battery || level >= low.saturating_add(UNSEEN_CHARGE) {
+                low = level;
+                continue;
+            }
+            let fallen = u32::from(low.saturating_sub(level));
+            low = low.min(level);
+            points += fallen;
+            match after.used {
+                Some(seconds) => used = used.saturating_add(seconds),
+                None => unmeasured += fallen,
+            }
+        }
+        (points > 0).then_some(Self {
+            start: first.time,
+            end: last.time,
+            from: first.percent,
+            to: last.percent,
+            points,
+            used,
+            is_use_complete: unmeasured * 10 <= points,
+            is_over,
+        })
+    }
+
+    /// Returns how long it took.
+    #[must_use]
+    pub const fn seconds(&self) -> u64 {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// Returns the cycles of a battery, the oldest first. Those in which the level did
+/// not fall are left out, and short ones between two charges.
+#[must_use]
+pub fn cycles(readings: &[Reading]) -> Vec<Cycle> {
+    let mut cycles = Vec::new();
+    let Some(first) = readings.first() else {
+        return cycles;
+    };
+    let mut start = 0;
+    // The last reading before the level rises, and the highest level since then.
+    let (mut low, mut high) = (0, first.percent);
+    let mut is_rising = false;
+    for (index, reading) in readings.iter().enumerate().skip(1) {
+        let level = reading.percent;
+        if is_rising && (level >= high || readings[index - 1].power != PowerState::Battery) {
+            high = high.max(level);
+            (start, low) = (index, index);
+            continue;
+        }
+        is_rising = false;
+        if level <= readings[low].percent || level.saturating_add(UNSEEN_CHARGE) <= high {
+            (low, high) = (index, level);
+        }
+        high = high.max(level);
+        if high - readings[low].percent >= CYCLE_CHARGE {
+            let over = Cycle::of(&readings[start..=low], true);
+            cycles.extend(over.filter(|cycle| cycle.points >= CYCLE_CHARGE.into()));
+            (start, low) = (index, index);
+            is_rising = true;
+        }
+    }
+    cycles.extend(Cycle::of(&readings[start..], false));
+    cycles
+}
+
+/// Returns how many days a full battery usually lasts, or `None` while too few
+/// cycles are over or when that is less than one.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "months in seconds are far below 2^53"
+)]
+pub fn usual_days(cycles: &[Cycle]) -> Option<f64> {
+    let known = cycles
+        .iter()
+        .filter(|cycle| cycle.is_over && cycle.points >= ENOUGH_FALL);
+    let mut days: Vec<f64> = known
+        .map(|cycle| {
+            cycle.seconds() as f64 / SECONDS_PER_DAY as f64 * 100.0 / f64::from(cycle.points)
+        })
+        .collect();
+    if days.len() < ENOUGH_CYCLES {
+        return None;
+    }
+    days.sort_by(f64::total_cmp);
+    let middle = days.len() / 2;
+    let median = if days.len().is_multiple_of(2) {
+        f64::midpoint(days[middle - 1], days[middle])
+    } else {
+        days[middle]
+    };
+    (median >= 1.0).then_some(median)
 }
 
 #[cfg(test)]
@@ -1026,6 +1162,142 @@ mod tests {
         let pace = calendar_drain(&readings, NOW + 20 * day * HOUR);
 
         assert_pace(pace, 12, 13 * day * HOUR);
+    }
+
+    /// Returns the levels between which every cycle of `readings` fell.
+    fn levels(readings: &[Reading]) -> Vec<(u8, u8)> {
+        let cycles = cycles(readings).into_iter();
+        cycles.map(|cycle| (cycle.from, cycle.to)).collect()
+    }
+
+    #[test]
+    fn cycles_are_split_by_a_charge() {
+        let mut readings = over_hours(&[
+            (0, 90),
+            (50, 20),
+            (51, 20),
+            (52, 60),
+            (53, 100),
+            (60, 100),
+            (90, 70),
+        ]);
+        for charging in &mut readings[2..4] {
+            charging.power = PowerState::Charging;
+        }
+        readings[4].power = PowerState::Cable;
+
+        let cycle = Cycle {
+            start: NOW,
+            end: NOW + 51 * HOUR,
+            from: 90,
+            to: 20,
+            points: 70,
+            used: 0,
+            is_use_complete: false,
+            is_over: true,
+        };
+        // The time on the cable is not a part of the second one.
+        let last = Cycle {
+            start: NOW + 60 * HOUR,
+            end: NOW + 90 * HOUR,
+            from: 100,
+            to: 70,
+            points: 30,
+            is_over: false,
+            ..cycle
+        };
+        assert_eq!(cycles(&readings), [cycle, last]);
+    }
+
+    #[test]
+    fn cycles_are_split_by_a_large_rise_that_nobody_saw() {
+        for (rise, split) in [
+            (
+                &[(0, 60), (10, 40), (20, 80), (30, 70)][..],
+                &[(60, 40), (80, 70)][..],
+            ),
+            (
+                &[(0, 60), (10, 40), (20, 50), (30, 45)],
+                &[(60, 40), (50, 45)],
+            ),
+            (&[(0, 60), (10, 40), (20, 49), (30, 45)], &[(60, 45)]),
+            // Slowly, with a level that swings.
+            (
+                &[(0, 60), (10, 40), (11, 46), (12, 45), (13, 50), (20, 45)],
+                &[(60, 40), (50, 45)],
+            ),
+            // Small charges with use in between.
+            (
+                &[(0, 60), (10, 50), (11, 56), (20, 50), (21, 56), (30, 46)],
+                &[(60, 46)],
+            ),
+            // Unplugged for a moment only.
+            (
+                &[(0, 60), (10, 30), (11, 59), (12, 57), (13, 90), (14, 88)],
+                &[(60, 30), (90, 88)],
+            ),
+            // Nothing fell, or nothing is known.
+            (&[(0, 60), (10, 90), (20, 90)], &[(60, 60)][1..]),
+            (&[], &[(60, 60)][1..]),
+        ] {
+            assert_eq!(levels(&over_hours(rise)), split, "{rise:?}");
+        }
+    }
+
+    #[test]
+    fn cycle_adds_up_its_use_and_tells_whether_some_is_missing() {
+        let mut readings = falling(80, 20, 2);
+        let use_of = |readings: &[Reading]| {
+            let cycle = cycles(readings)[0];
+            (cycle.used / HOUR, cycle.points, cycle.is_use_complete)
+        };
+        assert_eq!(use_of(&readings), (40, 20, true));
+
+        // A tenth may be missing.
+        readings[5].used = None;
+        readings[6].used = None;
+        assert_eq!(use_of(&readings), (36, 20, true));
+        readings[7].used = None;
+        assert_eq!(use_of(&readings), (34, 20, false));
+    }
+
+    #[test]
+    fn cycle_with_times_that_go_back_takes_no_time() {
+        let mut readings = over_hours(&[(10, 60), (0, 40)]);
+        readings[1].time = NOW;
+
+        let cycle = cycles(&readings)[0];
+
+        assert_eq!(cycle.seconds(), 0);
+    }
+
+    #[test]
+    fn usual_days_is_the_median_for_a_full_battery() {
+        let cycle = |days: u64, points: u32, is_over: bool| Cycle {
+            start: NOW,
+            end: NOW + days * SECONDS_PER_DAY,
+            from: 100,
+            to: 0,
+            points,
+            used: 0,
+            is_use_complete: true,
+            is_over,
+        };
+
+        for (cycles, days) in [
+            (vec![], None),
+            (vec![cycle(4, 50, true)], None),
+            (vec![cycle(4, 50, true), cycle(4, 50, false)], None),
+            (vec![cycle(4, 50, true), cycle(4, 29, true)], None),
+            (vec![cycle(4, 50, true), cycle(5, 50, true)], Some(9.0)),
+            (
+                vec![cycle(4, 50, true), cycle(50, 50, true), cycle(3, 30, true)],
+                Some(10.0),
+            ),
+            (vec![cycle(0, 50, true), cycle(1, 80, true)], None),
+        ] {
+            assert_eq!(usual_days(&cycles), days, "{cycles:?}");
+        }
     }
 
     #[test]

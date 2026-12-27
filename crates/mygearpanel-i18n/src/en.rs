@@ -323,6 +323,11 @@ pub(crate) const EN: Strings = Strings {
     tray_exit: "Exit",
     tray_more,
     low_battery_title: "Low battery",
+    charge_cycles: "From charge to charge",
+    since,
+    days_long,
+    hours_in_use,
+    usually_lasts,
     charge_notice: "Notify when charged",
     charge_notice_off: "Off",
     charge_notice_at,
@@ -669,6 +674,30 @@ fn full_in(hours: u32) -> String {
 
 fn charged_to(day: &str, percent: u8) -> String {
     format!("{day}, to {percent}%")
+}
+
+fn since(day: &str) -> String {
+    format!("Since {day}")
+}
+
+fn days_long(days: u32) -> String {
+    match days {
+        0 => "Less than a day".to_owned(),
+        1 => "1 day".to_owned(),
+        _ => format!("{days} days"),
+    }
+}
+
+fn hours_in_use(hours: u32, is_complete: bool) -> String {
+    match (hours, is_complete) {
+        (0, _) => "less than 1 h of use".to_owned(),
+        (_, true) => format!("{hours} h of use"),
+        (_, false) => format!("at least {hours} h of use"),
+    }
+}
+
+fn usually_lasts(days: u32) -> String {
+    format!("A full battery usually lasts {}", days_long(days))
 }
 
 fn charge_notice_at(percent: u8) -> String {

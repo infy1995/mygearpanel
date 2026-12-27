@@ -520,7 +520,7 @@ fn battery_past(view: &DeviceView) -> Option<Msg> {
     };
     let mut power_after = power(is_charge);
     // From now back, so the last level is that of the device.
-    while time > NOW - 240 * HOUR {
+    while time > NOW - 30 * 24 * HOUR {
         let hour = time / HOUR % 24;
         let drain = if hour.is_multiple_of(3) { 3 } else { 2 };
         is_charge |= percent + drain > 100;

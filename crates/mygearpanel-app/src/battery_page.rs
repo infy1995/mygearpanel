@@ -3,14 +3,14 @@
 
 use mygearpanel_core::{Battery, Connection};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Banner, Card, Choices, Label, Switch};
-use mygearpanel_ui::{Element, Length, Space, TextRole};
+use mygearpanel_ui::widget::{Banner, Card, Choices, Label, ProgressBar, Switch};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::battery_chart::{BatteryRange, battery_chart};
 use crate::battery_history::{
-    ENOUGH_POINTS, Pace, Reading, calendar_drain, charging, drain, drain_progress, last_charge,
-    load_on_battery,
+    Cycle, ENOUGH_POINTS, Pace, Reading, calendar_drain, charging, cycles, drain, drain_progress,
+    last_charge, load_on_battery, usual_days,
 };
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::charged::{ChargeNotice, FULL};
@@ -20,6 +20,9 @@ use crate::setting_rows::{device_page, with_help};
 
 /// The levels in percent offered as the low one.
 const LOW_LEVELS: [u8; 4] = [10, 15, 20, 30];
+
+/// How many cycles are shown, with the one that goes on.
+const SHOWN_CYCLES: usize = 5;
 
 /// What the Battery tab shows besides the device.
 #[derive(Debug, Clone, Copy)]
@@ -46,7 +49,8 @@ pub(crate) fn battery_tab(
     let is_known = view.battery.is_some() || !readings.is_empty();
     let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
     let options = options_card(view, state.preferences, state.help, strings);
-    let cards = time.into_iter().chain([options]);
+    let cycles = state.past.and_then(|past| cycles_card(past, strings));
+    let cards = time.into_iter().chain(cycles).chain([options]);
     device_page(cards.collect(), notice)
 }
 
@@ -217,6 +221,96 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
             .spacing(Space::L),
         )
         .into()
+}
+
+/// Returns the card with how long each of the last charges lasted, once one did.
+fn cycles_card(past: &BatteryPast, strings: &Strings) -> Option<Element<Msg>> {
+    let cycles = cycles(&past.readings);
+    if !cycles.iter().any(|cycle| cycle.is_over) {
+        return None;
+    }
+    let rows = cycle_rows(&cycles, past.now);
+    let longest = rows.iter().map(|row| row.seconds).max().unwrap_or_default();
+    let rows = rows.iter().map(|row| cycle_row(row, longest, strings));
+    let rows = Element::column(rows.collect()).spacing(Space::M);
+    let mut card = Card::new().title(strings.charge_cycles).child(rows);
+    if let Some(days) = usual_days(&cycles) {
+        let usual = (strings.usually_lasts)(whole(days));
+        card = card.child(Label::new(usual).role(TextRole::Muted));
+    }
+    Some(card.into())
+}
+
+/// A cycle and how long it takes until now.
+#[derive(Debug, Clone, Copy)]
+struct CycleRow {
+    cycle: Cycle,
+    seconds: u64,
+}
+
+/// Returns the cycles that are shown, the newest first.
+fn cycle_rows(cycles: &[Cycle], now: u64) -> Vec<CycleRow> {
+    let newest = cycles.iter().rev().take(SHOWN_CYCLES);
+    newest
+        .map(|&cycle| CycleRow {
+            cycle,
+            seconds: if cycle.is_over {
+                cycle.seconds()
+            } else {
+                now.saturating_sub(cycle.start)
+            },
+        })
+        .collect()
+}
+
+/// Returns a cycle: since when, a bar as long as its part of the `longest` one,
+/// and how long it took. The one that goes on stands out.
+fn cycle_row(row: &CycleRow, longest: u64, strings: &Strings) -> Element<Msg> {
+    let CycleRow { cycle, seconds } = row;
+    let role = if cycle.is_over {
+        TextRole::Muted
+    } else {
+        TextRole::ControlSelected
+    };
+    let two_lines = |text: String, caption: String| {
+        Element::column(vec![
+            Label::new(text).role(role).into(),
+            Label::new(caption).role(TextRole::Caption).into(),
+        ])
+        .spacing(Space::Xs)
+    };
+    let start = Date::of(cycle.start).day_and_month(&strings.months);
+    let levels = format!("{}% → {}%", cycle.from, cycle.to);
+    #[expect(clippy::cast_precision_loss, reason = "a part of a bar needs no more")]
+    let bar = ProgressBar::new(*seconds as f32 / longest.max(1) as f32);
+    Element::row(vec![
+        two_lines((strings.since)(&start), levels)
+            .width_from_theme(|theme| theme.metrics.bar_name_width),
+        bar.into(),
+        two_lines(days_text(*seconds, strings), use_text(cycle, strings))
+            .width_from_theme(|theme| theme.metrics.bar_value_width),
+    ])
+    .spacing(Space::M)
+    .align(Align::Center)
+}
+
+/// Returns `seconds` in days.
+fn days_text(seconds: u64, strings: &Strings) -> String {
+    let days = if seconds < SECONDS_PER_DAY {
+        0
+    } else {
+        (seconds + SECONDS_PER_DAY / 2) / SECONDS_PER_DAY
+    };
+    (strings.days_long)(u32::try_from(days).unwrap_or(u32::MAX))
+}
+
+/// Returns how long the device was in use in `cycle`; empty if too little was measured.
+fn use_text(cycle: &Cycle, strings: &Strings) -> String {
+    let hours = u32::try_from((cycle.used + 1800) / 3600).unwrap_or(u32::MAX);
+    if cycle.used == 0 || hours == 0 && !cycle.is_use_complete {
+        return String::new();
+    }
+    (strings.hours_in_use)(hours, cycle.is_use_complete)
 }
 
 /// Returns a value below its name.
@@ -507,6 +601,76 @@ mod tests {
 
         assert_eq!(drain_text(&readings, strings), before);
         assert_ne!(before, strings.not_enough_data);
+    }
+
+    /// Returns a cycle that began so many days ago and took `days`.
+    fn cycle(ago: u64, days: u64) -> Cycle {
+        let start = NOW - ago * SECONDS_PER_DAY;
+        Cycle {
+            start,
+            end: start + days * SECONDS_PER_DAY,
+            from: 100,
+            to: 18,
+            points: 82,
+            used: 34 * 3600,
+            is_use_complete: true,
+            is_over: true,
+        }
+    }
+
+    #[test]
+    fn cycle_rows_are_the_newest_first_and_at_most_five() {
+        let mut cycles: Vec<Cycle> = (1..=6).rev().map(|week| cycle(7 * week, 6)).collect();
+        assert_eq!(cycle_rows(&cycles, NOW).len(), 5);
+        let last = cycles.last_mut().unwrap();
+        last.is_over = false;
+
+        let rows = cycle_rows(&cycles, NOW);
+
+        // The one that goes on lasts until now, and is the longest.
+        let days: Vec<u64> = rows
+            .iter()
+            .map(|row| row.seconds / SECONDS_PER_DAY)
+            .collect();
+        assert_eq!(days, [7, 6, 6, 6, 6]);
+        assert_eq!(rows[0].cycle.start, NOW - 7 * SECONDS_PER_DAY);
+    }
+
+    #[test]
+    fn cycles_card_is_only_there_after_a_cycle_that_is_over() {
+        let mut past = sample_past(SampleState::Connected);
+        let strings = Language::English.strings();
+        assert!(cycles_card(&past, strings).is_some());
+
+        past.readings.drain(..past.readings.len() - 10);
+
+        assert!(cycles_card(&past, strings).is_none());
+    }
+
+    #[test]
+    fn cycle_texts_name_days_and_hours() {
+        let (english, polish) = (Language::English.strings(), Language::Polish.strings());
+        for (hours, en, pl) in [
+            (23, "Less than a day", "Poniżej 1 dnia"),
+            (24, "1 day", "1 dzień"),
+            (47, "2 days", "2 dni"),
+            (120, "5 days", "5 dni"),
+        ] {
+            assert_eq!(days_text(hours * 3600, english), en);
+            assert_eq!(days_text(hours * 3600, polish), pl);
+        }
+        let mut cycle = cycle(7, 6);
+        assert_eq!(use_text(&cycle, polish), "34 h używania");
+        cycle.is_use_complete = false;
+        assert_eq!(use_text(&cycle, polish), "min. 34 h używania");
+        assert_eq!(use_text(&cycle, english), "at least 34 h of use");
+        // Too little was measured to tell anything.
+        for used in [0, 1200] {
+            cycle.used = used;
+            assert_eq!(use_text(&cycle, english), "");
+        }
+        cycle.is_use_complete = true;
+        assert_eq!(use_text(&cycle, english), "less than 1 h of use");
     }
 
     #[test]

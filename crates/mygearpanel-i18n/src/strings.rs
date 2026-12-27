@@ -697,6 +697,17 @@ pub struct Strings {
     /// Last line of the tray icon's tooltip when it has no room for every
     /// device, with how many are left out: "+2 more".
     pub tray_more: fn(usize) -> String,
+    /// Title of the card with how long each charge lasted: "From charge to charge".
+    pub charge_cycles: &'static str,
+    /// Since when one of them lasts, with a day: "Since 24 Dec".
+    pub since: fn(&str) -> String,
+    /// How long it lasted in days, 0 for less than one: "5 days".
+    pub days_long: fn(u32) -> String,
+    /// The hours of use in it, and whether all were measured: "34 h of use", "at
+    /// least 34 h of use".
+    pub hours_in_use: fn(u32, bool) -> String,
+    /// How many days it usually is: "A full battery usually lasts 7 days".
+    pub usually_lasts: fn(u32) -> String,
     /// Title of the low-battery notification: "Low battery".
     pub low_battery_title: &'static str,
     /// Title above the choices when a device is reported as charged: "Notify when
