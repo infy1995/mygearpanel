@@ -10,6 +10,7 @@
 //! 046d:40a9.polling_rate.wireless = 1000
 //! 046d:40a9.lift_off = low
 //! 0c45:80cc.stored_light = on wave 100 3 right rainbow
+//! 0c45:80cc.pairs_on = no
 //! 1038:22a1.custom_curve.game = 20000100c302...
 //! 1038:22a1.custom_curve.game.unfinished = yes
 //! ```
@@ -22,6 +23,8 @@
 //! kept as it is and written back on the next save. So is a known setting with a
 //! value that is not understood, e.g. the name of a newer version's effect, until
 //! the user changes that setting.
+//! `pairs_on` is not a setting: it is whether the pairs of keys were switched on or off when the
+//! keyboard told that last.
 //! `custom_curve` is the last equalizer curve of the user's own, for a headset that
 //! forgets it when a preset is chosen: a text of its driver, for the game sound
 //! (`game`) or the microphone (`mic`). It is `unfinished` while it is written
@@ -55,6 +58,9 @@ const SLEEP_NEVER: &str = "never";
 
 /// The name of a curve of the user's own, in the file.
 const CUSTOM_CURVE: &str = "custom_curve";
+/// The name of the line that tells whether the pairs of keys are switched on.
+const PAIRS_ON: &str = "pairs_on";
+
 /// The last part of the name of the line that a curve is unfinished.
 const UNFINISHED: &str = "unfinished";
 
@@ -154,6 +160,8 @@ pub struct SettingsStore {
     custom_curves: BTreeMap<String, String>,
     /// Those of them, by the same text, that the headset may have only in part.
     unfinished_curves: BTreeSet<String>,
+    /// Whether the pairs of keys are switched on, as each keyboard told last.
+    pairs_on: BTreeMap<DeviceKey, bool>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -288,6 +296,20 @@ impl SettingsStore {
         }
     }
 
+    /// Returns whether the pairs of keys of `device` are switched on, as it told last on
+    /// any connection, or `None` if it never told.
+    #[must_use]
+    pub fn pairs_on(&self, device: DeviceKey) -> Option<bool> {
+        self.pairs_on.get(&device).copied()
+    }
+
+    /// Remembers whether the pairs of keys of `device` are switched on. Returns whether
+    /// that is new.
+    pub fn set_pairs_on(&mut self, device: DeviceKey, are_on: bool) -> bool {
+        self.unknown_values.remove(&pairs_key(device));
+        self.pairs_on.insert(device, are_on) != Some(are_on)
+    }
+
     /// Renders the file text.
     fn to_text(&self) -> String {
         let mut text = String::new();
@@ -304,6 +326,10 @@ impl SettingsStore {
         }
         for key in &self.unfinished_curves {
             let _ = writeln!(text, "{key}.{UNFINISHED} = yes");
+        }
+        for (device, are_on) in &self.pairs_on {
+            let value = if *are_on { "yes" } else { "no" };
+            let _ = writeln!(text, "{} = {value}", pairs_key(*device));
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -346,6 +372,11 @@ fn entry_key(device: DeviceKey, kind: SettingKind, connection: Option<Connection
         key.push_str(connection_name(connection));
     }
     key
+}
+
+/// `0c45:80cc.pairs_on`
+fn pairs_key(device: DeviceKey) -> String {
+    format!("{device}.{PAIRS_ON}")
 }
 
 /// `1038:22a1.custom_curve.game`
@@ -422,6 +453,22 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
             store.set_curve_unfinished(device, equalizer, true);
             return Ok(());
         }
+    }
+    if *name == PAIRS_ON && rest.is_empty() {
+        let are_on = match value {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        };
+        if let Some(are_on) = are_on {
+            store.set_pairs_on(device, are_on);
+        } else {
+            store.pairs_on.remove(&device);
+            store
+                .unknown_values
+                .insert(pairs_key(device), value.to_owned());
+        }
+        return Ok(());
     }
     // Anything else may be written by a newer version: keep it.
     let known = kind_from_name(name).and_then(|kind| match rest {
@@ -602,6 +649,43 @@ mod tests {
 
         let (store, _) = parse(&text.replace(curve, ""));
         assert!(!store.is_curve_unfinished(headset, Equalizer::Game));
+    }
+
+    #[test]
+    fn switch_of_the_pairs_is_read_and_written_back() {
+        let keyboard = DeviceKey::new(0x0c45, 0x80cc);
+        for (value, are_on) in [("yes", true), ("no", false)] {
+            let text = format!("0c45:80cc.pairs_on = {value}\n");
+
+            let (mut store, errors) = parse(&text);
+
+            assert_eq!(errors, [""; 0]);
+            assert_eq!(store.pairs_on(keyboard), Some(are_on));
+            assert_eq!(store.pairs_on(KEY), None);
+            assert_eq!(store.to_text(), text);
+            assert!(!store.set_pairs_on(keyboard, are_on));
+            assert!(store.set_pairs_on(keyboard, !are_on));
+            assert_eq!(store.pairs_on(keyboard), Some(!are_on));
+        }
+    }
+
+    #[test]
+    fn switch_of_the_pairs_that_is_not_understood_stays_until_the_next_report() {
+        let keyboard = DeviceKey::new(0x0c45, 0x80cc);
+        let broken = "0c45:80cc.pairs_on = maybe\n";
+        let other = "0c45:80cc.pairs_on.usb = yes\n";
+        let text = format!("{broken}{other}");
+
+        let (mut store, errors) = parse(&text);
+
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(store.pairs_on(keyboard), None);
+        assert_eq!(store.to_text(), text);
+        // The last line wins, as for every other entry.
+        let (after, _) = parse(&format!("0c45:80cc.pairs_on = yes\n{text}"));
+        assert_eq!(after, store);
+        assert!(store.set_pairs_on(keyboard, false));
+        assert_eq!(store.to_text(), format!("0c45:80cc.pairs_on = no\n{other}"));
     }
 
     #[test]

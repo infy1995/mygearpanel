@@ -246,8 +246,7 @@ mod tests {
             for text in [
                 strings.function_snap_tap,
                 strings.setting_snap_tap,
-                strings.pairs_are_off,
-                strings.pairs_may_be_off,
+                strings.snap_tap_help,
                 strings.stored_keys_snap_tap_hint,
                 strings.open_snap_tap,
                 strings.pairs_may_stay_off,

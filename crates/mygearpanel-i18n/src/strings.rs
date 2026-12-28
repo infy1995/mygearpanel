@@ -169,10 +169,20 @@ pub struct Strings {
     pub pairs_not_read_asleep: &'static str,
     /// Of a pair that is stored on one of its keys only, or not the same on both.
     pub pair_stored_in_part: &'static str,
-    /// Note while the pairs are switched off on the keyboard itself.
-    pub pairs_are_off: &'static str,
-    /// Below a pair while it is not known whether the pairs are switched on.
-    pub pairs_may_be_off: &'static str,
+    /// All pairs are switched on, as the keyboard told last: "On".
+    pub snap_tap_on: &'static str,
+    /// The same when they are switched off: "Off".
+    pub snap_tap_off: &'static str,
+    /// The same when it never told: "Not known yet".
+    pub snap_tap_not_known: &'static str,
+    /// Below "Off", with the shortcut: "Press Fn+S to switch it on."
+    pub press_to_switch_on: fn(&str) -> String,
+    /// Below "On", with the shortcut.
+    pub press_to_switch_off: fn(&str) -> String,
+    /// Below "Not known yet", with the shortcut. Nothing is wrong.
+    pub press_to_know: fn(&str) -> String,
+    /// In place of these when no key with Fn has the function any more.
+    pub snap_tap_without_key: &'static str,
     /// The left one of two keys with this name: "Left Ctrl".
     pub left_key: fn(&str) -> String,
     /// The right one of two keys with this name: "Right Ctrl".

@@ -3,12 +3,12 @@
 //! and which waiting change of them takes the place of another. When they are read: see
 //! the `stored_tables` module.
 
-use mygearpanel_core::{Connection, KeyLayer, KeyPair, PartId};
+use mygearpanel_core::{KeyLayer, KeyPair, PartId};
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
 use super::stored_tables::Table;
-use super::{DeviceFailure, Environment, FailedAction, FailureReason, Msg, Slot, Worker, outcome};
+use super::{DeviceFailure, Environment, FailedAction, FailureReason, Msg, Worker, outcome};
 use crate::settings_store::DeviceKey;
 
 /// A change of the pairs of keys that a keyboard stores.
@@ -31,20 +31,15 @@ impl PairChange {
     }
 }
 
-impl Slot {
-    /// Returns whether its pairs are switched on, if it has told that over `connection`:
-    /// on another one they may have been switched since then.
-    pub(super) fn pairs_on_over(&self, connection: Connection) -> Option<bool> {
-        self.pairs_on.filter(|_| self.connection == connection)
-    }
-}
-
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
-    /// Takes over whether the pairs of the device in slot `index` are switched on, as it
-    /// has told. It cannot be asked for that.
+    /// Remembers whether the pairs of the device in slot `index` are switched on, as it has
+    /// told. It cannot be asked for that, so what it told last counts on every connection and
+    /// after a restart.
     pub(super) fn take_pairs_on(&mut self, index: usize, are_on: bool) {
-        self.slots[index].pairs_on = Some(are_on);
-        self.publish();
+        if self.store.set_pairs_on(self.slots[index].key, are_on) {
+            self.schedule_save();
+            self.publish();
+        }
     }
 
     /// Queues `change`. It takes the place of the newest waiting one that is about any

@@ -429,8 +429,9 @@ pub struct DeviceView {
     /// The pairs of keys that it stores, as they were read last; `None`: they are not
     /// known, which is not the same as no pairs.
     pub key_pairs: Option<KeyPairs>,
-    /// Whether its pairs of keys are switched on, as it told last on this connection
-    /// ([`DeviceEvent::PairsSwitched`]); `None`: it has not told.
+    /// Whether its pairs of keys are switched on, as it told last, on whatever
+    /// connection ([`DeviceEvent::PairsSwitched`]); `None`: it has never told. They may have
+    /// been switched since then where the app could not hear it.
     pub pairs_on: Option<bool>,
     /// What its keys do on each layer, as it stores it and as it was read last. A layer
     /// that is missing is not known.
@@ -1146,8 +1147,6 @@ struct Slot {
     key_colors: Option<KeyColors>,
     /// The pairs of its keys that it stores, as they were read last.
     key_pairs: Option<KeyPairs>,
-    /// Whether these are switched on, as it told last on this connection.
-    pairs_on: Option<bool>,
     /// What its keys do on each layer, as it stores it and as it was read last.
     stored_keys: BTreeMap<KeyLayer, StoredKeys>,
     /// How many reads of each table that it stores failed in a row. The report that the
@@ -1255,7 +1254,6 @@ impl Slot {
             self.connection = device.connection();
             self.access = SettingsAccess::of(device.as_ref());
             self.connected = false;
-            self.pairs_on = None;
             self.battery = self.battery.map(|battery| Battery {
                 charging: false,
                 ..battery
@@ -2673,7 +2671,6 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             battery: known_battery(battery.as_ref(), old.and_then(|old| old.battery)),
             key_colors: old.and_then(|old| old.key_colors.clone()),
             key_pairs: old.and_then(|old| old.key_pairs.clone()),
-            pairs_on: old.and_then(|old| old.pairs_on_over(device.connection())),
             stored_keys: old.map_or_default(|old| old.stored_keys.clone()),
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
@@ -3247,7 +3244,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 battery: slot.battery,
                 key_colors: slot.key_colors.clone(),
                 key_pairs: slot.key_pairs.clone(),
-                pairs_on: slot.pairs_on,
+                pairs_on: self.store.pairs_on(slot.key),
                 stored_keys: slot.stored_keys.clone(),
             })
             .collect();

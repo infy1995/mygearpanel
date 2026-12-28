@@ -243,6 +243,8 @@ returned by `Device::keyboard_layout`:
   `Device::separate_keys`. A key that does something else already is `KeyPairs::taken`, never
   overwritten. The keys are read again right before every write; if they are not what they were,
   they are not written and the outcome is `TableOutcome::ChangedMeanwhile`, not an error.
+  When the user switches all pairs on or off on the keyboard, report `DeviceEvent::PairsSwitched`. The app
+  remembers it and shows it on the tab "Snap Tap"; without that report it says "Not known yet" there.
 - A keyboard that stores what its keys do says what can be chosen in `Capabilities::stored_keys` and
   implements `Device::stored_keys` and `Device::change_key`. A change touches one key and only if it
   still does what the page showed (`KeyChange::seen`). What the driver does not know is
@@ -359,7 +361,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
 | a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |
-| pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |
+| pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. Its header shows whether the pairs are switched on, from `DeviceEvent::PairsSwitched`. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |
 | a debounce level | `debounce_card` in `keyboard_page.rs`, on the tab "Device"; set `Capabilities::debounce_levels` |
 | DPI | the DPI card in `mouse_page.rs` |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |

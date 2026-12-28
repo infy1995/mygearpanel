@@ -6,26 +6,29 @@
 
 use std::time::Duration;
 
-use mygearpanel_core::{KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId};
+use mygearpanel_core::{
+    KeyPair, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart, PairRule, PartId, StoredWork,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Label, PairExample, PairScene, PairTexts, Span, SpanRow, Tile, Tiles,
+    Button, Card, Icon, IconTone, Label, PairExample, PairScene, PairTexts, Span, SpanRow, Tile,
+    Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::devices::{DeviceView, PairChange};
 use crate::key_actions::key_parts;
-use crate::key_names::{full_name, is_typing_key, key_part};
+use crate::key_names::{full_name, is_typing_key, key_part, name_after};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
     settings_notice,
 };
 use crate::pair_pick::{NewPair, PairPick, PairsMsg, PickedKeys, ShownPair, ShownPairs};
 use crate::scan_codes::scan_code_of;
-use crate::setting_rows::{centered, device_page, muted, warning};
-use crate::stored_works::stored_keys_of;
+use crate::setting_rows::{centered, device_page, muted, titled_row, warning};
+use crate::stored_works::{ShownWorks, stored_keys_of};
 
 /// The rules in the order of their tiles.
 const RULES: [PairRule; 4] = [
@@ -46,6 +49,9 @@ const EXAMPLE_TIME: Duration = Duration::from_millis(1400);
 /// How much longer the first half of a picture is in the example.
 const EXAMPLE_PART: f32 = 2.0;
 
+/// What switches all pairs on and off from the factory.
+const FACTORY_SWITCH: &str = "Fn+S";
+
 /// What the tab shows besides what the keyboard reports.
 #[derive(Debug, Clone)]
 pub(crate) struct SnapTapState {
@@ -53,6 +59,8 @@ pub(crate) struct SnapTapState {
     pub pairs: Option<ShownPairs>,
     /// Which of them is shown, and what is picked for a new one.
     pub pick: PairPick,
+    /// What the keys do without Fn and with it, each once it is read.
+    pub works: [Option<ShownWorks>; 2],
     /// The number of the example to play, if the user asked for one of the pair that is
     /// shown.
     pub example: Option<u64>,
@@ -82,14 +90,12 @@ pub(crate) fn snap_tap_tab(
         layout,
         pairs: state.pairs.as_ref(),
         pick: state.pick,
+        works: &state.works,
         help: tab.help,
         strings,
     });
     let cards = page.iter().map(PairsPage::card).collect();
-    let notice = settings_notice(view, tab.app_runs, strings).or_else(|| {
-        let are_off = state.pairs.is_some() && view.pairs_on == Some(false);
-        are_off.then(|| Banner::note(strings.pairs_are_off))
-    });
+    let notice = settings_notice(view, tab.app_runs, strings);
     let replay = state.example.map(|number| Replay {
         number,
         length: EXAMPLE_TIME,
@@ -179,6 +185,15 @@ fn working_half(rule: PairRule, earlier: usize) -> Vec<(usize, f32, f32)> {
     works
 }
 
+/// Returns the key that switches all pairs on and off by `works`: the one that does it from the
+/// factory, if it still does.
+fn switching_key(works: &ShownWorks) -> Option<&'static KeyboardPart> {
+    let switch = KeyWork::Keyboard(KeyboardFunction::SwitchPairs);
+    let keys = works.working().filter(|&(_, work)| work == switch);
+    let key = keys.min_by_key(|(part, _)| works.stored(part.id) != StoredWork::Default);
+    key.map(|(part, _)| part)
+}
+
 /// Everything the card is made from.
 #[derive(Clone, Copy)]
 struct PairsPage<'a> {
@@ -187,6 +202,7 @@ struct PairsPage<'a> {
     /// `None` until they are read.
     pairs: Option<&'a ShownPairs>,
     pick: PairPick,
+    works: &'a [Option<ShownWorks>; 2],
     help: Option<HelpTopic>,
     strings: &'static Strings,
 }
@@ -204,7 +220,13 @@ impl PairsPage<'_> {
         let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
         let title = Label::new(self.strings.snap_tap_title).role(TextRole::SectionTitle);
         let title = Element::row(vec![title.into(), help.into()]).spacing(Space::Xs);
-        let card = Card::new().child(title.align(Align::Center));
+        let title = titled_row(vec![
+            title.align(Align::Center),
+            Element::spacer(),
+            self.switch_sign(),
+        ]);
+        let head = Element::column(vec![title, self.switch_line()]).spacing(Space::Xs);
+        let card = Card::new().child(head);
         let Some(pairs) = self.pairs else {
             return card.child(self.not_read()).into();
         };
@@ -233,6 +255,63 @@ impl PairsPage<'_> {
                 .room_for(vec![self.stored_pair(shown)]),
         };
         card.child(shown).into()
+    }
+
+    /// Returns whether all pairs are switched on, as the keyboard told last. It is no
+    /// button: only the keyboard switches them.
+    fn switch_sign(&self) -> Element<Msg> {
+        let strings = self.strings;
+        let (glyph, tone, text) = match self.view.pairs_on {
+            Some(true) => (Glyph::CHECK, IconTone::Accent, strings.snap_tap_on),
+            Some(false) => (Glyph::WARNING, IconTone::Warning, strings.snap_tap_off),
+            None => return muted(strings.snap_tap_not_known),
+        };
+        let icon = Icon::new(glyph).tone(tone);
+        titled_row(vec![icon.into(), Label::new(text).into()])
+    }
+
+    /// Returns how the pairs are switched. It is as tall in every state.
+    fn switch_line(&self) -> Element<Msg> {
+        let strings = self.strings;
+        let key = self.switch_key();
+        let with_key = |text: fn(&str) -> String| {
+            let line = key.as_deref().map(text);
+            line.unwrap_or_else(|| strings.snap_tap_without_key.to_owned())
+        };
+        let texts = [
+            strings.press_to_switch_on,
+            strings.press_to_switch_off,
+            strings.press_to_know,
+        ];
+        let [turn_on, turn_off, know] = texts.map(with_key);
+        let line = match self.view.pairs_on {
+            Some(true) => muted(&turn_off),
+            Some(false) => Label::new(turn_on.as_str()).into(),
+            // The keyboard would not tell it on this connection.
+            None if !self.view.takes_settings => muted(&know).only_place(),
+            None => muted(&know),
+        };
+        line.room_for(
+            [turn_on, turn_off, know]
+                .iter()
+                .map(|it| muted(it))
+                .collect(),
+        )
+    }
+
+    /// Returns the key that switches the pairs, as far as is known: `Fn+S` from the
+    /// factory, `None` if no key with Fn does it any more.
+    fn switch_key(&self) -> Option<String> {
+        let [plain, with_fn] = self.works;
+        let Some(with_fn) = with_fn else {
+            return Some(FACTORY_SWITCH.to_owned());
+        };
+        if let Some(part) = switching_key(with_fn) {
+            let name = name_after(self.layout, part, self.strings);
+            return Some(format!("Fn+{name}"));
+        }
+        let part = switching_key(plain.as_ref()?)?;
+        Some(full_name(self.layout, part, self.strings))
     }
 
     /// Returns why no pair can be shown yet.
@@ -354,20 +433,10 @@ impl PairsPage<'_> {
         Element::column(rows).spacing(Space::M)
     }
 
-    /// Returns what a stored pair does. It is as tall in every state of the keyboard.
+    /// Returns what a stored pair does.
     fn stored_pair(&self, ShownPair { keys, rule }: ShownPair) -> Element<Msg> {
-        let hint = muted(self.strings.pairs_may_be_off);
-        Element::column(vec![
-            self.pair(keys, rule),
-            warning(self.strings.pair_warning),
-            // After Fn+S the page knows whether they are off.
-            if self.view.pairs_on.is_none() {
-                hint
-            } else {
-                hint.only_place()
-            },
-        ])
-        .spacing(Space::M)
+        let warning = warning(self.strings.pair_warning);
+        Element::column(vec![self.pair(keys, rule), warning]).spacing(Space::M)
     }
 
     /// Returns the scene of the pair of `keys` and beside it the choices, with `rule`

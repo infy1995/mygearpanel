@@ -715,7 +715,7 @@ fn exit_during_a_change_of_a_pair_counts_the_time_of_that_change() {
 }
 
 #[test]
-fn switch_of_the_pairs_is_known_from_its_report_until_another_connection() {
+fn switch_of_the_pairs_is_known_from_its_report_on_every_connection() {
     let dir = TempDir::new("pairs-switch");
     let (mut harness, state) = pair_harness(&dir, Connection::Wireless, &[]);
     assert_eq!(harness.sleeper_view().pairs_on, None);
@@ -743,16 +743,16 @@ fn switch_of_the_pairs_is_known_from_its_report_until_another_connection() {
     let expected = (Some(Connection::Wireless), Some(false));
     assert_eq!((view.connection, view.pairs_on), expected);
 
-    // Nobody knows whether it was switched on the way to the cable.
+    // It is the same keyboard on the cable.
     harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &state)]);
     harness.device_arrives_at(Duration::from_secs(30));
     let view = harness.sleeper_view();
-    let expected = (Some(Connection::Wired), None);
+    let expected = (Some(Connection::Wired), Some(false));
     assert_eq!((view.connection, view.pairs_on), expected);
 }
 
 #[test]
-fn switch_of_the_pairs_is_not_known_when_a_silent_keyboard_has_moved() {
+fn switch_of_the_pairs_is_known_when_a_silent_keyboard_has_moved() {
     let dir = TempDir::new("pairs-moved");
     let (mut harness, state) = pair_harness(&dir, Connection::Wired, &[]);
     report(&state, DeviceEvent::PairsSwitched(false));
@@ -767,7 +767,51 @@ fn switch_of_the_pairs_is_not_known_when_a_silent_keyboard_has_moved() {
     harness.device_arrives_at(Duration::from_secs(20));
 
     let view = harness.sleeper_view();
-    let expected = (Connection::Wireless, None, None);
+    let expected = (Connection::Wireless, None, Some(false));
     let shown = (view.last_connection, view.connection, view.pairs_on);
     assert_eq!(shown, expected);
+}
+
+#[test]
+fn switch_of_the_pairs_is_known_after_a_restart_and_only_a_report_changes_it() {
+    let dir = TempDir::new("pairs-restart");
+    let (mut harness, state) = pair_harness(&dir, Connection::Wireless, &[latest(A, D)]);
+    report(&state, DeviceEvent::PairsSwitched(false));
+    harness.turn_at_second(1);
+    // A write does not switch the pairs, and neither does one that fails.
+    harness.look_at_pairs(true, 2);
+    harness.send_at([command(set(W, S))], 3);
+    state.lock().unwrap().key_pair_error = Some(Error::Timeout);
+    harness.send_at([command(separate(A, D))], 4);
+    assert_eq!(harness.sleeper_view().pairs_on, Some(false));
+    harness.worker.finish();
+
+    let store = SettingsStore::load(&dir.file()).content;
+    state.lock().unwrap().key_pair_error = None;
+    let mut harness = Harness::new(&dir.file(), store);
+    harness.will_find(vec![FakeSleeper::boxed(Connection::Wired, &state)]);
+    harness.worker.start(harness.start);
+    harness.turn_at(Duration::ZERO);
+
+    assert_eq!(harness.sleeper_view().pairs_on, Some(false));
+    report(&state, DeviceEvent::PairsSwitched(true));
+    harness.turn_at_second(1);
+    assert_eq!(harness.sleeper_view().pairs_on, Some(true));
+}
+
+#[test]
+fn same_report_of_the_switch_again_writes_nothing() {
+    let dir = TempDir::new("pairs-same");
+    let (mut harness, state) = pair_harness(&dir, Connection::Wireless, &[]);
+    report(&state, DeviceEvent::PairsSwitched(true));
+    harness.turn_at_second(1);
+    harness.turn_at_second(2);
+    let saved = std::fs::read_to_string(dir.file()).unwrap();
+    assert!(saved.contains(".pairs_on = yes"), "{saved}");
+    assert_eq!(harness.worker.save_due, None);
+
+    report(&state, DeviceEvent::PairsSwitched(true));
+    harness.turn_at_second(3);
+
+    assert_eq!(harness.worker.save_due, None);
 }

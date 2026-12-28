@@ -509,9 +509,13 @@ still to be done by hand.
       Double-click it: only one pair goes. Double-click "Cancel" of a new pair: no pair goes.
       With "Animation effects" off in Windows no example is played, and the ball jumps. Restart
       MyGearPanel: the pairs are the same. Do one pair on the cable too.
-    - *Pairs, Fn+S.* With a stored pair in view, a line says that Fn+S switches Snap Tap on and
-      off, out of the box. Press Fn+S: within a second a note says that Snap Tap is off, and it is. Press
-      it again: the note is gone, and the pair works.
+    - *Pairs, Fn+S.* Before Fn+S was ever pressed the tab "Snap Tap" says "Not known yet" on the right
+      of the title and that Fn+S shows it. Press Fn+S: within a second it says "On" or "Off", and the pair
+      does the same. Press it again: the other one. Restart MyGearPanel, and move the switch to the
+      cable: the state stays. On the cable press Fn+S and note whether the sign follows. With "Off"
+      a pair can still be added, changed and separated. Put "Snap Tap on or off" on Fn+G and "Nothing" on
+      Fn+S in the tab "Keys": the line names Fn+G. Take it off Fn+G too: the line says that no key with
+      Fn has it. Put both back to "Default".
     - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
       is back, a message says that it failed, and the pairs stay in view, muted. Press a key:
       they are read again and can be changed. Start MyGearPanel while the keyboard sleeps:

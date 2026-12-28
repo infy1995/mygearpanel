@@ -2543,6 +2543,7 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     SnapTapState {
         pairs,
         pick: model.pair_pick,
+        works: [KeyLayer::Plain, KeyLayer::WithFn].map(|layer| shown_works(model, view, layer)),
         example: example.map(|example| example.number),
     }
 }

@@ -51,7 +51,9 @@ pub(crate) const PL: Strings = Strings {
     snap_tap_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
                      żaden. W grach pozwala to szybciej zmienić kierunek. Inni nazywają to \
                      SOCD. Żeby zrobić własną parę, kliknij „Nowa para”, a potem dwa \
-                     klawisze.",
+                     klawisze. Klawiatura mówi, czy Snap Tap jest włączony, tylko w chwili \
+                     przełączenia, więc stan tutaj jest błędny, jeśli przełączono go przy \
+                     zamkniętym MyGearPanel.",
     no_key_pairs: "Nie ma jeszcze par. Na początek dobre są klawisze ruchu w lewo i w prawo.",
     key_pair,
     while_both_are_held: "Gdy trzymasz oba, działa:",
@@ -77,8 +79,13 @@ pub(crate) const PL: Strings = Strings {
                             klawiaturę.",
     pair_stored_in_part: "Ta para zapisała się tylko częściowo. Rozłącz klawisze i połącz je \
                           jeszcze raz.",
-    pairs_are_off: "Snap Tap jest wyłączony na klawiaturze. Fabrycznie włącza go Fn+S.",
-    pairs_may_be_off: "Nie działa? Fabrycznie Snap Tap włącza i wyłącza Fn+S.",
+    snap_tap_on: "Włączony",
+    snap_tap_off: "Wyłączony",
+    snap_tap_not_known: "Jeszcze nieznany",
+    press_to_switch_on,
+    press_to_switch_off,
+    press_to_know,
+    snap_tap_without_key: "Żaden klawisz z Fn go nie przełącza. Możesz nadać tę funkcję w zakładce „Klawisze”.",
     left_key,
     right_key,
     debounce: "Filtr drgań",
@@ -834,6 +841,18 @@ fn pair_gets(key: &str) -> String {
 
 fn pair_gets_both(first: &str, second: &str) -> String {
     format!("Gra dostaje {first} i {second}")
+}
+
+fn press_to_switch_on(shortcut: &str) -> String {
+    format!("Naciśnij {shortcut}, żeby włączyć.")
+}
+
+fn press_to_switch_off(shortcut: &str) -> String {
+    format!("Naciśnij {shortcut}, żeby wyłączyć.")
+}
+
+fn press_to_know(shortcut: &str) -> String {
+    format!("Naciśnij {shortcut}, a zobaczysz tu, czy jest włączony.")
 }
 
 fn pair_always(key: &str) -> String {

@@ -49,7 +49,8 @@ pub(crate) const EN: Strings = Strings {
     snap_tap_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
                      or neither. In games this lets you change direction faster. Others \
                      call it SOCD. For a pair of your own click \"New pair\" and then two \
-                     keys.",
+                     keys. The keyboard tells whether Snap Tap is on only when it is switched, so the \
+                     state here is wrong if you switched it while MyGearPanel was closed.",
     no_key_pairs: "No pairs yet. The keys for left and right are a good first one.",
     key_pair,
     while_both_are_held: "While you hold both, this works:",
@@ -74,9 +75,13 @@ pub(crate) const EN: Strings = Strings {
     pairs_not_read_asleep: "The pairs were not read yet. Press a key to wake the keyboard.",
     pair_stored_in_part: "This pair was stored only in part. Separate the keys, then pair them \
                           again.",
-    pairs_are_off: "Snap Tap is switched off on the keyboard. Out of the box, Fn+S switches it \
-                    on.",
-    pairs_may_be_off: "No effect? Out of the box, Fn+S switches Snap Tap on and off.",
+    snap_tap_on: "On",
+    snap_tap_off: "Off",
+    snap_tap_not_known: "Not known yet",
+    press_to_switch_on,
+    press_to_switch_off,
+    press_to_know,
+    snap_tap_without_key: "No key with Fn switches it. You can give one this function on the tab \"Keys\".",
     left_key,
     right_key,
     debounce: "Debounce",
@@ -825,6 +830,18 @@ fn pair_gets(key: &str) -> String {
 
 fn pair_gets_both(first: &str, second: &str) -> String {
     format!("The game gets {first} and {second}")
+}
+
+fn press_to_switch_on(shortcut: &str) -> String {
+    format!("Press {shortcut} to switch it on.")
+}
+
+fn press_to_switch_off(shortcut: &str) -> String {
+    format!("Press {shortcut} to switch it off.")
+}
+
+fn press_to_know(shortcut: &str) -> String {
+    format!("Press {shortcut} and you will see here whether it is on.")
 }
 
 fn pair_always(key: &str) -> String {

@@ -156,7 +156,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
     `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-example`,
     `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
-    `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
+    `keyboard-snap-tap-on`, `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
     `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`;
     `--tab <number>` picks the tab, `--size 880x520` and
@@ -351,7 +351,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
   by a newer one for the same two keys. The page (`snap_tap_page.rs`) shows what was read with the
   changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the pair on the page follows
-  that. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
+  that. Whether all pairs are switched on is only told when that changes (`DeviceEvent::PairsSwitched`),
+  so the last report is remembered in `settings.ini` (`pairs_on`) for the keyboard on every connection.
+  It is shown and never sent. The page names the key that switches them if what the keys do with Fn
+  was read already, and reads nothing for it. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
   layer, without Fn and with it, and only the layer that the page shows is read; after a taken change
   (`Command::ChangeStoredKey`) its layer is read once, also if it is hidden by then. A waiting change
   is replaced only by a newer one of the same key and layer, if no pair with that key waits between

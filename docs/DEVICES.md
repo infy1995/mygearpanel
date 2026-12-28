@@ -179,7 +179,10 @@ Choosing plays an example, and the choice is stored in the keyboard. For another
 "New pair" and then two keys on the drawing. It has room for 40 pairs,
 and a key can be in one. Fn, the four keys above the number pad and a key that does something
 else cannot be paired. Fn+S, unless you change it, switches all pairs off and on. The keyboard tells
-that only at that moment, so until then the page does not know it. Some games and tournaments
+that only at that moment and cannot be asked, so the page shows what it told last ("On", "Off"), and
+"Not known yet" until the first time. MyGearPanel remembers it, also after a restart and on another
+connection. It is wrong when you switched them while MyGearPanel was closed or on another computer,
+until you press Fn+S again. Two keyboards of this model on one computer share what is remembered. Some games and tournaments
 forbid such pairs. The pairs are read when the tab is opened.
 
 The tab "Device" has the debounce level: a worn switch can report one press twice, and a higher

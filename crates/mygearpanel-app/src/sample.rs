@@ -185,6 +185,8 @@ pub enum SampleState {
     KeyboardSnapTapNewPair,
     /// The same keyboard asleep, before its pairs of keys were read.
     KeyboardSnapTapNotRead,
+    /// The keyboard of `KeyboardSnapTap` with its pairs switched on by Fn+S.
+    KeyboardSnapTapOn,
     /// The same keyboard with its pairs switched off by Fn+S.
     KeyboardSnapTapOff,
     /// The same keyboard with Caps Lock picked, which presses Ctrl + Shift + Esc.
@@ -209,7 +211,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -254,6 +256,7 @@ impl SampleState {
         Self::KeyboardSnapTapNone,
         Self::KeyboardSnapTapNewPair,
         Self::KeyboardSnapTapNotRead,
+        Self::KeyboardSnapTapOn,
         Self::KeyboardSnapTapOff,
         Self::KeyboardKeys,
         Self::KeyboardKeysChoosing,
@@ -314,6 +317,7 @@ impl SampleState {
             Self::KeyboardSnapTapNone => "keyboard-snap-tap-none",
             Self::KeyboardSnapTapNewPair => "keyboard-snap-tap-new-pair",
             Self::KeyboardSnapTapNotRead => "keyboard-snap-tap-not-read",
+            Self::KeyboardSnapTapOn => "keyboard-snap-tap-on",
             Self::KeyboardSnapTapOff => "keyboard-snap-tap-off",
             Self::KeyboardKeys => "keyboard-keys",
             Self::KeyboardKeysChoosing => "keyboard-keys-choosing",
@@ -409,16 +413,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::NotConnected => mouse.connection = None,
         SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
-        SampleState::HeadsetAttention => {
-            let mut headset = headset_with_settings();
-            headset.battery = Battery::new(15, false).ok();
-            for setting in &mut headset.settings {
-                if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
-                    *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
-                }
-            }
-            return vec![headset];
-        }
+        SampleState::HeadsetAttention => return vec![headset_that_needs_attention()],
         SampleState::HeadsetOff => {
             let mut headset = headset_with_settings();
             headset.connection = None;
@@ -489,6 +484,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardSnapTapExample
         | SampleState::KeyboardSnapTapNewPair => return vec![keyboard_with_pairs(None)],
         SampleState::KeyboardSnapTapNone => return vec![keyboard_without_pairs()],
+        SampleState::KeyboardSnapTapOn => return vec![keyboard_with_pairs(Some(true))],
         SampleState::KeyboardSnapTapOff => return vec![keyboard_with_pairs(Some(false))],
         SampleState::KeyboardKeys
         | SampleState::KeyboardKeysChoosing
@@ -501,6 +497,18 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
     }
     vec![mouse]
+}
+
+/// Returns the headset with a low battery and its microphone muted.
+fn headset_that_needs_attention() -> DeviceView {
+    let mut headset = headset_with_settings();
+    headset.battery = Battery::new(15, false).ok();
+    for setting in &mut headset.settings {
+        if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
+            *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+        }
+    }
+    headset
 }
 
 /// Returns the keyboard that stores its keys, with a shortcut of the user on Fn+G.
@@ -591,6 +599,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         | SampleState::KeyboardSnapTapHeld
         | SampleState::KeyboardSnapTapExample
         | SampleState::KeyboardSnapTapNone
+        | SampleState::KeyboardSnapTapOn
         | SampleState::KeyboardSnapTapOff
         | SampleState::KeyboardSnapTapNotRead => return vec![Msg::SelectTab(SNAP_TAP_TAB)],
         SampleState::KeyboardKeys | SampleState::KeyboardKeysHeld => {

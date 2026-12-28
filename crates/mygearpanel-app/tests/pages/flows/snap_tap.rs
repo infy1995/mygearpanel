@@ -4,16 +4,20 @@ use std::time::Duration;
 
 use mygearpanel_app::devices::PairChange;
 use mygearpanel_app::pair_pick::{PairPick, PairsMsg};
-use mygearpanel_core::{HalfPair, KeyPair, KeyPairs, PairRule};
+use mygearpanel_core::{
+    Connection, HalfPair, KeyLayer, KeyPair, KeyPairs, KeyWork, KeyboardFunction, MediaKey,
+    PairRule, StoredKeys, StoredWork,
+};
 use mygearpanel_ui::{HeldKey, ScanCode};
 
 use super::*;
 
-/// The numbers of A, B, D and F.
+/// The numbers of A, B, D, F and S.
 const A: PartId = PartId(4);
 const B: PartId = PartId(5);
 const D: PartId = PartId(7);
 const F: PartId = PartId(9);
+const S: PartId = PartId(22);
 
 /// The place of the tab.
 const SNAP_TAP_TAB: usize = 2;
@@ -344,7 +348,11 @@ fn double_click_on_separate_separates_one_pair() {
 fn double_click_on_a_rule_of_a_new_pair_stores_that_rule() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    let small = WINDOWS[0];
+    // So high that the shorter page after the choice has its tiles one row higher.
+    let small = Size {
+        height: 620.0,
+        ..WINDOWS[0]
+    };
     app.program.resize(small, &mut app.canvas);
     app.click(strings.new_pair);
     click_key(&mut app, "B");
@@ -493,41 +501,129 @@ fn shift_on_the_right(app: &TestApp) -> Point {
     calls.max_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
 }
 
-#[test]
-fn what_fn_and_s_did_to_the_pairs_is_told() {
-    let mut app = app_with(&keyboard());
+/// Returns the signs of the switch that are shown: on, off, not known.
+fn signs(app: &TestApp) -> [bool; 3] {
     let strings = app.strings();
-    let switched = |on| {
+    [
+        strings.snap_tap_on,
+        strings.snap_tap_off,
+        strings.snap_tap_not_known,
+    ]
+    .map(|sign| app.shows(sign))
+}
+
+#[test]
+fn state_of_the_switch_is_a_sign_with_the_key_that_changes_it() {
+    let states = [
+        (None, [false, false, true]),
+        (Some(true), [true, false, false]),
+        (Some(false), [false, true, false]),
+    ];
+    for (pairs_on, expected) in states {
         let keyboard = DeviceView {
-            pairs_on: on,
+            pairs_on,
             ..keyboard()
         };
-        Msg::DevicesChanged(vec![keyboard])
+        let mut app = app_with(&keyboard);
+        let strings = app.strings();
+        let line = match pairs_on {
+            Some(true) => strings.press_to_switch_off,
+            Some(false) => strings.press_to_switch_on,
+            None => strings.press_to_know,
+        }("Fn+S");
+        let is_told = |app: &TestApp| signs(app) == expected && app.shows(&line);
+
+        assert!(is_told(&app), "{pairs_on:?}");
+        for sign in [
+            strings.snap_tap_on,
+            strings.snap_tap_off,
+            strings.snap_tap_not_known,
+        ] {
+            assert_eq!(app.clickables(sign), [], "no control");
+        }
+        // Everything can be changed in every state, and that does not change it.
+        app.click(strings.pair_neither);
+        let change = PairChange::Set(pair(A, D, PairRule::Neither));
+        assert_eq!(asked(&mut app), [change]);
+        assert!(is_told(&app));
+        refuse(&mut app, change);
+        assert!(is_told(&app));
+        app.click(strings.new_pair);
+        assert!(is_told(&app) && has_drawing(&app));
+        // It sleeps.
+        app.worker(Msg::DevicesChanged(vec![DeviceView {
+            connection: None,
+            ..keyboard
+        }]));
+        assert!(is_told(&app));
+    }
+}
+
+#[test]
+fn state_of_the_switch_is_told_also_without_a_pair_and_before_they_are_read() {
+    let mut empty = keyboard_with(|stored| stored.pairs.clear());
+    empty.pairs_on = Some(false);
+    let unread = DeviceView {
+        key_pairs: None,
+        ..empty.clone()
     };
-    let says = |app: &TestApp| {
-        [
-            app.shows(strings.pairs_are_off),
-            app.shows(strings.pairs_may_be_off),
-        ]
+    for keyboard in [empty, unread] {
+        assert_eq!(signs(&app_with(&keyboard)), [false, true, false]);
+    }
+}
+
+#[test]
+fn bluetooth_does_not_promise_that_the_keyboard_tells_its_state() {
+    let bluetooth = |pairs_on| DeviceView {
+        connection: Some(Connection::Bluetooth),
+        last_connection: Connection::Bluetooth,
+        takes_settings: false,
+        pairs_on,
+        ..keyboard()
     };
 
-    // The line is about a stored pair, the note about all of them.
-    assert_eq!(says(&app), [false, true]);
-    for (on, expected) in [
-        (Some(true), [false, false]),
-        (Some(false), [true, false]),
-        (Some(true), [false, false]),
-        (None, [false, true]),
-    ] {
-        app.worker(switched(on));
-        assert_eq!(says(&app), expected, "{on:?}");
+    let app = app_with(&bluetooth(None));
+    assert_eq!(signs(&app), [false, false, true]);
+    assert!(!app.shows(&(app.strings().press_to_know)("Fn+S")));
+
+    let app = app_with(&bluetooth(Some(false)));
+    assert_eq!(signs(&app), [false, true, false]);
+}
+
+#[test]
+fn line_of_the_switch_names_the_key_that_has_its_function_now() {
+    const SWITCH: KeyWork = KeyWork::Keyboard(KeyboardFunction::SwitchPairs);
+    const MUTE: StoredWork = StoredWork::Set(KeyWork::Media(MediaKey::Mute));
+    let app = |plain: Option<&[(PartId, StoredWork)]>, with_fn: &[(PartId, StoredWork)]| {
+        let mut keyboard = keyboard();
+        keyboard.pairs_on = Some(false);
+        let layer = |works: &[(PartId, StoredWork)], defaults: &[(PartId, KeyWork)]| StoredKeys {
+            works: works.iter().copied().collect(),
+            defaults: defaults.iter().copied().collect(),
+        };
+        let with_fn = layer(with_fn, &[(S, SWITCH)]);
+        keyboard.stored_keys.insert(KeyLayer::WithFn, with_fn);
+        let plain = plain.map(|works| (KeyLayer::Plain, layer(works, &[])));
+        keyboard.stored_keys.extend(plain);
+        app_with(&keyboard)
+    };
+    let switch = StoredWork::Set(SWITCH);
+    let right_shift = PartId(0xE5);
+    let says = |app: &TestApp, key| app.shows(&(app.strings().press_to_switch_on)(key));
+
+    assert!(says(&app(None, &[]), "Fn+S"));
+    assert!(says(&app(None, &[(A, switch)]), "Fn+S"), "the usual one");
+    assert!(says(&app(None, &[(S, MUTE), (A, switch)]), "Fn+A"));
+    let moved = app(None, &[(S, MUTE), (right_shift, switch)]);
+    assert!(says(&moved, "Fn+right Shift"));
+    let without_fn = app(Some(&[(F, switch)]), &[(S, MUTE)]);
+    assert!(says(&without_fn, "F"));
+    for plain in [None, Some(&[][..])] {
+        let app = app(plain, &[(S, MUTE)]);
+        assert!(app.shows(app.strings().snap_tap_without_key));
+        assert!(!says(&app, "Fn+S"));
+        assert_eq!(signs(&app), [false, true, false]);
     }
-    app.click(strings.new_pair);
-    click_key(&mut app, "B");
-    click_key(&mut app, "F");
-    assert_eq!(says(&app), [false, false], "a new pair");
-    app.worker(switched(Some(false)));
-    assert!(app.shows(strings.pairs_are_off));
 }
 
 #[test]
@@ -681,10 +777,12 @@ fn card_of_a_pair_keeps_its_height() {
         })
     };
     let rule = |rule| Msg::ChangeKeyPair(keyboard().key, PairChange::Set(pair(A, D, rule)));
-    let mut told = broken();
-    told.pairs_on = Some(true);
+    let told = |are_on| DeviceView {
+        pairs_on: Some(are_on),
+        ..broken()
+    };
     let held = |keys: &[ScanCode]| keys.iter().map(|&key| HeldKey::Down(key)).collect();
-    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 7] = [
+    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 8] = [
         (broken(), None, Vec::new()),
         (broken(), None, held(&[KEY_A])),
         (broken(), None, held(&[KEY_A, KEY_D])),
@@ -695,7 +793,8 @@ fn card_of_a_pair_keeps_its_height() {
             Some(Msg::Pairs(PairsMsg::PickPair([B, F]))),
             Vec::new(),
         ),
-        (told, None, Vec::new()),
+        (told(true), None, Vec::new()),
+        (told(false), None, Vec::new()),
     ];
     for window in WINDOWS {
         for language in Language::ALL {
@@ -713,7 +812,7 @@ fn card_of_a_pair_keeps_its_height() {
                 app.page_height()
             });
 
-            assert_eq!(heights, [heights[0]; 7], "{window:?} {language:?}");
+            assert_eq!(heights, [heights[0]; 8], "{window:?} {language:?}");
         }
     }
 }
