@@ -494,14 +494,20 @@ still to be done by hand.
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
     - *Pairs of keys.* Open the tab "Snap Tap" on the receiver: the pairs are there within a
-      second, each with a dot on its keys and a button. Click a free key and then another one:
-      nothing is sent, and no tile is chosen. Click "Latest": the tile is chosen at once. In a
-      text field hold the first key, press and let go of the second: the letters change as the
-      picture shows. Do it for all four tiles. Click "Separate": both keys work again
-      together. Click Fn, a key above the number pad and a key that does something else: a line
-      says why it cannot be paired, and nothing moves. Restart MyGearPanel: the pairs are the
-      same. Do one pair on the cable too.
-    - *Pairs, Fn+S.* With a stored pair picked, a line says that Fn+S switches Snap Tap on and
+      second, each with a button, and nothing moves on its own. Click "New pair": the drawing
+      comes, with a dot on the keys of pairs. Click Fn, a key above the number pad, a key of a
+      pair and a key that does something else: a line says why it cannot be paired, and nothing
+      moves. Click a free key and then another one: nothing is sent, and no tile is chosen. Hold
+      both: the ball stays in the middle and the text names both. Click "Latest": the drawing
+      goes, the tile is chosen at once, and the two big keys play once what it does. Press one
+      of them meanwhile: the example ends. Hold the first key, press and let go of the second:
+      the ball rolls to the one that works, without swinging, and the letters in a text field
+      of another window change in the same way. Do it for all four tiles. Hold a key and click
+      another window: the big key comes up. Escape and "Cancel" give up a new pair. Click
+      "Separate": both keys work again together, and the next pair is shown. With "Animation
+      effects" off in Windows no example is played, and the ball jumps. Restart
+      MyGearPanel: the pairs are the same. Do one pair on the cable too.
+    - *Pairs, Fn+S.* With a stored pair in view, a line says that Fn+S switches Snap Tap on and
       off, out of the box. Press Fn+S: within a second a note says that Snap Tap is off, and it is. Press
       it again: the note is gone, and the pair works.
     - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
@@ -524,7 +530,7 @@ still to be done by hand.
       reset, because MyGearPanel cannot bring it back. Put "Bluetooth 1" on another key: it
       changes the connection as Fn+1 does.
     - *Keys and pairs.* Pick a key of a pair without Fn: a line leads to "Snap Tap", where its pair
-      is picked. Click a key with other work there: the button leads back with that key picked.
+      is shown. Click "New pair" and a key with other work there: the button leads back with that key picked.
       Pair two keys and open "Keys": both are shown as a pair.
     - *Keys, not taken.* Choose other work right after the keyboard fell asleep: the old one is
       back and a message says that it failed. With the page open, change the same key on another

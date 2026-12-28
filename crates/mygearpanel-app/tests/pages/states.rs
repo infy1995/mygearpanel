@@ -425,6 +425,11 @@ fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
         let index = parts.position(|part| part.id == PartId(key)).unwrap();
         Msg::Pairs(PairsMsg::Pick(MapPick::Part(index)))
     };
+    let picked = |keys: &[u8]| {
+        let clicks = keys.iter().map(|&key| click(key));
+        let new = std::iter::once(Msg::Pairs(PairsMsg::New));
+        shown(keyboard(), new.chain(clicks).collect())
+    };
     let help = |topic| shown(keyboard(), vec![Msg::ToggleHelp(topic)]);
     vec![
         ("keyboard-snap-tap", sample(SampleState::KeyboardSnapTap)),
@@ -440,19 +445,19 @@ fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
             "keyboard-snap-tap-off",
             sample(SampleState::KeyboardSnapTapOff),
         ),
-        ("keyboard-snap-tap-no-pick", shown(keyboard(), Vec::new())),
+        (
+            "keyboard-snap-tap-none",
+            sample(SampleState::KeyboardSnapTapNone),
+        ),
+        ("keyboard-snap-tap-choosing", picked(&[])),
         // Q, and the two Shift keys, whose names are the longest on the tiles.
+        ("keyboard-snap-tap-one-key", picked(&[20])),
+        ("keyboard-snap-tap-long-names", picked(&[0xE1, 0xE5])),
+        ("keyboard-snap-tap-taken", picked(&[72])),
+        ("keyboard-snap-tap-in-pair", picked(&[20, 4])),
         (
-            "keyboard-snap-tap-one-key",
-            shown(keyboard(), vec![click(20)]),
-        ),
-        (
-            "keyboard-snap-tap-long-names",
-            shown(keyboard(), vec![click(0xE1), click(0xE5)]),
-        ),
-        (
-            "keyboard-snap-tap-taken",
-            shown(keyboard(), vec![click(72)]),
+            "keyboard-snap-tap-asleep",
+            changed(|view| view.connection = None, Vec::new()),
         ),
         (
             "keyboard-snap-tap-half",
@@ -465,13 +470,10 @@ fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
                         partner: PartId(7),
                     }];
                 },
-                vec![click(4)],
+                Vec::new(),
             ),
         ),
-        (
-            "keyboard-snap-tap-full",
-            changed(fill_pairs, vec![click(0x65)]),
-        ),
+        ("keyboard-snap-tap-full", changed(fill_pairs, Vec::new())),
         (
             "keyboard-snap-tap-empty",
             changed(

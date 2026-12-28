@@ -618,7 +618,7 @@ fn part_maps() -> Element<Msg> {
 /// Returns the scene of A and D, which follows these keys, and a disabled one with long
 /// names.
 fn pair_scenes(strings: &Strings) -> Element<Msg> {
-    let scene = |names: [&str; 2]| pair_scene(names.map(str::to_owned), names, strings);
+    let scene = |names: [&str; 2]| pair_scene(names.map(str::to_owned), names, None, strings);
     let keys = [0x1E, 0x20].map(|code| Some(ScanCode::new(code)));
     let shifts = [(strings.left_key)("Shift"), (strings.right_key)("Shift")];
     let shifts = shifts.each_ref().map(String::as_str);

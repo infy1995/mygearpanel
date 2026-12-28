@@ -525,6 +525,8 @@ pub struct Element<Msg> {
     on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
     held_key: HeldKey,
+    /// See [`Element::ignores_keys`].
+    ignored_keys: Vec<ScanCode>,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -992,6 +994,20 @@ impl<Msg> Element<Msg> {
     /// [`Element::once_per_press`].
     pub(crate) const fn is_once_per_press(&self) -> bool {
         !matches!(self.held_key, HeldKey::Repeats)
+    }
+
+    /// Returns the element whose parts are picked (see [`Element::on_pick`]) ignoring
+    /// `keys` of the keyboard while it has the focus: something else on the page asks the
+    /// user to hold them. Tab still leaves it.
+    #[must_use]
+    pub fn ignores_keys(mut self, keys: impl IntoIterator<Item = Option<ScanCode>>) -> Self {
+        self.ignored_keys = keys.into_iter().flatten().collect();
+        self
+    }
+
+    /// Tells whether the element ignores `key`, see [`Element::ignores_keys`].
+    pub(crate) fn does_ignore(&self, key: ScanCode) -> bool {
+        self.ignored_keys.contains(&key)
     }
 
     /// Returns the element leaving the keyboard focus to the nearest control before it, or
@@ -1708,6 +1724,7 @@ impl<Msg> Element<Msg> {
             on_zoom: None,
             edit: None,
             held_key: HeldKey::Repeats,
+            ignored_keys: Vec::new(),
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,

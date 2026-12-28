@@ -136,6 +136,13 @@ impl HeldKeys {
         gone.chain(new).map(|shown| shown.key)
     }
 
+    /// Returns the key that the user pressed last, of those still held. The repeats of a
+    /// key come from this one.
+    pub fn last(&self) -> Option<ScanCode> {
+        let mut held = self.0.iter().filter(|shown| shown.until.is_none());
+        held.next_back().map(|shown| shown.key)
+    }
+
     /// Tells whether `key` is down.
     pub fn has(&self, key: ScanCode) -> bool {
         self.0.iter().any(|shown| shown.key == key)

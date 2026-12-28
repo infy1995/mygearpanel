@@ -45,11 +45,12 @@ pub(crate) const EN: Strings = Strings {
     sleep_never_hint: "The battery empties faster when the keyboard never sleeps.",
     snap_tap: "Snap Tap",
     snap_tap_title: "Snap Tap (SOCD)",
+    new_pair: "New pair",
     snap_tap_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
                      or neither. In games this lets you change direction faster. Others \
-                     call it SOCD. Click two keys to pair them, or a key with a dot to \
-                     change its pair.",
-    no_key_pairs: "No pairs yet",
+                     call it SOCD. For a pair of your own click \"New pair\" and then two \
+                     keys.",
+    no_key_pairs: "No pairs yet. The keys for left and right are a good first one.",
     key_pair,
     while_both_are_held: "While you hold both, this works:",
     separate_keys: "Separate",
@@ -57,6 +58,7 @@ pub(crate) const EN: Strings = Strings {
     pair_always,
     pair_neither: "Neither",
     pair_hold,
+    pair_hold_neither,
     pair_gets,
     pair_gets_both,
     pair_gets_nothing: "The game gets nothing",
@@ -811,6 +813,10 @@ fn key_pair(first: &str, second: &str) -> String {
 
 fn pair_hold(first: &str, second: &str) -> String {
     format!("Hold {first} or {second}")
+}
+
+fn pair_hold_neither(first: &str, second: &str) -> String {
+    format!("Hold {first} or {second}. Both give nothing.")
 }
 
 fn pair_gets(key: &str) -> String {

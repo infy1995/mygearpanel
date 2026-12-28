@@ -60,7 +60,7 @@ const KEY_F9: PartId = PartId(66);
 const KEY_DELETE: PartId = PartId(76);
 const KEY_WIN: PartId = PartId(0xE3);
 
-/// The places of the tabs "Keys" and "Typing" of that keyboard, after its light.
+/// The places of the tabs "Keys" and "Snap Tap" of that keyboard, after its light.
 const KEYS_TAB: usize = 1;
 const SNAP_TAP_TAB: usize = 2;
 
@@ -173,8 +173,14 @@ pub enum SampleState {
     KeyboardLightAsleep,
     /// The same keyboard on Bluetooth, where its settings cannot be changed.
     KeyboardLightBluetooth,
-    /// The same keyboard with two pairs of keys, one of them picked.
+    /// The same keyboard with two pairs of keys, the first of them shown.
     KeyboardSnapTap,
+    /// The same keyboard with the first key of that pair held.
+    KeyboardSnapTapHeld,
+    /// The same keyboard in the middle of the example of that pair.
+    KeyboardSnapTapExample,
+    /// The same keyboard without a pair.
+    KeyboardSnapTapNone,
     /// The same keyboard with two arrow keys picked for a new pair.
     KeyboardSnapTapNewPair,
     /// The same keyboard asleep, before its pairs of keys were read.
@@ -203,7 +209,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 54] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -243,6 +249,9 @@ impl SampleState {
         Self::KeyboardLightAsleep,
         Self::KeyboardLightBluetooth,
         Self::KeyboardSnapTap,
+        Self::KeyboardSnapTapHeld,
+        Self::KeyboardSnapTapExample,
+        Self::KeyboardSnapTapNone,
         Self::KeyboardSnapTapNewPair,
         Self::KeyboardSnapTapNotRead,
         Self::KeyboardSnapTapOff,
@@ -300,6 +309,9 @@ impl SampleState {
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
             Self::KeyboardSnapTap => "keyboard-snap-tap",
+            Self::KeyboardSnapTapHeld => "keyboard-snap-tap-held",
+            Self::KeyboardSnapTapExample => "keyboard-snap-tap-example",
+            Self::KeyboardSnapTapNone => "keyboard-snap-tap-none",
             Self::KeyboardSnapTapNewPair => "keyboard-snap-tap-new-pair",
             Self::KeyboardSnapTapNotRead => "keyboard-snap-tap-not-read",
             Self::KeyboardSnapTapOff => "keyboard-snap-tap-off",
@@ -472,9 +484,11 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.takes_settings = false;
             return vec![keyboard];
         }
-        SampleState::KeyboardSnapTap | SampleState::KeyboardSnapTapNewPair => {
-            return vec![keyboard_with_pairs(None)];
-        }
+        SampleState::KeyboardSnapTap
+        | SampleState::KeyboardSnapTapHeld
+        | SampleState::KeyboardSnapTapExample
+        | SampleState::KeyboardSnapTapNewPair => return vec![keyboard_with_pairs(None)],
+        SampleState::KeyboardSnapTapNone => return vec![keyboard_without_pairs()],
         SampleState::KeyboardSnapTapOff => return vec![keyboard_with_pairs(Some(false))],
         SampleState::KeyboardKeys
         | SampleState::KeyboardKeysChoosing
@@ -564,15 +578,21 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardLightKeysPicked => {
             return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
-        SampleState::KeyboardSnapTap | SampleState::KeyboardSnapTapOff => {
-            let pair = PairsMsg::PickPair([KEY_A, KEY_D]);
-            return vec![Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(pair)];
-        }
         SampleState::KeyboardSnapTapNewPair => {
-            let arrows = PairsMsg::PickPair([ARROW_LEFT, ARROW_RIGHT]);
-            return vec![Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(arrows)];
+            let first = [Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(PairsMsg::New)];
+            let arrows = [ARROW_LEFT, ARROW_RIGHT].into_iter().filter_map(|arrow| {
+                let mut parts = key_parts(&mygearpanel_devices::ALU104_LAYOUT);
+                let index = parts.position(|part| part.id == arrow)?;
+                Some(Msg::Pairs(PairsMsg::Pick(MapPick::Part(index))))
+            });
+            return first.into_iter().chain(arrows).collect();
         }
-        SampleState::KeyboardSnapTapNotRead => return vec![Msg::SelectTab(SNAP_TAP_TAB)],
+        SampleState::KeyboardSnapTap
+        | SampleState::KeyboardSnapTapHeld
+        | SampleState::KeyboardSnapTapExample
+        | SampleState::KeyboardSnapTapNone
+        | SampleState::KeyboardSnapTapOff
+        | SampleState::KeyboardSnapTapNotRead => return vec![Msg::SelectTab(SNAP_TAP_TAB)],
         SampleState::KeyboardKeys | SampleState::KeyboardKeysHeld => {
             return keys_steps(KeyLayer::Plain, Some(KEY_CAPS));
         }
@@ -601,13 +621,20 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
 /// picture of it.
 #[must_use]
 pub fn replay_in(state: SampleState) -> Option<f32> {
-    (state == SampleState::KeyboardMacroReplay).then_some(0.25)
+    match state {
+        SampleState::KeyboardMacroReplay => Some(0.25),
+        SampleState::KeyboardSnapTapExample => Some(0.45),
+        _ => None,
+    }
 }
 
-/// Returns the keys that the user holds in `state`: Shift, Caps Lock, W, A, Space, the
-/// right arrow and 5 on the number pad.
+/// Returns the keys that the user holds in `state`: one key of a pair; or Shift, Caps Lock,
+/// W, A, Space, the right arrow and 5 on the number pad.
 #[must_use]
 pub fn held_in(state: SampleState) -> Vec<ScanCode> {
+    if state == SampleState::KeyboardSnapTapHeld {
+        return vec![ScanCode::new(0x1E)];
+    }
     if state != SampleState::KeyboardKeysHeld {
         return Vec::new();
     }
@@ -903,6 +930,15 @@ fn keyboard_with_pairs(pairs_on: Option<bool>) -> DeviceView {
         taken: never.map(|part| part.id).chain([KEY_PAUSE]).collect(),
     });
     view.pairs_on = pairs_on;
+    view
+}
+
+/// The same keyboard without a pair.
+fn keyboard_without_pairs() -> DeviceView {
+    let mut view = keyboard_with_pairs(None);
+    if let Some(stored) = &mut view.key_pairs {
+        stored.pairs.clear();
+    }
     view
 }
 

@@ -1142,27 +1142,26 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Handles a key on the focused map `id`; `None` for a key that means the
-    /// same as everywhere.
+    /// same as everywhere. The event that the key went down came before this one.
     fn handle_map_key(
         &mut self,
         id: WidgetId,
         key: Key,
         text: &mut dyn TextMeasure,
     ) -> Option<bool> {
+        let map = self.root.find(id);
+        let pressed = self.held.last();
+        let is_ignored = pressed.is_some_and(|key| map.is_some_and(|map| map.does_ignore(key)));
         let pick = match key {
+            Key::Tab | Key::BackTab => return None,
+            _ if is_ignored => return Some(false),
             Key::Left => Pick::Move(-1, 0),
             Key::Right => Pick::Move(1, 0),
             Key::Up => Pick::Move(0, -1),
             Key::Down => Pick::Move(0, 1),
             Key::Activate | Key::Space => Pick::Toggle,
             Key::Escape => return self.pick(id, Pick::Clear, text).then_some(true),
-            Key::Tab
-            | Key::BackTab
-            | Key::PageDown
-            | Key::PageUp
-            | Key::Home
-            | Key::End
-            | Key::Backspace => return None,
+            Key::PageDown | Key::PageUp | Key::Home | Key::End | Key::Backspace => return None,
         };
         self.pick(id, pick, text);
         Some(true)
@@ -3711,6 +3710,37 @@ mod tests {
         program.advance(back_in);
         assert_eq!(sunk(&program), [0.0, 0.0]);
         assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn map_ignores_a_key_that_is_held_for_something_else() {
+        let view = |picks: &u32| {
+            let part = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "");
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![part]).cursor(Some(0));
+            let map = map.on_pick(|_| Some(())).ignores_keys([Some(FIRST), None]);
+            Element::column(vec![map.key("map")]).key(*picks == u32::MAX)
+        };
+        let update = |picks: &mut u32, ()| *picks += 1;
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(0, update, view, Theme::dark());
+        program.resize(Size::new(200.0, 400.0), &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        let down = |key| InputEvent::Held(HeldKey::Down(key));
+
+        program.handle(down(FIRST), &mut text);
+        for key in [Key::Space, Key::Activate, Key::Left, Key::Home, Key::Escape] {
+            program.handle(InputEvent::Key(key), &mut text);
+            program.handle(InputEvent::KeyRepeat(key), &mut text);
+        }
+        assert_eq!(*program.model(), 0);
+
+        // Another key works, also while the first one is held.
+        program.handle(down(SECOND), &mut text);
+        program.handle(InputEvent::Key(Key::Space), &mut text);
+        assert_eq!(*program.model(), 1);
+
+        program.handle(down(FIRST), &mut text);
+        assert!(program.handle(InputEvent::Key(Key::Tab), &mut text));
     }
 
     #[test]

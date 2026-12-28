@@ -1,23 +1,29 @@
 //! The pairs of keys that a keyboard stores, as its page shows them: what the keyboard
-//! has, with what was asked of it and is not answered yet, and which of it is picked.
+//! has, with what was asked of it and is not answered yet, which of it is shown, and what is
+//! picked for a new one.
 //!
 //! Picking changes nothing on the keyboard.
 
 use std::collections::BTreeSet;
 
-use mygearpanel_core::{KeyLayer, KeyPairs, KeyboardLayout, PairRule, PartId};
+use mygearpanel_core::{KeyLayer, KeyPair, KeyPairs, KeyboardLayout, PairRule, PartId};
 use mygearpanel_ui::widget::MapPick;
 
 use crate::asked_keys::AskedChange;
 use crate::devices::PairChange;
 use crate::key_actions::key_parts;
+use crate::settings_store::DeviceKey;
 
 /// Something the user did with the pairs of keys that changes nothing on the keyboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairsMsg {
-    /// Picked something on the drawing.
+    /// Starts to choose the keys of a new pair.
+    New,
+    /// Gives up the new pair.
+    GiveUp,
+    /// Picked something on the drawing for a new pair.
     Pick(MapPick),
-    /// Picked these two keys with the button of their pair.
+    /// Shows the pair of these two keys.
     PickPair([PartId; 2]),
     /// Shows what this key does on the tab with the keys.
     OpenKey(PartId),
@@ -27,6 +33,17 @@ pub enum PairsMsg {
 pub(crate) fn are_same_keys(some: [PartId; 2], others: [PartId; 2]) -> bool {
     let [first, second] = others;
     some == others || some == [second, first]
+}
+
+/// An example of what a pair of keys does, played on its page once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairReplay {
+    /// Tells it from every other replay.
+    pub number: u64,
+    /// The keyboard.
+    pub device: DeviceKey,
+    /// The pair as it was then. The page plays the example only while it is still the same.
+    pub pair: KeyPair,
 }
 
 /// A pair of keys on the page.
@@ -39,6 +56,11 @@ pub(crate) struct ShownPair {
 }
 
 impl ShownPair {
+    /// Tells whether it is stored as `pair`.
+    pub fn is(self, pair: KeyPair) -> bool {
+        self.keys == [pair.first, pair.second] && self.rule == Some(pair.rule)
+    }
+
     /// Tells whether it is about `keys`, in either order.
     fn has(self, keys: [PartId; 2]) -> bool {
         are_same_keys(self.keys, keys)
@@ -109,8 +131,7 @@ impl ShownPairs {
     pub fn has_already(&self, change: PairChange) -> bool {
         let shown = self.of(change.keys());
         match change {
-            PairChange::Set(pair) => shown
-                .is_some_and(|shown| shown.keys == change.keys() && shown.rule == Some(pair.rule)),
+            PairChange::Set(pair) => shown.is_some_and(|shown| shown.is(pair)),
             PairChange::Separate(..) => shown.is_none(),
         }
     }
@@ -133,19 +154,8 @@ impl ShownPairs {
         }
     }
 
-    /// Returns why `key` cannot start a new pair, if it cannot.
-    fn refusal(&self, key: PartId) -> Option<Refusal> {
-        if !self.is_free(key) {
-            Some(Refusal::Key(key))
-        } else if self.is_full() {
-            Some(Refusal::Full)
-        } else {
-            None
-        }
-    }
-
     /// Tells whether there is no room for one more pair.
-    fn is_full(&self) -> bool {
+    pub fn is_full(&self) -> bool {
         let whole = self.pairs.iter().filter(|pair| pair.rule.is_some());
         whole.count() >= usize::from(self.most)
     }
@@ -156,24 +166,15 @@ impl ShownPairs {
     }
 }
 
-/// Why the last click on the drawing picked nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refusal {
-    /// This key cannot be in a pair.
-    Key(PartId),
-    /// The keyboard stores no more pairs.
-    Full,
-}
-
-/// Which keys are picked.
+/// Which keys are picked for a new pair.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PickedKeys {
     /// None.
     #[default]
     None,
-    /// The first key of a new pair.
+    /// The first one.
     One(PartId),
-    /// A pair, stored or new.
+    /// Both.
     Pair([PartId; 2]),
 }
 
@@ -188,24 +189,55 @@ impl PickedKeys {
     }
 }
 
-/// The keys picked on the drawing of the selected keyboard to make a pair of them, or
-/// the pair picked there.
+/// What is picked for a new pair.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NewPair {
+    /// The keys.
+    pub keys: PickedKeys,
+    /// The key of the last click, if it cannot be in a new pair.
+    pub refused: Option<PartId>,
+}
+
+impl NewPair {
+    /// Tells whether `key` is picked.
+    pub fn has(self, key: PartId) -> bool {
+        self.keys.as_slice().contains(&key)
+    }
+
+    /// Picks `key`, or drops the pick if it is a picked one. After two keys the next
+    /// click starts anew.
+    fn click(&mut self, key: PartId, pairs: &ShownPairs) {
+        self.refused = None;
+        if self.has(key) {
+            self.keys = PickedKeys::None;
+        } else if !pairs.is_free(key) {
+            self.refused = Some(key);
+            if matches!(self.keys, PickedKeys::Pair(_)) {
+                self.keys = PickedKeys::None;
+            }
+        } else if let PickedKeys::One(first) = self.keys {
+            self.keys = PickedKeys::Pair([first, key]);
+        } else {
+            self.keys = PickedKeys::One(key);
+        }
+    }
+}
+
+/// Which pair of keys the page of the selected keyboard shows, or what is picked for a
+/// new one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PairPick {
-    keys: PickedKeys,
-    refusal: Option<Refusal>,
+    /// The keys of the pair that was shown last.
+    shown: Option<[PartId; 2]>,
+    /// `None` while no new pair is chosen.
+    new: Option<NewPair>,
     cursor: Option<usize>,
 }
 
 impl PairPick {
-    /// Returns the picked keys.
-    pub(crate) const fn keys(self) -> PickedKeys {
-        self.keys
-    }
-
-    /// Returns why the last click picked nothing.
-    pub(crate) const fn refusal(self) -> Option<Refusal> {
-        self.refusal
+    /// Returns what is picked for a new pair, while one is chosen.
+    pub(crate) const fn new_pair(self) -> Option<NewPair> {
+        self.new
     }
 
     /// Returns where the arrow keys are on the drawing.
@@ -213,25 +245,52 @@ impl PairPick {
         self.cursor
     }
 
-    /// Tells whether `key` is picked.
-    pub(crate) fn has(self, key: PartId) -> bool {
-        self.keys.as_slice().contains(&key)
+    /// Returns which of `pairs` is shown: the one picked, or the one that has a key of it
+    /// now. Without either it is the first one.
+    pub(crate) fn shown_in(self, pairs: &ShownPairs) -> Option<ShownPair> {
+        let picked = self.shown.and_then(|keys| {
+            let with_one = || keys.into_iter().find_map(|key| pairs.with(key));
+            pairs.of(keys).or_else(with_one)
+        });
+        picked.or_else(|| pairs.all().first().copied())
     }
 
-    /// Picks the pair of `keys`.
-    pub(crate) const fn pick_pair(&mut self, keys: [PartId; 2]) {
-        self.keys = PickedKeys::Pair(keys);
-        self.refusal = None;
+    /// Shows the pair of `keys` and gives up a new one.
+    pub(crate) const fn show(&mut self, keys: [PartId; 2]) {
+        self.shown = Some(keys);
+        self.new = None;
     }
 
-    /// Drops what is picked.
-    pub(crate) const fn clear(&mut self) {
-        self.keys = PickedKeys::None;
-        self.refusal = None;
+    /// Starts to choose a new pair, unless `pairs` are as many as the keyboard stores.
+    pub(crate) fn start(&mut self, pairs: &ShownPairs) {
+        if !pairs.is_full() {
+            self.new = Some(NewPair::default());
+        }
     }
 
-    /// Follows the user on the drawing of `layout`, which shows `pairs`.
+    /// Gives up the new pair.
+    pub(crate) const fn give_up(&mut self) {
+        self.new = None;
+    }
+
+    /// Takes up the new pair of `keys` again, which the keyboard did not take, if it is
+    /// still the last one that was shown.
+    pub(crate) fn refused(&mut self, keys: [PartId; 2], pairs: &ShownPairs) {
+        if self.new.is_none() && self.shown == Some(keys) && pairs.of(keys).is_none() {
+            self.new = Some(NewPair {
+                keys: PickedKeys::Pair(keys),
+                refused: None,
+            });
+            self.follow(pairs);
+        }
+    }
+
+    /// Follows the user on the drawing of `layout` while a new pair beside `pairs` is
+    /// chosen.
     pub(crate) fn pick(&mut self, layout: &KeyboardLayout, pairs: &ShownPairs, pick: &MapPick) {
+        let Some(new) = &mut self.new else {
+            return;
+        };
         let index = match pick {
             // One key at a time: a frame is a click that slipped.
             MapPick::Part(index)
@@ -243,56 +302,38 @@ impl PairPick {
                 self.cursor = Some(*index);
                 return;
             }
-            MapPick::Clear => return self.clear(),
+            MapPick::Clear => return self.give_up(),
         };
         if let Some(part) = key_parts(layout).nth(index) {
             self.cursor = Some(index);
-            self.click(part.id, pairs);
+            new.click(part.id, pairs);
         }
     }
 
-    /// Keeps what is picked true after `pairs` changed: a key that got into a pair
-    /// picks that pair, and one that cannot be in one any more is dropped.
+    /// Keeps a new pair possible after `pairs` changed: keys that cannot be in one any
+    /// more are dropped, and one that is stored now is shown.
     pub(crate) fn follow(&mut self, pairs: &ShownPairs) {
-        let picked = self.keys.as_slice();
-        let is_stored = matches!(self.keys, PickedKeys::Pair(keys) if pairs.of(keys).is_some());
-        if !is_stored && !picked.iter().all(|&key| pairs.is_free(key)) {
-            let pair = picked.iter().find_map(|&key| pairs.with(key));
-            self.keys = pair.map_or(PickedKeys::None, |pair| PickedKeys::Pair(pair.keys));
+        let Some(new) = &mut self.new else {
+            return;
+        };
+        if let PickedKeys::Pair(keys) = new.keys
+            && pairs.of(keys).is_some()
+        {
+            return self.show(keys);
         }
-        self.refusal = self.refusal.filter(|refusal| match *refusal {
-            Refusal::Key(key) => !pairs.is_free(key),
-            Refusal::Full => pairs.is_full(),
-        });
-    }
-
-    /// Picks `key`, or drops the pick if it is a picked one. After a whole pair the
-    /// next click starts anew.
-    fn click(&mut self, key: PartId, pairs: &ShownPairs) {
-        self.refusal = None;
-        if self.has(key) {
-            self.keys = PickedKeys::None;
-        } else if let Some(pair) = pairs.with(key) {
-            self.keys = PickedKeys::Pair(pair.keys);
-        } else if let PickedKeys::One(first) = self.keys {
-            if pairs.is_free(key) {
-                self.keys = PickedKeys::Pair([first, key]);
-            } else {
-                self.refusal = Some(Refusal::Key(key));
-            }
-        } else {
-            self.refusal = pairs.refusal(key);
-            self.keys = match self.refusal {
-                Some(_) => PickedKeys::None,
-                None => PickedKeys::One(key),
-            };
+        if pairs.is_full() {
+            return self.give_up();
         }
+        if !new.keys.as_slice().iter().all(|&key| pairs.is_free(key)) {
+            new.keys = PickedKeys::None;
+        }
+        new.refused = new.refused.filter(|&key| !pairs.is_free(key));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{HalfPair, KeyPair};
+    use mygearpanel_core::HalfPair;
     use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
 
     use super::*;
@@ -332,17 +373,32 @@ mod tests {
         key_parts(&LAYOUT).position(|part| part.id == key).unwrap()
     }
 
-    /// Clicks `keys` one after the other.
+    /// Clicks `keys` one after the other on the drawing for a new pair.
     fn clicked(pick: &mut PairPick, pairs: &ShownPairs, keys: &[PartId]) -> PickedKeys {
         for &key in keys {
             let click = MapPick::Part(index_of(key));
             pick.pick(&LAYOUT, pairs, &click);
         }
-        pick.keys()
+        pick.new_pair().unwrap().keys
+    }
+
+    /// Returns the pick of someone who chooses a new pair beside `pairs`.
+    fn choosing(pairs: &ShownPairs) -> PairPick {
+        let mut pick = PairPick::default();
+        pick.start(pairs);
+        pick
     }
 
     fn after_clicks(pairs: &ShownPairs, keys: &[PartId]) -> PickedKeys {
-        clicked(&mut PairPick::default(), pairs, keys)
+        clicked(&mut choosing(pairs), pairs, keys)
+    }
+
+    fn refused(pick: PairPick) -> Option<PartId> {
+        pick.new_pair().unwrap().refused
+    }
+
+    fn shown_keys(pick: PairPick, pairs: &ShownPairs) -> Option<[PartId; 2]> {
+        pick.shown_in(pairs).map(|pair| pair.keys)
     }
 
     #[test]
@@ -352,84 +408,81 @@ mod tests {
         assert_eq!(after_clicks(&pairs, &[A]), PickedKeys::One(A));
         assert_eq!(after_clicks(&pairs, &[A, D]), PickedKeys::Pair([A, D]));
         assert_eq!(after_clicks(&pairs, &[A, D, F]), PickedKeys::One(F));
-    }
-
-    #[test]
-    fn key_of_a_pair_picks_that_pair_also_as_the_second_key() {
-        let pairs = shown(&[pair(A, D, PairRule::First)]);
-
-        for keys in [&[A][..], &[D], &[F, D], &[B, F, A]] {
-            assert_eq!(after_clicks(&pairs, keys), PickedKeys::Pair([A, D]));
+        for keys in [&[B, B][..], &[B, F, F]] {
+            assert_eq!(
+                after_clicks(&pairs, keys),
+                PickedKeys::None,
+                "clicked again"
+            );
         }
     }
 
     #[test]
-    fn picked_key_clicked_again_and_escape_drop_the_pick() {
+    fn nothing_is_picked_before_a_new_pair_is_asked_for_and_after_escape() {
         let pairs = shown(&[pair(A, D, PairRule::First)]);
+        let mut pick = PairPick::default();
+        pick.pick(&LAYOUT, &pairs, &MapPick::Part(index_of(B)));
+        assert_eq!(pick, PairPick::default());
 
-        for keys in [&[B, B][..], &[B, F, F], &[A, D]] {
-            assert_eq!(after_clicks(&pairs, keys), PickedKeys::None);
-        }
-        for keys in [&[B][..], &[B, F], &[A], &[PAUSE]] {
-            let mut pick = PairPick::default();
+        for keys in [&[][..], &[B], &[B, F], &[PAUSE]] {
+            let mut pick = choosing(&pairs);
             clicked(&mut pick, &pairs, keys);
             pick.pick(&LAYOUT, &pairs, &MapPick::Clear);
-            assert_eq!((pick.keys(), pick.refusal()), (PickedKeys::None, None));
+            assert_eq!(pick.new_pair(), None);
+            assert_eq!(shown_keys(pick, &pairs), Some([A, D]));
         }
     }
 
     #[test]
     fn drag_counts_as_its_first_key_and_the_cursor_picks_nothing() {
         let pairs = shown(&[]);
-        let mut pick = PairPick::default();
+        let mut pick = choosing(&pairs);
         let frame = |start| MapPick::Frame {
             start,
             parts: vec![index_of(A), index_of(D)],
         };
 
         pick.pick(&LAYOUT, &pairs, &frame(None));
-        assert_eq!(pick.keys(), PickedKeys::None, "it began between the keys");
+        assert_eq!(pick, choosing(&pairs), "it began between the keys");
         pick.pick(&LAYOUT, &pairs, &frame(Some(index_of(D))));
-        assert_eq!(pick.keys(), PickedKeys::One(D));
+        assert_eq!(pick.new_pair().unwrap().keys, PickedKeys::One(D));
         assert_eq!(pick.cursor(), Some(index_of(D)));
 
         pick.pick(&LAYOUT, &pairs, &MapPick::Cursor(index_of(F)));
-        assert_eq!(pick.keys(), PickedKeys::One(D));
+        assert_eq!(pick.new_pair().unwrap().keys, PickedKeys::One(D));
         assert_eq!(pick.cursor(), Some(index_of(F)));
     }
 
     #[test]
     fn key_that_cannot_be_paired_is_refused_and_leaves_the_first_key() {
-        let pairs = shown(&[]);
+        let pairs = shown(&[pair(B, F, PairRule::Latest)]);
 
-        for key in [PAUSE, FN, VOLUME_UP] {
-            let mut pick = PairPick::default();
+        for key in [PAUSE, FN, VOLUME_UP, B, F] {
+            let mut pick = choosing(&pairs);
             assert_eq!(clicked(&mut pick, &pairs, &[key]), PickedKeys::None);
-            assert_eq!(pick.refusal(), Some(Refusal::Key(key)));
+            assert_eq!(refused(pick), Some(key));
             assert_eq!(clicked(&mut pick, &pairs, &[A, key]), PickedKeys::One(A));
-            assert_eq!(pick.refusal(), Some(Refusal::Key(key)));
+            assert_eq!(refused(pick), Some(key));
 
             assert_eq!(clicked(&mut pick, &pairs, &[D]), PickedKeys::Pair([A, D]));
-            assert_eq!(pick.refusal(), None);
+            assert_eq!(refused(pick), None);
             assert_eq!(clicked(&mut pick, &pairs, &[key]), PickedKeys::None);
         }
     }
 
     #[test]
-    fn free_key_starts_no_pair_when_there_is_no_room() {
+    fn no_new_pair_is_chosen_when_there_is_no_room() {
         let full = [pair(A, D, PairRule::First), pair(B, F, PairRule::Latest)];
-        let mut pick = PairPick::default();
         let pairs = shown(&full);
-        let free = PartId(20);
-
-        assert_eq!(clicked(&mut pick, &pairs, &[free]), PickedKeys::None);
-        assert_eq!(pick.refusal(), Some(Refusal::Full));
-        assert_eq!(clicked(&mut pick, &pairs, &[A]), PickedKeys::Pair([A, D]));
-        assert_eq!(pick.refusal(), None);
+        assert!(pairs.is_full());
+        assert_eq!(choosing(&pairs).new_pair(), None);
 
         // A pair that is being taken apart leaves room.
         let pairs = ShownPairs::new(&stored(&full), MOST, [PairChange::Separate(A, D).into()]);
-        assert_eq!(after_clicks(&pairs, &[free]), PickedKeys::One(free));
+        let mut pick = choosing(&pairs);
+        assert_eq!(clicked(&mut pick, &pairs, &[A]), PickedKeys::One(A));
+        pick.follow(&shown(&full));
+        assert_eq!(pick.new_pair(), None, "the last room was taken");
     }
 
     #[test]
@@ -447,9 +500,11 @@ mod tests {
             ([PartId(20), PartId(21)], None),
         ];
         assert_eq!(shown, expected);
+        let mut pick = choosing(&pairs);
+        clicked(&mut pick, &pairs, &[PartId(21)]);
         assert_eq!(
-            after_clicks(&pairs, &[PartId(21)]),
-            PickedKeys::Pair([PartId(20), PartId(21)]),
+            refused(pick),
+            Some(PartId(21)),
             "the key that holds nothing"
         );
     }
@@ -487,30 +542,74 @@ mod tests {
     }
 
     #[test]
-    fn pick_follows_what_is_stored() {
-        let follow = |clicks: &[PartId], before: &[KeyPair], after: &[KeyPair]| {
-            let mut pick = PairPick::default();
-            clicked(&mut pick, &shown(before), clicks);
-            pick.follow(&shown(after));
-            pick.keys()
-        };
+    fn pair_that_is_shown_follows_what_is_stored() {
         let a_and_d = pair(A, D, PairRule::First);
+        let b_and_f = pair(B, F, PairRule::First);
+        let shown_after = |picked: Option<[PartId; 2]>, stored: &[KeyPair]| {
+            let mut pick = PairPick::default();
+            if let Some(keys) = picked {
+                pick.show(keys);
+            }
+            shown_keys(pick, &shown(stored))
+        };
 
-        // Another rule, no pair any more, and just stored.
-        let other_rule = pair(A, D, PairRule::Neither);
-        for (before, after) in [
-            (&[a_and_d][..], &[other_rule][..]),
-            (&[a_and_d], &[]),
-            (&[], &[a_and_d]),
-        ] {
-            let clicks: &[PartId] = if before.is_empty() { &[A, D] } else { &[A] };
-            assert_eq!(follow(clicks, before, after), PickedKeys::Pair([A, D]));
-        }
-        // One of the keys is in another pair now.
+        assert_eq!(shown_after(None, &[]), None);
+        assert_eq!(shown_after(None, &[a_and_d, b_and_f]), Some([A, D]));
+        assert_eq!(shown_after(Some([F, B]), &[a_and_d, b_and_f]), Some([B, F]));
+        // Gone, and one of its keys is in another pair now.
+        assert_eq!(shown_after(Some([B, F]), &[a_and_d]), Some([A, D]));
         let d_and_f = pair(D, F, PairRule::First);
-        assert_eq!(follow(&[A, D], &[], &[d_and_f]), PickedKeys::Pair([D, F]));
-        assert_eq!(follow(&[D], &[], &[d_and_f]), PickedKeys::Pair([D, F]));
-        assert_eq!(follow(&[A], &[], &[d_and_f]), PickedKeys::One(A));
+        let other = pair(A, B, PairRule::First);
+        assert_eq!(
+            shown_after(Some([PAUSE, F]), &[other, d_and_f]),
+            Some([D, F])
+        );
+    }
+
+    #[test]
+    fn new_pair_follows_what_is_stored() {
+        let follow = |clicks: &[PartId], after: &[KeyPair]| {
+            let mut pick = choosing(&shown(&[]));
+            clicked(&mut pick, &shown(&[]), clicks);
+            pick.follow(&shown(after));
+            pick
+        };
+        let keys = |pick: PairPick| pick.new_pair().unwrap().keys;
+        let d_and_f = pair(D, F, PairRule::First);
+
+        assert_eq!(keys(follow(&[A, D], &[])), PickedKeys::Pair([A, D]));
+        assert_eq!(keys(follow(&[A], &[d_and_f])), PickedKeys::One(A));
+        // One of the keys is in another pair now.
+        assert_eq!(keys(follow(&[A, D], &[d_and_f])), PickedKeys::None);
+        // Just stored, by another program.
+        let stored = follow(&[D, F], &[d_and_f]);
+        assert_eq!(stored.new_pair(), None);
+        assert_eq!(stored.shown, Some([D, F]));
+    }
+
+    #[test]
+    fn new_pair_that_was_not_taken_is_chosen_again_unless_the_user_went_on() {
+        let pairs = shown(&[pair(B, F, PairRule::First)]);
+        let mut pick = PairPick::default();
+        pick.show([A, D]);
+
+        let mut again = pick;
+        again.refused([A, D], &pairs);
+        assert_eq!(again.new_pair().unwrap().keys, PickedKeys::Pair([A, D]));
+
+        let mut other = pick;
+        other.show([B, F]);
+        let mut newer = pick;
+        newer.start(&pairs);
+        for pick in [other, newer] {
+            let mut after = pick;
+            after.refused([A, D], &pairs);
+            assert_eq!(after, pick);
+        }
+        // A change of a pair that is still there.
+        let mut changed = pick;
+        changed.refused([A, D], &shown(&[pair(A, D, PairRule::First)]));
+        assert_eq!(changed, pick);
     }
 
     #[test]
@@ -519,17 +618,17 @@ mod tests {
         busy.taken.insert(A);
         let busy = ShownPairs::new(&busy, MOST, []);
         for clicks in [&[A][..], &[D, A]] {
-            let mut pick = PairPick::default();
+            let mut pick = choosing(&busy);
             clicked(&mut pick, &shown(&[]), clicks);
             pick.follow(&busy);
-            assert_eq!(pick.keys(), PickedKeys::None);
+            assert_eq!(pick.new_pair(), Some(NewPair::default()));
         }
 
-        let mut pick = PairPick::default();
+        let mut pick = choosing(&busy);
         clicked(&mut pick, &busy, &[A]);
         pick.follow(&busy);
-        assert_eq!(pick.refusal(), Some(Refusal::Key(A)));
+        assert_eq!(refused(pick), Some(A));
         pick.follow(&shown(&[]));
-        assert_eq!(pick.refusal(), None);
+        assert_eq!(refused(pick), None);
     }
 }

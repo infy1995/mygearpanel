@@ -387,8 +387,7 @@ fn debounce_card(
 
 /// Returns the tab with the settings of the device itself. `is_controlled`
 /// says whether MyGearPanel controls the keyboard, if it can; `sleep` when it
-/// sleeps, and `debounce` how it filters double presses, if
-/// that is known.
+/// sleeps, and `debounce` how it filters double presses, if that is known.
 pub(crate) fn device_tab(
     view: &DeviceView,
     is_controlled: Option<bool>,
@@ -408,7 +407,7 @@ pub(crate) fn device_tab(
     device_page(cards.collect(), notice)
 }
 
-/// Returns the OLED tab content of `view`, with the not-connected note when
+/// Returns the content of the tab "Display" of `view`, with the not-connected note when
 /// the keyboard is offline. A keyboard with a drawing also has one of the
 /// display with the `picture` that MyGearPanel drew last.
 pub(crate) fn oled_tab(

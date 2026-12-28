@@ -47,11 +47,12 @@ pub(crate) const PL: Strings = Strings {
     sleep_never_hint: "Bez usypiania bateria szybciej się rozładuje.",
     snap_tap: "Snap Tap",
     snap_tap_title: "Snap Tap (SOCD)",
+    new_pair: "Nowa para",
     snap_tap_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
-                     żaden. W grach pozwala to szybciej zmienić kierunek. Inni \
-                     nazywają to SOCD. Kliknij dwa klawisze, żeby je połączyć, albo \
-                     klawisz z kropką, żeby zmienić jego parę.",
-    no_key_pairs: "Nie ma jeszcze par",
+                     żaden. W grach pozwala to szybciej zmienić kierunek. Inni nazywają to \
+                     SOCD. Żeby zrobić własną parę, kliknij „Nowa para”, a potem dwa \
+                     klawisze.",
+    no_key_pairs: "Nie ma jeszcze par. Na początek dobre są klawisze ruchu w lewo i w prawo.",
     key_pair,
     while_both_are_held: "Gdy trzymasz oba, działa:",
     separate_keys: "Rozłącz",
@@ -59,6 +60,7 @@ pub(crate) const PL: Strings = Strings {
     pair_always,
     pair_neither: "Żaden",
     pair_hold,
+    pair_hold_neither,
     pair_gets,
     pair_gets_both,
     pair_gets_nothing: "Gra nie dostaje nic",
@@ -820,6 +822,10 @@ fn key_pair(first: &str, second: &str) -> String {
 
 fn pair_hold(first: &str, second: &str) -> String {
     format!("Przytrzymaj {first} lub {second}")
+}
+
+fn pair_hold_neither(first: &str, second: &str) -> String {
+    format!("Przytrzymaj {first} lub {second}. Razem nie dają nic.")
 }
 
 fn pair_gets(key: &str) -> String {

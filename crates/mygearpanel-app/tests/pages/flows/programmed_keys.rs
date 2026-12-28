@@ -325,7 +325,7 @@ fn key_of_a_pair_leads_to_its_pair_and_back() {
     assert!(app.shows(strings.while_both_are_held));
 
     let caps = key_parts(&ALU104_LAYOUT).position(|key| key.id == CAPS_LOCK);
-    app.worker(Msg::Pairs(PairsMsg::Pick(MapPick::Clear)));
+    app.worker(Msg::Pairs(PairsMsg::New));
     app.worker(Msg::Pairs(PairsMsg::Pick(MapPick::Part(caps.unwrap()))));
     app.click(strings.open_keys);
     assert_eq!(app.model().selected_tab, KEYS_TAB);
@@ -355,6 +355,7 @@ fn asked_pair_and_asked_key_show_on_both_tabs() {
     app.worker(Msg::KeyPairRefused(device, pair));
     app.click(strings.wheel_nothing);
     app.worker(Msg::SelectTab(SNAP_TAP_TAB));
+    app.worker(Msg::Pairs(PairsMsg::New));
     let index = key_parts(&ALU104_LAYOUT).position(|key| key.id == G);
     app.worker(Msg::Pairs(PairsMsg::Pick(MapPick::Part(index.unwrap()))));
     assert!(app.shows(&(strings.key_does_something_else)("G")));

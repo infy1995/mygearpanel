@@ -173,8 +173,10 @@ you choose one or click "Turn on", and an effect when you choose that. The color
 while an effect runs.
 
 The tab "Snap Tap" has pairs of keys; others call this SOCD. While both keys of a
-pair are held, only the one pressed last works, always the same one, or neither. Click two keys
-on the drawing and choose which; the choice is stored in the keyboard. It has room for 40 pairs,
+pair are held, only the one pressed last works, always the same one, or neither. The page
+shows one pair: two big keys and a ball that rolls to the one that works while you hold them.
+Choosing plays an example, and the choice is stored in the keyboard. For another pair click
+"New pair" and then two keys on the drawing. It has room for 40 pairs,
 and a key can be in one. Fn, the four keys above the number pad and a key that does something
 else cannot be paired. Fn+S, unless you change it, switches all pairs off and on. The keyboard tells
 that only at that moment, so until then the page does not know it. Some games and tournaments

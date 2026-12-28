@@ -117,9 +117,12 @@ pub struct Strings {
     pub snap_tap: &'static str,
     /// Title of the card on it, with the other name: "Snap Tap (SOCD)" in every language.
     pub snap_tap_title: &'static str,
+    /// Button that starts to choose two keys for one more pair: "New pair".
+    pub new_pair: &'static str,
     /// What a pair of keys is and how to make one.
     pub snap_tap_help: &'static str,
-    /// In place of the buttons of the pairs while there are none: "No pairs yet".
+    /// In place of a pair while there are none, with an idea for the first one: "No pairs
+    /// yet. The keys for left and right are a good first one."
     pub no_key_pairs: &'static str,
     /// Two keys that are a pair: "A and D".
     pub key_pair: fn(&str, &str) -> String,
@@ -137,6 +140,9 @@ pub struct Strings {
     /// Below the picture of a pair while no key of it is held, with the names of both:
     /// "Hold A or D".
     pub pair_hold: fn(&str, &str) -> String,
+    /// The same for a pair of which no key works while both are held: "Hold A or D. Both
+    /// give nothing."
+    pub pair_hold_neither: fn(&str, &str) -> String,
     /// The same while one key arrives in the game: "The game gets A".
     pub pair_gets: fn(&str) -> String,
     /// The same while both keys arrive: "The game gets A and D".

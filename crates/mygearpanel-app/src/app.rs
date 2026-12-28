@@ -50,7 +50,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::{Macro, MacroReplay, PressChange};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::pair_pick::{PairPick, PairsMsg, ShownPairs};
+use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::programmed_keys::{ProgrammedKeys, press_with};
@@ -295,7 +295,8 @@ pub struct Model {
     pub indicators: Option<(DeviceKey, IndicatorStates)>,
     /// The key being changed on the drawing of the selected keyboard.
     pub key_editor: KeyEditor,
-    /// The keys picked on the drawing of the selected keyboard for a pair.
+    /// The pair of keys of the selected keyboard that is shown, or what is picked on the
+    /// drawing for a new one.
     pub pair_pick: PairPick,
     /// The key whose macro is being recorded. Only the device worker knows
     /// when that ends, so this stays until it says so.
@@ -306,6 +307,9 @@ pub struct Model {
     /// The last replay of a macro that the user asked for. The page shows it only
     /// while the same macro is in view.
     pub macro_replay: Option<MacroReplay>,
+    /// The last example of a pair of keys that the user asked for. The page shows it only
+    /// while the same pair with the same rule is in view.
+    pub pair_example: Option<PairReplay>,
     /// The keyboard whose page asks before the profile in force is deleted.
     pub asks_delete_profile: Option<DeviceKey>,
     /// Checking for and installing an update.
@@ -747,9 +751,8 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SettingTaken(device, setting) => setting_taken(model, device, setting),
         Msg::KeyColorsTaken(device, colors) => key_colors_taken(model, device, &colors),
         Msg::KeyColorsRefused(device, colors) => key_colors_refused(model, device, &colors),
-        Msg::KeyPairTaken(device, change) | Msg::KeyPairRefused(device, change) => {
-            key_pair_answered(model, device, change)
-        }
+        Msg::KeyPairTaken(device, change) => key_pair_answered(model, device, change),
+        Msg::KeyPairRefused(device, change) => key_pair_refused(model, device, change),
         Msg::StoredKeyTaken(device, change) => stored_key_taken(model, device, change),
         Msg::StoredKeyRefused(device, change) => stored_key_refused(model, device, change),
         Msg::ChangeStoredKey(device, change) => change_stored_key(model, device, change),
@@ -985,6 +988,20 @@ fn key_pair_answered(model: &mut Model, device: DeviceKey, change: PairChange) -
     model.asked_keys.answered(device, change);
     follow_pairs(model);
     Effect::None
+}
+
+/// Forgets this `change` like [`key_pair_answered`], and takes up again the new pair that
+/// the keyboard did not store, so another try is one click.
+fn key_pair_refused(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
+    let effect = key_pair_answered(model, device, change);
+    let view = model.device_views.get(model.selected_device);
+    let view = view.filter(|view| view.key == device);
+    if matches!(change, PairChange::Set(_))
+        && let Some(pairs) = view.and_then(|view| shown_key_pairs(model, view))
+    {
+        model.pair_pick.refused(change.keys(), &pairs);
+    }
+    effect
 }
 
 /// Keeps the pick true to the pairs of keys that the selected keyboard shows now.
@@ -2449,8 +2466,7 @@ fn open_device_tab(model: &mut Model, tab: DeviceTab) -> Effect {
 /// Shows the pair of `keys` on its tab.
 fn open_pair(model: &mut Model, keys: [PartId; 2]) -> Effect {
     let effect = open_device_tab(model, DeviceTab::SnapTap);
-    model.pair_pick.pick_pair(keys);
-    follow_pairs(model);
+    model.pair_pick.show(keys);
     effect
 }
 
@@ -2464,7 +2480,8 @@ fn open_key(model: &mut Model, part: PartId) -> Effect {
     effect
 }
 
-/// Changes which pair of keys of the selected keyboard is picked.
+/// Changes which pair of keys of the selected keyboard is shown, or what is picked for a
+/// new one.
 fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
     if let PairsMsg::OpenKey(part) = msg {
         return open_key(model, *part);
@@ -2480,29 +2497,54 @@ fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
     };
     match msg {
         PairsMsg::Pick(pick) => model.pair_pick.pick(layout, &pairs, pick),
-        PairsMsg::PickPair(keys) => {
-            model.pair_pick.pick_pair(*keys);
-            model.pair_pick.follow(&pairs);
-        }
+        PairsMsg::New => model.pair_pick.start(&pairs),
+        PairsMsg::GiveUp => model.pair_pick.give_up(),
+        PairsMsg::PickPair(keys) => model.pair_pick.show(*keys),
         PairsMsg::OpenKey(_) => {}
     }
     Effect::None
 }
 
 /// Asks the keyboard `device` for a `change` of its pairs of keys, and shows it at
-/// once.
+/// once. A pair that is chosen, also again, plays its example.
 fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == device && view.can_change());
-    let pairs = view.and_then(|view| shown_key_pairs(model, view));
-    if pairs.is_none_or(|pairs| pairs.has_already(change)) {
+    let Some(pairs) = view.and_then(|view| shown_key_pairs(model, view)) else {
+        return Effect::None;
+    };
+    if let PairChange::Set(pair) = change
+        && is_selected(model, device)
+    {
+        model.pair_pick.show(change.keys());
+        let number = next_replay(model);
+        model.macro_replay = None;
+        model.pair_example = Some(PairReplay {
+            number,
+            device,
+            pair,
+        });
+    }
+    if pairs.has_already(change) {
         return Effect::None;
     }
     model.asked_keys.ask(device, change);
-    if matches!(change, PairChange::Separate(..)) && is_selected(model, device) {
-        model.pair_pick.clear();
-    }
     Effect::ChangeKeyPair(device, change)
+}
+
+/// Returns what the tab with the pairs of keys of `view` shows.
+fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
+    let pairs = shown_key_pairs(model, view);
+    let example = model.pair_example.filter(|example| {
+        let shown = pairs.as_ref().and_then(|it| model.pair_pick.shown_in(it));
+        let is_shown = shown.is_some_and(|it| it.is(example.pair));
+        example.device == view.key && is_shown && model.pair_pick.new_pair().is_none()
+    });
+    SnapTapState {
+        pairs,
+        pick: model.pair_pick,
+        example: example.map(|example| example.number),
+    }
 }
 
 /// Returns the pairs of keys that the page of `view` shows, once they are read.
@@ -2570,13 +2612,22 @@ fn replay_macro(model: &mut Model, device: DeviceKey, part: PartId) {
     let Some(played) = control.macros.remove(&part) else {
         return;
     };
-    let last = model.macro_replay.as_ref();
+    let number = next_replay(model);
+    model.pair_example = None;
     model.macro_replay = Some(MacroReplay {
-        number: last.map_or(0, |last| last.number) + 1,
+        number,
         device,
         part,
         played,
     });
+}
+
+/// Returns a number that no replay on any page had before. Whoever takes it drops the
+/// last replay of the other kind: only the last one is known to be over.
+fn next_replay(model: &Model) -> u64 {
+    let of_macro = model.macro_replay.as_ref().map(|last| last.number);
+    let of_pair = model.pair_example.map(|last| last.number);
+    of_macro.max(of_pair).unwrap_or_default() + 1
 }
 
 /// Keeps the macro `recorded` for `part` of `device`, unless no key was
@@ -2893,7 +2944,12 @@ fn main_page(model: &Model) -> Element<Msg> {
     } else {
         device_page_width
     };
-    shell(model, sections, width)
+    let page = shell(model, sections, width);
+    let is_choosing = model.pair_pick.new_pair().is_some();
+    if is_choosing && open_tab(model) == Some(DeviceTab::SnapTap) {
+        return page.on_escape(Msg::Pairs(PairsMsg::GiveUp));
+    }
+    page
 }
 
 /// Returns the largest width of a page without a device.
@@ -3020,10 +3076,7 @@ fn tab_content(
             keys_page::keys_tab(view, layout, &keys.view(), editor, keyboard, strings)
         }
         DeviceTab::SnapTap => {
-            let state = SnapTapState {
-                pairs: shown_key_pairs(model, view),
-                pick: model.pair_pick,
-            };
+            let state = snap_tap_state(model, view);
             snap_tap_page::snap_tap_tab(view, &state, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {

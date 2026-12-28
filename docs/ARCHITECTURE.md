@@ -85,7 +85,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `ScanCode` each, so the place of a key and not its letter) and shows them on every
     `PartMap` in view whose parts know their key (`MapPart::pressed_by`) and on a
     `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A held
-    key needs no timer, so it is shown without animations in Windows too; then a short tap is not made longer.
+    key needs no timer, so it is shown without animations in Windows too; then a short
+    tap is not made longer.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
@@ -142,7 +143,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
     `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-    `keyboard-snap-tap`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
+    `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-example`,
+    `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
     `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
     `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`;
@@ -336,8 +338,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   key colors the keyboard shows what was asked for last. Pairs of keys (`Device::key_pairs`,
   `devices/key_pairs.rs`) are read at the same times and never saved here either. They are read
   again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
-  by a newer one for the same two keys. The page (`typing_page.rs`) shows what was read with the
-  changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the picked pair follows
+  by a newer one for the same two keys. The page (`snap_tap_page.rs`) shows what was read with the
+  changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the pair on the page follows
   that. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
   layer, without Fn and with it, and only the layer that the page shows is read; after a taken change
   (`Command::ChangeStoredKey`) its layer is read once, also if it is hidden by then. A waiting change

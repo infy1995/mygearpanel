@@ -3195,12 +3195,12 @@ fn keyboard_tabs_switch_between_lighting_and_oled_by_mouse_and_keyboard() {
     let mut app = TestApp::new(vec![keyboard.clone()]);
     let strings = app.strings();
 
-    // Starts on Lighting tab: lighting controls shown, OLED hidden.
+    // Starts on Lighting tab: lighting controls shown, the display hidden.
     assert_eq!(app.model().selected_tab, 0);
     assert!(app.shows(strings.lighting_onboard));
     assert!(!app.shows(strings.oled_live_stats));
 
-    // Click OLED tab: OLED controls shown, lighting hidden.
+    // Click the tab "Display": its controls shown, lighting hidden.
     app.click(strings.display);
     assert_eq!(app.model().selected_tab, 1);
     assert!(app.shows(strings.oled_live_stats));

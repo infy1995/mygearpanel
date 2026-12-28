@@ -1,8 +1,11 @@
 //! The pairs of keys that a keyboard stores: the tab "Snap Tap".
 
+use std::time::Duration;
+
 use mygearpanel_app::devices::PairChange;
 use mygearpanel_app::pair_pick::{PairPick, PairsMsg};
 use mygearpanel_core::{HalfPair, KeyPair, KeyPairs, PairRule};
+use mygearpanel_ui::{HeldKey, ScanCode};
 
 use super::*;
 
@@ -113,6 +116,11 @@ fn chosen(app: &TestApp, first: &str, second: &str) -> Option<String> {
     first
 }
 
+/// Tells whether the drawing of the keyboard is on the page.
+fn has_drawing(app: &TestApp) -> bool {
+    app.shows("Caps") && app.shows("PgDn")
+}
+
 /// Tells whether the pair of the keys with these labels is there as a button.
 fn has_button(app: &TestApp, first: &str, second: &str) -> bool {
     let name = (app.strings().key_pair)(first, second);
@@ -123,8 +131,11 @@ fn has_button(app: &TestApp, first: &str, second: &str) -> bool {
 fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    assert!(app.shows(strings.pick_two_keys));
+    assert!(!has_drawing(&app), "only for a new pair");
 
+    app.click(strings.new_pair);
+    assert!(has_drawing(&app) && app.shows(strings.pick_two_keys));
+    assert!(!app.shows(strings.separate_keys) && !app.shows(strings.pair_latest));
     click_key(&mut app, "B");
     assert!(app.shows(strings.pick_second_key) && !app.shows(strings.pair_latest));
     click_key(&mut app, "F");
@@ -138,6 +149,7 @@ fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     let new = PairChange::Set(pair(B, F, PairRule::Second));
     assert_eq!(asked(&mut app), [new]);
     // It is shown before the keyboard answers.
+    assert!(!has_drawing(&app));
     let always_f = Some((strings.pair_always)("F"));
     assert_eq!(chosen(&app, "B", "F"), always_f);
     assert!(has_button(&app, "B", "F") && app.shows(strings.separate_keys));
@@ -147,6 +159,34 @@ fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     take(&mut app, new, &pairs);
     assert_eq!(chosen(&app, "B", "F"), always_f);
     assert!(app.model().asked_keys.is_empty());
+}
+
+#[test]
+fn new_pair_can_be_given_up_everywhere() {
+    let give_up: [fn(&mut TestApp); 4] = [
+        |app| app.click(app.strings().cancel),
+        // The button that was clicked has the focus.
+        |app| app.key(Key::Escape),
+        |app| {
+            click_key(app, "B");
+            app.key(Key::Escape);
+        },
+        |app| app.click(&(app.strings().key_pair)("A", "D")),
+    ];
+    for give_up in give_up {
+        let mut app = app_with(&keyboard());
+        let strings = app.strings();
+        app.click(strings.new_pair);
+        click_key(&mut app, "F");
+
+        give_up(&mut app);
+
+        assert!(!has_drawing(&app) && app.shows(strings.separate_keys));
+        assert_eq!(chosen(&app, "A", "D").as_deref(), Some(strings.pair_latest));
+        assert_eq!(asked(&mut app), []);
+        app.click(strings.new_pair);
+        assert!(app.shows(strings.pick_two_keys), "it starts anew");
+    }
 }
 
 #[test]
@@ -173,10 +213,9 @@ fn choice_of_a_stored_pair_is_sent_only_when_it_is_another() {
 fn newer_change_of_the_same_keys_is_the_one_that_waits() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    click_key(&mut app, "D");
     app.click(strings.pair_neither);
     app.click(&(strings.pair_always)("A"));
-    click_key(&mut app, "W");
+    app.click(&(strings.key_pair)("W", "S"));
     app.click(strings.pair_neither);
 
     let sent = asked(&mut app);
@@ -206,6 +245,7 @@ fn newer_change_of_the_same_keys_is_the_one_that_waits() {
 fn new_pair_that_was_refused_stays_picked_and_is_not_stored() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
+    app.click(strings.new_pair);
     click_key(&mut app, "B");
     click_key(&mut app, "F");
     app.click(strings.pair_latest);
@@ -214,14 +254,15 @@ fn new_pair_that_was_refused_stays_picked_and_is_not_stored() {
     refuse(&mut app, new);
 
     assert!(!has_button(&app, "B", "F") && !app.shows(strings.separate_keys));
+    assert!(has_drawing(&app));
     assert_eq!(chosen(&app, "B", "F"), None);
+    assert_eq!(app.program.next_picture(), None, "its example ended");
 }
 
 #[test]
-fn pair_that_the_keyboard_fell_asleep_on_stays_picked_until_it_is_back() {
+fn pair_that_the_keyboard_fell_asleep_on_stays_in_view_until_it_is_back() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    click_key(&mut app, "A");
     app.click(strings.pair_neither);
     let change = asked(&mut app)[0];
 
@@ -246,46 +287,44 @@ fn pair_that_the_keyboard_fell_asleep_on_stays_picked_until_it_is_back() {
 }
 
 #[test]
-fn separating_a_pair_drops_the_pick() {
+fn separating_a_pair_shows_the_next_one() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    click_key(&mut app, "A");
 
-    app.click(strings.separate_keys);
+    app.focus(|msg| matches!(msg, Msg::ChangeKeyPair(_, PairChange::Separate(..))));
+    app.key(Key::Activate);
+    app.key(Key::Activate);
 
     let separate = PairChange::Separate(A, D);
-    assert_eq!(asked(&mut app), [separate]);
-    assert!(app.shows(strings.pick_two_keys) && !has_button(&app, "A", "D"));
+    assert_eq!(asked(&mut app), [separate], "the next pair stays");
+    assert!(!has_button(&app, "A", "D"));
+    let always_w = Some((strings.pair_always)("W"));
+    assert_eq!(chosen(&app, "W", "S"), always_w);
 
     refuse(&mut app, separate);
     assert!(has_button(&app, "A", "D"), "it is still there");
 }
 
 #[test]
-fn pick_follows_a_pair_that_was_changed_elsewhere() {
+fn shown_pair_follows_what_was_changed_elsewhere() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    click_key(&mut app, "A");
+    app.click(&(strings.key_pair)("W", "S"));
 
-    let changed = keyboard_with(|stored| stored.pairs[0].rule = PairRule::First);
+    let changed = keyboard_with(|stored| stored.pairs[1].rule = PairRule::Second);
     app.worker(Msg::DevicesChanged(vec![changed]));
-    let always_a = Some((strings.pair_always)("A"));
-    assert_eq!(chosen(&app, "A", "D"), always_a);
+    let always_s = Some((strings.pair_always)("S"));
+    assert_eq!(chosen(&app, "W", "S"), always_s);
 
     let gone = keyboard_with(|stored| {
-        stored.pairs.remove(0);
+        stored.pairs.remove(1);
     });
     app.worker(Msg::DevicesChanged(vec![gone]));
-    assert_eq!(chosen(&app, "A", "D"), None);
-    assert!(!app.shows(strings.separate_keys));
+    assert_eq!(chosen(&app, "A", "D").as_deref(), Some(strings.pair_latest));
 
-    let other = keyboard_with(|stored| stored.pairs[0] = pair(D, F, PairRule::Neither));
-    app.worker(Msg::DevicesChanged(vec![other]));
-    assert!(app.shows(&(strings.key_pair)("D", "F")));
-    assert_eq!(
-        chosen(&app, "D", "F").as_deref(),
-        Some(strings.pair_neither)
-    );
+    let none = keyboard_with(|stored| stored.pairs.clear());
+    app.worker(Msg::DevicesChanged(vec![none]));
+    assert!(app.shows(strings.no_key_pairs) && !app.shows(strings.separate_keys));
     assert_eq!(asked(&mut app), []);
 }
 
@@ -293,7 +332,7 @@ fn pick_follows_a_pair_that_was_changed_elsewhere() {
 fn another_device_drops_the_picked_pair() {
     let mut app = app_with(&keyboard());
     app.worker(Msg::DevicesChanged(vec![keyboard(), mouse()]));
-    click_key(&mut app, "A");
+    app.click(app.strings().new_pair);
     assert_ne!(app.model().pair_pick, PairPick::default());
 
     app.worker(Msg::SelectDevice(1));
@@ -301,7 +340,7 @@ fn another_device_drops_the_picked_pair() {
 
     app.worker(Msg::SelectDevice(0));
     app.worker(Msg::SelectTab(SNAP_TAP_TAB));
-    click_key(&mut app, "A");
+    app.click(app.strings().new_pair);
     app.worker(Msg::DevicesChanged(vec![mouse()]));
     assert_eq!(app.model().pair_pick, PairPick::default());
 }
@@ -310,9 +349,11 @@ fn another_device_drops_the_picked_pair() {
 fn key_that_cannot_be_paired_says_why() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
+    app.click(strings.new_pair);
 
     click_key(&mut app, "Pau");
     assert!(app.shows(&(strings.key_does_something_else)("Pause")));
+    assert!(app.shows(strings.open_keys));
     click_key(&mut app, "Fn");
     assert!(app.shows(&(strings.key_cannot_be_paired)("Fn")));
     let at = app.icon(Glyph::VOLUME_UP);
@@ -321,8 +362,8 @@ fn key_that_cannot_be_paired_says_why() {
     assert!(app.shows(&volume), "{:?}", app.texts());
 
     click_key(&mut app, "B");
-    click_key(&mut app, "Pau");
-    assert!(app.shows(&(strings.key_does_something_else)("Pause")));
+    click_key(&mut app, "A");
+    assert!(app.shows(strings.key_is_in_pair) && !app.shows(strings.open_keys));
     click_key(&mut app, "F");
     assert!(app.shows(&(strings.key_pair)("B", "F")), "B stayed picked");
     assert_eq!(asked(&mut app), []);
@@ -335,13 +376,12 @@ fn keyboard_that_is_full_says_so_and_still_changes_its_pairs() {
     let mut app = app_with(&full);
     let strings = app.strings();
 
-    click_key(&mut app, "B");
-    assert!(app.shows(&(strings.no_room_for_pairs)(2)));
-    assert!(!app.shows(strings.pick_second_key));
+    assert!(app.shows(&(strings.no_room_for_pairs)(2)) && !app.shows(strings.new_pair));
 
-    click_key(&mut app, "A");
     app.click(strings.pair_neither);
     assert_eq!(asked(&mut app).len(), 1);
+    app.click(strings.separate_keys);
+    assert!(app.shows(strings.new_pair));
 }
 
 #[test]
@@ -368,6 +408,7 @@ fn keys_with_the_same_label_are_told_apart() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
     let shifts = [(strings.left_key)("Shift"), (strings.right_key)("Shift")];
+    app.click(strings.new_pair);
 
     let keys = app.clickables("Shift");
     for at in [keys[0].1, shift_on_the_right(&app)] {
@@ -409,8 +450,6 @@ fn what_fn_and_s_did_to_the_pairs_is_told() {
     };
 
     // The line is about a stored pair, the note about all of them.
-    assert_eq!(says(&app), [false, false]);
-    click_key(&mut app, "A");
     assert_eq!(says(&app), [false, true]);
     for (on, expected) in [
         (Some(true), [false, false]),
@@ -421,6 +460,7 @@ fn what_fn_and_s_did_to_the_pairs_is_told() {
         app.worker(switched(on));
         assert_eq!(says(&app), expected, "{on:?}");
     }
+    app.click(strings.new_pair);
     click_key(&mut app, "B");
     click_key(&mut app, "F");
     assert_eq!(says(&app), [false, false], "a new pair");
@@ -439,7 +479,7 @@ fn pairs_that_were_not_read_are_not_called_none() {
     // The page cannot tell a read that failed from one that goes on.
     assert!(app.shows(strings.pairs_not_read_open_again) && !app.shows(strings.no_key_pairs));
     assert!(!app.can_send(&Msg::Pairs(PairsMsg::PickPair([A, D]))));
-    click_key_if_possible(&mut app, "B");
+    assert!(!app.can_send(&Msg::Pairs(PairsMsg::New)) && !has_drawing(&app));
     assert_eq!(app.model().pair_pick, PairPick::default());
 
     // They cannot be read there, however often the tab is opened.
@@ -453,17 +493,10 @@ fn pairs_that_were_not_read_are_not_called_none() {
 
     let none = keyboard_with(|stored| stored.pairs.clear());
     app.worker(Msg::DevicesChanged(vec![none]));
-    assert!(app.shows(strings.no_key_pairs) && app.shows(strings.pick_two_keys));
-}
-
-/// Clicks the key with this `label` wherever it is, also when nothing can be clicked.
-fn click_key_if_possible(app: &mut TestApp, label: &str) {
-    let canvas = app.painted();
-    let at = canvas.calls().iter().find_map(|call| match call {
-        DrawCall::Text { text, rect, .. } if text == label => Some(rect.center()),
-        _ => None,
-    });
-    app.click_at(at.unwrap());
+    assert!(app.shows(strings.no_key_pairs) && app.shows(strings.new_pair));
+    assert!(!app.shows(strings.separate_keys) && !has_drawing(&app));
+    app.click(strings.new_pair);
+    assert!(has_drawing(&app));
 }
 
 #[test]
@@ -474,7 +507,6 @@ fn pair_that_cannot_be_changed_is_only_shown() {
     for change in changes {
         let mut app = app_with(&keyboard());
         let strings = app.strings();
-        click_key(&mut app, "A");
         let mut view = keyboard();
         change(&mut view);
         let notice = if view.connection.is_some() {
@@ -487,7 +519,11 @@ fn pair_that_cannot_be_changed_is_only_shown() {
 
         assert!(app.shows(notice));
         assert!(app.shows(&(strings.key_pair)("A", "D")) && !has_button(&app, "A", "D"));
-        for text in [strings.pair_neither, strings.separate_keys] {
+        for text in [
+            strings.pair_neither,
+            strings.separate_keys,
+            strings.new_pair,
+        ] {
             assert!(app.shows(text) && app.clickables(text).is_empty(), "{text}");
         }
         app.worker(Msg::ChangeKeyPair(
@@ -502,7 +538,6 @@ fn pair_that_cannot_be_changed_is_only_shown() {
 fn change_that_waits_goes_with_the_keyboard() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    click_key(&mut app, "A");
     app.click(strings.pair_neither);
 
     let mut asleep = keyboard();
@@ -541,6 +576,8 @@ fn drawing(app: &TestApp) -> WidgetId {
 fn pair_can_be_made_and_separated_with_the_keyboard_alone() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
+    app.focus(|msg| *msg == Msg::Pairs(PairsMsg::New));
+    app.key(Key::Activate);
     let map = drawing(&app);
     app.focus_element(map);
 
@@ -565,40 +602,51 @@ fn pair_can_be_made_and_separated_with_the_keyboard_alone() {
     assert_eq!([made.first, made.second], [first, second]);
     assert_eq!(made.rule, PairRule::Latest);
 
+    app.click(strings.new_pair);
+    let map = drawing(&app);
     app.focus_element(map);
-    app.key(Key::Space);
-    assert!(app.shows(strings.pick_second_key));
     app.key(Key::Escape);
-    assert!(app.shows(strings.pick_two_keys));
+    assert!(!has_drawing(&app));
 }
 
 #[test]
-fn nothing_moves_when_the_pick_changes() {
-    let layout = &mygearpanel_devices::ALU104_LAYOUT;
-    let click = |key| {
-        let mut parts = mygearpanel_app::key_actions::key_parts(layout);
-        let index = parts.position(|part| part.id == key).unwrap();
-        Msg::Pairs(PairsMsg::Pick(mygearpanel_ui::widget::MapPick::Part(index)))
-    };
+fn card_of_a_pair_keeps_its_height() {
     let half = |key, partner| HalfPair { key, partner };
-    let broken = keyboard_with(|stored| stored.halves = vec![half(B, F)]);
-    let picks = [
-        vec![],
-        vec![click(PartId(20))],
-        vec![click(PartId(20)), click(PartId(21))],
-        vec![click(A)],
-        vec![click(B)],
-        vec![click(PartId(72))],
-        vec![click(PartId(20)), click(PartId(72))],
+    let broken = || {
+        keyboard_with(|stored| {
+            stored.pairs.pop();
+            stored.halves = vec![half(B, F)];
+        })
+    };
+    let rule = |rule| Msg::ChangeKeyPair(keyboard().key, PairChange::Set(pair(A, D, rule)));
+    let mut told = broken();
+    told.pairs_on = Some(true);
+    let held = |keys: &[ScanCode]| keys.iter().map(|&key| HeldKey::Down(key)).collect();
+    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 7] = [
+        (broken(), None, Vec::new()),
+        (broken(), None, held(&[KEY_A])),
+        (broken(), None, held(&[KEY_A, KEY_D])),
+        (broken(), Some(rule(PairRule::Neither)), Vec::new()),
+        (broken(), Some(rule(PairRule::Second)), Vec::new()),
+        (
+            broken(),
+            Some(Msg::Pairs(PairsMsg::PickPair([B, F]))),
+            Vec::new(),
+        ),
+        (told, None, Vec::new()),
     ];
     for window in WINDOWS {
         for language in Language::ALL {
-            let heights = picks.each_ref().map(|picks| {
-                let mut app = app_with(&broken);
+            let heights = states.each_ref().map(|(view, msg, held)| {
+                let mut app = app_with(view);
                 app.program.resize(window, &mut app.canvas);
                 app.worker(Msg::SetLanguage(language));
-                for pick in picks {
-                    app.worker(pick.clone());
+                if let Some(msg) = msg {
+                    app.worker(msg.clone());
+                }
+                app.program.advance(Duration::from_millis(500));
+                for &key in held {
+                    app.event(InputEvent::Held(key));
                 }
                 app.page_height()
             });
@@ -606,4 +654,259 @@ fn nothing_moves_when_the_pick_changes() {
             assert_eq!(heights, [heights[0]; 7], "{window:?} {language:?}");
         }
     }
+}
+
+#[test]
+fn drawing_stays_in_its_place_while_a_pair_is_chosen() {
+    let click = |key| {
+        let mut parts =
+            mygearpanel_app::key_actions::key_parts(&mygearpanel_devices::ALU104_LAYOUT);
+        let index = parts.position(|part| part.id == key).unwrap();
+        Msg::Pairs(PairsMsg::Pick(mygearpanel_ui::widget::MapPick::Part(index)))
+    };
+    let [q, r, pause] = [PartId(20), PartId(21), PartId(72)].map(click);
+    for window in WINDOWS {
+        for language in Language::ALL {
+            let mut app = app_with(&keyboard());
+            app.program.resize(window, &mut app.canvas);
+            app.worker(Msg::SetLanguage(language));
+            app.worker(Msg::Pairs(PairsMsg::New));
+            let place = |app: &TestApp| app.program.root().find(drawing(app)).unwrap().rect();
+            let (before, height) = (place(&app), app.page_height());
+            let is_there = |app: &TestApp| (place(app).y - before.y).abs() < 0.01;
+
+            for msg in [&q, &pause, &q, &pause, &q] {
+                app.worker(msg.clone());
+                assert!(is_there(&app), "{window:?} {language:?}");
+                assert!((app.page_height() - height).abs() < 0.01, "{window:?}");
+            }
+            app.worker(r.clone());
+            assert!(is_there(&app), "{window:?} {language:?}");
+        }
+    }
+}
+
+const KEY_A: ScanCode = ScanCode::new(0x1E);
+const KEY_D: ScanCode = ScanCode::new(0x20);
+
+fn down(app: &mut TestApp, key: ScanCode) {
+    app.event(InputEvent::Held(HeldKey::Down(key)));
+}
+
+fn up(app: &mut TestApp, key: ScanCode) {
+    let after = Duration::from_secs(1);
+    app.event(InputEvent::Held(HeldKey::Up { key, after }));
+}
+
+/// Returns the texts below the scene of A and D: A arrives, D arrives, both, none though
+/// keys are held, and nothing is held.
+fn scene_texts(app: &TestApp) -> [String; 5] {
+    let strings = app.strings();
+    [
+        (strings.pair_gets)("A"),
+        (strings.pair_gets)("D"),
+        (strings.pair_gets_both)("A", "D"),
+        strings.pair_gets_nothing.to_owned(),
+        (strings.pair_hold)("A", "D"),
+    ]
+}
+
+/// Returns which of the [`scene_texts`] is shown.
+fn seen(app: &TestApp) -> usize {
+    if app.shows(&(app.strings().pair_hold_neither)("A", "D")) {
+        return NOTHING_HELD;
+    }
+    let texts = scene_texts(app);
+    let mut shown = (0..texts.len()).filter(|&index| app.shows(&texts[index]));
+    let first = shown.next().unwrap();
+    assert_eq!(shown.next(), None);
+    first
+}
+
+const FIRST_ARRIVES: usize = 0;
+const SECOND_ARRIVES: usize = 1;
+const BOTH_ARRIVE: usize = 2;
+const NONE_ARRIVES: usize = 3;
+const NOTHING_HELD: usize = 4;
+
+#[test]
+fn scene_shows_which_held_key_arrives() {
+    let mut app = app_with(&keyboard());
+    assert_eq!(seen(&app), NOTHING_HELD);
+
+    // The keyboard lets A go for the computer when D works.
+    down(&mut app, KEY_A);
+    assert_eq!(seen(&app), FIRST_ARRIVES);
+    up(&mut app, KEY_A);
+    down(&mut app, KEY_D);
+    assert_eq!(seen(&app), SECOND_ARRIVES);
+    // Snap Tap is off.
+    down(&mut app, KEY_A);
+    assert_eq!(seen(&app), BOTH_ARRIVE);
+    app.event(InputEvent::FocusLost);
+    app.event(InputEvent::Held(HeldKey::AllLost));
+    assert_eq!(seen(&app), NOTHING_HELD);
+    assert_eq!(app.program.next_picture(), None);
+    assert_eq!(app.effects(), [], "the app hears of nothing");
+}
+
+#[test]
+fn scene_tells_that_both_keys_give_nothing_only_when_neither_works() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    let neither = (strings.pair_hold_neither)("A", "D");
+    assert!(app.shows(&(strings.pair_hold)("A", "D")) && !app.shows(&neither));
+
+    app.worker(Msg::ChangeKeyPair(
+        keyboard().key,
+        PairChange::Set(pair(A, D, PairRule::Neither)),
+    ));
+    app.program.advance(Duration::from_secs(2));
+
+    // The keyboard sends nothing while both are held, so this stays.
+    assert!(app.shows(&neither) && !app.shows(&(strings.pair_hold)("A", "D")));
+}
+
+#[test]
+fn key_of_a_new_pair_does_not_drop_it_when_it_is_held() {
+    let space = ScanCode::new(0x39);
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    app.click(strings.new_pair);
+    click_key(&mut app, "B");
+    // Before there is a pair, it picks.
+    down(&mut app, space);
+    app.key(Key::Space);
+    up(&mut app, space);
+    assert!(app.shows(strings.pick_two_keys), "B was dropped");
+    click_key(&mut app, "B");
+    click_key(&mut app, "Space");
+    assert!(app.shows(strings.pair_warning));
+
+    down(&mut app, space);
+    app.key(Key::Space);
+
+    assert!(app.shows(strings.pair_warning));
+    assert!(app.shows(&(strings.pair_gets)("Space")));
+    up(&mut app, space);
+    // Another key still works on the drawing.
+    down(&mut app, ScanCode::new(0x1C));
+    app.key(Key::Activate);
+    assert!(app.shows(strings.pick_two_keys));
+}
+
+/// Plays the example that has just begun; returns what it showed one after the other, and
+/// how long it took.
+fn play(app: &mut TestApp) -> (Vec<usize>, Duration) {
+    let mut shown = vec![seen(app)];
+    let mut took = Duration::ZERO;
+    while let Some(next) = app.program.next_picture() {
+        app.program.advance(next);
+        took += next;
+        shown.push(seen(app));
+        assert!(took < Duration::from_secs(10), "it never ends");
+    }
+    shown.dedup();
+    (shown, took)
+}
+
+#[test]
+fn choice_plays_what_it_does_once() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    assert_eq!(app.program.next_picture(), None, "never on its own");
+
+    let (first, second) = (FIRST_ARRIVES, SECOND_ARRIVES);
+    for (name, middle) in [
+        (
+            strings.pair_neither.to_owned(),
+            vec![first, NONE_ARRIVES, first],
+        ),
+        ((strings.pair_always)("A"), vec![first]),
+        ((strings.pair_always)("D"), vec![first, second, first]),
+        (strings.pair_latest.to_owned(), vec![first, second, first]),
+        // Chosen already: it is played again.
+        (strings.pair_latest.to_owned(), vec![first, second, first]),
+    ] {
+        app.click(&name);
+        app.program.advance(Duration::ZERO);
+
+        let (shown, took) = play(&mut app);
+
+        assert_eq!(shown, [middle, vec![NOTHING_HELD]].concat(), "{name}");
+        assert!(took <= Duration::from_millis(1500), "{took:?}");
+    }
+    assert_eq!(asked(&mut app).len(), 4, "the last click changed nothing");
+}
+
+#[test]
+fn example_of_a_new_pair_is_played_when_it_is_stored() {
+    let mut app = app_with(&keyboard());
+    app.click(app.strings().new_pair);
+    click_key(&mut app, "B");
+    click_key(&mut app, "F");
+    app.program.advance(Duration::from_secs(1));
+    assert_eq!(app.program.next_picture(), None);
+
+    app.click(app.strings().pair_latest);
+
+    app.program.advance(Duration::from_millis(100));
+    assert!(app.shows(&(app.strings().pair_gets)("B")));
+    let new = asked(&mut app)[0];
+    let mut pairs = keyboard().key_pairs.unwrap().pairs;
+    pairs.push(pair(B, F, PairRule::Latest));
+    take(&mut app, new, &pairs);
+    assert!(
+        app.program.next_picture().is_some(),
+        "the answer does not end it"
+    );
+}
+
+#[test]
+fn example_ends_with_a_key_and_with_what_it_is_about() {
+    let device = keyboard().key;
+    let set = |rule| PairChange::Set(pair(A, D, rule));
+    let ends: [fn(&mut TestApp); 6] = [
+        |app| down(app, KEY_D),
+        |app| app.event(InputEvent::FocusLost),
+        |app| app.worker(Msg::SelectTab(0)),
+        |app| app.click(&(app.strings().key_pair)("W", "S")),
+        |app| app.click(app.strings().new_pair),
+        |app| app.click(app.strings().separate_keys),
+    ];
+    for (index, end) in ends.into_iter().enumerate() {
+        let mut app = app_with(&keyboard());
+        app.click(app.strings().pair_neither);
+        app.program.advance(Duration::from_millis(100));
+        assert!(app.program.next_picture().is_some());
+
+        end(&mut app);
+
+        if index == 0 {
+            assert_eq!(seen(&app), SECOND_ARRIVES, "what is held now");
+        }
+        // At most a glide or a key of the drawing that comes up.
+        app.program.advance(Duration::from_millis(150));
+        assert_eq!(app.program.next_picture(), None, "{index}");
+        // Back where it was, it does not go on.
+        app.worker(Msg::KeyPairRefused(device, set(PairRule::Neither)));
+        app.worker(Msg::SelectTab(SNAP_TAP_TAB));
+        app.worker(Msg::Pairs(PairsMsg::PickPair([A, D])));
+        app.program.advance(Duration::from_millis(150));
+        assert_eq!(app.program.next_picture(), None, "{index}");
+    }
+}
+
+#[test]
+fn without_animations_nothing_moves_but_held_keys_are_shown() {
+    let mut app = app_with(&keyboard());
+    app.program.set_animations(false);
+
+    app.click(app.strings().pair_neither);
+    assert_eq!(app.program.next_picture(), None);
+    assert_eq!(seen(&app), NOTHING_HELD);
+
+    down(&mut app, KEY_D);
+    assert_eq!(seen(&app), SECOND_ARRIVES);
+    assert_eq!(app.program.next_picture(), None);
 }

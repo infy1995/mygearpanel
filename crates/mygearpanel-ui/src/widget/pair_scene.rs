@@ -87,6 +87,8 @@ enum Working {
 pub struct PairScene {
     names: [String; 2],
     texts: PairTexts,
+    /// A text that only takes its place.
+    room: String,
     keys: [Option<ScanCode>; 2],
     example: PairExample,
     enabled: bool,
@@ -114,6 +116,7 @@ impl PairScene {
         Self {
             names,
             texts,
+            room: String::new(),
             keys: [None; 2],
             example: PairExample::default(),
             enabled: true,
@@ -135,6 +138,14 @@ impl PairScene {
     #[must_use]
     pub fn example(mut self, example: PairExample) -> Self {
         self.example = example;
+        self
+    }
+
+    /// Returns the scene with room for `text` too, which it does not show: another one that
+    /// has it in its [`PairTexts`] can then take its place and nothing moves.
+    #[must_use]
+    pub fn room_for_text(mut self, text: impl Into<String>) -> Self {
+        self.room = text.into();
         self
     }
 
@@ -197,8 +208,10 @@ impl PairScene {
             Working::Both,
             Working::Neither,
         ];
-        let heights = all.map(|it| text.measure_text(self.text(it), &style, width).height);
-        heights.into_iter().fold(0.0, f32::max)
+        let texts = all.into_iter().map(|it| self.text(it));
+        let texts = texts.chain([self.room.as_str()]);
+        let heights = texts.map(|it| text.measure_text(it, &style, width).height);
+        heights.fold(0.0, f32::max)
     }
 
     /// Paints the key with this `index` at `rect`.
@@ -547,7 +560,9 @@ mod tests {
 
         let mut long = scene();
         long.texts.both = "The game gets both ".repeat(8);
-        assert!(height(long) > height(scene()));
+        assert!(height(long.clone()) > height(scene()));
+        let room = scene().room_for_text(long.texts.both.clone());
+        assert!((height(room) - height(long)).abs() < 0.01);
     }
 
     #[test]
