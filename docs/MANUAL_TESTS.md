@@ -663,6 +663,19 @@ still to be done by hand.
     Ctrl the page scrolls. "Now" and each range bring the usual view back. Do the same
     with the keyboard: Tab to the chart, arrows, Page Up and Page Down, Home, End, plus
     and minus.
+52. **Held keys on the drawings.** On each tab with a drawing of a keyboard, press and hold
+    keys one after another and several at once: they sink and get dark on the drawing and
+    come up when you let go; a fast tap can be seen. Try left and right Shift, Ctrl and Alt,
+    Enter and the arrows on both sides, and the number pad without Num Lock. AltGr does not
+    move the left Ctrl. Tab, the arrows, Space, Enter and Alt+F4 do what they always do.
+    Then see that no key stays down: both Shifts let go one after the other, Alt+Tab,
+    Win+L, the Windows key, Win+V, Print Screen, a click on another window with a key held,
+    and Ctrl+Alt+Del with Cancel (there Ctrl and Alt may stay down until the next key or
+    movement of the mouse). Hold Shift and press a key of the number pad with Num Lock on:
+    Shift may come up on the drawing, because Windows reports that. Ctrl+Num Lock moves Num
+    Lock and not Pause. Type in another window beside this one: nothing moves. With
+    "Animation effects" off in the settings of Windows, held keys go down all the same, and
+    a click moves no key.
 
 ## Results
 
@@ -723,3 +736,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |
 | 50 Charged | not yet run; the rule is unit-tested |
 | 51 Moving the battery chart | not yet run by hand; the drag, the wheel and the keys are tested without a window |
+| 52 Held keys on the drawings | not yet run |

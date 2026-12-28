@@ -30,6 +30,7 @@ use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, picked_head_end, views_head};
 use crate::profiles::{ControlProfiles, ProfileMsg};
+use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
     HeldKey, device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
@@ -597,9 +598,14 @@ fn map_rect(place: Place) -> Rect {
     )
 }
 
-/// Returns `part` of a keyboard as a part of its drawing. What has a common
-/// sign shows it in place of its name.
+/// Returns `part` of a keyboard as a part of its drawing, which goes down while the user
+/// holds the key. What has a common sign shows it in place of its name.
 pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
+    face_of(part, strings).pressed_by(scan_code_of(part))
+}
+
+/// Returns `part` as [`map_part`] draws it, but as something to look at only.
+fn face_of(part: &KeyboardPart, strings: &Strings) -> MapPart {
     let rect = map_rect(part.place);
     match part.kind {
         PartKind::Edge => return MapPart::strip(rect),
@@ -882,7 +888,7 @@ fn key_sample(
         width,
         height,
     };
-    let key = map_part(&KeyboardPart { place, ..*part }, strings);
+    let key = face_of(&KeyboardPart { place, ..*part }, strings);
     let size = Size::new(f32::from(width), f32::from(height));
     let sample = PartMap::new(size, vec![key.light(Some(ui_color(color)))]);
     Element::from(sample.enabled(enabled)).width_from_theme(|theme| theme.metrics.key_sample_width)

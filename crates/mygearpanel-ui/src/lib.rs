@@ -14,6 +14,7 @@
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
+//! - [`held_key`]: the keys that are down on the keyboard, for a drawing of it,
 //! - [`widget`]: the reusable widgets,
 //! - [`shell`]: taskbar widgets, tray icon and menu as plain data.
 //!
@@ -48,6 +49,7 @@
 pub mod canvas;
 pub mod element;
 pub mod geometry;
+pub mod held_key;
 pub mod hsv;
 pub mod program;
 pub mod shell;
@@ -57,6 +59,7 @@ pub mod widget;
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
 pub use element::{Align, Drag, Element, Length, Pick, Replay, Zoom};
 pub use geometry::{Point, Rect, Size};
+pub use held_key::{HeldKey, ScanCode};
 pub use hsv::Hsv;
 pub use program::{Cursor, InputEvent, Key, Program, Proxy};
 pub use theme::{Color, Glyph, Space, TextRole, Theme};

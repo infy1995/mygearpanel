@@ -11,7 +11,9 @@ use mygearpanel_ui::element::Identity;
 use mygearpanel_ui::program::HINT_DELAY;
 use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
-use mygearpanel_ui::{Cursor, Element, InputEvent, Key, Point, Program, Proxy, Size, Theme};
+use mygearpanel_ui::{
+    Cursor, Element, HeldKey, InputEvent, Key, Point, Program, Proxy, Size, Theme,
+};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -37,21 +39,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, HTCLIENT,
-    IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MINMAXINFO,
-    MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-    WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE,
-    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetMessageTime, GetMessageW,
+    GetWindowLongPtrW, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible,
+    KillTimer, LoadCursorW, MINMAXINFO, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+    PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassExW, SPI_GETCLIENTAREAANIMATION,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_ENTERMENULOOP, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::Error;
+use crate::held_keys::{KeyReader, KeyStroke, is_key_down};
 use crate::icon::WindowIcons;
 use crate::paint::{
     PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, validate,
@@ -749,6 +753,8 @@ struct WindowState<Model, Msg> {
     picture_since: Option<Instant>,
     /// What the mouse rests on while [`HINT_TIMER`] runs.
     hint: Option<Identity>,
+    /// The keys that are down.
+    keys: KeyReader,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -778,6 +784,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             focused: false,
             picture_since: None,
             hint: None,
+            keys: KeyReader::default(),
         })
     }
 
@@ -808,6 +815,9 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             _ => {}
         }
         let state_now = self.session.state();
+        if !state_now.is_active() {
+            self.forget_keys(hwnd);
+        }
         if before != state_now {
             let event = self
                 .shell_host
@@ -885,6 +895,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.program
                 .handle(InputEvent::PointerLeft, self.painter.text());
             self.wait_for_hint(hwnd);
+            self.forget_keys(hwnd);
         }
         if let Some(event) = event {
             self.dispatch(event);
@@ -897,8 +908,47 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.input(hwnd, event);
         }
         if msg == WM_KILLFOCUS {
+            // The program did with the event above.
+            self.keys.clear();
             self.tell_focus(hwnd, false);
         }
+    }
+
+    /// Shows the keys that go down and come up on the drawings of keyboards, from the
+    /// messages of this window alone. What a key does is handled apart from that.
+    fn follow_keys(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
+        let now = Instant::now();
+        let changes = match msg {
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
+                // Left over from before: nobody would tell when such a key comes up.
+                if !self.focused || self.session.is_paused() {
+                    return;
+                }
+                // SAFETY: plain query without arguments.
+                let time = unsafe { GetMessageTime() }.cast_unsigned();
+                let Some(stroke) = KeyStroke::read(msg, wparam, lparam, time) else {
+                    return;
+                };
+                self.keys.read(stroke, now, is_key_down)
+            }
+            // The menu gets the messages from now on.
+            WM_ENTERMENULOOP => self.keys.release_all(now),
+            // The release may have gone to a menu, to the mouse that moved the window, or
+            // to the screen of Ctrl+Alt+Del.
+            WM_MOUSEMOVE | WM_EXITSIZEMOVE | WM_APP_TRAY | WM_APP_WIDGET => {
+                self.keys.check(now, is_key_down)
+            }
+            _ => return,
+        };
+        for change in changes {
+            self.input(hwnd, InputEvent::Held(change));
+        }
+    }
+
+    /// Lets all keys come up on the drawings: from now on nobody tells when they do.
+    fn forget_keys(&mut self, hwnd: HWND) {
+        self.keys.clear();
+        self.input(hwnd, InputEvent::Held(HeldKey::AllLost));
     }
 
     /// Handles the timer for a keyboard focus that was lost while the window
@@ -1004,6 +1054,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if let Some(chosen) = self.shell_host.handle(msg, wparam, lparam) {
             self.dispatch(chosen);
         }
+        self.follow_keys(hwnd, msg, wparam, lparam);
         if let Some(result) = self.handle_session_message(hwnd, msg, wparam) {
             return Some(result);
         }
@@ -1131,14 +1182,17 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn input(&mut self, hwnd: HWND, event: InputEvent) {
-        let can_click = matches!(
-            event,
-            InputEvent::PointerReleased(_) | InputEvent::Key(_) | InputEvent::KeyRepeat(_)
-        );
-        if can_click {
-            // A click counts from now, not from the last picture, and may need the
-            // next one sooner than the timer that runs.
+        // Whether something goes down now for a moment, which counts from now, not from
+        // the last picture, and may need the next one sooner than the timer that runs.
+        let is_timed = match event {
+            InputEvent::PointerReleased(_) | InputEvent::Key(_) | InputEvent::KeyRepeat(_) => true,
+            InputEvent::Held(HeldKey::Up { key, .. }) => self.program.is_key_down(key),
+            _ => false,
+        };
+        if is_timed {
             self.move_on(hwnd);
+        }
+        if is_timed || matches!(event, InputEvent::Held(HeldKey::Down(_))) {
             self.program.set_animations(shows_animations());
         }
         if self.program.handle(event, self.painter.text()) {
@@ -1777,9 +1831,11 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::Once;
 
+    use mygearpanel_ui::widget::{MapPart, PartMap};
+    use mygearpanel_ui::{Rect, ScanCode};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
-        ReleaseDC, SelectObject, UpdateWindow,
+        GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WS_EX_NOACTIVATE,
@@ -2196,6 +2252,122 @@ mod tests {
                 let ran = unsafe { KillTimer(Some(hwnd), PICTURE_TIMER) }.is_ok();
                 assert_eq!(ran, !ends, "{event:?}");
             }
+        });
+    }
+
+    /// The key W on the keyboard.
+    const KEY_W: ScanCode = ScanCode::new(0x11);
+
+    /// Shows a drawing of a keyboard with the key W in `state`, which knows that its
+    /// window has the keyboard focus.
+    fn show_drawing(state: &mut WindowState<(), u8>) {
+        let view = |(): &()| {
+            let key = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "W");
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![key.pressed_by(Some(KEY_W))]);
+            Element::column(vec![map.into()])
+        };
+        state.program = Program::new((), |(), _| (), view, Theme::dark());
+        state
+            .program
+            .resize(Size::new(200.0, 100.0), state.painter.text());
+        state.focused = true;
+    }
+
+    /// Hands `msg` about the key W to `state` and checks that Windows gets it too.
+    fn send_key(hwnd: HWND, state: &mut WindowState<(), u8>, msg: u32) {
+        let result = state.handle(hwnd, msg, WPARAM(0x57), LPARAM(0x0011_0001));
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn key_messages_hold_the_key_of_the_drawing_and_are_left_to_windows() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            show_drawing(&mut state);
+            state.program.set_animations(true);
+            for (down, up) in [(WM_KEYDOWN, WM_KEYUP), (WM_SYSKEYDOWN, WM_SYSKEYUP)] {
+                send_key(hwnd, &mut state, down);
+                assert!(state.program.is_key_down(KEY_W));
+
+                send_key(hwnd, &mut state, up);
+                state.program.advance(Duration::from_millis(150));
+                assert!(!state.program.is_key_down(KEY_W));
+            }
+        });
+    }
+
+    #[test]
+    fn repeated_key_message_paints_nothing() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            show_drawing(&mut state);
+            send_key(hwnd, &mut state, WM_KEYDOWN);
+            // As while an effect moves: the wait for its next picture goes on.
+            state.picture_since = Some(Instant::now());
+            validate(hwnd);
+
+            send_key(hwnd, &mut state, WM_KEYDOWN);
+
+            assert!(state.picture_since.is_some());
+            // SAFETY: plain query of our window.
+            let is_painted_again = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
+            assert!(!is_painted_again);
+        });
+    }
+
+    #[test]
+    fn keys_come_up_when_nobody_would_tell_that_they_do() {
+        type Change = fn(HWND, &mut WindowState<(), u8>);
+        let changes: [(&str, Change); 5] = [
+            ("focus lost", |hwnd, state| state.cancel(hwnd, WM_KILLFOCUS)),
+            ("hidden", |hwnd, state| {
+                state.visible = true;
+                state.hide(hwnd);
+            }),
+            ("locked", |hwnd, state| {
+                let lock = WPARAM(WTS_SESSION_LOCK as usize);
+                state.handle(hwnd, WM_WTSSESSION_CHANGE, lock, LPARAM(0));
+            }),
+            ("menu of the window opened", |hwnd, state| {
+                state.handle(hwnd, WM_ENTERMENULOOP, WPARAM(0), LPARAM(0));
+                state.program.advance(Duration::from_millis(150));
+            }),
+            (
+                "mouse moved after the release went elsewhere",
+                |hwnd, state| {
+                    state.handle(hwnd, WM_MOUSEMOVE, WPARAM(0), LPARAM(0));
+                    state.program.advance(Duration::from_millis(150));
+                },
+            ),
+        ];
+        for (name, change) in changes {
+            with_shown_window(|hwnd, state, _| {
+                let mut state = state.borrow_mut();
+                show_drawing(&mut state);
+                send_key(hwnd, &mut state, WM_KEYDOWN);
+
+                change(hwnd, &mut state);
+
+                assert!(!state.program.is_key_down(KEY_W), "{name}");
+                assert!(state.keys.is_empty(), "{name}");
+            });
+        }
+    }
+
+    #[test]
+    fn key_message_left_over_from_before_holds_nothing() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            show_drawing(&mut state);
+
+            state.focused = false;
+            send_key(hwnd, &mut state, WM_KEYDOWN);
+            assert!(state.keys.is_empty());
+
+            state.focused = true;
+            state.session.locked = true;
+            send_key(hwnd, &mut state, WM_KEYDOWN);
+            assert!(state.keys.is_empty());
         });
     }
 

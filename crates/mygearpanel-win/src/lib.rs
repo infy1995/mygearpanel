@@ -63,6 +63,8 @@ mod error;
 #[cfg(windows)]
 mod folder;
 #[cfg(windows)]
+mod held_keys;
+#[cfg(windows)]
 mod hid;
 #[cfg(windows)]
 mod icon;

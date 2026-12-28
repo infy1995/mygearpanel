@@ -10,6 +10,9 @@ After changing a vendor's `MODELS`, regenerate its table with
 `MYGEARPANEL_BLESS=1 cargo test -p mygearpanel-<vendor> --test devices_doc` and
 commit the file.
 
+The drawing of a keyboard shows the keys that Windows gets: a key with other work shows
+that work, and with two keyboards a press on one also shows on the page of the other.
+
 ### Logitech
 
 <!-- devices:logitech:start -->

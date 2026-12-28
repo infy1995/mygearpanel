@@ -27,6 +27,7 @@ use crate::element::{
     Replay, WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
+use crate::held_key::{CLICK_TIME, HeldKey, HeldKeys, ScanCode};
 use crate::theme::Theme;
 use crate::widget::ScrollBar;
 
@@ -79,6 +80,9 @@ pub enum InputEvent {
     KeyRepeat(Key),
     /// A character was typed (not a control character such as Enter).
     Text(char),
+    /// A key went down on the keyboard or came up. That only shows on a drawing of a
+    /// keyboard; what the key does comes as [`InputEvent::Key`] or [`InputEvent::Text`].
+    Held(HeldKey),
 }
 
 /// The keys the UI reacts to.
@@ -251,10 +255,6 @@ impl Moved {
     }
 }
 
-/// How long a clicked part of a drawing stays down. Under 150 ms also when the
-/// timer of the window is a little late.
-const CLICK_TIME: Duration = Duration::from_millis(120);
-
 /// A part of a drawing that a click or a key took (see [`Draw::clicked_part`]).
 #[derive(Debug, Clone, Copy)]
 struct Click {
@@ -314,6 +314,8 @@ pub struct Program<Model, Msg> {
     next_picture: Option<Duration>,
     /// The last click on a part of a drawing, while the part is down.
     click: Option<Click>,
+    /// The keys that the user holds on the keyboard.
+    held: HeldKeys,
     /// The replay on the page, while it runs.
     replay: Option<RunningReplay>,
     /// The number of the last replay that was asked for.
@@ -355,6 +357,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             time: Duration::ZERO,
             next_picture: None,
             click: None,
+            held: HeldKeys::default(),
             replay: None,
             last_replay: None,
             shows_animations: true,
@@ -430,7 +433,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.cancel_press(text);
                 let had_click = self.end_click();
                 let had_replay = self.end_replay();
-                self.drop_draft() || had_click || had_replay || was_active
+                let had_key = self.change_held_keys(HeldKey::AllLost);
+                self.drop_draft() || had_click || had_replay || had_key || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
@@ -489,6 +493,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             InputEvent::Text(character) => {
                 self.zoom_by_character(character, text) || self.type_character(character)
             }
+            InputEvent::Held(change) => self.change_held_keys(change),
         }
     }
 
@@ -666,13 +671,16 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Says whether Windows shows animations (the default). Without them nothing
-    /// calls [`Program::advance`], so a clicked part must not go down at all and no
-    /// replay may begin.
+    /// calls [`Program::advance`], so a clicked part must not go down and no replay may
+    /// begin. A key that the user holds is still down, but comes up as soon as it is let
+    /// go.
     pub fn set_animations(&mut self, are_shown: bool) {
         self.shows_animations = are_shown;
         if !are_shown {
+            self.held.end_taps();
             self.end_click();
             self.end_replay();
+            self.show_picture();
         }
     }
 
@@ -691,11 +699,53 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Brings what moves to the current time.
     fn show_picture(&mut self) {
-        let view = Rect::from_origin_size(Point::default(), self.viewport);
-        let moving = self.root.advance(self.time, view);
+        let moving = self.root.advance(self.time, self.view());
         let click = self.show_click();
         let replay = self.show_replay();
-        self.next_picture = moving.into_iter().chain(click).chain(replay).min();
+        let held = self.show_held_keys();
+        let next = moving.into_iter().chain(click).chain(replay).chain(held);
+        self.next_picture = next.min();
+    }
+
+    /// Returns the part of the page that the window shows.
+    fn view(&self) -> Rect {
+        Rect::from_origin_size(Point::default(), self.viewport)
+    }
+
+    /// Draws the keys that the user holds as down. Returns when the next one comes up on
+    /// its own, after a short tap.
+    fn show_held_keys(&mut self) -> Option<Duration> {
+        let (root, view) = (&self.root, self.view());
+        let next = self
+            .held
+            .move_on(self.time, |key| root.has_key_in(view, key));
+        self.root.show_held_keys(&self.held.keys());
+        next
+    }
+
+    /// Takes `change` of the keys that the user holds; returns whether a drawing in view
+    /// has the key, so that the window must be painted again.
+    fn change_held_keys(&mut self, change: HeldKey) -> bool {
+        let before = self.held.clone();
+        self.held.apply(change, self.time);
+        if !self.shows_animations {
+            self.held.end_taps();
+        }
+        if self.held == before {
+            return false;
+        }
+        self.show_picture();
+        let mut changed = before.changed_in(&self.held);
+        changed.any(|key| self.shows_key(key))
+    }
+
+    /// Tells whether a drawing in view shows `key` as down.
+    pub fn is_key_down(&self, key: ScanCode) -> bool {
+        self.held.has(key) && self.shows_key(key)
+    }
+
+    fn shows_key(&self, key: ScanCode) -> bool {
+        self.root.has_key_in(self.view(), key)
     }
 
     /// Begins the replay that the page asks for, if it is a new one, and shows how far
@@ -3558,8 +3608,11 @@ mod tests {
     /// the arrow keys at the first one.
     fn keys_program(model: Keys) -> (Program<Keys, ()>, RecordingCanvas) {
         let view = |keys: &Keys| {
-            let key = |x| MapPart::new(Rect::new(x, 0.0, 1.0, 1.0), "");
-            let parts = vec![key(0.0), key(1.0)];
+            let key = |x, key| {
+                let part = MapPart::new(Rect::new(x, 0.0, 1.0, 1.0), "");
+                part.pressed_by(Some(key))
+            };
+            let parts = vec![key(0.0, FIRST), key(1.0, SECOND)];
             let mut map = PartMap::new(Size::new(2.0, 1.0), parts)
                 .cursor(Some(0))
                 .enabled(keys.enabled);
@@ -3722,6 +3775,170 @@ mod tests {
 
         assert_eq!(sunk(&program), [0.0, 0.0]);
         assert_eq!(program.next_picture(), None);
+    }
+
+    /// The keys of [`keys_program`] on the keyboard, and one that is on no drawing.
+    const FIRST: ScanCode = ScanCode::new(1);
+    const SECOND: ScanCode = ScanCode::extended(1);
+    const ELSEWHERE: ScanCode = ScanCode::new(3);
+
+    fn down(key: ScanCode) -> InputEvent {
+        InputEvent::Held(HeldKey::Down(key))
+    }
+
+    fn up(key: ScanCode, after: u64) -> InputEvent {
+        let after = millis(after);
+        InputEvent::Held(HeldKey::Up { key, after })
+    }
+
+    #[test]
+    fn program_holds_the_keys_down_that_the_user_holds() {
+        // Also on a drawing on which nothing can be picked.
+        for keys in [enabled_keys(), Keys::default()] {
+            let (mut program, mut text) = keys_program(keys);
+
+            assert!(program.handle(down(SECOND), &mut text));
+            assert_eq!(sunk(&program), [0.0, 2.0]);
+            assert!(program.handle(down(FIRST), &mut text));
+            assert_eq!(sunk(&program), [2.0, 2.0]);
+            // A new view, e.g. because the battery was read.
+            program.dispatch((), &mut text);
+            assert_eq!(sunk(&program), [2.0, 2.0]);
+            assert_eq!(program.next_picture(), None, "no timer while they are held");
+
+            assert!(program.handle(up(SECOND, 500), &mut text));
+            assert_eq!(sunk(&program), [2.0, 0.0]);
+            assert_eq!(program.next_picture(), None);
+            assert_eq!(program.model().picks, 1, "the app hears of nothing");
+        }
+    }
+
+    #[test]
+    fn program_shows_a_short_tap_as_long_as_a_click() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(FIRST), &mut text);
+
+        // It must be painted, as only that starts the timer.
+        assert!(program.handle(up(FIRST, 40), &mut text));
+
+        assert_eq!(sunk(&program), [2.0, 0.0]);
+        assert_eq!(program.next_picture(), Some(millis(80)));
+        program.advance(millis(80));
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_holds_a_key_that_goes_down_again_after_a_short_tap() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(FIRST), &mut text);
+        program.handle(up(FIRST, 40), &mut text);
+
+        program.handle(down(FIRST), &mut text);
+
+        assert_eq!(program.next_picture(), None);
+        program.advance(millis(500));
+        assert_eq!(sunk(&program), [2.0, 0.0]);
+    }
+
+    #[test]
+    fn program_paints_nothing_for_a_key_that_no_drawing_in_view_has() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(FIRST), &mut text);
+        for event in [down(ELSEWHERE), up(ELSEWHERE, 10), up(SECOND, 10)] {
+            assert!(!program.handle(event, &mut text));
+            assert_eq!(program.next_picture(), None);
+        }
+
+        // A window so low that the drawing is out of view.
+        let (mut program, mut text) = keys_program(Keys {
+            picks: 5,
+            ..enabled_keys()
+        });
+        program.resize(Size::new(200.0, 50.0), &mut text);
+        assert!(!program.handle(down(FIRST), &mut text));
+        assert!(!program.handle(up(FIRST, 10), &mut text));
+        assert_eq!(program.next_picture(), None);
+        program.handle(down(FIRST), &mut text);
+        program.resize(Size::new(200.0, 400.0), &mut text);
+        assert_eq!(sunk(&program), [2.0, 0.0], "it comes into view held");
+    }
+
+    #[test]
+    fn program_lets_all_keys_go_with_the_focus_and_when_they_are_lost() {
+        for event in [InputEvent::FocusLost, InputEvent::Held(HeldKey::AllLost)] {
+            let (mut program, mut text) = keys_program(enabled_keys());
+            program.handle(down(FIRST), &mut text);
+            program.handle(down(SECOND), &mut text);
+            program.handle(up(SECOND, 10), &mut text);
+
+            assert!(program.handle(event, &mut text));
+
+            assert_eq!(sunk(&program), [0.0, 0.0]);
+            assert_eq!(program.next_picture(), None);
+            assert!(!program.handle(event, &mut text));
+        }
+    }
+
+    #[test]
+    fn program_brings_a_key_up_at_once_that_nobody_pressed() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(FIRST), &mut text);
+
+        program.handle(InputEvent::Held(HeldKey::NeverDown(FIRST)), &mut text);
+
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_keeps_a_held_key_down_after_a_click_on_it() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(SECOND), &mut text);
+
+        click_key(&mut program, &mut text);
+        program.advance(millis(150));
+
+        assert_eq!(sunk(&program), [0.0, 2.0]);
+        program.handle(up(SECOND, 500), &mut text);
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn program_shows_held_keys_without_animations_but_no_longer_than_they_are_held() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(down(FIRST), &mut text);
+        program.handle(down(SECOND), &mut text);
+        program.handle(up(SECOND, 10), &mut text);
+        assert_eq!(sunk(&program), [2.0, 2.0]);
+
+        program.set_animations(false);
+
+        // No timer would bring the tap up.
+        assert_eq!(sunk(&program), [2.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+        assert!(program.handle(up(FIRST, 10), &mut text));
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert!(program.handle(down(SECOND), &mut text));
+        assert_eq!(sunk(&program), [0.0, 2.0]);
+        assert!(program.handle(up(SECOND, 10), &mut text));
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn debug_output_of_held_keys_shows_no_key() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        let key = ScanCode::new(77);
+        program.handle(down(key), &mut text);
+        let map = PartMap::new(
+            Size::new(1.0, 1.0),
+            vec![MapPart::new(Rect::default(), "").pressed_by(Some(key))],
+        );
+
+        let text = format!("{program:?} {map:?} {:?} {:?}", down(key), up(key, 77));
+
+        assert!(!text.contains("77") && !text.contains("4d"), "{text}");
     }
 
     /// What [`replay_program`] shows.

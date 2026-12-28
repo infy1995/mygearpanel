@@ -42,7 +42,8 @@ conflict, lightness wins or the owner decides.
   user chose while it moves (at most 20 pictures a second), the same effect on the drawing of the keyboard while that is in view in the
   active window, and the sign of life for a keyboard that the user gave to MyGearPanel,
   if it needs one (the K100 RGB every 50 seconds; without it the keyboard takes the
-  control back), and a clicked key of a drawing until it comes back (150 ms).
+  control back), and a clicked or shortly pressed key of a drawing until it comes back
+  (150 ms).
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no

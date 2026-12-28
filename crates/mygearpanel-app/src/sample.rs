@@ -16,6 +16,7 @@ use mygearpanel_core::{
     PartId, PartKind, PartLabel, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
     StoredKeys, StoredWork, WheelFunction,
 };
+use mygearpanel_ui::ScanCode;
 use mygearpanel_ui::widget::MapPick;
 
 use crate::app::{HelpTopic, Msg, Page};
@@ -196,11 +197,13 @@ pub enum SampleState {
     KeyboardKeysFnLock,
     /// The same keyboard with the shortcut picked that resets it.
     KeyboardKeysReset,
+    /// The same keyboard while several of its keys are held down.
+    KeyboardKeysHeld,
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -251,6 +254,7 @@ impl SampleState {
         Self::KeyboardKeysFnKey,
         Self::KeyboardKeysFnLock,
         Self::KeyboardKeysReset,
+        Self::KeyboardKeysHeld,
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -307,6 +311,7 @@ impl SampleState {
             Self::KeyboardKeysFnKey => "keyboard-keys-fn-key",
             Self::KeyboardKeysFnLock => "keyboard-keys-fn-lock",
             Self::KeyboardKeysReset => "keyboard-keys-reset",
+            Self::KeyboardKeysHeld => "keyboard-keys-held",
         }
     }
 
@@ -477,7 +482,8 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardKeysUnknown
         | SampleState::KeyboardKeysFn
         | SampleState::KeyboardKeysFnLock
-        | SampleState::KeyboardKeysReset => return vec![keyboard_with_stored_keys()],
+        | SampleState::KeyboardKeysReset
+        | SampleState::KeyboardKeysHeld => return vec![keyboard_with_stored_keys()],
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
     }
     vec![mouse]
@@ -567,7 +573,9 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
             return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(arrows)];
         }
         SampleState::KeyboardTypingNotRead => return vec![Msg::SelectTab(TYPING_TAB)],
-        SampleState::KeyboardKeys => return keys_steps(KeyLayer::Plain, Some(KEY_CAPS)),
+        SampleState::KeyboardKeys | SampleState::KeyboardKeysHeld => {
+            return keys_steps(KeyLayer::Plain, Some(KEY_CAPS));
+        }
         SampleState::KeyboardKeysChoosing => {
             let mut steps = keys_steps(KeyLayer::Plain, Some(KEY_CAPS));
             steps.push(Msg::Keys(KeysMsg::Choose(true)));
@@ -594,6 +602,20 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
 #[must_use]
 pub fn replay_in(state: SampleState) -> Option<f32> {
     (state == SampleState::KeyboardMacroReplay).then_some(0.25)
+}
+
+/// Returns the keys that the user holds in `state`: Shift, Caps Lock, W, A, Space, the
+/// right arrow and 5 on the number pad.
+#[must_use]
+pub fn held_in(state: SampleState) -> Vec<ScanCode> {
+    if state != SampleState::KeyboardKeysHeld {
+        return Vec::new();
+    }
+    let mut keys = [0x2A, 0x3A, 0x11, 0x1E, 0x39, 0x4C]
+        .map(ScanCode::new)
+        .to_vec();
+    keys.push(ScanCode::extended(0x4D));
+    keys
 }
 
 /// Returns the steps to G1 of the keyboard `key`, which plays the macro of `state`.

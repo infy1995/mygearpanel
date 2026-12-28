@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::held_key::ScanCode;
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Gap around each part, in DIPs, so neighbours do not touch.
@@ -87,6 +88,7 @@ pub struct MapPart {
     selected: bool,
     marked: bool,
     shape: Shape,
+    key: Option<ScanCode>,
 }
 
 impl MapPart {
@@ -101,6 +103,7 @@ impl MapPart {
             selected: false,
             marked: false,
             shape: Shape::Key,
+            key: None,
         }
     }
 
@@ -159,6 +162,14 @@ impl MapPart {
     #[must_use]
     pub const fn tone(mut self, tone: PartTone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    /// Returns the part as this `key` of the keyboard: it is down while the user holds
+    /// the key. `None` is for a part that Windows does not hear of.
+    #[must_use]
+    pub const fn pressed_by(mut self, key: Option<ScanCode>) -> Self {
+        self.key = key;
         self
     }
 
@@ -285,7 +296,8 @@ pub enum MapPick {
 /// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
 /// drawing into a map of what the parts do. A part that is picked with a click or
 /// with Space or Enter goes down for a moment, and [`PartMap::replayed`] says when a
-/// replay holds one down.
+/// replay holds one down. A part that is a key of the keyboard
+/// ([`MapPart::pressed_by`]) is down while the user holds it, also on a muted map.
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
@@ -301,6 +313,8 @@ pub struct PartMap {
     replay_at: Option<f32>,
     /// The part that the last click or key took, while it is down.
     clicked: Option<usize>,
+    /// The keys that the user holds.
+    held: Vec<ScanCode>,
 }
 
 /// The parts that a replay holds down, each with the time it does.
@@ -348,6 +362,7 @@ impl PartMap {
             replayed: Replayed(Vec::new()),
             replay_at: None,
             clicked: None,
+            held: Vec::new(),
         }
     }
 
@@ -410,7 +425,16 @@ impl PartMap {
 
     /// Tells whether the part at `index` is down now.
     fn is_down(&self, index: usize) -> bool {
-        self.is_replayed(index) || self.clicked == Some(index)
+        self.is_replayed(index) || self.is_pressed(index)
+    }
+
+    /// Tells whether the user clicks the part at `index` or holds the key that it is.
+    fn is_pressed(&self, index: usize) -> bool {
+        if self.clicked == Some(index) {
+            return true;
+        }
+        let key = self.parts.get(index).and_then(|part| part.key);
+        key.is_some_and(|key| self.held.contains(&key))
     }
 
     /// Returns the map as an element that sends what `on_pick` makes of each
@@ -529,13 +553,22 @@ fn next_part(spots: &[Spot], from: Option<usize>, (right, down): (i8, i8)) -> Op
         .map(|(index, _)| index)
 }
 
+/// What the user does with a part now.
+#[derive(Clone, Copy)]
+struct Touch {
+    /// The frame that the mouse draws reaches it.
+    is_framed: bool,
+    /// The user clicks it or holds its key. A replay presses nothing.
+    is_pressed: bool,
+}
+
 impl PartMap {
     /// Paints `part` at `rect`, the place of its face.
     fn paint_part(
         &self,
         part: &MapPart,
         (rect, scale): (Rect, Scale),
-        is_framed: bool,
+        touch: Touch,
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
@@ -543,13 +576,13 @@ impl PartMap {
             Shape::Key => theme.radii.small,
             Shape::Round => theme.radii.full,
             Shape::Strip | Shape::Ring(_) => {
-                self.paint_light(part, (rect, scale), is_framed, canvas, theme);
+                self.paint_light(part, (rect, scale), touch.is_framed, canvas, theme);
                 return;
             }
         };
-        let (face, sign) = self.key_colors(part, is_framed, theme);
+        let (face, sign) = self.key_colors(part, touch, theme);
         canvas.fill_rect(rect, radius, Fill::Solid(face));
-        if self.enabled && part.is_tinted() {
+        if self.enabled && part.is_tinted() && !touch.is_pressed {
             canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
         }
         if part.selected && !(self.enabled && part.is_filled()) {
@@ -573,24 +606,34 @@ impl PartMap {
     }
 
     /// Returns the colors of the face of a key and of what is on it.
-    fn key_colors(&self, part: &MapPart, is_framed: bool, theme: &Theme) -> (Color, Color) {
+    fn key_colors(&self, part: &MapPart, touch: Touch, theme: &Theme) -> (Color, Color) {
         let colors = &theme.colors;
+        let Touch {
+            is_framed,
+            is_pressed,
+        } = touch;
         let quiet = if part.is_dim() {
             colors.surface.mix(colors.control, DIM_FACE)
         } else {
             colors.control
         };
-        let plain = if is_framed {
+        // Sinking alone is hardly seen on a small drawing, so what is pressed gets dark.
+        let quiet = if is_pressed { colors.background } else { quiet };
+        let plain = if is_framed && !is_pressed {
             colors.control_hover
         } else {
             quiet
         };
         match part.light {
             _ if !self.enabled => (quiet, colors.text_muted),
+            None if part.is_filled() && is_pressed => {
+                (colors.accent_pressed, colors.text_on_accent)
+            }
             None if part.is_filled() && is_framed => (colors.accent_hover, colors.text_on_accent),
             None if part.is_filled() => (colors.accent, colors.text_on_accent),
             None if part.is_dim() => (plain, colors.text_muted),
             None => (plain, colors.text),
+            Some(light) if is_pressed => (quiet, light.readable_on(quiet, colors.text)),
             Some(light) => {
                 let dark = if is_framed { plain } else { colors.background };
                 let face = dark.mix(light, TINT);
@@ -734,6 +777,14 @@ impl Draw for PartMap {
         self.replay_at = at;
     }
 
+    fn has_key(&self, key: ScanCode) -> bool {
+        self.parts.iter().any(|part| part.key == Some(key))
+    }
+
+    fn show_held_keys(&mut self, keys: &[ScanCode]) {
+        self.held = keys.to_vec();
+    }
+
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = available.width.min(theme.metrics.drawing_page_max_width);
         let height = if self.size.width > 0.0 {
@@ -781,14 +832,16 @@ impl Draw for PartMap {
         // Several could lie side by side and would cover each other.
         let is_alone = self.parts.iter().filter(|part| part.is_filled()).count() == 1;
         let is_lifted = |part: &&MapPart| self.enabled && is_alone && part.is_filled();
-        let is_framed = |part: &MapPart| drawn.is_some_and(|drawn| touches(drawn, part.rect));
+        let touch = |index: usize| Touch {
+            is_framed: drawn.is_some_and(|drawn| touches(drawn, self.parts[index].rect)),
+            is_pressed: self.is_pressed(index),
+        };
         let parts = || self.parts.iter().enumerate();
         for (index, part) in parts().filter(|(_, part)| !is_lifted(part)) {
             let face = cell(index).inset(GAP, GAP);
-            // Sinking alone is hardly seen on a small drawing.
             let filled = self.is_replayed(index).then(|| part.clone().selected(true));
             let shown = filled.as_ref().unwrap_or(part);
-            self.paint_part(shown, (face, scale), is_framed(part), canvas, theme);
+            self.paint_part(shown, (face, scale), touch(index), canvas, theme);
         }
         // Last, because it reaches over its neighbors.
         if let Some((index, part)) = parts().find(|(_, part)| is_lifted(part)) {
@@ -803,7 +856,7 @@ impl Draw for PartMap {
                 sign: scale.sign * LIFT_SIGN,
                 ..scale
             };
-            self.paint_part(part, (face, scale), is_framed(part), canvas, theme);
+            self.paint_part(part, (face, scale), touch(index), canvas, theme);
         }
         let width = theme.metrics.focus_width;
         let cursor = self.cursor.filter(|_| state.focused);
@@ -1084,10 +1137,36 @@ mod tests {
         {
             let light = Color::rgba(r, g, b, 255);
             let part = MapPart::new(Rect::default(), "Q").light(Some(light));
-            for is_framed in [false, true] {
-                let (face, sign) = map().key_colors(&part, is_framed, &theme);
+            for (is_framed, is_pressed) in [(false, false), (true, false), (false, true)] {
+                let touch = Touch {
+                    is_framed,
+                    is_pressed,
+                };
+                let (face, sign) = map().key_colors(&part, touch, &theme);
 
                 assert!(sign.contrast(face) >= 4.5, "{light:?} on {face:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn part_map_darkens_the_keys_that_are_held_and_never_uses_the_accent_for_it() {
+        let colors = Theme::dark().colors;
+        let light = Color::rgba(255, 200, 0, 255);
+        let key = ScanCode::new(1);
+        for part in [
+            MapPart::new(Rect::new(0.0, 0.0, 95.0, 90.0), "Q"),
+            MapPart::new(Rect::new(0.0, 0.0, 95.0, 90.0), "Q").light(Some(light)),
+            MapPart::new(Rect::new(0.0, 0.0, 95.0, 90.0), "Q").tone(PartTone::Tinted),
+        ] {
+            for is_enabled in [true, false] {
+                let parts = vec![part.clone().pressed_by(Some(key))];
+                let mut map = PartMap::new(Size::new(100.0, 100.0), parts).enabled(is_enabled);
+                map.show_held_keys(&[key]);
+
+                let (_, canvas) = render::<()>(map, Size::new(100.0, 100.0), None);
+
+                assert_eq!(canvas.fill_colors(), [colors.background]);
             }
         }
     }
@@ -1185,7 +1264,11 @@ mod tests {
     #[test]
     fn part_map_shows_a_dim_part_under_a_frame() {
         let part = key().tone(PartTone::Dim);
-        let (face, _) = map().key_colors(&part, true, &Theme::dark());
+        let framed = Touch {
+            is_framed: true,
+            is_pressed: false,
+        };
+        let (face, _) = map().key_colors(&part, framed, &Theme::dark());
 
         assert_eq!(face, Theme::dark().colors.control_hover);
     }

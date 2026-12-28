@@ -303,7 +303,8 @@ mod tests {
             result,
             Err("unknown sample state: nope (known: connected, low-battery, charging, not-connected, several, failure, start-blocked, headset, headset-attention, headset-off, headset-simple, headset-simple-off, keyboard, keyboard-controlled, keyboard-usual, keyboard-effect, keyboard-glow, keyboard-effect-help, keyboard-music, keyboard-indicators, keyboard-macro, keyboard-macro-replay, keyboard-macro-press, keyboard-wheel, keyboard-lock, keyboard-one-color, keyboard-wireless, keyboard-wireless-charging, keyboard-asleep, keyboard-light, keyboard-light-color, keyboard-light-unknown, keyboard-light-off, keyboard-light-keys, keyboard-light-keys-note, keyboard-light-keys-picked, keyboard-light-asleep, keyboard-light-bluetooth, keyboard-typing, keyboard-typing-new-pair, keyboard-typing-not-read, keyboard-typing-pairs-off, keyboard-keys, keyboard-keys-choosing, \
                  keyboard-keys-pair, keyboard-keys-unknown, keyboard-keys-fn, \
-                 keyboard-keys-fn-key, keyboard-keys-fn-lock, keyboard-keys-reset)".to_owned())
+                 keyboard-keys-fn-key, keyboard-keys-fn-lock, keyboard-keys-reset, \
+                 keyboard-keys-held)".to_owned())
         );
     }
 

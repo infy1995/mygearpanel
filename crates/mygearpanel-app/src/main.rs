@@ -428,6 +428,9 @@ fn render_screenshot(
         mygearpanel_win::PictureHeight::Content
     };
     let mut page = app::view(&model);
+    if let Some(state) = options.sample_devices {
+        page.show_held_keys(&sample::held_in(state));
+    }
     if let Some(at) = options.sample_devices.and_then(sample::replay_in) {
         page.show_replay(Some(at));
     }

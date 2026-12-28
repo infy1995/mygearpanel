@@ -168,12 +168,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   drawing), and for a short answer to what the user just did: at most 400 ms,
   a replay the user asked for at most 1.5 s, and no timer runs afterwards.
   A key of a drawing to pick on sinks for a moment when it is clicked or picked
-  with Space or Enter.
+  with Space or Enter. While the window is active, a key that the user holds on the
+  keyboard looks the same for as long, on every drawing of a keyboard. Both also get a
+  darker face, because sinking alone is hardly seen on a small drawing. They never get
+  the accent color: that is for a picked key and for a replay.
   A macro is replayed on its time line and on the drawing, where its keys sink and are
   filled; it presses nothing.
   Never decoration that runs on its own. All of it stops when the page is not
   in view or the window is not active, and there is none when Windows shows no
-  animations.
+  animations. A held key is a state and no movement, so it is shown then too, exactly as
+  long as it is held.
 - **Explanations** are hidden: a card shows its name and its controls, and
   a help button beside the name (`Card::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,

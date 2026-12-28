@@ -42,6 +42,7 @@ use std::time::Duration;
 
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
+use crate::held_key::ScanCode;
 use crate::theme::{Color, Space, Theme};
 use crate::widget::ScrollBar;
 
@@ -457,6 +458,18 @@ pub trait Draw {
     /// to 1.0 (see [`Element::replay`]); `None` while there is none.
     fn show_replay(&mut self, at: Option<f32>) {
         let _ = at;
+    }
+
+    /// Tells whether a drawing of a keyboard has `key`.
+    fn has_key(&self, key: ScanCode) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Draws the parts that are one of `keys` as down until the next call: the user holds
+    /// these keys.
+    fn show_held_keys(&mut self, keys: &[ScanCode]) {
+        let _ = keys;
     }
 
     /// Returns the part of `rect` along which the mouse picks a value, for
@@ -1070,9 +1083,8 @@ impl<Msg> Element<Msg> {
         let view = self.scroll.map_or(view, |scroll| scroll.view);
         match &mut self.content {
             Content::Leaf(draw) => {
-                let rect = self.rect;
-                let is_in_view = rect.y < view.bottom() && view.y < rect.bottom();
-                is_in_view.then(|| draw.advance(time)).flatten()
+                let is_shown = is_in_view(self.rect, view);
+                is_shown.then(|| draw.advance(time)).flatten()
             }
             Content::Stack(stack) => {
                 let children = stack.children.iter_mut();
@@ -1095,6 +1107,31 @@ impl<Msg> Element<Msg> {
             Content::Stack(stack) => {
                 for child in &mut stack.children {
                     child.show_replay(at);
+                }
+            }
+        }
+    }
+
+    /// Tells whether a drawing in the visible part `view` has `key` (see
+    /// [`Draw::has_key`]). It needs a layout.
+    pub(crate) fn has_key_in(&self, view: Rect, key: ScanCode) -> bool {
+        let view = self.scroll.map_or(view, |scroll| scroll.view);
+        match &self.content {
+            Content::Leaf(draw) => is_in_view(self.rect, view) && draw.has_key(key),
+            Content::Stack(stack) => {
+                let mut children = stack.children.iter();
+                children.any(|child| child.has_key_in(view, key))
+            }
+        }
+    }
+
+    /// Shows everywhere that the user holds `keys` (see [`Draw::show_held_keys`]).
+    pub fn show_held_keys(&mut self, keys: &[ScanCode]) {
+        match &mut self.content {
+            Content::Leaf(draw) => draw.show_held_keys(keys),
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.show_held_keys(keys);
                 }
             }
         }
@@ -2122,6 +2159,11 @@ impl<Msg> Stack<Msg> {
     fn join(&self, main: f32, cross: f32) -> Size {
         join(self.axis, main, cross)
     }
+}
+
+/// Tells whether a part of `rect` lies between the top and the bottom of `view`.
+fn is_in_view(rect: Rect, view: Rect) -> bool {
+    rect.y < view.bottom() && view.y < rect.bottom()
 }
 
 /// Returns the sum of the gaps of `spacing` between `count` things.

@@ -54,6 +54,7 @@ use crate::states::{
 
 mod battery;
 mod colors;
+mod held_keys;
 mod macro_correction;
 mod macro_playback;
 mod macro_replay;

@@ -118,7 +118,7 @@ fn wheel(steps: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
 
 /// Returns the scan code of the key with this virtual-key code, 0 if it has
 /// none. A prefix is left out ([`is_extended`]).
-fn scan_code(code: u16) -> u16 {
+pub(crate) fn scan_code(code: u16) -> u16 {
     match code {
         // Pause: Windows returns none, because its code has the prefix 0xE1.
         // Without it the key differs from Num Lock by its flag.
@@ -138,7 +138,7 @@ fn scan_code(code: u16) -> u16 {
 /// one of the keys that keyboards got later: the block above the arrows, the
 /// arrows, Print Screen, Num Lock, the Windows, Menu and right-hand modifier
 /// keys except Shift, divide on the number pad and the media keys.
-const fn is_extended(code: u16) -> bool {
+pub(crate) const fn is_extended(code: u16) -> bool {
     matches!(
         code,
         0x21..=0x28 | 0x2C..=0x2E | 0x5B..=0x5D | 0x6F | 0x90 | 0xA3 | 0xA5..=0xB7

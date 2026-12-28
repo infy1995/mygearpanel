@@ -83,6 +83,7 @@ pub mod preferences;
 pub mod profiles;
 mod programmed_keys;
 pub mod sample;
+mod scan_codes;
 pub mod selection;
 mod setting_rows;
 pub mod settings_store;

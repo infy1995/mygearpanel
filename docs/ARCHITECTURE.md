@@ -79,12 +79,20 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs. How long a clicked part of a drawing stays down is timed by
     `Program` itself, and so is a replay that the page asks for (`Element::replay`).
+    `Program` also keeps the keys that the user holds on the keyboard (`held_key`: a
+    `ScanCode` each, so the place of a key and not its letter) and shows them on every
+    `PartMap` in view whose parts know their key (`MapPart::pressed_by`). They never reach
+    the model, a message of the app, a log or `Debug`. A held key needs no timer, so it is
+    shown without animations in Windows too; then a short tap is not made longer.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
     (recreating the render target when the graphics device is lost or, a few times,
     after another error, and holding nothing of the graphics while the window is
     hidden or minimized), turns mouse and keyboard messages into `InputEvent`s,
+    reads from the key messages of its own window alone which keys go down and come up
+    (`held_keys.rs`; no hook, no raw input; a key whose release Windows does not tell
+    comes up with the next key, movement of the mouse or loss of the focus),
     renders a tree to a PNG file through WIC for `--screenshot`, and tells the Windows display
     language (`user_language`). It also keeps one copy of the app running per
     Windows session (`SingleInstance`, a named mutex): a second copy brings
@@ -135,7 +143,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
     `keyboard-typing-pairs-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
-    `keyboard-keys-fn-lock`, `keyboard-keys-reset`;
+    `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated

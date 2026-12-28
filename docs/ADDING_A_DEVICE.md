@@ -210,6 +210,11 @@ returned by `Device::keyboard_layout`:
   compared with the real keyboard into the protocol notes.
 - Test that no parts overlap and that the driver can light every part
   (`crates/mygearpanel-steelseries/src/layout.rs`).
+- A key of the drawing goes down while the user holds it on the keyboard. The app
+  finds it by the number of the part, which is that of the USB HID usage table, or by
+  its `PartName` (`crates/mygearpanel-app/src/scan_codes.rs`). Add the layout to
+  `LAYOUTS` in the tests there; a keyboard with other numbers needs an addition to the
+  table. What Windows does not hear of, such as Fn, stays up.
 - That is all for a keyboard with one color: its lighting card and drawing show
   what `Capabilities::lighting` says. Without a layout the page has no drawing.
 - A keyboard that computes and stores its effects itself returns them as
