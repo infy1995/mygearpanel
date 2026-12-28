@@ -17,8 +17,10 @@ follows, and where to find the rest.
   starts it.
 - Skills lie in `.agents/skills/` and `.claude/skills/` (Claude Code); both
   copies of a skill must stay the same.
-- After every change run `scripts/check.ps1` from PowerShell (fmt, clippy,
-  test, doc, natively on Windows). Formatting fixes: `scripts/check.ps1 --fix`.
+- Every commit must pass `scripts/check.ps1` (fmt, clippy, test, doc, natively
+  on Windows); the pre-commit hook runs it. Run it yourself from PowerShell
+  when you want the result before you commit. Formatting fixes:
+  `scripts/check.ps1 --fix`.
 - Git hooks (`.githooks/`: commit-msg, pre-commit) are installed; never
   bypass them (`--no-verify` is forbidden). Guardrails: CONTRIBUTING.md.
 - This project is built, tested and run on Windows (MSVC toolchain), not in
