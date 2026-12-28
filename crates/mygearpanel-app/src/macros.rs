@@ -443,7 +443,8 @@ fn as_millis(pause: Duration) -> u16 {
     u16::try_from(pause.as_millis()).unwrap_or(u16::MAX)
 }
 
-/// A replay of a macro on the page: it shows what the macro does and presses nothing.
+/// A replay of a macro on the page: it shows the macro as it was recorded and presses
+/// nothing. So it does with [`PlayMode::HeldDown`] too, where the keys really stay down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacroReplay {
     /// Tells it from the ones before.

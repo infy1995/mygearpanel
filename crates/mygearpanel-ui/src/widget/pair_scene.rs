@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
-use crate::held_key::ScanCode;
+use crate::held_key::{SINK, ScanCode};
 use crate::program::SMOOTH_PICTURE;
 use crate::theme::{Color, TextRole, Theme};
 
@@ -21,9 +21,6 @@ const KEY: (f32, f32) = (84.0, 0.3);
 /// Where the middle of the first key is, as a part of the width; the second one is as
 /// far from the other end.
 const KEY_AT: f32 = 0.18;
-
-/// How far a key that is down sinks, in DIPs.
-const SINK: f32 = 2.0;
 
 /// Smallest text of a name that does not fit its key, in DIPs.
 const SMALLEST_NAME: f32 = 9.0;

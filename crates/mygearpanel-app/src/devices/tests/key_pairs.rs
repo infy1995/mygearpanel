@@ -810,8 +810,42 @@ fn same_report_of_the_switch_again_writes_nothing() {
     assert!(saved.contains(".pairs_on = yes"), "{saved}");
     assert_eq!(harness.worker.save_due, None);
 
+    harness.messages.lock().unwrap().clear();
     report(&state, DeviceEvent::PairsSwitched(true));
     harness.turn_at_second(3);
 
     assert_eq!(harness.worker.save_due, None);
+    // The page still hears of it, for a hint that says something else.
+    let messages = harness.messages.lock().unwrap();
+    let told = messages
+        .iter()
+        .filter(|msg| **msg == Msg::PairsSwitched(SLEEPER_KEY));
+    assert_eq!(told.count(), 1);
+}
+
+#[test]
+fn switch_of_the_pairs_belongs_to_the_keyboard_that_told_it() {
+    const OTHER_KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CD);
+    for is_other_first in [false, true] {
+        let dir = TempDir::new("pairs-two");
+        let states: [Arc<Mutex<SleeperState>>; 2] = Default::default();
+        let [silent, telling] = &states;
+        let mut other = FakeSleeper::boxed(Connection::Wireless, telling);
+        other.info.product_id = 0x80CD;
+        let first = FakeSleeper::boxed(Connection::Wireless, silent);
+        let mut found: Vec<Box<dyn Device + Send>> = vec![first, other];
+        if is_other_first {
+            found.reverse();
+        }
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        harness.will_find(found);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+
+        report(telling, DeviceEvent::PairsSwitched(false));
+        harness.turn_at_second(1);
+
+        let told = [SLEEPER_KEY, OTHER_KEY].map(|key| harness.last_view_for(key).unwrap().pairs_on);
+        assert_eq!(told, [None, Some(false)], "{is_other_first}");
+    }
 }

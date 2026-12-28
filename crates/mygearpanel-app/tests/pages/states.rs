@@ -442,6 +442,10 @@ fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
             sample(SampleState::KeyboardSnapTapNotRead),
         ),
         (
+            "keyboard-snap-tap-both",
+            sample(SampleState::KeyboardSnapTapBoth),
+        ),
+        (
             "keyboard-snap-tap-on",
             sample(SampleState::KeyboardSnapTapOn),
         ),

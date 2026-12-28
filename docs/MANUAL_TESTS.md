@@ -513,9 +513,13 @@ still to be done by hand.
       of the title and that Fn+S shows it. Press Fn+S: within a second it says "On" or "Off", and the pair
       does the same. Press it again: the other one. Restart MyGearPanel, and move the switch to the
       cable: the state stays. On the cable press Fn+S and note whether the sign follows. With "Off"
-      a pair can still be added, changed and separated. Put "Snap Tap on or off" on Fn+G and "Nothing" on
+      a pair can still be added, changed and separated. Put "Snap Tap on/off" on Fn+G and "Nothing" on
       Fn+S in the tab "Keys": the line names Fn+G. Take it off Fn+G too: the line says that no key with
       Fn has it. Put both back to "Default".
+    - *Pairs, both keys arrive.* With Snap Tap off, but "On" or "Not known yet" shown (press Fn+S while
+      MyGearPanel is closed), hold A and D for half a second and let one go: the line says that both
+      keys arrive, and "On" has no check mark. It goes away with Fn+S. Hold A and D, press Fn+S to
+      switch Snap Tap on and let them go: the line does not come. With Snap Tap on it never comes, however long you hold them.
     - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
       is back, a message says that it failed, and the pairs stay in view, muted. Press a key:
       they are read again and can be changed. Start MyGearPanel while the keyboard sleeps:

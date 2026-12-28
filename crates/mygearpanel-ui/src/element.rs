@@ -43,7 +43,7 @@ use std::time::Duration;
 
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
-use crate::held_key::ScanCode;
+use crate::held_key::{AskedKeys, ScanCode};
 use crate::theme::{Color, Space, Theme};
 use crate::widget::ScrollBar;
 
@@ -521,7 +521,7 @@ pub struct Replay {
 
 /// What a key does to an element with the focus while it is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeldKey {
+enum WhileHeld {
     /// Every repeat counts.
     Repeats,
     /// See [`Element::once_per_press`].
@@ -541,11 +541,11 @@ pub struct Element<Msg> {
     on_drag: Option<DragPreview<Msg>>,
     on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
-    held_key: HeldKey,
+    while_held: WhileHeld,
     /// See [`Element::ignores_keys`].
     ignored_keys: Vec<ScanCode>,
     /// See [`Element::on_held_together`].
-    on_held_together: Option<([ScanCode; 2], Msg)>,
+    on_held_together: Option<(AskedKeys, Msg)>,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -1003,8 +1003,8 @@ impl<Msg> Element<Msg> {
     /// that change no value repeat as everywhere.
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
-        if matches!(self.held_key, HeldKey::Repeats) {
-            self.held_key = HeldKey::ActsOnce;
+        if matches!(self.while_held, WhileHeld::Repeats) {
+            self.while_held = WhileHeld::ActsOnce;
         }
         self
     }
@@ -1012,7 +1012,7 @@ impl<Msg> Element<Msg> {
     /// Returns whether a held key changes the element only once, see
     /// [`Element::once_per_press`].
     pub(crate) const fn is_once_per_press(&self) -> bool {
-        !matches!(self.held_key, HeldKey::Repeats)
+        !matches!(self.while_held, WhileHeld::Repeats)
     }
 
     /// Returns the element whose parts are picked (see [`Element::on_pick`]) ignoring
@@ -1026,27 +1026,40 @@ impl<Msg> Element<Msg> {
 
     /// Returns the element sending `msg` when the user held both `keys` of the keyboard and
     /// both arrived together for a while, as one of them is let go. The order does not
-    /// matter. With a key whose place is not known it sends nothing.
+    /// matter. Both must have gone down while the page asked for them, and it must not have
+    /// stopped since (see also [`Element::held_together_since`]). With a key whose place is
+    /// not known it sends nothing.
     #[must_use]
     pub fn on_held_together(mut self, keys: [Option<ScanCode>; 2], msg: Msg) -> Self {
         self.on_held_together = match keys {
-            [Some(first), Some(second)] => Some(([first, second], msg)),
+            [Some(first), Some(second)] => Some((AskedKeys::new([first, second]), msg)),
             _ => None,
         };
         self
     }
 
-    /// Returns the message for `keys` that were held together, see
-    /// [`Element::on_held_together`].
-    pub(crate) fn held_together_message(&self, keys: [ScanCode; 2]) -> Option<&Msg> {
-        let [first, second] = keys;
-        match &self.on_held_together {
-            Some((asked, msg)) if *asked == keys || *asked == [second, first] => Some(msg),
-            _ => {
-                let mut children = self.children().iter();
-                children.find_map(|child| child.held_together_message(keys))
-            }
+    /// Returns the element of [`Element::on_held_together`] counting anew with another
+    /// `number` than before: keys that went down until then do not count, since something
+    /// else decided whether they arrive.
+    #[must_use]
+    pub fn held_together_since(mut self, number: u64) -> Self {
+        if let Some((asked, _)) = &mut self.on_held_together {
+            asked.number = number;
         }
+        self
+    }
+
+    /// Returns the first pair of keys that `is_wanted` and that an element asks for, with its
+    /// message, see [`Element::on_held_together`].
+    pub(crate) fn asked_keys(
+        &self,
+        is_wanted: impl Copy + Fn(&AskedKeys) -> bool,
+    ) -> Option<&(AskedKeys, Msg)> {
+        let own = self.on_held_together.as_ref();
+        own.filter(|(asked, _)| is_wanted(asked)).or_else(|| {
+            let mut children = self.children().iter();
+            children.find_map(|child| child.asked_keys(is_wanted))
+        })
     }
 
     /// Tells whether the element ignores `key`, see [`Element::ignores_keys`].
@@ -1060,14 +1073,14 @@ impl<Msg> Element<Msg> {
     /// [`Element::once_per_press`], as this one is too.
     #[must_use]
     pub const fn leaves_focus_near(mut self) -> Self {
-        self.held_key = HeldKey::ActsOnceAndLeavesFocus;
+        self.while_held = WhileHeld::ActsOnceAndLeavesFocus;
         self
     }
 
     /// Returns whether the focus stays near the element, see
     /// [`Element::leaves_focus_near`].
     pub(crate) const fn does_leave_focus_near(&self) -> bool {
-        matches!(self.held_key, HeldKey::ActsOnceAndLeavesFocus)
+        matches!(self.while_held, WhileHeld::ActsOnceAndLeavesFocus)
     }
 
     /// Returns the stack passing the drag of the adjustable element in it to
@@ -1814,7 +1827,7 @@ impl<Msg> Element<Msg> {
             on_drag: None,
             on_zoom: None,
             edit: None,
-            held_key: HeldKey::Repeats,
+            while_held: WhileHeld::Repeats,
             ignored_keys: Vec::new(),
             on_held_together: None,
             on_escape: None,

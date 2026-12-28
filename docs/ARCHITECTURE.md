@@ -68,8 +68,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `HexField`, `Icon`, `KeyCaps`, `Label`, `LevelChart`, `NavItem`,
-    `NumberField`, `PartMap`, `ProgressBar`,
+    `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `HexField`, `Icon`, `KeyCaps`,
+    `Label`, `LevelChart`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
@@ -95,11 +95,12 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Program` also keeps the keys that the user holds on the keyboard (`held_key`: a
     `ScanCode` each, so the place of a key and not its letter) and shows them on every
     `PartMap` in view whose parts know their key (`MapPart::pressed_by`) and on a
-    `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A page can only ask
-    to be told, without the keys, that two keys which it names arrived together for a while
-    (`Element::on_held_together`); that is judged when one is let go, from the times of the
-    messages, without a timer. A held key needs no timer, so it is shown without animations in Windows too; then a short
-    tap is not made longer.
+    `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A page can
+    only ask to be told, without the keys, that two keys which it names arrived together for a
+    while (`Element::on_held_together`). That is judged when one is let go, from the times of
+    the messages, without a timer, and only for keys that went down since the page asks. A held
+    key needs no timer, so it is shown without animations in Windows too; then a short tap is
+    not made longer.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
@@ -156,7 +157,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
     `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-    `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-example`,
+    `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-both`,
+    `keyboard-snap-tap-example`,
     `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
     `keyboard-snap-tap-on`, `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
@@ -353,10 +355,13 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   again after every change of one (`Command::ChangeKeyPair`); a waiting change is replaced only
   by a newer one for the same two keys. The page (`snap_tap_page.rs`) shows what was read with the
   changes that wait for an answer (`ShownPairs` in `pair_pick.rs`), and the pair on the page follows
-  that. Whether all pairs are switched on is only told when that changes (`DeviceEvent::PairsSwitched`),
-  so the last report is remembered in `settings.ini` (`pairs_on`) for the keyboard on every connection.
-  It is shown and never sent. The page names the key that switches them if what the keys do with Fn
-  was read already, and reads nothing for it. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
+  that. Whether all pairs are switched on is only told when that changes
+  (`DeviceEvent::PairsSwitched`), so the last report is remembered in `settings.ini` (`pairs_on`)
+  for the keyboard on every connection. It is shown and never sent. When both keys of the shown
+  pair arrive together the page says that Snap Tap seems to be off, but remembers nothing of
+  that; keys that were down before the pair worked or before the last report do not count. The
+  page names the key that switches the pairs if what the keys do with Fn was read already, and
+  reads nothing for it. What single keys do (`Device::stored_keys`, `devices/stored_keys.rs`) is one table for each
   layer, without Fn and with it, and only the layer that the page shows is read; after a taken change
   (`Command::ChangeStoredKey`) its layer is read once, also if it is hidden by then. A waiting change
   is replaced only by a newer one of the same key and layer, if no pair with that key waits between

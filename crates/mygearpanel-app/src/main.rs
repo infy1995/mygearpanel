@@ -19,20 +19,8 @@
 //! - `--settings`: start on the settings page,
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
-//!   (`connected` by default, `low-battery`, `charging`, `not-connected`,
-//!   `several`, `headset`, `headset-off`, `keyboard`,
-//!   `keyboard-controlled`, `keyboard-usual`, `keyboard-effect`,
-//!   `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`, `keyboard-indicators`,
-//!   `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
-//!   `keyboard-wheel`, `keyboard-lock`,
-//!   `keyboard-one-color`, `keyboard-wireless`,
-//!   `keyboard-wireless-charging`, `keyboard-asleep`,
-//!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-//!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
-//!   `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-//!   `keyboard-snap-tap`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
-//!   `keyboard-snap-tap-on`, `keyboard-snap-tap-off`)
-//!   instead of the connected devices;
+//!   (`connected` by default; all states: docs/ARCHITECTURE.md, "UI") instead of the
+//!   connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,

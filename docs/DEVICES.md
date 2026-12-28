@@ -182,8 +182,9 @@ else cannot be paired. Fn+S, unless you change it, switches all pairs off and on
 that only at that moment and cannot be asked, so the page shows what it told last ("On", "Off"), and
 "Not known yet" until the first time. MyGearPanel remembers it, also after a restart and on another
 connection. It is wrong when you switched them while MyGearPanel was closed or on another computer,
-until you press Fn+S again. Two keyboards of this model on one computer share what is remembered. Some games and tournaments
-forbid such pairs. The pairs are read when the tab is opened.
+until you press Fn+S again. Two keyboards of this model on one computer share what is remembered.
+If both keys of a pair arrive while you hold them on this page, a line says that it seems to be off.
+Some games and tournaments forbid such pairs. The pairs are read when the tab is opened.
 
 The tab "Device" has the debounce level: a worn switch can report one press twice, and a higher
 level is meant to filter that. What the five levels do exactly is not known, and on quick taps

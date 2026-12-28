@@ -243,8 +243,9 @@ returned by `Device::keyboard_layout`:
   `Device::separate_keys`. A key that does something else already is `KeyPairs::taken`, never
   overwritten. The keys are read again right before every write; if they are not what they were,
   they are not written and the outcome is `TableOutcome::ChangedMeanwhile`, not an error.
-  When the user switches all pairs on or off on the keyboard, report `DeviceEvent::PairsSwitched`. The app
-  remembers it and shows it on the tab "Snap Tap"; without that report it says "Not known yet" there.
+  When the user switches all pairs on or off on the keyboard, report `DeviceEvent::PairsSwitched`.
+  The app remembers it and shows it on the tab "Snap Tap"; without that report it says "Not known
+  yet" there.
 - A keyboard that stores what its keys do says what can be chosen in `Capabilities::stored_keys` and
   implements `Device::stored_keys` and `Device::change_key`. A change touches one key and only if it
   still does what the page showed (`KeyChange::seen`). What the driver does not know is

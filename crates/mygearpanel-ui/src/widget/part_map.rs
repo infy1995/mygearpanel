@@ -8,14 +8,11 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
-use crate::held_key::ScanCode;
+use crate::held_key::{SINK, ScanCode};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
-
-/// How far a part that is down sinks, in DIPs.
-const SINK: f32 = 2.0;
 
 /// The shortest time between two pictures of the lights: they may move for as long as the
 /// page is open, and no eye needs more of them.

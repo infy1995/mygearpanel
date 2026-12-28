@@ -782,7 +782,9 @@ fn card_of_a_pair_keeps_its_height() {
         ..broken()
     };
     let held = |keys: &[ScanCode]| keys.iter().map(|&key| HeldKey::Down(key)).collect();
-    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 8] = [
+    let mut both: Vec<_> = held(&[KEY_A, KEY_D]);
+    both.push(HeldKey::Together([KEY_A, KEY_D]));
+    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 9] = [
         (broken(), None, Vec::new()),
         (broken(), None, held(&[KEY_A])),
         (broken(), None, held(&[KEY_A, KEY_D])),
@@ -794,6 +796,7 @@ fn card_of_a_pair_keeps_its_height() {
             Vec::new(),
         ),
         (told(true), None, Vec::new()),
+        (told(true), None, both.clone()),
         (told(false), None, Vec::new()),
     ];
     for window in WINDOWS {
@@ -812,7 +815,7 @@ fn card_of_a_pair_keeps_its_height() {
                 app.page_height()
             });
 
-            assert_eq!(heights, [heights[0]; 8], "{window:?} {language:?}");
+            assert_eq!(heights, [heights[0]; 9], "{window:?} {language:?}");
         }
     }
 }
@@ -1126,4 +1129,241 @@ fn without_animations_nothing_moves_but_held_keys_are_shown() {
     down(&mut app, KEY_D);
     assert_eq!(seen(&app), SECOND_ARRIVES);
     assert_eq!(app.program.next_picture(), None);
+}
+
+/// Lets both A and D come up after they were down together for a while, as the window tells it.
+fn let_both_go(app: &mut TestApp) {
+    up(app, KEY_A);
+    app.event(InputEvent::Held(HeldKey::Together([KEY_D, KEY_A])));
+    up(app, KEY_D);
+}
+
+/// Holds A and D together for a while.
+fn hold_together(app: &mut TestApp) {
+    down(app, KEY_A);
+    down(app, KEY_D);
+    let_both_go(app);
+}
+
+/// Returns how often the check mark is shown.
+fn check_marks(app: &TestApp) -> usize {
+    let is_check =
+        |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::CHECK);
+    app.painted().calls().iter().filter(is_check).count()
+}
+
+/// Something the user or the keyboard does.
+type Step<'a> = &'a dyn Fn(&mut TestApp);
+
+/// Returns the hint that both keys arrive.
+fn hint(app: &TestApp) -> String {
+    let strings = app.strings();
+    format!(
+        "{} {}",
+        strings.both_keys_arrive,
+        (strings.press_shortcut)("Fn+S")
+    )
+}
+
+#[test]
+fn both_keys_that_arrive_are_a_hint_and_change_no_state() {
+    for pairs_on in [None, Some(true)] {
+        let keyboard = DeviceView {
+            pairs_on,
+            ..keyboard()
+        };
+        let mut app = app_with(&keyboard);
+        let before = signs(&app);
+        assert!(!app.shows(&hint(&app)));
+
+        hold_together(&mut app);
+
+        assert!(app.shows(&hint(&app)), "{pairs_on:?}");
+        assert_eq!(signs(&app), before);
+        // The word stays, but it is not vouched for.
+        assert_eq!(check_marks(&app), 0);
+        app.worker(Msg::PairsSwitched(keyboard.key));
+        assert_eq!(check_marks(&app), usize::from(pairs_on == Some(true)));
+        hold_together(&mut app);
+        assert_eq!(app.effects(), [], "nothing is sent or saved");
+        // The battery changes.
+        app.worker(Msg::DevicesChanged(vec![keyboard.clone()]));
+        assert!(app.shows(&hint(&app)));
+    }
+}
+
+#[test]
+fn hint_goes_with_a_report_a_change_or_the_page() {
+    let device = keyboard().key;
+    let strings = app_with(&keyboard()).strings();
+    let gone: [(&str, Step<'_>); 6] = [
+        ("report", &|app| app.worker(Msg::PairsSwitched(device))),
+        ("rule", &|app| app.click(strings.pair_neither)),
+        ("separated", &|app| app.click(strings.separate_keys)),
+        ("other pair", &|app| {
+            app.click(&(strings.key_pair)("W", "S"));
+            app.click(&(strings.key_pair)("A", "D"));
+        }),
+        ("new pair", &|app| {
+            app.click(strings.new_pair);
+            app.click(strings.cancel);
+        }),
+        ("tab", &|app| {
+            app.click(strings.keys);
+            app.click(strings.snap_tap);
+        }),
+    ];
+    for (name, go) in gone {
+        let mut app = app_with(&keyboard());
+        hold_together(&mut app);
+        assert!(app.shows(&hint(&app)), "{name}");
+
+        go(&mut app);
+
+        assert!(!app.shows(strings.both_keys_arrive), "{name}");
+        assert!(!app.shows(&hint(&app)), "{name}");
+    }
+}
+
+#[test]
+fn both_keys_are_judged_only_where_one_should_be_held_back() {
+    let off = DeviceView {
+        pairs_on: Some(false),
+        ..keyboard()
+    };
+    let asleep = DeviceView {
+        connection: None,
+        ..keyboard()
+    };
+    let half = keyboard_with(|stored| {
+        stored.pairs.clear();
+        stored.halves = vec![HalfPair { key: A, partner: D }];
+    });
+    for keyboard in [off, asleep, half] {
+        let mut app = app_with(&keyboard);
+        hold_together(&mut app);
+        assert!(!app.shows(&hint(&app)));
+        assert_eq!(app.model().both_arrive, None);
+    }
+
+    // The keyboard has not answered yet, and may work as before.
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    app.click(strings.pair_neither);
+    hold_together(&mut app);
+    assert!(!app.shows(&hint(&app)));
+
+    // Two keys that are not a pair yet.
+    let mut app = app_with(&keyboard_with(|stored| stored.pairs.clear()));
+    app.click(strings.new_pair);
+    click_key(&mut app, "A");
+    click_key(&mut app, "D");
+    hold_together(&mut app);
+    assert!(!app.shows(&hint(&app)));
+}
+
+/// Returns two keyboards with the same pairs.
+fn two_keyboards() -> [DeviceView; 2] {
+    let mut other = keyboard();
+    other.info.product_id += 1;
+    other.key = DeviceKey::new(other.info.vendor_id, other.info.product_id);
+    [keyboard(), other]
+}
+
+#[test]
+fn hint_stays_when_another_keyboard_tells_its_switch() {
+    let [keyboard, other] = two_keyboards();
+    let mut app = TestApp::new(vec![keyboard.clone(), other.clone()]);
+    app.click(app.strings().snap_tap);
+    hold_together(&mut app);
+
+    app.worker(Msg::PairsSwitched(other.key));
+    assert!(app.shows(&hint(&app)));
+
+    app.worker(Msg::PairsSwitched(keyboard.key));
+    assert!(!app.shows(&hint(&app)));
+}
+
+#[test]
+fn hint_is_not_on_the_page_of_another_keyboard_with_the_same_pair() {
+    let mut app = TestApp::new(two_keyboards().to_vec());
+    app.worker(Msg::SelectTab(SNAP_TAP_TAB));
+    hold_together(&mut app);
+    assert!(app.shows(&hint(&app)));
+
+    for index in [1, 0] {
+        app.worker(Msg::SelectDevice(index));
+        app.worker(Msg::SelectTab(SNAP_TAP_TAB));
+        assert_eq!(
+            chosen(&app, "A", "D").as_deref(),
+            Some(app.strings().pair_latest)
+        );
+        assert!(!app.shows(&hint(&app)), "{index}");
+    }
+}
+
+#[test]
+fn keys_held_since_before_the_pair_worked_are_no_hint() {
+    let mut app = app_with(&keyboard_with(|stored| stored.pairs.clear()));
+    let strings = app.strings();
+    app.click(strings.new_pair);
+    click_key(&mut app, "A");
+    click_key(&mut app, "D");
+    down(&mut app, KEY_A);
+    down(&mut app, KEY_D);
+    app.click(strings.pair_latest);
+    let latest = pair(A, D, PairRule::Latest);
+    take(&mut app, PairChange::Set(latest), &[latest]);
+
+    let_both_go(&mut app);
+    assert!(!app.shows(&hint(&app)));
+
+    hold_together(&mut app);
+    assert!(app.shows(&hint(&app)));
+}
+
+#[test]
+fn keys_held_while_a_pair_is_changed_are_no_hint() {
+    // The answer comes while both are held, or between them.
+    for is_first_only in [false, true] {
+        let mut app = app_with(&keyboard());
+        app.click(app.strings().pair_neither);
+        down(&mut app, KEY_A);
+        if !is_first_only {
+            down(&mut app, KEY_D);
+        }
+        let neither = pair(A, D, PairRule::Neither);
+        take(&mut app, PairChange::Set(neither), &[neither]);
+        down(&mut app, KEY_D);
+
+        let_both_go(&mut app);
+        assert!(!app.shows(&hint(&app)), "{is_first_only}");
+
+        hold_together(&mut app);
+        assert!(app.shows(&hint(&app)), "{is_first_only}");
+    }
+}
+
+#[test]
+fn keys_held_since_before_a_report_of_the_switch_are_no_hint() {
+    for before in [None, Some(false), Some(true)] {
+        let mut app = app_with(&DeviceView {
+            pairs_on: before,
+            ..keyboard()
+        });
+        down(&mut app, KEY_A);
+        down(&mut app, KEY_D);
+        let on = DeviceView {
+            pairs_on: Some(true),
+            ..keyboard()
+        };
+        app.worker(Msg::DevicesChanged(vec![on]));
+        app.worker(Msg::PairsSwitched(keyboard().key));
+
+        let_both_go(&mut app);
+        assert!(!app.shows(&hint(&app)), "{before:?}");
+
+        hold_together(&mut app);
+        assert!(app.shows(&hint(&app)), "{before:?}");
+    }
 }

@@ -64,6 +64,14 @@ pub(crate) struct SnapTapState {
     /// The number of the example to play, if the user asked for one of the pair that is
     /// shown.
     pub example: Option<u64>,
+    /// Whether both keys of the pair that is shown arrived together: a hint that the pairs
+    /// are switched off.
+    pub both_arrive: bool,
+    /// Whether the keyboard has not answered a change of its keys yet.
+    pub has_asked: bool,
+    /// How often the pairs were switched on or off: only keys that go down after that show
+    /// whether they work.
+    pub switched: u64,
 }
 
 /// Returns the drawing on which pairs of keys are made, if the keyboard `view` stores
@@ -91,6 +99,9 @@ pub(crate) fn snap_tap_tab(
         pairs: state.pairs.as_ref(),
         pick: state.pick,
         works: &state.works,
+        both_arrive: state.both_arrive,
+        has_asked: state.has_asked,
+        switched: state.switched,
         help: tab.help,
         strings,
     });
@@ -203,6 +214,9 @@ struct PairsPage<'a> {
     pairs: Option<&'a ShownPairs>,
     pick: PairPick,
     works: &'a [Option<ShownWorks>; 2],
+    both_arrive: bool,
+    has_asked: bool,
+    switched: u64,
     help: Option<HelpTopic>,
     strings: &'static Strings,
 }
@@ -262,6 +276,8 @@ impl PairsPage<'_> {
     fn switch_sign(&self) -> Element<Msg> {
         let strings = self.strings;
         let (glyph, tone, text) = match self.view.pairs_on {
+            // The word is what it told; what arrives says something else.
+            Some(true) if self.both_arrive => return Label::new(strings.snap_tap_on).into(),
             Some(true) => (Glyph::CHECK, IconTone::Accent, strings.snap_tap_on),
             Some(false) => (Glyph::WARNING, IconTone::Warning, strings.snap_tap_off),
             None => return muted(strings.snap_tap_not_known),
@@ -270,7 +286,8 @@ impl PairsPage<'_> {
         titled_row(vec![icon.into(), Label::new(text).into()])
     }
 
-    /// Returns how the pairs are switched. It is as tall in every state.
+    /// Returns how the pairs are switched, or that they seem to be off. It is as tall in
+    /// every state.
     fn switch_line(&self) -> Element<Msg> {
         let strings = self.strings;
         let key = self.switch_key();
@@ -284,7 +301,11 @@ impl PairsPage<'_> {
             strings.press_to_know,
         ];
         let [turn_on, turn_off, know] = texts.map(with_key);
+        let press = key.as_deref().map(strings.press_shortcut);
+        let press = press.map_or_else(String::new, |press| format!(" {press}"));
+        let hint = format!("{}{press}", strings.both_keys_arrive);
         let line = match self.view.pairs_on {
+            _ if self.both_arrive => muted(&hint),
             Some(true) => muted(&turn_off),
             Some(false) => Label::new(turn_on.as_str()).into(),
             // The keyboard would not tell it on this connection.
@@ -292,7 +313,7 @@ impl PairsPage<'_> {
             None => muted(&know),
         };
         line.room_for(
-            [turn_on, turn_off, know]
+            [turn_on, turn_off, know, hint]
                 .iter()
                 .map(|it| muted(it))
                 .collect(),
@@ -451,19 +472,30 @@ impl PairsPage<'_> {
             Some(rule) => scene.example(example_of(rule)),
             None => scene,
         };
+        // The keyboard answers while the example of a choice is played.
+        let scene = Element::from(scene)
+            .key(format!("scene {} {}", keys[0].0, keys[1].0))
+            .width(Length::Fill);
+        // Only a pair that should work can be judged. Until the keyboard has answered, it may
+        // still do what it did before.
+        let is_judged = rule.is_some()
+            && self.is_enabled()
+            && !self.has_asked
+            && self.view.pairs_on != Some(false);
+        let scene = if is_judged {
+            let msg = Msg::Pairs(PairsMsg::BothArrive);
+            let scene = scene.on_held_together(self.scan_codes(keys), msg);
+            scene.held_together_since(self.switched)
+        } else {
+            scene
+        };
         let choices = Element::column(vec![
             muted(self.strings.while_both_are_held),
             self.rule_tiles(keys, rule),
         ]);
-        Element::row(vec![
-            // The keyboard answers while the example of a choice is played.
-            Element::from(scene)
-                .key(format!("scene {} {}", keys[0].0, keys[1].0))
-                .width(Length::Fill),
-            choices.spacing(Space::S).width(Length::Fill),
-        ])
-        .spacing(Space::L)
-        .align(Align::Center)
+        Element::row(vec![scene, choices.spacing(Space::S).width(Length::Fill)])
+            .spacing(Space::L)
+            .align(Align::Center)
     }
 
     /// Returns the tiles with what can work while both `keys` are held, with `chosen`

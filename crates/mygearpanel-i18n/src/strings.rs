@@ -181,6 +181,11 @@ pub struct Strings {
     pub press_to_switch_off: fn(&str) -> String,
     /// Below "Not known yet", with the shortcut. Nothing is wrong.
     pub press_to_know: fn(&str) -> String,
+    /// Both keys of a pair arrive although one should not. [`Strings::press_shortcut`]
+    /// follows if a key switches the pairs.
+    pub both_keys_arrive: &'static str,
+    /// "Press Fn+S."
+    pub press_shortcut: fn(&str) -> String,
     /// In place of these when no key with Fn has the function any more.
     pub snap_tap_without_key: &'static str,
     /// The left one of two keys with this name: "Left Ctrl".

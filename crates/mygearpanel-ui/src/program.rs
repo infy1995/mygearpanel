@@ -27,7 +27,7 @@ use crate::element::{
     Replay, WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
-use crate::held_key::{CLICK_TIME, HeldKey, HeldKeys, ScanCode};
+use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
 use crate::theme::Theme;
 use crate::widget::ScrollBar;
 
@@ -361,6 +361,8 @@ pub struct Program<Model, Msg> {
     click: Option<Click>,
     /// The keys that the user holds on the keyboard.
     held: HeldKeys,
+    /// Those of them that count for [`Element::on_held_together`].
+    counted: CountedKeys,
     /// The replay on the page, while it runs.
     replay: Option<RunningReplay>,
     /// The number of the last replay that was asked for.
@@ -406,6 +408,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             next_picture: None,
             click: None,
             held: HeldKeys::default(),
+            counted: CountedKeys::default(),
             replay: None,
             last_replay: None,
             shows_animations: true,
@@ -546,7 +549,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.zoom_by_character(character, text) || self.type_character(character)
             }
             InputEvent::Held(HeldKey::Together(keys)) => {
-                let msg = self.root.held_together_message(keys).cloned();
+                let asked = self.root.asked_keys(|asked| asked.are(keys));
+                let counts = asked.filter(|(asked, _)| self.counted.has(asked));
+                let msg = counts.map(|(_, msg)| msg.clone());
                 let is_asked = msg.is_some();
                 if let Some(msg) = msg {
                     self.dispatch(msg, text);
@@ -708,6 +713,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .and_then(|id| self.root.identity(id));
         let movements = self.root.movements();
         self.root = (self.view)(&self.model);
+        let root = &self.root;
+        self.counted
+            .retain(|counted| root.asked_keys(|asked| asked == counted).is_some());
         // Before anything is shown, or it would stand where it belongs at once.
         self.root.go_on(movements);
         if let Some(owner) = self.open_hint_owner() {
@@ -856,6 +864,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Takes `change` of the keys that the user holds; returns whether a drawing in view
     /// has the key, so that the window must be painted again.
     fn change_held_keys(&mut self, change: HeldKey) -> bool {
+        let root = &self.root;
+        self.counted.apply(change, |key| {
+            let asked = root.asked_keys(|asked| asked.has(key));
+            asked.map(|(asked, _)| *asked)
+        });
         let before = self.held.clone();
         self.held.apply(change, self.time);
         if !self.shows_animations {
@@ -3982,6 +3995,68 @@ mod tests {
         }
         // Which keys are down is told by the other changes alone.
         assert_eq!(program.held.keys(), [FIRST, SECOND]);
+    }
+
+    #[test]
+    fn keys_count_as_held_together_only_since_the_page_asks_for_them() {
+        // Whether the page asks, its number, and how often it was told.
+        type Asks = (bool, u64, u32);
+        let view = |&(asks, number, _): &Asks| {
+            let scene = Element::leaf(Block);
+            if asks {
+                let scene = scene.on_held_together([Some(FIRST), Some(SECOND)], None);
+                scene.held_together_since(number)
+            } else {
+                scene
+            }
+        };
+        let update = |model: &mut Asks, msg: Option<(bool, u64)>| match msg {
+            Some((asks, number)) => (model.0, model.1) = (asks, number),
+            None => model.2 += 1,
+        };
+        // What the page asks, one after another, while the keys are down.
+        let told = |before: (bool, u64), meanwhile: &[(bool, u64)], lost: Option<HeldKey>| {
+            let mut text = RecordingCanvas::new();
+            let model = (before.0, before.1, 0);
+            let mut program = Program::new(model, update, view, Theme::dark());
+            program.resize(Size::new(200.0, 400.0), &mut text);
+            let mut held = |program: &mut Program<Asks, _>, change| {
+                program.handle(InputEvent::Held(change), &mut text);
+            };
+            held(&mut program, HeldKey::Down(FIRST));
+            for &asks in meanwhile {
+                program.dispatch(Some(asks), &mut RecordingCanvas::new());
+            }
+            held(&mut program, HeldKey::Down(SECOND));
+            if let Some(lost) = lost {
+                held(&mut program, lost);
+            }
+            let up = |key| HeldKey::Up {
+                key,
+                after: millis(500),
+            };
+            held(&mut program, up(FIRST));
+            held(&mut program, HeldKey::Together([SECOND, FIRST]));
+            held(&mut program, up(SECOND));
+            let first = program.model().2;
+            // They count the next time in any case, if the page asks.
+            held(&mut program, HeldKey::Down(SECOND));
+            held(&mut program, HeldKey::Down(FIRST));
+            held(&mut program, up(SECOND));
+            held(&mut program, HeldKey::Together([FIRST, SECOND]));
+            [first, program.model().2 - first]
+        };
+
+        assert_eq!(told((true, 1), &[], None), [1, 1]);
+        assert_eq!(told((true, 1), &[(true, 1)], None), [1, 1], "the same page");
+        assert_eq!(told((false, 1), &[(true, 1)], None), [0, 1], "asks later");
+        assert_eq!(told((true, 1), &[(true, 2)], None), [0, 1], "counts anew");
+        let stops = [(false, 1), (true, 1)];
+        assert_eq!(told((true, 1), &stops, None), [0, 1], "stopped meanwhile");
+        assert_eq!(told((true, 1), &[(false, 1)], None), [0, 0], "asks no more");
+        for lost in [HeldKey::NeverDown(FIRST), HeldKey::AllLost] {
+            assert_eq!(told((true, 1), &[], Some(lost)), [0, 1]);
+        }
     }
 
     #[test]

@@ -247,6 +247,7 @@ mod tests {
                 strings.function_snap_tap,
                 strings.setting_snap_tap,
                 strings.snap_tap_help,
+                strings.both_keys_arrive,
                 strings.stored_keys_snap_tap_hint,
                 strings.open_snap_tap,
                 strings.pairs_may_stay_off,

@@ -27,6 +27,9 @@ pub enum PairsMsg {
     PickPair([PartId; 2]),
     /// Shows what this key does on the tab with the keys.
     OpenKey(PartId),
+    /// Both keys of the pair that is shown came from Windows together for a while: the
+    /// keyboard does not hold one back.
+    BothArrive,
 }
 
 /// Tells whether both are the same two keys, in either order.
@@ -59,6 +62,16 @@ impl ShownPair {
     /// Tells whether it is stored as `pair`.
     pub fn is(self, pair: KeyPair) -> bool {
         self.keys == [pair.first, pair.second] && self.rule == Some(pair.rule)
+    }
+
+    /// Returns it as it is stored, if it is stored whole.
+    pub fn stored(self) -> Option<KeyPair> {
+        let [first, second] = self.keys;
+        self.rule.map(|rule| KeyPair {
+            first,
+            second,
+            rule,
+        })
     }
 
     /// Tells whether it is about `keys`, in either order.

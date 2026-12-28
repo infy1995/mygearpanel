@@ -51,9 +51,10 @@ pub(crate) const PL: Strings = Strings {
     snap_tap_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
                      żaden. W grach pozwala to szybciej zmienić kierunek. Inni nazywają to \
                      SOCD. Żeby zrobić własną parę, kliknij „Nowa para”, a potem dwa \
-                     klawisze. Klawiatura mówi, czy Snap Tap jest włączony, tylko w chwili \
-                     przełączenia, więc stan tutaj jest błędny, jeśli przełączono go przy \
-                     zamkniętym MyGearPanel.",
+                     klawisze. Snap Tap włącza i wyłącza Fn+S, chyba że zmienisz to \
+                     w zakładce „Klawisze”. Klawiatura tylko wtedy mówi, czy jest włączony, \
+                     więc stan tutaj jest błędny, jeśli przełączono go przy zamkniętym \
+                     MyGearPanel.",
     no_key_pairs: "Nie ma jeszcze par. Na początek dobre są klawisze ruchu w lewo i w prawo.",
     key_pair,
     while_both_are_held: "Gdy trzymasz oba, działa:",
@@ -85,6 +86,8 @@ pub(crate) const PL: Strings = Strings {
     press_to_switch_on,
     press_to_switch_off,
     press_to_know,
+    both_keys_arrive: "Docierają oba klawisze: Snap Tap jest chyba wyłączony.",
+    press_shortcut,
     snap_tap_without_key: "Żaden klawisz z Fn go nie przełącza. Możesz nadać tę funkcję w zakładce „Klawisze”.",
     left_key,
     right_key,
@@ -473,7 +476,8 @@ pub(crate) const PL: Strings = Strings {
     macro_until_pressed: "Do ponownego wciśnięcia",
     macro_hold: "Wciśnięte na stałe",
     macro_help: "„Wciśnięte na stałe” wciska każdy nagrany klawisz raz i trzyma go, dopóki \
-                 nie naciśniesz klawisza makra jeszcze raz.\nNiektóre gry online zabraniają kilku \
+                 nie naciśniesz klawisza makra jeszcze raz. Oś czasu i „Odtwórz” \
+                 pokazują nagranie, a nie to, że klawisze zostają wciśnięte.\nNiektóre gry online zabraniają kilku \
                  czynności po jednym naciśnięciu klawisza. Zanim użyjesz tam makra, sprawdź \
                  zasady gry.",
     macro_pauses: "Przerwy",
@@ -849,6 +853,10 @@ fn press_to_switch_on(shortcut: &str) -> String {
 
 fn press_to_switch_off(shortcut: &str) -> String {
     format!("Naciśnij {shortcut}, żeby wyłączyć.")
+}
+
+fn press_shortcut(shortcut: &str) -> String {
+    format!("Naciśnij {shortcut}.")
 }
 
 fn press_to_know(shortcut: &str) -> String {

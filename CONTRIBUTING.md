@@ -38,13 +38,14 @@ conflict, lightness wins or the owner decides.
   waits for no answer and is left out while nobody uses the computer), the session is locked, the computer sleeps or the
   vendor application runs. The only other timers are the refresh of an OLED display that
   the user turned on, a macro while it plays (not while it only holds its
-  keys down), its replay on the page (at most 1.5 seconds), a lighting effect that the
+  keys down), its replay on the page or the example of a pair of
+  keys (at most 1.5 seconds each), a lighting effect that the
   user chose while it moves (at most 20 pictures a second), the same effect on the drawing
   of the keyboard while that is in view in the active window, the sign of life for a
   keyboard that the user gave to MyGearPanel, if it needs one (the K100 RGB every 50
   seconds; without it the keyboard takes the control back), and a clicked or shortly
   pressed key of a drawing until it comes back or the ball beside a pair of keys until it
-  lies still (150 ms each). Only the replay and the ball get about 60 pictures a second,
+  lies still (150 ms each). Only the replay, the example and the ball get about 60 pictures a second,
   because they end by themselves; what is in view with them is painted along until then.
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.

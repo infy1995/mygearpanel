@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{
     Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
-    KeyColors, KeyLayer, KeyboardLayout, Lighting, PartId, RgbColor, Setting, SettingKind,
+    KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor, Setting, SettingKind,
     SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
@@ -50,7 +50,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macros::{Macro, MacroReplay, PressChange};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPairs};
+use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::programmed_keys::{ProgrammedKeys, press_with};
@@ -310,6 +310,13 @@ pub struct Model {
     /// The last example of a pair of keys that the user asked for. The page shows it only
     /// while the same pair with the same rule is in view.
     pub pair_example: Option<PairReplay>,
+    /// The last pair of which both keys arrived although one should not. Only a hint, never
+    /// saved: it is dropped when the keyboard tells whether the pairs are switched on, when
+    /// the pair is changed or left.
+    pub both_arrive: Option<(DeviceKey, KeyPair)>,
+    /// How often a keyboard has told whether its pairs are switched on. Keys that were down
+    /// before the last time say nothing about it.
+    pub pairs_switched: u64,
     /// The keyboard whose page asks before the profile in force is deleted.
     pub asks_delete_profile: Option<DeviceKey>,
     /// Checking for and installing an update.
@@ -439,6 +446,9 @@ pub enum Msg {
     SearchingDevices,
     /// The device worker reports the devices it knows.
     DevicesChanged(Vec<DeviceView>),
+    /// All pairs of keys of this keyboard were switched on or off with its shortcut, or it told
+    /// the same again. [`DeviceView::pairs_on`] has which of them.
+    PairsSwitched(DeviceKey),
     /// A device that keeps its settings itself took this one; the value it
     /// has now was reported before.
     SettingTaken(DeviceKey, Setting),
@@ -756,6 +766,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::StoredKeyTaken(device, change) => stored_key_taken(model, device, change),
         Msg::StoredKeyRefused(device, change) => stored_key_refused(model, device, change),
         Msg::ChangeStoredKey(device, change) => change_stored_key(model, device, change),
+        Msg::PairsSwitched(device) => pairs_switched(model, device),
         Msg::Pairs(msg) => pick_pair(model, &msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
@@ -1039,10 +1050,12 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
     Effect::None
 }
 
-/// Closes the explanation and the question that are open on the page.
+/// Closes the explanation and the question that are open on the page, and drops the hint about
+/// the pair on it.
 const fn close_what_is_open(model: &mut Model) {
     model.open_help = None;
     model.asks_delete_profile = None;
+    model.both_arrive = None;
 }
 
 /// Forgets where the user was on the card for a color, for another device or profile.
@@ -2495,13 +2508,29 @@ fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
     ) else {
         return Effect::None;
     };
+    let shown = model.pair_pick.shown_in(&pairs);
+    model.both_arrive = None;
     match msg {
         PairsMsg::Pick(pick) => model.pair_pick.pick(layout, &pairs, pick),
         PairsMsg::New => model.pair_pick.start(&pairs),
         PairsMsg::GiveUp => model.pair_pick.give_up(),
         PairsMsg::PickPair(keys) => model.pair_pick.show(*keys),
+        PairsMsg::BothArrive => {
+            let pair = shown.and_then(ShownPair::stored);
+            model.both_arrive = pair.map(|pair| (view.key, pair));
+        }
         PairsMsg::OpenKey(_) => {}
     }
+    Effect::None
+}
+
+/// Drops the hint about a pair of `device`, which knows better, and lets keys that are down
+/// now give no new one.
+fn pairs_switched(model: &mut Model, device: DeviceKey) -> Effect {
+    model.pairs_switched += 1;
+    model
+        .both_arrive
+        .take_if(|(keyboard, _)| *keyboard == device);
     Effect::None
 }
 
@@ -2513,6 +2542,7 @@ fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> 
     let Some(pairs) = view.and_then(|view| shown_key_pairs(model, view)) else {
         return Effect::None;
     };
+    model.both_arrive = None;
     if let PairChange::Set(pair) = change
         && is_selected(model, device)
     {
@@ -2535,16 +2565,23 @@ fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> 
 /// Returns what the tab with the pairs of keys of `view` shows.
 fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     let pairs = shown_key_pairs(model, view);
-    let example = model.pair_example.filter(|example| {
+    let shows = |device, pair| {
         let shown = pairs.as_ref().and_then(|it| model.pair_pick.shown_in(it));
-        let is_shown = shown.is_some_and(|it| it.is(example.pair));
-        example.device == view.key && is_shown && model.pair_pick.new_pair().is_none()
-    });
+        let is_shown = shown.is_some_and(|it| it.is(pair));
+        device == view.key && is_shown && model.pair_pick.new_pair().is_none()
+    };
+    let example = model.pair_example;
+    let example = example.filter(|example| shows(example.device, example.pair));
+    let both_arrive = model.both_arrive;
+    let both_arrive = both_arrive.is_some_and(|(device, pair)| shows(device, pair));
     SnapTapState {
         pairs,
         pick: model.pair_pick,
         works: [KeyLayer::Plain, KeyLayer::WithFn].map(|layer| shown_works(model, view, layer)),
         example: example.map(|example| example.number),
+        both_arrive: both_arrive && view.pairs_on != Some(false),
+        has_asked: model.asked_keys.of(view.key).next().is_some(),
+        switched: model.pairs_switched,
     }
 }
 

@@ -40,6 +40,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.schedule_save();
             self.publish();
         }
+        // Also when it is not new: the page may have guessed something else.
+        self.report(Msg::PairsSwitched(self.slots[index].key));
     }
 
     /// Queues `change`. It takes the place of the newest waiting one that is about any

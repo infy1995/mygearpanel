@@ -49,8 +49,9 @@ pub(crate) const EN: Strings = Strings {
     snap_tap_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
                      or neither. In games this lets you change direction faster. Others \
                      call it SOCD. For a pair of your own click \"New pair\" and then two \
-                     keys. The keyboard tells whether Snap Tap is on only when it is switched, so the \
-                     state here is wrong if you switched it while MyGearPanel was closed.",
+                     keys. Fn+S switches Snap Tap on and off, unless you changed that on the \
+                     tab \"Keys\". The keyboard tells only then whether it is on, so the state \
+                     here is wrong if you switched it while MyGearPanel was closed.",
     no_key_pairs: "No pairs yet. The keys for left and right are a good first one.",
     key_pair,
     while_both_are_held: "While you hold both, this works:",
@@ -81,6 +82,8 @@ pub(crate) const EN: Strings = Strings {
     press_to_switch_on,
     press_to_switch_off,
     press_to_know,
+    both_keys_arrive: "Both keys arrive: Snap Tap seems to be off.",
+    press_shortcut,
     snap_tap_without_key: "No key with Fn switches it. You can give one this function on the tab \"Keys\".",
     left_key,
     right_key,
@@ -465,7 +468,8 @@ pub(crate) const EN: Strings = Strings {
     macro_until_pressed: "Until pressed again",
     macro_hold: "Hold until pressed again",
     macro_help: "“Hold until pressed again” presses each recorded key once and keeps it down \
-                 until you press the key of the macro again.\nSome online games forbid several \
+                 until you press the key of the macro again. The time line and \"Play\" \
+                 show the recording, not that the keys stay down.\nSome online games forbid several \
                  actions from one key press. Check the rules of the game before you use a macro \
                  there.",
     macro_pauses: "Pauses",
@@ -838,6 +842,10 @@ fn press_to_switch_on(shortcut: &str) -> String {
 
 fn press_to_switch_off(shortcut: &str) -> String {
     format!("Press {shortcut} to switch it off.")
+}
+
+fn press_shortcut(shortcut: &str) -> String {
+    format!("Press {shortcut}.")
 }
 
 fn press_to_know(shortcut: &str) -> String {

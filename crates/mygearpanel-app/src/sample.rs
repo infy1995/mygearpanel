@@ -177,6 +177,8 @@ pub enum SampleState {
     KeyboardSnapTap,
     /// The same keyboard with the first key of that pair held.
     KeyboardSnapTapHeld,
+    /// The same keyboard with both keys of the pair held, and both arrive.
+    KeyboardSnapTapBoth,
     /// The same keyboard in the middle of the example of that pair.
     KeyboardSnapTapExample,
     /// The same keyboard without a pair.
@@ -211,7 +213,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -252,6 +254,7 @@ impl SampleState {
         Self::KeyboardLightBluetooth,
         Self::KeyboardSnapTap,
         Self::KeyboardSnapTapHeld,
+        Self::KeyboardSnapTapBoth,
         Self::KeyboardSnapTapExample,
         Self::KeyboardSnapTapNone,
         Self::KeyboardSnapTapNewPair,
@@ -313,6 +316,7 @@ impl SampleState {
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
             Self::KeyboardSnapTap => "keyboard-snap-tap",
             Self::KeyboardSnapTapHeld => "keyboard-snap-tap-held",
+            Self::KeyboardSnapTapBoth => "keyboard-snap-tap-both",
             Self::KeyboardSnapTapExample => "keyboard-snap-tap-example",
             Self::KeyboardSnapTapNone => "keyboard-snap-tap-none",
             Self::KeyboardSnapTapNewPair => "keyboard-snap-tap-new-pair",
@@ -481,6 +485,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         }
         SampleState::KeyboardSnapTap
         | SampleState::KeyboardSnapTapHeld
+        | SampleState::KeyboardSnapTapBoth
         | SampleState::KeyboardSnapTapExample
         | SampleState::KeyboardSnapTapNewPair => return vec![keyboard_with_pairs(None)],
         SampleState::KeyboardSnapTapNone => return vec![keyboard_without_pairs()],
@@ -586,14 +591,12 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardLightKeysPicked => {
             return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
-        SampleState::KeyboardSnapTapNewPair => {
-            let first = [Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(PairsMsg::New)];
-            let arrows = [ARROW_LEFT, ARROW_RIGHT].into_iter().filter_map(|arrow| {
-                let mut parts = key_parts(&mygearpanel_devices::ALU104_LAYOUT);
-                let index = parts.position(|part| part.id == arrow)?;
-                Some(Msg::Pairs(PairsMsg::Pick(MapPick::Part(index))))
-            });
-            return first.into_iter().chain(arrows).collect();
+        SampleState::KeyboardSnapTapNewPair => return new_pair_steps(),
+        SampleState::KeyboardSnapTapBoth => {
+            return vec![
+                Msg::SelectTab(SNAP_TAP_TAB),
+                Msg::Pairs(PairsMsg::BothArrive),
+            ];
         }
         SampleState::KeyboardSnapTap
         | SampleState::KeyboardSnapTapHeld
@@ -637,12 +640,15 @@ pub fn replay_in(state: SampleState) -> Option<f32> {
     }
 }
 
-/// Returns the keys that the user holds in `state`: one key of a pair; or Shift, Caps Lock,
+/// Returns the keys that the user holds in `state`: one or both keys of a pair; or Shift, Caps Lock,
 /// W, A, Space, the right arrow and 5 on the number pad.
 #[must_use]
 pub fn held_in(state: SampleState) -> Vec<ScanCode> {
     if state == SampleState::KeyboardSnapTapHeld {
         return vec![ScanCode::new(0x1E)];
+    }
+    if state == SampleState::KeyboardSnapTapBoth {
+        return vec![ScanCode::new(0x1E), ScanCode::new(0x20)];
     }
     if state != SampleState::KeyboardKeysHeld {
         return Vec::new();
@@ -652,6 +658,17 @@ pub fn held_in(state: SampleState) -> Vec<ScanCode> {
         .to_vec();
     keys.push(ScanCode::extended(0x4D));
     keys
+}
+
+/// Returns the steps to a new pair of two arrow keys.
+fn new_pair_steps() -> Vec<Msg> {
+    let first = [Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(PairsMsg::New)];
+    let arrows = [ARROW_LEFT, ARROW_RIGHT].into_iter().filter_map(|arrow| {
+        let mut parts = key_parts(&mygearpanel_devices::ALU104_LAYOUT);
+        let index = parts.position(|part| part.id == arrow)?;
+        Some(Msg::Pairs(PairsMsg::Pick(MapPick::Part(index))))
+    });
+    first.into_iter().chain(arrows).collect()
 }
 
 /// Returns the steps to G1 of the keyboard `key`, which plays the macro of `state`.

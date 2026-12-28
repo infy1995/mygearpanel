@@ -12,6 +12,9 @@ use std::time::Duration;
 /// short tap. Under 150 ms also when the timer of the window is a little late.
 pub(crate) const CLICK_TIME: Duration = Duration::from_millis(120);
 
+/// How far a key or another part of a drawing sinks while it is down, in DIPs.
+pub(crate) const SINK: f32 = 2.0;
+
 /// The place of a key on a keyboard, the same in every language: the scan code that
 /// Windows gives with a key.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +67,68 @@ pub enum HeldKey {
 impl fmt::Debug for HeldKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("HeldKey")
+    }
+}
+
+/// Two keys of which a page asks to be told when they were down together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AskedKeys {
+    keys: [ScanCode; 2],
+    /// With another one it counts anew.
+    pub number: u64,
+}
+
+impl AskedKeys {
+    /// Creates the question about `keys`.
+    pub const fn new(keys: [ScanCode; 2]) -> Self {
+        Self { keys, number: 0 }
+    }
+
+    /// Tells whether it is about `key` and another one.
+    pub fn has(&self, key: ScanCode) -> bool {
+        self.keys.contains(&key)
+    }
+
+    /// Tells whether it is about `keys`, in either order.
+    pub fn are(&self, [first, second]: [ScanCode; 2]) -> bool {
+        self.keys == [first, second] || self.keys == [second, first]
+    }
+}
+
+/// The keys that went down while a page asked for them, each with the question. One that is
+/// let go stays until it goes down again: that it was held together is told after that.
+#[derive(Default)]
+pub(crate) struct CountedKeys(Vec<(ScanCode, AskedKeys)>);
+
+impl CountedKeys {
+    /// Takes `change` in; `asked` returns what the page asks about a key.
+    pub fn apply(&mut self, change: HeldKey, asked: impl Fn(ScanCode) -> Option<AskedKeys>) {
+        match change {
+            HeldKey::Down(key) => {
+                self.remove(key);
+                self.0.extend(asked(key).map(|asked| (key, asked)));
+            }
+            HeldKey::NeverDown(key) => self.remove(key),
+            HeldKey::AllLost => self.0.clear(),
+            HeldKey::Up { .. } | HeldKey::Together(_) => {}
+        }
+    }
+
+    /// Forgets the keys that the page does not ask for any more as it did.
+    pub fn retain(&mut self, is_asked: impl Fn(&AskedKeys) -> bool) {
+        self.0.retain(|(_, asked)| is_asked(asked));
+    }
+
+    /// Tells whether both keys of `asked` count for it.
+    pub fn has(&self, asked: &AskedKeys) -> bool {
+        asked
+            .keys
+            .iter()
+            .all(|key| self.0.contains(&(*key, *asked)))
+    }
+
+    fn remove(&mut self, key: ScanCode) {
+        self.0.retain(|(counted, _)| *counted != key);
     }
 }
 
