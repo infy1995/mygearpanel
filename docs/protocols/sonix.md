@@ -128,13 +128,13 @@ rate for this model [S1], so it is not offered.
 
 `mode, R, G, B, -, -, -, -, rainbow, brightness, speed, direction, ...`
 
-**A block that was read must never be written back as it is.** It holds a wrong color,
+**A block that was read must never be written back as it is.** It mostly holds no color,
 and for two modes a wrong number. Before a write, change what was read like this:
 
 | Offset | Read | Write |
 | ------ | ---- | ----- |
 | `0` mode | `0x15` (off), `0x14` (key colors) | `0x00`, `0x80`; every other mode as it was read [C] |
-| `1..3` color | always `FD FD FD` | the color the app has set last; see "Decisions" when there is none |
+| `1..3` color | a color chosen with Fn, else `FD FD FD` | that color, or the one the app has set last; see "Decisions" when there is none |
 | `4` | `00` | `FF` [C] |
 | `14..15` | `00 00` | `AA 55` [C] |
 
@@ -146,9 +146,18 @@ and for two modes a wrong number. Before a write, change what was read like this
   app shows 0, 25, 50, 75 and 100 %, and writes mode `0x00` for 0 %.
 - Switching off writes mode `0x00` and leaves brightness, speed and direction as they
   are [S1].
-- **The color is not read back.** After writing red the read still gave `FD FD FD` [C];
-  after turquoise too, although the light was turquoise [O]. But after the color was changed
-  with the function `0C` on the keyboard, the read gave `00 FF 00` and rainbow `0` [C].
+- **A color that was written is not read back.** After writing red the read gave `FD FD FD` [C];
+  after turquoise too, although the light was turquoise [O]. That is so too if a color from Fn
+  was read before the write: it does not come back [C].
+- **A color that was chosen with Fn is read** (function `0C`, from the factory on Fn+Enter), with
+  rainbow `0` [C]. It goes around through `FF 00 00`, `FF 80 00`, `FF FF 00`, `00 FF 00`,
+  `00 FF FF`, `00 00 FF`, `A0 20 F0`, `FF FF FF` and the rainbow (`FD FD FD`, rainbow `1`) [C]. It
+  is read until the light is written or the next effect is chosen: also at brightness `1`, after sleep, and after the switch
+  was on Bluetooth meanwhile [O]. All this was tried on the receiver only.
+- The next effect with Fn begins with the rainbow, whatever color the last one had [C]. An effect
+  without a color stays as it is when the color is changed with Fn [O].
+- **Light off with Fn (`11`, Fn+Print Screen) is not told**: the keyboard was dark, and mode,
+  brightness and color were read as before [O].
 
 The effects, by their number at offset 0. The sources tell the same numbers and block:
 the configurator [S1] and three independent projects for another keyboard of the family,
@@ -450,7 +459,13 @@ On the cable, moving the switch away removes the device; then `05 A6 FF 01` come
 A charging cable that is plugged in with the switch on 2.4 GHz gives no report on `FF60`,
 `FF59`, `FFFF:0001` or the media, system control and `0001:000E` collections, and no device in
 Windows; it was plugged in and pulled out four times, and only the reads showed it [O]. So
-charging can only be asked for there.
+charging can only be asked for there. The same while it sleeps: no report when the cable is plugged
+in, and it does not wake up; it tells that it charges once a key was pressed [O].
+
+Once, on 2026-12-28, Windows showed a USB device without a name (`0000:0002`, its descriptor could
+not be read) when the switch was moved from the cable to 2.4 GHz with the cable plugged in, after a
+write on the receiver had been broken off. It came again with the cable, until the switch was moved
+to the cable with the cable plugged in anew [O]. The cause is not known.
 
 Falling asleep was reported in the moment in which the light went out, once 179 s after the last
 key with a sleep time of 3 minutes, and waking at the key press. In the
@@ -522,16 +537,21 @@ the first one, and leaves out the levels of the first 15 seconds.
   color this can repeat a write that was taken, because the color cannot be read back.
 - **The app remembers the light it has set last**, in its settings file, and takes from it
   what the keyboard does not tell: the color, and the effect and direction while the light
-  is off. It never sends it on its own. If the color was changed with Fn or on another
-  computer, the app cannot know and shows the old one until the user chooses a color.
+  is off. It never sends it on its own. If another program or computer has set the color, the
+  app cannot know and shows the old one until the user chooses a color.
   After a failed change to another color it is unknown, because the keyboard may have
   taken it.
+- **Before a change of something else of the light the color is read**, and a told one is sent in
+  place of the shown one, which may be older: the light is not read all the time.
+- **A color that the keyboard tells replaces the remembered one** at every read of the light. Else
+  the app would show and send an old color once the keyboard does not tell its own any more. `FD FD
+  FD` is taken for not told, and so is black: nobody has seen it, and it could be an empty block.
 - **While the color is unknown and the light has one color** (rainbow `0`), nothing of the
   light is written before the user has chosen a color: any other write would replace theirs
   unseen. The one exception is turning the key colors on, which the user asks for: the
   color of the effect is lost then and becomes the rainbow.
-- **The color of the light cannot be saved before the first write**, because it cannot be
-  read. The user is told so. Macros are not in the backup either: they are what somebody
+- **The backup has the color of the light only if it was chosen with Fn**, because no other can
+  be read. The user is told so. Macros are not in the backup either: they are what somebody
   typed. The settings, the light, the keys with and without Fn and the key
   colors are saved.
 - **A backup holds the blocks as they are read**, without the device info. So the
@@ -548,9 +568,9 @@ the first one, and leaves out the levels of the first 15 seconds.
   be as written, and while the light is on the brightness too. Rainbow, speed and
   direction are compared only for an effect that has them in the table of effects: whether the
   keyboard keeps them for the others is not known. The other bytes are not compared: the
-  color is not read back, and nothing is known about the rest.
+  color that was written is not read back, and nothing is known about the rest.
 - **A light in one color is always written**, also when nothing else differs, because the
-  keyboard does not tell its color. So the app sends it only when the user asks for it.
+  keyboard does not tell a color that was written. So the app sends it only when the user asks for it.
 - **Tables of keys are read again right before a write**, since the configurator may
   have changed them.
 - **A change of key colors touches only the keys that were asked for.** The table is
@@ -691,7 +711,7 @@ the first one, and leaves out the levels of the first 15 seconds.
 
 ## Open questions
 
-- When does the keyboard tell the color of the light? Only after it was changed with Fn?
+- Does anything tell that the light was switched off with Fn+Print Screen?
 - With a function of the light on another key, brightness and speed moved by 2 or 3 levels where
   one press was asked for. Does a held key repeat it?
 - How fast may writes follow? Light writes 0.6 s apart were all answered.
@@ -718,8 +738,8 @@ the first one, and leaves out the levels of the first 15 seconds.
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
   and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`,
-  the video of them, Bluetooth and the change of key colors on 2026-12-27; the macros on
-  2026-12-28
+  the video of them, Bluetooth and the change of key colors on 2026-12-27; the macros and
+  the color of the light on 2026-12-28
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code

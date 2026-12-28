@@ -12,7 +12,7 @@ Raw bytes recorded from one real ALU104 Onionite wireless. Meaning and sources:
   `FF68:0061`); status collection `FFFF:0001`
 - Firmware: not known; device info bytes 8 and 9 are `25 01`
 - Software running alongside: none that talks to the keyboard, except where noted
-- Requests sent: reads, and the writes marked as such, each restored afterwards except the color of the light, which cannot be read
+- Requests sent: reads, and the writes marked as such, each restored afterwards except the color of the light, which could not be read
 - Left out: serial numbers and Bluetooth addresses were not read; the macros that were stored are not shown here
 
 Reports are padded with `00` to 33 bytes on the receiver and 65 on the cable; the
@@ -230,6 +230,46 @@ Contents of the block, written and then read, for a static red, key colors and o
 < 14 fd fd fd 00 00 00 00 00 05 03 00 00 00 00 00
 > 00 ff 00 00 ff 00 00 00 00 05 03 00 00 00 aa 55
 < 15 fd fd fd 00 00 00 00 00 05 03 00 00 00 00 00
+```
+
+## The color of the light, receiver
+
+2026-12-28, reads only, except for the marked write of the app. Set by the app, then the color
+changed twice with Fn+Enter:
+
+```text
+< 09 fd fd fd 00 00 00 00 01 05 03 00 00 00 00 00
+< 09 ff 00 00 00 00 00 00 00 05 03 00 00 00 00 00
+< 09 ff 80 00 00 00 00 00 00 05 03 00 00 00 00 00
+```
+
+Green from Fn, then the app writes a blue:
+
+```text
+< 09 00 ff 00 00 00 00 00 00 05 03 00 00 00 00 00
+> 09 00 55 ff ff 00 00 00 00 05 03 00 00 00 aa 55
+< 09 fd fd fd 00 00 00 00 00 05 03 00 00 00 00 00
+```
+
+Then the next effect, and the next color:
+
+```text
+< 0a fd fd fd 00 00 00 00 01 05 04 00 00 00 00 00
+< 0a ff 00 00 00 00 00 00 00 05 04 00 00 00 00 00
+```
+
+All colors in turn, with the static effect. After the last one the rainbow, then red again:
+
+```text
+< 01 ff 00 00 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 ff 80 00 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 ff ff 00 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 00 ff 00 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 00 ff ff 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 00 00 ff 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 a0 20 f0 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 ff ff ff 00 00 00 00 00 05 04 00 00 00 00 00
+< 01 fd fd fd 00 00 00 00 01 05 04 00 00 00 00 00
 ```
 
 ## Writing tables, receiver
