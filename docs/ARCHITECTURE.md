@@ -244,9 +244,26 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the file; only a change writes it, so looking at the other one forgets nothing. If another
     program holds the file, the macros count as unreadable and not as foreign, and it is read
     again when the page is opened or something is changed.
-    So the folder holds `app.ini`, `settings.ini`, `battery.dat` and the folders
-    `backups`, `macros` and `logs` (see "UI flow").
+    What lies where: see "Files of the app".
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
+
+## Files of the app
+
+All of them are in `%APPDATA%\MyGearPanel`. Where a new one belongs, and what it is called:
+[CONTRIBUTING.md](../CONTRIBUTING.md#files-of-the-app). Simulated mice have a folder of their
+own instead.
+
+| File | What is in it | Written by |
+| --- | --- | --- |
+| `app.ini` | the choices for the app itself | `preferences.rs` |
+| `settings.ini` | the settings of the devices | `settings_store.rs` |
+| `battery.dat` | the history of the batteries | `battery_history.rs` |
+| `backups\keyboard-<vid>-<pid>.bak`, `backups\headset-<vid>-<pid>.bak` | what a device had stored before the first change | `devices/backup.rs` |
+| `macros\keyboard-<vid>-<pid>.dat` | the macros that the app stored in a keyboard | `keyboard_macros.rs` |
+| `logs\mygearpanel.log`, `logs\mygearpanel.old.log` | the diagnostic log and the one before it | `devices.rs`, `crash_log.rs` |
+
+Beside a file can lie `<name>.bad`, the copy of a damaged one, and for a moment
+`<name>.<pid>.<number>.tmp`, a save on its way (`data_file.rs`).
 
 ## UI flow (Elm architecture)
 

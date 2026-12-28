@@ -584,6 +584,22 @@ Standard Rust naming (`snake_case` functions and modules, `CamelCase` types,
 - Verbs for constructors, conversions and protocol functions: see "Code
   style".
 
+## Files of the app
+
+What is there now: the map in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#files-of-the-app). For a new file:
+
+- It lies in `%APPDATA%\MyGearPanel`, never in `%LOCALAPPDATA%\MyGearPanel`: that is the
+  install folder (the reason is in docs/ARCHITECTURE.md, "UI flow").
+- Directly in it are only files of which there is one for the whole app, such as `app.ini`.
+- A file per device, or a kind of which there can be several, goes into a folder named after
+  what is in it: `backups`, `logs`, `macros`. The file of a device is named by its kind,
+  vendor ID and product ID, `keyboard-0c45-80cc` (`DeviceKey::file_stem`).
+- The ending tells what it is: `.ini` for settings that a person may read and change, `.dat`
+  for data of the app, `.bak` for backups, `.log` for logs. No `.txt`.
+- Add it to the map in the same commit. A file that moves or gets another name takes the old
+  one along at the start of the app.
+
 ## No warnings
 
 `cargo clippy --workspace --all-targets -- -D warnings` must be clean, with the
