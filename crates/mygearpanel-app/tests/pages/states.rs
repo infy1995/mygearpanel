@@ -24,10 +24,10 @@ use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
-    Battery, Brightness, BrightnessControl, Capabilities, Connection, DeviceInfo, DeviceKind,
-    Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer, KeyPair, KeyPairs, Lighting,
-    LightingCapabilities, OledSpec, PairRule, PartId, PlayCount, RgbColor, Setting, SettingKind,
-    SleepTime, StoredEffect, StoredWork,
+    Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
+    DeviceInfo, DeviceKind, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer, KeyPair,
+    KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId, PlayCount, RgbColor,
+    Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -726,6 +726,52 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
             "keyboard-screen-dark",
             one_color_keyboard(language, vec![Msg::SelectTab(1), Msg::OledChanged(None)]),
         ),
+        (
+            "apex-pro-uncontrolled-static",
+            lights_only_keyboard(language, Vec::new()),
+        ),
+        (
+            "apex-pro-uncontrolled-onboard",
+            lights_only_keyboard(
+                language,
+                vec![Msg::ApplySetting(
+                    apex_pro_controlled().key,
+                    Setting::Lighting(Lighting::Onboard),
+                )],
+            ),
+        ),
+        (
+            "apex-pro-colors",
+            lights_only_keyboard(
+                language,
+                vec![Msg::ChangeControl(
+                    apex_pro_controlled().key,
+                    ControlChange::Enabled(true),
+                )],
+            ),
+        ),
+        (
+            "apex-pro-effect",
+            lights_only_keyboard(
+                language,
+                vec![
+                    Msg::ChangeControl(apex_pro_controlled().key, ControlChange::Enabled(true)),
+                    Msg::ShowLights(LightsView::Effect),
+                    Msg::ToggleHelp(HelpTopic::Effects),
+                ],
+            ),
+        ),
+        (
+            "apex-pro-device",
+            lights_only_keyboard(
+                language,
+                vec![
+                    Msg::ChangeControl(apex_pro_controlled().key, ControlChange::Enabled(true)),
+                    Msg::SelectTab(2),
+                    Msg::ToggleHelp(HelpTopic::Control),
+                ],
+            ),
+        ),
     ]
 }
 
@@ -1277,9 +1323,25 @@ pub fn apex_pro() -> DeviceView {
     devices_in(SampleState::KeyboardOneColor).remove(0)
 }
 
+/// Returns the sample Apex Pro keyboard with lights-only computer control.
+pub fn apex_pro_controlled() -> DeviceView {
+    DeviceView {
+        control: Some(ControlCapabilities::default()),
+        ..apex_pro()
+    }
+}
+
 /// Returns the page of [`apex_pro`] after `msgs`, with live stats on its screen.
 fn one_color_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
     let first = Msg::DevicesChanged(vec![apex_pro()]);
+    let steps = steps_in(SampleState::KeyboardOneColor);
+    let all = std::iter::once(first).chain(steps).chain(msgs);
+    model(Page::Main, language, all)
+}
+
+/// Returns the page of [`apex_pro_controlled`] after `msgs`.
+fn lights_only_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
+    let first = Msg::DevicesChanged(vec![apex_pro_controlled()]);
     let steps = steps_in(SampleState::KeyboardOneColor);
     let all = std::iter::once(first).chain(steps).chain(msgs);
     model(Page::Main, language, all)

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
 
-use crate::effects::{Bars, EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
+use crate::effects::{
+    Bars, EdgeLight, Elapsed, LightEffect, Picture, Press, Scene, has_edge_lights,
+};
 use crate::indicators::{Indicator, IndicatorStates, Indicators};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
 use crate::macros::{Macro, Pauses, PlayMode, PressChange};
@@ -284,10 +286,10 @@ impl ControlConfig {
         self
     }
 
-    /// Tells whether the lights never change by themselves or with a key.
+    /// Tells whether the lights on `layout` never change by themselves or with a key.
     #[must_use]
-    pub fn is_still(&self) -> bool {
-        self.effect.kind.is_still() && self.edge != EdgeLight::Rainbow
+    pub fn is_still(&self, layout: &KeyboardLayout) -> bool {
+        self.effect.kind.is_still() && (self.edge != EdgeLight::Rainbow || !has_edge_lights(layout))
     }
 
     /// Returns the color of `part`.

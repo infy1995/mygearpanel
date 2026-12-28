@@ -817,7 +817,7 @@ impl Scene<'_> {
         } else {
             self.effect_picture(own, elapsed.effect, presses)
         };
-        if self.edge == EdgeLight::Rainbow {
+        if self.edge == EdgeLight::Rainbow && has_edge_lights(self.layout) {
             let turn = share_of(elapsed.edge, EDGE_TURN);
             for part in self.layout.parts().filter(|part| !self.is_key(part)) {
                 let place = self.place_around(part);
@@ -1051,8 +1051,7 @@ impl Scene<'_> {
 
     /// Tells whether `part` is a key. The wheel belongs to its ring.
     fn is_key(&self, part: &KeyboardPart) -> bool {
-        matches!(part.kind, PartKind::Key | PartKind::Fixed)
-            && self.layout.wheel_button != Some(part.id)
+        is_key_part(self.layout, part)
     }
 
     /// Returns where on the way around the keyboard `part` is: clockwise from
@@ -1311,6 +1310,18 @@ fn paint(frame: &mut LightFrame, part: &KeyboardPart, color: RgbColor) {
     for light in 0..part.lights {
         frame.set(PartId(part.id.0.saturating_add(light)), color);
     }
+}
+
+/// Tells whether `part` of `layout` is a key. The wheel belongs to its ring.
+#[must_use]
+pub(crate) fn is_key_part(layout: &KeyboardLayout, part: &KeyboardPart) -> bool {
+    matches!(part.kind, PartKind::Key | PartKind::Fixed) && layout.wheel_button != Some(part.id)
+}
+
+/// Tells whether `layout` has lights that are not keys (edge, logo, wheel).
+#[must_use]
+pub(crate) fn has_edge_lights(layout: &KeyboardLayout) -> bool {
+    layout.parts().any(|part| !is_key_part(layout, part))
 }
 
 /// Returns where the middle of `part` is, from the left and from the top.
@@ -2289,5 +2300,23 @@ mod tests {
     #[test]
     fn press_debug_does_not_name_the_key() {
         assert_eq!(format!("{:?}", press(A, 5)), "Press");
+    }
+
+    #[test]
+    fn edge_rainbow_does_not_animate_on_layout_without_edge_lights() {
+        let apex = &mygearpanel_devices::APEX_PRO_LAYOUT;
+        assert!(has_edge_lights(&LAYOUT));
+        assert!(!has_edge_lights(apex));
+
+        let own = LightFrame::filled(RgbColor::new(0x10, 0x20, 0x30));
+        let scene = Scene {
+            layout: apex,
+            effect: LightEffect::default(),
+            edge: EdgeLight::Rainbow,
+        };
+        let picture = scene.picture(&own, Duration::from_secs(1), &[]);
+
+        assert_eq!(picture.frame, own);
+        assert_eq!(picture.next_in, None);
     }
 }

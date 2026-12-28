@@ -177,7 +177,7 @@ fn picked_text(
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT as LAYOUT};
+    use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT as LAYOUT};
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::element::Interaction;
     use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
@@ -221,5 +221,6 @@ mod tests {
         let common = "WASD, Letters, Arrows, F keys, Digits";
         assert_eq!(texts(&LAYOUT), format!("{common}, G keys, Edge"));
         assert_eq!(texts(&ALU104_LAYOUT), common);
+        assert_eq!(texts(&APEX_PRO_LAYOUT), common);
     }
 }

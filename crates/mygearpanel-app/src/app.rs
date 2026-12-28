@@ -3196,6 +3196,9 @@ pub(crate) fn controlled_lights<'a>(
         .indicators
         .filter(|(key, _)| shown.is_some_and(|view| view.key == *key))
         .map(|(_, states)| states);
+    let has_edge = shown
+        .and_then(|view| view.layout)
+        .is_some_and(crate::effects::has_edge_lights);
     ControlledLights {
         control,
         selection: &model.selection,
@@ -3204,6 +3207,7 @@ pub(crate) fn controlled_lights<'a>(
         states: states.unwrap_or_default(),
         slot: model.color_slot,
         profile: shown.map_or(0, |view| active_profile(model, view.key)),
+        has_edge,
     }
 }
 

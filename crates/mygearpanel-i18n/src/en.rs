@@ -426,6 +426,12 @@ pub(crate) const EN: Strings = Strings {
                          page, up to 5, are kept by MyGearPanel, not by the keyboard. Each has its \
                          own colors, keys and wheel. The profile button goes to the next one. Some \
                          games do not allow programs that press keys for you.",
+    controlled_by_lights_hint: "Colors of single keys and effects work only while MyGearPanel \
+                                controls the keyboard. When you switch back, the lighting you \
+                                chose before returns; when you close MyGearPanel, the keyboard's \
+                                own lighting returns. The profiles on this page, up to 5, are \
+                                kept by MyGearPanel, not by the keyboard; each has its own colors \
+                                and effect.",
     profile: "Profile",
     add: "Add",
     delete: "Delete",
@@ -657,6 +663,7 @@ pub(crate) const EN: Strings = Strings {
     follows_keys_hint: "Answers the keys you press (hence the small keyboard).",
     typed_keys_hint: "Nothing you type is saved. The drawing shows an example until you press a key in this window. It never shows what you type in other windows: after such typing it waits until the effect has left the keys.",
     effects_hint: "The sign on a tile says what drives the effect: the small keyboard means the keys you press, the note the sound of the computer. An effect with an \"i\" runs by itself or stands still.\nRest the mouse on a sign or click it to read about the effect. Without a mouse: press the right arrow key on a tile, then Space.",
+    effects_lights_hint: "The sign on a tile says what drives the effect: the note means the sound of the computer, and an \"i\" means the effect runs by itself or stands still.\nRest the mouse on a sign or click it to read about the effect. Without a mouse: press the right arrow key on a tile, then Space.",
     effect_stars: "Stars",
     effect_snow: "Snow",
     effect_tilt: "Slanted stripes",

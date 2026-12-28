@@ -2904,6 +2904,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // A saved DPI X/Y sets the same sensor value; sending the
                 // plain DPI first would only repeat it.
                 Some(_) if kind == SettingKind::Dpi && self.has_saved_dpi_xy(index) => continue,
+                // Computer control will draw its own lighting frame right after sync.
+                Some(_) if kind == SettingKind::Lighting && self.wants_control(index) => continue,
                 Some(setting) => {
                     let result = self.restore(index, setting);
                     self.log
@@ -17825,5 +17827,306 @@ mod tests {
         assert_eq!(ended(&harness.take_messages()), []);
         harness.turn_at(Duration::from_secs(10) + DEVICE_SAVE_DELAY);
         assert_eq!(ended(&harness.take_messages()), [failure]);
+    }
+
+    #[derive(Default)]
+    struct StaticAndControlledState {
+        applied: Vec<Setting>,
+        apply_errors: VecDeque<Error>,
+        starts: usize,
+        stops: usize,
+        frames: Vec<LightFrame>,
+    }
+
+    struct FakeStaticAndControlledKeyboard(Arc<Mutex<StaticAndControlledState>>, DeviceInfo);
+
+    impl Device for FakeStaticAndControlledKeyboard {
+        fn info(&self) -> &DeviceInfo {
+            &self.1
+        }
+
+        fn supported_settings(&self) -> &[SettingKind] {
+            &[SettingKind::Brightness, SettingKind::Lighting]
+        }
+
+        fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
+            let mut state = self.0.lock().unwrap();
+            if let Some(error) = state.apply_errors.pop_front() {
+                return Err(error);
+            }
+            state.applied.push(setting);
+            Ok(())
+        }
+
+        fn connection(&self) -> Connection {
+            Connection::Wired
+        }
+
+        fn capabilities(&mut self) -> mygearpanel_core::Result<Capabilities> {
+            Ok(Capabilities {
+                dpi: None,
+                polling_rates: Vec::new(),
+                battery: false,
+                oled: None,
+                lighting: Some(mygearpanel_core::LightingCapabilities {
+                    static_color: true,
+                    onboard: true,
+                    brightness: mygearpanel_core::BrightnessControl::StaticColorOnly,
+                    stored: None,
+                }),
+                key_pairs: None,
+                stored_keys: None,
+                debounce_levels: None,
+                level_steps: Vec::new(),
+                equalizers: Vec::new(),
+            })
+        }
+
+        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            Ok(None)
+        }
+
+        fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
+            Ok(None)
+        }
+
+        fn poll_event(
+            &mut self,
+            _timeout: Duration,
+        ) -> mygearpanel_core::Result<Option<DeviceEvent>> {
+            Ok(None)
+        }
+
+        fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
+            Some(&mygearpanel_devices::APEX_PRO_LAYOUT)
+        }
+
+        fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
+            Some(self)
+        }
+    }
+
+    impl ComputerControl for FakeStaticAndControlledKeyboard {
+        fn control_capabilities(&self) -> ControlCapabilities {
+            ControlCapabilities::default()
+        }
+
+        fn keep_alive_every(&self) -> Option<Duration> {
+            None
+        }
+
+        fn start(&mut self) -> mygearpanel_core::Result<()> {
+            self.0.lock().unwrap().starts += 1;
+            Ok(())
+        }
+
+        fn stop(&mut self) -> mygearpanel_core::Result<()> {
+            self.0.lock().unwrap().stops += 1;
+            Ok(())
+        }
+
+        fn show(&mut self, frame: &LightFrame) -> mygearpanel_core::Result<()> {
+            self.0.lock().unwrap().frames.push(frame.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn controlled_keyboard_skips_static_lighting_on_sync_and_restores_it_only_on_user_stop() {
+        let dir = TempDir::new("static-and-controlled");
+        let key = DeviceKey::new(0x1038, 0x1610);
+        let saved_color = RgbColor::new(0x11, 0x22, 0x33);
+        let saved_brightness = mygearpanel_core::Brightness::new(60).unwrap();
+        let mut store = SettingsStore::default();
+        store.set(key, Setting::Brightness(saved_brightness), None);
+        store.set(key, Setting::Lighting(Lighting::Static(saved_color)), None);
+
+        let state = Arc::new(Mutex::new(StaticAndControlledState::default()));
+        let device = FakeStaticAndControlledKeyboard(
+            Arc::clone(&state),
+            DeviceInfo {
+                vendor_id: 0x1038,
+                product_id: 0x1610,
+                name: "Apex Pro".to_owned(),
+                kind: DeviceKind::Keyboard,
+            },
+        );
+
+        let mut harness = Harness::new(&dir.file(), store);
+        let enabled = ControlConfig {
+            enabled: true,
+            ..ControlConfig::default()
+        };
+        harness.worker.control_configs.insert(key, enabled.clone());
+        harness.will_find(vec![Box::new(device)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::from_millis(1));
+
+        // On connect while controlled: brightness was restored, static lighting
+        // was skipped, and computer control started and showed a frame.
+        {
+            let recorded = state.lock().unwrap();
+            assert_eq!(recorded.applied, [Setting::Brightness(saved_brightness)]);
+            assert_eq!(recorded.starts, 1);
+            assert_eq!(recorded.frames.len(), 1);
+        }
+
+        // Going to sleep stops control without restoring static lighting (onboard stays active).
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Asleep))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(1));
+        {
+            let recorded = state.lock().unwrap();
+            assert_eq!(recorded.stops, 1);
+            assert_eq!(recorded.applied.len(), 1);
+        }
+
+        // Waking re-syncs brightness (still skipping static lighting) and resumes control.
+        harness
+            .commands
+            .send(Command::SetSession(SessionState::Active))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(2));
+        {
+            let recorded = state.lock().unwrap();
+            assert_eq!(recorded.starts, 2);
+            assert_eq!(
+                recorded.applied,
+                [
+                    Setting::Brightness(saved_brightness),
+                    Setting::Brightness(saved_brightness),
+                ]
+            );
+        }
+
+        // Switching back to keyboard control in the UI stops control and restores saved static color.
+        harness
+            .commands
+            .send(Command::SetControl(
+                key,
+                ControlConfig {
+                    enabled: false,
+                    ..enabled
+                },
+            ))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        let recorded = state.lock().unwrap();
+        assert_eq!(recorded.stops, 2);
+        assert_eq!(
+            recorded.applied,
+            [
+                Setting::Brightness(saved_brightness),
+                Setting::Brightness(saved_brightness),
+                Setting::Lighting(Lighting::Static(saved_color)),
+            ]
+        );
+    }
+
+    #[test]
+    fn restore_lighting_after_control_reports_failure_and_drops_handle_on_link_error() {
+        let dir = TempDir::new("restore-after-control-failure");
+        let key = DeviceKey::new(0x1038, 0x1610);
+        let saved_color = RgbColor::new(0x11, 0x22, 0x33);
+        let mut store = SettingsStore::default();
+        store.set(key, Setting::Lighting(Lighting::Static(saved_color)), None);
+
+        let state = Arc::new(Mutex::new(StaticAndControlledState::default()));
+        let device = FakeStaticAndControlledKeyboard(
+            Arc::clone(&state),
+            DeviceInfo {
+                vendor_id: 0x1038,
+                product_id: 0x1610,
+                name: "Apex Pro".to_owned(),
+                kind: DeviceKind::Keyboard,
+            },
+        );
+
+        let mut harness = Harness::new(&dir.file(), store);
+        let enabled = ControlConfig {
+            enabled: true,
+            ..ControlConfig::default()
+        };
+        let disabled = ControlConfig {
+            enabled: false,
+            ..enabled.clone()
+        };
+        harness.worker.control_configs.insert(key, enabled.clone());
+        harness.will_find(vec![Box::new(device)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::from_millis(1));
+        harness.take_messages();
+
+        // A protocol error while restoring static lighting reports the failure and keeps the link.
+        state
+            .lock()
+            .unwrap()
+            .apply_errors
+            .push_back(Error::Protocol {
+                message: "rejected".to_owned(),
+            });
+        harness
+            .commands
+            .send(Command::SetControl(key, disabled.clone()))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(1));
+        let protocol_failure = DeviceFailure {
+            device: key,
+            action: FailedAction::Restore,
+            setting: Some(SettingKind::Lighting),
+            reason: FailureReason::Protocol,
+        };
+        assert!(
+            harness
+                .take_messages()
+                .contains(&Msg::ApplyFailed(protocol_failure))
+        );
+        assert!(harness.worker.slots[0].device.is_some());
+
+        // Switching back on and then off again successfully clears the reported failure.
+        harness
+            .commands
+            .send(Command::SetControl(key, enabled.clone()))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(2));
+        harness.take_messages();
+        harness
+            .commands
+            .send(Command::SetControl(key, disabled.clone()))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(3));
+        assert_eq!(ended(&harness.take_messages()), [protocol_failure]);
+
+        // A timeout (a link error, both attempts) reports the failure and drops the handle.
+        harness
+            .commands
+            .send(Command::SetControl(key, enabled))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(4));
+        harness.take_messages();
+        state
+            .lock()
+            .unwrap()
+            .apply_errors
+            .extend([Error::Timeout, Error::Timeout]);
+        harness
+            .commands
+            .send(Command::SetControl(key, disabled))
+            .unwrap();
+        harness.turn_at(Duration::from_secs(5));
+        let timeout_failure = DeviceFailure {
+            device: key,
+            action: FailedAction::Restore,
+            setting: Some(SettingKind::Lighting),
+            reason: FailureReason::TimedOut,
+        };
+        assert!(
+            harness
+                .take_messages()
+                .contains(&Msg::ApplyFailed(timeout_failure))
+        );
+        assert!(harness.worker.slots[0].device.is_none());
     }
 }

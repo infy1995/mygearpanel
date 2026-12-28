@@ -692,6 +692,25 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_lights_control_texts() {
+        let texts = |strings: &Strings| {
+            [
+                strings.controlled_by_hint,
+                strings.controlled_by_lights_hint,
+                strings.effects_hint,
+                strings.effects_lights_hint,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+    }
+
+    #[test]
     fn strings_write_gains_and_frequencies_in_the_language() {
         let english = Language::English.strings();
         let polish = Language::Polish.strings();

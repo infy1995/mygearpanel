@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Brightness, ComputerControl, ControlCapabilities, Device, Error, InputEvent, KeyboardLayout,
-    LightFrame, PartId, Result, Setting, Shortcut,
+    LightFrame, Lighting, PartId, Result, Setting, SettingKind, Shortcut,
 };
 use mygearpanel_ui::shell::SessionState;
 
@@ -625,6 +625,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             match (self.wants_control(index), has_session) {
                 (false, true) => {
                     self.stop_control(index);
+                    self.restore_lighting_after_control(index);
                 }
                 // Without the device a retry would never come true.
                 (false, false) => self.slots[index].controlled.forgive(),
@@ -691,7 +692,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Whether MyGearPanel should control the keyboard now.
-    fn wants_control(&self, index: usize) -> bool {
+    pub(super) fn wants_control(&self, index: usize) -> bool {
         let slot = &self.slots[index];
         self.session_state != SessionState::Asleep
             && slot.connected
@@ -700,6 +701,54 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .control_configs
                 .get(&slot.key)
                 .is_some_and(|config| config.enabled)
+    }
+
+    /// Reapplies a saved static lighting color after the user switches a
+    /// keyboard back from computer control, so the keyboard matches its
+    /// uncontrolled Lighting tab instead of staying on onboard mode. Skipped on
+    /// sleep and app exit so onboard lighting stays active there.
+    fn restore_lighting_after_control(&mut self, index: usize) {
+        if self.session_state == SessionState::Asleep || self.exit_by.is_some() {
+            return;
+        }
+        let slot = &self.slots[index];
+        if !slot.connected
+            || slot.device.is_none()
+            || slot.kept.is_some()
+            || !slot.supported.contains(&SettingKind::Lighting)
+        {
+            return;
+        }
+        let key = slot.key;
+        if self
+            .control_configs
+            .get(&key)
+            .is_some_and(|config| config.enabled)
+        {
+            return;
+        }
+        let Some(setting @ Setting::Lighting(Lighting::Static(_))) =
+            self.store.get(key, SettingKind::Lighting, None)
+        else {
+            return;
+        };
+        let result = self.restore(index, setting);
+        self.log
+            .note(|| format!("restore {setting:?}: {}", outcome(&result)));
+        match result {
+            Ok(()) => self.note_success(key, FailedAction::Restore, Some(SettingKind::Lighting)),
+            Err(error) => {
+                self.report_failure(DeviceFailure {
+                    device: key,
+                    action: FailedAction::Restore,
+                    setting: Some(SettingKind::Lighting),
+                    reason: FailureReason::from_error(&error),
+                });
+                if is_link_error(&error) {
+                    self.drop_handle(index);
+                }
+            }
+        }
     }
 
     fn start_control(&mut self, index: usize) {
@@ -781,10 +830,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // With the user's own colors nothing more is asked of the keyboard.
         // A moving effect must first go well for a while: otherwise one whose
         // pictures fail would be tried again without end.
-        let is_still = self
-            .control_configs
-            .get(&slot.key)
-            .is_none_or(ControlConfig::is_still);
+        let is_still = slot.layout.is_none_or(|layout| {
+            self.control_configs
+                .get(&slot.key)
+                .is_none_or(|config| config.is_still(layout))
+        });
         let has_proved = |session: &Session| is_still || session.effect.has_proved();
         if slot.controlled.session.as_ref().is_some_and(has_proved) {
             slot.controlled.forgive();

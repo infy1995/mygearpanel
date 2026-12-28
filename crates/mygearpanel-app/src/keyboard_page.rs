@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use mygearpanel_core::{
-    Brightness, Connection, DebounceLevel, DeviceKind, Direction, KeyboardLayout, KeyboardPart,
-    LightFrame, Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor, Setting,
-    SettingKind, SleepTime,
+    Brightness, BrightnessControl, Connection, DebounceLevel, DeviceKind, Direction,
+    KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind, PartLabel, PartName,
+    Place, RgbColor, Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -24,7 +24,9 @@ use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
-use crate::effects::{EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::effects::{
+    EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors, has_edge_lights,
+};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
@@ -161,6 +163,15 @@ pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
                 .any(|kind| view.supported.contains(kind)))
 }
 
+/// Returns the explanation of computer control that fits what `view` hands over.
+fn control_hint(view: &DeviceView, strings: &Strings) -> &'static str {
+    if view.control.is_some_and(|can| can.keys) {
+        strings.controlled_by_hint
+    } else {
+        strings.controlled_by_lights_hint
+    }
+}
+
 /// Returns the card that says who controls the keyboard `view`.
 fn control_card(
     view: &DeviceView,
@@ -181,7 +192,7 @@ fn control_card(
     let choices =
         Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
     let card = Card::new().title(strings.controlled_by).child(choices);
-    with_help(card, HelpTopic::Control, strings.controlled_by_hint, help).into()
+    with_help(card, HelpTopic::Control, control_hint(view, strings), help).into()
 }
 
 /// Returns the card that stands in for what works only while MyGearPanel
@@ -199,7 +210,12 @@ pub(crate) fn take_over_card(
     };
     let row = titled_row(vec![
         Label::new(strings.keyboard_in_control).into(),
-        help_button(HelpTopic::Control, strings.controlled_by_hint, help).into(),
+        Element::from(help_button(
+            HelpTopic::Control,
+            control_hint(view, strings),
+            help,
+        ))
+        .key("control help"),
         Element::spacer(),
         button.into(),
     ]);
@@ -295,12 +311,15 @@ pub(crate) struct ControlledLights<'a> {
     pub slot: usize,
     /// The number of the profile that `control` is.
     pub profile: usize,
+    /// Whether the keyboard has lights that are not keys (edge, logo, wheel).
+    pub has_edge: bool,
 }
 
 impl ControlledLights<'_> {
     /// Tells whether the lights show something else than the user's colors.
     fn has_effect(&self) -> bool {
-        self.control.effect.kind != EffectKind::Static || self.control.edge == EdgeLight::Rainbow
+        self.control.effect.kind != EffectKind::Static
+            || (self.has_edge && self.control.edge == EdgeLight::Rainbow)
     }
 
     /// Tells whether the drawing shows the effect: the user's own colors stand
@@ -332,8 +351,9 @@ impl ControlledLights<'_> {
 }
 
 /// Returns the lighting tab content of `view`, with the not-connected note
-/// when the keyboard is offline. A keyboard that MyGearPanel can control, but
-/// does not, has only its brightness.
+/// when the keyboard is offline. While a keyboard that MyGearPanel can control
+/// controls itself, it still offers its own lighting or brightness below the
+/// button to take over.
 pub(crate) fn lighting_tab(
     view: &DeviceView,
     lighting_state: LightingState,
@@ -351,8 +371,16 @@ pub(crate) fn lighting_tab(
             ]
         } else {
             let take_over = take_over_card(view, state.help, strings);
-            let brightness = brightness_card(view, brightness, enabled, strings);
-            std::iter::once(take_over).chain(brightness).collect()
+            let own: Vec<Element<Msg>> = if view.supported.contains(&SettingKind::Lighting) {
+                let drawing = one_color_drawing(view, layout, lighting_state, state, strings);
+                let card = lighting_card(view, lighting_state, enabled, state, strings);
+                std::iter::once(drawing).chain(card).collect()
+            } else {
+                brightness_card(view, brightness, enabled, strings)
+                    .into_iter()
+                    .collect()
+            };
+            std::iter::once(take_over).chain(own).collect()
         }
     } else if view.supported.contains(&SettingKind::Lighting) {
         let drawing = view
@@ -845,7 +873,12 @@ fn lights_card(
             card.head_end(layout, is_mixed, strings)
         }
         LightsView::Effect => {
-            let button = help_button(HelpTopic::Effects, strings.effects_hint, help);
+            let hint = if view.control.is_some_and(|can| can.typing) {
+                strings.effects_hint
+            } else {
+                strings.effects_lights_hint
+            };
+            let button = help_button(HelpTopic::Effects, hint, help);
             // The card above has such a button too.
             vec![Element::from(button).key("effects help")]
         }
@@ -973,8 +1006,13 @@ fn picked_color_rows(
     strings: &Strings,
 ) -> Element<Msg> {
     let enabled = view.can_change();
-    let brightness =
-        brightness(view).map(|_| brightness_control(view.key, shown, enabled, strings));
+    let has_brightness = brightness(view).is_some()
+        || (view
+            .capabilities
+            .lighting
+            .is_some_and(|caps| caps.brightness == BrightnessControl::StaticColorOnly)
+            && view.supported.contains(&SettingKind::Brightness));
+    let brightness = has_brightness.then(|| brightness_control(view.key, shown, enabled, strings));
     keys_card(view, layout, lights, tab).view(brightness, strings)
 }
 
@@ -1037,11 +1075,21 @@ fn lighting_card(
         let body = if is_static {
             rows()
         } else {
-            let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
-            head.push(text.into());
+            if view.control.is_none() {
+                let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
+                head.push(text.into());
+            }
             Element::column(Vec::new())
         };
-        head.push(help_button(HelpTopic::Lighting, strings.lighting_hint, help).into());
+        // A take-over card above this one has a help button too.
+        head.push(
+            Element::from(help_button(
+                HelpTopic::Lighting,
+                strings.lighting_hint,
+                help,
+            ))
+            .key("lighting help"),
+        );
         let card = Card::new().child(titled_row(head));
         return Some(card.child(body.room_for(vec![rows()])).into());
     }
@@ -1154,8 +1202,12 @@ fn effect_rows(
         let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()
     };
-    // Every effect has this one, so it is always at the same place.
-    let mut movement = vec![edge_row(view, control.edge, strings)];
+    // Where the layout has edge lights every effect has this one, so it is
+    // always at the same place.
+    let mut movement = Vec::new();
+    if has_edge_lights(layout) {
+        movement.push(edge_row(view, control.edge, strings));
+    }
     let mut colors = Vec::new();
     let speeds = Speed::ALL.map(|speed| {
         let name = match speed {

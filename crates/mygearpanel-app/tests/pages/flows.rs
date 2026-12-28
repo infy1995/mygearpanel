@@ -48,8 +48,8 @@ use mygearpanel_ui::{
 };
 
 use crate::states::{
-    apex_pro, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light, many_mice, mouse,
-    pick_key, sleep_after, steelseries_keyboard,
+    apex_pro, apex_pro_controlled, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light,
+    many_mice, mouse, pick_key, sleep_after, steelseries_keyboard,
 };
 
 mod backup;
@@ -4502,4 +4502,77 @@ fn stored_light_moves_on_the_drawing_only_where_something_moves() {
 
         assert_eq!(app.program.next_picture().is_some(), moves, "{light}");
     }
+}
+
+#[test]
+fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
+    let mut keyboard = apex_pro_controlled();
+    keyboard.settings.clear();
+    let mut app = TestApp::new(vec![keyboard]);
+    let strings = app.strings();
+
+    // Uncontrolled: take-over card plus onboard/static lighting below it.
+    assert!(app.shows(strings.keyboard_in_control));
+    assert!(app.shows(strings.take_control));
+    assert!(app.shows(strings.lighting_onboard));
+    assert!(app.shows(strings.lighting_static));
+    assert!(!app.shows(strings.keys));
+    assert!(app.shows(strings.display));
+    assert!(app.shows(strings.device));
+    // "The keyboard controls itself." appears only once (in the take-over card).
+    let in_control_count = app
+        .texts()
+        .into_iter()
+        .filter(|text| text == strings.keyboard_in_control)
+        .count();
+    assert_eq!(in_control_count, 1);
+
+    // Control help on take-over card uses the lights-only text.
+    app.worker(Msg::ToggleHelp(HelpTopic::Control));
+    assert!(app.shows(strings.controlled_by_lights_hint));
+    assert!(!app.shows(strings.controlled_by_hint));
+    app.worker(Msg::ToggleHelp(HelpTopic::Control));
+
+    // Taking control switches to per-key colors with brightness slider even when
+    // brightness was never reported by the keyboard.
+    app.click(strings.take_control);
+    assert!(app.shows("WASD"));
+    assert!(app.shows(strings.group_letters));
+    assert!(app.shows(strings.group_arrows));
+    assert!(app.shows(strings.group_function_keys));
+    assert!(app.shows(strings.group_digits));
+    assert!(!app.shows(strings.g_keys));
+    assert!(!app.shows(strings.group_edge));
+    assert!(app.shows(&format!("{} (%)", strings.lighting_brightness)));
+    assert_eq!(app.sliders().len(), 1);
+    assert!(app.shows(strings.effect_colors));
+    assert!(app.shows(strings.effect));
+    assert!(!app.shows(strings.indicators));
+    assert!(app.shows(strings.profile));
+
+    // Effects view shows the 12 non-typing effects, no edge row, and the lights-only help.
+    app.click(strings.effect);
+    assert!(!app.shows(strings.edge_lights));
+    assert!(!app.shows(strings.effect_key_glow));
+    assert!(!app.shows(strings.effect_ripple));
+    assert!(!app.shows(strings.effect_heat_map));
+    assert!(!app.shows(strings.effect_sparks));
+    assert!(app.shows(strings.effect_wave));
+    assert!(app.shows(strings.effect_music));
+    app.worker(Msg::ToggleHelp(HelpTopic::Effects));
+    let shown_help = app.texts().join("\n");
+    assert!(shown_help.contains("the note means the sound"));
+    assert!(!shown_help.contains("small keyboard"));
+
+    // Device tab lets the user switch back and shows the lights-only control help.
+    app.click(strings.device);
+    assert!(app.shows(strings.controlled_by));
+    app.worker(Msg::ToggleHelp(HelpTopic::Control));
+    assert!(app.shows(strings.controlled_by_lights_hint));
+    assert!(!app.shows(strings.controlled_by_hint));
+
+    app.click(strings.controlled_by_keyboard);
+    app.click(strings.lighting);
+    assert!(app.shows(strings.take_control));
+    assert!(app.shows(strings.lighting_onboard));
 }

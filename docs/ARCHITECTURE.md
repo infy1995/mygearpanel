@@ -160,7 +160,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
     `keyboard-macro-times`,
-    `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
+    `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`, `keyboard-lights`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,

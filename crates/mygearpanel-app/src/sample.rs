@@ -171,6 +171,8 @@ pub enum SampleState {
     KeyboardLock,
     /// A keyboard with one color for all keys and a small screen, both in use.
     KeyboardOneColor,
+    /// A keyboard whose lights alone MyGearPanel controls, with a small screen.
+    KeyboardLights,
     /// A wireless keyboard on its receiver with 36 % and still light in one color.
     KeyboardWireless,
     /// The same keyboard on its cable with 64 %, charging.
@@ -244,7 +246,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 99] = [
+    pub const ALL: [Self; 100] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -276,6 +278,7 @@ impl SampleState {
         Self::KeyboardWheel,
         Self::KeyboardLock,
         Self::KeyboardOneColor,
+        Self::KeyboardLights,
         Self::KeyboardWireless,
         Self::KeyboardWirelessCharging,
         Self::KeyboardAsleep,
@@ -381,6 +384,7 @@ impl SampleState {
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
             Self::KeyboardOneColor => "keyboard-one-color",
+            Self::KeyboardLights => "keyboard-lights",
             Self::KeyboardWireless => "keyboard-wireless",
             Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
             Self::KeyboardAsleep => "keyboard-asleep",
@@ -532,6 +536,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             return vec![keyboard_with_settings()];
         }
         SampleState::KeyboardOneColor => return vec![keyboard_of_one_color()],
+        SampleState::KeyboardLights => return vec![keyboard_with_lights()],
         SampleState::KeyboardWireless => return vec![wireless_keyboard()],
         SampleState::KeyboardWirelessCharging => {
             let mut keyboard = wireless_keyboard();
@@ -620,12 +625,40 @@ fn keyboard_with_own_shortcut() -> DeviceView {
     keyboard
 }
 
+/// Returns the sample Apex Pro keyboard with lights-only computer control.
+fn keyboard_with_lights() -> DeviceView {
+    let mut keyboard = keyboard_of_one_color();
+    keyboard.control = Some(ControlCapabilities::default());
+    keyboard
+}
+
+/// Returns the steps that show a lights-only controlled keyboard with WASD highlighted.
+fn lights_only_steps() -> Vec<Msg> {
+    let key = keyboard_of_one_color().key;
+    let wasd = PartGroup::Wasd
+        .parts(&mygearpanel_devices::APEX_PRO_LAYOUT)
+        .into_iter()
+        .collect();
+    let mut steps = oled_steps();
+    steps.extend([
+        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(key, ControlChange::Color(RgbColor::new(0x00, 0xCC, 0xFF))),
+        Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd)),
+        Msg::ChangeControl(
+            key,
+            ControlChange::Paint(wasd, RgbColor::new(0xFF, 0x40, 0x00)),
+        ),
+    ]);
+    steps
+}
+
 /// Returns what the user did before the page looks like `state`, after the
 /// devices of [`devices_in`] were found.
 #[must_use]
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
     match state {
         SampleState::KeyboardOneColor => return oled_steps(),
+        SampleState::KeyboardLights => return lights_only_steps(),
         SampleState::StartBlocked => return blocked_start_steps(),
         SampleState::Failure => return vec![failed_change()],
         SampleState::KeyboardBackup(it) | SampleState::HeadsetBackup(it) => {

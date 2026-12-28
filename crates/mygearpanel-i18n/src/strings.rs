@@ -893,6 +893,9 @@ pub struct Strings {
     /// keyboard, what stops working meanwhile, what it hears, whose the profiles
     /// are and what the profile button does.
     pub controlled_by_hint: &'static str,
+    /// Explanation of the card "Controlled by" for a keyboard whose lights are
+    /// all MyGearPanel controls (no G keys, wheel or key presses).
+    pub controlled_by_lights_hint: &'static str,
     /// Name before the buttons with the numbers of the profiles of a keyboard,
     /// 1 to 5: "Profile".
     pub profile: &'static str,
@@ -1335,6 +1338,9 @@ pub struct Strings {
     pub typed_keys_hint: &'static str,
     /// Explanation of the signs on the tiles of the lighting effects.
     pub effects_hint: &'static str,
+    /// Explanation of the signs on the tiles of the lighting effects for a
+    /// keyboard that does not report pressed keys (only the note and "i").
+    pub effects_lights_hint: &'static str,
     /// Lighting effect: single keys dim and come back, or take a color for a while.
     pub effect_stars: &'static str,
     /// Lighting effect: flakes of light fall over the keyboard.

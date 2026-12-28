@@ -434,6 +434,12 @@ pub(crate) const PL: Strings = Strings {
                          nie w klawiaturze. Każdy ma własne kolory, klawisze i pokrętło. Przycisk \
                          profilu włącza następny. Niektóre gry nie pozwalają na programy, które \
                          same naciskają klawisze.",
+    controlled_by_lights_hint: "Kolory pojedynczych klawiszy i efekty działają tylko wtedy, gdy \
+                                klawiaturą steruje MyGearPanel. Gdy przełączysz z powrotem, wraca \
+                                wcześniej wybrane podświetlenie; gdy zamkniesz MyGearPanel, wraca \
+                                własne podświetlenie klawiatury. Profile na tej stronie, najwyżej \
+                                5, są zapisane w MyGearPanel, a nie w klawiaturze; każdy ma \
+                                własne kolory i efekt.",
     profile: "Profil",
     add: "Dodaj",
     delete: "Usuń",
@@ -667,6 +673,7 @@ pub(crate) const PL: Strings = Strings {
     follows_keys_hint: "Reaguje na klawisze, które naciskasz (stąd znaczek klawiatury).",
     typed_keys_hint: "Nic z tego, co piszesz, nie jest zapisywane. Rysunek pokazuje przykład, aż naciśniesz klawisz w tym oknie. Tego, co piszesz w innych oknach, nigdy nie pokazuje: po takim pisaniu czeka, aż efekt zniknie z klawiszy.",
     effects_hint: "Znaczek na kafelku mówi, co porusza efekt: mała klawiatura to klawisze, które naciskasz, a nutka – dźwięk z komputera. Efekt z literą „i” działa sam albo stoi w miejscu.\nNajedź na znaczek albo go kliknij, aby przeczytać opis efektu. Bez myszy: na kafelku naciśnij strzałkę w prawo, a potem spację.",
+    effects_lights_hint: "Znaczek na kafelku mówi, co porusza efekt: nutka to dźwięk z komputera, a litera „i” oznacza, że efekt działa sam albo stoi w miejscu.\nNajedź na znaczek albo go kliknij, aby przeczytać opis efektu. Bez myszy: na kafelku naciśnij strzałkę w prawo, a potem spację.",
     effect_stars: "Gwiazdy",
     effect_snow: "Śnieg",
     effect_tilt: "Ukośne pasy",
