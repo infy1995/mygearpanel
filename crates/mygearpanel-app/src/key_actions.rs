@@ -31,8 +31,8 @@ const F24: u16 = 0x87;
 /// USB HID usage of F13; the others up to F24 follow.
 const F13_USAGE: u16 = 0x68;
 
-/// The number of left Ctrl in [`code_of`], and its USB HID usage. The other modifiers
-/// follow in the same order.
+/// The number that some keyboards give left Ctrl in [`code_of`], and its USB HID usage,
+/// which is its number on the others. The other modifiers follow in the same order.
 const LEFT_CTRL_PART: u8 = 105;
 const LEFT_CTRL_USAGE: u8 = 0xE0;
 
@@ -398,7 +398,7 @@ pub fn default_action(layout: &KeyboardLayout, part: PartId) -> Option<KeyAction
 
 /// Returns the virtual-key code of the key `part` of a drawing; `None` for
 /// what is no key of Windows. Parts have the numbers of the USB HID usage
-/// table, the modifiers from 105 on.
+/// table, but some keyboards have the modifiers from 105 on.
 #[must_use]
 pub fn code_of(part: PartId) -> Option<u16> {
     let id = u16::from(part.0);
@@ -456,13 +456,14 @@ pub fn code_of(part: PartId) -> Option<u16> {
         // The menu key.
         101 => 0x5D,
         // Ctrl, Shift, Alt, Win on the left, then on the right.
-        105 => 0xA2,
-        106 => 0xA0,
-        107 => 0xA4,
-        108 => 0x5B,
-        109 => 0xA3,
-        110 => 0xA1,
-        111 => 0xA5,
+        105 | 0xE0 => 0xA2,
+        106 | 0xE1 => 0xA0,
+        107 | 0xE2 => 0xA4,
+        108 | 0xE3 => 0x5B,
+        109 | 0xE4 => 0xA3,
+        110 | 0xE5 => 0xA1,
+        111 | 0xE6 => 0xA5,
+        0xE7 => 0x5C,
         _ => return None,
     };
     Some(code)
@@ -475,10 +476,11 @@ pub(crate) fn usage_of_code(code: u16) -> Option<KeyUsage> {
         return u8::try_from(F13_USAGE + code - F13).ok().map(KeyUsage);
     }
     let part = (0..=u8::MAX).find(|&part| code_of(PartId(part)) == Some(code))?;
-    Some(KeyUsage(if part < LEFT_CTRL_PART {
-        part
-    } else {
+    let is_own_number = (LEFT_CTRL_PART..LEFT_CTRL_USAGE).contains(&part);
+    Some(KeyUsage(if is_own_number {
         part - LEFT_CTRL_PART + LEFT_CTRL_USAGE
+    } else {
+        part
     }))
 }
 
@@ -511,7 +513,7 @@ fn code_name(code: u16, layout: &KeyboardLayout) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
-    use mygearpanel_devices::K100_LAYOUT as LAYOUT;
+    use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT as LAYOUT};
 
     use super::*;
 
@@ -608,16 +610,18 @@ mod tests {
     }
 
     #[test]
-    fn every_typing_key_of_the_k100_is_a_key_of_windows() {
-        let mut codes = BTreeSet::new();
-        for part in key_parts(&LAYOUT) {
-            let types = part.kind == PartKind::Key
-                && matches!(part.label, PartLabel::Printed(_))
-                && !LAYOUT.is_silent(part.id);
-            assert_eq!(code_of(part.id).is_some(), types, "{part:?}");
-            if let Some(code) = code_of(part.id) {
-                // Only the two Enter keys are one key for Windows.
-                assert!(codes.insert(code) || code == 0x0D, "{part:?}");
+    fn every_typing_key_of_every_keyboard_is_a_key_of_windows() {
+        for layout in [&LAYOUT, &ALU104_LAYOUT, &APEX_PRO_LAYOUT] {
+            let mut codes = BTreeSet::new();
+            for part in key_parts(layout) {
+                let types = part.kind == PartKind::Key
+                    && matches!(part.label, PartLabel::Printed(_))
+                    && !layout.is_silent(part.id);
+                assert_eq!(code_of(part.id).is_some(), types, "{part:?}");
+                if let Some(code) = code_of(part.id) {
+                    // Only the two Enter keys are one key for Windows.
+                    assert!(codes.insert(code) || code == 0x0D, "{part:?}");
+                }
             }
         }
     }
@@ -654,6 +658,7 @@ mod tests {
             (0xA3, 0xE4),
             (0xA1, 0xE5),
             (0xA5, 0xE6),
+            (0x5C, 0xE7),
         ] {
             assert_eq!(usage_of_code(code), Some(KeyUsage(usage)), "{code:02x}");
         }

@@ -16,10 +16,13 @@ use crate::settings_store::DeviceKey;
 
 mod stored;
 
-pub use stored::NotStorable;
+pub use stored::{NotStorable, steps_in};
 
 /// Most steps of a macro; a key pressed and let go is two.
 pub const MAX_STEPS: usize = 400;
+
+/// How long a macro is recorded at most: until then no key does anything else.
+pub const MAX_RECORDING: Duration = Duration::from_secs(60);
 
 /// Longest pause that is recorded.
 const MAX_PAUSE: Duration = Duration::from_secs(10);
@@ -485,8 +488,10 @@ pub struct MacroReplay {
 }
 
 /// Records a macro from keys that go down and up.
-#[derive(Default)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Recorder {
+    /// Most steps of the macro.
+    most: usize,
     steps: Vec<Step>,
     down: Vec<u16>,
     last_at: Option<Instant>,
@@ -500,11 +505,31 @@ impl fmt::Debug for Recorder {
 }
 
 impl Recorder {
-    /// Records the key with the virtual-key `code` going down or up at `now`.
-    /// Returns whether there is room for another one.
+    /// Creates a recorder for a macro of up to `most` steps; a key pressed and let go is
+    /// two.
+    #[must_use]
+    pub const fn new(most: usize) -> Self {
+        Self {
+            most,
+            steps: Vec::new(),
+            down: Vec::new(),
+            last_at: None,
+        }
+    }
+
+    /// Tells whether there is room for another key. Each key that is down needs a step to
+    /// go up.
+    #[must_use]
+    pub const fn has_room(&self) -> bool {
+        self.steps.len() + self.down.len() + 2 <= self.most
+    }
+
+    /// Records the key with the virtual-key `code` going down or up at `now`. Returns
+    /// `false` if it is left out because there is no room for it.
     pub fn add(&mut self, code: u16, is_down: bool, now: Instant) -> bool {
         let at = self.down.iter().position(|&down| down == code);
         match (is_down, at) {
+            (true, None) if !self.has_room() => return false,
             (true, None) => self.down.push(code),
             (false, Some(at)) => {
                 self.down.swap_remove(at);
@@ -521,8 +546,58 @@ impl Recorder {
             is_down,
             pause: as_millis(pause),
         });
-        // Each key that is down needs a step to go up.
-        self.steps.len() + self.down.len() + 2 <= MAX_STEPS
+        true
+    }
+
+    /// Returns the virtual-key codes of the keys that went down last, the newest first: all
+    /// after the last release.
+    pub fn pressed_last(&self) -> impl Iterator<Item = u16> + '_ {
+        let last = self.steps.iter().rev().take_while(|step| step.is_down);
+        last.map(|step| step.code)
+    }
+
+    /// Forgets that the key with the virtual-key `code`, which is still down, went down:
+    /// nobody pressed it. The other keys keep their times.
+    pub fn take_back(&mut self, code: u16) {
+        let Some(at) = self.down.iter().position(|&down| down == code) else {
+            return;
+        };
+        self.down.swap_remove(at);
+        self.forget_last_step(code);
+    }
+
+    /// Forgets that the key with the virtual-key `code`, which is up, came up last: nobody
+    /// let it go. The other keys keep their times.
+    pub fn take_back_release(&mut self, code: u16) {
+        // One that was held before the recording started has no steps.
+        if !self.down.contains(&code) && self.forget_last_step(code) {
+            self.down.push(code);
+        }
+    }
+
+    /// Forgets the last step of the key with this virtual-key `code`; returns whether there
+    /// was one.
+    fn forget_last_step(&mut self, code: u16) -> bool {
+        let mut steps = self.steps.iter();
+        let Some(index) = steps.rposition(|step| step.code == code) else {
+            return false;
+        };
+        let removed = self.steps.remove(index);
+        let is_first = index == 0;
+        if let Some(next) = self.steps.get_mut(index) {
+            let pause = Duration::from_millis(u64::from(removed.pause) + u64::from(next.pause));
+            next.pause = if is_first {
+                0
+            } else {
+                as_millis(pause.min(MAX_PAUSE))
+            };
+        } else {
+            // The next pause counts from the step before.
+            let pause = Duration::from_millis(removed.pause.into());
+            let before = self.last_at.and_then(|last| last.checked_sub(pause));
+            self.last_at = before.filter(|_| !is_first);
+        }
+        true
     }
 
     /// Ends the recording; keys still down go up at once.
@@ -626,6 +701,7 @@ mod tests {
     use super::*;
 
     const CTRL: u16 = 0xA2;
+    const SHIFT: u16 = 0xA0;
     const C: u16 = 0x43;
 
     fn millis(count: u64) -> Duration {
@@ -870,7 +946,7 @@ mod tests {
     #[test]
     fn recorder_lets_go_of_keys_and_forgets_those_held_before() {
         let start = Instant::now();
-        let mut recorder = Recorder::default();
+        let mut recorder = Recorder::new(MAX_STEPS);
         // Enter was held when the recording started.
         recorder.add(0x0D, false, start);
         recorder.add(CTRL, true, start + millis(10));
@@ -885,20 +961,93 @@ mod tests {
     #[test]
     fn recorder_always_has_room_to_let_go() {
         let now = Instant::now();
-        let mut recorder = Recorder::default();
-        recorder.add(CTRL, true, now);
-        let mut is_down = false;
-        loop {
-            is_down = !is_down;
-            if !recorder.add(C, is_down, now) {
-                break;
-            }
+        for most in [0, 1, 2, 3, 4, 5, 6, 7, 127, MAX_STEPS] {
+            let mut recorder = Recorder::new(most);
+            // Ctrl and C stay down while others are tapped, until one is left out.
+            let taps = (0x44..0x5B).cycle();
+            let is_full = !recorder.add(CTRL, true, now)
+                || !recorder.add(C, true, now)
+                || !taps
+                    .into_iter()
+                    .all(|code| recorder.add(code, true, now) && recorder.add(code, false, now));
+            assert!(is_full && !recorder.has_room());
+
+            let result = recorder.finish();
+
+            assert!(result.steps.len() <= most && result.steps.len() + 1 >= most);
+            assert_eq!(result.to_string().parse(), Ok(result));
+        }
+    }
+
+    #[test]
+    fn recorder_takes_back_a_release_that_nobody_made() {
+        let start = Instant::now();
+        let mut recorder = Recorder::new(4);
+        // It was down before, so the recording does not have it.
+        recorder.add(CTRL, false, start);
+        recorder.take_back_release(CTRL);
+        for (code, is_down, at) in [(SHIFT, true, 0), (SHIFT, false, 90)] {
+            recorder.add(code, is_down, start + millis(at));
         }
 
-        let result = recorder.finish();
+        recorder.take_back_release(SHIFT);
+        assert!(recorder.add(C, true, start + millis(90)), "it fits");
+        recorder.add(C, false, start + millis(150));
+        recorder.add(SHIFT, false, start + millis(200));
 
-        assert!(result.steps.len() <= MAX_STEPS);
-        assert_eq!(result.to_string().parse(), Ok(result));
+        let expected = "once quick a0+0 43+90 43-60 a0-50";
+        assert_eq!(recorder.finish().to_string(), expected);
+    }
+
+    #[test]
+    fn recorder_knows_the_presses_after_the_last_release() {
+        let now = Instant::now();
+        let mut recorder = Recorder::new(MAX_STEPS);
+        let last = |recorder: &Recorder| recorder.pressed_last().collect::<Vec<u16>>();
+        let none: [u16; 0] = [];
+
+        assert_eq!(last(&recorder), none);
+        recorder.add(CTRL, true, now);
+        recorder.add(C, true, now);
+        assert_eq!(last(&recorder), [C, CTRL]);
+        recorder.add(C, false, now);
+        assert_eq!(last(&recorder), none, "Ctrl was used");
+        recorder.add(SHIFT, true, now);
+        assert_eq!(last(&recorder), [SHIFT]);
+    }
+
+    #[test]
+    fn recorder_takes_back_a_key_that_nobody_pressed() {
+        let start = Instant::now();
+        let recorded = |keys: &[(u16, Option<bool>, u64)]| {
+            let mut recorder = Recorder::new(MAX_STEPS);
+            for &(code, is_down, at) in keys {
+                let at = start + millis(at);
+                match is_down {
+                    Some(is_down) => assert!(recorder.add(code, is_down, at)),
+                    None => recorder.take_back(code),
+                }
+            }
+            recorder.finish().to_string()
+        };
+        let (down, up, never) = (Some(true), Some(false), None);
+        let alt_gr = 0xA5;
+
+        // AltGr after another key, as the first one, and told in the other order.
+        let after = [(C, down, 0), (C, up, 50), (CTRL, down, 200)];
+        let rest = [(CTRL, never, 200), (alt_gr, down, 200), (alt_gr, up, 280)];
+        let expected = "once quick 43+0 43-50 a5+150 a5-80";
+        assert_eq!(recorded(&[after, rest].concat()), expected);
+        let first = [(CTRL, down, 100)];
+        let expected = "once quick a5+0 a5-80";
+        assert_eq!(recorded(&[&first[..], &rest].concat()), expected);
+        let swapped = [rest[1], rest[0], rest[2]];
+        assert_eq!(recorded(&[&first[..], &swapped].concat()), expected);
+        let expected = "once quick 43+0 43-50 a5+150 a5-80";
+        assert_eq!(recorded(&[after, swapped].concat()), expected);
+        // Ctrl that was pressed before stays, and one that is not down.
+        let copy = [(CTRL, down, 0), (CTRL, up, 10), (CTRL, never, 10)];
+        assert_eq!(recorded(&copy), "once quick a2+0 a2-10");
     }
 
     #[test]

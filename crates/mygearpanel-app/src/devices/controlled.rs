@@ -66,7 +66,7 @@ use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_key
 use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{CAPS_LOCK, KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
-use crate::macros::{Macro, PlayMode, Player, Recorder};
+use crate::macros::{MAX_RECORDING, MAX_STEPS, Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
 use crate::sound_levels::Levels;
@@ -80,9 +80,6 @@ const BRIGHTNESS_STEP: i32 = 5;
 
 /// How many of these steps a held key makes each time it repeats.
 const HELD_KEY_STEPS: i32 = 2;
-
-/// How long a macro is recorded at most: until then no key types.
-pub(super) const MAX_RECORDING: Duration = Duration::from_secs(60);
 
 /// How long a moving effect waits after a picture without an answer.
 const LATE_PICTURE_PAUSE: Duration = Duration::from_secs(1);
@@ -1212,7 +1209,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             if let Some(session) = controlled.session.as_mut() {
                 session.recording = Some(Recording {
                     part,
-                    recorder: Recorder::default(),
+                    recorder: Recorder::new(MAX_STEPS),
                     ends_at: None,
                 });
             }
@@ -1290,10 +1287,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         let session = self.slots[index].controlled.session.as_mut();
         let recording = session.and_then(|session| session.recording.as_mut());
-        if let (Some(code), Some(recording)) = (code_of(part), recording)
-            && !recording.recorder.add(code, is_down, self.now)
-        {
-            self.end_recording(index);
+        if let (Some(code), Some(recording)) = (code_of(part), recording) {
+            recording.recorder.add(code, is_down, self.now);
+            if !recording.recorder.has_room() {
+                self.end_recording(index);
+            }
         }
     }
 

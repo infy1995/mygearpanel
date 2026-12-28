@@ -15,6 +15,7 @@
 //! - [`control`]: what MyGearPanel does with a keyboard it controls,
 //! - [`key_actions`]: what a key does instead of its own work,
 //! - [`key_editor`]: which key the user changes on the drawing,
+//! - [`key_recording`]: a macro recorded from the keys that the window gets,
 //! - [`keyboard_macros`]: our copy of the macros that keyboards store,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
 //! - [`macro_plan`]: in which order such macros are changed,
@@ -69,6 +70,7 @@ pub mod indicators;
 pub mod key_actions;
 pub mod key_editor;
 mod key_names;
+pub mod key_recording;
 pub mod keyboard_macros;
 pub mod keyboard_page;
 mod keys_page;

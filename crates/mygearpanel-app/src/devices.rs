@@ -3806,7 +3806,7 @@ mod tests {
     use crate::effects::{EdgeLight, EffectKind, LightEffect};
     use crate::indicators::{Indicator, Indicators};
     use crate::key_actions::KeyAction;
-    use crate::macros::{MAX_STEPS, PressChange};
+    use crate::macros::{MAX_RECORDING, MAX_STEPS, PressChange};
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
 
@@ -10823,7 +10823,7 @@ mod tests {
 
         harness.turn_at(started + SIGN_OF_LIFE);
         assert_eq!(take_recorded(&harness), [""; 0]);
-        let ends_at = started + controlled::MAX_RECORDING;
+        let ends_at = started + MAX_RECORDING;
         assert_eq!(
             harness.worker.slots[0].controlled.wakes_at(),
             Some(harness.start + ends_at)

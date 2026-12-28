@@ -56,6 +56,7 @@ mod battery;
 mod colors;
 mod debounce;
 mod held_keys;
+mod key_recording;
 mod macro_correction;
 mod macro_playback;
 mod macro_replay;

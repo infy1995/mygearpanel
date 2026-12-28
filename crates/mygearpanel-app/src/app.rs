@@ -20,7 +20,7 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
     Picking, ProgressBar, Sidebar, Switch, Tabs, is_low,
 };
-use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme};
+use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
 
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
@@ -42,12 +42,13 @@ use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
+use crate::key_recording::{self, KeyRecording, RecordedMacro};
 use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
-use crate::macros::{Macro, MacroReplay, PressChange};
+use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
@@ -304,6 +305,11 @@ pub struct Model {
     /// The same key once its macro is not wanted any more: it was for a profile
     /// that is not in force now.
     pub dropped_recording: Option<(DeviceKey, PartId)>,
+    /// The macro that is recorded from the keys that this window gets, for a key that a
+    /// keyboard stores. Meanwhile they do nothing else.
+    pub key_recording: Option<KeyRecording>,
+    /// What the last one of these recorded, until the next one starts.
+    pub recorded_macro: Option<RecordedMacro>,
     /// The last replay of a macro that the user asked for. The page shows it only
     /// while the same macro is in view.
     pub macro_replay: Option<MacroReplay>,
@@ -549,6 +555,11 @@ pub enum Msg {
     /// The recording of the macro of this key ended, for whatever reason. The
     /// macro is empty if no key was pressed.
     MacroRecorded(DeviceKey, PartId, Macro),
+    /// A key went down or came up while a macro is recorded from the keys that this window
+    /// gets.
+    KeyTaken(RawKey),
+    /// That recording took as long as one can take.
+    RecordingTimeOver,
     /// The desktop was locked or unlocked, or the computer went to sleep or woke.
     SessionChanged(SessionState),
     /// The window came on the screen (`true`), or was hidden or minimized.
@@ -703,6 +714,7 @@ pub enum HelpTopic {
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
     let effect = change(model, msg);
     forget_pressed_keys(model);
+    key_recording::follow(model);
     effect
 }
 
@@ -773,10 +785,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::FailureOver(failure) => failure_over(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
         Msg::DeviceWorkerFailed(kind) => worker_failed(model, kind),
-        Msg::VendorAppsRunning(apps) => {
-            model.running_vendor_apps = apps;
-            Effect::None
-        }
+        Msg::VendorAppsRunning(apps) => vendor_apps_running(model, apps),
         Msg::OpenDevice(device) => open_device(model, device),
         Msg::ShowWindow => Effect::ShowWindow,
         // For an update too: exiting the normal way writes waiting changes
@@ -819,11 +828,18 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ShowLights(shown) => show_lights(model, shown),
         Msg::Keys(msg) => change_keys(model, &msg),
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
+        Msg::KeyTaken(key) => take_key(model, key),
+        Msg::RecordingTimeOver => recording_time_over(model),
         Msg::SessionChanged(session) => session_changed(model, session),
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
         Msg::AnimationsShown(are_shown) => animations_shown(model, are_shown),
     }
+}
+
+fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
+    model.running_vendor_apps = apps;
+    Effect::None
 }
 
 fn dismiss_problem(model: &mut Model) -> Effect {
@@ -888,6 +904,16 @@ fn close_help_of_lights(model: &mut Model) {
                 | HelpTopic::StoredEffect(_)
         )
     });
+}
+
+fn take_key(model: &mut Model, key: RawKey) -> Effect {
+    key_recording::record(model, key);
+    Effect::None
+}
+
+fn recording_time_over(model: &mut Model) -> Effect {
+    key_recording::time_over(model);
+    Effect::None
 }
 
 /// Notes whether the window is `visible`.
@@ -1119,7 +1145,7 @@ pub fn shown(model: &Model) -> Shown {
 }
 
 /// Returns the selected device if the user sees its tab `tab`.
-fn tab_in_view(model: &Model, tab: DeviceTab) -> Option<&DeviceView> {
+pub(crate) fn tab_in_view(model: &Model, tab: DeviceTab) -> Option<&DeviceView> {
     let is_seen = matches!(shown(model), Shown::Device(_)) && open_tab(model) == Some(tab);
     let view = model.device_views.get(model.selected_device);
     view.filter(|_| is_seen)
@@ -1195,7 +1221,7 @@ pub fn lights_in_view(model: &Model) -> Option<DeviceKey> {
 
 /// Tells whether what the user types goes to this window, and not to another
 /// one or the lock screen.
-const fn is_typed_here(model: &Model) -> bool {
+pub(crate) const fn is_typed_here(model: &Model) -> bool {
     model.window_focused && model.session.is_active()
 }
 
@@ -1357,10 +1383,15 @@ fn battery_badge(view: &DeviceView, battery: Battery) -> BatteryBadge {
 /// Describes the page of `model`.
 #[must_use]
 pub fn view(model: &Model) -> Element<Msg> {
-    match model.page {
+    let page = match model.page {
         Page::Main => main_page(model),
         Page::Settings => settings_page(model),
         Page::Gallery => gallery::view(&model.gallery, model.strings()),
+    };
+    if model.key_recording.is_some() {
+        page.on_raw_key(Msg::KeyTaken, MAX_RECORDING, Msg::RecordingTimeOver)
+    } else {
+        page
     }
 }
 
@@ -2358,6 +2389,10 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.key_editor.show_pressing(*is_pressing);
             return Effect::None;
         }
+        KeysMsg::Record if stored.is_some() => {
+            key_recording::start(model);
+            return Effect::None;
+        }
         KeysMsg::Record
         | KeysMsg::Play
         | KeysMsg::PickPress(_)
@@ -2368,6 +2403,10 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             return part.map_or(Effect::None, |part| change_macro(model, device, part, msg));
         }
         KeysMsg::OpenPair(_) => return Effect::None,
+        KeysMsg::StopRecording if model.key_recording.is_some() => {
+            key_recording::stop(model);
+            return Effect::None;
+        }
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };

@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use mygearpanel_core::{KeyMacro, MacroEvent, MacroPlay};
+use mygearpanel_core::{KeyMacro, MacroEvent, MacroPlay, MacroSpec};
 
-use super::{Macro, PlayMode, SHORTEST_PAUSE};
+use super::{MAX_STEPS, Macro, PlayMode, SHORTEST_PAUSE};
 use crate::key_actions::usage_of_code;
 
 /// The longest time in one event of a macro that holds its keys down. For more, the key
@@ -21,6 +21,16 @@ pub enum NotStorable {
     /// It plays while its key is held ([`PlayMode::WhileHeld`]), and the keyboard does not
     /// hear of the release.
     WhileHeld,
+}
+
+/// Returns how many steps a recorded macro can have that takes up to `bytes` in a keyboard
+/// with this `spec`: each is an event there. With [`PlayMode::HeldDown`] there are never
+/// more.
+#[must_use]
+pub fn steps_in(spec: &MacroSpec, bytes: usize) -> usize {
+    let events = bytes.saturating_sub(spec.bytes_per_macro);
+    let steps = events.checked_div(spec.bytes_per_event);
+    steps.unwrap_or(0).min(MAX_STEPS)
 }
 
 impl Macro {
@@ -84,9 +94,11 @@ impl Macro {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{MacroSpec, PlayCount};
+    use std::time::Instant;
 
-    use super::super::Step;
+    use mygearpanel_core::PlayCount;
+
+    use super::super::{Recorder, Step};
     use super::*;
 
     /// Shift and F13, then F14.
@@ -238,15 +250,39 @@ mod tests {
         }
     }
 
+    const SPEC: MacroSpec = MacroSpec {
+        bytes: 512,
+        count: 100,
+        bytes_per_macro: 4,
+        bytes_per_event: 4,
+    };
+
+    #[test]
+    fn recorded_macro_fits_into_the_bytes_that_are_free() {
+        for (bytes, steps) in [(0, 0), (4, 0), (11, 1), (12, 2), (512, 127), (9999, 400)] {
+            assert_eq!(steps_in(&SPEC, bytes), steps, "{bytes}");
+        }
+        for bytes in [12, 13, 100, 512] {
+            let now = Instant::now();
+            let mut recorder = Recorder::new(steps_in(&SPEC, bytes));
+            let mut codes = (0x41..0x5B).cycle();
+            while recorder.has_room() {
+                let code = codes.next().expect("it goes round");
+                recorder.add(code, true, now);
+                recorder.add(code, false, now);
+            }
+            let mut played = recorder.finish();
+            for mode in [PlayMode::Once, PlayMode::HeldDown] {
+                played.mode = mode;
+                let (contents, _) = played.to_stored().expect("it can be stored");
+                assert!(SPEC.len_of(&contents) <= bytes, "{mode}, {bytes}");
+            }
+        }
+    }
+
     #[test]
     fn stored_macro_needs_the_bytes_of_its_events() {
-        let spec = MacroSpec {
-            bytes: 512,
-            count: 100,
-            bytes_per_macro: 4,
-            bytes_per_event: 4,
-        };
-        let len = |mode: &str| spec.len_of(&stored(&format!("{mode} quick {STEPS}")).unwrap().0);
+        let len = |mode: &str| SPEC.len_of(&stored(&format!("{mode} quick {STEPS}")).unwrap().0);
 
         assert_eq!(len("once"), 28);
         // Three keys, and the last one once more.

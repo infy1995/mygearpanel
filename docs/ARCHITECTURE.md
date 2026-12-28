@@ -450,7 +450,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   is held. A macro (`macros.rs`) is recorded in the worker: meanwhile the keyboard
   types nothing at all, and the app hears only that it ended and what was
   recorded (`Msg::MacroRecorded`), whether by the user, after a minute, or because
-  the page was left, the window lost the focus or the control was lost. If the keyboard
+  the page was left, the window lost the focus or the control was lost. A keyboard
+  that stores its macros itself keeps its keys, so there the app records what
+  Windows gives its own window (`key_recording.rs`), by the place of each key,
+  without the Windows keys, with the same `Recorder`: until the user stops it, the
+  room in the keyboard is used up, a minute is over, or the window or the key is
+  left. If the keyboard
   refuses a change of its keys while some do not type, or may not after a lost reply,
   the control starts anew. If the refusal lasts, it ends after the usual tries and the
   user is told: a keyboard that could not give its keys back
