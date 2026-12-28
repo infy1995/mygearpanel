@@ -237,6 +237,44 @@ struct Aim {
     rect: Rect,
 }
 
+/// What Windows takes for a double click (see [`Program::set_double_click`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DoubleClick {
+    /// The longest time between the two presses.
+    pub time: Duration,
+    /// The size of the area around the first press in which the second one is.
+    pub area: Size,
+}
+
+/// As Windows has it out of the box.
+impl Default for DoubleClick {
+    fn default() -> Self {
+        Self {
+            time: Duration::from_millis(500),
+            area: Size::new(4.0, 4.0),
+        }
+    }
+}
+
+/// What the mouse button went down on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// The scroll bar of the region with this number.
+    Bar(usize),
+    /// An element; without a key none can be told from the others.
+    Element(Option<Identity>),
+    Nothing,
+}
+
+/// The last time the mouse button went down (see [`Program::is_stray`]).
+#[derive(Debug, Clone, Copy)]
+struct LastPress {
+    /// When it was, by [`Program::clock`].
+    time: Duration,
+    point: Point,
+    target: Target,
+}
+
 /// Where an element went that its own press moved (see [`Program::press`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Moved {
@@ -311,6 +349,11 @@ pub struct Program<Model, Msg> {
     hint: Option<Hint>,
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
+    /// How long nothing moved, as far as [`Program::catch_up`] told.
+    still: Duration,
+    /// See [`Program::set_double_click`].
+    double_click: DoubleClick,
+    last_press: Option<LastPress>,
     next_picture: Option<Duration>,
     /// The last click on a part of a drawing, while the part is down.
     click: Option<Click>,
@@ -355,6 +398,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             seen_picker: None,
             hint: None,
             time: Duration::ZERO,
+            still: Duration::ZERO,
+            double_click: DoubleClick::default(),
+            last_press: None,
             next_picture: None,
             click: None,
             held: HeldKeys::default(),
@@ -479,6 +525,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.hold_bar_again();
                 let scrolled = (self.scroll_of(region) - before).abs() > f32::EPSILON;
                 if scrolled {
+                    // The user moved the page and aims anew.
+                    self.last_press = None;
                     self.close_popup(text);
                 }
                 let previewed = scrolled && dragged && self.preview(text);
@@ -508,20 +556,29 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// until the button is let go: a release where the element stood is a click, and a
     /// drag goes on from the value that was under the mouse. A part is picked as they
     /// stood before the number was used. If the element is gone or disabled then, the
-    /// press does nothing.
+    /// press does nothing. Neither does one that [`Program::is_stray`].
     fn press(&mut self, point: Point, text: &mut dyn TextMeasure) -> bool {
         self.pointer = Some(point);
         // A drag that never got its release.
         if self.drag_start.is_some() {
             self.cancel_press(text);
         }
-        if let Some(region) = self.bar_at(point) {
+        let bar = self.bar_at(point);
+        let aim = self.aim_at(point);
+        let target = match (bar, aim) {
+            (Some(region), _) => Target::Bar(region),
+            (None, Some(aim)) => Target::Element(aim.identity),
+            (None, None) => Target::Nothing,
+        };
+        if self.is_stray(point, target) {
+            return self.update_hover();
+        }
+        if let Some(region) = bar {
             self.press_bar(region, point, text);
             return true;
         }
         // Pressing anywhere but the field being typed into is
         // leaving it: the typed number is used first.
-        let aim = self.aim_at(point);
         self.seen_picker = None;
         if aim.map(|aim| aim.id) != self.focused {
             let typed = self.interaction.draft.and(aim);
@@ -564,6 +621,32 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.update_hover();
         self.preview(text);
         true
+    }
+
+    /// Tells whether a press at `point`, now on `target`, was meant for something else:
+    /// it is the second one of a double click, and the first one hit another element,
+    /// whose place `target` took since. That one was never aimed at, so the press must do
+    /// nothing. The same holds for every further press until there is a pause.
+    fn is_stray(&mut self, point: Point, target: Target) -> bool {
+        let now = self.clock();
+        let DoubleClick { time, area } = self.double_click;
+        let first = self.last_press.filter(|last| {
+            now.saturating_sub(last.time) <= time
+                && (point.x - last.point.x).abs() <= area.width / 2.0
+                && (point.y - last.point.y).abs() <= area.height / 2.0
+        });
+        if let Some(first) = first
+            && first.target != target
+        {
+            self.last_press = Some(LastPress { time: now, ..first });
+            return true;
+        }
+        self.last_press = Some(LastPress {
+            time: now,
+            point,
+            target,
+        });
+        false
     }
 
     /// Returns the element that a press at `point` is for.
@@ -690,6 +773,24 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// last one; `None` while nothing in view moves, and no timer is needed.
     pub const fn next_picture(&self) -> Option<Duration> {
         self.next_picture
+    }
+
+    /// Sets what counts as a double click. A quick second click at the same place does
+    /// nothing when another element is there than for the first one: the page changed
+    /// under the mouse. On the same element it is a click like every other.
+    pub const fn set_double_click(&mut self, double_click: DoubleClick) {
+        self.double_click = double_click;
+    }
+
+    /// Says how long the window has been there, before the press of a mouse button: while
+    /// nothing moves, no time comes from [`Program::advance`].
+    pub const fn catch_up(&mut self, now: Duration) {
+        self.still = now.saturating_sub(self.time);
+    }
+
+    /// Returns the time by which presses are compared. It goes on also while nothing moves.
+    const fn clock(&self) -> Duration {
+        self.time.saturating_add(self.still)
     }
 
     /// Moves on what moves, `by` the time since the last picture. The window
@@ -3628,6 +3729,103 @@ mod tests {
         enabled: bool,
         /// Lights that stay as they are for this long.
         lights: Option<Duration>,
+    }
+
+    /// Returns a program with one button, 50 x 50, which is another one after every click
+    /// if it `changes`.
+    fn button_program(changes: bool) -> (Program<u32, Msg>, RecordingCanvas) {
+        let view = move |clicks: &u32| {
+            let button = Element::leaf(Block).on_click(Msg::Add(1));
+            button.key(if changes { *clicks } else { 0 })
+        };
+        let mut text = RecordingCanvas::new();
+        let update = |clicks: &mut u32, _| *clicks += 1;
+        let mut program = Program::new(0, update, view, Theme::dark());
+        program.resize(Size::new(200.0, 200.0), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn second_click_of_a_double_click_does_nothing_on_another_element() {
+        let (mut program, mut text) = button_program(true);
+        let at = Point::new(10.0, 10.0);
+        let time = DoubleClick::default().time;
+
+        click(&mut program, &mut text, at);
+        assert_eq!(*program.model(), 1);
+        // However often, until there is a pause.
+        for _ in 0..3 {
+            program.advance(time);
+            click(&mut program, &mut text, at);
+            click(&mut program, &mut text, Point::new(12.0, 8.0));
+            assert_eq!(*program.model(), 1);
+        }
+
+        program.advance(time + millis(1));
+        click(&mut program, &mut text, at);
+        assert_eq!(*program.model(), 2);
+        click(&mut program, &mut text, Point::new(13.0, 10.0));
+        assert_eq!(*program.model(), 3, "another place");
+    }
+
+    #[test]
+    fn every_quick_click_on_the_same_element_counts() {
+        let (mut program, mut text) = button_program(false);
+
+        for expected in 1..5 {
+            click(&mut program, &mut text, Point::new(10.0, 10.0));
+            assert_eq!(*program.model(), expected);
+        }
+    }
+
+    #[test]
+    fn quick_click_after_the_user_scrolled_is_meant() {
+        let view = |_: &u32| {
+            let block = |key| {
+                let block = Element::leaf(Block).height(Length::Fixed(300.0));
+                block.on_click(Msg::Add(1)).key(key)
+            };
+            Element::column(vec![block("above"), block("below")])
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(0, |clicks: &mut u32, _| *clicks += 1, view, Theme::dark());
+        program.resize(Size::new(200.0, 200.0), &mut text);
+        let at = Point::new(10.0, 10.0);
+        let wheel = InputEvent::Wheel { notches: -100.0 };
+
+        click(&mut program, &mut text, at);
+        program.handle(wheel, &mut text);
+        click(&mut program, &mut text, at);
+        assert_eq!(*program.model(), 2);
+
+        // Where nothing can be scrolled the wheel changes nothing.
+        let (mut program, mut text) = button_program(true);
+        click(&mut program, &mut text, at);
+        program.handle(wheel, &mut text);
+        click(&mut program, &mut text, at);
+        assert_eq!(*program.model(), 1);
+    }
+
+    #[test]
+    fn double_click_is_what_windows_says() {
+        let (mut program, mut text) = button_program(true);
+        program.set_double_click(DoubleClick {
+            time: millis(100),
+            area: Size::new(20.0, 0.0),
+        });
+
+        click(&mut program, &mut text, Point::new(10.0, 10.0));
+        click(&mut program, &mut text, Point::new(20.0, 10.0));
+        assert_eq!(*program.model(), 1);
+        click(&mut program, &mut text, Point::new(10.0, 11.0));
+        assert_eq!(*program.model(), 2);
+        // Nothing moved meanwhile, so only the window knows the time.
+        program.catch_up(millis(101));
+        click(&mut program, &mut text, Point::new(10.0, 11.0));
+        assert_eq!(*program.model(), 3);
+        program.catch_up(millis(201));
+        click(&mut program, &mut text, Point::new(10.0, 11.0));
+        assert_eq!(*program.model(), 3);
     }
 
     /// Returns a program with a drawing of two keys of 100 x 100 side by side, with

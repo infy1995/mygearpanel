@@ -12,7 +12,7 @@ use mygearpanel_ui::program::HINT_DELAY;
 use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{
-    Cursor, Element, HeldKey, InputEvent, Key, Point, Program, Proxy, Size, Theme,
+    Cursor, DoubleClick, Element, HeldKey, InputEvent, Key, Point, Program, Proxy, Size, Theme,
 };
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -29,23 +29,23 @@ use windows::Win32::System::StationsAndDesktops::{
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetSystemMetricsForDpi,
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
-    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE,
+    TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
+    VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetMessageTime, GetMessageW,
     GetWindowLongPtrW, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible,
     KillTimer, LoadCursorW, MINMAXINFO, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
-    PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassExW, SPI_GETCLIENTAREAANIMATION,
-    SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXDOUBLECLK,
+    SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
     WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_ENDSESSION, WM_ENTERMENULOOP, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
@@ -749,6 +749,8 @@ struct WindowState<Model, Msg> {
     visible: bool,
     /// Whether the app was last told that the window has the keyboard focus.
     focused: bool,
+    /// When the state was made: presses of the mouse button are timed from here.
+    started: Instant,
     /// When [`PICTURE_TIMER`] was started, while it runs.
     picture_since: Option<Instant>,
     /// What the mouse rests on while [`HINT_TIMER`] runs.
@@ -782,6 +784,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             session: SessionPause::default(),
             visible: false,
             focused: false,
+            started: Instant::now(),
             picture_since: None,
             hint: None,
             keys: KeyReader::default(),
@@ -1195,6 +1198,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if is_timed || matches!(event, InputEvent::Held(HeldKey::Down(_))) {
             self.program.set_animations(shows_animations());
         }
+        if let InputEvent::PointerPressed(_) = event {
+            self.program.catch_up(self.started.elapsed());
+            self.program.set_double_click(double_click(self.dpi));
+        }
         if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
         }
@@ -1449,6 +1456,21 @@ fn is_input_desktop() -> bool {
         )
     };
     result.is_ok() && is_input.as_bool()
+}
+
+/// Returns what the user has set in Windows as a double click, on a screen with `dpi`.
+fn double_click(dpi: u32) -> DoubleClick {
+    // SAFETY: plain query without arguments.
+    let time = unsafe { GetDoubleClickTime() };
+    let dips = |metric| {
+        // SAFETY: plain query without pointers.
+        let pixels = unsafe { GetSystemMetricsForDpi(metric, dpi) };
+        pixels_to_dips(pixels.cast_unsigned(), dpi_scale(dpi))
+    };
+    DoubleClick {
+        time: Duration::from_millis(time.into()),
+        area: Size::new(dips(SM_CXDOUBLECLK), dips(SM_CYDOUBLECLK)),
+    }
 }
 
 /// Tells whether the user lets Windows show animations ("Animation effects"
@@ -2253,6 +2275,45 @@ mod tests {
                 assert_eq!(ran, !ends, "{event:?}");
             }
         });
+    }
+
+    #[test]
+    fn press_knows_how_long_ago_the_last_one_was_while_nothing_moves() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            // Every click puts another element under the mouse.
+            let clicks = Rc::new(Cell::new(0));
+            let (counted, shown) = (Rc::clone(&clicks), Rc::clone(&clicks));
+            let update = move |(): &mut (), _| counted.set(counted.get() + 1);
+            let view = move |(): &()| {
+                let map = PartMap::new(Size::new(1.0, 1.0), Vec::new());
+                Element::from(map).on_click(0).key(shown.get())
+            };
+            state.program = Program::new((), update, view, Theme::dark());
+            let size = Size::new(200.0, 100.0);
+            let window = &mut *state;
+            window.program.resize(size, window.painter.text());
+            let point = Point::new(50.0, 50.0);
+            let click = |state: &mut WindowState<(), u8>| {
+                state.input(hwnd, InputEvent::PointerPressed(point));
+                state.input(hwnd, InputEvent::PointerReleased(point));
+                clicks.get()
+            };
+
+            assert_eq!(click(&mut state), 1);
+            assert_eq!(click(&mut state), 1);
+            // As if the first two were that long ago.
+            state.started -= double_click(96).time + Duration::from_millis(1);
+            assert_eq!(click(&mut state), 2);
+        });
+    }
+
+    #[test]
+    fn double_click_has_a_time_and_an_area() {
+        let DoubleClick { time, area } = double_click(96);
+
+        assert!(time > Duration::ZERO && time <= Duration::from_secs(5));
+        assert!(area.width >= 1.0 && area.height >= 1.0, "{area:?}");
     }
 
     /// The key W on the keyboard.

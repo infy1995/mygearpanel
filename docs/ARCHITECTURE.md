@@ -81,6 +81,12 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Program` itself, and so is a replay that the page asks for (`Element::replay`);
     a key that the user presses and a drawing in view has ends it. Where no timer would
     run on, what glides is put in its place (`Draw::stop_moving`).
+    A press of the mouse button that is the second one of a double click does nothing
+    when another element is under the mouse than for the first one, because the page
+    changed (`Program::set_double_click`, with the time and distance of Windows). So
+    every control needs a key of its own (`Element::key`), also one that takes the place
+    of another with the same label. No timer runs for it: the window says how late it is
+    at every press (`Program::catch_up`).
     `Program` also keeps the keys that the user holds on the keyboard (`held_key`: a
     `ScanCode` each, so the place of a key and not its letter) and shows them on every
     `PartMap` in view whose parts know their key (`MapPart::pressed_by`) and on a

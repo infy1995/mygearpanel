@@ -61,5 +61,5 @@ pub use element::{Align, Drag, Element, Length, Pick, Replay, Zoom};
 pub use geometry::{Point, Rect, Size};
 pub use held_key::{HeldKey, ScanCode};
 pub use hsv::Hsv;
-pub use program::{Cursor, InputEvent, Key, Program, Proxy};
+pub use program::{Cursor, DoubleClick, InputEvent, Key, Program, Proxy};
 pub use theme::{Color, Glyph, Space, TextRole, Theme};

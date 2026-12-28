@@ -305,6 +305,66 @@ fn separating_a_pair_shows_the_next_one() {
     assert!(has_button(&app, "A", "D"), "it is still there");
 }
 
+/// Clicks the element that shows `text` twice, as fast as a double click.
+fn double_click(app: &mut TestApp, text: &str) {
+    let (_, at) = app.clickables(text)[0];
+    app.click_at(at);
+    app.program.advance(Duration::from_millis(100));
+    app.click_at(at);
+}
+
+#[test]
+fn double_click_on_cancel_does_not_separate_the_pair_that_comes_back() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    app.click(strings.new_pair);
+
+    double_click(&mut app, strings.cancel);
+
+    assert!(app.shows(strings.separate_keys));
+    assert_eq!(asked(&mut app), []);
+}
+
+#[test]
+fn double_click_on_separate_separates_one_pair() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+
+    double_click(&mut app, strings.separate_keys);
+    assert_eq!(asked(&mut app), [PairChange::Separate(A, D)]);
+
+    app.program.advance(Duration::from_secs(1));
+    app.click(strings.separate_keys);
+    assert_eq!(asked(&mut app).len(), 1, "after a pause it is meant");
+}
+
+#[test]
+fn double_click_on_a_rule_of_a_new_pair_stores_that_rule() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    let small = WINDOWS[0];
+    app.program.resize(small, &mut app.canvas);
+    app.click(strings.new_pair);
+    click_key(&mut app, "B");
+    click_key(&mut app, "F");
+    app.event(InputEvent::PointerMoved(Point::new(
+        small.width / 2.0,
+        small.height / 2.0,
+    )));
+    app.event(InputEvent::Wheel { notches: -100.0 });
+    // The name is in the lower part of the tile.
+    let (_, at) = app.clickables(strings.pair_latest)[0];
+
+    app.click_at(at);
+    let below = app.program.root().hit_test(at);
+    let always_f = app.clickables(&(strings.pair_always)("F"))[0].0;
+    assert_eq!(below, Some(always_f), "another tile is there now");
+    app.click_at(at);
+
+    let latest = PairChange::Set(pair(B, F, PairRule::Latest));
+    assert_eq!(asked(&mut app), [latest]);
+}
+
 #[test]
 fn shown_pair_follows_what_was_changed_elsewhere() {
     let mut app = app_with(&keyboard());
