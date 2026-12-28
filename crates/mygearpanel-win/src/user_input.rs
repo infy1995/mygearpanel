@@ -52,8 +52,7 @@ pub fn send_input(inputs: &[UserInput]) -> Result<(), Error> {
 // `GetAsyncKeyState` does not tell a toggle. Microsoft promises that the answer
 // of `GetKeyState` changes as a thread reads key messages from its queue. It
 // promises nothing for a thread that reads none, as the device worker. That the
-// answer is fresh there too is proved only on a real keyboard
-// (docs/MANUAL_TESTS.md, check 37).
+// answer is fresh there too is proved only on a real keyboard.
 #[must_use]
 pub fn is_caps_lock_on() -> bool {
     // SAFETY: plain query without memory of ours.

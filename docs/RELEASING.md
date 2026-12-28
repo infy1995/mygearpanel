@@ -77,6 +77,9 @@ through one too. The tag comes after the merge.
 2. Update the crate versions in `Cargo.lock` (CI builds with `--locked`):
    `cargo update --workspace`, in the repository. Then run
    `scripts/check.ps1`.
+   Do checks 4 to 6 of [MANUAL_TESTS.md](MANUAL_TESTS.md) with a release build.
+   Checks 1 to 3 need an installed one: do them with a test release (below), or
+   right after publishing.
 3. Generate the changelog section from the commits since the last normal
    release:
 

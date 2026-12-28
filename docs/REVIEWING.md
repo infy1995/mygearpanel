@@ -114,7 +114,7 @@ checks. Do not repeat them; check that CI ran and passed.
   Is all of it in English ([Language](../CONTRIBUTING.md#language))?
 - **Docs** ([Documentation](../CONTRIBUTING.md#documentation),
   [Keeping the docs true](README.md#keeping-the-docs-true)). Are CLI.md,
-  DEVICES.md, MANUAL_TESTS.md and the others updated with the change?
+  DEVICES.md and the others updated with the change?
 - **Attribution** ([AGENTS.md](../AGENTS.md)). No AI attribution in code or
   docs. In commits and the description it is the author's choice: do not
   report it.
