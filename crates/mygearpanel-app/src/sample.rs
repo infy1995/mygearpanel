@@ -131,6 +131,8 @@ pub enum SampleState {
     KeyboardIndicators,
     /// The keyboard with G1 picked, which plays a macro.
     KeyboardMacro,
+    /// The keyboard with G1 picked, whose longer macro is just replayed.
+    KeyboardMacroReplay,
     /// The keyboard with the wheel picked.
     KeyboardWheel,
     /// The keyboard with the lock button picked.
@@ -189,7 +191,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -211,6 +213,7 @@ impl SampleState {
         Self::KeyboardMusic,
         Self::KeyboardIndicators,
         Self::KeyboardMacro,
+        Self::KeyboardMacroReplay,
         Self::KeyboardWheel,
         Self::KeyboardLock,
         Self::KeyboardOneColor,
@@ -265,6 +268,7 @@ impl SampleState {
             Self::KeyboardMusic => "keyboard-music",
             Self::KeyboardIndicators => "keyboard-indicators",
             Self::KeyboardMacro => "keyboard-macro",
+            Self::KeyboardMacroReplay => "keyboard-macro-replay",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
             Self::KeyboardOneColor => "keyboard-one-color",
@@ -405,6 +409,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardMusic
         | SampleState::KeyboardIndicators
         | SampleState::KeyboardMacro
+        | SampleState::KeyboardMacroReplay
         | SampleState::KeyboardWheel
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
@@ -532,18 +537,15 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
             };
             steps.push(Msg::ChangeControl(key, ControlChange::Effect(music)));
         }
+        // Ctrl down, C down and up, Ctrl up.
         SampleState::KeyboardMacro => {
-            let g1 = PartId(131);
-            // Ctrl down, C down and up, Ctrl up.
-            let recorded = "once quick a2+0 43+80 43-60 a2-40".parse();
-            steps.extend(
-                recorded.ok().map(|recorded| {
-                    Msg::ChangeControl(key, ControlChange::MacroKeys(g1, recorded))
-                }),
-            );
-            let play = ControlChange::Key(g1, Some(KeyAction::Macro));
-            steps.push(Msg::ChangeControl(key, play));
-            steps.extend(pick(g1));
+            steps.extend(macro_steps(key, "a2+0 43+80 43-60 a2-40", false));
+        }
+        // The same, then the arrow down and V.
+        SampleState::KeyboardMacroReplay => {
+            let recorded = "a2+0 43+60 43-140 a2-100 28+30 28-60 56+50 56-130";
+            steps.extend(macro_steps(key, recorded, true));
+            steps.push(Msg::Keys(KeysMsg::Play));
         }
         SampleState::KeyboardLightKeysNote => {
             return vec![Msg::ShowLights(LightsView::Colors)];
@@ -580,6 +582,30 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         }
     }
     steps
+}
+
+/// Returns how far the replay is that `state` shows, from 0.0 to 1.0: nothing moves in a
+/// picture of it.
+#[must_use]
+pub fn replay_in(state: SampleState) -> Option<f32> {
+    (state == SampleState::KeyboardMacroReplay).then_some(0.25)
+}
+
+/// Returns the steps to G1 of the keyboard `key`, which plays the macro with these
+/// `steps`, with its recorded pauses or without.
+fn macro_steps(key: DeviceKey, steps: &str, has_pauses: bool) -> Vec<Msg> {
+    let g1 = PartId(131);
+    let recorded = format!("once quick {steps}").parse();
+    let changes = [
+        recorded
+            .ok()
+            .map(|recorded| ControlChange::MacroKeys(g1, recorded)),
+        Some(ControlChange::MacroPauses(g1, has_pauses)),
+        Some(ControlChange::Key(g1, Some(KeyAction::Macro))),
+    ];
+    let changes = changes.into_iter().flatten();
+    let changes = changes.map(|change| Msg::ChangeControl(key, change));
+    changes.chain(pick(g1)).collect()
 }
 
 /// Returns the message about a setting that the headset did not take.

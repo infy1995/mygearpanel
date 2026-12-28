@@ -1,6 +1,7 @@
 //! A drawing of a device whose parts are picked: the keys of a keyboard.
 
 use std::fmt;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -283,7 +284,8 @@ pub enum MapPick {
 /// ([`MapPart::light`]) show their colors, also ones that move
 /// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
 /// drawing into a map of what the parts do. A part that is picked with a click or
-/// with Space goes down for a moment; [`PartMap::pressed`] holds parts down.
+/// with Space goes down for a moment; [`PartMap::pressed`] holds parts down, and
+/// [`PartMap::replayed`] says when a replay does.
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
@@ -295,8 +297,23 @@ pub struct PartMap {
     movement: Option<Movement>,
     /// See [`PartMap::pressed`].
     pressed: Vec<usize>,
+    /// See [`PartMap::replayed`].
+    replayed: Replayed,
+    /// How far a replay is.
+    replay_at: Option<f32>,
     /// The part that the last click or key took, while it is down.
     clicked: Option<usize>,
+}
+
+/// The parts that a replay holds down, each with the time it does.
+#[derive(Clone)]
+struct Replayed(Vec<(usize, Range<f32>)>);
+
+/// Without the parts: they may be what the user typed.
+impl fmt::Debug for Replayed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Replayed")
+    }
 }
 
 /// The lights of all parts at one moment.
@@ -331,6 +348,8 @@ impl PartMap {
             enabled: true,
             movement: None,
             pressed: Vec::new(),
+            replayed: Replayed(Vec::new()),
+            replay_at: None,
             clicked: None,
         }
     }
@@ -381,6 +400,28 @@ impl PartMap {
     pub fn pressed(mut self, parts: impl IntoIterator<Item = usize>) -> Self {
         self.pressed = parts.into_iter().collect();
         self
+    }
+
+    /// Returns the map with `parts` that go down during a replay (see
+    /// [`Element::replay`]), each with the time it is down, as parts of the whole
+    /// from 0.0 to 1.0. A part without a light is filled then, like the bars of a
+    /// [`TimeLine`](crate::widget::TimeLine).
+    #[must_use]
+    pub fn replayed(mut self, parts: impl IntoIterator<Item = (usize, Range<f32>)>) -> Self {
+        self.replayed = Replayed(parts.into_iter().collect());
+        self
+    }
+
+    /// Tells whether a replay holds the part at `index` down now.
+    fn is_replayed(&self, index: usize) -> bool {
+        let mut replayed = self.replayed.0.iter();
+        let is_down = |at| replayed.any(|(part, time)| *part == index && time.contains(&at));
+        self.replay_at.is_some_and(is_down)
+    }
+
+    /// Tells whether the part at `index` is down now.
+    fn is_down(&self, index: usize) -> bool {
+        self.is_replayed(index) || self.clicked == Some(index) || self.pressed.contains(&index)
     }
 
     /// Returns the map as an element that sends what `on_pick` makes of each
@@ -700,6 +741,10 @@ impl Draw for PartMap {
         self.clicked = part;
     }
 
+    fn show_replay(&mut self, at: Option<f32>) {
+        self.replay_at = at;
+    }
+
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = available.width.min(theme.metrics.drawing_page_max_width);
         let height = if self.size.width > 0.0 {
@@ -741,8 +786,7 @@ impl Draw for PartMap {
         // Where the cell of a part is now.
         let cell = |index: usize| {
             let cell = place(self.parts[index].rect);
-            let is_down = self.clicked == Some(index) || self.pressed.contains(&index);
-            let sink = if is_down { SINK } else { 0.0 };
+            let sink = if self.is_down(index) { SINK } else { 0.0 };
             Rect::new(cell.x, cell.y + sink, cell.width, cell.height)
         };
         // Several could lie side by side and would cover each other.
@@ -752,7 +796,10 @@ impl Draw for PartMap {
         let parts = || self.parts.iter().enumerate();
         for (index, part) in parts().filter(|(_, part)| !is_lifted(part)) {
             let face = cell(index).inset(GAP, GAP);
-            self.paint_part(part, (face, scale), is_framed(part), canvas, theme);
+            // Sinking alone is hardly seen on a small drawing.
+            let filled = self.is_replayed(index).then(|| part.clone().selected(true));
+            let shown = filled.as_ref().unwrap_or(part);
+            self.paint_part(shown, (face, scale), is_framed(part), canvas, theme);
         }
         // Last, because it reaches over its neighbors.
         if let Some((index, part)) = parts().find(|(_, part)| is_lifted(part)) {
@@ -1274,6 +1321,25 @@ mod tests {
     #[test]
     fn part_map_draws_every_pressed_part_down() {
         assert_eq!(moved(map(), map().pressed([0, 2])), [2.0, 0.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn part_map_sinks_and_fills_a_part_while_the_replay_holds_it() {
+        let accent = Theme::dark().colors.accent;
+        let shown = |at| {
+            let mut map = map().replayed([(1, 0.25..0.5), (1, 0.75..1.0)]);
+            map.show_replay(at);
+            let (_, canvas) = render::<()>(map.clone(), Size::new(400.0, 200.0), None);
+            let filled = canvas.fill_colors();
+            let filled = filled.iter().filter(|&&color| color == accent).count();
+            (moved(self::map(), map)[1], filled)
+        };
+
+        assert_eq!(shown(None), (0.0, 0));
+        assert_eq!(shown(Some(0.0)), (0.0, 0));
+        assert_eq!(shown(Some(0.25)), (2.0, 1));
+        assert_eq!(shown(Some(0.5)), (0.0, 0));
+        assert_eq!(shown(Some(0.8)), (2.0, 1));
     }
 
     #[test]

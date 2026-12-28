@@ -10,14 +10,12 @@ use mygearpanel_ui::theme::Glyph;
 use crate::app::Msg;
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
+use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, code_of, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
 use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
-use crate::macros::{Macro, PlayMode};
-
-/// Most keys of a macro that the page names.
-const NAMED_KEYS: usize = 8;
+use crate::macro_line::MacroLine;
+use crate::macros::{Macro, MacroReplay, PlayMode};
 
 /// How many functions of the wheel or of a key stand in one row.
 const WHEEL_COLUMNS: usize = 4;
@@ -47,6 +45,8 @@ pub(crate) struct ControlledKeys<'a> {
     pub editor: &'a KeyEditor,
     /// Whether a macro is being recorded.
     pub is_recording: bool,
+    /// The last replay of a macro that the user asked for.
+    pub replay: Option<&'a MacroReplay>,
     /// The texts.
     pub strings: &'static Strings,
 }
@@ -260,6 +260,18 @@ impl ControlledKeys<'_> {
         }
     }
 
+    /// Returns the number of the replay of the macro that `part` plays: `None` once the
+    /// macro is another one or is being recorded.
+    fn replay_of(&self, part: PartId) -> Option<u64> {
+        let played = self.control.macros.get(&part);
+        let replay = self.replay.filter(|replay| {
+            !self.is_recording
+                && (replay.device, replay.part) == (self.device.key, part)
+                && Some(&replay.played) == played
+        });
+        replay.map(|replay| replay.number)
+    }
+
     /// Returns the macro of `part` and how it plays.
     fn macro_row(&self, part: PartId) -> KeyRow {
         let strings = self.strings;
@@ -277,7 +289,8 @@ impl ControlledKeys<'_> {
         });
         let has_pauses = played.is_some_and(|played| played.has_pauses);
         KeyRow::Macro {
-            keys: played.map_or_else(String::new, |played| macro_keys(played, self.layout)),
+            line: played.map_or_default(|played| macro_line(played, self.layout)),
+            replay: self.replay_of(part),
             modes: modes.into(),
             pauses: KeyOption {
                 name: strings.macro_pauses,
@@ -322,16 +335,13 @@ fn kind_of(own: Option<KeyAction>) -> ActionKind {
     }
 }
 
-/// Returns the names of the first keys of `recorded`, e.g. `Ctrl · C`.
-fn macro_keys(recorded: &Macro, layout: &KeyboardLayout) -> String {
-    let mut pressed = recorded
-        .pressed()
-        .map(|code| KeyPress::new(code).name(layout));
-    let mut names: Vec<String> = pressed.by_ref().take(NAMED_KEYS).collect();
-    if pressed.next().is_some() {
-        names.push("...".to_owned());
-    }
-    names.join(" · ")
+/// Returns what `recorded` presses and when, with the keys of `layout`.
+fn macro_line(recorded: &Macro, layout: &KeyboardLayout) -> MacroLine {
+    let presses = recorded.presses().into_iter();
+    MacroLine::new(presses.map(|press| (press.code, press.time)), |&code| {
+        let part = key_parts(layout).find(|part| code_of(part.id) == Some(code));
+        (KeyPress::new(code).name(layout), part.map(|part| part.id))
+    })
 }
 
 const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'static str {
@@ -406,6 +416,7 @@ mod tests {
             control,
             editor: &editor,
             is_recording: false,
+            replay: None,
             strings: Language::English.strings(),
         };
         keys.view()
@@ -519,15 +530,19 @@ mod tests {
         let [
             _,
             KeyRow::Macro {
-                keys,
+                line,
                 modes,
                 pauses,
+                ..
             },
         ] = &picked.rows[..]
         else {
             panic!("{:?}", picked.rows);
         };
-        assert_eq!(keys, "Ctrl · C");
+        assert_eq!(line.keys(), "Ctrl · C");
+        let index = |part: PartId| Some(usize::from(part.0));
+        let sinking: Vec<usize> = line.sinking(index).map(|(part, _)| part).collect();
+        assert_eq!(sinking, [105, 6], "left Ctrl and C");
         let chosen: Vec<_> = modes.iter().map(|mode| mode.is_chosen).collect();
         assert_eq!(chosen, [false, false, true]);
         let once = ControlChange::MacroMode(A, PlayMode::Once);

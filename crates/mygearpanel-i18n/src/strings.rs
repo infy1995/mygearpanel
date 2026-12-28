@@ -940,6 +940,14 @@ pub struct Strings {
     pub recording_hint: &'static str,
     /// Name of the keys recorded for a macro: "Recording".
     pub macro_recording: &'static str,
+    /// Button that shows on the page what a macro does, without pressing any key:
+    /// "Play".
+    pub macro_play: &'static str,
+    /// Stands for the keys of a macro that have no row of their own on its time line,
+    /// their number given: "and 3 more". There is little room for it.
+    pub macro_more_keys: fn(usize) -> String,
+    /// A time given in milliseconds, in seconds: "0.57 s".
+    pub seconds: fn(u32) -> String,
     /// Name of how long a macro plays: "Playback".
     pub macro_playback: &'static str,
     /// How long a macro plays: "Once".

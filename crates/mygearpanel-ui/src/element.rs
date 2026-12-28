@@ -450,6 +450,12 @@ pub trait Draw {
         let _ = part;
     }
 
+    /// Goes to `at`, the part of the replay around the element that is over, from 0.0
+    /// to 1.0 (see [`Element::replay`]); `None` while there is none.
+    fn show_replay(&mut self, at: Option<f32>) {
+        let _ = at;
+    }
+
     /// Returns the part of `rect` along which the mouse picks a value, for
     /// adjustable elements (see [`Element::on_adjust`]) and those
     /// whose parts are picked (see [`Element::on_pick`]).
@@ -463,6 +469,15 @@ pub trait Draw {
     fn is_vertical(&self) -> bool {
         false
     }
+}
+
+/// A replay on a page (see [`Element::replay`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Replay {
+    /// Tells it from the ones before: another number starts another replay.
+    pub number: u64,
+    /// How long it takes.
+    pub length: Duration,
 }
 
 /// A node of the UI tree; see the module docs.
@@ -493,6 +508,8 @@ pub struct Element<Msg> {
     room: Vec<Self>,
     /// See [`Element::scrollable`].
     scroll: Option<Scroll>,
+    /// See [`Element::replay`].
+    replay: Option<Replay>,
     /// See [`Element::key`].
     key: Option<u64>,
     id: WidgetId,
@@ -784,6 +801,19 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the element with a `replay` of what it shows: everything on the
+    /// page goes through it once, from the moment the number is new
+    /// ([`Draw::show_replay`]).
+    ///
+    /// The [`Program`](crate::Program) times it, so the app keeps only the number and
+    /// hears nothing of the end. A replay that is over, or was left out of the tree
+    /// once, does not come back with the same number.
+    #[must_use]
+    pub const fn replay(mut self, replay: Option<Replay>) -> Self {
+        self.replay = replay;
+        self
+    }
+
     /// Returns the element sending `msg` when clicked (or activated with
     /// the keyboard).
     #[must_use]
@@ -1016,6 +1046,25 @@ impl<Msg> Element<Msg> {
             Content::Stack(stack) => {
                 let children = stack.children.iter_mut();
                 children.filter_map(|child| child.advance(time, view)).min()
+            }
+        }
+    }
+
+    /// Returns the replay in the tree; a page has at most one.
+    pub(crate) fn asked_replay(&self) -> Option<Replay> {
+        let mut children = self.children().iter();
+        self.replay
+            .or_else(|| children.find_map(Self::asked_replay))
+    }
+
+    /// Shows everything `at` a part of the replay (see [`Draw::show_replay`]).
+    pub fn show_replay(&mut self, at: Option<f32>) {
+        match &mut self.content {
+            Content::Leaf(draw) => draw.show_replay(at),
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.show_replay(at);
+                }
             }
         }
     }
@@ -1573,6 +1622,7 @@ impl<Msg> Element<Msg> {
             max_width: None,
             room: Vec::new(),
             scroll: None,
+            replay: None,
             key: None,
             id: WidgetId::default(),
             rect: Rect::default(),

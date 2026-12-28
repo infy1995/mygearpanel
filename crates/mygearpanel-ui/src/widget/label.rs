@@ -7,12 +7,13 @@ use crate::theme::{TextRole, Theme};
 
 /// A piece of text whose look comes from its [`TextRole`].
 ///
-/// Long text wraps at the width of its parent.
+/// Long text wraps at the width of its parent, unless it is [`Label::trimmed`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     text: String,
     role: TextRole,
     align: TextAlign,
+    trimmed: bool,
 }
 
 impl Label {
@@ -22,6 +23,7 @@ impl Label {
             text: text.into(),
             role: TextRole::Body,
             align: TextAlign::Start,
+            trimmed: false,
         }
     }
 
@@ -38,17 +40,33 @@ impl Label {
         self.align = align;
         self
     }
+
+    /// Returns the label on one line: what does not fit is cut and ends with an
+    /// ellipsis.
+    #[must_use]
+    pub fn trimmed(mut self) -> Self {
+        self.trimmed = true;
+        self
+    }
 }
 
 impl Draw for Label {
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let style = theme.text_style(self.role);
+        if self.trimmed {
+            let line = text.measure_text(&self.text, &style, f32::INFINITY);
+            return Size::new(line.width.min(available.width), line.height);
+        }
         text.measure_text(&self.text, &style, available.width)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let style = theme.text_style(self.role).aligned(self.align);
-        canvas.text(&self.text, rect, &style);
+        if self.trimmed {
+            canvas.text_trimmed(&self.text, rect, &style);
+        } else {
+            canvas.text(&self.text, rect, &style);
+        }
     }
 }
 
@@ -89,6 +107,21 @@ mod tests {
         let size = measure(&label);
 
         assert_eq!(size, Size::new(28.0, 17.5));
+    }
+
+    #[test]
+    fn label_trimmed_stays_on_one_line() {
+        let long = Label::new("abcd".repeat(100));
+        let wrapped = measure(&Element::<u8>::from(long.clone()));
+
+        let (element, canvas) = render::<u8>(long.trimmed(), Size::new(100.0, 20.0), None);
+
+        assert!(wrapped.height > 17.5);
+        assert_eq!(measure(&element), Size::new(1000.0, 17.5));
+        let [DrawCall::Text { trimmed, .. }] = canvas.calls() else {
+            panic!("unexpected calls: {:?}", canvas.calls());
+        };
+        assert!(trimmed);
     }
 
     #[test]

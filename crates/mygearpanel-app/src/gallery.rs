@@ -13,7 +13,7 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
     Equalizer, HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart,
     MapSign, NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
-    StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
+    StatTile, Steps, Switch, Tabs, Tile, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
@@ -222,6 +222,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
             section("KeyCaps", key_caps()),
+            section("TimeLine", time_lines(strings)),
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
             section("Tiles, SpanRow", span_tiles()),
@@ -610,6 +611,38 @@ fn part_maps() -> Element<Msg> {
             .enabled(false)
             .into(),
     ])
+}
+
+/// Returns a time line in the middle of a replay, one with more keys than rows, an empty
+/// one and a disabled one.
+fn time_lines(strings: &Strings) -> Element<Msg> {
+    let line = |names: &[&str], bars: &[(usize, f32, f32)]| {
+        let names = names.iter().map(|&name| name.to_owned()).collect();
+        let bars = bars.iter().map(|&(row, start, end)| TimeBar {
+            row,
+            time: start..end,
+        });
+        TimeLine::new(names, bars.collect()).others(strings.macro_more_keys)
+    };
+    let copy = line(
+        &["Ctrl", "C", "V"],
+        &[(0, 0.0, 0.55), (1, 0.1, 0.3), (2, 0.75, 1.0)],
+    );
+    let names = ["1", "2", "3", "4", "5", "6", "7"];
+    let typed = (0_u8..14).map(|index| {
+        let start = f32::from(index) / 14.0;
+        (usize::from(index % 7), start, start + 0.05)
+    });
+    let typed = line(&names, &typed.collect::<Vec<_>>());
+    let ends = |line: TimeLine| line.ends("0", (strings.seconds)(570));
+    Element::column(vec![
+        equal_row(vec![ends(copy.clone()).at(0.2).into(), ends(typed).into()]),
+        equal_row(vec![
+            TimeLine::new(Vec::new(), Vec::new()).into(),
+            ends(copy).enabled(false).into(),
+        ]),
+    ])
+    .spacing(Space::L)
 }
 
 /// Returns one key, a long one and two that are pressed together.

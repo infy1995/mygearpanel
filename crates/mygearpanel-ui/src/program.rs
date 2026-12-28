@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{
-    Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, WidgetId,
-    Zoom,
+    Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Replay,
+    WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
@@ -265,6 +265,17 @@ struct Click {
     start: Duration,
 }
 
+/// The longest time between two pictures of a replay. The window may make it longer.
+const REPLAY_PICTURE: Duration = Duration::from_millis(16);
+
+/// A replay that runs (see [`Element::replay`]).
+#[derive(Debug, Clone, Copy)]
+struct RunningReplay {
+    replay: Replay,
+    /// When it began, in [`Program::time`].
+    start: Duration,
+}
+
 /// A model with its update and view functions and the current UI state.
 pub struct Program<Model, Msg> {
     model: Model,
@@ -300,6 +311,10 @@ pub struct Program<Model, Msg> {
     next_picture: Option<Duration>,
     /// The last click on a part of a drawing, while the part is down.
     click: Option<Click>,
+    /// The replay on the page, while it runs.
+    replay: Option<RunningReplay>,
+    /// The number of the last replay that was asked for.
+    last_replay: Option<u64>,
     /// See [`Program::set_animations`].
     shows_animations: bool,
 }
@@ -336,6 +351,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             time: Duration::ZERO,
             next_picture: None,
             click: None,
+            replay: None,
+            last_replay: None,
             shows_animations: true,
         }
     }
@@ -408,7 +425,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let was_active = self.is_pressing();
                 self.cancel_press(text);
                 let had_click = self.end_click();
-                self.drop_draft() || had_click || was_active
+                let had_replay = self.end_replay();
+                self.drop_draft() || had_click || had_replay || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
@@ -638,11 +656,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Says whether Windows shows animations (the default). Without them nothing
-    /// calls [`Program::advance`], so a clicked part must not go down at all.
+    /// calls [`Program::advance`], so a clicked part must not go down at all and no
+    /// replay may begin.
     pub fn set_animations(&mut self, are_shown: bool) {
         self.shows_animations = are_shown;
         if !are_shown {
             self.end_click();
+            self.end_replay();
         }
     }
 
@@ -664,7 +684,46 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let view = Rect::from_origin_size(Point::default(), self.viewport);
         let moving = self.root.advance(self.time, view);
         let click = self.show_click();
-        self.next_picture = moving.into_iter().chain(click).min();
+        let replay = self.show_replay();
+        self.next_picture = moving.into_iter().chain(click).chain(replay).min();
+    }
+
+    /// Begins the replay that the page asks for, if it is a new one, and shows how far
+    /// it is. It ends with its time or when the page does not ask for it any more.
+    /// Returns when its next picture is due.
+    fn show_replay(&mut self) -> Option<Duration> {
+        let asked = self.root.asked_replay();
+        self.replay = self
+            .replay
+            .filter(|running| asked.is_some_and(|asked| asked.number == running.replay.number));
+        if let Some(replay) = asked.filter(|asked| self.last_replay != Some(asked.number)) {
+            self.last_replay = Some(replay.number);
+            self.replay = self.shows_animations.then_some(RunningReplay {
+                replay,
+                start: self.time,
+            });
+        }
+        let running = self.replay?;
+        let over = self.time.saturating_sub(running.start);
+        let left = running.replay.length.saturating_sub(over);
+        if left.is_zero() {
+            self.replay = None;
+            self.root.show_replay(None);
+            return None;
+        }
+        let at = over.as_secs_f32() / running.replay.length.as_secs_f32();
+        self.root.show_replay(Some(at));
+        Some(left.min(REPLAY_PICTURE))
+    }
+
+    /// Ends the replay that runs; returns whether there was one.
+    fn end_replay(&mut self) -> bool {
+        if self.replay.take().is_none() {
+            return false;
+        }
+        self.root.show_replay(None);
+        self.show_picture();
+        true
     }
 
     /// Draws the part of the last click as down until [`CLICK_TIME`] is over or its
@@ -1511,7 +1570,7 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
     use crate::theme::Space;
-    use crate::widget::{MapLights, MapPart, PartMap};
+    use crate::widget::{MapLights, MapPart, PartMap, TimeBar, TimeLine};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Msg {
@@ -3531,6 +3590,147 @@ mod tests {
         click_key(&mut program, &mut text);
 
         assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    /// What [`replay_program`] shows.
+    #[derive(Debug, Default)]
+    struct Replays {
+        number: Option<u64>,
+        /// Turned by other messages.
+        other: u32,
+    }
+
+    /// Something that happens on a page with a replay.
+    #[derive(Debug, Clone, Copy)]
+    enum ReplayMsg {
+        Play(u64),
+        Leave,
+        Other,
+    }
+
+    const REPLAY: Duration = Duration::from_millis(1000);
+
+    /// Returns a program with a key that a replay of a second holds down from 0.25 to
+    /// 0.5, and a time line below it.
+    fn replay_program() -> (Program<Replays, ReplayMsg>, RecordingCanvas) {
+        let view = |replays: &Replays| {
+            let key = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "");
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![key]).replayed([(0, 0.25..0.5)]);
+            let bar = TimeBar {
+                row: 0,
+                time: 0.25..0.5,
+            };
+            let line = TimeLine::new(vec!["A".to_owned()], vec![bar]);
+            Element::column(vec![map.into(), line.into()]).replay(replays.number.map(|number| {
+                Replay {
+                    number,
+                    length: REPLAY,
+                }
+            }))
+        };
+        let update = |replays: &mut Replays, msg| match msg {
+            ReplayMsg::Play(number) => replays.number = Some(number),
+            ReplayMsg::Leave => replays.number = None,
+            ReplayMsg::Other => replays.other += 1,
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(Replays::default(), update, view, Theme::dark());
+        program.resize(Size::new(100.0, 400.0), &mut text);
+        (program, text)
+    }
+
+    /// Returns how far the key is down, and whether a line is on the time line.
+    fn replayed(program: &Program<Replays, ReplayMsg>) -> (f32, bool) {
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let mut calls = canvas.calls().iter();
+        let key = calls.find_map(|call| match call {
+            DrawCall::FillRect { rect, .. } if (rect.height - 98.0).abs() < 0.1 => Some(rect.y),
+            _ => None,
+        });
+        let has_line = calls.any(|call| matches!(call, DrawCall::Line { .. }));
+        (key.unwrap() - 1.0, has_line)
+    }
+
+    #[test]
+    fn program_replays_once_and_needs_no_timer_afterwards() {
+        let (mut program, mut text) = replay_program();
+        assert_eq!(program.next_picture(), None);
+
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+
+        assert_eq!(replayed(&program), (0.0, true));
+        program.advance(millis(300));
+        assert_eq!(replayed(&program), (2.0, true));
+        // The page changes meanwhile, e.g. because the battery was read.
+        program.dispatch(ReplayMsg::Other, &mut text);
+        assert_eq!(replayed(&program), (2.0, true));
+        program.advance(millis(300));
+        assert_eq!(replayed(&program), (0.0, true));
+        let mut took = millis(600);
+        while let Some(next) = program.next_picture() {
+            program.advance(next);
+            took += next;
+        }
+
+        assert_eq!(took, REPLAY);
+        assert_eq!(replayed(&program), (0.0, false));
+        program.dispatch(ReplayMsg::Other, &mut text);
+        assert_eq!(program.next_picture(), None, "the same number is over");
+    }
+
+    #[test]
+    fn program_starts_the_replay_over_for_a_new_number() {
+        let (mut program, mut text) = replay_program();
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+        program.advance(millis(900));
+
+        program.dispatch(ReplayMsg::Play(2), &mut text);
+        program.advance(millis(300));
+
+        assert_eq!(replayed(&program), (2.0, true));
+    }
+
+    #[test]
+    fn program_ends_a_replay_that_left_the_page_for_good() {
+        let (mut program, mut text) = replay_program();
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+        program.advance(millis(300));
+
+        program.dispatch(ReplayMsg::Leave, &mut text);
+
+        assert_eq!(replayed(&program), (0.0, false));
+        assert_eq!(program.next_picture(), None);
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_ends_a_replay_when_the_window_loses_the_focus() {
+        let (mut program, mut text) = replay_program();
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+        program.advance(millis(300));
+
+        assert!(program.handle(InputEvent::FocusLost, &mut text));
+
+        assert_eq!(replayed(&program), (0.0, false));
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_begins_no_replay_without_animations() {
+        let (mut program, mut text) = replay_program();
+        program.set_animations(false);
+
+        program.dispatch(ReplayMsg::Play(1), &mut text);
+        assert_eq!(program.next_picture(), None);
+        program.set_animations(true);
+        program.dispatch(ReplayMsg::Play(2), &mut text);
+        assert!(program.next_picture().is_some());
+        program.set_animations(false);
+
+        assert_eq!(replayed(&program), (0.0, false));
         assert_eq!(program.next_picture(), None);
     }
 }

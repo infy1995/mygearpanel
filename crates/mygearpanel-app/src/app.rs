@@ -47,7 +47,7 @@ use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
-use crate::macros::Macro;
+use crate::macros::{Macro, MacroReplay};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::pair_pick::{PairPick, PairsMsg, ShownPairs};
@@ -300,6 +300,9 @@ pub struct Model {
     /// The same key once its macro is not wanted any more: it was for a profile
     /// that is not in force now.
     pub dropped_recording: Option<(DeviceKey, PartId)>,
+    /// The last replay of a macro that the user asked for. The page shows it only
+    /// while the same macro is in view.
+    pub macro_replay: Option<MacroReplay>,
     /// The keyboard whose page asks before the profile in force is deleted.
     pub asks_delete_profile: Option<DeviceKey>,
     /// Checking for and installing an update.
@@ -2311,18 +2314,19 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             return Effect::None;
         }
         KeysMsg::Record if stored.is_none() => {
-            let config = model.preferences.control_config(device);
-            let part = model.key_editor.part().filter(|&part| {
-                config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro)
-            });
-            // One at a time: the end of a recording is still to come.
-            let (Some(part), None) = (part, model.recording) else {
+            let Some(part) = macro_to_change(model, device, layout) else {
                 return Effect::None;
             };
             model.recording = Some((device, part));
             return Effect::StartRecording(device, part);
         }
-        KeysMsg::Record | KeysMsg::OpenPair(_) => return Effect::None,
+        KeysMsg::Play if stored.is_none() => {
+            if let Some(part) = macro_to_change(model, device, layout) {
+                replay_macro(model, device, part);
+            }
+            return Effect::None;
+        }
+        KeysMsg::Record | KeysMsg::Play | KeysMsg::OpenPair(_) => return Effect::None,
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
@@ -2496,6 +2500,34 @@ fn shown_key_pairs(model: &Model, view: &DeviceView) -> Option<ShownPairs> {
     let most = view.capabilities.key_pairs?;
     let asked = model.asked_keys.of(view.key);
     Some(ShownPairs::new(view.key_pairs.as_ref()?, most, asked))
+}
+
+/// Returns the picked key of `device` if it plays a macro and none is being recorded: the
+/// end of that is still to come.
+fn macro_to_change(
+    model: &Model,
+    device: DeviceKey,
+    layout: &'static KeyboardLayout,
+) -> Option<PartId> {
+    let config = model.preferences.control_config(device);
+    let part = model.key_editor.part()?;
+    let plays = config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro);
+    (plays && model.recording.is_none()).then_some(part)
+}
+
+/// Shows on the page what the macro of `part` of `device` does, from its start.
+fn replay_macro(model: &mut Model, device: DeviceKey, part: PartId) {
+    let mut control = model.preferences.control_config(device);
+    let Some(played) = control.macros.remove(&part) else {
+        return;
+    };
+    let last = model.macro_replay.as_ref();
+    model.macro_replay = Some(MacroReplay {
+        number: last.map_or(0, |last| last.number) + 1,
+        device,
+        part,
+        played,
+    });
 }
 
 /// Keeps the macro `recorded` for `part` of `device`, unless no key was
@@ -2927,6 +2959,7 @@ fn tab_content(
                 control: &control,
                 editor: &model.key_editor,
                 is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
+                replay: model.macro_replay.as_ref(),
                 strings,
             };
             let editor = &model.key_editor;

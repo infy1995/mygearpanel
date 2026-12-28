@@ -38,6 +38,7 @@ mod surface;
 mod switch;
 mod tabs;
 mod tiles;
+mod time_line;
 
 pub use badge::Badge;
 pub use banner::{Banner, BannerTone};
@@ -71,6 +72,7 @@ pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
 pub use tiles::{Tile, Tiles, wide_tiles_width};
+pub use time_line::{TimeBar, TimeLine};
 
 /// Helpers shared by the widget tests.
 #[cfg(test)]

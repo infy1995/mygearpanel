@@ -55,7 +55,7 @@ pub mod theme;
 pub mod widget;
 
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
-pub use element::{Align, Drag, Element, Length, Pick, Zoom};
+pub use element::{Align, Drag, Element, Length, Pick, Replay, Zoom};
 pub use geometry::{Point, Rect, Size};
 pub use hsv::Hsv;
 pub use program::{Cursor, InputEvent, Key, Program, Proxy};

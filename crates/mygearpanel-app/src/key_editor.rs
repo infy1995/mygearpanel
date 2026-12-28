@@ -44,6 +44,8 @@ pub enum KeysMsg {
     Record,
     /// Ends the recording.
     StopRecording,
+    /// Replays the macro of the key being changed on the page. It presses nothing.
+    Play,
 }
 
 /// The key being changed.

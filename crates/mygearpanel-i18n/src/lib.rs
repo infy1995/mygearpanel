@@ -145,9 +145,34 @@ fn decimal(tenths: u32, separator: char) -> String {
     }
 }
 
+/// Returns `millis` in seconds: with two places after `separator`, from ten seconds on
+/// with at most one.
+fn seconds(millis: u32, separator: char) -> String {
+    let hundredths = millis.saturating_add(5) / 10;
+    if hundredths < 1000 {
+        return format!("{}{separator}{:02}", hundredths / 100, hundredths % 100);
+    }
+    decimal(millis.saturating_add(50) / 100, separator)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seconds_get_shorter_as_the_time_gets_longer() {
+        for (millis, expected) in [
+            (0, "0,00"),
+            (30, "0,03"),
+            (574, "0,57"),
+            (9_994, "9,99"),
+            (9_995, "10"),
+            (12_345, "12,3"),
+            (245_000, "245"),
+        ] {
+            assert_eq!(seconds(millis, ','), expected);
+        }
+    }
 
     #[test]
     fn language_from_tag_reads_primary_subtag() {
@@ -266,6 +291,7 @@ mod tests {
                 strings.stop_recording,
                 strings.recording_hint,
                 strings.macro_recording,
+                strings.macro_play,
                 strings.macro_playback,
                 strings.macro_once,
                 strings.macro_while_held,

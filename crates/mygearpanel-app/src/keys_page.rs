@@ -5,6 +5,7 @@
 //! picked there. It is always as tall as its tallest content.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
@@ -22,6 +23,7 @@ use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, keyboard_map, map_part, settings_notice,
 };
+use crate::macro_line::MacroLine;
 use crate::setting_rows::{
     centered, device_page, muted, named_row, short_row, titled_row, warning,
 };
@@ -51,6 +53,18 @@ pub(crate) struct KeysView {
     pub picked: Option<PickedKey>,
     /// The rows of the tallest cards, which always have room.
     pub tallest: Vec<Vec<KeyRow>>,
+}
+
+impl KeysView {
+    /// Returns the macro of the picked part and the number of its replay, while the card
+    /// shows it.
+    fn macro_line(&self) -> Option<(&MacroLine, Option<u64>)> {
+        let mut rows = self.picked.iter().flat_map(|picked| &picked.rows);
+        rows.find_map(|row| match row {
+            KeyRow::Macro { line, replay, .. } => Some((line, *replay)),
+            _ => None,
+        })
+    }
 }
 
 /// How a key on the drawing looks.
@@ -150,8 +164,11 @@ pub(crate) enum KeyRow {
     },
     /// The macro that is played.
     Macro {
-        /// The names of its keys; empty before it is recorded.
-        keys: String,
+        /// What it presses and when; empty before it is recorded.
+        line: MacroLine,
+        /// The number of its replay on the page, once the user asked for one. It goes
+        /// when the replay does not belong to this macro any more.
+        replay: Option<u64>,
         /// How long it plays.
         modes: Vec<KeyOption>,
         /// Whether it keeps its recorded pauses.
@@ -192,7 +209,11 @@ pub(crate) fn keys_tab(
         strings,
     };
     let cards = [page.drawing_card(), page.key_card()];
-    device_page(cards.into(), settings_notice(view, state.app_runs, strings))
+    let replay = keys.macro_line().and_then(|(line, replay)| {
+        let number = replay?;
+        Some(line.replay(number))
+    });
+    device_page(cards.into(), settings_notice(view, state.app_runs, strings)).replay(replay)
 }
 
 /// Everything the cards of the tab are made from.
@@ -237,7 +258,7 @@ impl KeysPage<'_> {
             })
             .collect();
         let map = PickingMap {
-            map: keyboard_map(self.layout, parts),
+            map: keyboard_map(self.layout, parts).replayed(self.sinking()),
             cursor: editor.cursor(),
             has_pick: editor.part().is_some(),
             enabled: self.is_enabled(),
@@ -247,6 +268,13 @@ impl KeysPage<'_> {
             Some(layer) => Card::new().child(self.layer_row(layer)).child(map).into(),
             None => Card::new().child(map).into(),
         }
+    }
+
+    /// Returns the keys that go down when the macro of the picked part is replayed.
+    fn sinking(&self) -> Vec<(usize, Range<f32>)> {
+        let place = |part| key_parts(self.layout).position(|key| key.id == part);
+        let line = self.keys.macro_line().map(|(line, _)| line);
+        line.map_or_default(|line| line.sinking(place).collect())
     }
 
     /// Returns the line that chooses between the layers, with `layer` chosen.
@@ -393,11 +421,13 @@ impl KeysPage<'_> {
             }
             KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
             KeyRow::Macro {
-                keys,
+                line,
                 modes,
                 pauses,
+                ..
             } => vec![
-                self.recording_line(keys),
+                self.recording_line(line),
+                self.time_line(line),
                 named_row(self.strings.macro_playback, self.choices(modes).into()),
                 short_row(self.switch(pauses)),
             ],
@@ -492,35 +522,53 @@ impl KeysPage<'_> {
         lines
     }
 
-    /// Returns the line with the `keys` of a macro that records them again.
-    fn recording_line(&self, keys: &str) -> Element<Msg> {
+    /// Returns the time line of a macro. While it is recorded again there is none to
+    /// show.
+    fn time_line(&self, line: &MacroLine) -> Element<Msg> {
+        let line = if self.keys.is_recording {
+            MacroLine::default().time_line(self.strings)
+        } else {
+            line.time_line(self.strings)
+        };
+        short_row(line.enabled(self.is_enabled()))
+    }
+
+    /// Returns the line with the keys of the macro `line` that replays it or records it
+    /// again.
+    fn recording_line(&self, line: &MacroLine) -> Element<Msg> {
         let strings = self.strings;
-        let keys = if self.keys.is_recording {
-            strings.recording_hint
-        } else if keys.is_empty() {
-            strings.macro_is_empty
-        } else {
-            keys
+        let row = |text: Label, buttons: Vec<Element<Msg>>| {
+            let mut row = vec![Element::from(text).width(Length::Fill)];
+            row.extend(buttons);
+            let row = Element::row(row).spacing(Space::S).width(Length::Fill);
+            short_row(named_row(strings.macro_recording, row))
         };
-        let button = if self.keys.is_recording {
-            Button::primary(strings.stop_recording)
-                .icon(Glyph::STOP)
-                .on_click(Msg::Keys(KeysMsg::StopRecording))
+        let stop = Button::primary(strings.stop_recording)
+            .icon(Glyph::STOP)
+            .on_click(Msg::Keys(KeysMsg::StopRecording));
+        let recording = row(Label::new(strings.recording_hint), vec![stop.into()]);
+        if self.keys.is_recording {
+            return recording;
+        }
+        let keys = if line.is_empty() {
+            strings.macro_is_empty.to_owned()
         } else {
-            let button = Button::secondary(strings.record).icon(Glyph::RECORD);
-            if self.is_enabled() {
-                button.on_click(Msg::Keys(KeysMsg::Record))
-            } else {
-                button
-            }
+            line.keys()
         };
-        let recording = Element::row(vec![
-            Element::from(Label::new(keys)).width(Length::Fill),
-            button.into(),
-        ])
-        .spacing(Space::M)
-        .width(Length::Fill);
-        short_row(named_row(strings.macro_recording, recording))
+        let mut buttons = Vec::new();
+        if self.is_enabled() && !line.is_empty() {
+            let play = Button::secondary(strings.macro_play).icon(Glyph::PLAY);
+            let play = play.on_click(Msg::Keys(KeysMsg::Play));
+            buttons.push(Element::from(play).once_per_press());
+        }
+        let record = Button::secondary(strings.record).icon(Glyph::RECORD);
+        buttons.push(if self.is_enabled() {
+            record.on_click(Msg::Keys(KeysMsg::Record)).into()
+        } else {
+            record.into()
+        });
+        // The hint takes two lines in a small window.
+        row(Label::new(keys).trimmed(), buttons).room_for(vec![recording])
     }
 
     /// Returns the switches for the `shortcuts` that the lock is for.

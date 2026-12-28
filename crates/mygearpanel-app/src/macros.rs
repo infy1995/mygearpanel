@@ -4,11 +4,15 @@
 //! macro is what the user typed, so its `Debug` output shows no keys.
 
 use std::fmt::{self, Write as _};
+use std::ops::Range;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+use mygearpanel_core::PartId;
+
 use crate::control::Output;
 use crate::key_actions::is_key;
+use crate::settings_store::DeviceKey;
 
 /// Most steps of a macro; a key pressed and let go is two.
 pub const MAX_STEPS: usize = 400;
@@ -28,6 +32,22 @@ struct Step {
     is_down: bool,
     /// Time since the step before, in milliseconds.
     pause: u16,
+}
+
+/// One press of a key in a [`Macro`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct MacroPress {
+    /// Virtual-key code.
+    pub code: u16,
+    /// From when it goes down until it goes up, since the start of the macro.
+    pub time: Range<Duration>,
+}
+
+/// Without the key.
+impl fmt::Debug for MacroPress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MacroPress").finish_non_exhaustive()
+    }
 }
 
 /// How long a macro plays.
@@ -76,10 +96,26 @@ impl fmt::Debug for Macro {
 }
 
 impl Macro {
-    /// Returns the virtual-key codes in the order they are pressed.
-    pub fn pressed(&self) -> impl Iterator<Item = u16> {
-        let downs = self.steps.iter().filter(|step| step.is_down);
-        downs.map(|step| step.code)
+    /// Returns every press in the order the keys go down, with the pauses that are
+    /// played: the recorded ones or short ones.
+    #[must_use]
+    pub fn presses(&self) -> Vec<MacroPress> {
+        let mut presses: Vec<MacroPress> = Vec::new();
+        let mut now = Duration::ZERO;
+        for (index, step) in self.steps.iter().enumerate() {
+            if index > 0 {
+                now += self.pause_before(index);
+            }
+            if step.is_down {
+                presses.push(MacroPress {
+                    code: step.code,
+                    time: now..now,
+                });
+            } else if let Some(press) = presses.iter_mut().rfind(|press| press.code == step.code) {
+                press.time.end = now;
+            }
+        }
+        presses
     }
 
     /// Tells whether there is nothing to play.
@@ -178,6 +214,20 @@ fn parse_step(text: &str) -> Option<Step> {
         is_down: text[sign..].starts_with('+'),
         pause,
     })
+}
+
+/// A replay of a macro on the page: it shows what the macro does and presses nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroReplay {
+    /// Tells it from the ones before.
+    pub number: u64,
+    /// The keyboard.
+    pub device: DeviceKey,
+    /// The key that plays the macro.
+    pub part: PartId,
+    /// The macro as it was then. The page shows the replay only while it is still the
+    /// same.
+    pub played: Macro,
 }
 
 /// Records a macro from keys that go down and up.
@@ -331,7 +381,8 @@ mod tests {
     fn macro_text_round_trips_and_leaves_no_key_down() {
         let copied = copy("while_held recorded");
         assert_eq!(copied.to_string().parse(), Ok(copied.clone()));
-        assert_eq!(copied.pressed().collect::<Vec<u16>>(), [CTRL, C]);
+        let codes = copied.presses().into_iter().map(|press| press.code);
+        assert_eq!(codes.collect::<Vec<u16>>(), [CTRL, C]);
 
         for wrong in [
             "",
@@ -349,9 +400,38 @@ mod tests {
 
     #[test]
     fn macro_debug_output_shows_no_keys() {
-        let text = format!("{:?}", copy("once quick"));
+        let copied = copy("once quick");
+        let text = format!("{copied:?} {:?}", copied.presses());
 
         assert!(!text.contains("67") && !text.contains("43"), "{text}");
+    }
+
+    #[test]
+    fn macro_presses_have_the_pauses_that_are_played() {
+        let times = |text: &str| -> Vec<(u16, Duration, Duration)> {
+            let presses = text.parse::<Macro>().unwrap().presses().into_iter();
+            presses
+                .map(|press| (press.code, press.time.start, press.time.end))
+                .collect()
+        };
+
+        // The pause before the first key is not played.
+        assert_eq!(
+            times("once recorded a2+500 43+100 43-50 a2-20"),
+            [
+                (CTRL, millis(0), millis(170)),
+                (C, millis(100), millis(150))
+            ]
+        );
+        assert_eq!(
+            times("once quick a2+500 43+100 43-50 a2-20"),
+            [(CTRL, millis(0), millis(30)), (C, millis(10), millis(20))]
+        );
+        assert_eq!(
+            times("once recorded 43+0 43-50 43+100 43-0"),
+            [(C, millis(0), millis(50)), (C, millis(150), millis(160))]
+        );
+        assert_eq!(times("once quick"), []);
     }
 
     #[test]

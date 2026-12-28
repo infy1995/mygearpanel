@@ -412,8 +412,12 @@ fn render_screenshot(
     } else {
         mygearpanel_win::PictureHeight::Content
     };
+    let mut page = app::view(&model);
+    if let Some(at) = options.sample_devices.and_then(sample::replay_in) {
+        page.show_replay(Some(at));
+    }
     mygearpanel_win::render_to_png(
-        app::view(&model),
+        page,
         &config.theme,
         (options.size.unwrap_or(config.size), picture),
         options.scale,

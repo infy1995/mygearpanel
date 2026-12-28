@@ -451,6 +451,9 @@ pub(crate) const PL: Strings = Strings {
     stop_recording: "Zakończ",
     recording_hint: "Nagrywanie: naciskaj klawisze, a potem kliknij myszą „Zakończ”.",
     macro_recording: "Nagranie",
+    macro_play: "Odtwórz",
+    macro_more_keys,
+    seconds,
     macro_playback: "Odtwarzanie",
     macro_once: "Raz",
     macro_while_held: "Gdy trzymasz",
@@ -769,6 +772,14 @@ fn charge_notice_at(percent: u8) -> String {
 
 fn charged_line(name: &str) -> String {
     format!("{name}: naładowano")
+}
+
+fn macro_more_keys(count: usize) -> String {
+    format!("i jeszcze {count}")
+}
+
+fn seconds(millis: u32) -> String {
+    format!("{} s", crate::seconds(millis, ','))
 }
 
 fn percent_per_hour(tenths: u32) -> String {

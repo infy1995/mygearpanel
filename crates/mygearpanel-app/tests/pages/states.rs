@@ -958,6 +958,16 @@ fn macro_states(language: Language) -> Vec<(&'static str, Model)> {
             ),
         ),
         (
+            "keyboard-macro-replay",
+            keyboard(
+                corsair_keyboard(),
+                macro_steps(vec![
+                    Msg::MacroRecorded(corsair_keyboard().key, G1, long_macro()),
+                    Msg::Keys(KeysMsg::Play),
+                ]),
+            ),
+        ),
+        (
             "keyboard-macro-recorded",
             keyboard(
                 corsair_keyboard(),

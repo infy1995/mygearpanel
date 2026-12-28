@@ -72,6 +72,7 @@ mod keys_page;
 mod light_preview;
 pub mod links;
 pub mod low_battery;
+mod macro_line;
 pub mod macros;
 pub mod mouse_page;
 pub mod oled;
