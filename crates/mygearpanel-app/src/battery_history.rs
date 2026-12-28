@@ -50,6 +50,10 @@ const CLOCK_SLACK: u64 = 60;
 /// smaller one is a level that swings.
 const UNSEEN_CHARGE: u8 = 3;
 
+/// How long the first level after a gap may be wrong: some devices tell an old one
+/// when they wake up or connect, and are asked again only minutes later.
+const FIRST_LEVEL_SECONDS: u64 = 600;
+
 /// How many of the newest points count, so a rate follows what the device does
 /// now.
 const RECENT_POINTS: u32 = 60;
@@ -293,7 +297,34 @@ impl BatteryHistory {
             reading.time = reading.time.max(kept.last().map_or(0, |last| last.time));
             kept.push(reading);
         }
+        correct_first_levels(&mut kept);
         kept
+    }
+}
+
+/// Gives the first readings after every gap the level that followed, if that is so
+/// different that the first one was wrong.
+fn correct_first_levels(readings: &mut [Reading]) {
+    for start in 0..readings.len() {
+        let first = readings[start];
+        if first.used.is_some() {
+            continue;
+        }
+        let mut seconds: u64 = 0;
+        let measured = readings[start + 1..].iter().map_while(|reading| {
+            seconds = seconds.saturating_add(reading.used?);
+            (seconds <= FIRST_LEVEL_SECONDS).then_some(reading.percent)
+        });
+        let changed = measured
+            .enumerate()
+            .find(|&(_, percent)| percent != first.percent);
+        if let Some((count, percent)) = changed
+            && percent.abs_diff(first.percent) >= UNSEEN_CHARGE
+        {
+            for reading in &mut readings[start..=start + count] {
+                reading.percent = percent;
+            }
+        }
     }
 }
 
@@ -1102,6 +1133,22 @@ mod tests {
     }
 
     #[test]
+    fn calendar_drain_counts_a_swinging_level_only_once() {
+        let readings = over_hours(&[
+            (0, 60),
+            (24, 55),
+            (25, 56),
+            (26, 55),
+            (27, 57),
+            (28, 55),
+            (80, 50),
+        ]);
+
+        assert_pace(calendar_drain(&readings, NOW + 80 * HOUR), 10, 80 * HOUR);
+        assert_eq!(cycles(&readings)[0].points, 10);
+    }
+
+    #[test]
     fn calendar_drain_needs_three_days_and_five_points() {
         let now = NOW + 72 * HOUR;
 
@@ -1361,6 +1408,48 @@ mod tests {
 
         assert!((pace.hours_for(4) - 1.0).abs() < 0.2, "{pace:?}");
         assert_pace(drain(&readings, ANY), 6, 31 * HOUR);
+    }
+
+    #[test]
+    fn wrong_first_level_after_a_gap_is_put_right() {
+        let percents = |readings: &[(u8, Option<u64>)]| {
+            let mut history = BatteryHistory::default();
+            for (&(percent, used), time) in readings.iter().zip(NOW..) {
+                let reading = Reading {
+                    time,
+                    used,
+                    ..on_battery(percent, None)
+                };
+                history.add(MOUSE, reading);
+            }
+            let kept = history.of(MOUSE, NOW + 1000);
+            kept.iter()
+                .map(|reading| reading.percent)
+                .collect::<Vec<_>>()
+        };
+
+        for (readings, right) in [
+            (
+                &[(29, Some(60)), (43, None), (58, Some(9)), (59, Some(90))][..],
+                &[29, 58, 58, 59][..],
+            ),
+            // It is asked only now and then, and the cable is pulled in between.
+            (
+                &[(43, None), (43, Some(300)), (58, Some(300))],
+                &[58, 58, 58],
+            ),
+            (
+                &[(90, None), (70, None), (55, None), (70, Some(9))],
+                &[90, 70, 70, 70],
+            ),
+            (&[(61, None), (58, Some(9))], &[58, 58]),
+            // Small changes, slow ones, and those that were measured all the time.
+            (&[(43, None), (45, Some(9))], &[43, 45]),
+            (&[(80, None), (75, Some(601))], &[80, 75]),
+            (&[(43, None), (44, Some(9)), (58, Some(9))], &[43, 44, 58]),
+        ] {
+            assert_eq!(percents(readings), right);
+        }
     }
 
     #[test]
