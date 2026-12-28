@@ -1131,6 +1131,16 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn input(&mut self, hwnd: HWND, event: InputEvent) {
+        let can_click = matches!(
+            event,
+            InputEvent::PointerReleased(_) | InputEvent::Key(_) | InputEvent::KeyRepeat(_)
+        );
+        if can_click {
+            // A click counts from now, not from the last picture, and may need the
+            // next one sooner than the timer that runs.
+            self.move_on(hwnd);
+            self.program.set_animations(shows_animations());
+        }
         if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
         }
@@ -1292,17 +1302,23 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         self.picture_since = (timer != 0).then(Instant::now);
     }
 
+    /// Moves what moves on to now and ends the wait for the next picture; painting
+    /// it starts the timer again. Nothing happens while no timer runs.
+    fn move_on(&mut self, hwnd: HWND) {
+        if let Some(since) = self.picture_since.take() {
+            stop_timer(hwnd, PICTURE_TIMER);
+            self.program.advance(since.elapsed());
+            invalidate(hwnd);
+        }
+    }
+
     /// Handles the messages that make what moves go on, the one that opens a popup
     /// and the one that paints again after a failure. Returns whether `msg` is one of them.
     fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         match msg {
             WM_TIMER if wparam.0 == PICTURE_TIMER => {
                 stop_timer(hwnd, PICTURE_TIMER);
-                // Painting the next picture starts the timer again.
-                if let Some(since) = self.picture_since.take() {
-                    self.program.advance(since.elapsed());
-                    invalidate(hwnd);
-                }
+                self.move_on(hwnd);
                 true
             }
             WM_TIMER if wparam.0 == REPAINT_TIMER => {
@@ -2154,6 +2170,31 @@ mod tests {
 
             // The message loop ends, in case Windows leaves the process.
             message_loop().unwrap();
+        });
+    }
+
+    #[test]
+    fn input_that_can_click_ends_the_wait_for_the_next_picture() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let point = Point::new(5.0, 5.0);
+            let cases = [
+                (InputEvent::PointerMoved(point), false),
+                (InputEvent::PointerReleased(point), true),
+                (InputEvent::Key(Key::Space), true),
+            ];
+            for (event, ends) in cases {
+                // SAFETY: `hwnd` is our window; the test ends before it fires.
+                unsafe { SetTimer(Some(hwnd), PICTURE_TIMER, 60_000, None) };
+                state.picture_since = Some(Instant::now());
+
+                state.input(hwnd, event);
+
+                assert_eq!(state.picture_since.is_none(), ends, "{event:?}");
+                // SAFETY: `hwnd` is our window.
+                let ran = unsafe { KillTimer(Some(hwnd), PICTURE_TIMER) }.is_ok();
+                assert_eq!(ran, !ends, "{event:?}");
+            }
         });
     }
 

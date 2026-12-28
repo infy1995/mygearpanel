@@ -251,6 +251,20 @@ impl Moved {
     }
 }
 
+/// How long a clicked part of a drawing stays down. Under 150 ms also when the
+/// timer of the window is a little late.
+const CLICK_TIME: Duration = Duration::from_millis(120);
+
+/// A part of a drawing that a click or a key took (see [`Draw::clicked_part`]).
+#[derive(Debug, Clone, Copy)]
+struct Click {
+    /// The drawing: every view builds it anew.
+    aim: Aim,
+    part: usize,
+    /// When it was, in [`Program::time`].
+    start: Duration,
+}
+
 /// A model with its update and view functions and the current UI state.
 pub struct Program<Model, Msg> {
     model: Model,
@@ -284,6 +298,10 @@ pub struct Program<Model, Msg> {
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
     next_picture: Option<Duration>,
+    /// The last click on a part of a drawing, while the part is down.
+    click: Option<Click>,
+    /// See [`Program::set_animations`].
+    shows_animations: bool,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -317,6 +335,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             hint: None,
             time: Duration::ZERO,
             next_picture: None,
+            click: None,
+            shows_animations: true,
         }
     }
 
@@ -387,7 +407,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             InputEvent::FocusLost => {
                 let was_active = self.is_pressing();
                 self.cancel_press(text);
-                self.drop_draft() || was_active
+                let had_click = self.end_click();
+                self.drop_draft() || had_click || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
@@ -616,6 +637,15 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         before == Some(HintState::Open)
     }
 
+    /// Says whether Windows shows animations (the default). Without them nothing
+    /// calls [`Program::advance`], so a clicked part must not go down at all.
+    pub fn set_animations(&mut self, are_shown: bool) {
+        self.shows_animations = are_shown;
+        if !are_shown {
+            self.end_click();
+        }
+    }
+
     /// Returns when the next picture of something that moves is due, from the
     /// last one; `None` while nothing in view moves, and no timer is needed.
     pub const fn next_picture(&self) -> Option<Duration> {
@@ -632,7 +662,61 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Brings what moves to the current time.
     fn show_picture(&mut self) {
         let view = Rect::from_origin_size(Point::default(), self.viewport);
-        self.next_picture = self.root.advance(self.time, view);
+        let moving = self.root.advance(self.time, view);
+        let click = self.show_click();
+        self.next_picture = moving.into_iter().chain(click).min();
+    }
+
+    /// Draws the part of the last click as down until [`CLICK_TIME`] is over or its
+    /// drawing is gone, e.g. with its page. Returns how long it stays down.
+    fn show_click(&mut self) -> Option<Duration> {
+        let click = self.click?;
+        let left = CLICK_TIME.saturating_sub(self.time.saturating_sub(click.start));
+        let drawing = self.find_aimed(&click.aim);
+        if let Some(id) = drawing {
+            let part = (!left.is_zero()).then_some(click.part);
+            self.root.set_clicked_part(id, part);
+        }
+        let stays = drawing.is_some() && !left.is_zero();
+        if !stays {
+            self.click = None;
+        }
+        stays.then_some(left)
+    }
+
+    /// Notes that `pick` on element `id` took a part of a drawing, which goes down.
+    fn start_click(&mut self, id: WidgetId, pick: Pick) {
+        let part = self.root.clicked_part(id, pick);
+        let Some((part, element)) = part.zip(self.root.find(id)) else {
+            return;
+        };
+        if !self.shows_animations {
+            return;
+        }
+        let aim = Aim {
+            id,
+            identity: self.root.identity(id),
+            rect: element.rect(),
+        };
+        self.end_click();
+        self.click = Some(Click {
+            aim,
+            part,
+            start: self.time,
+        });
+        self.show_picture();
+    }
+
+    /// Lets the part that is down come back; returns whether there was one.
+    fn end_click(&mut self) -> bool {
+        let Some(click) = self.click.take() else {
+            return false;
+        };
+        if let Some(id) = self.find_aimed(&click.aim) {
+            self.root.set_clicked_part(id, None);
+        }
+        self.show_picture();
+        true
     }
 
     /// Paints the whole window: background, tree and focus ring.
@@ -863,6 +947,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Sends the message for `pick`; returns whether there was one.
     fn pick(&mut self, id: WidgetId, pick: Pick, text: &mut dyn TextMeasure) -> bool {
+        // Before the message: the new view gets the click too.
+        self.start_click(id, pick);
         let msg = self.root.pick(id, pick);
         let has_msg = msg.is_some();
         if let Some(msg) = msg {
@@ -1425,6 +1511,7 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
     use crate::theme::Space;
+    use crate::widget::{MapLights, MapPart, PartMap};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Msg {
@@ -3263,5 +3350,187 @@ mod tests {
                 assert_eq!(sent, expected, "slider {is_slider}, {commit:?}");
             }
         }
+    }
+
+    /// What [`keys_program`] shows.
+    #[derive(Debug, Default)]
+    struct Keys {
+        /// How many picks it was told of; each one adds a line above the drawing.
+        picks: u16,
+        /// A pick turns to another page.
+        turns_pages: bool,
+        enabled: bool,
+        /// Lights that stay as they are for this long.
+        lights: Option<Duration>,
+    }
+
+    /// Returns a program with a drawing of two keys of 100 x 100 side by side, with
+    /// the arrow keys at the first one.
+    fn keys_program(model: Keys) -> (Program<Keys, ()>, RecordingCanvas) {
+        let view = |keys: &Keys| {
+            let key = |x| MapPart::new(Rect::new(x, 0.0, 1.0, 1.0), "");
+            let parts = vec![key(0.0), key(1.0)];
+            let mut map = PartMap::new(Size::new(2.0, 1.0), parts)
+                .cursor(Some(0))
+                .enabled(keys.enabled);
+            if let Some(stay) = keys.lights {
+                let lights = move |_| MapLights {
+                    colors: Vec::new(),
+                    next_in: Some(stay),
+                };
+                map = map.moving(lights);
+            }
+            let above = (0..keys.picks).map(|_| Element::leaf(Block));
+            let mut lines: Vec<_> = above.collect();
+            lines.push(map.on_pick(|_| Some(())).key("map"));
+            let page = if keys.turns_pages { keys.picks } else { 0 };
+            Element::column(lines).key(page)
+        };
+        let update = |keys: &mut Keys, ()| keys.picks += 1;
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(model, update, view, Theme::dark());
+        program.resize(Size::new(200.0, 400.0), &mut text);
+        (program, text)
+    }
+
+    fn enabled_keys() -> Keys {
+        Keys {
+            enabled: true,
+            ..Keys::default()
+        }
+    }
+
+    /// Returns how far the faces of the two keys are below their places.
+    fn sunk(program: &Program<Keys, ()>) -> [f32; 2] {
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let top = program.root().children().last().unwrap().rect().y;
+        let face = |x: f32| {
+            let mut faces = canvas.calls().iter().filter_map(|call| match call {
+                DrawCall::FillRect { rect, .. } if (rect.x - x).abs() < 0.1 => Some(*rect),
+                _ => None,
+            });
+            let face = faces.next_back().unwrap();
+            assert_eq!((face.width, face.height), (98.0, 98.0));
+            face.y - top - 1.0
+        };
+        [face(1.0), face(101.0)]
+    }
+
+    /// Clicks the second key, where it is now.
+    fn click_key(program: &mut Program<Keys, ()>, text: &mut RecordingCanvas) {
+        let map = program.root().children().last().unwrap().rect();
+        let point = Point::new(150.0, map.y + 50.0);
+        program.handle(InputEvent::PointerPressed(point), text);
+        program.handle(InputEvent::PointerReleased(point), text);
+    }
+
+    const fn millis(count: u64) -> Duration {
+        Duration::from_millis(count)
+    }
+
+    #[test]
+    fn program_sinks_a_clicked_key_for_at_most_150_ms() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+
+        click_key(&mut program, &mut text);
+
+        assert_eq!(sunk(&program), [0.0, 2.0]);
+        let back_in = program.next_picture().unwrap();
+        assert!(back_in <= millis(150), "{back_in:?}");
+        program.advance(back_in);
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_sinks_the_key_at_the_arrow_keys_for_space() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+        program.handle(InputEvent::Key(Key::Space), &mut text);
+
+        assert_eq!(sunk(&program), [2.0, 0.0]);
+        program.advance(millis(150));
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn program_starts_over_with_a_second_click() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        click_key(&mut program, &mut text);
+        program.advance(millis(100));
+
+        click_key(&mut program, &mut text);
+        program.advance(millis(100));
+
+        assert_eq!(sunk(&program), [0.0, 2.0]);
+        program.advance(millis(50));
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn program_sinks_no_key_of_a_disabled_drawing() {
+        let (mut program, mut text) = keys_program(Keys::default());
+
+        click_key(&mut program, &mut text);
+
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_drops_the_click_when_the_page_changes() {
+        let (mut program, mut text) = keys_program(Keys {
+            turns_pages: true,
+            ..enabled_keys()
+        });
+
+        click_key(&mut program, &mut text);
+
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_drops_the_click_when_the_window_loses_the_focus() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        click_key(&mut program, &mut text);
+
+        assert!(program.handle(InputEvent::FocusLost, &mut text));
+
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_does_not_let_a_click_wait_for_slow_lights() {
+        let slow = Duration::from_secs(10);
+        let (mut program, mut text) = keys_program(Keys {
+            lights: Some(slow),
+            ..enabled_keys()
+        });
+        assert_eq!(program.next_picture(), Some(slow));
+
+        click_key(&mut program, &mut text);
+
+        let back_in = program.next_picture().unwrap();
+        assert!(back_in <= millis(150), "{back_in:?}");
+        program.advance(back_in);
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), Some(slow));
+    }
+
+    #[test]
+    fn program_sinks_no_key_without_animations() {
+        let (mut program, mut text) = keys_program(enabled_keys());
+        click_key(&mut program, &mut text);
+
+        program.set_animations(false);
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        click_key(&mut program, &mut text);
+
+        assert_eq!(sunk(&program), [0.0, 0.0]);
+        assert_eq!(program.next_picture(), None);
     }
 }

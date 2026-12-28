@@ -2574,6 +2574,8 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
     assert!(!app.shows(strings.effect_wave));
     assert!(app.shows(strings.deselect) && app.shows(strings.undo));
     assert_eq!(app.model().selection.parts().len(), 1);
+    // Once the picked key is up again.
+    app.program.advance(std::time::Duration::from_millis(150));
     assert_eq!(
         app.program.next_picture(),
         None,

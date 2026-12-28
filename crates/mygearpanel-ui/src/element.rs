@@ -438,6 +438,18 @@ pub trait Draw {
         None
     }
 
+    /// Returns the part that `pick` takes with a click or a key, for a drawing whose
+    /// parts go down when that happens.
+    fn clicked_part(&self, pick: Pick) -> Option<usize> {
+        let _ = pick;
+        None
+    }
+
+    /// Draws `part` as clicked down until the next call; `None` lets it come back.
+    fn set_clicked_part(&mut self, part: Option<usize>) {
+        let _ = part;
+    }
+
     /// Returns the part of `rect` along which the mouse picks a value, for
     /// adjustable elements (see [`Element::on_adjust`]) and those
     /// whose parts are picked (see [`Element::on_pick`]).
@@ -1346,6 +1358,29 @@ impl<Msg> Element<Msg> {
     pub fn pick(&self, id: WidgetId, pick: Pick) -> Option<Msg> {
         let on_pick = self.find(id)?.on_pick.as_ref()?;
         on_pick(pick)
+    }
+
+    /// Returns the part of element `id` that `pick` clicks down (see
+    /// [`Draw::clicked_part`]).
+    pub(crate) fn clicked_part(&self, id: WidgetId, pick: Pick) -> Option<usize> {
+        match &self.find(id)?.content {
+            Content::Leaf(draw) => draw.clicked_part(pick),
+            Content::Stack(_) => None,
+        }
+    }
+
+    /// Passes `part` to element `id` (see [`Draw::set_clicked_part`]).
+    pub(crate) fn set_clicked_part(&mut self, id: WidgetId, part: Option<usize>) {
+        let is_wanted = self.id == id;
+        match &mut self.content {
+            Content::Leaf(draw) if is_wanted => draw.set_clicked_part(part),
+            Content::Leaf(_) => {}
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.set_clicked_part(id, part);
+                }
+            }
+        }
     }
 
     /// Returns the message for `zoom` on element `id`, if it can be zoomed and the

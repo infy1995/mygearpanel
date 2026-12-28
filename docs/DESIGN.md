@@ -167,6 +167,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Movement** is for what moves on the device too (a lighting effect on the
   drawing), and for a short answer to what the user just did: at most 400 ms,
   a replay the user asked for at most 1.5 s, and no timer runs afterwards.
+  A key of a drawing to pick on sinks for a moment when it is clicked or picked
+  with Space.
   Never decoration that runs on its own. All of it stops when the page is not
   in view or the window is not active, and there is none when Windows shows no
   animations.

@@ -12,6 +12,9 @@ use crate::theme::{Color, Glyph, TextRole, Theme};
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
 
+/// How far a part that is down sinks, in DIPs.
+const SINK: f32 = 2.0;
+
 /// Size of the dot on a part that was changed, in DIPs.
 const DOT: f32 = 4.0;
 
@@ -279,7 +282,8 @@ pub enum MapPick {
 /// keys move from part to part ([`PartMap::cursor`]). Lit parts
 /// ([`MapPart::light`]) show their colors, also ones that move
 /// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
-/// drawing into a map of what the parts do.
+/// drawing into a map of what the parts do. A part that is picked with a click or
+/// with Space goes down for a moment; [`PartMap::pressed`] holds parts down.
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
@@ -289,6 +293,10 @@ pub struct PartMap {
     cursor: Option<usize>,
     enabled: bool,
     movement: Option<Movement>,
+    /// See [`PartMap::pressed`].
+    pressed: Vec<usize>,
+    /// The part that the last click or key took, while it is down.
+    clicked: Option<usize>,
 }
 
 /// The lights of all parts at one moment.
@@ -322,6 +330,8 @@ impl PartMap {
             cursor: None,
             enabled: true,
             movement: None,
+            pressed: Vec::new(),
+            clicked: None,
         }
     }
 
@@ -362,6 +372,14 @@ impl PartMap {
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Returns the map with the parts at `parts` down, like keys held on the
+    /// device.
+    #[must_use]
+    pub fn pressed(mut self, parts: impl IntoIterator<Item = usize>) -> Self {
+        self.pressed = parts.into_iter().collect();
         self
     }
 
@@ -661,6 +679,27 @@ impl Draw for PartMap {
         lights.next_in
     }
 
+    fn clicked_part(&self, pick: Pick) -> Option<usize> {
+        if !self.enabled {
+            return None;
+        }
+        match pick {
+            Pick::Area(area) => {
+                let spots: Vec<Spot> = self.parts.iter().map(MapPart::spot).collect();
+                match picked_by(area, self.size, &spots)? {
+                    MapPick::Part(part) => Some(part),
+                    MapPick::Frame { .. } | MapPick::Cursor(_) | MapPick::Clear => None,
+                }
+            }
+            Pick::Toggle => self.cursor,
+            Pick::Move(..) | Pick::Clear => None,
+        }
+    }
+
+    fn set_clicked_part(&mut self, part: Option<usize>) {
+        self.clicked = part;
+    }
+
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = available.width.min(theme.metrics.drawing_page_max_width);
         let height = if self.size.width > 0.0 {
@@ -699,17 +738,25 @@ impl Draw for PartMap {
             canvas.stroke_rect(face, radius, stroke);
             screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
         }
+        // Where the cell of a part is now.
+        let cell = |index: usize| {
+            let cell = place(self.parts[index].rect);
+            let is_down = self.clicked == Some(index) || self.pressed.contains(&index);
+            let sink = if is_down { SINK } else { 0.0 };
+            Rect::new(cell.x, cell.y + sink, cell.width, cell.height)
+        };
         // Several could lie side by side and would cover each other.
         let is_alone = self.parts.iter().filter(|part| part.is_filled()).count() == 1;
         let is_lifted = |part: &&MapPart| self.enabled && is_alone && part.is_filled();
         let is_framed = |part: &MapPart| drawn.is_some_and(|drawn| touches(drawn, part.rect));
-        for part in self.parts.iter().filter(|part| !is_lifted(part)) {
-            let face = place(part.rect).inset(GAP, GAP);
+        let parts = || self.parts.iter().enumerate();
+        for (index, part) in parts().filter(|(_, part)| !is_lifted(part)) {
+            let face = cell(index).inset(GAP, GAP);
             self.paint_part(part, (face, scale), is_framed(part), canvas, theme);
         }
         // Last, because it reaches over its neighbors.
-        if let Some(part) = self.parts.iter().find(is_lifted) {
-            let face = place(part.rect).inset(GAP - LIFT, GAP - LIFT);
+        if let Some((index, part)) = parts().find(|(_, part)| is_lifted(part)) {
+            let face = cell(index).inset(GAP - LIFT, GAP - LIFT);
             let edge = face.inset(-LIFT_EDGE, -LIFT_EDGE);
             let radius = match part.shape {
                 Shape::Round => theme.radii.full,
@@ -724,9 +771,9 @@ impl Draw for PartMap {
         }
         let width = theme.metrics.focus_width;
         let cursor = self.cursor.filter(|_| state.focused);
-        if let Some(part) = cursor.and_then(|cursor| self.parts.get(cursor)) {
+        if let Some(cursor) = cursor.filter(|&cursor| cursor < self.parts.len()) {
             canvas.stroke_rect(
-                place(part.rect),
+                cell(cursor),
                 theme.radii.small,
                 Stroke::solid(theme.colors.focus, width),
             );
@@ -1200,5 +1247,45 @@ mod tests {
             call,
             DrawCall::Text { style, .. } if style.size < usual
         )));
+    }
+
+    /// Returns the top of every rectangle that `map` paints.
+    fn tops(map: PartMap) -> Vec<f32> {
+        let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
+        let calls = canvas.calls().iter();
+        let rects = calls.filter_map(|call| match call {
+            DrawCall::FillRect { rect, .. } | DrawCall::StrokeRect { rect, .. } => Some(rect.y),
+            _ => None,
+        });
+        rects.collect()
+    }
+
+    /// Returns how far each rectangle of `after` is below the one of `before`.
+    fn moved(before: PartMap, after: PartMap) -> Vec<f32> {
+        let (before, after) = (tops(before), tops(after));
+        assert_eq!(before.len(), after.len());
+        after
+            .iter()
+            .zip(&before)
+            .map(|(now, was)| now - was)
+            .collect()
+    }
+
+    #[test]
+    fn part_map_draws_every_pressed_part_down() {
+        assert_eq!(moved(map(), map().pressed([0, 2])), [2.0, 0.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn part_map_moves_the_picked_part_down_with_its_lift_and_edge() {
+        let mut map = map();
+        map.parts[1] = map.parts[1].clone().selected(true);
+
+        let by = moved(map.clone(), map.pressed([1]));
+
+        // The three other faces stay; the picked one goes with what is round it.
+        assert_eq!(by[..3], [0.0; 3]);
+        assert!(by.len() > 4, "{by:?}");
+        assert_eq!(by[3..], vec![2.0; by.len() - 3]);
     }
 }
