@@ -200,6 +200,8 @@ pub struct Strings {
     pub backup: &'static str,
     /// Explanation of that card: what the backup is and what is not in it.
     pub backup_help: &'static str,
+    /// More of it for a keyboard: it has no macros.
+    pub backup_help_macros: &'static str,
     /// In that card while there is no backup yet.
     pub backup_none: &'static str,
     /// In that card if the file is of no use.
@@ -252,6 +254,10 @@ pub struct Strings {
     pub backup_unfinished_macros: &'static str,
     /// Why nothing was compared or restored: our copy of the macros cannot be read.
     pub backup_macros_not_known: &'static str,
+    /// Why something was not restored: the device took it, but has something else now.
+    pub backup_not_kept: &'static str,
+    /// Why a curve was not restored: the device has another one than when it was compared.
+    pub backup_curve_changed: &'static str,
     /// A note after the comparison: the backup has the factory reset on a key.
     pub backup_leaves_out_reset: &'static str,
     /// A note after the comparison: the light has one color that nobody knows.
@@ -264,6 +270,10 @@ pub struct Strings {
     pub backup_gets_last_color: &'static str,
     /// The effect in the backup is not known.
     pub backup_unknown_effect: &'static str,
+    /// The curve of the user's own that the app keeps will be the one of the backup.
+    pub backup_lost_curve: &'static str,
+    /// The charging hub is not there, so its lights are left out.
+    pub backup_hub_missing: &'static str,
     /// A value in the backup is not known.
     pub backup_unknown_value: &'static str,
     /// An earlier backup is damaged.

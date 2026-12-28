@@ -102,6 +102,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 }
 
+/// Returns the setting that switches `equalizer` to the user's own curve.
+pub(super) const fn custom_of(equalizer: Equalizer) -> Setting {
+    Setting::Headset(match equalizer {
+        Equalizer::Game => HeadsetSetting::GamePreset(GamePreset::Custom),
+        Equalizer::Mic => HeadsetSetting::MicPreset(MicPreset::Custom),
+    })
+}
+
 /// Returns the equalizer that `setting` switches to the user's own curve.
 pub(crate) const fn equalizer_of_custom(setting: Setting) -> Option<Equalizer> {
     match setting {

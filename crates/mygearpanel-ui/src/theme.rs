@@ -150,6 +150,8 @@ impl Glyph {
     pub const CHEVRON_RIGHT: Self = Self('\u{E76C}');
     /// An arrow pointing left, for going back a page.
     pub const BACK: Self = Self('\u{E72B}');
+    /// Microphone.
+    pub const MIC: Self = Self('\u{E720}');
     /// A crossed-out microphone.
     pub const MIC_OFF: Self = Self('\u{F781}');
     /// A calculator.

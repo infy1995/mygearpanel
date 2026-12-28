@@ -28,6 +28,7 @@
 //! read with the level.
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{AskSchedule, Battery, Connection, Device, Error, Setting};
@@ -777,7 +778,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     asked: Some(self.now),
                     ..next
                 });
-                slot.connected = true;
+                let was_away = !mem::replace(&mut slot.connected, true);
                 slot.lost_since = None;
                 let changed = slot.battery != battery;
                 slot.battery = battery;
@@ -786,6 +787,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.mark_battery_oleds_dirty();
                 }
                 let _ = self.read_kept_settings(index);
+                if was_away {
+                    self.look_for_backup(index);
+                }
                 self.publish();
             }
             // It answers, but not as expected: keep what is known.

@@ -1,9 +1,9 @@
 //! The wireless keyboard with a backup of its settings, in every state that the page tells
-//! about.
+//! about, and the headset with what only a headset has to tell.
 
-use mygearpanel_core::{KeyLayer, SettingKind};
+use mygearpanel_core::{Equalizer, HeadsetSettingKind, HubLight, KeyLayer, SettingKind};
 
-use super::keyboard_with_pairs;
+use super::{headset_with_settings, keyboard_with_pairs};
 use crate::app::{HelpTopic, Msg};
 use crate::devices::{
     BackupState, Comparison, DeviceView, FailureReason, LightNote, RestoreFailure, RestorePart,
@@ -142,9 +142,46 @@ pub(super) fn keyboard(sample: BackupSample) -> DeviceView {
     }
 }
 
+/// Returns the headset with a backup that differs, or after a restore that failed in part.
+pub(super) fn headset(sample: BackupSample) -> DeviceView {
+    let part = |kind| RestorePart::Setting(SettingKind::Headset(kind));
+    let preset = part(HeadsetSettingKind::MicPreset);
+    let wheel = part(HeadsetSettingKind::Wheel);
+    let light = part(HeadsetSettingKind::HubLight(HubLight::First));
+    let curve = RestorePart::Curve(Equalizer::Game);
+    let parts = vec![preset, wheel, light, curve];
+    let state = if sample == BackupSample::Failed {
+        RestoreState::Failed(RestoreFailure {
+            restored: vec![preset, curve],
+            missing: vec![wheel],
+            problem: RestoreProblem::NotKept,
+        })
+    } else {
+        RestoreState::Compared
+    };
+    DeviceView {
+        restore: Some(RestoreView {
+            backup: BackupState::Saved {
+                at: Some(SAVED_AT),
+                parts,
+                follows_damaged: false,
+            },
+            state,
+            found: Comparison {
+                parts: vec![preset, wheel, curve],
+                left_out: vec![light],
+                is_hub_missing: true,
+                lost_curves: vec![Equalizer::Game],
+                ..Comparison::default()
+            },
+        }),
+        ..headset_with_settings()
+    }
+}
+
 /// Returns what the user does to see the card.
 pub(super) fn steps(sample: BackupSample) -> Vec<Msg> {
-    /// The place of the tab "Device".
+    /// The place of the tab "Device", for the keyboard and the headset.
     const DEVICE_TAB: usize = 4;
 
     let help = (sample == BackupSample::Help).then_some(Msg::ToggleHelp(HelpTopic::Backup));

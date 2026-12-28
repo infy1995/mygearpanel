@@ -4,6 +4,10 @@
 //! has seen what differs it is written. Both are one call of the driver for each part and
 //! turn, so that other devices need not wait for all of them. Meanwhile other changes of
 //! the device wait. The file of the backup is only read.
+//!
+//! A device that must be asked tells what it told last, so it is read anew before the first
+//! comparison, and once more after the last write: then every part is compared again. A
+//! setting that another write changed is written once more.
 
 use std::collections::VecDeque;
 use std::io;
@@ -11,11 +15,12 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use mygearpanel_core::{
-    Backup, BackupContents, DeviceInfo, KeyLayer, Setting, SettingKind, StoredColor, StoredEffects,
-    StoredLight, TableOutcome, is_whole_backup,
+    Backup, BackupContents, Device, DeviceInfo, Equalizer, Error, HeadsetSettingKind, KeyLayer,
+    Setting, SettingKind, StoredColor, StoredEffects, StoredLight, TableOutcome, is_whole_backup,
 };
 
 use super::backup::{Backups, ChangeError};
+use super::curve::custom_of;
 use super::stored_light::{complete, remember_color, saved_light};
 use super::stored_tables::Table;
 use super::{Environment, FailedAction, FailureReason, Msg, Worker, is_link_error};
@@ -42,6 +47,8 @@ pub enum RestorePart {
     KeyColors,
     /// A single setting.
     Setting(SettingKind),
+    /// The curve of an equalizer that uses none of the presets.
+    Curve(Equalizer),
 }
 
 /// The backup of a device, and what is being done with it.
@@ -116,6 +123,11 @@ pub struct Comparison {
     pub lost_pairs: usize,
     /// What is special about the light.
     pub light: Option<LightNote>,
+    /// Whether lights stay as they are because their charging hub is not there.
+    pub is_hub_missing: bool,
+    /// The equalizers for which a curve of the user's own is lost: the app keeps only one
+    /// for each, and that will be the one of the backup.
+    pub lost_curves: Vec<Equalizer>,
 }
 
 /// What the user should know about the light of a backup.
@@ -154,13 +166,30 @@ pub enum RestoreProblem {
     UnfinishedMacros,
     /// Our own copy of the macros cannot be read, so nobody knows whether one is.
     MacrosNotKnown,
+    /// The device took a part, but has something else now.
+    NotKept,
+    /// The device has another curve than when it was compared, so that one stays.
+    CurveChanged,
 }
 
 /// One call of the driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
+    /// Read everything anew.
+    Refresh,
     Compare(RestorePart),
     Write(RestorePart),
+    /// Read everything anew and compare all parts, after the last write.
+    Verify,
+}
+
+impl Call {
+    const fn part(self) -> Option<RestorePart> {
+        match self {
+            Self::Compare(part) | Self::Write(part) => Some(part),
+            Self::Refresh | Self::Verify => None,
+        }
+    }
 }
 
 /// The backup of a device in the worker.
@@ -174,10 +203,14 @@ pub(super) struct Restore {
     has_begun: bool,
     /// What the calls found so far.
     found: Comparison,
+    /// The curves that the device had at the last comparison.
+    seen_curves: Vec<(Equalizer, Option<String>)>,
     /// How the parts that were written ended.
     restored: Vec<RestorePart>,
     missing: Vec<RestorePart>,
     problem: Option<RestoreProblem>,
+    /// Whether settings that differed after the last write were written once more.
+    has_corrected: bool,
 }
 
 impl Restore {
@@ -192,9 +225,11 @@ impl Restore {
             calls: VecDeque::new(),
             has_begun: false,
             found: Comparison::default(),
+            seen_curves: Vec::new(),
             restored: Vec::new(),
             missing: Vec::new(),
             problem: None,
+            has_corrected: false,
         }
     }
 
@@ -203,6 +238,7 @@ impl Restore {
         self.has_begun = false;
         self.missing.clear();
         self.problem = None;
+        self.has_corrected = false;
         self.view.state = state;
     }
 
@@ -210,7 +246,7 @@ impl Restore {
     fn show_progress(&mut self) {
         let mut writes = self.calls.iter().filter_map(|call| match call {
             Call::Write(part) => Some(*part),
-            Call::Compare(_) => None,
+            Call::Refresh | Call::Compare(_) | Call::Verify => None,
         });
         if let Some(current) = writes.next() {
             self.view.state = RestoreState::Restoring {
@@ -244,6 +280,33 @@ impl Restore {
         if let RestoreState::Compared | RestoreState::Restored(_) = self.view.state {
             self.view.state = RestoreState::Idle;
         }
+    }
+
+    /// Takes over the parts that `differ` from the backup after the last write.
+    fn follow_check(&mut self, mut differ: Vec<RestorePart>) {
+        self.restored.retain(|part| !differ.contains(part));
+        differ.retain(|part| !self.missing.contains(part));
+        // One setting can change another, whatever the order. A curve is written only once:
+        // another one now would be a new one.
+        let (again, lost): (Vec<_>, Vec<_>) = differ
+            .into_iter()
+            .partition(|part| !self.has_corrected && matches!(part, RestorePart::Setting(_)));
+        if !lost.is_empty() {
+            self.missing.extend(lost);
+            self.problem.get_or_insert(RestoreProblem::NotKept);
+        }
+        if !again.is_empty() {
+            self.has_corrected = true;
+            self.calls.extend(again.into_iter().map(Call::Write));
+            self.calls.push_back(Call::Verify);
+        }
+    }
+
+    /// Returns the curve of `equalizer` in the backup.
+    fn curve(&self, equalizer: Equalizer) -> Option<&str> {
+        let mut curves = self.contents.curves.iter();
+        let (_, curve) = curves.find(|(it, _)| *it == equalizer)?;
+        Some(curve)
     }
 
     /// Returns the value of `kind` in the backup.
@@ -330,12 +393,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         {
             self.look_for_backup(index);
         }
+        let must_be_asked = self
+            .slots
+            .iter()
+            .any(|slot| slot.key == key && slot.must_be_asked());
         let Some(restore) = self.restores.get_mut(&key) else {
             return;
         };
         if !restore.calls.is_empty() {
             return;
         }
+        // What is missing may be old by now: the user could change the device since then, and
+        // see it told anew what is lost. So such a device is compared again first.
+        let is_retry = matches!(restore.view.state, RestoreState::Failed(_));
+        let task = match task {
+            RestoreTask::Restore if must_be_asked && is_retry => RestoreTask::Compare,
+            task => task,
+        };
         let missing = match &restore.view.state {
             RestoreState::Compared => restore.view.found.parts.as_slice(),
             RestoreState::Failed(failure) => &failure.missing,
@@ -348,7 +422,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.publish();
                     return;
                 };
-                let calls: Vec<Call> = parts.iter().copied().map(Call::Compare).collect();
+                let first = must_be_asked.then_some(Call::Refresh);
+                let calls = parts.iter().copied().map(Call::Compare);
+                let calls: Vec<Call> = first.into_iter().chain(calls).collect();
                 restore.found = Comparison::default();
                 restore.view.found = Comparison::default();
                 restore.restored.clear();
@@ -356,7 +432,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             RestoreTask::Restore if missing.is_empty() => return,
             RestoreTask::Restore => {
-                let calls: Vec<Call> = missing.iter().copied().map(Call::Write).collect();
+                let last = must_be_asked.then_some(Call::Verify);
+                let calls = missing.iter().copied().map(Call::Write);
+                let calls: Vec<Call> = calls.chain(last).collect();
                 restore.begin(calls.into_iter(), RestoreState::Idle);
                 restore.show_progress();
             }
@@ -429,16 +507,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         restore.calls.pop_front();
         match (call, &result) {
-            (Call::Compare(_), Ok(())) => {}
+            (Call::Refresh | Call::Compare(_) | Call::Verify, Ok(())) => {}
             (Call::Write(part), Ok(())) => restore.restored.push(part),
-            (Call::Compare(_), Err(_)) => restore.calls.clear(),
+            (Call::Refresh | Call::Compare(_) | Call::Verify, Err(_)) => restore.calls.clear(),
             (Call::Write(part), Err(error)) => {
                 restore.missing.push(part);
                 if !can_go_on(error) {
-                    let left = restore.calls.drain(..).map(|call| match call {
-                        Call::Compare(part) | Call::Write(part) => part,
-                    });
-                    restore.missing.extend(left);
+                    let left = restore.calls.drain(..);
+                    restore.missing.extend(left.filter_map(Call::part));
                 }
             }
         }
@@ -446,6 +522,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             restore.problem.get_or_insert(match error {
                 RestoreError::UnfinishedMacros => RestoreProblem::UnfinishedMacros,
                 RestoreError::MacrosNotKnown => RestoreProblem::MacrosNotKnown,
+                RestoreError::Change(ChangeError::ChangedMeanwhile)
+                    if matches!(call, Call::Write(RestorePart::Curve(_))) =>
+                {
+                    RestoreProblem::CurveChanged
+                }
                 RestoreError::Change(error) => RestoreProblem::Device(error.reason()),
             });
         }
@@ -470,8 +551,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 })?;
         }
         match call {
-            Call::Compare(part) => {
-                let result = self.compare_part(index, part);
+            Call::Write(part) => self.write_part(index, part)?,
+            Call::Refresh | Call::Compare(_) | Call::Verify => {
+                let result = match call {
+                    Call::Refresh => self.read_anew(index),
+                    Call::Verify => self.check_all_parts(index),
+                    Call::Compare(part) | Call::Write(part) => self.compare_part(index, part),
+                };
                 if let Err(ChangeError::Device(error)) = &result
                     && is_link_error(error)
                     && self.can_have_been_asked(index)
@@ -480,9 +566,53 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 result?;
             }
-            Call::Write(part) => self.write_part(index, part)?,
         }
         Ok(())
+    }
+
+    /// Reads all settings of the device in slot `index` anew, also for its page.
+    fn read_anew(&mut self, index: usize) -> Result<(), ChangeError> {
+        self.ask_patiently(index, |device| device.refresh())?;
+        Ok(self.read_kept_settings(index)?)
+    }
+
+    /// Asks the device in slot `index`, once more after a timeout. One that is asleep then
+    /// and reports when it wakes up is asked once.
+    fn ask_patiently<T>(
+        &mut self,
+        index: usize,
+        mut ask: impl FnMut(&mut dyn Device) -> mygearpanel_core::Result<T>,
+    ) -> mygearpanel_core::Result<T> {
+        let slot = &mut self.slots[index];
+        let is_tried_once = slot.reports_waking();
+        let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
+        match ask(device.as_mut()) {
+            Err(Error::Timeout) if !is_tried_once => ask(device.as_mut()),
+            result => result,
+        }
+    }
+
+    /// Compares every part of the backup with what the device in slot `index` holds after
+    /// the last write: a write can change something else too, and so can another computer.
+    fn check_all_parts(&mut self, index: usize) -> Result<(), ChangeError> {
+        self.read_anew(index)?;
+        let key = self.slots[index].key;
+        let Some(restore) = self.restores.get_mut(&key) else {
+            return Ok(());
+        };
+        let parts = parts_of(&restore.contents);
+        // What the user was told before the restore stays.
+        let told = std::mem::take(&mut restore.found);
+        let result = parts
+            .into_iter()
+            .try_for_each(|part| self.compare_part(index, part));
+        if let Some(restore) = self.restores.get_mut(&key) {
+            let found = std::mem::replace(&mut restore.found, told);
+            if result.is_ok() {
+                restore.follow_check(found.parts);
+            }
+        }
+        result
     }
 
     /// Compares `part` of the backup with what the device in slot `index` holds now.
@@ -522,6 +652,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 };
                 match restore.setting(kind) {
                     None => (false, true),
+                    Some(_) if now.is_none() && is_hub_light(kind) => {
+                        found.is_hub_missing = true;
+                        (false, true)
+                    }
                     Some(Setting::StoredLight(saved)) => {
                         let lighting = self.slots[index].capabilities.lighting;
                         let effects = lighting.and_then(|lighting| lighting.stored);
@@ -554,6 +688,24 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     }
                     Some(saved) => (now != Some(saved), false),
                 }
+            }
+            RestorePart::Curve(equalizer) => {
+                let Some(saved) = restore.curve(equalizer).map(ToOwned::to_owned) else {
+                    return Ok(());
+                };
+                let now = self.ask_patiently(index, |device| device.custom_curve(equalizer))?;
+                let differs = now.as_deref() != Some(&saved);
+                let kept = self.store.custom_curve(key, equalizer);
+                let is_other = |curve: &str| curve != saved;
+                // Also a part of a curve that broke off: it could be a new one by now.
+                if differs && (now.as_deref().is_some_and(is_other) || kept.is_some_and(is_other)) {
+                    found.lost_curves.push(equalizer);
+                }
+                if let Some(restore) = self.restores.get_mut(&key) {
+                    restore.seen_curves.retain(|(it, _)| *it != equalizer);
+                    restore.seen_curves.push((equalizer, now));
+                }
+                (differs, false)
             }
         };
         if differs {
@@ -627,7 +779,57 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 result
             }
+            RestorePart::Curve(equalizer) => {
+                let Some(curve) = restore.curve(equalizer).map(ToOwned::to_owned) else {
+                    return Ok(());
+                };
+                let setting = custom_of(equalizer);
+                let result = self.send_curve(index, equalizer, curve);
+                match &result {
+                    Ok(()) => self.follow_taken_setting(index, setting, setting),
+                    Err(ChangeError::Device(error)) => self.follow_failed_setting(index, error),
+                    Err(_) => {}
+                }
+                result
+            }
         }
+    }
+
+    /// Makes `equalizer` of the device in slot `index` use `curve` of the backup, which
+    /// takes the place of the one that the app keeps for it.
+    fn send_curve(
+        &mut self,
+        index: usize,
+        equalizer: Equalizer,
+        curve: String,
+    ) -> Result<(), ChangeError> {
+        let setting = custom_of(equalizer);
+        self.check_access(index, setting.kind())?;
+        self.save_backup(index)?;
+        // Without an answer now the kept curve stays.
+        let now = self.ask_patiently(index, |device| device.custom_curve(equalizer))?;
+        let key = self.slots[index].key;
+        let seen = self
+            .restores
+            .get(&key)
+            .into_iter()
+            .flat_map(|restore| &restore.seen_curves)
+            .find(|(it, _)| *it == equalizer);
+        // The user was told only of the one that was there at the comparison.
+        if now.is_some_and(|now| now != curve && seen != Some(&(equalizer, Some(now)))) {
+            return Err(ChangeError::ChangedMeanwhile);
+        }
+        let is_new = self.store.set_custom_curve(key, equalizer, curve);
+        // From here on the device may have only a part of it, also after a crash.
+        if self.store.set_curve_unfinished(key, equalizer, true) || is_new {
+            self.save_now();
+        }
+        let result = self.send_checked(index, setting);
+        // A damaged curve was not sent.
+        if matches!(result, Ok(()) | Err(Error::InvalidValue { .. })) {
+            self.finish_curve(index, setting);
+        }
+        Ok(result?)
     }
 }
 
@@ -661,6 +863,11 @@ impl From<mygearpanel_core::Error> for RestoreError {
     }
 }
 
+/// Tells whether `kind` is a light of a charging hub, which can be somewhere else.
+const fn is_hub_light(kind: SettingKind) -> bool {
+    matches!(kind, SettingKind::Headset(HeadsetSettingKind::HubLight(_)))
+}
+
 /// Tells whether the next part can be written after one that failed with `error`: the
 /// device is there and refused only this one.
 const fn can_go_on(error: &RestoreError) -> bool {
@@ -674,7 +881,7 @@ const fn can_go_on(error: &RestoreError) -> bool {
 }
 
 /// Returns the parts of `contents` in the order in which they are put back: the light
-/// comes last, as the driver lists it.
+/// comes last of the settings, as the driver lists it, and then the curves.
 fn parts_of(contents: &BackupContents) -> Vec<RestorePart> {
     let keys = contents
         .keys
@@ -685,7 +892,9 @@ fn parts_of(contents: &BackupContents) -> Vec<RestorePart> {
     let settings = settings.map(Setting::kind);
     let settings = contents.unknown.iter().copied().chain(settings);
     let settings = settings.map(RestorePart::Setting);
-    keys.chain(colors).chain(settings).collect()
+    let curves = contents.curves.iter();
+    let curves = curves.map(|(equalizer, _)| RestorePart::Curve(*equalizer));
+    keys.chain(colors).chain(settings).chain(curves).collect()
 }
 
 /// Returns the light `saved` in a backup of the device `key` with what the backup lacks

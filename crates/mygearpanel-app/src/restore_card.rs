@@ -4,7 +4,7 @@
 //! The parts of the backup keep their places from the first look until all are back; only
 //! what stands at each of them changes. So nothing moves while the device is being written.
 
-use mygearpanel_core::{HeadsetSettingKind, KeyLayer, SettingKind};
+use mygearpanel_core::{DeviceKind, Equalizer, HeadsetSettingKind, KeyLayer, SettingKind};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{Button, Card, Icon, IconTone, Label};
@@ -118,7 +118,12 @@ pub(crate) fn restore_card(
                 saved(view, restore, *at, parts, damaged, strings)
             }
         });
-    Some(with_help(card, HelpTopic::Backup, strings.backup_help, help).into())
+    let mut text = strings.backup_help.to_owned();
+    if view.info.kind == DeviceKind::Keyboard {
+        text.push(' ');
+        text.push_str(strings.backup_help_macros);
+    }
+    Some(with_help(card, HelpTopic::Backup, text, help).into())
 }
 
 /// Returns what the card shows of a backup with `parts` that was saved `at` that time, with
@@ -201,6 +206,12 @@ const fn name_of(part: RestorePart, strings: &Strings) -> (Glyph, &'static str) 
         RestorePart::Setting(SettingKind::Sleep) => (Glyph::OFF, strings.sleep),
         RestorePart::Setting(SettingKind::Debounce) => (Glyph::TARGET, strings.debounce),
         RestorePart::Setting(SettingKind::Headset(kind)) => name_of_headset(kind, strings),
+        RestorePart::Curve(Equalizer::Game) => {
+            name_of_headset(HeadsetSettingKind::GamePreset, strings)
+        }
+        RestorePart::Curve(Equalizer::Mic) => {
+            name_of_headset(HeadsetSettingKind::MicPreset, strings)
+        }
         RestorePart::Setting(_) => (Glyph::SETTINGS, strings.device),
     }
 }
@@ -208,7 +219,7 @@ const fn name_of(part: RestorePart, strings: &Strings) -> (Glyph, &'static str) 
 const fn name_of_headset(kind: HeadsetSettingKind, strings: &Strings) -> (Glyph, &'static str) {
     match tab_of(kind) {
         DeviceTab::Sound => (Glyph::VOLUME, strings.sound),
-        DeviceTab::Microphone => (Glyph::HEADSET, strings.microphone),
+        DeviceTab::Microphone => (Glyph::MIC, strings.microphone),
         DeviceTab::Controls => (Glyph::TURN, strings.controls),
         _ => (Glyph::SETTINGS, strings.device),
     }
@@ -243,10 +254,14 @@ fn notes(restore: &RestoreView, strings: &Strings) -> Vec<String> {
     let found = &restore.found;
     let counted = |count: usize, text: fn(usize) -> String| (count > 0).then(|| text(count));
     let told = |applies: bool, text: &str| applies.then(|| text.to_owned());
-    // The light has its own notes, and one of the keys comes from what was counted.
+    // The light has its own notes, and one of the keys comes from what was counted. Without
+    // its hub nobody knows whether the backup has an unknown value for its lights.
     let is_unknown = |part: &RestorePart| match part {
+        RestorePart::Setting(SettingKind::Headset(HeadsetSettingKind::HubLight(_))) => {
+            !found.is_hub_missing
+        }
         RestorePart::Setting(kind) => *kind != SettingKind::StoredLight,
-        RestorePart::Keys(_) | RestorePart::KeyColors => false,
+        RestorePart::Keys(_) | RestorePart::KeyColors | RestorePart::Curve(_) => false,
     };
     let light = found.light.map(|note| match note {
         LightNote::ColorNotCompared => strings.backup_hides_color,
@@ -260,6 +275,8 @@ fn notes(restore: &RestoreView, strings: &Strings) -> Vec<String> {
         counted(found.lost_macros, strings.backup_lost_macros),
         counted(found.lost_pairs, strings.backup_lost_pairs),
         told(found.leaves_out_reset, strings.backup_leaves_out_reset),
+        told(!found.lost_curves.is_empty(), strings.backup_lost_curve),
+        told(found.is_hub_missing, strings.backup_hub_missing),
         told(
             found.left_out.iter().any(is_unknown),
             strings.backup_unknown_value,
@@ -310,6 +327,8 @@ fn outcome(restore: &RestoreView, has_exceptions: bool, strings: &Strings) -> El
                 RestoreProblem::Device(reason) => reason_text(reason, strings),
                 RestoreProblem::UnfinishedMacros => strings.backup_unfinished_macros,
                 RestoreProblem::MacrosNotKnown => strings.backup_macros_not_known,
+                RestoreProblem::NotKept => strings.backup_not_kept,
+                RestoreProblem::CurveChanged => strings.backup_curve_changed,
             };
             warning(&format!("{what} {reason}"))
         }

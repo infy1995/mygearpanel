@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-use crate::{DeviceInfo, Error, KeyColors, KeyLayer, Result, Setting, SettingKind};
+use crate::{DeviceInfo, Equalizer, Error, KeyColors, KeyLayer, Result, Setting, SettingKind};
 
 /// The last line of a whole backup.
 const LAST_LINE: &str = "end";
@@ -109,6 +109,9 @@ pub struct BackupContents {
     pub keys: Vec<(KeyLayer, KeyTable)>,
     /// The colors of the keys.
     pub key_colors: Option<KeyColors>,
+    /// The curves of the equalizers that use none of the presets, each for
+    /// [`Device::set_custom_curve`](crate::Device::set_custom_curve).
+    pub curves: Vec<(Equalizer, String)>,
 }
 
 /// What all keys do on one layer, in the form of the device. Only its driver can read it.

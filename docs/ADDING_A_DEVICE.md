@@ -199,7 +199,8 @@ set again, return it from `Device::backup` (and `true` from `Device::has_backup`
 app saves it to a file before the first change. Write into the protocol notes what is
 not in it. To let the user put it back, return `true` from `Device::can_restore` and
 implement `Device::decode_backup`; for a device with tables of keys also
-`Device::compare_keys` and `Device::restore_keys`. The card and the worker need nothing
+`Device::compare_keys` and `Device::restore_keys`. A curve of the user's own goes into
+`BackupContents::curves`, in the form of `Device::custom_curve`. The card and the worker need nothing
 more. Never write a block as it was read: what the user stored since then, such as macros,
 must stay, and a factory reset must never come back.
 

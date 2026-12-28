@@ -65,6 +65,7 @@ pub(crate) fn decode_backup(backup: &Backup) -> Result<BackupContents> {
             (KeyLayer::WithFn, KeyTable(contents_of(fn_keys)?.to_vec())),
         ],
         key_colors: Some(decode_key_colors(contents_of(key_colors)?)?),
+        curves: Vec::new(),
     })
 }
 

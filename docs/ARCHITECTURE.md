@@ -246,7 +246,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the rest for every such device: one part per turn, first only to compare, then to write
     what differs, through the same functions as a change that the user makes. Other changes
     of that device wait meanwhile. A part that fails leaves the later ones for "Try again";
-    one that only the device refused does not stop them. When the app exits, no further part
+    one that only the device refused does not stop them. A device that must be asked is read
+    anew before the comparison and after the last write, and what it did not keep is written once more and then told.
+    "Try again" compares it anew first, so that nothing newer is replaced without a word.
+    A curve of an equalizer (`BackupContents::curves`) goes back last, and first into
+    `settings.ini`, marked as unfinished. When the app exits, no further part
     begins. The file is only read. `restore_card.rs` shows it on the tab "Device", the same
     for all devices.
     The curve that a user made on a headset without room for one goes into `settings.ini`

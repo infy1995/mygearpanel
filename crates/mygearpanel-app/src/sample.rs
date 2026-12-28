@@ -221,13 +221,16 @@ pub enum SampleState {
     KeyboardKeysHeld,
     /// The same keyboard with Pause picked and its macro in this state.
     KeyboardStoredMacro(StoredMacroState),
+    /// The headset with a backup that differs, whose curve replaces a kept one and whose
+    /// charging hub is not there; or after a restore of which one part was not kept.
+    HeadsetBackup(BackupSample),
     /// The keyboard of `KeyboardSnapTap` with a backup of its settings.
     KeyboardBackup(BackupSample),
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 92] = [
+    pub const ALL: [Self; 94] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -308,6 +311,8 @@ impl SampleState {
         Self::KeyboardStoredMacro(StoredMacroState::Finishing),
         Self::KeyboardStoredMacro(StoredMacroState::UnfinishedRemoval),
         Self::KeyboardStoredMacro(StoredMacroState::Unclear),
+        Self::HeadsetBackup(BackupSample::Differs),
+        Self::HeadsetBackup(BackupSample::Failed),
         Self::KeyboardBackup(BackupSample::None),
         Self::KeyboardBackup(BackupSample::Damaged),
         Self::KeyboardBackup(BackupSample::Saved),
@@ -384,6 +389,8 @@ impl SampleState {
             Self::KeyboardKeysReset => "keyboard-keys-reset",
             Self::KeyboardKeysHeld => "keyboard-keys-held",
             Self::KeyboardStoredMacro(state) => state.name(),
+            Self::HeadsetBackup(BackupSample::Failed) => "headset-backup-failed",
+            Self::HeadsetBackup(_) => "headset-backup-differs",
             Self::KeyboardBackup(sample) => sample.name(),
         }
     }
@@ -557,6 +564,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardKeysHeld => return vec![keyboard_with_stored_keys()],
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
         SampleState::KeyboardStoredMacro(state) => return vec![stored_macros::keyboard(state)],
+        SampleState::HeadsetBackup(sample) => return vec![backups::headset(sample)],
         SampleState::KeyboardBackup(sample) => return vec![backups::keyboard(sample)],
     }
     vec![mouse]
@@ -588,14 +596,14 @@ fn keyboard_with_own_shortcut() -> DeviceView {
 /// devices of [`devices_in`] were found.
 #[must_use]
 pub fn steps_in(state: SampleState) -> Vec<Msg> {
-    if state == SampleState::KeyboardOneColor {
-        return oled_steps();
-    }
-    if state == SampleState::StartBlocked {
-        return vec![Msg::ShowPage(Page::Settings), Msg::StartBlocked(true)];
-    }
-    if state == SampleState::Failure {
-        return vec![failed_change()];
+    match state {
+        SampleState::KeyboardOneColor => return oled_steps(),
+        SampleState::StartBlocked => return blocked_start_steps(),
+        SampleState::Failure => return vec![failed_change()],
+        SampleState::KeyboardBackup(it) | SampleState::HeadsetBackup(it) => {
+            return backups::steps(it);
+        }
+        _ => {}
     }
     let key = keyboard_with_settings().key;
     let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
@@ -679,7 +687,6 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardKeysFnLock => return keys_steps(KeyLayer::WithFn, Some(KEY_WIN)),
         SampleState::KeyboardKeysReset => return keys_steps(KeyLayer::WithFn, Some(KEY_DELETE)),
         SampleState::KeyboardStoredMacro(state) => return stored_macros::steps(state),
-        SampleState::KeyboardBackup(sample) => return backups::steps(sample),
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
         _ => {
@@ -826,6 +833,11 @@ fn battery_past(view: &DeviceView) -> Option<Msg> {
         now: NOW + since * HOUR,
         readings,
     }))
+}
+
+/// Opens the settings after Windows refused to start the app with it.
+fn blocked_start_steps() -> Vec<Msg> {
+    vec![Msg::ShowPage(Page::Settings), Msg::StartBlocked(true)]
 }
 
 /// Returns the steps to live stats on the screen of the keyboard with one color.

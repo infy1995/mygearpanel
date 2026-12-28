@@ -158,3 +158,29 @@ fn headset_with_a_backup_gets_the_same_card() {
     };
     assert!(has_card(&headset));
 }
+
+#[test]
+fn card_of_a_headset_tells_of_its_curve_and_its_hub_but_not_of_macros() {
+    let en = Language::English.strings();
+    let with_help = |view: &DeviceView, tab| {
+        let mut app = app_with(view, tab);
+        app.worker(Msg::ToggleHelp(HelpTopic::Backup));
+        app.effects();
+        app
+    };
+    let headset = devices_in(SampleState::HeadsetBackup(BackupSample::Differs)).remove(0);
+    let app = with_help(&headset, DEVICE_TAB);
+
+    assert_eq!(tasks(&app), [RestoreTask::Restore, RestoreTask::Close]);
+    assert!(app.shows(en.backup_lost_curve) && app.shows(en.backup_hub_missing));
+    // The light of a missing hub is no unknown value.
+    assert!(!app.shows(en.backup_unknown_value));
+    assert!(app.shows(en.backup_help));
+    let both = format!("{} {}", en.backup_help, en.backup_help_macros);
+    assert!(with_help(&keyboard(BackupSample::Saved), DEVICE_TAB).shows(&both));
+
+    let failed = devices_in(SampleState::HeadsetBackup(BackupSample::Failed)).remove(0);
+    let app = app_with(&failed, DEVICE_TAB);
+    let text = format!("{} {}", en.backup_not_restored, en.backup_not_kept);
+    assert!(app.shows(&text));
+}

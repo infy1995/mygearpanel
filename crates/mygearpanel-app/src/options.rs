@@ -323,6 +323,7 @@ mod tests {
                  keyboard-stored-macro-finishing, \
                  keyboard-stored-macro-unfinished-removal, \
                  keyboard-stored-macro-unclear, \
+                 headset-backup-differs, headset-backup-failed, \
                  keyboard-backup-none, keyboard-backup-damaged, keyboard-backup, \
                  keyboard-backup-help, keyboard-backup-comparing, \
                  keyboard-backup-differs, keyboard-backup-left-out, keyboard-backup-same, \

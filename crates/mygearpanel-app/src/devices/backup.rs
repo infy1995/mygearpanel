@@ -165,8 +165,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if slot.kept.is_none() {
             return Ok(());
         }
+        let is_asked_twice = slot.must_be_asked();
         let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
-        if self.backups.save(slot.key, device.as_mut())? {
+        let result = match self.backups.save(slot.key, device.as_mut()) {
+            Err(ChangeError::Device(Error::Timeout)) if is_asked_twice => {
+                self.backups.save(slot.key, device.as_mut())
+            }
+            result => result,
+        };
+        if result? {
             let name = &slot.info.name;
             self.log.note(|| format!("backup of {name}: saved"));
             self.look_for_backup(index);
