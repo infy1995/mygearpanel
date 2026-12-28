@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Device, Error, KeyChange, KeyLayer, KeyMacro, KeyUsage, KeyWork, MacroEvent, MacroId,
+    Device, Error, KeyChange, KeyLayer, KeyMacro, KeyTable, KeyUsage, KeyWork, MacroEvent, MacroId,
     MacroPlay, MacroSlot, MacroState, PartId, Result, StoredWork, TableOutcome, Transport,
 };
 use mygearpanel_sonix::{Link, SonixKeyboard};
@@ -1009,4 +1009,80 @@ fn keyboard_that_waits_is_sent_nothing_about_macros() {
     ));
     assert!(matches!(keyboard.remove_macros(), Err(Error::Timeout)));
     assert_eq!(transport.take_requests(), []);
+}
+
+/// Returns a keyboard on `link` where G plays a macro, and a table of a backup in which G
+/// types itself, F1 is the mute key and another key played a macro.
+fn before_restore(link: Link) -> Result<(SonixKeyboard<BoardTransport>, BoardTransport, KeyTable)> {
+    let (keyboard, transport) = connect(link)?;
+    transport.put_macros(&macros(&[(5, 0, 3)]));
+    let mut table = transport.block(READ_KEYS);
+    for (position, record) in [
+        (G_POSITION, [0x02, 0, 0x0A, 0]),
+        (F1_POSITION, [0x03, 0xE2, 0, 0]),
+        (87, [0x06, 9, 0, 0]),
+    ] {
+        table[position * 4..][..4].copy_from_slice(&record);
+    }
+    for command in [READ_KEYS, READ_FN_KEYS] {
+        transport.put(command, G_POSITION, [0x06, 5, 0, 0]);
+    }
+    transport.take_requests();
+    Ok((keyboard, transport, KeyTable(table)))
+}
+
+#[test]
+fn restored_keys_leave_the_macros_alone() {
+    for (link, layer) in LINKS
+        .into_iter()
+        .flat_map(|it| LAYERS.map(|layer| (it, layer)))
+    {
+        let (mut keyboard, transport, table) = before_restore(link).unwrap();
+        let macros_before = transport.block(READ_MACROS);
+
+        let changes = keyboard.compare_keys(layer, &table).unwrap();
+
+        assert!(!has_written(&transport.take_requests()));
+        assert_eq!((changes.kept_macros, changes.lost_macros), (1, 1));
+        // F1 with Fn is fixed.
+        let is_plain = layer == KeyLayer::Plain;
+        assert_eq!(changes.changed, if is_plain { 2 } else { 1 });
+
+        keyboard.restore_keys(layer, &table).unwrap();
+
+        let requests = transport.take_requests();
+        assert!(requests.iter().all(|&(it, _)| it != WRITE_MACROS));
+        assert_eq!(transport.block(READ_MACROS), macros_before);
+        let command = if is_plain { READ_KEYS } else { READ_FN_KEYS };
+        let stored = transport.block(command);
+        assert_eq!(stored[G_POSITION * 4..][..4], [0x06, 5, 0, 0]);
+        assert_ne!(stored[87 * 4], 0x06);
+        assert_eq!(keyboard.compare_keys(layer, &table).unwrap().changed, 0);
+    }
+}
+
+#[test]
+fn restore_of_the_keys_that_breaks_off_anywhere_can_be_done_again() {
+    for offset in (0..512).step_by(24) {
+        for falls_silent in [false, true] {
+            let (mut keyboard, transport, table) = before_restore(Link::Receiver).unwrap();
+            transport.keep_only_whole_blocks();
+            transport.script(Script {
+                missed: Some((WRITE_KEYS, offset, 3)),
+                falls_silent,
+                ..Script::default()
+            });
+
+            let result = keyboard.restore_keys(KeyLayer::Plain, &table);
+
+            assert_eq!(result.is_err(), falls_silent, "{offset}");
+            transport.wake();
+            if falls_silent {
+                keyboard.restore_keys(KeyLayer::Plain, &table).unwrap();
+            }
+            transport.restart();
+            let changes = keyboard.compare_keys(KeyLayer::Plain, &table).unwrap();
+            assert_eq!(changes.changed, 0, "{offset}");
+        }
+    }
 }

@@ -199,7 +199,7 @@ pub(crate) fn check_change(change: &KeyChange) -> Result<()> {
     if !has_part(part) {
         return Err(no_part(part));
     }
-    if ONIONITE_KEYS.fixed.contains(&(layer, part)) {
+    if is_fixed(layer, part) {
         return Err(Error::Protocol {
             message: format!("part 0x{:02x} cannot be changed on {layer:?}", part.0),
         });
@@ -274,7 +274,7 @@ const fn default_works(layer: KeyLayer) -> &'static [(PartId, KeyWork)] {
 
 /// Returns the record that makes `key` do what it does from the factory on `layer`. The
 /// key with the reset gets the record that types itself.
-fn default_record(layer: KeyLayer, key: PartId) -> Record {
+pub(crate) fn default_record(layer: KeyLayer, key: PartId) -> Record {
     let mut works = default_works(layer).iter().chain(&MEDIA_KEYS);
     match works.find(|(part, _)| *part == key) {
         Some(&(_, work)) => encode_work(work),
@@ -283,12 +283,23 @@ fn default_record(layer: KeyLayer, key: PartId) -> Record {
     }
 }
 
+/// Tells whether `record` makes `key` reset the keyboard on `layer`, as it does from the
+/// factory. An empty record does it too.
+pub(crate) fn is_factory_reset(layer: KeyLayer, key: PartId, record: Record) -> bool {
+    let has_factory_reset = layer == KeyLayer::WithFn && key == DELETE;
+    has_factory_reset && [EMPTY, RESET].contains(&record)
+}
+
+/// Tells whether what `key` does on `layer` is never changed.
+pub(crate) fn is_fixed(layer: KeyLayer, key: PartId) -> bool {
+    ONIONITE_KEYS.fixed.contains(&(layer, key))
+}
+
 /// Returns what `record`, at the position of `key` in the table of `layer`, says. A
 /// record of a pair is not known here.
 // an empty one: only zeros, what the key does from the factory
 fn decode_work(layer: KeyLayer, key: PartId, record: Record) -> StoredWork {
-    let has_factory_reset = layer == KeyLayer::WithFn && key == DELETE;
-    if record == RESET || (record == EMPTY && has_factory_reset) {
+    if record == RESET || is_factory_reset(layer, key, record) {
         StoredWork::Reset
     } else if record == EMPTY || record == default_record(layer, key) {
         StoredWork::Default

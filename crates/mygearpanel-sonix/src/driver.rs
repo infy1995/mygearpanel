@@ -9,11 +9,12 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    AskSchedule, Battery, BrightnessControl, Capabilities, Connection, DebounceLevel, Device,
-    DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyWork,
-    KeyboardLayout, LightingCapabilities, MacroId, MacroSlot, MacroState, MacroWriteError, PartId,
-    Result, Setting, SettingKind, StoredColor, StoredKeys, StoredLight, StoredMacros, StoredWork,
-    TableOutcome, Transport, WaitHandle, backup_text,
+    AskSchedule, Backup, BackupContents, Battery, BrightnessControl, Capabilities, Connection,
+    DebounceLevel, Device, DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair,
+    KeyPairs, KeyTable, KeyTableChanges, KeyWork, KeyboardLayout, LightingCapabilities, MacroId,
+    MacroSlot, MacroState, MacroWriteError, PartId, Result, Setting, SettingKind, StoredColor,
+    StoredKeys, StoredLight, StoredMacros, StoredWork, TableOutcome, Transport, WaitHandle,
+    backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
@@ -28,6 +29,7 @@ use crate::protocol::{
     encode_write_macros, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };
 use crate::records::{self, check_no_new_reset, first_difference, macro_records};
+use crate::restore::{BACKUP_BLOCKS, decode_backup, with_table};
 use crate::stored_keys::{
     ONIONITE_KEYS, block_of, check_change, decode_stored_keys, with_key_change, without_macros,
 };
@@ -68,16 +70,6 @@ pub(crate) const SUPPORTED_SETTINGS: &[SettingKind] = &[
 ];
 /// How the error for a keyboard that is not in the table of models starts.
 const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
-
-/// The blocks in a backup and their names there, in this order. The device info
-/// is not one of them: nothing in it can be changed.
-const BACKUP_BLOCKS: [(&str, Block); 5] = [
-    ("settings", Block::Settings),
-    ("lighting", Block::Lighting),
-    ("keys", Block::Keys),
-    ("fn-keys", Block::FnKeys),
-    ("key-colors", Block::KeyColors),
-];
 
 /// A Sonix keyboard, behind its receiver or on the cable.
 ///
@@ -319,6 +311,26 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn has_backup(&self) -> bool {
         true
+    }
+
+    fn can_restore(&self) -> bool {
+        true
+    }
+
+    fn decode_backup(&self, backup: &Backup) -> Result<BackupContents> {
+        decode_backup(backup)
+    }
+
+    fn compare_keys(&mut self, layer: KeyLayer, table: &KeyTable) -> Result<KeyTableChanges> {
+        let current = self.awake_channel()?.read_block(block_of(layer), TRIES)?;
+        with_table(layer, &current, table).map(|(_, changes)| changes)
+    }
+
+    fn restore_keys(&mut self, layer: KeyLayer, table: &KeyTable) -> Result<()> {
+        self.change_table(block_of(layer), None, true, |current| {
+            with_table(layer, current, table).map(|(wanted, _)| Some(wanted))
+        })?;
+        Ok(())
     }
 
     fn key_colors(&mut self) -> Result<KeyColors> {

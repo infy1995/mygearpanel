@@ -19,6 +19,7 @@ mod macros;
 mod models;
 mod protocol;
 mod records;
+mod restore;
 mod stored_keys;
 
 pub use bluetooth::BluetoothKeyboard;

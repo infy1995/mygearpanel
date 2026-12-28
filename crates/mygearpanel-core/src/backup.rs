@@ -2,11 +2,12 @@
 //!
 //! The first line names the format, its version and the device. Then comes one
 //! line per block: its name and its contents in hexadecimal digits. The last line
-//! is `end`, so a file that was cut off can be told from a whole one.
+//! is `end`, so a file that was cut off can be told from a whole one. [`Backup`] is such a
+//! text that was read again, to put back what is in it.
 
 use std::fmt::Write;
 
-use crate::DeviceInfo;
+use crate::{DeviceInfo, Error, KeyColors, KeyLayer, Result, Setting, SettingKind};
 
 /// The last line of a whole backup.
 const LAST_LINE: &str = "end";
@@ -41,6 +42,115 @@ pub fn is_whole_backup(content: &[u8], info: &DeviceInfo) -> bool {
             && lines.next() == Some(first_line(info).as_str())
             && lines.next_back() == Some(LAST_LINE)
     })
+}
+
+/// The blocks of a backup that was read from a file. What is in them, only the driver
+/// knows ([`Device::decode_backup`](crate::Device::decode_backup)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backup {
+    /// The name of each block and its contents, in the order of the file.
+    blocks: Vec<(String, Vec<u8>)>,
+}
+
+impl Backup {
+    /// Reads `content`, a whole backup of the device `info`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if it is not one from its first line to its last, if a
+    /// line between them is not a block, or if a block is there twice.
+    pub fn parse(content: &[u8], info: &DeviceInfo) -> Result<Self> {
+        if !is_whole_backup(content, info) {
+            return Err(damaged("it is not a whole backup of this model"));
+        }
+        let text = std::str::from_utf8(content).unwrap_or_default();
+        let mut blocks: Vec<(String, Vec<u8>)> = Vec::new();
+        // The first line and the last one were checked.
+        let lines = text.lines().skip(1).take_while(|line| *line != LAST_LINE);
+        for line in lines {
+            let block = line.split_once(' ');
+            let block = block.and_then(|(name, digits)| Some((name, bytes_of(digits)?)));
+            let (name, contents) = block.ok_or_else(|| damaged("a line is not a block"))?;
+            if blocks.iter().any(|(other, _)| other == name) {
+                return Err(damaged("a block is there twice"));
+            }
+            blocks.push((name.to_owned(), contents));
+        }
+        // An end in the middle would leave out the blocks after it.
+        if text.lines().count() != blocks.len() + 2 {
+            return Err(damaged("it ends in the middle"));
+        }
+        Ok(Self { blocks })
+    }
+
+    /// Returns the contents of the block `name`, or `None` if it is not there.
+    #[must_use]
+    pub fn block(&self, name: &str) -> Option<&[u8]> {
+        let block = self.blocks.iter().find(|(other, _)| other == name);
+        block.map(|(_, contents)| contents.as_slice())
+    }
+
+    /// Returns the names of all blocks.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.blocks.iter().map(|(name, _)| name.as_str())
+    }
+}
+
+/// What a backup holds that can be put back, each in the form that a change of it takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackupContents {
+    /// Single settings. What the device cannot tell is unknown in them too, such as the
+    /// [color of a light](crate::StoredColor::Unknown).
+    pub settings: Vec<Setting>,
+    /// The settings that have a value in the backup that is not known, so they cannot be
+    /// put back.
+    pub unknown: Vec<SettingKind>,
+    /// What the keys do, for [`Device::restore_keys`](crate::Device::restore_keys).
+    pub keys: Vec<(KeyLayer, KeyTable)>,
+    /// The colors of the keys.
+    pub key_colors: Option<KeyColors>,
+}
+
+/// What all keys do on one layer, in the form of the device. Only its driver can read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyTable(pub Vec<u8>);
+
+/// What a [`KeyTable`] would change in a keyboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyTableChanges {
+    /// How many keys would do something else.
+    pub changed: usize,
+    /// How many keys play a macro now and keep it, although the table has other work.
+    pub kept_macros: usize,
+    /// How many keys play a macro in the table and get their default: a table does not
+    /// hold the macros.
+    pub lost_macros: usize,
+    /// How many keys get their default because the other key of their pair in the table
+    /// plays a macro now.
+    pub lost_pairs: usize,
+    /// Whether the table has the factory reset on its key, which does something else now
+    /// and keeps that.
+    pub leaves_out_reset: bool,
+}
+
+/// Returns the bytes that `digits`, two for each, stand for, or `None` if they do not.
+fn bytes_of(digits: &str) -> Option<Vec<u8>> {
+    let (pairs, []) = digits.as_bytes().as_chunks::<2>() else {
+        return None;
+    };
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let bytes = pairs.iter().map(|&[high, low]| {
+        let byte = digit(high)? * 16 + digit(low)?;
+        u8::try_from(byte).ok()
+    });
+    bytes.collect()
+}
+
+/// Returns the error for a backup that cannot be used because of `reason`.
+fn damaged(reason: &str) -> Error {
+    Error::Protocol {
+        message: format!("the backup cannot be used: {reason}"),
+    }
 }
 
 /// Returns the first line of a backup of the device `info`.
@@ -90,6 +200,43 @@ mod tests {
         assert_eq!(text, "mygearpanel-headset-backup 1 0c45:80cc\nend\n");
         assert!(is_whole_backup(text.as_bytes(), &headset));
         assert!(!is_whole_backup(text.as_bytes(), &info(0x80CC)));
+    }
+
+    #[test]
+    fn backup_that_was_written_is_read_again() {
+        let blocks = [("settings", vec![0x00, 0xAB]), ("keys", vec![0x0C])];
+        let text = backup_text(&info(0x80CC), &blocks);
+
+        let backup = Backup::parse(text.as_bytes(), &info(0x80CC)).unwrap();
+
+        assert_eq!(backup.names().collect::<Vec<_>>(), ["settings", "keys"]);
+        assert_eq!(backup.block("settings"), Some(&[0x00, 0xAB][..]));
+        assert_eq!(backup.block("keys"), Some(&[0x0C][..]));
+        assert_eq!(backup.block("lighting"), None);
+    }
+
+    #[test]
+    fn backup_with_anything_wrong_in_it_is_not_read() {
+        let first = "mygearpanel-keyboard-backup 1 0c45:80cc";
+        for lines in [
+            "keys 0\n",
+            "keys 0g\n",
+            "keys +1\n",
+            "keys é\n",
+            "keys\n",
+            "\n",
+            "keys 00\nkeys 00\n",
+            "keys 00\nend\nsettings 00\n",
+        ] {
+            let text = format!("{first}\n{lines}end\n");
+
+            let result = Backup::parse(text.as_bytes(), &info(0x80CC));
+
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{lines:?}");
+        }
+        let text = backup_text(&info(0x80CC), &[("keys", vec![0x0C])]);
+        assert!(Backup::parse(text.as_bytes(), &info(0x80CD)).is_err());
+        assert!(Backup::parse(&text.as_bytes()[..text.len() - 1], &info(0x80CC)).is_err());
     }
 
     #[test]

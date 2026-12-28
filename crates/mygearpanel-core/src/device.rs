@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use crate::{
-    Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyChange, KeyColors,
-    KeyLayer, KeyPair, KeyPairs, KeyboardLayout, MacroSlot, MacroWriteError, PartId, Result,
-    Setting, SettingKind, StoredKeys, StoredMacros, WaitHandle,
+    Backup, BackupContents, Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent,
+    KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyboardLayout,
+    MacroSlot, MacroWriteError, PartId, Result, Setting, SettingKind, StoredKeys, StoredMacros,
+    WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -326,6 +327,48 @@ pub trait Device {
         false
     }
 
+    /// Tells whether what a backup holds can be put back: with [`Self::decode_backup`], and
+    /// for the keys [`Self::restore_keys`]. The default is `false`.
+    fn can_restore(&self) -> bool {
+        false
+    }
+
+    /// Returns what `backup`, a text of [`Self::backup`], holds, without asking the device.
+    /// A value that the driver does not know is only named (`BackupContents::unknown`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if it is not such a text, or if the device
+    /// [cannot restore](Self::can_restore) one, which is the default.
+    fn decode_backup(&self, _backup: &Backup) -> Result<BackupContents> {
+        Err(no_restore())
+    }
+
+    /// Reads what the keys do on `layer` and returns what [`Self::restore_keys`] would
+    /// change now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if `table` is not one of this device, or if the device
+    /// cannot restore one, which is the default. Returns a transport/protocol error if
+    /// talking to it fails.
+    fn compare_keys(&mut self, _layer: KeyLayer, _table: &KeyTable) -> Result<KeyTableChanges> {
+        Err(no_restore())
+    }
+
+    /// Makes the keys do on `layer` what they do in `table`, but for those that play a
+    /// macro now, and never with the factory reset ([`KeyTableChanges`]). The keys are read
+    /// again first. They are written also if nothing would change: a write that broke off
+    /// can look finished.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::compare_keys`]. If talking to the device fails, it
+    /// may have taken a part.
+    fn restore_keys(&mut self, _layer: KeyLayer, _table: &KeyTable) -> Result<()> {
+        Err(no_restore())
+    }
+
     /// Returns what a keyboard looks like, for the drawing on its page, or
     /// `None` if that is not known. One with a [`Self::computer_control`] always
     /// has it. The default is `None`.
@@ -610,6 +653,13 @@ pub trait Device {
     /// the driver is connected itself. The default is `false`.
     fn is_waiting(&self) -> bool {
         false
+    }
+}
+
+/// Returns the error of a device that takes no backup back.
+fn no_restore() -> Error {
+    Error::Protocol {
+        message: "the device cannot restore a backup".to_owned(),
     }
 }
 

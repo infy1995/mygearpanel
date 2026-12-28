@@ -45,7 +45,7 @@ mod stored_keys;
 mod stored_light;
 mod transport;
 
-pub use backup::{backup_text, is_whole_backup};
+pub use backup::{Backup, BackupContents, KeyTable, KeyTableChanges, backup_text, is_whole_backup};
 pub use battery::Battery;
 pub use capabilities::{
     BrightnessControl, Capabilities, DpiRange, DpiSegment, EqualizerPresets, EqualizerSpec,

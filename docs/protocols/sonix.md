@@ -536,6 +536,14 @@ the first one, and leaves out the levels of the first 15 seconds.
   colors are saved.
 - **A backup holds the blocks as they are read**, without the device info. So the
   lighting in it must be changed before a write, like every lighting block that was read.
+- **A backup goes back as single changes, never as the blocks that were read.** The sleep
+  time, the debounce level and the light are changed like a choice of the user. In the two
+  tables of keys a key that plays a macro keeps it, because its macro would stay behind
+  unseen, and a pair with such a key does not come back. A key that played a macro in the
+  backup gets its default: the backup has no macros. The factory reset is not written here
+  either, so Del with Fn stays as it is if the backup has the reset there. Keys that are
+  fixed and positions without a key stay as they are. A table is written whole also if it
+  reads as wanted, because a write that broke off can look finished.
 - **After a lighting write** the mode, compared through the first table in "Lighting", must
   be as written, and while the light is on the brightness too. Rainbow, speed and
   direction are compared only for an effect that has them in the table of effects: whether the
