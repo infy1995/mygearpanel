@@ -410,15 +410,15 @@ still to be done by hand.
     for the night, and nothing is drawn while MyGearPanel was closed or the computer
     slept without noticing it. Move the mouse over the chart: the time and the level
     follow it, also at both ends. Charge it with the tab open: the line gets green
-    with a bolt, "Last charge" says today afterwards, and after
+    with a bolt, "Last charge or swap" says today afterwards, and after
     about five percent of charging the hours until it is full show. Before about five
     percent of use the card says "Not enough data yet" and counts them, also when
     MyGearPanel was closed in between; then it tells the hours. Compare them
     with how long it really lasts. Choose another polling rate, or on a keyboard another
     brightness: it starts to count anew, and with the old value the hours are back. After three days of
     use the card says until which day the battery lasts, and a dashed line goes on after
-    "Now". Charge it once with MyGearPanel closed: "From charge to charge" begins a new
-    line. Do the same with a headset, and note what it reports when it is full and still
+    "Now". Charge it once with MyGearPanel closed: "How long the battery lasted" begins a
+    new line, and so it does when you put a full battery into a headset that takes another one. Do the same with a headset, and note what it reports when it is full and still
     on the cable.
 44. **SteelSeries Arctis Nova 7 Wireless.** With the transmitter plugged in and
     the headset switched off, start MyGearPanel: the headset appears in the

@@ -1245,6 +1245,24 @@ mod tests {
     }
 
     #[test]
+    fn swapped_battery_begins_a_new_cycle_and_is_no_use() {
+        // A headset whose battery is taken out while it is nearly empty.
+        let mut readings = falling(30, 10, 2);
+        let before = drain(&readings, ANY);
+        readings.push(on_battery(98, None));
+        readings.push(on_battery(97, Some(2)));
+
+        assert_eq!(levels(&readings), [(30, 20), (98, 97)]);
+        let charge = last_charge(&readings).map(|charge| charge.percent);
+        assert_eq!(charge, Some(98));
+        let after = drain(&readings, ANY);
+        assert_eq!(
+            after.map(|pace| pace.hours_for(1)),
+            before.map(|pace| pace.hours_for(1))
+        );
+    }
+
+    #[test]
     fn cycle_adds_up_its_use_and_tells_whether_some_is_missing() {
         let mut readings = falling(80, 20, 2);
         let use_of = |readings: &[Reading]| {

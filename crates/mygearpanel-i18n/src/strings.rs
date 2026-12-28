@@ -651,7 +651,7 @@ pub struct Strings {
     pub not_measured: &'static str,
     /// In the chart, a level that is expected: "about 35%".
     pub about_level: fn(f32) -> String,
-    /// Name of the day of the last charge: "Last charge".
+    /// Name of the day of the last charge, or of a full battery put in: "Last charge or swap".
     pub last_charge: &'static str,
     /// The day of the last charge (today, a weekday or a date) and the level
     /// then: "Tuesday, to 100%".
@@ -697,7 +697,8 @@ pub struct Strings {
     /// Last line of the tray icon's tooltip when it has no room for every
     /// device, with how many are left out: "+2 more".
     pub tray_more: fn(usize) -> String,
-    /// Title of the card with how long each charge lasted: "From charge to charge".
+    /// Title of the card with how long each charge lasted: "How long the battery
+    /// lasted".
     pub charge_cycles: &'static str,
     /// Since when one of them lasts, with a day: "Since 24 Dec".
     pub since: fn(&str) -> String,
