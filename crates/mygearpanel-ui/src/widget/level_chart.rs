@@ -104,8 +104,8 @@ impl LevelChart {
         self
     }
 
-    /// Puts now, called `name`, at `along` (0.0 to 1.0) instead of the right end.
-    /// Its name is always there.
+    /// Puts now, called `name`, at `along` (0.0 to 1.0). Its name is always there, and
+    /// a level that reaches it gets a dot. Without it the chart shows another time.
     #[must_use]
     pub fn now(mut self, along: f32, name: impl Into<String>) -> Self {
         self.now = Some((along, name.into()));
@@ -254,7 +254,9 @@ impl LevelChart {
         let Some((line, points)) = self.lines.last() else {
             return;
         };
-        let now = self.now.as_ref().map_or(1.0, |(along, _)| *along);
+        let Some(&(now, _)) = self.now.as_ref() else {
+            return;
+        };
         let Some(&last) = points.last().filter(|point| point.along >= now) else {
             return;
         };
@@ -345,6 +347,10 @@ impl Draw for LevelChart {
         if let Some(pointer) = state.pointer {
             self.paint_readout(plot, pointer.x, canvas, theme);
         }
+    }
+
+    fn track(&self, rect: Rect, _theme: &Theme) -> Rect {
+        plot_in(rect)
     }
 }
 
@@ -593,8 +599,8 @@ mod tests {
     fn level_chart_marks_the_newest_level_only_when_it_is_from_now() {
         let theme = Theme::dark();
         for (end, now, is_marked) in [
-            (1.0, None, true),
-            (0.8, None, false),
+            (1.0, None, false),
+            (1.0, Some(1.0), true),
             (0.8, Some(0.8), true),
             (0.7, Some(0.8), false),
         ] {
@@ -617,6 +623,15 @@ mod tests {
             assert_eq!(dot.is_some(), is_marked, "{end} {now:?}");
             assert!(dot.is_none_or(|x| (x - 32.0 - 200.0 * end).abs() < 0.01));
         }
+    }
+
+    #[test]
+    fn level_chart_is_dragged_along_its_lines() {
+        let rect = Rect::new(10.0, 0.0, 236.0, 232.0);
+
+        let track = LevelChart::new().track(rect, &Theme::dark());
+
+        assert_eq!(track, Rect::new(42.0, 8.0, 200.0, 200.0));
     }
 
     #[test]
