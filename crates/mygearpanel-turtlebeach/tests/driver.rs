@@ -8,8 +8,9 @@ mod tests {
     use std::time::Duration;
 
     use mygearpanel_core::{
-        Band, Battery, Device, Equalizer, Error, Gain, GamePreset, HeadsetSetting,
-        HeadsetSettingKind, HubLight, Level, Result, Setting, SettingKind, Transport, WaitHandle,
+        Backup, BackupContents, Band, Battery, Device, Equalizer, Error, Gain, GamePreset,
+        HeadsetSetting, HeadsetSettingKind, HubLight, Level, Result, Setting, SettingKind,
+        Transport, WaitHandle,
     };
     use mygearpanel_turtlebeach::{MODELS, TurtleBeachHeadset, find_headsets_noting};
 
@@ -651,7 +652,7 @@ mod tests {
 
         let curve = headset.custom_curve(Equalizer::Game).unwrap();
 
-        assert_eq!(curve.as_deref(), Some("60,45,-11,0,0,0,0,0,0,-90"));
+        assert_eq!(curve.as_deref(), Some("60,45,-10,0,0,0,0,0,0,-90"));
         assert_eq!(link.take_requests(), ["AQG"]);
     }
 
@@ -747,6 +748,249 @@ mod tests {
             link.take_requests(),
             ["AQG", r#"{"0x1220":"10"}"#, r#"{"0x1230":"20"}"#]
         );
+    }
+
+    /// Returns a headset that gives every setting, with this game equalizer.
+    fn whole_link(preset: u8, gains: [i8; 10]) -> Link {
+        let link = Link::new();
+        link.set_record("AQG", &game_record(preset, gains));
+        let mic = game_record(2, [0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+        link.set_record("AQM", &mic.replace("\"12", "\"13"));
+        link
+    }
+
+    fn decode(headset: &TurtleBeachHeadset<Link>, text: &str) -> Result<BackupContents> {
+        headset.decode_backup(&Backup::parse(text.as_bytes(), headset.info())?)
+    }
+
+    #[test]
+    fn backup_holds_every_setting_that_can_be_written_and_nothing_else() {
+        let link = whole_link(1, [0; 10]);
+        let mut headset = link.driver();
+
+        let text = headset.backup().unwrap().unwrap();
+
+        // No name (`220`), no battery, no mute (`600`) and no microphone level (`610`).
+        let expected = "\
+mygearpanel-headset-backup 1 10f5:2287
+280 0001
+2e0 0001
+620 0000
+700 0000
+710 0000
+720 0000
+730 0000
+740 0046
+750 0000
+760 0064
+a20 0002
+b20 0000
+1210 0001
+1310 0002
+1220 0000
+1230 0000
+1240 0000
+1250 0000
+1260 0000
+1270 0000
+1280 0000
+1290 0000
+12a0 0000
+12b0 0000
+1320 0000
+1330 0000
+1340 0005
+1350 0000
+1360 0000
+1370 0000
+1380 0000
+1390 0000
+13a0 0000
+13b0 0000
+401 0033
+402 0064
+end
+";
+        assert_eq!(text, expected);
+        assert!(headset.has_backup() && headset.can_restore());
+    }
+
+    #[test]
+    fn backup_is_read_back_as_settings_in_the_order_of_the_driver() {
+        let mut headset = whole_link(1, [0; 10]).driver();
+        let text = headset.backup().unwrap().unwrap();
+
+        let contents = decode(&headset, &text).unwrap();
+
+        // A preset brings its bands with it.
+        assert_eq!(contents.settings.len(), 16);
+        assert_eq!(contents.curves, []);
+        assert_eq!(contents.unknown, []);
+        let kinds: Vec<SettingKind> = contents.settings.iter().map(Setting::kind).collect();
+        let mut order = headset.supported_settings().to_vec();
+        order.retain(|kind| kinds.contains(kind));
+        assert_eq!(kinds, order);
+        for setting in contents.settings {
+            assert_eq!(headset.read(setting.kind()).unwrap(), Some(setting));
+        }
+    }
+
+    #[test]
+    fn curve_and_own_preset_in_a_backup_are_curves_rounded_like_the_headset() {
+        // docs/protocols/turtle-beach.md, "Settings": what the headset made of the gains.
+        let gains = [60, 14, -11, -10, 4, 6, 0, 0, 0, -90];
+        for preset in [0, 16, 20] {
+            let mut headset = whole_link(preset, gains).driver();
+            let text = headset.backup().unwrap().unwrap();
+
+            let contents = decode(&headset, &text).unwrap();
+
+            let curve = "60,15,-10,-10,5,5,0,0,0,-90".to_owned();
+            assert_eq!(contents.curves, [(Equalizer::Game, curve)], "{preset}");
+            assert_eq!(contents.settings.len(), 15);
+            assert_eq!(contents.unknown, []);
+        }
+    }
+
+    #[test]
+    fn unknown_value_in_a_backup_is_named() {
+        let mut headset = whole_link(9, [0; 10]).driver();
+        let text = headset.backup().unwrap().unwrap();
+        let text = text.replace("a20 0002", "a20 0007");
+
+        let contents = decode(&headset, &text).unwrap();
+
+        let unknown = [HeadsetSettingKind::Wheel, HeadsetSettingKind::GamePreset];
+        assert_eq!(contents.unknown, unknown.map(SettingKind::Headset));
+        assert_eq!(contents.settings.len(), 14);
+    }
+
+    #[test]
+    fn decode_backup_refuses_missing_unknown_and_damaged_blocks() {
+        let mut headset = whole_link(1, [0; 10]).driver();
+        let text = headset.backup().unwrap().unwrap();
+        for (block, replaced) in [
+            ("12b0 0000\n", ""),
+            ("1310 0002\n", ""),
+            ("620 0000\n", "620 00\n"),
+            ("620 0000\n", "620 0000\n610 0064\n"),
+            ("a20 0002\n", "A20 0002\n"),
+        ] {
+            let damaged = text.replacen(block, replaced, 1);
+            assert_ne!(damaged, text);
+
+            let result = decode(&headset, &damaged);
+
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{block:?}");
+        }
+        let without_hub = text.replace("401 0033\n402 0064\n", "");
+        assert_eq!(decode(&headset, &without_hub).unwrap().settings.len(), 14);
+    }
+
+    #[test]
+    fn backup_without_a_whole_answer_is_an_error() {
+        for name in ["GSI", "SAF", "AQM"] {
+            let link = whole_link(1, [0; 10]);
+            let mut headset = link.driver();
+            headset.refresh().unwrap();
+            link.0.borrow_mut().records.remove(name);
+
+            // What it told before does not count.
+            let result = headset.backup();
+
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{name}");
+        }
+        let link = whole_link(1, [0; 10]);
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.0.borrow_mut().state = State::Off;
+        assert!(matches!(headset.backup(), Err(Error::Timeout)));
+        // The page keeps what it had.
+        let kind = SettingKind::Headset(HeadsetSettingKind::Wheel);
+        assert!(headset.read(kind).unwrap().is_some());
+    }
+
+    #[test]
+    fn setting_that_the_headset_does_not_have_is_left_out_of_the_backup() {
+        let without_wake = r#""220":"xx","240":"99","250":"0","280":"1""#;
+        for (record, values, block) in [
+            ("GSI", without_wake, "\n2e0 "),
+            ("Btn", r#""b00":"0""#, "\nb20 "),
+        ] {
+            let link = whole_link(1, [0; 10]);
+            link.set_record(record, values);
+            let mut headset = link.driver();
+
+            let text = headset.backup().unwrap().unwrap();
+
+            assert!(!text.contains(block));
+            assert_eq!(decode(&headset, &text).unwrap().settings.len(), 15);
+        }
+    }
+
+    #[test]
+    fn notification_does_not_stand_for_a_refused_record_in_a_backup() {
+        let link = whole_link(1, [0; 10]);
+        link.0.borrow_mut().records.remove("Mic");
+        link.notify("Mic", r#""600":"1""#);
+
+        let result = link.driver().backup();
+
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+    }
+
+    #[test]
+    fn gain_out_of_range_in_a_backup_is_an_unknown_equalizer() {
+        for gain in ["7fff", "8000", "0060"] {
+            let mut headset = whole_link(0, [0; 10]).driver();
+            let text = headset.backup().unwrap().unwrap();
+            let text = text.replace("1220 0000", &format!("1220 {gain}"));
+
+            let contents = decode(&headset, &text).unwrap();
+
+            let preset = SettingKind::Headset(HeadsetSettingKind::GamePreset);
+            assert_eq!(contents.unknown, [preset], "{gain}");
+            assert_eq!(contents.curves, []);
+        }
+    }
+
+    #[test]
+    fn set_custom_curve_leaves_an_own_preset_before_the_first_band() {
+        let link = Link::new();
+        link.set_record("AQG", &game_record(16, [60, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+
+        let curve = "0,45,0,0,0,0,0,0,0,0";
+        let result = link.driver().set_custom_curve(Equalizer::Game, curve);
+
+        assert!(result.is_ok(), "{result:?}");
+        let requests = link.take_requests();
+        assert_eq!(requests[..3], ["AQG", r#"{"0x1210":"1"}"#, "AQG"]);
+    }
+
+    #[test]
+    fn backup_without_a_hub_leaves_out_its_lights() {
+        let link = whole_link(1, [0; 10]);
+        link.set_record("TX1", "");
+        let mut headset = link.driver();
+
+        let text = headset.backup().unwrap().unwrap();
+
+        assert!(!text.contains("\n401 ") && !text.contains("\n402 "));
+    }
+
+    #[test]
+    fn refresh_forgets_a_written_value_that_the_headset_does_not_give() {
+        let link = whole_link(1, [0; 10]);
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        let setting = HeadsetSetting::MicMonitoring(level(30));
+        headset.apply(Setting::Headset(setting)).unwrap();
+        link.0.borrow_mut().records.remove("Mic");
+
+        headset.refresh().unwrap();
+
+        let kind = SettingKind::Headset(HeadsetSettingKind::MicMonitoring);
+        assert_eq!(headset.read(kind).unwrap(), None);
     }
 
     #[test]

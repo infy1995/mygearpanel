@@ -58,6 +58,17 @@ colors of its own lighting, so the drawing is not lit while that is chosen.
 | Stealth Pro II | headset | USB transmitter (USB `10F5:2287`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
 <!-- devices:turtle-beach:end -->
 
+The Stealth Pro II stores its settings itself, so MyGearPanel reads them. Before it changes
+one for the first time, it saves them in
+`%APPDATA%\MyGearPanel\backups\headset-10f5-2287.bak`. The card "Backup of the settings" on
+the tab "Device" compares them with the headset and puts back what differs. Afterwards it
+reads the headset again to check that everything was kept. The microphone level, which
+follows Windows, and the presets that you saved in the headset are not in the backup. If your
+own equalizer curve was in use then, it takes the place of the one that "Custom" would bring
+back. Without the charging hub its lights stay as they are. If you used MyGearPanel before
+it made backups, yours holds the settings from the first change after that update. A change made right
+before you close MyGearPanel is dropped if there is no backup yet.
+
 The app has a page with all of them. The protocol behind them:
 [protocols/turtle-beach.md](protocols/turtle-beach.md).
 

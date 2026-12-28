@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Equalizer,
-    EqualizerPresets, EqualizerSpec, Error, GamePreset, MicPreset, Result, Setting, SettingKind,
-    Transport, WaitHandle,
+    Backup, BackupContents, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
+    Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset, MicPreset, Result, Setting,
+    SettingKind, Transport, WaitHandle, backup_text,
 };
 
+use crate::backup::{blocks_of, decode_backup, is_of_equalizer, missing_in};
 use crate::models::Model;
 use crate::protocol::{
     INPUT_REPORT_ID, INPUT_REPORT_LEN, Message, OUTPUT_REPORT_LEN, decode_frame,
@@ -17,9 +18,12 @@ use crate::protocol::{
 };
 use crate::records::{
     BAND_COUNT, KEY_BATTERY, KEY_CHARGING, Record, address, band_keys, curve_text, decode_value,
-    decode_values, encode_value, equalizer_in, equalizer_record, is_key_of, parse_curve,
-    setting_kinds,
+    decode_values, encode_value, equalizer_in, equalizer_record, is_key_of, is_own_preset,
+    parse_curve, preset_key, rounded_gain, setting_kinds,
 };
+
+/// The first preset of the headset, the same number for both equalizers.
+const FIRST_PRESET: i16 = 1;
 
 /// Pause before the headset is asked again for an answer that is not ready.
 const ASK_INTERVAL: Duration = Duration::from_millis(10);
@@ -95,8 +99,8 @@ impl<T: Transport> TurtleBeachHeadset<T> {
     }
 
     /// Reads `records` in one go. A record that the headset refuses is left
-    /// out.
-    fn fetch(&mut self, records: &[Record]) -> Result<()> {
+    /// out. Returns whether it refused none.
+    fn fetch(&mut self, records: &[Record]) -> Result<bool> {
         let requests: Vec<Request> = records
             .iter()
             .map(|record| {
@@ -112,7 +116,24 @@ impl<T: Transport> TurtleBeachHeadset<T> {
                 }
             })
             .collect();
-        self.exchange(&requests).map(|_| ())
+        self.exchange(&requests)
+    }
+
+    /// Reads every record anew. A value that the headset does not give now is not known
+    /// any more, not even one that was written; without an answer all stay.
+    fn fetch_all(&mut self) -> Result<()> {
+        self.outdated = false;
+        let old = std::mem::take(&mut self.values);
+        let mut records = Record::ALL.chunks(READS_AT_ONCE);
+        let result = records.try_for_each(|records| self.fetch(records).map(|_| ()));
+        if result.is_err() {
+            for (key, value) in old {
+                self.values.entry(key).or_insert(value);
+            }
+            return result;
+        }
+        self.refreshed = true;
+        Ok(())
     }
 
     /// Reads `equalizer` anew. Returns whether it uses a curve that is no preset, and
@@ -121,7 +142,7 @@ impl<T: Transport> TurtleBeachHeadset<T> {
         // Without the old values, which are no answer.
         let old = self.values.clone();
         self.values.retain(|&key, _| !is_key_of(equalizer, key));
-        let result = self.fetch(&[equalizer_record(equalizer)]).and_then(|()| {
+        let result = self.fetch(&[equalizer_record(equalizer)]).and_then(|_| {
             equalizer_in(equalizer, &self.values).ok_or_else(|| Error::Protocol {
                 message: "the headset did not send its whole equalizer".to_owned(),
             })
@@ -395,20 +416,61 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
         true
     }
 
+    fn backup(&mut self) -> Result<Option<String>> {
+        self.fetch_all()?;
+        // The backup is made only once. So a setting is left out only if the headset gives
+        // its record without it.
+        for (kind, record) in missing_in(&self.values) {
+            if is_of_equalizer(kind) || !self.fetch(&[record])? {
+                let kind = SettingKind::Headset(kind);
+                return Err(Error::Protocol {
+                    message: format!("the headset did not send the {kind} for the backup"),
+                });
+            }
+        }
+        let blocks = blocks_of(&self.values);
+        let blocks: Vec<(&str, Vec<u8>)> = blocks
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect();
+        Ok(Some(backup_text(&self.info, &blocks)))
+    }
+
+    fn has_backup(&self) -> bool {
+        true
+    }
+
+    fn can_restore(&self) -> bool {
+        true
+    }
+
+    fn decode_backup(&self, backup: &Backup) -> Result<BackupContents> {
+        decode_backup(backup)
+    }
+
     fn custom_curve(&mut self, equalizer: Equalizer) -> Result<Option<String>> {
         let (is_custom, gains) = self.fetch_equalizer(equalizer)?;
-        Ok(is_custom.then(|| curve_text(&gains)))
+        // The headset would round a band of a preset as soon as it is written.
+        Ok(is_custom.then(|| curve_text(&gains.map(rounded_gain))))
     }
 
     /// Writes the bands one by one: the headset knows no other way, and chooses
     /// "custom" itself then.
+    ///
+    /// A preset of the user's own is left first: the vendor application changes the stored
+    /// one by writing the bands while it is chosen.
     fn set_custom_curve(&mut self, equalizer: Equalizer, curve: &str) -> Result<()> {
         let kind = equalizer.preset_kind();
         let gains = parse_curve(curve).ok_or_else(|| Error::InvalidValue {
             setting: kind,
             reason: "the saved curve is damaged".to_owned(),
         })?;
-        let (is_custom, current) = self.fetch_equalizer(equalizer)?;
+        let (is_custom, mut current) = self.fetch_equalizer(equalizer)?;
+        let preset = preset_key(equalizer);
+        if self.values.get(&preset).copied().is_some_and(is_own_preset) {
+            self.write(kind, preset, FIRST_PRESET)?;
+            (_, current) = self.fetch_equalizer(equalizer)?;
+        }
         // Every write takes a tenth of a second or two. Without a difference one
         // band is written all the same, so that the preset is left.
         let is_same = !is_custom && gains == current;
@@ -428,12 +490,7 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
     }
 
     fn refresh(&mut self) -> Result<()> {
-        self.outdated = false;
-        for records in Record::ALL.chunks(READS_AT_ONCE) {
-            self.fetch(records)?;
-        }
-        self.refreshed = true;
-        Ok(())
+        self.fetch_all()
     }
 
     /// Empties the transmitter, which keeps the notifications until somebody

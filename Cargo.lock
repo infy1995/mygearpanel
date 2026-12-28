@@ -525,6 +525,7 @@ dependencies = [
  "mygearpanel-i18n",
  "mygearpanel-logitech",
  "mygearpanel-sonix",
+ "mygearpanel-turtlebeach",
  "mygearpanel-ui",
  "mygearpanel-win",
  "velopack",

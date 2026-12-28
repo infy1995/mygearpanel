@@ -25,10 +25,12 @@ mygearpanel-win = { path = "../mygearpanel-win" }
 
 # Embeds the app icon (mygearpanel-app.rc) into the Windows executable.
 # The test of sleep and wake drives the real Logitech driver with recorded
-# reports, the one of the light of a keyboard the real Sonix driver.
+# reports, the ones of a light and of a backup the real Sonix and Turtle Beach
+# drivers.
 [dev-dependencies]
 mygearpanel-logitech = { path = "../mygearpanel-logitech" }
 mygearpanel-sonix = { path = "../mygearpanel-sonix" }
+mygearpanel-turtlebeach = { path = "../mygearpanel-turtlebeach" }
 
 [build-dependencies]
 embed-resource.workspace = true

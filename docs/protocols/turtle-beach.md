@@ -144,6 +144,10 @@ Source: [S1], the battery and charging also [S2].
 - Moving a band makes the preset 0 (custom) and clears its name (`12c0`,
   `13c0`); choosing a preset sets the bands. Everything that changed arrives
   in one notification.
+- Every write to the game equalizer, a preset or a band, switches Superhuman Hearing (`720`)
+  off. Switching it on changes nothing in the equalizer [S7].
+- The levels `710`, `740` and `760` are taken and kept while their switch is off. `760` came
+  back as 40 after 42, and `710` and `740` as sent [S7].
 - The headset rounds the gain of a band to the nearest 5 (0.5 dB): `4` and `6`
   came back as `5`, `14` as `15`, `-11` as `-10` [S3]. The bands of a preset
   can lie between the steps, e.g. -11.
@@ -154,6 +158,9 @@ Source: [S1], the battery and charging also [S2].
   sets that level (USB audio request SET_CUR), the headset reports the new
   `610`, and only then the application writes `0x610` with the same value.
   Writing `0x610` alone works too: 100 to 70 was confirmed and read back [S3].
+- The headset was switched off in the middle of a loop that wrote a preset and then ten
+  bands. Afterwards it had the whole preset and none of the bands [S7]. We do not know
+  whether bands are stored only later, or the first one was not taken yet.
 - `401` and `402` are only for writing. They are read as the second and third
   value of `control` in record `TX1`:
   `{"OR":"TX1","KVP":{"400":{"info":[...],"control":["0","51","100"]}}}`.
@@ -162,6 +169,52 @@ Source: [S1], the battery and charging also [S2].
 - The other values of `control`, `info` and the keys that are not listed here
   are not understood.
 - Source: [S1]
+
+### Own presets
+
+Each of the two equalizers has five places for presets of the user's own in the headset. We
+only read them.
+
+- `1210` or `1310` is 16 while the first place of its equalizer is in use [S6]. The numbers
+  17 to 20 are probably the other four; we did not try them.
+- To save one, the vendor application writes 16 to the preset, then the ten bands and the
+  name (`12c0`, `13c0`). The headset copies the bands and the name to the record `CG1` or
+  `CM1`, which belongs to that place. To choose it later, one write of 16 is enough. To
+  delete it, the application writes its name to `1610` or `1630`, and then preset 1 [S6].
+
+### Values that we only read
+
+| Record | Key | What it is |
+| ------ | --- | ---------- |
+| `TX1` | `400`, fourth value of `info` | charge of the spare battery in the hub in %, 255 without one |
+| `3DT` | `510` | mix of the wheel: 0 only chat to 100 only game |
+| `GSI` | `2a0` | volume, the one of Windows |
+| `BT` | `340` | volume of the Bluetooth device, 0 to 100 |
+| `BT` | `320` | strength of its signal in dBm, sent by itself every 10 s |
+
+- The wheel changed `510`, but the sound only while the vendor application ran with the
+  audio driver mode 1 (Waves).
+- Source: [S6]
+
+### Backup
+
+Before its first change, the app saves every setting of the table above that it can write,
+in `headset-10f5-2287.bak`: one block for each key, with the number as two bytes, big endian.
+
+- Not in it: the microphone sensitivity (`610`), which follows Windows, the audio driver
+  mode (`500`), whether the microphone is muted (`600`), the presets of the user's own in
+  `CG1` to `CG5` and `CM1` to `CM5`, and the name and the addresses of the devices.
+- The lights of the charging hub are missing if the hub is, and so is a setting that the
+  headset does not give although it gives the record. A refused record, no answer or a
+  missing value of an equalizer means that there is no backup, and then the headset is not
+  changed.
+- A preset goes back as a preset, without its bands. Without a preset the bands go back, in
+  steps of 0.5 dB. A preset of the user's own (16 to 20) goes back as its bands too, so the
+  headset then shows preset 0: its place may hold something else by now. While such a preset
+  is chosen, the comparison says that the equalizer differs.
+- A curve is never written while such a preset is chosen, as that is how the vendor
+  application changes the stored one. The driver chooses preset 1 first. What the headset
+  does with the stored preset when a single band is moved, we did not try.
 
 ## Privacy
 
@@ -180,11 +233,12 @@ Observed but not understood. Never send these to a device.
 - Whether a session needs a first message. The vendor application starts with
   a frame that has `07 1c` in place of `02 99` and the single byte `00`, and
   the headset answers with the same bytes.
-- What `500` does while the vendor application is not running. It was 0 then,
-  and 1 in the capture.
+- What `500` does while the vendor application is not running. It was 0 then, and 1 in the
+  capture. Opening the page of the headset in the application sets it to 1, and it stays 1
+  when the application is closed [S6].
 - `290` goes from 3 to 5 while the charging cable is connected.
-- The records `CEC`, `CG1` to `CG5` and `CM1` to `CM5`: the last ten hold a
-  name and ten bands each, all empty here, so probably saved presets.
+- The record `CEC`: `1600` and `1620` became 1 with the first preset of the user's own for
+  the game and for the microphone.
 - Whether the computer can mute the microphone (`600`).
 - Whether a second transmitter speaks the same protocol.
 
@@ -201,8 +255,8 @@ what it measured itself.
   from its code or its files.
 - The headset keeps its settings, and it can be used with two computers. So
   the driver reads them on connect and writes a value only when the user
-  changes it. The app saves only the user's own curve of an
-  equalizer, right before a preset overwrites it.
+  changes it. The app saves a backup before its first
+  change, and the user's own curve of an equalizer right before a preset overwrites it.
 
 ## Sources
 
@@ -224,3 +278,10 @@ from it.
   read 2026-12-26: battery life of one pack.
 - [S5] Own test with the vendor application closed, 2026-12-27: for each equalizer, ten
   bands written, a preset chosen, the bands written again, each step read back.
+- [S6] Own test, 2026-12-28: the vendor application was clicked through and its messages
+  recorded, with a preset of the user's own saved and deleted for each equalizer; the wheel
+  turned and the volume of a phone on Bluetooth changed while the records were read.
+- [S7] Own test with the vendor application closed, 2026-12-29: levels written with their
+  switches off; 16 settings written one after another, about 0.1 s each, and read back;
+  with Superhuman Hearing on, nine other settings written, all values read after each;
+  and the headset switched off while the game equalizer was written.

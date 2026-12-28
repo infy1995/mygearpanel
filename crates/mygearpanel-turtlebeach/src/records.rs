@@ -191,7 +191,7 @@ pub(crate) const fn equalizer_record(equalizer: Equalizer) -> Record {
 }
 
 /// Returns the key of the preset of `equalizer`.
-const fn preset_key(equalizer: Equalizer) -> u16 {
+pub(crate) const fn preset_key(equalizer: Equalizer) -> u16 {
     match equalizer {
         Equalizer::Game => KEY_GAME_PRESET,
         Equalizer::Mic => KEY_MIC_PRESET,
@@ -201,6 +201,17 @@ const fn preset_key(equalizer: Equalizer) -> u16 {
 /// Returns the keys of the bands of `equalizer`, from the lowest frequency.
 pub(crate) fn band_keys(equalizer: Equalizer) -> impl Iterator<Item = u16> {
     Band::all().map(move |band| band_key(preset_key(equalizer), band))
+}
+
+/// Tells whether `number` stands for one of the five presets of the user's own that the
+/// headset stores for each equalizer.
+pub(crate) const fn is_own_preset(number: i16) -> bool {
+    matches!(number, 16..=20)
+}
+
+/// Returns `gain` as the headset keeps it: in steps of 0.5 dB.
+pub(crate) const fn rounded_gain(gain: i16) -> i16 {
+    gain.saturating_add(2 * gain.signum()) / 5 * 5
 }
 
 /// Tells whether `key` is the preset or a band of `equalizer`.
