@@ -5,10 +5,13 @@
 //! picked there. It is always as tall as its tallest content.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::ops::Range;
 use std::time::Duration;
 
-use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
+use mygearpanel_core::{
+    KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName, PlayCount,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
@@ -25,7 +28,7 @@ use crate::keyboard_page::{
     PickingMap, TabState, button_when, help_button, keyboard_map, map_part, settings_notice,
 };
 use crate::macro_line::MacroLine;
-use crate::macros::{FixedPause, Pauses, PressChange, PressTimes};
+use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
 use crate::setting_rows::{
     centered, device_page, muted, named_row, short_row, titled_row, warning,
 };
@@ -33,6 +36,9 @@ use crate::shortcut_list::ShortcutLine;
 
 /// Digits of the longest time of a macro: a key can be held around many others.
 const TIME_DIGITS: usize = 6;
+
+/// Digits of the largest number of times that a macro plays.
+const COUNT_DIGITS: usize = 3;
 
 /// How far an arrow key moves a time of a macro.
 const TIME_STEP: Duration = Duration::from_millis(10);
@@ -180,8 +186,11 @@ pub(crate) enum KeyRow {
         /// The press that is corrected, if one is picked.
         picked: Option<PickedPress>,
         /// How it plays.
-        modes: Vec<KeyOption>,
-        /// What to know about these ways: not every keyboard has the same.
+        mode: PlayMode,
+        /// The ways to play that the keyboard has, from left to right. One with a number
+        /// has the number that it starts with.
+        modes: &'static [PlayMode],
+        /// What to know about these ways.
         modes_help: &'static str,
         /// The pauses between its keys.
         pauses: Pauses,
@@ -445,6 +454,7 @@ impl KeysPage<'_> {
             KeyRow::Macro {
                 line,
                 picked,
+                mode,
                 modes,
                 modes_help,
                 pauses,
@@ -453,7 +463,7 @@ impl KeysPage<'_> {
                 self.recording_line(line),
                 self.time_line(line, *picked),
                 self.correction(line, *picked, *pauses),
-                self.playback_line(modes, modes_help),
+                self.playback_line(*mode, modes, modes_help),
                 self.pauses_line(*pauses),
             ],
             KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
@@ -667,21 +677,63 @@ impl KeysPage<'_> {
             .into()
     }
 
-    /// Returns the line that chooses how a macro plays, one of `modes`. It goes on in a
-    /// second one where their names do not fit. `help` explains them.
-    fn playback_line(&self, modes: &[KeyOption], help: &'static str) -> Element<Msg> {
+    /// Returns the line that chooses how a macro plays: one of `modes`, now `mode`. It
+    /// goes on in a second one where their names do not fit. `help` explains them.
+    fn playback_line(
+        &self,
+        mode: PlayMode,
+        modes: &[PlayMode],
+        help: &'static str,
+    ) -> Element<Msg> {
         let strings = self.strings;
         let help = help_button(HelpTopic::Macro, help, self.help);
         let name = titled_row(vec![Label::new(strings.macro_playback).into(), help.into()]);
         // It stands in the middle of the first line of the buttons.
-        let name = name.room_for(vec![self.choices(modes).into()]);
-        let modes = modes.chunks(1).map(|mode| self.choices(mode).into());
+        let name = name.room_for(vec![self.mode_choice(mode, PlayMode::Once)]);
+        let modes = modes.iter().map(|&offered| self.mode_choice(mode, offered));
         let modes = Element::wrapping_row(modes.collect()).spacing(Space::S);
         let line = Element::row(vec![
             name.width_from_theme(name_width),
             modes.width(Length::Fill),
         ]);
         short_row(line.align(Align::Start).spacing(Space::M)).key(strings.macro_playback)
+    }
+
+    /// Returns the button for the `offered` way to play a macro, which plays as `mode`
+    /// now. A number of times stands beside its button. The place for it is always there,
+    /// so nothing moves when it comes.
+    fn mode_choice(&self, mode: PlayMode, offered: PlayMode) -> Element<Msg> {
+        let is_chosen = mem::discriminant(&mode) == mem::discriminant(&offered);
+        let offered = if is_chosen { mode } else { offered };
+        let button = self.choices(&[KeyOption {
+            name: mode_name(offered, self.strings),
+            icon: None,
+            is_chosen,
+            msg: Msg::Keys(KeysMsg::SetMode(offered)),
+        }]);
+        let PlayMode::Times(count) = offered else {
+            return button.into();
+        };
+        let field = self.count_field(count);
+        let field = if is_chosen { field } else { field.only_place() };
+        Element::row(vec![button.into(), field]).spacing(Space::S)
+    }
+
+    /// Returns the field with the number of times that a macro plays.
+    fn count_field(&self, count: PlayCount) -> Element<Msg> {
+        let change = move |asked: u32| {
+            let asked = nearest_count(asked);
+            (asked != count).then_some(Msg::Keys(KeysMsg::SetMode(PlayMode::Times(asked))))
+        };
+        let shown = u32::from(count.get());
+        NumberField::new(shown)
+            .digits(COUNT_DIGITS)
+            .unit("×")
+            .enabled(self.is_enabled())
+            .once_per_press()
+            .on_commit(change)
+            .on_step(move |steps| change(shown.saturating_add_signed(steps)))
+            .into()
     }
 
     /// Returns the line that chooses the `pauses` of a macro.
@@ -776,6 +828,23 @@ impl KeysPage<'_> {
             .spacing(Space::Xs)
             .key(strings.shortcut_lock_what)
     }
+}
+
+const fn mode_name(mode: PlayMode, strings: &'static Strings) -> &'static str {
+    match mode {
+        PlayMode::Once => strings.macro_once,
+        PlayMode::WhileHeld => strings.macro_while_held,
+        PlayMode::UntilPressed => strings.macro_until_pressed,
+        PlayMode::HeldDown => strings.macro_hold,
+        PlayMode::Times(_) => strings.macro_times,
+    }
+}
+
+/// Returns the number of times for the typed `count`: the smallest or the largest one if
+/// it is outside.
+fn nearest_count(count: u32) -> PlayCount {
+    let count = u8::try_from(count).unwrap_or(u8::MAX);
+    PlayCount::new(count).unwrap_or(PlayCount::MIN)
 }
 
 /// Returns how wide the names of a card are, so that what follows starts in one line.

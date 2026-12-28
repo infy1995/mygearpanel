@@ -475,9 +475,11 @@ pub(crate) const PL: Strings = Strings {
     macro_while_held: "Gdy trzymasz",
     macro_until_pressed: "Do ponownego wciśnięcia",
     macro_hold: "Wciśnięte na stałe",
+    macro_times: "Kilka razy",
     macro_help: "„Wciśnięte na stałe” wciska każdy nagrany klawisz raz i trzyma go, dopóki \
                  nie naciśniesz klawisza makra jeszcze raz. Oś czasu i „Odtwórz” \
-                 pokazują nagranie, a nie to, że klawisze zostają wciśnięte.\nNiektóre gry online zabraniają kilku \
+                 pokazują nagranie, a nie to, że klawisze zostają wciśnięte.\n„Kilka razy” kończy się samo. \
+                 Naciśnij klawisz makra jeszcze raz, aby przerwać wcześniej.\nNiektóre gry online zabraniają kilku \
                  czynności po jednym naciśnięciu klawisza. Zanim użyjesz tam makra, sprawdź \
                  zasady gry.",
     macro_pauses: "Przerwy",

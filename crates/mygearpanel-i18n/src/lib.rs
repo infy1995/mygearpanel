@@ -330,6 +330,7 @@ mod tests {
                 strings.macro_while_held,
                 strings.macro_until_pressed,
                 strings.macro_hold,
+                strings.macro_times,
                 strings.macro_help,
                 strings.macro_pauses,
                 strings.macro_pauses_recorded,

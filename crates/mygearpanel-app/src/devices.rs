@@ -11031,8 +11031,9 @@ mod tests {
         for (mode, start, stop) in [
             ("while_held", vec![down], vec![up]),
             ("until_pressed", vec![down, up], vec![down, up]),
+            ("times:255", vec![down, up], vec![down, up]),
         ] {
-            let dir = TempDir::new(&format!("macro-{mode}"));
+            let dir = TempDir::new(&format!("macro-{}", mode.replace(':', "-")));
             let (mut harness, state) = macro_harness(&dir, &[(G1, &format!("{mode} {COPY}"))]);
 
             play(&mut harness, &state, &start, Duration::from_secs(3));
@@ -11054,6 +11055,33 @@ mod tests {
             harness.turn_at(Duration::from_secs(4));
             assert_eq!(harness.take_outputs(), [], "{mode}");
         }
+    }
+
+    #[test]
+    fn macro_that_plays_several_times_ends_by_itself() {
+        let dir = TempDir::new("macro-times");
+        let tap = "times:3 recorded 43+0 43-50";
+        let (mut harness, state) = macro_harness(&dir, &[(G1, tap)]);
+        let press = [InputEvent::Down(G1), InputEvent::Up(G1)];
+        play(&mut harness, &state, &press, Duration::from_secs(3));
+
+        for millis in [3050, 3060, 3110, 3120, 3170] {
+            harness.turn_at(Duration::from_millis(millis));
+        }
+
+        let tap = [Output::KeyDown(0x43), Output::KeyUp(0x43)];
+        assert_eq!(harness.take_outputs(), tap.repeat(3));
+        // The timer ends with it.
+        assert_eq!(
+            harness.worker.slots[0].controlled.wakes_at(),
+            Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE)
+        );
+        // The next press plays all of them again.
+        play(&mut harness, &state, &press, Duration::from_secs(4));
+        for millis in [4050, 4060, 4110, 4120, 4170, 4500] {
+            harness.turn_at(Duration::from_millis(millis));
+        }
+        assert_eq!(harness.take_outputs(), tap.repeat(3));
     }
 
     /// Shift and W, let go of before D goes down, and W once more.

@@ -13,7 +13,7 @@ use mygearpanel_core::{
     HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs,
     KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting,
     LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule,
-    PartId, PartKind, PartLabel, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
+    PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
     StoredKeys, StoredWork, WheelFunction,
 };
 use mygearpanel_ui::ScanCode;
@@ -28,7 +28,7 @@ use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::keyboard_page::LightsView;
-use crate::macros::Macro;
+use crate::macros::{Macro, PlayMode};
 use crate::oled::{OledConfig, OledPicture, OledSnapshot, render_oled_frame_shifted};
 use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
@@ -143,6 +143,8 @@ pub enum SampleState {
     KeyboardMacroReplay,
     /// The same macro, with one press picked to correct it.
     KeyboardMacroPress,
+    /// The keyboard with G1 picked, whose macro plays several times.
+    KeyboardMacroTimes,
     /// The keyboard with the wheel picked.
     KeyboardWheel,
     /// The keyboard with the lock button picked.
@@ -213,7 +215,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -237,6 +239,7 @@ impl SampleState {
         Self::KeyboardMacro,
         Self::KeyboardMacroReplay,
         Self::KeyboardMacroPress,
+        Self::KeyboardMacroTimes,
         Self::KeyboardWheel,
         Self::KeyboardLock,
         Self::KeyboardOneColor,
@@ -299,6 +302,7 @@ impl SampleState {
             Self::KeyboardMacro => "keyboard-macro",
             Self::KeyboardMacroReplay => "keyboard-macro-replay",
             Self::KeyboardMacroPress => "keyboard-macro-press",
+            Self::KeyboardMacroTimes => "keyboard-macro-times",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
             Self::KeyboardOneColor => "keyboard-one-color",
@@ -438,6 +442,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardMacro
         | SampleState::KeyboardMacroReplay
         | SampleState::KeyboardMacroPress
+        | SampleState::KeyboardMacroTimes
         | SampleState::KeyboardWheel
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
@@ -584,7 +589,8 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         }
         SampleState::KeyboardMacro
         | SampleState::KeyboardMacroReplay
-        | SampleState::KeyboardMacroPress => steps.extend(macro_steps(key, state)),
+        | SampleState::KeyboardMacroPress
+        | SampleState::KeyboardMacroTimes => steps.extend(macro_steps(key, state)),
         SampleState::KeyboardLightKeysNote => {
             return vec![Msg::ShowLights(LightsView::Colors)];
         }
@@ -677,6 +683,10 @@ fn macro_steps(key: DeviceKey, state: SampleState) -> Vec<Msg> {
     let (recorded, last) = match state {
         SampleState::KeyboardMacroReplay => (LONGER_MACRO, Some(KeysMsg::Play)),
         SampleState::KeyboardMacroPress => (LONGER_MACRO, Some(KeysMsg::PickPress(Some(1)))),
+        SampleState::KeyboardMacroTimes => (
+            LONGER_MACRO,
+            PlayCount::new(3).map(|count| KeysMsg::SetMode(PlayMode::Times(count))),
+        ),
         _ => (SHORT_MACRO, None),
     };
     let work = Some(KeyAction::Macro);

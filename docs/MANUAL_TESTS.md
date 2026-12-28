@@ -217,10 +217,12 @@ still to be done by hand.
     capital letter and press the Windows key and Alt + Tab: nothing is typed
     anywhere and no window changes. Turn the wheel: nothing happens. Click
     "Stop": the line "Recording" names the keys, and all keys type again.
-    Press G1 in an editor: the word appears. Try the first three ways to play it, the
-    recorded pauses and fixed ones of 10 and 300 ms. With the recorded ones click
+    Press G1 in an editor: the word appears. Try "Once", "While held" and "Until
+    pressed again", the recorded pauses and fixed ones of 10 and 300 ms. With the recorded ones click
     a bar of the time line, give it other times and remove another one: the next
-    press of G1 plays it that way, and no key stays pressed. While a macro plays
+    press of G1 plays it that way, and no key stays pressed. Choose "Several times" with
+    3: one press of G1 plays the macro three times and no more. With 255 press G1 again
+    meanwhile: it stops at once, and no key stays pressed. While a macro plays
     until it is pressed again, lock the desktop, unplug the keyboard, start iCUE
     and quit MyGearPanel, each in turn: no key stays pressed. Start a recording
     with Enter: Enter is not stuck. Click keys on the

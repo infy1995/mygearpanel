@@ -3,7 +3,7 @@
 use mygearpanel_app::app::{self, Msg};
 use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::key_editor::KeysMsg;
-use mygearpanel_app::macros::{Pauses, PressChange};
+use mygearpanel_app::macros::{Pauses, PlayMode, PressChange};
 use mygearpanel_app::profiles::ProfileMsg;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_core::PartId;
@@ -281,6 +281,7 @@ fn macro_is_not_corrected_while_it_is_recorded() {
         KeysMsg::PickPress(Some(0)),
         KeysMsg::ChangePress(mygearpanel_app::macros::PressChange::Remove),
         KeysMsg::SetPauses(Pauses::default()),
+        KeysMsg::SetMode(PlayMode::HeldDown),
     ] {
         app.worker(Msg::Keys(msg));
     }

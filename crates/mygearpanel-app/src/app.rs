@@ -2362,6 +2362,7 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
         | KeysMsg::Play
         | KeysMsg::PickPress(_)
         | KeysMsg::ChangePress(_)
+        | KeysMsg::SetMode(_)
         | KeysMsg::SetPauses(_) => {
             let part = macro_to_change(model, device, layout).filter(|_| stored.is_none());
             return part.map_or(Effect::None, |part| change_macro(model, device, part, msg));
@@ -2638,6 +2639,7 @@ fn change_macro(model: &mut Model, device: DeviceKey, part: PartId, msg: &KeysMs
             }
             ControlChange::MacroPress(part, press, *change)
         }
+        KeysMsg::SetMode(mode) => ControlChange::MacroMode(part, *mode),
         KeysMsg::SetPauses(pauses) => ControlChange::MacroPauses(part, *pauses),
         _ => return Effect::None,
     };

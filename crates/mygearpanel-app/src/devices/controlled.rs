@@ -1168,15 +1168,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Starts the macro of `part`, whose key went down, or stops one that
-    /// plays until then.
+    /// Starts the macro of `part`, whose key went down, or stops it if it plays. One that
+    /// plays only once goes on to its end, however long it is.
     fn press_macro(&mut self, index: usize, part: PartId) {
         let slot = &mut self.slots[index];
         let Some(session) = slot.controlled.session.as_mut() else {
             return;
         };
         match session.plays(part) {
-            Some(PlayMode::UntilPressed | PlayMode::HeldDown) => {
+            Some(PlayMode::UntilPressed | PlayMode::HeldDown | PlayMode::Times(_)) => {
                 let ups = session.release(part);
                 self.send_to_windows(&ups);
             }

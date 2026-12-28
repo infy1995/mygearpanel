@@ -4,7 +4,7 @@ use mygearpanel_core::{KeyLayer, KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
 use crate::key_actions::key_parts;
-use crate::macros::{Pauses, PressChange};
+use crate::macros::{Pauses, PlayMode, PressChange};
 
 /// The kinds of work a key can do. Some need one more choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,8 @@ pub enum KeysMsg {
     PickPress(Option<usize>),
     /// Corrects the picked press.
     ChangePress(PressChange),
+    /// Chooses how that macro plays.
+    SetMode(PlayMode),
     /// Chooses the pauses of that macro.
     SetPauses(Pauses),
 }

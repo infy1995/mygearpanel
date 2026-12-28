@@ -274,20 +274,7 @@ impl ControlledKeys<'_> {
 
     /// Returns the macro of `part` and how it plays.
     fn macro_row(&self, part: PartId) -> KeyRow {
-        let strings = self.strings;
         let played = self.control.macros.get(&part);
-        let current = played.map_or_default(|played| played.mode);
-        let modes = PlayMode::ALL.map(|mode| KeyOption {
-            name: match mode {
-                PlayMode::Once => strings.macro_once,
-                PlayMode::WhileHeld => strings.macro_while_held,
-                PlayMode::UntilPressed => strings.macro_until_pressed,
-                PlayMode::HeldDown => strings.macro_hold,
-            },
-            icon: None,
-            is_chosen: mode == current,
-            msg: self.change(ControlChange::MacroMode(part, mode)),
-        });
         let line = played.map_or_default(|played| macro_line(played, self.layout));
         let is_there = |press: &usize| line.key_of(*press).is_some();
         let press = self.editor.press().filter(is_there);
@@ -299,8 +286,9 @@ impl ControlledKeys<'_> {
             line,
             replay: self.replay_of(part),
             picked,
-            modes: modes.into(),
-            modes_help: strings.macro_help,
+            mode: played.map_or_default(|played| played.mode),
+            modes: &PlayMode::ALL,
+            modes_help: self.strings.macro_help,
             pauses: played.map_or_default(|played| played.pauses),
         }
     }
@@ -536,6 +524,7 @@ mod tests {
             _,
             KeyRow::Macro {
                 line,
+                mode,
                 modes,
                 pauses,
                 ..
@@ -548,10 +537,8 @@ mod tests {
         let index = |part: PartId| Some(usize::from(part.0));
         let sinking: Vec<usize> = line.sinking(index).map(|(part, _)| part).collect();
         assert_eq!(sinking, [105, 6], "left Ctrl and C");
-        let chosen: Vec<_> = modes.iter().map(|mode| mode.is_chosen).collect();
-        assert_eq!(chosen, [false, false, true, false]);
-        let once = ControlChange::MacroMode(A, PlayMode::Once);
-        assert_eq!(change_in(&modes[0].msg), &once);
+        assert_eq!(*mode, PlayMode::UntilPressed);
+        assert_eq!(*modes, PlayMode::ALL);
         assert_eq!(*pauses, Pauses::Recorded);
     }
 

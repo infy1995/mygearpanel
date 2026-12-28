@@ -152,6 +152,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
+    `keyboard-macro-times`,
     `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
@@ -417,6 +418,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`ComputerControl::may_have_silent_keys`) is not controlled without them, until it
   accepts a set of keys or was unplugged. A macro is played from a
   copy with a timer that ends with it, and stops when it is changed meanwhile. One that
+  plays several times or until its key is pressed again stops with the next press. One that
   holds its keys down has no timer once they are down (Windows repeats no key that a
   program holds) and ends with the next press of its key. All keys
   that are down are counted together, so it does not let go of one that another button

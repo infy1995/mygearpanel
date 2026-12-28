@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::PartId;
+use mygearpanel_core::{PartId, PlayCount};
 
 use crate::control::Output;
 use crate::key_actions::is_key;
@@ -177,24 +177,49 @@ pub enum PlayMode {
     UntilPressed,
     /// Its keys go down, each one once, and stay down until its key is pressed again.
     HeldDown,
+    /// This many times for each press of its key, or until the key is pressed again.
+    Times(PlayCount),
 }
 
 impl PlayMode {
-    /// Every mode in the order of the page.
-    pub const ALL: [Self; 4] = [
+    /// Every mode in the order of the page, [`Self::Times`] with the smallest number.
+    pub const ALL: [Self; 5] = [
         Self::Once,
         Self::WhileHeld,
-        Self::UntilPressed,
         Self::HeldDown,
+        Self::UntilPressed,
+        Self::Times(PlayCount::MIN),
     ];
+}
 
-    const fn as_key(self) -> &'static str {
+/// As in `app.ini`: `once`, `while_held`, `until_pressed`, `held_down`, or `times:3`.
+impl fmt::Display for PlayMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Once => "once",
-            Self::WhileHeld => "while_held",
-            Self::UntilPressed => "until_pressed",
-            Self::HeldDown => "held_down",
+            Self::Once => f.write_str("once"),
+            Self::WhileHeld => f.write_str("while_held"),
+            Self::UntilPressed => f.write_str("until_pressed"),
+            Self::HeldDown => f.write_str("held_down"),
+            Self::Times(count) => write!(f, "times:{}", count.get()),
         }
+    }
+}
+
+impl FromStr for PlayMode {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Ok(match text {
+            "once" => Self::Once,
+            "while_held" => Self::WhileHeld,
+            "until_pressed" => Self::UntilPressed,
+            "held_down" => Self::HeldDown,
+            _ => {
+                let count = text.strip_prefix("times:").ok_or(())?;
+                let count = count.parse().map_err(|_| ())?;
+                Self::Times(PlayCount::new(count).ok_or(())?)
+            }
+        })
     }
 }
 
@@ -333,17 +358,13 @@ impl Macro {
     }
 
     /// Returns the step that is played after the one with the index `last`, and the
-    /// pause before it; `None` if nothing follows.
-    fn step_after(&self, last: usize) -> Option<(usize, Duration)> {
+    /// pause before it; `None` if nothing follows. After the last step of the macro it is
+    /// the first one if it starts over: `play` says which time it plays now, counted
+    /// from 1.
+    fn step_after(&self, last: usize, play: u8) -> Option<(usize, Duration)> {
         let next = last + 1;
-        let follows = next < self.steps.len();
+        let again = (0, self.pause_before_again());
         match self.mode {
-            PlayMode::Once => follows.then(|| (next, self.pause_before(next))),
-            PlayMode::WhileHeld | PlayMode::UntilPressed => Some(if follows {
-                (next, self.pause_before(next))
-            } else {
-                (0, self.pause_before_again())
-            }),
             PlayMode::HeldDown => {
                 let next = (next..self.steps.len()).find(|&step| self.is_first_down(step))?;
                 let pause = match self.pauses {
@@ -353,6 +374,10 @@ impl Macro {
                 };
                 Some((next, pause))
             }
+            _ if next < self.steps.len() => Some((next, self.pause_before(next))),
+            PlayMode::Once => None,
+            PlayMode::Times(count) => (play < count.get()).then_some(again),
+            PlayMode::WhileHeld | PlayMode::UntilPressed => Some(again),
         }
     }
 
@@ -392,7 +417,7 @@ impl Macro {
 /// `+` down or `-` up, and the pause before it: `once quick 43+0 43-85`.
 impl fmt::Display for Macro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.mode.as_key(), self.pauses)?;
+        write!(f, "{} {}", self.mode, self.pauses)?;
         for step in &self.steps {
             write!(f, " {:02x}", step.code)?;
             f.write_char(if step.is_down { '+' } else { '-' })?;
@@ -407,15 +432,12 @@ impl FromStr for Macro {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let mut words = text.split_whitespace();
-        let mode = words.next().ok_or(())?;
-        let mode = PlayMode::ALL
-            .into_iter()
-            .find(|known| known.as_key() == mode);
+        let mode = words.next().ok_or(())?.parse()?;
         let pauses = words.next().ok_or(())?.parse()?;
         let steps = words.map(parse_step).collect::<Option<Vec<Step>>>();
         let parsed = Self {
             steps: steps.ok_or(())?,
-            mode: mode.ok_or(())?,
+            mode,
             pauses,
         };
         // A key left down by a file edited by hand would stay down.
@@ -521,6 +543,8 @@ impl Recorder {
 pub struct Player {
     played: Macro,
     next: usize,
+    /// Which time it plays the macro now, counted from 1.
+    play: u8,
     /// When the next step is due; `None` once nothing is left to send.
     due: Option<Instant>,
 }
@@ -541,6 +565,7 @@ impl Player {
         Self {
             played,
             next: 0,
+            play: 1,
             due: Some(now),
         }
     }
@@ -579,7 +604,10 @@ impl Player {
             } else {
                 Output::KeyUp(step.code)
             });
-            if let Some((next, pause)) = self.played.step_after(self.next) {
+            if let Some((next, pause)) = self.played.step_after(self.next, self.play) {
+                if next == 0 {
+                    self.play = self.play.saturating_add(1);
+                }
                 self.next = next;
                 // From now, so a late turn does not press everything at once.
                 self.due = Some(now + pause);
@@ -606,7 +634,14 @@ mod tests {
 
     #[test]
     fn macro_text_round_trips_and_leaves_no_key_down() {
-        for mode in ["once", "while_held", "until_pressed", "held_down"] {
+        for mode in [
+            "once",
+            "while_held",
+            "until_pressed",
+            "held_down",
+            "times:2",
+            "times:255",
+        ] {
             let written = copy(&format!("{mode} recorded"));
             assert!(written.to_string().starts_with(mode));
             assert_eq!(written.to_string().parse(), Ok(written));
@@ -619,6 +654,11 @@ mod tests {
             "",
             "once",
             "twice quick",
+            "times quick",
+            "times: quick",
+            "times:1 quick",
+            "times:256 quick",
+            "times:-3 quick",
             "once quick 43+0",
             "once quick 43-0",
             "once quick 43+0 43+0 43-0",
@@ -884,6 +924,33 @@ mod tests {
 
         assert!(player.is_over());
         assert_eq!(player.play(at + millis(20)), []);
+    }
+
+    #[test]
+    fn player_that_plays_several_times_counts_whole_plays_and_ends() {
+        let copies = [
+            Output::KeyDown(CTRL),
+            Output::KeyDown(C),
+            Output::KeyUp(C),
+            Output::KeyUp(CTRL),
+        ];
+        for (mode, count) in [("times:2", 2), ("times:3", 3), ("times:255", 255)] {
+            let start = Instant::now();
+            let mut player = Player::new(copy(&format!("{mode} fixed:300")), start);
+            let mut outputs = Vec::new();
+            let mut last = start;
+            while let Some(due) = player.due() {
+                assert!(!player.is_over(), "{mode}");
+                outputs.extend(player.play(due));
+                last = due;
+            }
+
+            assert_eq!(outputs, copies.repeat(count), "{mode}");
+            let pauses = u32::try_from(outputs.len() - 1).unwrap();
+            assert_eq!(last - start, millis(300) * pauses, "{mode}");
+            assert!(player.is_over(), "{mode}");
+            assert_eq!(player.play(last + millis(9_000)), [], "{mode}");
+        }
     }
 
     #[test]

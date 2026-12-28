@@ -991,9 +991,12 @@ pub struct Strings {
     /// again. It must not be taken for [`Self::macro_while_held`] or
     /// [`Self::macro_until_pressed`], which play over and over.
     pub macro_hold: &'static str,
+    /// How a macro plays: as often as the field beside it says, 2 to 255 times, or until
+    /// its key is pressed again: "Several times".
+    pub macro_times: &'static str,
     /// Behind the help button beside [`Self::macro_playback`]: what
-    /// [`Self::macro_hold`] does, which it names, and that some games have rules
-    /// against macros.
+    /// [`Self::macro_hold`] and [`Self::macro_times`] do, which it names, and that some
+    /// games have rules against macros.
     pub macro_help: &'static str,
     /// Name of the time between the keys of a macro: "Pauses".
     pub macro_pauses: &'static str,

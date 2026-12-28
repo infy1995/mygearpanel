@@ -92,8 +92,8 @@ That is off until you choose it on the page of the keyboard ("Let MyGearPanel co
 it"). MyGearPanel then receives every key press from the keyboard; it does not store,
 log or send them. The exception is a macro that you record: its keys are saved as text
 in `%APPDATA%\MyGearPanel\app.ini`, so do not record passwords. A macro
-plays once, over and over while its key is held or until it is pressed again, or it
-holds its keys down until then, for example to run in a game. The page shows it on a
+plays once, 2 to 255 times, over and over while its key is held or until it is pressed
+again, or it holds its keys down until then, for example to run in a game. The page shows it on a
 time line and can replay it there without pressing a key. It plays with the pauses you
 recorded or with a fixed one, and a single key press can be made shorter or longer, get
 another pause after it, or be removed. Some online games forbid several actions from one
