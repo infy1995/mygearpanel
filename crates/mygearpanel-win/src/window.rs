@@ -56,7 +56,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use crate::Error;
-use crate::held_keys::{KeyReader, KeyStroke, is_key_down};
+use crate::held_keys::{
+    KeyReader, KeyStroke, MessageClock, is_alt_f4, is_character, is_key_down, key_of_character,
+    raw_key,
+};
 use crate::icon::WindowIcons;
 use crate::paint::{
     PaintTarget, client_pixels, dips_to_pixels, dpi_scale, invalidate, pixels_to_dips, validate,
@@ -67,6 +70,7 @@ use crate::taskbar::{
 };
 use crate::taskbar_watch::{Settling, TaskbarWatch, WM_APP_TASKBAR_CHANGED};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
+use crate::user_input::is_num_lock_on;
 
 /// Class name of the app's window; a second instance finds the first one's
 /// window by it.
@@ -122,6 +126,8 @@ const PICTURE_TIMER: usize = 10;
 const HINT_TIMER: usize = 12;
 /// The timer that paints the window again after a paint that failed.
 const REPAINT_TIMER: usize = 13;
+/// The timer that ends that a page takes every key. It runs only meanwhile and fires once.
+const RAW_KEYS_TIMER: usize = 14;
 
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
@@ -759,6 +765,8 @@ struct WindowState<Model, Msg> {
     hint: Option<Identity>,
     /// The keys that are down.
     keys: KeyReader,
+    /// While the page takes every key ([`Element::on_raw_key`]): the clock for them.
+    raw_keys: Option<MessageClock>,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -791,6 +799,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             moved_at: None,
             hint: None,
             keys: KeyReader::default(),
+            raw_keys: None,
         })
     }
 
@@ -922,34 +931,81 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     /// Shows the keys that go down and come up on the drawings of keyboards, from the
-    /// messages of this window alone. What a key does is handled apart from that.
-    fn follow_keys(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
+    /// messages of this window alone, or hands them to a page that takes every key. Returns
+    /// whether that is all that the message `msg` does; otherwise what a key does is handled
+    /// apart from that.
+    fn follow_keys(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+        let takes = self.raw_keys.is_some();
+        if is_character(msg) {
+            let key = key_of_character(lparam);
+            return takes || key.is_some_and(|key| self.keys.is_taken(key));
+        }
         let now = Instant::now();
-        let changes = match msg {
+        let (changes, at, is_taken) = match msg {
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                 // Left over from before: nobody would tell when such a key comes up.
                 if !self.focused || self.session.is_paused() {
-                    return;
+                    return takes;
                 }
                 // SAFETY: plain query without arguments.
                 let time = unsafe { GetMessageTime() }.cast_unsigned();
-                let Some(stroke) = KeyStroke::read(msg, wparam, lparam, time) else {
-                    return;
+                let Some(stroke) = KeyStroke::read(msg, wparam, lparam, time, is_num_lock_on())
+                else {
+                    return takes;
                 };
-                self.keys.read(stroke, now, is_key_down)
+                let was_taken = self.keys.is_taken(stroke.key());
+                if takes && !was_taken && is_alt_f4(msg, wparam) {
+                    return false;
+                }
+                let is_old = self.keys.is_old_press(stroke);
+                let mut changes = self.keys.read(stroke, now, is_key_down);
+                let clock = self.raw_keys.as_mut();
+                let at = clock.map_or(now, |clock| clock.at(stroke.time(), now));
+                if takes {
+                    self.keys.take_all();
+                    // It was pressed before the window or the page heard of it.
+                    if is_old {
+                        changes.retain(|change| !matches!(change, HeldKey::Down(_)));
+                    }
+                }
+                (changes, at, takes || was_taken)
             }
             // The menu gets the messages from now on.
-            WM_ENTERMENULOOP => self.keys.release_all(now),
+            WM_ENTERMENULOOP => (self.keys.release_all(now), now, false),
             // The release may have gone to a menu, to the mouse that moved the window, or
             // to the screen of Ctrl+Alt+Del.
             WM_MOUSEMOVE | WM_EXITSIZEMOVE | WM_APP_TRAY | WM_APP_WIDGET => {
-                self.keys.check(now, is_key_down)
+                (self.keys.check(now, is_key_down), now, false)
             }
-            _ => return,
+            _ => return false,
         };
         for change in changes {
-            self.input(hwnd, InputEvent::Held(change));
+            if !takes {
+                self.input(hwnd, InputEvent::Held(change));
+            } else if let Some(key) = raw_key(change, at) {
+                self.input(hwnd, InputEvent::RawKey(key));
+            }
         }
+        is_taken
+    }
+
+    /// Follows whether the page takes every key, after the model changed. The timer is the
+    /// only one for that.
+    fn follow_raw_keys(&mut self, hwnd: HWND) {
+        let longest = self.program.longest_raw_keys();
+        if longest.is_some() == self.raw_keys.is_some() {
+            return;
+        }
+        self.raw_keys = longest.map(|_| MessageClock::default());
+        let Some(longest) = longest else {
+            stop_timer(hwnd, RAW_KEYS_TIMER);
+            return;
+        };
+        // They do nothing else when they come up, e.g. open the menu.
+        self.keys.take_all();
+        let pause = u32::try_from(longest.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
+        unsafe { SetTimer(Some(hwnd), RAW_KEYS_TIMER, pause, None) };
     }
 
     /// Lets all keys come up on the drawings: from now on nobody tells when they do.
@@ -1027,6 +1083,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     /// Hands `msg` to `update`, then updates the shell.
     fn dispatch(&mut self, msg: Msg) {
         self.program.dispatch(msg, self.painter.text());
+        self.follow_raw_keys(self.shell_host.hwnd);
         self.update_shell_if_updated();
     }
 
@@ -1061,11 +1118,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if let Some(chosen) = self.shell_host.handle(msg, wparam, lparam) {
             self.dispatch(chosen);
         }
-        self.follow_keys(hwnd, msg, wparam, lparam);
         if let Some(result) = self.handle_session_message(hwnd, msg, wparam) {
             return Some(result);
         }
         match msg {
+            _ if self.follow_keys(hwnd, msg, wparam, lparam) => Some(LRESULT(0)),
             WM_APP_TRAY | WM_APP_WIDGET => {
                 // The context menu's modal loop passed the wakes and paints that
                 // came meanwhile to the default handling; catch up on them.
@@ -1220,6 +1277,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.moved_at = None;
         }
         // A click or a key may have sent a message.
+        self.follow_raw_keys(hwnd);
         self.update_shell_if_updated();
         self.set_cursor();
     }
@@ -1399,8 +1457,9 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
     }
 
-    /// Handles the messages that make what moves go on, the one that opens a popup
-    /// and the one that paints again after a failure. Returns whether `msg` is one of them.
+    /// Handles the messages that make what moves go on, the one that opens a popup,
+    /// the one that paints again after a failure and the one after which the page takes no
+    /// keys any more. Returns whether `msg` is one of them.
     fn handle_picture_message(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         match msg {
             WM_TIMER if wparam.0 == PICTURE_TIMER => {
@@ -1411,6 +1470,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             WM_TIMER if wparam.0 == REPAINT_TIMER => {
                 stop_timer(hwnd, REPAINT_TIMER);
                 invalidate(hwnd);
+                true
+            }
+            WM_TIMER if wparam.0 == RAW_KEYS_TIMER => {
+                stop_timer(hwnd, RAW_KEYS_TIMER);
+                self.input(hwnd, InputEvent::RawKeysOver);
                 true
             }
             WM_TIMER if wparam.0 == HINT_TIMER => {
@@ -1892,14 +1956,18 @@ mod tests {
     use std::sync::Once;
 
     use mygearpanel_ui::widget::{MapPart, PartMap};
-    use mygearpanel_ui::{Rect, ScanCode};
+    use mygearpanel_ui::{RawKey, RawKeyChange, Rect, ScanCode};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_F4, VK_F10, VK_HOME, VK_LSHIFT, VK_MENU,
+        VK_NUMLOCK, VK_RSHIFT, VK_SHIFT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WM_SYSCHAR,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     use super::*;
@@ -2266,6 +2334,7 @@ mod tests {
             PICTURE_TIMER,
             HINT_TIMER,
             REPAINT_TIMER,
+            RAW_KEYS_TIMER,
         ];
 
         assert_eq!(HashSet::from(timers).len(), timers.len());
@@ -2546,6 +2615,351 @@ mod tests {
             state.session.locked = true;
             send_key(hwnd, &mut state, WM_KEYDOWN);
             assert!(state.keys.is_empty());
+        });
+    }
+
+    /// Makes the page of `state` take every key, and returns what it is told: each key with
+    /// what happened to it, and `None` once its time is over. It asks as long as the flag
+    /// is set.
+    fn take_keys(hwnd: HWND, state: &mut WindowState<(), u8>) -> (Rc<Cell<bool>>, Told) {
+        thread_local! {
+            static KEYS: RefCell<Vec<RawKey>> = const { RefCell::new(Vec::new()) };
+        }
+        const TAKEN: u8 = 10;
+        const OVER: u8 = 11;
+        KEYS.take();
+        let told = Told::default();
+        let takes = Rc::new(Cell::new(true));
+        let update = {
+            let told = Rc::clone(&told);
+            move |(): &mut (), msg| match msg {
+                TAKEN => told.borrow_mut().extend(KEYS.take().into_iter().map(Some)),
+                OVER => told.borrow_mut().push(None),
+                _ => panic!("a key did something on the page"),
+            }
+        };
+        let view = {
+            let takes = Rc::clone(&takes);
+            move |(): &()| {
+                let key = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "W");
+                let map = PartMap::new(Size::new(1.0, 1.0), vec![key.pressed_by(Some(KEY_W))]);
+                let button = Element::column(vec![Element::spacer()])
+                    .on_click(3)
+                    .key("all");
+                let page = Element::column(vec![map.into(), button]);
+                if !takes.get() {
+                    return page;
+                }
+                let on_key = |key| {
+                    KEYS.with_borrow_mut(|keys| keys.push(key));
+                    TAKEN
+                };
+                page.on_raw_key(on_key, Duration::from_secs(60), OVER)
+            }
+        };
+        state.program = Program::new((), update, view, Theme::dark());
+        let size = Size::new(200.0, 100.0);
+        state.program.resize(size, state.painter.text());
+        state.focused = true;
+        state.follow_raw_keys(hwnd);
+        (takes, told)
+    }
+
+    /// See [`take_keys`].
+    type Told = Rc<RefCell<Vec<Option<RawKey>>>>;
+
+    /// Makes `is_key_down` say in this thread that exactly the keys with these virtual-key
+    /// codes are down. No other program notices.
+    fn set_down(codes: &[VIRTUAL_KEY]) {
+        set_keys(codes, &[]);
+    }
+
+    /// Does what [`set_down`] does, with these of the keys that lock something `on`.
+    fn set_keys(codes: &[VIRTUAL_KEY], on: &[VIRTUAL_KEY]) {
+        let mut state = [0; 256];
+        for code in on {
+            state[usize::from(code.0)] = 1;
+        }
+        for code in codes {
+            state[usize::from(code.0)] = 0x80;
+        }
+        // SAFETY: plain call with a table of the right size.
+        unsafe { SetKeyboardState(&state) }.unwrap();
+    }
+
+    /// Returns what the page was told since the last time.
+    fn told_keys(told: &Told) -> Vec<(ScanCode, RawKeyChange)> {
+        let told = told.take().into_iter().flatten();
+        told.map(|key| (key.key, key.change)).collect()
+    }
+
+    /// Hands a message about the key with this virtual-key code and scan code to `state`;
+    /// returns whether Windows gets it too. A press comes with bit 30 if it `is_repeat`.
+    fn send_code(
+        hwnd: HWND,
+        state: &mut WindowState<(), u8>,
+        (msg, code, scan): (u32, VIRTUAL_KEY, isize),
+        is_repeat: bool,
+    ) -> bool {
+        let flags = if is_repeat { 1 << 30 } else { 0 };
+        let lparam = LPARAM(flags | (scan << 16) | 1);
+        let wparam = WPARAM(usize::from(code.0));
+        state.handle(hwnd, msg, wparam, lparam).is_none()
+    }
+
+    #[test]
+    fn page_that_takes_every_key_leaves_nothing_of_it_to_windows() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let (_, told) = take_keys(hwnd, state);
+            state
+                .program
+                .handle(InputEvent::Key(Key::Tab), state.painter.text());
+            for (code, scan) in [
+                (VK_RETURN, 0x1C),
+                (VK_SPACE, 0x39),
+                (VK_TAB, 0x0F),
+                (VK_ESCAPE, 0x01),
+                (VK_LEFT, 0x14B),
+                // Alone they open the menu of the window.
+                (VK_MENU, 0x38),
+                (VK_F10, 0x44),
+            ] {
+                let key = if scan > 0xFF {
+                    ScanCode::extended(0x4B)
+                } else {
+                    ScanCode::new(u8::try_from(scan).unwrap())
+                };
+                for (down, char, up) in [
+                    (WM_KEYDOWN, WM_CHAR, WM_KEYUP),
+                    (WM_SYSKEYDOWN, WM_SYSCHAR, WM_SYSKEYUP),
+                ] {
+                    assert!(!send_code(hwnd, state, (down, code, scan), false));
+                    assert!(!send_code(hwnd, state, (down, code, scan), true));
+                    assert!(!send_code(hwnd, state, (char, code, scan), false));
+                    assert!(!send_code(hwnd, state, (up, code, scan), true));
+
+                    let expected = [(key, RawKeyChange::Down), (key, RawKeyChange::Up)];
+                    assert_eq!(told_keys(&told), expected);
+                }
+            }
+            assert!(state.keys.is_empty());
+        });
+    }
+
+    #[test]
+    fn alt_f4_closes_also_while_the_page_takes_every_key() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let (_, told) = take_keys(hwnd, &mut state);
+
+            let alt = (WM_SYSKEYDOWN, VK_MENU, 0x38);
+            assert!(!send_code(hwnd, &mut state, alt, false));
+            let f4 = (WM_SYSKEYDOWN, VK_F4, 0x3E);
+            assert!(send_code(hwnd, &mut state, f4, false));
+
+            let alt = ScanCode::new(0x38);
+            assert_eq!(told_keys(&told), [(alt, RawKeyChange::Down)]);
+            // Without Alt it is a key like any other.
+            assert!(!send_code(
+                hwnd,
+                &mut state,
+                (WM_KEYDOWN, VK_F4, 0x3E),
+                false
+            ));
+        });
+    }
+
+    #[test]
+    fn key_held_as_the_page_starts_or_ends_to_take_every_key_does_nothing_more() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            show_drawing(state);
+            send_key(hwnd, state, WM_KEYDOWN);
+            let (takes, told) = take_keys(hwnd, state);
+
+            // Held from before, W by the window and Alt not even by that.
+            let (w, alt) = (VIRTUAL_KEY(0x57), ScanCode::new(0x38));
+            set_down(&[w, VK_MENU, VK_RETURN]);
+            assert!(!send_code(hwnd, state, (WM_KEYDOWN, w, 0x11), true));
+            assert!(!send_code(
+                hwnd,
+                state,
+                (WM_SYSKEYDOWN, VK_MENU, 0x38),
+                true
+            ));
+            assert_eq!(told_keys(&told), []);
+            assert!(!send_code(hwnd, state, (WM_KEYUP, w, 0x11), true));
+            assert!(!send_code(hwnd, state, (WM_SYSKEYUP, VK_MENU, 0x38), true));
+            let ups = [(KEY_W, RawKeyChange::Up), (alt, RawKeyChange::Up)];
+            assert_eq!(told_keys(&told), ups);
+
+            // Down when it ends. The page takes no key from its first message on.
+            let enter = |msg| (msg, VK_RETURN, 0x1C);
+            assert!(!send_code(
+                hwnd,
+                state,
+                (WM_SYSKEYDOWN, VK_MENU, 0x38),
+                false
+            ));
+            takes.set(false);
+            assert!(!send_code(hwnd, state, enter(WM_KEYDOWN), false));
+            assert!(state.raw_keys.is_none());
+            told.take();
+            state
+                .program
+                .handle(InputEvent::Key(Key::Tab), state.painter.text());
+            assert!(!send_code(hwnd, state, enter(WM_CHAR), false));
+            assert!(!send_code(hwnd, state, enter(WM_KEYDOWN), true));
+            assert!(!send_code(hwnd, state, enter(WM_KEYUP), true));
+            assert!(!send_code(
+                hwnd,
+                state,
+                (WM_SYSKEYDOWN, VK_MENU, 0x38),
+                true
+            ));
+            assert!(!send_code(hwnd, state, (WM_SYSKEYUP, VK_MENU, 0x38), true));
+            assert_eq!(told.take(), []);
+
+            // From the next press on they work as always.
+            set_down(&[]);
+            assert!(send_code(
+                hwnd,
+                state,
+                (WM_SYSKEYDOWN, VK_MENU, 0x38),
+                false
+            ));
+            assert!(send_code(hwnd, state, (WM_SYSKEYUP, VK_MENU, 0x38), true));
+            assert!(state.keys.is_empty());
+        });
+    }
+
+    #[test]
+    fn page_that_takes_every_key_hears_of_both_modifiers_of_a_pair() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let (_, told) = take_keys(hwnd, &mut state);
+            let w = VIRTUAL_KEY(0x57);
+            for (code, scans, sides) in [
+                (VK_SHIFT, [0x2A, 0x36], [VK_LSHIFT, VK_RSHIFT]),
+                (VK_CONTROL, [0x1D, 0x11D], [VK_CONTROL; 2]),
+                (VK_MENU, [0x38, 0x138], [VK_MENU; 2]),
+            ] {
+                set_down(&[code, sides[0], sides[1], w]);
+                // Windows has one code for both, so the second one looks like a repeat.
+                for (msg, code, scan, is_repeat) in [
+                    (WM_KEYDOWN, code, scans[0], false),
+                    (WM_KEYDOWN, code, scans[0], true),
+                    (WM_KEYDOWN, code, scans[1], true),
+                    (WM_KEYDOWN, code, scans[1], true),
+                    (WM_KEYDOWN, w, 0x11, false),
+                ] {
+                    send_code(hwnd, &mut state, (msg, code, scan), is_repeat);
+                }
+
+                let place = |scan: isize| {
+                    let [code, prefix, ..] = scan.to_le_bytes();
+                    if prefix == 0 {
+                        ScanCode::new(code)
+                    } else {
+                        ScanCode::extended(code)
+                    }
+                };
+                let keys = [place(scans[0]), place(scans[1]), KEY_W];
+                let downs = keys.map(|key| (key, RawKeyChange::Down));
+                assert_eq!(told_keys(&told), downs);
+                state.keys.clear();
+            }
+        });
+    }
+
+    #[test]
+    fn page_that_takes_every_key_hears_of_alt_gr_that_nobody_pressed_ctrl() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let (_, told) = take_keys(hwnd, &mut state);
+            set_down(&[VK_CONTROL, VK_MENU]);
+            let (ctrl, alt) = ((VK_CONTROL, 0x1D), (VK_MENU, 0x138));
+
+            // All messages of a test have the same time, as the two of AltGr do. The app's
+            // `key_recording` is tested with what comes out here.
+            for (msg, (code, scan), is_repeat) in [
+                (WM_KEYDOWN, ctrl, false),
+                (WM_KEYDOWN, alt, false),
+                (WM_KEYDOWN, ctrl, true),
+                (WM_KEYDOWN, alt, true),
+                (WM_KEYUP, ctrl, true),
+                (WM_KEYUP, alt, true),
+            ] {
+                assert!(!send_code(hwnd, &mut state, (msg, code, scan), is_repeat));
+            }
+
+            let (ctrl, alt) = (ScanCode::new(0x1D), ScanCode::extended(0x38));
+            let expected = [
+                (ctrl, RawKeyChange::Down),
+                (ctrl, RawKeyChange::NeverDown),
+                (alt, RawKeyChange::Down),
+                (alt, RawKeyChange::Up),
+            ];
+            assert_eq!(told_keys(&told), expected);
+        });
+    }
+
+    #[test]
+    fn page_that_takes_every_key_hears_that_shift_stayed_down_for_the_number_pad() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let (_, told) = take_keys(hwnd, &mut state);
+            let (shift, home) = ((VK_SHIFT, 0x2A), (VK_HOME, 0x47));
+
+            // All have the same time here too. The app is tested with what comes out.
+            for (msg, (code, scan), down) in [
+                (WM_KEYDOWN, shift, &[VK_SHIFT, VK_LSHIFT][..]),
+                (WM_KEYUP, shift, &[]),
+                (WM_KEYDOWN, home, &[VK_HOME]),
+                (WM_KEYUP, home, &[]),
+                (WM_KEYDOWN, shift, &[VK_SHIFT, VK_LSHIFT]),
+            ] {
+                set_keys(down, &[VK_NUMLOCK]);
+                assert!(!send_code(hwnd, &mut state, (msg, code, scan), false));
+            }
+
+            let (shift, pad) = (ScanCode::new(0x2A), ScanCode::new(0x47));
+            let expected = [
+                (shift, RawKeyChange::Down),
+                (shift, RawKeyChange::Up),
+                (shift, RawKeyChange::NeverUp),
+                (pad, RawKeyChange::Down),
+                (pad, RawKeyChange::Up),
+            ];
+            assert_eq!(told_keys(&told), expected);
+        });
+    }
+
+    #[test]
+    fn timer_for_the_page_that_takes_every_key_runs_only_meanwhile() {
+        // SAFETY: `hwnd` is our window.
+        let takes_timer = |hwnd| unsafe { KillTimer(Some(hwnd), RAW_KEYS_TIMER) }.is_ok();
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let (takes, told) = take_keys(hwnd, &mut state);
+            assert!(takes_timer(hwnd));
+
+            let timer = WPARAM(RAW_KEYS_TIMER);
+            takes.set(false);
+            assert!(state.handle(hwnd, WM_TIMER, timer, LPARAM(0)).is_some());
+            assert_eq!(told.take(), [None]);
+            assert!(state.raw_keys.is_none());
+
+            takes.set(true);
+            state.dispatch(11);
+            assert!(state.raw_keys.is_some());
+            takes.set(false);
+            state.dispatch(11);
+            assert!(state.raw_keys.is_none());
+            assert!(!takes_timer(hwnd));
         });
     }
 

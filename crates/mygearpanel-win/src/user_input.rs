@@ -3,7 +3,7 @@
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK,
 };
 
 use crate::Error;
@@ -58,6 +58,13 @@ pub fn send_input(inputs: &[UserInput]) -> Result<(), Error> {
 pub fn is_caps_lock_on() -> bool {
     // SAFETY: plain query without memory of ours.
     let state = unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) };
+    is_toggled(state)
+}
+
+/// Tells whether Num Lock is on, as far as this thread has read its messages.
+pub(crate) fn is_num_lock_on() -> bool {
+    // SAFETY: plain query without memory of ours.
+    let state = unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) };
     is_toggled(state)
 }
 

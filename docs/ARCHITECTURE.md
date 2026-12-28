@@ -113,6 +113,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     reads from the key messages of its own window alone which keys go down and come up
     (`held_keys.rs`; no hook, no raw input; a key whose release Windows does not tell
     comes up with the next key, movement of the mouse or loss of the focus),
+    hands these keys to a page that takes every key and keeps them from everything else but
+    Alt+F4, with one timer that ends it,
     renders a tree to a PNG file through WIC for `--screenshot`, and tells the Windows display
     language (`user_language`). It also keeps one copy of the app running per
     Windows session (`SingleInstance`, a named mutex): a second copy brings
