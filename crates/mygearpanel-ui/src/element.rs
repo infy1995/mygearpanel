@@ -44,6 +44,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
+use crate::raw_key::{RawKey, RawKeys};
 use crate::theme::{Color, Space, Theme};
 use crate::widget::ScrollBar;
 
@@ -546,6 +547,8 @@ pub struct Element<Msg> {
     ignored_keys: Vec<ScanCode>,
     /// See [`Element::on_held_together`].
     on_held_together: Option<(AskedKeys, Msg)>,
+    /// See [`Element::on_raw_key`].
+    raw_keys: Option<RawKeys<Msg>>,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -1060,6 +1063,34 @@ impl<Msg> Element<Msg> {
             let mut children = self.children().iter();
             children.find_map(|child| child.asked_keys(is_wanted))
         })
+    }
+
+    /// Returns the element taking every key of the keyboard as a message of `on_key`. As long
+    /// as it is on the page no key does anything else: nothing is clicked or typed, the focus
+    /// stays, no drawing shows a key as down and no menu opens. Only Alt+F4 still closes the
+    /// window. A key that was down when this ends does nothing until it is let go.
+    ///
+    /// The window sends `on_over` after `longest`. The page must not ask any more then.
+    #[must_use]
+    pub fn on_raw_key(
+        mut self,
+        on_key: fn(RawKey) -> Msg,
+        longest: Duration,
+        on_over: Msg,
+    ) -> Self {
+        self.raw_keys = Some(RawKeys {
+            longest,
+            on_key,
+            on_over,
+        });
+        self
+    }
+
+    /// Returns who takes every key, see [`Element::on_raw_key`]; a page has at most one.
+    pub(crate) fn raw_keys(&self) -> Option<&RawKeys<Msg>> {
+        let mut children = self.children().iter();
+        let own = self.raw_keys.as_ref();
+        own.or_else(|| children.find_map(Self::raw_keys))
     }
 
     /// Tells whether the element ignores `key`, see [`Element::ignores_keys`].
@@ -1830,6 +1861,7 @@ impl<Msg> Element<Msg> {
             while_held: WhileHeld::Repeats,
             ignored_keys: Vec::new(),
             on_held_together: None,
+            raw_keys: None,
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,

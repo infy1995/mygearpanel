@@ -28,6 +28,7 @@ use crate::element::{
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
+use crate::raw_key::RawKey;
 use crate::theme::Theme;
 use crate::widget::ScrollBar;
 
@@ -88,6 +89,11 @@ pub enum InputEvent {
     /// A key went down on the keyboard or came up. That only shows on a drawing of a
     /// keyboard; what the key does comes as [`InputEvent::Key`] or [`InputEvent::Text`].
     Held(HeldKey),
+    /// A key went down or came up while the page takes every key
+    /// ([`Element::on_raw_key`]). Then it comes as this alone.
+    RawKey(RawKey),
+    /// The page has taken every key for as long as it wanted to at most.
+    RawKeysOver,
 }
 
 /// The keys the UI reacts to.
@@ -323,6 +329,9 @@ pub struct Program<Model, Msg> {
     view: View<Model, Msg>,
     theme: Theme,
     root: Element<Msg>,
+    /// For how long at most the page in `root` takes every key. Every event asks, so it is
+    /// not looked for each time.
+    longest_raw_keys: Option<Duration>,
     viewport: Size,
     /// How far each scrolling region is scrolled up, in tree order. A page
     /// without regions scrolls as a whole and has one entry.
@@ -383,6 +392,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     ) -> Self {
         let root = view(&model);
         Self {
+            longest_raw_keys: longest_raw_keys(&root),
             model,
             update: Box::new(update),
             view: Box::new(view),
@@ -457,6 +467,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     ///
     /// Returns whether the window must be painted again.
     pub fn handle(&mut self, event: InputEvent, text: &mut dyn TextMeasure) -> bool {
+        if is_from_key(event) && self.takes_raw_keys() {
+            return false;
+        }
         match event {
             InputEvent::PointerMoved(point) => {
                 self.pointer = Some(point);
@@ -548,17 +561,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             InputEvent::Text(character) => {
                 self.zoom_by_character(character, text) || self.type_character(character)
             }
-            InputEvent::Held(HeldKey::Together(keys)) => {
-                let asked = self.root.asked_keys(|asked| asked.are(keys));
-                let counts = asked.filter(|(asked, _)| self.counted.has(asked));
-                let msg = counts.map(|(_, msg)| msg.clone());
-                let is_asked = msg.is_some();
-                if let Some(msg) = msg {
-                    self.dispatch(msg, text);
-                }
-                is_asked
-            }
+            InputEvent::Held(HeldKey::Together(keys)) => self.tell_together(keys, text),
             InputEvent::Held(change) => self.change_held_keys(change),
+            InputEvent::RawKey(key) => self.tell_raw_keys(Some(key), text),
+            InputEvent::RawKeysOver => self.tell_raw_keys(None, text),
         }
     }
 
@@ -703,6 +709,40 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         element.is_some_and(|element| element.rect().contains(self.place_of(point)))
     }
 
+    /// Tells whether the page takes every key now ([`Element::on_raw_key`]).
+    pub const fn takes_raw_keys(&self) -> bool {
+        self.longest_raw_keys.is_some()
+    }
+
+    /// Returns for how long at most the page takes every key, if it does.
+    pub const fn longest_raw_keys(&self) -> Option<Duration> {
+        self.longest_raw_keys
+    }
+
+    /// Tells the page that `keys` were down together, if it asks for that.
+    fn tell_together(&mut self, keys: [ScanCode; 2], text: &mut dyn TextMeasure) -> bool {
+        let asked = self.root.asked_keys(|asked| asked.are(keys));
+        let counts = asked.filter(|(asked, _)| self.counted.has(asked));
+        let msg = counts.map(|(_, msg)| msg.clone());
+        self.dispatch_some(msg, text)
+    }
+
+    /// Tells the page of `key`, or without one that its time is over, if it takes every key.
+    fn tell_raw_keys(&mut self, key: Option<RawKey>, text: &mut dyn TextMeasure) -> bool {
+        let asked = self.root.raw_keys();
+        let msg = asked.map(|keys| key.map_or_else(|| keys.on_over.clone(), keys.on_key));
+        self.dispatch_some(msg, text)
+    }
+
+    /// Dispatches `msg`, if there is one; returns whether there was.
+    fn dispatch_some(&mut self, msg: Option<Msg>, text: &mut dyn TextMeasure) -> bool {
+        let is_some = msg.is_some();
+        if let Some(msg) = msg {
+            self.dispatch(msg, text);
+        }
+        is_some
+    }
+
     /// Updates the model with `msg` and rebuilds the tree.
     pub fn dispatch(&mut self, msg: Msg, text: &mut dyn TextMeasure) {
         (self.update)(&mut self.model, msg);
@@ -713,6 +753,12 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .and_then(|id| self.root.identity(id));
         let movements = self.root.movements();
         self.root = (self.view)(&self.model);
+        self.longest_raw_keys = longest_raw_keys(&self.root);
+        if self.takes_raw_keys() {
+            // Nobody tells any more when they come up.
+            self.held = HeldKeys::default();
+            self.counted = CountedKeys::default();
+        }
         let root = &self.root;
         self.counted
             .retain(|counted| root.asked_keys(|asked| asked == counted).is_some());
@@ -1795,6 +1841,21 @@ fn same_place(a: Rect, b: Rect) -> bool {
         .all(|difference| difference.abs() < 0.5)
 }
 
+/// Returns for how long at most the page `root` takes every key, if it does.
+fn longest_raw_keys<Msg>(root: &Element<Msg>) -> Option<Duration> {
+    root.raw_keys().map(|keys| keys.longest)
+}
+
+/// Tells whether `event` is what a key does while the page does not take it as
+/// [`InputEvent::RawKey`].
+const fn is_from_key(event: InputEvent) -> bool {
+    match event {
+        InputEvent::Key(_) | InputEvent::KeyRepeat(_) | InputEvent::Text(_) => true,
+        InputEvent::Held(change) => !matches!(change, HeldKey::AllLost),
+        _ => false,
+    }
+}
+
 /// Returns the element to focus after `current` when moving forwards or
 /// `backwards` through `ids`, wrapping around at the ends.
 fn next_focus(ids: &[WidgetId], current: Option<WidgetId>, backwards: bool) -> Option<WidgetId> {
@@ -1817,10 +1878,12 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::mpsc;
+    use std::time::Instant;
 
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
+    use crate::raw_key::RawKeyChange;
     use crate::theme::Space;
     use crate::widget::{
         MapLights, MapPart, PairExample, PairScene, PairTexts, PartMap, TimeBar, TimeLine,
@@ -4265,6 +4328,22 @@ mod tests {
     }
 
     #[test]
+    fn program_keeps_a_key_down_that_nobody_let_go() {
+        for after in [10, 500] {
+            let (mut program, mut text) = keys_program(enabled_keys());
+            program.handle(down(FIRST), &mut text);
+            program.handle(up(FIRST, after), &mut text);
+
+            program.handle(InputEvent::Held(HeldKey::NeverUp(FIRST)), &mut text);
+            program.advance(millis(1000));
+
+            assert_eq!(sunk(&program), [2.0, 0.0]);
+            program.handle(up(FIRST, 1500), &mut text);
+            assert_eq!(sunk(&program), [0.0, 0.0]);
+        }
+    }
+
+    #[test]
     fn program_keeps_a_held_key_down_after_a_click_on_it() {
         let (mut program, mut text) = keys_program(enabled_keys());
         program.handle(down(SECOND), &mut text);
@@ -4299,6 +4378,84 @@ mod tests {
         assert_eq!(program.next_picture(), None);
     }
 
+    /// What a page that takes every key was told.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TakenMsg {
+        Clicked,
+        Start,
+        Key(RawKey),
+        Over,
+    }
+
+    /// Returns a program with a drawing of a keyboard and a button. The model says whether
+    /// it takes every key, and what it was told since.
+    fn taking_program() -> (Program<(bool, Vec<TakenMsg>), TakenMsg>, RecordingCanvas) {
+        let view = |(takes, _): &(bool, Vec<TakenMsg>)| {
+            let part = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "");
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![part.pressed_by(Some(FIRST))]);
+            let button = Element::leaf(Block)
+                .on_click(TakenMsg::Clicked)
+                .key("button");
+            let page = Element::column(vec![map.into(), button]);
+            if *takes {
+                page.on_raw_key(TakenMsg::Key, Duration::from_secs(60), TakenMsg::Over)
+            } else {
+                page
+            }
+        };
+        let update = |(takes, told): &mut (bool, Vec<TakenMsg>), msg| match msg {
+            TakenMsg::Start => *takes = true,
+            TakenMsg::Over => *takes = false,
+            _ => told.push(msg),
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((false, Vec::new()), update, view, Theme::dark());
+        program.resize(Size::new(200.0, 400.0), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn page_that_takes_every_key_gets_it_as_that_alone() {
+        let (mut program, mut text) = taking_program();
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        let focus = program.focused;
+        assert!(focus.is_some());
+        let raw = RawKey {
+            key: FIRST,
+            change: RawKeyChange::Down,
+            at: Instant::now(),
+        };
+        assert!(!program.handle(InputEvent::RawKey(raw), &mut text));
+        assert!(!program.handle(InputEvent::RawKeysOver, &mut text));
+        program.handle(down(FIRST), &mut text);
+        assert!(program.is_key_down(FIRST));
+
+        program.dispatch(TakenMsg::Start, &mut text);
+
+        assert_eq!(program.longest_raw_keys(), Some(Duration::from_secs(60)));
+        assert!(!program.is_key_down(FIRST), "nobody tells when it comes up");
+        for event in [
+            InputEvent::Key(Key::Activate),
+            InputEvent::KeyRepeat(Key::Space),
+            InputEvent::Key(Key::Tab),
+            InputEvent::Key(Key::Escape),
+            InputEvent::Text('1'),
+            down(FIRST),
+        ] {
+            assert!(!program.handle(event, &mut text));
+        }
+        assert_eq!(program.focused, focus);
+        assert!(!program.is_key_down(FIRST));
+        assert!(program.handle(InputEvent::RawKey(raw), &mut text));
+        assert_eq!(program.model().1, [TakenMsg::Key(raw)]);
+
+        assert!(program.handle(InputEvent::RawKeysOver, &mut text));
+
+        assert!(!program.takes_raw_keys());
+        program.handle(InputEvent::Key(Key::Activate), &mut text);
+        assert_eq!(program.model().1.last(), Some(&TakenMsg::Clicked));
+    }
+
     #[test]
     fn debug_output_of_held_keys_shows_no_key() {
         let (mut program, mut text) = keys_program(enabled_keys());
@@ -4309,7 +4466,17 @@ mod tests {
             vec![MapPart::new(Rect::default(), "").pressed_by(Some(key))],
         );
 
-        let text = format!("{program:?} {map:?} {:?} {:?}", down(key), up(key, 77));
+        let raw = RawKey {
+            key,
+            change: RawKeyChange::Up,
+            at: Instant::now(),
+        };
+        let text = format!(
+            "{program:?} {map:?} {:?} {:?} {:?}",
+            down(key),
+            up(key, 77),
+            InputEvent::RawKey(raw)
+        );
 
         assert!(!text.contains("77") && !text.contains("4d"), "{text}");
     }

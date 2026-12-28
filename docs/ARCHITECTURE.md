@@ -101,6 +101,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the messages, without a timer, and only for keys that went down since the page asks. A held
     key needs no timer, so it is shown without animations in Windows too; then a short tap is
     not made longer.
+    A page can take every key for a while (`Element::on_raw_key`, `raw_key.rs`), to record
+    them. Then no key does anything else, and the app gets a message for each with its place
+    and its time.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
