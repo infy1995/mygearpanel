@@ -527,7 +527,7 @@ fn seen(brightness: Brightness) -> Brightness {
 }
 
 /// Returns the drawing of a keyboard whose lights have the colors of `frame`,
-/// if they are known, with the parts of `picked` outlined.
+/// if they are known, with the parts of `picked` marked.
 pub(crate) fn lights_map(
     layout: &'static KeyboardLayout,
     frame: Option<&LightFrame>,
@@ -560,7 +560,7 @@ pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> Part
 /// A drawing to pick parts on.
 #[derive(Debug)]
 pub(crate) struct PickingMap {
-    /// The drawing, with the picked parts outlined.
+    /// The drawing, with the picked parts marked.
     pub map: PartMap,
     /// Where the arrow keys are on it.
     pub cursor: Option<usize>,

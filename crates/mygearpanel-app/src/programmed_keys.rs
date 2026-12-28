@@ -19,12 +19,12 @@ use crate::app::Msg;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
-use crate::key_names::{full_name, key_part, name_after};
+use crate::key_names::{full_name, key_part};
 use crate::keys_page::{KeyFace, KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
 use crate::work_names::{
-    MODIFIERS, function_name, media_icon, media_name, mouse_name, work_name, work_sign,
+    MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name, work_sign,
 };
 
 /// How many media keys stand in one row: their signs need room.
@@ -170,14 +170,14 @@ impl ProgrammedKeys<'_> {
     fn picked(&self, works: &ShownWorks, part: &KeyboardPart) -> PickedKey {
         let strings = self.strings;
         let layer = works.layer();
-        let name = match layer {
-            KeyLayer::WithFn if part.kind != PartKind::Fixed => {
-                format!("Fn + {}", name_after(self.layout, part, strings))
-            }
-            _ => full_name(self.layout, part, strings),
+        let name = full_name(self.layout, part, strings);
+        let names = match layer {
+            KeyLayer::WithFn if part.kind != PartKind::Fixed => vec!["Fn".to_owned(), name],
+            _ => vec![name],
         };
         let card = |work: String, rows| PickedKey {
-            name,
+            names,
+            sign: sign_of(works, part.id).filter(|_| !work.is_empty()),
             work,
             is_pressing: None,
             rows,
@@ -483,6 +483,16 @@ pub(crate) fn press_with(works: &ShownWorks, part: PartId, key: KeyUsage) -> Key
     let held = works.press(part);
     let modifiers = held.map_or(Modifiers::NONE, |(modifiers, _)| modifiers);
     KeyWork::Press { modifiers, key }
+}
+
+/// Returns the sign beside what `part` does now.
+fn sign_of(works: &ShownWorks, part: PartId) -> Option<Glyph> {
+    match works.stored(part) {
+        StoredWork::Paired(_) => Some(Glyph::PAIR),
+        StoredWork::Reset => Some(Glyph::WARNING),
+        StoredWork::Other(_) => None,
+        StoredWork::Default | StoredWork::Set(_) => works.work(part).map(work_glyph),
+    }
 }
 
 /// Returns the kind of `work`.

@@ -37,6 +37,15 @@ const SMALLEST_LABEL: f32 = 7.0;
 /// How much of the height of its place an icon takes at most.
 const ICON_PART: f32 = 0.7;
 
+/// How much farther the face of a picked key reaches on every side.
+const LIFT: f32 = 3.0;
+
+/// How wide the empty edge round a picked key is.
+const LIFT_EDGE: f32 = 2.0;
+
+/// How much larger what is on a picked key is.
+const LIFT_SIGN: f32 = 1.2;
+
 /// How much of the face of a key a dim one keeps; the rest is the card.
 const DIM_FACE: f32 = 0.4;
 
@@ -156,7 +165,13 @@ impl MapPart {
 
     /// Returns whether the face of the part has the tint of the accent.
     fn is_tinted(&self) -> bool {
-        self.light.is_none() && (self.selected || self.tone == PartTone::Tinted)
+        self.light.is_none() && !self.selected && self.tone == PartTone::Tinted
+    }
+
+    /// Returns whether the whole face shows that the part is picked. A lit one has
+    /// an outline instead: its face shows its color.
+    const fn is_filled(&self) -> bool {
+        self.selected && self.light.is_none()
     }
 
     /// Returns the part lit in the color `light`: what is on a key shines in
@@ -489,7 +504,7 @@ impl PartMap {
         if self.enabled && part.is_tinted() {
             canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
         }
-        if part.selected {
+        if part.selected && !(self.enabled && part.is_filled()) {
             let color = if self.enabled {
                 theme.colors.accent
             } else {
@@ -524,6 +539,8 @@ impl PartMap {
         };
         match part.light {
             _ if !self.enabled => (quiet, colors.text_muted),
+            None if part.is_filled() && is_framed => (colors.accent_hover, colors.text_on_accent),
+            None if part.is_filled() => (colors.accent, colors.text_on_accent),
             None if part.is_dim() => (plain, colors.text_muted),
             None => (plain, colors.text),
             Some(light) => {
@@ -682,10 +699,28 @@ impl Draw for PartMap {
             canvas.stroke_rect(face, radius, stroke);
             screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
         }
-        for part in &self.parts {
-            let is_framed = drawn.is_some_and(|drawn| touches(drawn, part.rect));
+        // Several could lie side by side and would cover each other.
+        let is_alone = self.parts.iter().filter(|part| part.is_filled()).count() == 1;
+        let is_lifted = |part: &&MapPart| self.enabled && is_alone && part.is_filled();
+        let is_framed = |part: &MapPart| drawn.is_some_and(|drawn| touches(drawn, part.rect));
+        for part in self.parts.iter().filter(|part| !is_lifted(part)) {
             let face = place(part.rect).inset(GAP, GAP);
-            self.paint_part(part, (face, scale), is_framed, canvas, theme);
+            self.paint_part(part, (face, scale), is_framed(part), canvas, theme);
+        }
+        // Last, because it reaches over its neighbors.
+        if let Some(part) = self.parts.iter().find(is_lifted) {
+            let face = place(part.rect).inset(GAP - LIFT, GAP - LIFT);
+            let edge = face.inset(-LIFT_EDGE, -LIFT_EDGE);
+            let radius = match part.shape {
+                Shape::Round => theme.radii.full,
+                _ => theme.radii.medium,
+            };
+            canvas.fill_rect(edge, radius, Fill::Solid(theme.colors.surface));
+            let scale = Scale {
+                sign: scale.sign * LIFT_SIGN,
+                ..scale
+            };
+            self.paint_part(part, (face, scale), is_framed(part), canvas, theme);
         }
         let width = theme.metrics.focus_width;
         let cursor = self.cursor.filter(|_| state.focused);
@@ -1073,22 +1108,48 @@ mod tests {
     }
 
     #[test]
-    fn part_map_tints_a_tinted_part_once_and_outlines_only_a_picked_one() {
+    fn part_map_tints_a_tinted_part_and_fills_a_picked_one() {
         let colors = Theme::dark().colors;
-        let outlines = |canvas: &RecordingCanvas| {
+        let tinted = key().tone(PartTone::Tinted);
+
+        let canvas = painted(tinted.clone(), true);
+        assert_eq!(canvas.fill_colors(), [colors.control, colors.accent_subtle]);
+        assert_eq!(label_colors(&canvas), [colors.text]);
+
+        for part in [tinted, key(), key().tone(PartTone::Dim)] {
+            let canvas = painted(part.selected(true), true);
+
+            assert_eq!(canvas.fill_colors(), [colors.surface, colors.accent]);
+            assert_eq!(label_colors(&canvas), [colors.text_on_accent]);
             let calls = canvas.calls().iter();
-            calls
-                .filter(|call| matches!(call, DrawCall::StrokeRect { .. }))
-                .count()
+            let mut outlines = calls.filter(|call| matches!(call, DrawCall::StrokeRect { .. }));
+            assert!(outlines.next().is_none());
+        }
+    }
+
+    #[test]
+    fn part_map_lifts_a_picked_part_only_when_it_is_the_only_one() {
+        let colors = Theme::dark().colors;
+        let faces = |picked: usize| {
+            let mut map = map();
+            for part in &mut map.parts[..picked] {
+                *part = part.clone().selected(true);
+            }
+            let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
+            let calls = canvas.calls().iter();
+            let widths = calls.filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } if *fill == Fill::Solid(colors.accent) => {
+                    Some(rect.width)
+                }
+                _ => None,
+            });
+            widths.collect::<Vec<_>>()
         };
 
-        for (is_picked, expected) in [(false, 0), (true, 1)] {
-            let canvas = painted(key().tone(PartTone::Tinted).selected(is_picked), true);
+        let (alone, two) = (faces(1), faces(2));
 
-            assert_eq!(canvas.fill_colors(), [colors.control, colors.accent_subtle]);
-            assert_eq!(outlines(&canvas), expected);
-            assert_eq!(label_colors(&canvas), [colors.text]);
-        }
+        assert_eq!((alone.len(), two.len()), (1, 2));
+        assert!((alone[0] - two[0] - 2.0 * LIFT).abs() < 0.01);
     }
 
     #[test]

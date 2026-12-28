@@ -22,6 +22,7 @@ const F9: PartId = PartId(66);
 const PRINT_SCREEN: PartId = PartId(70);
 const DELETE: PartId = PartId(76);
 const LEFT_WIN: PartId = PartId(0xE3);
+const RIGHT_SHIFT: PartId = PartId(0xE5);
 const LEFT_ALT: PartId = PartId(0xE2);
 
 const KEYS_TAB: usize = 1;
@@ -179,7 +180,9 @@ fn shortcut_can_be_made_of_the_letter_of_the_key_itself() {
     let mut app = app_with(&keyboard(), KeyLayer::WithFn);
     let strings = app.strings();
     click_key(&mut app, G);
-    assert!(app.shows("Fn + G") && app.shows(strings.no_shortcut));
+    assert!(app.shows(strings.no_shortcut));
+    // On the drawing and on the cap before the key.
+    assert_eq!(app.texts().iter().filter(|text| *text == "Fn").count(), 2);
 
     app.click(strings.key_or_shortcut);
     click_key(&mut app, G);
@@ -202,7 +205,7 @@ fn factory_shortcut_is_the_default_and_comes_back_as_it() {
     let mut app = app_with(&keyboard(), KeyLayer::WithFn);
     let strings = app.strings();
     click_key(&mut app, PRINT_SCREEN);
-    assert!(app.shows("Fn + Print Screen") && app.shows(strings.function_light_off));
+    assert!(app.shows("Print Screen") && app.shows(strings.function_light_off));
     app.click(strings.key_keyboard);
     app.click(strings.function_battery);
     let [first] = asked(&mut app)[..] else {
@@ -525,7 +528,17 @@ fn keys_tab_keeps_its_height_whatever_is_picked() {
         ActionKind::Keyboard,
     ];
     let few = [ActionKind::Press, ActionKind::Keyboard];
-    for (keyboard, kinds) in [(keyboard(), &all[..]), (small, &few)] {
+    // The longest names there are.
+    let modifiers = [Modifiers::SHIFT, Modifiers::ALT, Modifiers::WIN];
+    let modifiers = modifiers
+        .into_iter()
+        .fold(Modifiers::CTRL, Modifiers::toggled);
+    let long = StoredWork::Set(press(modifiers, RIGHT_SHIFT));
+    let mut usual = keyboard();
+    for keys in usual.stored_keys.values_mut() {
+        keys.works.insert(RIGHT_SHIFT, long);
+    }
+    for (keyboard, kinds) in [(usual, &all[..]), (small, &few)] {
         assert_tab_keeps_its_height(&keyboard, kinds);
     }
 }
@@ -545,7 +558,17 @@ fn assert_tab_keeps_its_height(keyboard: &DeviceView, kinds: &[ActionKind]) {
                     let now = app.page_height();
                     assert_eq!(now, height, "{what}, {layer:?}, {language:?}, {size:?}");
                 };
-                for part in [A, G, CAPS_LOCK, F9, LEFT_WIN, LEFT_ALT, S, DELETE] {
+                for part in [
+                    A,
+                    G,
+                    CAPS_LOCK,
+                    F9,
+                    LEFT_WIN,
+                    LEFT_ALT,
+                    S,
+                    DELETE,
+                    RIGHT_SHIFT,
+                ] {
                     click_key(&mut app, part);
                     assert_height(&app, &format!("{part:?}"));
                     for &kind in kinds {

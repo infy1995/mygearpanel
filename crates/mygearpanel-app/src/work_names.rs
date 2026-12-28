@@ -116,6 +116,18 @@ pub(crate) fn work_sign(work: KeyWork, layout: &KeyboardLayout, strings: &String
     }
 }
 
+/// Returns the picture beside the name of `work`, also where a few letters stand for
+/// it on a key.
+pub(crate) const fn work_glyph(work: KeyWork) -> Glyph {
+    match work {
+        KeyWork::Press { .. } => Glyph::SHORTCUT,
+        KeyWork::Media(key) => media_icon(key),
+        KeyWork::Mouse(_) => Glyph::MOUSE,
+        KeyWork::Keyboard(function) => function_glyph(function),
+        KeyWork::Nothing => Glyph::CROSS,
+    }
+}
+
 /// Returns the sign for a key that types another one: what stands on that. A shortcut
 /// does not fit on a key.
 fn press_sign(
@@ -134,7 +146,18 @@ fn press_sign(
 
 fn function_sign(function: KeyboardFunction) -> MapSign {
     let text = |text: &str| MapSign::Text(text.to_owned());
-    MapSign::Icon(match function {
+    match function {
+        KeyboardFunction::Bluetooth1 => text("B1"),
+        KeyboardFunction::Bluetooth2 => text("B2"),
+        KeyboardFunction::Bluetooth3 => text("B3"),
+        // Two padlocks side by side would look the same.
+        KeyboardFunction::LockCommandKey => text("Cmd"),
+        _ => MapSign::Icon(function_glyph(function)),
+    }
+}
+
+const fn function_glyph(function: KeyboardFunction) -> Glyph {
+    match function {
         KeyboardFunction::Brighter => Glyph::BRIGHTER,
         KeyboardFunction::Dimmer => Glyph::DIMMER,
         KeyboardFunction::NextEffect => Glyph::EFFECT,
@@ -143,16 +166,14 @@ fn function_sign(function: KeyboardFunction) -> MapSign {
         KeyboardFunction::Slower => Glyph::SLOWER,
         KeyboardFunction::LightOff => Glyph::OFF,
         KeyboardFunction::ShowBattery => Glyph::BATTERY,
-        KeyboardFunction::Bluetooth1 => return text("B1"),
-        KeyboardFunction::Bluetooth2 => return text("B2"),
-        KeyboardFunction::Bluetooth3 => return text("B3"),
-        KeyboardFunction::ConnectAgain => Glyph::BLUETOOTH,
-        KeyboardFunction::LockWindowsKey => Glyph::LOCK,
-        // Two padlocks side by side would look the same.
-        KeyboardFunction::LockCommandKey => return text("Cmd"),
+        KeyboardFunction::Bluetooth1
+        | KeyboardFunction::Bluetooth2
+        | KeyboardFunction::Bluetooth3
+        | KeyboardFunction::ConnectAgain => Glyph::BLUETOOTH,
+        KeyboardFunction::LockWindowsKey | KeyboardFunction::LockCommandKey => Glyph::LOCK,
         KeyboardFunction::SwitchPairs => Glyph::PAIR,
         KeyboardFunction::OpenMakerPage => Glyph::OPEN,
-    })
+    }
 }
 
 #[cfg(test)]

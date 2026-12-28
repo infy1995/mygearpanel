@@ -11,9 +11,9 @@ use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
-    Equalizer, HelpButton, HexField, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
-    NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile,
-    Steps, Switch, Tabs, Tile, Tiles, Toggles,
+    Equalizer, HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart,
+    MapSign, NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
+    StatTile, Steps, Switch, Tabs, Tile, Tiles, Toggles,
 };
 use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
 
@@ -221,6 +221,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
+            section("KeyCaps", key_caps()),
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
             section("Tiles, SpanRow", span_tiles()),
@@ -608,6 +609,13 @@ fn part_maps() -> Element<Msg> {
             .enabled(false)
             .into(),
     ])
+}
+
+/// Returns one key, a long one and two that are pressed together.
+fn key_caps() -> Element<Msg> {
+    let caps = [vec!["G"], vec!["Print Screen"], vec!["Fn", "G"]];
+    let caps = caps.map(|names| KeyCaps::new(names.into_iter().map(str::to_owned).collect()));
+    Element::row(caps.map(Element::from).into()).spacing(Space::L)
 }
 
 /// Returns maps of what the keys do: dim ones without a function, tinted ones

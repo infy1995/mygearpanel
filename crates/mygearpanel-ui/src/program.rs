@@ -16,6 +16,7 @@
 //! thread and reports back through a [`Proxy`].
 
 use std::fmt;
+use std::mem;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -256,6 +257,9 @@ pub struct Program<Model, Msg> {
     pointer: Option<Point>,
     interaction: Interaction,
     focused: Option<WidgetId>,
+    /// Set while the focus came from a click on something to pick on: the frame
+    /// of the focus shows once a key is pressed.
+    is_ring_hidden: bool,
     /// Where the pressed element was (in the content, ignoring scrolling)
     /// when the mouse went down.
     pressed_at: Option<Rect>,
@@ -296,6 +300,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             pointer: None,
             interaction: Interaction::default(),
             focused: None,
+            is_ring_hidden: false,
             pressed_at: None,
             moved: None,
             hovered_bar: None,
@@ -419,8 +424,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let previewed = scrolled && dragged && self.preview(text);
                 scrolled || previewed
             }
-            InputEvent::Key(key) => self.handle_key(key, text),
-            InputEvent::KeyRepeat(key) => !self.ignores_repeat(key) && self.handle_key(key, text),
+            InputEvent::Key(key) => {
+                let shows_ring = self.show_ring();
+                self.handle_key(key, text) || shows_ring
+            }
+            InputEvent::KeyRepeat(key) => {
+                let shows_ring = self.show_ring();
+                !self.ignores_repeat(key) && self.handle_key(key, text) || shows_ring
+            }
             InputEvent::Text(character) => self.type_character(character),
         }
     }
@@ -477,6 +488,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 .pressed
                 .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
         });
+        self.is_ring_hidden = self.focused.is_some_and(|id| self.root.is_pickable(id));
         self.pressed_at = self
             .interaction
             .pressed
@@ -616,7 +628,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     pub fn paint(&self, canvas: &mut dyn Canvas) {
         let viewport = Rect::from_origin_size(Point::default(), self.viewport);
         let interaction = Interaction {
-            focused: self.focused,
+            focused: self.shown_focus(),
             ..self.interaction
         };
         let active = self.held_bar.map(|bar| bar.region).or(self.hovered_bar);
@@ -632,11 +644,23 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.root.paint_popup(canvas, &self.theme);
     }
 
+    /// Shows the frame of the focus from now on, as the user presses keys; returns
+    /// whether it was hidden. A key pressed during a drag is not for the focused
+    /// element.
+    fn show_ring(&mut self) -> bool {
+        self.dragged().is_none() && mem::take(&mut self.is_ring_hidden) && self.focused.is_some()
+    }
+
+    /// Returns the focused element if the user shall see that it has the focus.
+    fn shown_focus(&self) -> Option<WidgetId> {
+        self.focused.filter(|_| !self.is_ring_hidden)
+    }
+
     /// Paints the ring around the focused element, unless the element is
     /// scrolled out of its region.
     fn paint_focus(&self, canvas: &mut dyn Canvas) {
-        let Some((id, element)) = self.focused.and_then(|id| Some((id, self.root.find(id)?)))
-        else {
+        let focused = self.shown_focus();
+        let Some((id, element)) = focused.and_then(|id| Some((id, self.root.find(id)?))) else {
             return;
         };
         let regions = self.root.regions();
@@ -1946,6 +1970,35 @@ mod tests {
             canvas.calls().last(),
             Some(DrawCall::StrokeRect { .. })
         ));
+    }
+
+    #[test]
+    fn program_click_on_something_to_pick_on_shows_the_focus_ring_only_after_a_key() {
+        let view =
+            |(): &()| Element::column(vec![Element::leaf(Block).on_pick(|_| Some(())).key("map")]);
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        let has_ring = |program: &Program<(), ()>| {
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            let mut calls = canvas.calls().iter();
+            calls.any(|call| matches!(call, DrawCall::StrokeRect { .. }))
+        };
+        let at = Point::new(5.0, 5.0);
+
+        for key in [
+            InputEvent::Key(Key::Right),
+            InputEvent::KeyRepeat(Key::Right),
+            InputEvent::Key(Key::Tab),
+        ] {
+            program.handle(InputEvent::PointerPressed(at), &mut text);
+            program.handle(InputEvent::PointerReleased(at), &mut text);
+            assert!(!has_ring(&program), "{key:?}");
+
+            let must_paint = program.handle(key, &mut text);
+            assert!(must_paint && has_ring(&program), "{key:?}");
+        }
     }
 
     #[test]

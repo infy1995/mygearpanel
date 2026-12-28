@@ -8,11 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Icon, IconTone, Label, MapSign, PartTone, Switch, Tile,
-    Tiles,
+    Button, Card, Choices, HelpButton, Icon, IconTone, KeyCaps, Label, MapSign, PartTone, Switch,
+    Tile, Tiles,
 };
 use mygearpanel_ui::{Element, Length, Space, TextRole, Theme};
 
@@ -46,8 +45,8 @@ pub(crate) struct KeysView {
     pub help: String,
     /// What the card says while nothing is picked.
     pub nothing_picked: NothingPicked,
-    /// What is told of the picked part: that of [`KeyEditor::part`], which has the
-    /// outline on the drawing. Both must be the same part, or the card would change
+    /// What is told of the picked part: that of [`KeyEditor::part`], which is
+    /// filled on the drawing. Both must be the same part, or the card would change
     /// another key than the one that looks picked.
     pub picked: Option<PickedKey>,
     /// The rows of the tallest cards, which always have room.
@@ -79,12 +78,14 @@ impl Default for NothingPicked {
 }
 
 /// What the tab tells of the picked part.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct PickedKey {
-    /// Its name.
-    pub name: String,
+    /// Its name, after that of the key that is held with it, if any.
+    pub names: Vec<String>,
     /// What it does now, in words; empty if the rows say it.
     pub work: String,
+    /// The sign beside the words, if there is one.
+    pub sign: Option<Glyph>,
     /// For a wheel, whether this is about pressing it (`true`) or turning it.
     pub is_pressing: Option<bool>,
     /// What can be chosen for it, from top to bottom.
@@ -270,13 +271,11 @@ impl KeysPage<'_> {
         let picked = self.keys.picked.as_ref();
         let shown = picked.map_or_else(
             || self.nothing_picked(),
-            |picked| {
-                let title = self.title_row(&picked.name, &picked.work, picked.is_pressing);
-                self.card_body(title, &picked.rows)
-            },
+            |picked| self.card_body(self.title_row(picked), &picked.rows),
         );
         let tallest = self.keys.tallest.iter();
-        let others = tallest.map(|rows| self.card_body(self.title_row("", "", None), rows));
+        let title = || self.title_row(&PickedKey::default());
+        let others = tallest.map(|rows| self.card_body(title(), rows));
         let others = others.chain([self.nothing_picked()]);
         Card::new().child(shown.room_for(others.collect())).into()
     }
@@ -329,9 +328,9 @@ impl KeysPage<'_> {
         HelpButton::new(self.keys.help.as_str(), is_open, Msg::ToggleHelp(topic)).into()
     }
 
-    /// Returns the line with the `name` of the picked part and its `work` of
+    /// Returns the line with the `picked` part, drawn as a key, and what it does
     /// now. For a wheel it chooses between turning and pressing (`true`).
-    fn title_row(&self, name: &str, work: &str, is_pressing: Option<bool>) -> Element<Msg> {
+    fn title_row(&self, picked: &PickedKey) -> Element<Msg> {
         let strings = self.strings;
         let sides = |is_pressing| {
             let sides = [
@@ -342,19 +341,30 @@ impl KeysPage<'_> {
             let sides = Choices::new(sides, usize::from(is_pressing));
             Element::from(sides.enabled(!self.keys.is_recording))
         };
-        let mut row = vec![
-            Label::new(name).role(TextRole::SectionTitle).into(),
-            Element::from(Label::new(work).role(TextRole::Muted).align(TextAlign::End))
-                .width(Length::Fill),
-        ];
+        let mut row: Vec<Element<Msg>> = vec![KeyCaps::new(picked.names.clone()).into()];
+        if !picked.work.is_empty() {
+            let arrow = Icon::new(Glyph::CHEVRON_RIGHT).tone(IconTone::Muted);
+            row.push(arrow.into());
+        }
+        let sign = picked.sign.map(|sign| {
+            let is_warning = sign == Glyph::WARNING;
+            Icon::new(sign).tone(if is_warning {
+                IconTone::Warning
+            } else {
+                IconTone::Accent
+            })
+        });
+        row.extend(sign.map(Element::from));
+        let work = Label::new(picked.work.as_str()).role(TextRole::CardTitle);
+        row.push(Element::from(work).width(Length::Fill));
         if self.keys.layer.is_none() {
-            row.insert(1, self.help_button());
+            row.push(self.help_button());
         }
         if self.keys.layer == Some(KeyLayer::WithFn) {
             let list = Msg::Keys(KeysMsg::ShowLayer(KeyLayer::WithFn));
             row.push(button_when(true, strings.all_shortcuts, list));
         }
-        row.extend(is_pressing.map(sides));
+        row.extend(picked.is_pressing.map(sides));
         titled_row(row).room_for(vec![sides(false)])
     }
 
@@ -461,7 +471,7 @@ impl KeysPage<'_> {
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
             lines.push(named_row(strings.press_modifiers, modifiers));
         }
-        let name = key.map(|name| Label::new(name).role(TextRole::SectionTitle).into());
+        let name = key.map(|name| KeyCaps::new(vec![name.to_owned()]).into());
         let mut key: Vec<Element<Msg>> = name.into_iter().collect();
         key.push(if editor.is_choosing() {
             button_when(true, strings.cancel, Msg::Keys(KeysMsg::Choose(false)))
@@ -699,7 +709,8 @@ mod tests {
             layer: None,
             faces: BTreeMap::new(),
             picked: Some(PickedKey {
-                name: "Fn + G".to_owned(),
+                names: vec!["held key".to_owned(), "G".to_owned()],
+                sign: None,
                 work: "work of now".to_owned(),
                 is_pressing: None,
                 rows,
@@ -714,7 +725,7 @@ mod tests {
 
         let strings = Language::English.strings();
         for shown in [
-            "Fn + G",
+            "held key",
             "work of now",
             strings.key_default,
             strings.key_media,

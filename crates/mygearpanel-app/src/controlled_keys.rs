@@ -107,12 +107,13 @@ impl ControlledKeys<'_> {
 
     /// Returns what is told of the picked `part`.
     fn picked(&self, part: &KeyboardPart) -> PickedKey {
-        let name = part_label(part.label, self.strings).to_owned();
+        let names = vec![part_label(part.label, self.strings).to_owned()];
         // Fn can be picked to read why it cannot be changed.
         if part.kind == PartKind::Fixed {
             return PickedKey {
-                name,
+                names,
                 work: String::new(),
+                sign: None,
                 is_pressing: None,
                 rows: vec![KeyRow::Note(self.strings.key_is_fixed)],
             };
@@ -120,9 +121,10 @@ impl ControlledKeys<'_> {
         let is_wheel = self.is_wheel(part.id);
         if is_wheel && !self.editor.is_pressing() {
             return PickedKey {
-                name,
+                names,
                 // The chosen button says what it does.
                 work: String::new(),
+                sign: None,
                 is_pressing: Some(false),
                 rows: vec![self.wheel_row()],
             };
@@ -131,8 +133,9 @@ impl ControlledKeys<'_> {
         let opened = self.editor.opened();
         let kind = opened.unwrap_or_else(|| kind_of(own));
         PickedKey {
-            name,
+            names,
             work: self.work_name(part.id),
+            sign: self.work_glyph(part.id),
             is_pressing: is_wheel.then_some(true),
             rows: self.key_rows(part.id, kind, self.is_lock(part.id)),
         }
@@ -187,7 +190,18 @@ impl ControlledKeys<'_> {
         [Some(kinds), options, lock].into_iter().flatten().collect()
     }
 
-    /// Returns the name of what `part` does now.
+    /// Returns the sign beside what `part` does now.
+    fn work_glyph(&self, part: PartId) -> Option<Glyph> {
+        Some(match self.control.action_of(self.layout, part)? {
+            KeyAction::Press(_) => Glyph::SHORTCUT,
+            KeyAction::Function(KeyFunction::ShortcutLock) if !self.can_lock() => Glyph::CROSS,
+            KeyAction::Function(function) => function_glyph(function),
+            KeyAction::Nothing => Glyph::CROSS,
+            KeyAction::Macro => Glyph::RECORD,
+        })
+    }
+
+    /// Returns what `part` does now, in words.
     fn work_name(&self, part: PartId) -> String {
         let strings = self.strings;
         match self.control.action_of(self.layout, part) {
@@ -437,7 +451,7 @@ mod tests {
     fn view_of_a_key_offers_every_kind_with_what_it_sends() {
         let picked = picked_of(&changed(A, "nothing"), A, None);
 
-        assert_eq!((&*picked.name, &*picked.work), ("A", "Nothing"));
+        assert_eq!((&*picked.names[0], &*picked.work), ("A", "Nothing"));
         assert_eq!(picked.is_pressing, None);
         let [KeyRow::Kinds { kinds, chosen }] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);

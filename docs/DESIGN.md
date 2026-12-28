@@ -150,8 +150,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **A map of what the keys do**: when only some keys of a drawing have a function,
   those are tinted (`PartTone::Tinted`) and show its sign in place of their label
   (`MapPart::sign`); the others are dim (`PartTone::Dim`), but can be read and
-  picked like any key. A picked key has the tint and an outline, also a dim one, whose
-  label then has the full text color. The Fn key stays plain with its own label: it is
+  picked like any key. A picked key is filled with the accent, whatever it was before,
+  and, when it is the only one, a little larger than the others, over their edges. The head of the card draws it
+  as a cap (`KeyCaps`), with an arrow to the sign and the name of what it does. The Fn key stays plain with its own label: it is
   held, and has no function of its own. The sign is a glyph
   that says it at a glance, or two or three characters where there is none ("B1").
   The card below says it in words, together with the real name of the key.
@@ -223,6 +224,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also `NavItem::note` in the sidebar |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |
+| a key named in a line, or keys pressed together | `KeyCaps` |
 | one device's battery level on the taskbar | `BatteryBadge` |
 
 If nothing fits, make a new widget with a gallery entry (see CONTRIBUTING),
@@ -241,7 +243,8 @@ its page, with the controls disabled and a note why.
   strip (the strip also takes the Page keys), Up and Down step a number
   field; a held key goes on, except for a value whose every change costs the
   device something (`once_per_press`). The focused element shows the `focus`
-  ring. It keeps the focus when the page changes around it; when the element
+  ring; after a click on something to pick on (a drawing, a color field or strip) only
+  once a key is pressed. It keeps the focus when the page changes around it; when the element
   itself goes away, no other element gets the focus. Choices and tabs take no arrow keys: each
   button or tab is a stop of its own. The signs that explain tiles are no stops,
   except that of the chosen one: the right arrow key goes from a tile to its sign, the
