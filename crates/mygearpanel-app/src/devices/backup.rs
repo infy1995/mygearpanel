@@ -70,15 +70,23 @@ impl Backups {
             && !matches!(self.place(key, device.info()), Ok(Place::Taken))
     }
 
+    /// Returns where the backup of the device `key` with this number is, counted from 1.
+    pub(super) fn file(&self, key: DeviceKey, info: &DeviceInfo, number: u32) -> Option<PathBuf> {
+        let name = key.file_stem(info.kind);
+        let name = match number {
+            1 => format!("{name}.bak"),
+            _ => format!("{name}-{number}.bak"),
+        };
+        self.folder.as_ref().map(|folder| folder.join(name))
+    }
+
     /// Looks through the files for backups of the device `key` until one is whole
     /// or a name is free.
     fn place(&self, key: DeviceKey, info: &DeviceInfo) -> io::Result<Place> {
-        let folder = self.folder.as_ref();
-        let folder = folder.ok_or_else(|| io::Error::other("there is no folder for it"))?;
-        let name = key.file_stem(info.kind);
-        let mut path = folder.join(format!("{name}.bak"));
         let mut number = 1;
         loop {
+            let path = self.file(key, info, number);
+            let path = path.ok_or_else(|| io::Error::other("there is no folder for it"))?;
             match read_patiently(&path) {
                 Ok(content) if is_whole_backup(&content, info) => return Ok(Place::Taken),
                 Ok(_) => {}
@@ -88,7 +96,6 @@ impl Backups {
                 Err(error) => return Err(error),
             }
             number += 1;
-            path = folder.join(format!("{name}-{number}.bak"));
         }
     }
 }
@@ -162,6 +169,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if self.backups.save(slot.key, device.as_mut())? {
             let name = &slot.info.name;
             self.log.note(|| format!("backup of {name}: saved"));
+            self.look_for_backup(index);
         }
         Ok(())
     }

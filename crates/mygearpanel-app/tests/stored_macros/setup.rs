@@ -18,10 +18,11 @@ use mygearpanel_app::keyboard_macros::KeyboardMacros;
 use mygearpanel_app::macros::{Macro, PlayMode};
 use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Error,
-    KeyChange, KeyLayer, KeyPair, KeyPairs, KeyWork, MacroId, MacroPlay, MacroSlot, MacroState,
-    MacroWriteError, MediaKey, PartId, PollingRate, Result, Setting, SettingKind, StoredKeys,
-    StoredMacros, StoredWork, TableOutcome, Transport, WaitHandle,
+    Backup, BackupContents, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
+    DeviceKind, Error, KeyChange, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyWork,
+    MacroId, MacroPlay, MacroSlot, MacroState, MacroWriteError, MediaKey, PartId, PollingRate,
+    Result, Setting, SettingKind, StoredKeys, StoredMacros, StoredWork, TableOutcome, Transport,
+    WaitHandle, backup_text,
 };
 use mygearpanel_sonix::{Link, ONIONITE_MACROS, SonixKeyboard};
 
@@ -331,6 +332,26 @@ impl Device for MacroKeyboard {
     fn remove_macros(&mut self) -> Result<()> {
         self.0.remove_macros()
     }
+
+    fn can_restore(&self) -> bool {
+        self.0.can_restore()
+    }
+
+    fn decode_backup(&self, backup: &Backup) -> Result<BackupContents> {
+        // Only what this keyboard gives.
+        Ok(BackupContents {
+            keys: self.0.decode_backup(backup)?.keys,
+            ..BackupContents::default()
+        })
+    }
+
+    fn compare_keys(&mut self, layer: KeyLayer, table: &KeyTable) -> Result<KeyTableChanges> {
+        self.0.compare_keys(layer, table)
+    }
+
+    fn restore_keys(&mut self, layer: KeyLayer, table: &KeyTable) -> Result<()> {
+        self.0.restore_keys(layer, table)
+    }
 }
 
 /// A mouse that notes in the requests of the keyboard when it is asked for something.
@@ -437,6 +458,22 @@ impl TempDir {
         }
     }
 
+    /// Saves what the keys of `keyboard` do as its backup. The rest of it is empty.
+    pub(crate) fn save_backup(&self, keyboard: &Keyboard) {
+        let blocks = {
+            let board = keyboard.board();
+            [
+                ("settings", vec![0; 56]),
+                ("lighting", vec![0; 16]),
+                ("keys", board.blocks[&READ_KEYS].clone()),
+                ("fn-keys", board.blocks[&READ_FN_KEYS].clone()),
+                ("key-colors", vec![0; 512]),
+            ]
+        };
+        let text = backup_text(keyboard.driver().info(), &blocks);
+        fs::write(self.0.join("keyboard-0c45-80cc.bak"), text).unwrap();
+    }
+
     pub(crate) fn log(&self) -> PathBuf {
         self.0.join("test.log")
     }
@@ -482,6 +519,7 @@ impl Run {
         let mut worker = Worker::new(desk, send, SettingsStore::default(), None);
         worker.log_to(&dir.log(), 1 << 20).unwrap();
         worker.load_keyboard_macros(&dir.macros());
+        worker.set_backup_folder(dir.0.clone());
         let now = Instant::now();
         worker.start(now);
         let (commands, receiver) = mpsc::channel();

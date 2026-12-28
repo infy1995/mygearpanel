@@ -101,6 +101,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.note_success(key, FailedAction::ChangeStoredKey, None);
     }
 
+    /// Takes back what was told about failed changes of the keys and their pairs of the
+    /// keyboard `key`: its keys are as in the backup.
+    pub(super) fn note_restored_keys(&mut self, key: DeviceKey) {
+        if self.refused_key.is_some_and(|(device, _)| device == key) {
+            self.refused_key = None;
+        }
+        self.note_success(key, FailedAction::ChangeStoredKey, None);
+        self.note_success(key, FailedAction::ChangeKeyPair, None);
+    }
+
     /// Reports that the keyboard `key` did not make `change`, and why.
     pub(super) fn report_refused_key(
         &mut self,

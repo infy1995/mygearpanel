@@ -196,6 +196,84 @@ pub struct Strings {
     pub debounce: &'static str,
     /// What the levels of the filter do.
     pub debounce_help: &'static str,
+    /// Title of the card about the backup of a device: "Backup of the settings".
+    pub backup: &'static str,
+    /// Explanation of that card: what the backup is and what is not in it.
+    pub backup_help: &'static str,
+    /// In that card while there is no backup yet.
+    pub backup_none: &'static str,
+    /// In that card if the file is of no use.
+    pub backup_unreadable: &'static str,
+    /// The first line about a backup whose day is not known: "Saved".
+    pub backup_saved: &'static str,
+    /// A part of a backup: "Key colors".
+    pub backup_key_colors: &'static str,
+    /// Below the name of a part, before it was compared: "In the backup".
+    pub backup_part_saved: &'static str,
+    /// Below a part that the device holds like that: "The same".
+    pub backup_part_same: &'static str,
+    /// It differs, but it is not put back.
+    pub backup_part_stays: &'static str,
+    /// Below a part that the device holds in another way: "Different now".
+    pub backup_part_differs: &'static str,
+    /// Below a part that is written later: "Waiting".
+    pub backup_part_waiting: &'static str,
+    /// Below the part that is being written.
+    pub backup_part_writing: &'static str,
+    /// Below a part that is back: "Restored".
+    pub backup_part_restored: &'static str,
+    /// Below a part that is not back: "Not restored".
+    pub backup_part_missing: &'static str,
+    /// Button that compares the backup with the device: "Compare".
+    pub backup_compare: &'static str,
+    /// Button that puts back what differs: "Restore".
+    pub backup_restore: &'static str,
+    /// Beside the button "Compare".
+    pub backup_compare_hint: &'static str,
+    /// While the device is asked what it holds.
+    pub backup_comparing: &'static str,
+    /// Beside the button "Restore".
+    pub backup_replaces: &'static str,
+    /// When nothing differs.
+    pub backup_is_same: &'static str,
+    /// When something differs, but none of it can be put back.
+    pub backup_nothing_to_restore: &'static str,
+    /// While the parts are being written.
+    pub backup_restoring: &'static str,
+    /// When all parts are back.
+    pub backup_restored: &'static str,
+    /// All that can go back is back; the notes above tell what is not.
+    pub backup_restored_but: &'static str,
+    /// When the device did not say what it holds; the reason follows.
+    pub backup_not_compared: &'static str,
+    /// When a part could not be written; the reason follows.
+    pub backup_not_restored: &'static str,
+    /// The reason if a change of the macros must be finished first.
+    pub backup_unfinished_macros: &'static str,
+    /// Why nothing was compared or restored: our copy of the macros cannot be read.
+    pub backup_macros_not_known: &'static str,
+    /// A note after the comparison: the backup has the factory reset on a key.
+    pub backup_leaves_out_reset: &'static str,
+    /// A note after the comparison: the light has one color that nobody knows.
+    pub backup_lacks_color: &'static str,
+    /// A note after the comparison: the light has one color, which the device does not tell.
+    pub backup_hides_color: &'static str,
+    /// The light gets another color than it had.
+    pub backup_gets_last_color: &'static str,
+    /// The effect in the backup is not known.
+    pub backup_unknown_effect: &'static str,
+    /// A value in the backup is not known.
+    pub backup_unknown_value: &'static str,
+    /// An earlier backup is damaged.
+    pub backup_follows_damaged: &'static str,
+    /// The first line about a backup, with its day: "Saved on 2 Dec 2026".
+    pub backup_saved_on: fn(&str) -> String,
+    /// A note after the comparison: how many keys play a macro and keep it.
+    pub backup_kept_macros: fn(usize) -> String,
+    /// A note after the comparison: how many keys get their default, because the backup only names their macro.
+    pub backup_lost_macros: fn(usize) -> String,
+    /// How many keys lose their pair, because its other key plays a macro.
+    pub backup_lost_pairs: fn(usize) -> String,
     /// Before the lowest level of the filter: "Faster".
     pub debounce_faster: &'static str,
     /// After the highest level of the filter: "Safer".

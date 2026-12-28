@@ -91,6 +91,7 @@ mod part_colors;
 pub mod preferences;
 pub mod profiles;
 mod programmed_keys;
+mod restore_card;
 pub mod sample;
 mod scan_codes;
 pub mod selection;

@@ -6,6 +6,9 @@
 //! docs/protocols/captures/sonix-alu104-onionite.md, and how it answers a write
 //! from docs/protocols/sonix.md, "Settings", "Keys", "Lighting" and "Key colors".
 
+#[cfg(test)]
+mod restore;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -71,6 +74,11 @@ struct Memory {
     /// The bytes of the light, by their offset, that it keeps in its own way
     /// whatever is written.
     own_bytes: Vec<(usize, u8)>,
+    /// The command at which the connection breaks off, until the keyboard is found again.
+    breaks_at: Option<u8>,
+    is_gone: bool,
+    /// The command that it does not follow and answers with something else.
+    refuses: Option<u8>,
     /// The answer to the last request.
     reply: Option<Vec<u8>>,
 }
@@ -97,6 +105,9 @@ impl FakeKeyboard {
             commands: Vec::new(),
             lights: Vec::new(),
             own_bytes: Vec::new(),
+            breaks_at: None,
+            is_gone: false,
+            refuses: None,
             reply: None,
         })))
     }
@@ -180,7 +191,18 @@ impl Transport for FakeKeyboard {
         let command = report[2];
         let data_len = usize::from(report[3]);
         let offset = usize::from(u16::from_le_bytes([report[4], report[5]]));
+        memory.is_gone |= memory.breaks_at == Some(command);
+        if memory.is_gone {
+            return Err(Error::Disconnected);
+        }
         memory.commands.push(command);
+        if memory.refuses == Some(command) {
+            let mut reply = report.to_vec();
+            reply[1] = 0x55;
+            reply[9..].fill(0xEE);
+            memory.reply = Some(reply);
+            return Ok(());
+        }
         let data = if let Some(block) = memory.blocks.get(&command) {
             block[offset..offset + data_len].to_vec()
         } else if [WRITE_SETTINGS, WRITE_KEYS, WRITE_KEY_COLORS, WRITE_FN_KEYS].contains(&command) {
@@ -230,8 +252,11 @@ fn as_it_is_read(written: &[u8]) -> Vec<u8> {
     read
 }
 
-/// Finds the keyboard once, then nothing; no vendor application runs.
-struct OneKeyboard(Option<Box<dyn Device + Send>>);
+/// A keyboard that was plugged in and is not found yet.
+type Plugged = Arc<Mutex<Option<Box<dyn Device + Send>>>>;
+
+/// Finds the keyboard once each time it is plugged in; no vendor application runs.
+struct OneKeyboard(Plugged);
 
 impl Environment for OneKeyboard {
     fn discover(
@@ -240,7 +265,8 @@ impl Environment for OneKeyboard {
         _note: &mut dyn FnMut(String),
         _unsupported: &mut dyn FnMut(String),
     ) -> Vec<Box<dyn Device + Send>> {
-        self.0.take().into_iter().collect()
+        let mut plugged = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        plugged.take().into_iter().collect()
     }
 
     fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)> {
@@ -279,6 +305,13 @@ impl Drop for TempDir {
     }
 }
 
+/// Lets the next search find `keyboard`.
+fn plug_in(plugged: &Plugged, keyboard: &FakeKeyboard) -> Result<()> {
+    let device = SonixKeyboard::connect(keyboard.clone(), Link::Receiver, None)?;
+    *plugged.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(device));
+    Ok(())
+}
+
 /// One run of the app: its model and its worker, without a window.
 struct Run {
     model: Model,
@@ -286,17 +319,19 @@ struct Run {
     commands: Sender<Command>,
     receiver: Receiver<Command>,
     messages: Receiver<Msg>,
+    plugged: Plugged,
     now: Instant,
 }
 
 impl Run {
     /// Starts the app with its files in `dir` and opens the page of `keyboard`.
     fn start(dir: &TempDir, keyboard: &FakeKeyboard) -> Result<Self> {
-        let device = SonixKeyboard::connect(keyboard.clone(), Link::Receiver, None)?;
+        let plugged = Plugged::default();
+        plug_in(&plugged, keyboard)?;
         let (sink, messages) = mpsc::channel();
         let send: Box<dyn FnMut(Msg) -> bool> = Box::new(move |msg| sink.send(msg).is_ok());
         let mut worker = Worker::new(
-            OneKeyboard(Some(Box::new(device))),
+            OneKeyboard(Arc::clone(&plugged)),
             send,
             SettingsStore::load(&dir.settings()).content,
             Some(DataFile::new(dir.settings())),
@@ -312,6 +347,7 @@ impl Run {
             commands,
             receiver,
             messages,
+            plugged,
             now,
         };
         run.send(Command::SetShown(Shown::Device(KEY)));
@@ -321,6 +357,11 @@ impl Run {
     /// Lets the worker do `command` and tells the app what came of it.
     fn send(&mut self, command: Command) {
         assert!(self.commands.send(command).is_ok());
+        self.turn();
+    }
+
+    /// Lets the worker go on for one turn.
+    fn turn(&mut self) {
         self.now += Duration::from_secs(1);
         assert!(self.worker.turn(&self.receiver, self.now));
         for msg in self.messages.try_iter() {

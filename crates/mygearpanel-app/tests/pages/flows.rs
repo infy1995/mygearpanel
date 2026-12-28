@@ -52,6 +52,7 @@ use crate::states::{
     pick_key, sleep_after, steelseries_keyboard,
 };
 
+mod backup;
 mod battery;
 mod colors;
 mod debounce;

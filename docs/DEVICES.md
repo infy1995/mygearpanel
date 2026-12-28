@@ -258,7 +258,15 @@ it has set last, for what the keyboard does not tell, and never sends it on its 
 first change it saves once what the keyboard had stored, except for the color of the light and
 the macros, in `%APPDATA%\MyGearPanel\backups\keyboard-0c45-80cc.bak`.
 There is one such file per model, so a second keyboard of the same model gets none.
-MyGearPanel cannot write the file back to the keyboard yet.
+The card "Backup of the settings" on the tab "Device" compares it with the keyboard and
+puts back what differs: the keys, the shortcuts with Fn, the key colors, the sleep time, the
+debounce level and the light. A key that plays a macro now keeps it, and one that played a
+macro then works as usual, because the backup does not hold macros. The shortcut for the
+factory reset is never put back. If the light had one color, it gets the color chosen last in
+MyGearPanel; without one the light is left out. A light that was off is only switched off. A light
+with an effect, a sleep time or a debounce level that MyGearPanel does not know is left out too.
+The card says each of these. If a restore breaks off, "Try again" goes on
+with what is missing.
 
 ## Untested
 

@@ -322,7 +322,12 @@ mod tests {
                  keyboard-stored-macro-unfinished-ask, \
                  keyboard-stored-macro-finishing, \
                  keyboard-stored-macro-unfinished-removal, \
-                 keyboard-stored-macro-unclear)".to_owned())
+                 keyboard-stored-macro-unclear, \
+                 keyboard-backup-none, keyboard-backup-damaged, keyboard-backup, \
+                 keyboard-backup-help, keyboard-backup-comparing, \
+                 keyboard-backup-differs, keyboard-backup-left-out, keyboard-backup-same, \
+                 keyboard-backup-not-compared, keyboard-backup-restoring, \
+                 keyboard-backup-restored, keyboard-backup-failed)".to_owned())
         );
     }
 

@@ -30,6 +30,7 @@ use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, picked_head_end, views_head};
 use crate::profiles::{ControlProfiles, ProfileMsg};
+use crate::restore_card::restore_card;
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
@@ -146,6 +147,7 @@ pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
     view.info.kind == DeviceKind::Keyboard
         && (view.control.is_some()
             || view.capabilities.debounce_levels.is_some()
+            || view.restore.is_some()
             || of_the_device
                 .iter()
                 .any(|kind| view.supported.contains(kind)))
@@ -403,6 +405,7 @@ pub(crate) fn device_tab(
     let levels = view.capabilities.debounce_levels;
     let debounce = levels.map(|levels| debounce_card(view, debounce, levels, state.help, strings));
     let cards = control.into_iter().chain(rate).chain(sleep).chain(debounce);
+    let cards = cards.chain(restore_card(view, state.help, strings));
     let notice = settings_notice(view, state.app_runs, strings);
     device_page(cards.collect(), notice)
 }

@@ -197,7 +197,11 @@ device is awake.
 If a change of the first kind can overwrite something that the user cannot easily
 set again, return it from `Device::backup` (and `true` from `Device::has_backup`): the
 app saves it to a file before the first change. Write into the protocol notes what is
-not in it.
+not in it. To let the user put it back, return `true` from `Device::can_restore` and
+implement `Device::decode_backup`; for a device with tables of keys also
+`Device::compare_keys` and `Device::restore_keys`. The card and the worker need nothing
+more. Never write a block as it was read: what the user stored since then, such as macros,
+must stay, and a factory reset must never come back.
 
 A keyboard gets the drawing on its page from a `KeyboardLayout` in `layout.rs`,
 returned by `Device::keyboard_layout`:
@@ -237,7 +241,7 @@ returned by `Device::keyboard_layout`:
     new `StoredEffect` with a picture in `effects/stored.rs`, drawn after the real keyboard, and a
     name and an explanation in `mygearpanel-i18n`.
   - Test the whole way from the page to the bytes, and that connecting writes nothing, like
-    `crates/mygearpanel-app/tests/onionite_light.rs`.
+    `crates/mygearpanel-app/tests/onionite_light/main.rs`.
 - A keyboard that stores pairs of keys which cancel each other says how many in
   `Capabilities::key_pairs` and implements `Device::key_pairs`, `Device::set_key_pair` and
   `Device::separate_keys`. A key that does something else already is `KeyPairs::taken`, never
@@ -383,6 +387,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | a macro to show and to replay on the page | `KeyRow::Macro` in `keys_page.rs`, filled with a `MacroLine` (`macro_line.rs`): give it every press with its time, and the name and the place on the drawing of each key. The time line, the "Play" button and the keys that sink come from it. For the corrections give it the press of `KeyEditor::press` with its times (`Macro::press_times`) and the `Pauses`; the page answers with `KeysMsg::ChangePress` and `KeysMsg::SetPauses`. List the ways to play that the keyboard has (`PlayMode`); the page answers with `KeysMsg::SetMode` |
 | macros that the keyboard stores itself | nothing to build: `macro_rows.rs` makes the rows from `StoredKeysSpec::macros` and the worker's `MacrosView`, among them `KeyRow::Stored` (the room and "Save in the keyboard") and `KeyRow::Problem` (what is wrong and the buttons that settle it), and `macro_drafts.rs` does what the user wants. Try every state with `--sample-devices keyboard-stored-macro-...` |
 | keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
+| a backup to put back | nothing to build: `restore_card.rs` shows it on the tab "Device" once `Device::can_restore` is true. A new kind of setting needs its sign and its name in `name_of` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |
 

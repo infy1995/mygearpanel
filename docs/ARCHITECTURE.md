@@ -240,6 +240,15 @@ know nothing about devices, and the drivers know nothing about windows. Only
     none of its own. At the exit there is no time for a backup: a change that still needs
     one is left out, and so is one of a whole table (key colors, pairs of keys) that would
     not be done when the app ends (`EXIT_WAIT`, `Command::ExitBy`).
+    A driver that can put its backup back says so (`Device::can_restore`), takes the file
+    apart (`Device::decode_backup`) and decides what of a table goes back
+    (`Device::compare_keys`, `Device::restore_keys`). The worker (`devices/restore.rs`) does
+    the rest for every such device: one part per turn, first only to compare, then to write
+    what differs, through the same functions as a change that the user makes. Other changes
+    of that device wait meanwhile. A part that fails leaves the later ones for "Try again";
+    one that only the device refused does not stop them. When the app exits, no further part
+    begins. The file is only read. `restore_card.rs` shows it on the tab "Device", the same
+    for all devices.
     The curve that a user made on a headset without room for one goes into `settings.ini`
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
     goes back only when the user chooses "Custom". While it is written to the headset, the

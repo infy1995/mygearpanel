@@ -1230,6 +1230,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         pairs_on: None,
         stored_keys: BTreeMap::new(),
         macros: None,
+        restore: None,
     }
 }
 

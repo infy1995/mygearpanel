@@ -34,7 +34,7 @@ use crate::data_file::FileProblem;
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacroTask, MacrosState,
-    PairChange, SaveFailure, Shown, VendorApp,
+    PairChange, RestoreTask, SaveFailure, Shown, VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -494,6 +494,8 @@ pub enum Msg {
     /// ([`Command::ChangeMacros`](crate::devices::Command::ChangeMacros)) is over, whether it
     /// worked or not. [`DeviceView::macros`] was reported before.
     MacroTaskOver(DeviceKey),
+    /// Do something with the backup of this device: a button of its card.
+    Restore(DeviceKey, RestoreTask),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// What was reported with [`Self::ApplyFailed`] has worked since then.
@@ -626,6 +628,8 @@ pub enum Effect {
     /// Send [`Command::ChangeMacros`](crate::devices::Command::ChangeMacros) to the device
     /// worker.
     ChangeMacros(DeviceKey, MacroTask),
+    /// Send [`Command::Restore`](crate::devices::Command::Restore) to the device worker.
+    Restore(DeviceKey, RestoreTask),
     /// Send
     /// [`Command::SetStoredKeysInView`](crate::devices::Command::SetStoredKeysInView) with
     /// [`stored_keys_in_view`] to the device worker once more: what could not be read is then
@@ -706,6 +710,8 @@ pub enum HelpTopic {
     SnapTap,
     /// How a keyboard filters double presses.
     Debounce,
+    /// What the backup of a device is.
+    Backup,
     /// Picking keys on the drawing of a keyboard.
     KeyColors,
     /// The indicators of a keyboard.
@@ -762,10 +768,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::InstallUpdate => install_update(model),
         Msg::UpdateProgress { version, percent } => update_progress(model, version, percent),
         Msg::UpdateInstallFailed(reason) => update_install_failed(model, reason),
-        Msg::SetLanguage(language) => {
-            model.language = language;
-            Effect::None
-        }
+        Msg::SetLanguage(language) => set_language(model, language),
         Msg::ShowPage(page) => show_page(model, page),
         Msg::StartBlocked(blocked) => start_blocked(model, blocked),
         Msg::OpenLogFolder => Effect::OpenLogFolder,
@@ -804,6 +807,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::Pairs(msg) => pick_pair(model, &msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::MacroTaskOver(device) => macro_task_over(model, device),
+        Msg::Restore(device, task) => Effect::Restore(device, task),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
         Msg::FailureOver(failure) => failure_over(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
@@ -858,6 +862,11 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::WindowVisible(visible) => window_visible(model, visible),
         Msg::AnimationsShown(are_shown) => animations_shown(model, are_shown),
     }
+}
+
+fn set_language(model: &mut Model, language: Language) -> Effect {
+    model.language = language;
+    Effect::None
 }
 
 fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
@@ -3966,6 +3975,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         };
         let mut model = Model::new(
             Page::Main,
@@ -4115,6 +4125,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         }
     }
 
@@ -4215,6 +4226,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -4308,6 +4320,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -4563,6 +4576,20 @@ mod tests {
 
         update(&mut model, both(minutes(8), SleepTime::NEVER));
         assert_eq!(last(&model), [minutes(8), minutes(20)]);
+    }
+
+    #[test]
+    fn no_sample_has_a_tab_twice() {
+        for state in crate::sample::SampleState::ALL {
+            for view in crate::sample::devices_in(state) {
+                let tabs = device_tabs(&view);
+                let is_twice = |(place, tab)| tabs[..place].contains(tab);
+                assert!(
+                    !tabs.iter().enumerate().any(is_twice),
+                    "{state:?}: {tabs:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -5926,6 +5953,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         };
 
         assert_eq!(
@@ -5992,6 +6020,7 @@ mod tests {
             pairs_on: None,
             stored_keys: BTreeMap::new(),
             macros: None,
+            restore: None,
         };
         let model = model_with(keyboard);
         let strings = model.strings();

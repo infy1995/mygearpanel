@@ -3,6 +3,7 @@
 //! not real device data. The app run with simulated mice keeps its files in
 //! [`folder`].
 
+mod backups;
 mod stored_macros;
 
 use std::collections::BTreeMap;
@@ -39,6 +40,7 @@ use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
+pub use backups::BackupSample;
 pub use stored_macros::StoredMacroState;
 
 /// Name of the sample mouse.
@@ -219,11 +221,13 @@ pub enum SampleState {
     KeyboardKeysHeld,
     /// The same keyboard with Pause picked and its macro in this state.
     KeyboardStoredMacro(StoredMacroState),
+    /// The keyboard of `KeyboardSnapTap` with a backup of its settings.
+    KeyboardBackup(BackupSample),
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 80] = [
+    pub const ALL: [Self; 92] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -304,6 +308,18 @@ impl SampleState {
         Self::KeyboardStoredMacro(StoredMacroState::Finishing),
         Self::KeyboardStoredMacro(StoredMacroState::UnfinishedRemoval),
         Self::KeyboardStoredMacro(StoredMacroState::Unclear),
+        Self::KeyboardBackup(BackupSample::None),
+        Self::KeyboardBackup(BackupSample::Damaged),
+        Self::KeyboardBackup(BackupSample::Saved),
+        Self::KeyboardBackup(BackupSample::Help),
+        Self::KeyboardBackup(BackupSample::Comparing),
+        Self::KeyboardBackup(BackupSample::Differs),
+        Self::KeyboardBackup(BackupSample::LeftOut),
+        Self::KeyboardBackup(BackupSample::Same),
+        Self::KeyboardBackup(BackupSample::NotCompared),
+        Self::KeyboardBackup(BackupSample::Restoring),
+        Self::KeyboardBackup(BackupSample::Restored),
+        Self::KeyboardBackup(BackupSample::Failed),
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -368,6 +384,7 @@ impl SampleState {
             Self::KeyboardKeysReset => "keyboard-keys-reset",
             Self::KeyboardKeysHeld => "keyboard-keys-held",
             Self::KeyboardStoredMacro(state) => state.name(),
+            Self::KeyboardBackup(sample) => sample.name(),
         }
     }
 
@@ -434,6 +451,7 @@ pub fn sample_mouse() -> DeviceView {
         pairs_on: None,
         stored_keys: BTreeMap::new(),
         macros: None,
+        restore: None,
     }
 }
 
@@ -539,6 +557,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardKeysHeld => return vec![keyboard_with_stored_keys()],
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
         SampleState::KeyboardStoredMacro(state) => return vec![stored_macros::keyboard(state)],
+        SampleState::KeyboardBackup(sample) => return vec![backups::keyboard(sample)],
     }
     vec![mouse]
 }
@@ -660,6 +679,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardKeysFnLock => return keys_steps(KeyLayer::WithFn, Some(KEY_WIN)),
         SampleState::KeyboardKeysReset => return keys_steps(KeyLayer::WithFn, Some(KEY_DELETE)),
         SampleState::KeyboardStoredMacro(state) => return stored_macros::steps(state),
+        SampleState::KeyboardBackup(sample) => return backups::steps(sample),
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
         _ => {
@@ -1270,6 +1290,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         pairs_on: None,
         stored_keys: BTreeMap::new(),
         macros: None,
+        restore: None,
     }
 }
 
@@ -1347,6 +1368,7 @@ fn other_device(
         pairs_on: None,
         stored_keys: BTreeMap::new(),
         macros: None,
+        restore: None,
     }
 }
 

@@ -102,6 +102,7 @@ pub(crate) mod curve;
 mod key_colors;
 mod key_macros;
 mod key_pairs;
+mod restore;
 mod stored_keys;
 mod stored_light;
 mod stored_tables;
@@ -122,6 +123,11 @@ pub use key_macros::{
     UnfinishedChange,
 };
 pub use key_pairs::PairChange;
+use restore::Restore;
+pub use restore::{
+    BackupState, Comparison, LightNote, RestoreFailure, RestorePart, RestoreProblem, RestoreState,
+    RestoreTask, RestoreView,
+};
 use stored_tables::Table;
 
 /// How long after a failed rescan the next one runs: the first retry, the
@@ -316,6 +322,14 @@ pub enum Command {
     },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
+    /// Do something with the backup of a device whose driver can put it back
+    /// ([`DeviceView::restore`]).
+    Restore {
+        /// The device.
+        device: DeviceKey,
+        /// What to do.
+        task: RestoreTask,
+    },
     /// Change whether and how MyGearPanel controls a keyboard.
     SetControl(DeviceKey, ControlConfig),
     /// Control a keyboard by another profile. Unlike after a changed choice,
@@ -455,6 +469,8 @@ pub struct DeviceView {
     pub stored_keys: BTreeMap<KeyLayer, StoredKeys>,
     /// The macros that it stores; `None` if it cannot store any.
     pub macros: Option<MacrosView>,
+    /// Its backup; `None` if there is nothing to put back into such a device.
+    pub restore: Option<RestoreView>,
 }
 
 impl DeviceView {
@@ -1472,6 +1488,8 @@ pub struct Worker<E, S> {
     macro_runs: VecDeque<MacroRun>,
     /// What went wrong with the macros of a keyboard the last time.
     macro_failures: BTreeMap<DeviceKey, MacroFailure>,
+    /// The backups that can be put back.
+    restores: BTreeMap<DeviceKey, Restore>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1596,6 +1614,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             refused_key: None,
             keyboard_macros: KeyboardMacros::default(),
             macro_runs: VecDeque::new(),
+            restores: BTreeMap::new(),
             macro_failures: BTreeMap::new(),
             published: None,
             vendor_app_watches: Vec::new(),
@@ -1693,6 +1712,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub fn finish(&mut self) {
         let end = self.exit_by.unwrap_or_else(|| self.clock() + EXIT_WAIT);
         self.leave_macro_runs();
+        self.leave_restores();
         let unsent = self.remember_pending();
         if self.save_due.is_some() || self.save_retry.is_needed {
             self.save_now();
@@ -1853,11 +1873,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.ask_devices(vendor_apps_checked);
         self.ask_silent_if_awake();
         // No step of a change of macros starts once the app exits.
-        if !self.macro_runs.is_empty() && !self.take_commands(commands) {
+        let has_steps = !self.macro_runs.is_empty() || self.is_restoring();
+        if has_steps && !self.take_commands(commands) {
             return false;
         }
         // After everything that can bring a keyboard back.
         self.call_for_macros();
+        self.call_for_restores();
         self.read_due_tables();
         self.follow_batteries();
         self.report_battery();
@@ -1894,6 +1916,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             || self.rescan_due
             || self.expects_late_events()
             || !self.macro_runs.is_empty()
+            || self.is_restoring()
             || !self.pending.is_empty();
         let timeout = if looks_again {
             Some(Duration::ZERO)
@@ -2022,6 +2045,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Command::ChangeMacros { device, task } => {
                 self.pending.push((device, Change::Macros(task)));
             }
+            Command::Restore { device, task } => self.begin_restore(device, task),
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -2108,11 +2132,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
         while !self.stopped {
             let mut pending = self.pending.iter();
-            let next = pending.position(|(key, change)| !self.waits_for_macros(*key, change));
+            let next = pending.position(|(key, change)| {
+                !self.waits_for_macros(*key, change) && !self.waits_for_restore(*key)
+            });
             let Some(next) = next else {
                 break;
             };
             let (key, change) = self.pending.remove(next);
+            self.forget_comparison(key);
             match change {
                 Change::Setting(setting) => self.apply_requested(key, setting),
                 Change::KeyColors(change) => self.change_key_colors(key, change),
@@ -2143,57 +2170,66 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.log
             .note(|| format!("apply {setting:?}: {}", outcome(&result)));
         match result {
-            Ok(()) => {
-                let keeps = self.slots[index].kept.is_some();
-                if keeps {
-                    let kept = self.slots[index].kept.as_ref();
-                    let is_new = kept.is_some_and(|kept| !kept.contains(&setting));
-                    if is_new && matches!(setting, Setting::PollingRate(_)) {
-                        self.restart = Some(Restart {
-                            key,
-                            until: self.now + RESTART_TIME,
-                            left: false,
-                        });
-                    }
-                    self.keep(index, setting);
-                    // A keyboard leaves the bus after a change of its polling
-                    // rate, and Windows tells when it is back.
-                    self.read_after_change(index);
-                } else {
-                    let connection = self.slots[index].connection;
-                    self.remember(index, setting, connection);
-                    self.schedule_save();
-                }
-                if self.slots[index]
-                    .device
-                    .as_ref()
-                    .is_some_and(|device| device.has_unsaved_changes())
-                {
-                    self.slots[index].device_save_due = Some(self.now + DEVICE_SAVE_DELAY);
-                }
-                self.publish();
-                if keeps {
-                    self.report(Msg::SettingTaken(key, setting));
-                }
-                self.note_success(key, FailedAction::Apply, Some(setting.kind()));
-            }
+            Ok(()) => self.follow_taken_setting(index, setting),
             Err(error) => {
                 self.report_failed_change(failure(error.reason()), Change::Setting(setting));
-                let ChangeError::Device(error) = error else {
-                    // It was not changed, and it answered.
-                    return;
-                };
-                if !self.can_have_been_asked(index) {
-                    return;
-                }
-                if is_link_error(&error) {
-                    self.lose_link(index, &error);
-                } else if self.slots[index].kept.is_some() {
-                    // It may have taken the value all the same.
-                    self.read_after_change(index);
-                    self.publish();
+                // Otherwise it was not changed, and it answered.
+                if let ChangeError::Device(error) = error {
+                    self.follow_failed_setting(index, &error);
                 }
             }
+        }
+    }
+
+    /// Follows a `setting` that the device in slot `index` has taken from the user, and
+    /// reports it.
+    fn follow_taken_setting(&mut self, index: usize, setting: Setting) {
+        let key = self.slots[index].key;
+        let keeps = self.slots[index].kept.is_some();
+        if keeps {
+            let kept = self.slots[index].kept.as_ref();
+            let is_new = kept.is_some_and(|kept| !kept.contains(&setting));
+            if is_new && matches!(setting, Setting::PollingRate(_)) {
+                self.restart = Some(Restart {
+                    key,
+                    until: self.now + RESTART_TIME,
+                    left: false,
+                });
+            }
+            self.keep(index, setting);
+            // A keyboard leaves the bus after a change of its polling
+            // rate, and Windows tells when it is back.
+            self.read_after_change(index);
+        } else {
+            let connection = self.slots[index].connection;
+            self.remember(index, setting, connection);
+            self.schedule_save();
+        }
+        if self.slots[index]
+            .device
+            .as_ref()
+            .is_some_and(|device| device.has_unsaved_changes())
+        {
+            self.slots[index].device_save_due = Some(self.now + DEVICE_SAVE_DELAY);
+        }
+        self.publish();
+        if keeps {
+            self.report(Msg::SettingTaken(key, setting));
+        }
+        self.note_success(key, FailedAction::Apply, Some(setting.kind()));
+    }
+
+    /// Follows the `error` of a setting that the device in slot `index` did not take.
+    fn follow_failed_setting(&mut self, index: usize, error: &Error) {
+        if !self.can_have_been_asked(index) {
+            return;
+        }
+        if is_link_error(error) {
+            self.lose_link(index, error);
+        } else if self.slots[index].kept.is_some() {
+            // It may have taken the value all the same.
+            self.read_after_change(index);
+            self.publish();
         }
     }
 
@@ -2834,6 +2870,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.log.note(|| format!("read {name}: {error}"));
                 self.lose_link(index, &error);
             }
+            self.look_for_backup(index);
             self.plan_tables_on_connect(index);
             return;
         }
@@ -3312,6 +3349,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 pairs_on: self.store.pairs_on(slot.key),
                 stored_keys: slot.stored_keys.clone(),
                 macros: self.macros_view(slot),
+                restore: self
+                    .restores
+                    .get(&slot.key)
+                    .map(|restore| restore.view.clone()),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {

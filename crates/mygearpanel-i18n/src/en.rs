@@ -91,6 +91,45 @@ pub(crate) const EN: Strings = Strings {
     debounce_help: "A worn switch can report one press twice. A higher level is meant to filter \
                     that, but keys may react a little later. The levels are those of the maker; \
                     no difference could be measured on short taps.",
+    backup: "Backup of the settings",
+    backup_help: "MyGearPanel saves the settings of the device before it changes them for the first time, and never overwrites that file. Here you can put them back. Macros are not part of it.",
+    backup_none: "There is none yet. MyGearPanel makes it by itself before its first change.",
+    backup_unreadable: "The file is damaged or cannot be read, so nothing can be restored. MyGearPanel leaves it as it is.",
+    backup_saved: "Saved",
+    backup_key_colors: "Key colors",
+    backup_part_saved: "In the backup",
+    backup_part_same: "The same",
+    backup_part_stays: "Stays as it is",
+    backup_part_differs: "Different now",
+    backup_part_waiting: "Waiting",
+    backup_part_writing: "Restoring…",
+    backup_part_restored: "Restored",
+    backup_part_missing: "Not restored",
+    backup_compare: "Compare",
+    backup_restore: "Restore",
+    backup_compare_hint: "First compare: you see what differs, and nothing is changed.",
+    backup_comparing: "Comparing…",
+    backup_replaces: "This replaces what is set in the marked parts now.",
+    backup_is_same: "Everything is as in the backup.",
+    backup_nothing_to_restore: "There is nothing to restore.",
+    backup_restoring: "Restoring… Leave the device connected.",
+    backup_restored: "The settings from the backup are back.",
+    backup_restored_but: "Restored, except for what is said above.",
+    backup_not_compared: "The backup could not be compared.",
+    backup_not_restored: "Not everything was restored.",
+    backup_unfinished_macros: "A change of the macros broke off. Finish it on the tab \"Keys\" first.",
+    backup_macros_not_known: "MyGearPanel cannot read its own file with the macros.",
+    backup_leaves_out_reset: "The shortcut for the factory reset is not put back on its key.",
+    backup_lacks_color: "The light is left out: its color is not known. Choose any color on the tab \"Lighting\", then compare again.",
+    backup_hides_color: "The keyboard does not tell the color of its light, so the color was not compared.",
+    backup_gets_last_color: "The backup does not have the color of the light. It gets the one that you chose last.",
+    backup_unknown_effect: "The light is left out: MyGearPanel does not know its effect in the backup.",
+    backup_unknown_value: "The backup has a value that MyGearPanel does not know, so that part stays as it is.",
+    backup_follows_damaged: "The first backup is damaged. This one was made later, after other changes.",
+    backup_saved_on,
+    backup_kept_macros,
+    backup_lost_macros,
+    backup_lost_pairs,
     debounce_faster: "Faster",
     debounce_safer: "Safer",
     sound: "Sound",
@@ -706,6 +745,22 @@ fn ask_delete_profile(number: usize) -> String {
 
 fn stored_shows_effect(effect: &str) -> String {
     format!("The keyboard shows the effect \"{effect}\" now.")
+}
+
+fn backup_saved_on(day: &str) -> String {
+    format!("Saved on {day}")
+}
+
+fn backup_kept_macros(count: usize) -> String {
+    format!("Keys that play a macro now and keep it: {count}.")
+}
+
+fn backup_lost_pairs(count: usize) -> String {
+    format!("Keys whose pair does not come back, because the other key plays a macro: {count}.")
+}
+
+fn backup_lost_macros(count: usize) -> String {
+    format!("Keys that had a macro, which no backup holds, and will work as usual: {count}.")
 }
 
 fn parts_selected(count: usize) -> String {

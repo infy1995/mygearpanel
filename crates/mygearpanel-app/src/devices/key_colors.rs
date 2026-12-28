@@ -244,7 +244,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Sends `colors` once, after a backup if there is one to make. The driver repeats
     /// what needs it.
-    fn send_key_colors(&mut self, index: usize, colors: &KeyColors) -> Result<(), ChangeError> {
+    pub(super) fn send_key_colors(
+        &mut self,
+        index: usize,
+        colors: &KeyColors,
+    ) -> Result<(), ChangeError> {
         self.check_key_colors(index)?;
         self.save_backup(index)?;
         let device = self.slots[index].device.as_mut();

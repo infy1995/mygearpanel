@@ -564,6 +564,9 @@ fn handle_effect(
         Effect::ChangeMacros(device, task) => {
             background.send(Command::ChangeMacros { device, task });
         }
+        Effect::Restore(device, task) => {
+            background.send(Command::Restore { device, task });
+        }
         Effect::ReadStoredKeysAgain => {
             let shown = mygearpanel_app::app::stored_keys_in_view(model);
             background.send(Command::SetStoredKeysInView(shown));

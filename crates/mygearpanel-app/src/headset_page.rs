@@ -5,7 +5,7 @@
 //! that was not read yet (the headset is off) is left out.
 
 use mygearpanel_core::{
-    AutoShutOff, BluetoothCallAttenuation, ButtonFunction, Capabilities, Equalizer,
+    AutoShutOff, BluetoothCallAttenuation, ButtonFunction, Capabilities, DeviceKind, Equalizer,
     EqualizerPresets, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode,
     HubLight, Level, MicPreset, MuteLedBrightness, Setting, SettingKind, WheelFunction,
 };
@@ -16,6 +16,7 @@ use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::devices::DeviceView;
+use crate::restore_card::restore_card;
 use crate::setting_rows::{
     HeldKey, PercentSteps, device_page, named_row, percent_of_step, percent_row, step_of_percent,
     stepped_percent_row, with_help,
@@ -77,6 +78,7 @@ const BLUETOOTH_CALL_ATTENUATIONS: [BluetoothCallAttenuation; 3] = [
 
 /// Returns the tabs of the headset `view`: those with a setting it supports.
 pub(crate) fn tabs(view: &DeviceView) -> impl Iterator<Item = DeviceTab> {
+    let has_backup = view.info.kind == DeviceKind::Headset && view.restore.is_some();
     [
         DeviceTab::Sound,
         DeviceTab::Microphone,
@@ -84,16 +86,17 @@ pub(crate) fn tabs(view: &DeviceView) -> impl Iterator<Item = DeviceTab> {
         DeviceTab::Device,
     ]
     .into_iter()
-    .filter(|&tab| {
-        view.supported.iter().any(|kind| match kind {
+    .filter(move |&tab| {
+        let has_setting = view.supported.iter().any(|kind| match kind {
             SettingKind::Headset(kind) => tab_of(*kind) == tab,
             _ => false,
-        })
+        });
+        has_setting || (has_backup && tab == DeviceTab::Device)
     })
 }
 
 /// Returns the tab that shows `kind`.
-const fn tab_of(kind: HeadsetSettingKind) -> DeviceTab {
+pub(crate) const fn tab_of(kind: HeadsetSettingKind) -> DeviceTab {
     use HeadsetSettingKind as Kind;
 
     match kind {
@@ -189,6 +192,7 @@ pub(crate) fn tab(
             page.mute_led(),
             page.bluetooth(),
             page.hub_lights(),
+            restore_card(view, help, strings),
         ],
         DeviceTab::Sensor
         | DeviceTab::Lighting

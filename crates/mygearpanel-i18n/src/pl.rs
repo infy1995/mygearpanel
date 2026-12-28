@@ -95,6 +95,45 @@ pub(crate) const PL: Strings = Strings {
     debounce_help: "Zużyty przełącznik może zgłosić jedno naciśnięcie dwa razy. Wyższy poziom ma \
                     to odfiltrować, ale klawisze mogą reagować odrobinę później. Poziomy ustalił \
                     producent; przy krótkich naciśnięciach nie udało się zmierzyć różnicy.",
+    backup: "Kopia ustawień",
+    backup_help: "MyGearPanel zapisuje ustawienia urządzenia, zanim zmieni je pierwszy raz, i nigdy nie nadpisuje tego pliku. Tutaj można je przywrócić. Kopia nie zawiera makr.",
+    backup_none: "Jeszcze jej nie ma. MyGearPanel zrobi ją sam przed pierwszą zmianą.",
+    backup_unreadable: "Plik jest uszkodzony albo nie da się go odczytać, więc nie ma czego przywrócić. MyGearPanel go nie zmienia.",
+    backup_saved: "Zapisana",
+    backup_key_colors: "Kolory klawiszy",
+    backup_part_saved: "Jest w kopii",
+    backup_part_same: "Bez różnic",
+    backup_part_stays: "Zostaje bez zmian",
+    backup_part_differs: "Teraz inaczej",
+    backup_part_waiting: "Czeka",
+    backup_part_writing: "Przywracanie…",
+    backup_part_restored: "Przywrócone",
+    backup_part_missing: "Nieprzywrócone",
+    backup_compare: "Porównaj",
+    backup_restore: "Przywróć",
+    backup_compare_hint: "Najpierw porównaj: zobaczysz różnice, a nic się nie zmieni.",
+    backup_comparing: "Porównywanie…",
+    backup_replaces: "To zastąpi obecne ustawienia w zaznaczonych częściach.",
+    backup_is_same: "Wszystko jest jak w kopii.",
+    backup_nothing_to_restore: "Nie ma nic do przywrócenia.",
+    backup_restoring: "Przywracanie… Nie odłączaj urządzenia.",
+    backup_restored: "Ustawienia z kopii wróciły.",
+    backup_restored_but: "Przywrócono, poza tym, co opisano wyżej.",
+    backup_not_compared: "Nie udało się porównać kopii.",
+    backup_not_restored: "Nie wszystko udało się przywrócić.",
+    backup_unfinished_macros: "Zmiana makr została przerwana. Najpierw dokończ ją w zakładce „Klawisze”.",
+    backup_macros_not_known: "MyGearPanel nie może odczytać swojego pliku z makrami.",
+    backup_leaves_out_reset: "Skrót przywracania ustawień fabrycznych nie wróci na swój klawisz.",
+    backup_lacks_color: "Podświetlenie zostanie pominięte, bo nie wiadomo, jaki miało kolor. Wybierz dowolny kolor w zakładce „Podświetlenie” i porównaj ponownie.",
+    backup_hides_color: "Klawiatura nie podaje koloru podświetlenia, więc kolor nie został porównany.",
+    backup_gets_last_color: "W kopii nie ma koloru podświetlenia. Dostanie ono kolor wybrany ostatnio.",
+    backup_unknown_effect: "Podświetlenie zostanie pominięte, bo MyGearPanel nie zna jego efektu z kopii.",
+    backup_unknown_value: "Kopia zawiera wartość, której MyGearPanel nie zna, więc ta część zostanie bez zmian.",
+    backup_follows_damaged: "Pierwsza kopia jest uszkodzona. Ta powstała później, już po innych zmianach.",
+    backup_saved_on,
+    backup_kept_macros,
+    backup_lost_macros,
+    backup_lost_pairs,
     debounce_faster: "Szybciej",
     debounce_safer: "Pewniej",
     sound: "Dźwięk",
@@ -716,6 +755,24 @@ fn ask_delete_profile(number: usize) -> String {
 
 fn stored_shows_effect(effect: &str) -> String {
     format!("Klawiatura świeci teraz efektem „{effect}”.")
+}
+
+fn backup_saved_on(day: &str) -> String {
+    format!("Zapisana {day}")
+}
+
+fn backup_kept_macros(count: usize) -> String {
+    format!("Klawisze, które mają teraz makro i je zachowają: {count}.")
+}
+
+fn backup_lost_pairs(count: usize) -> String {
+    format!("Klawisze, których para nie wróci, bo drugi klawisz ma teraz makro: {count}.")
+}
+
+fn backup_lost_macros(count: usize) -> String {
+    format!(
+        "Klawisze, które miały makro (kopia go nie zawiera) i będą działać jak zwykle: {count}."
+    )
 }
 
 fn parts_selected(count: usize) -> String {

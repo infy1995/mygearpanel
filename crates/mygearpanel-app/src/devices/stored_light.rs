@@ -125,7 +125,7 @@ pub(super) fn complete_setting(store: &SettingsStore, key: DeviceKey, setting: S
 /// An unknown color becomes the saved one, if that is one color: a rainbow would
 /// have been read. The saved effect comes back only while the light is off. One
 /// that is on without an effect shows something the app does not know.
-fn complete(read: StoredLight, saved: Option<StoredLight>) -> StoredLight {
+pub(super) fn complete(read: StoredLight, saved: Option<StoredLight>) -> StoredLight {
     let Some(saved) = saved else {
         return read;
     };
@@ -141,7 +141,7 @@ fn complete(read: StoredLight, saved: Option<StoredLight>) -> StoredLight {
 }
 
 /// Returns the light of the device `key` in `store`.
-fn saved_light(store: &SettingsStore, key: DeviceKey) -> Option<StoredLight> {
+pub(super) fn saved_light(store: &SettingsStore, key: DeviceKey) -> Option<StoredLight> {
     match store.get(key, SettingKind::StoredLight, None)? {
         Setting::StoredLight(light) => Some(light),
         _ => None,
