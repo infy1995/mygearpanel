@@ -25,6 +25,7 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, Size, Space, TextRole, Theme
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
+use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
@@ -229,8 +230,8 @@ pub struct Model {
     pub oled_picture: Option<OledPicture>,
     /// The past of the battery whose tab is or was open last.
     pub battery_past: Option<BatteryPast>,
-    /// How far back the chart of a battery goes.
-    pub battery_range: BatteryRange,
+    /// The time the chart of a battery shows.
+    pub battery_view: BatteryView,
     /// X and Y sensitivity asked of a device that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
@@ -362,7 +363,7 @@ pub enum DpiAxis {
 }
 
 /// Something that happened in the app.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
     /// The user asked for an update check.
     CheckForUpdates,
@@ -479,6 +480,8 @@ pub enum Msg {
     SetChargeNotice(DeviceKey, ChargeNotice),
     /// The user chose how far back the chart of a battery goes.
     ShowBatteryRange(BatteryRange),
+    /// The user moves or zooms the chart of the battery.
+    LookAtBattery(Look),
     /// The user chose whether closing the window keeps the app running.
     SetCloseToTray(bool),
     /// The user switched "Start with Windows" on or off.
@@ -782,6 +785,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::OledChanged(picture) => show_oled(model, picture),
         Msg::BatteryPast(past) => show_battery_past(model, past),
         Msg::ShowBatteryRange(range) => show_battery_range(model, range),
+        Msg::LookAtBattery(look) => look_at_battery(model, look),
         Msg::LightsChanged(picture) => show_pressed_keys(model, picture),
         Msg::IndicatorsChanged(device, states) => show_indicators(model, device, states),
         Msg::ChangeControl(device, change) => change_control(model, device, &change),
@@ -813,13 +817,28 @@ fn worker_failed(model: &mut Model, kind: std::io::ErrorKind) -> Effect {
     Effect::None
 }
 
+/// Takes the past of a battery. The time that the user went to on the chart was one of
+/// the battery shown before.
 fn show_battery_past(model: &mut Model, past: BatteryPast) -> Effect {
+    let before = model.battery_past.as_ref();
+    if before.is_some_and(|before| before.device != past.device) {
+        model.battery_view = BatteryView::new(model.battery_view.range());
+    }
     model.battery_past = Some(past);
     Effect::None
 }
 
+/// Shows `range` up to now on the chart of the battery.
 fn show_battery_range(model: &mut Model, range: BatteryRange) -> Effect {
-    model.battery_range = range;
+    model.battery_view = BatteryView::new(range);
+    Effect::None
+}
+
+fn look_at_battery(model: &mut Model, look: Look) -> Effect {
+    if let Some(past) = &model.battery_past {
+        let bounds = Bounds::of(past, model.battery_view.range());
+        model.battery_view.look(bounds, look);
+    }
     Effect::None
 }
 
@@ -2936,7 +2955,7 @@ fn tab_content(
             let past = model.battery_past.as_ref();
             let state = BatteryState {
                 past: past.filter(|past| past.device == view.key),
-                range: model.battery_range,
+                view: model.battery_view,
                 preferences: &model.preferences,
                 help: model.open_help,
             };

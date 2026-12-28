@@ -3,15 +3,17 @@
 
 use mygearpanel_core::{Battery, Connection};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Banner, Card, Choices, Label, ProgressBar, Switch};
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
+use mygearpanel_ui::element::Adjust;
+use mygearpanel_ui::widget::{Banner, Button, Card, Choices, Label, ProgressBar, Switch};
+use mygearpanel_ui::{Align, Drag, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
-use crate::battery_chart::{BatteryRange, battery_chart};
+use crate::battery_chart::{BatteryRange, FORECAST_DAYS, battery_chart, period_text};
 use crate::battery_history::{
     Cycle, ENOUGH_POINTS, Pace, Reading, calendar_drain, charging, cycles, drain, drain_progress,
     last_charge, load_on_battery, usual_days,
 };
+use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::charged::{ChargeNotice, FULL};
 use crate::devices::{BatteryPast, DeviceView};
@@ -29,8 +31,8 @@ const SHOWN_CYCLES: usize = 5;
 pub(crate) struct BatteryState<'a> {
     /// What is known of the last months; `None` until the worker told it.
     pub past: Option<&'a BatteryPast>,
-    /// How far back the chart goes.
-    pub range: BatteryRange,
+    /// The time the chart shows.
+    pub view: BatteryView,
     pub preferences: &'a Preferences,
     pub help: Option<HelpTopic>,
 }
@@ -167,7 +169,7 @@ fn until_text(now: u64, time: u64, strings: &Strings) -> String {
     match days {
         0 | 1 => strings.lasts_until_tomorrow.to_owned(),
         2..=6 => (strings.lasts_until)(strings.until_weekdays[weekday(time)]),
-        7..=30 => (strings.lasts_until)(&Date::of(time).day_and_month(&strings.months)),
+        7..=FORECAST_DAYS => (strings.lasts_until)(&Date::of(time).day_and_month(&strings.months)),
         _ => strings.lasts_over_a_month.to_owned(),
     }
 }
@@ -202,17 +204,11 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
             .into(),
     ])
     .spacing(Space::Xs);
-    let ranges = BatteryRange::ALL
-        .map(|range| (range.name(strings).to_owned(), Msg::ShowBatteryRange(range)));
-    let selected = BatteryRange::ALL
-        .iter()
-        .position(|&range| range == state.range)
-        .unwrap_or_default();
     Card::new()
         .title(strings.time_left)
         .child(time_left)
-        .child(Choices::new(ranges, selected))
-        .child(battery_chart(state.past, state.range, low_at, strings))
+        .child(chart_row(state, strings))
+        .child(chart(state, low_at, strings))
         .child(
             Element::row(vec![
                 fact(strings.last_charge, charge_text(state.past, strings)),
@@ -221,6 +217,61 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
             .spacing(Space::L),
         )
         .into()
+}
+
+/// Returns the ranges of the chart; beside them, once it shows another time, what it
+/// shows and the way back.
+fn chart_row(state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
+    let ranges = BatteryRange::ALL
+        .map(|range| (range.name(strings).to_owned(), Msg::ShowBatteryRange(range)));
+    // The view belongs to a past: without one nothing was moved.
+    let past = state.past.filter(|_| state.view.is_moved());
+    let selected = BatteryRange::ALL
+        .iter()
+        .position(|&range| range == state.view.range() && past.is_none());
+    let mut row = vec![Choices::new(ranges, selected.unwrap_or(BatteryRange::ALL.len())).into()];
+    if let Some(past) = past {
+        let period = period_text(state.view.span(past.now), strings);
+        let back = Msg::ShowBatteryRange(state.view.range());
+        row.extend([
+            Element::spacer(),
+            Label::new(period).role(TextRole::Muted).into(),
+            Button::secondary(strings.now).on_click(back).into(),
+        ]);
+    }
+    Element::row(row).spacing(Space::M).align(Align::Center)
+}
+
+/// Returns the chart, which the user can move and zoom once there is something to
+/// see.
+fn chart(state: BatteryState<'_>, low_at: u8, strings: &Strings) -> Element<Msg> {
+    let view = state.view;
+    let chart = Element::from(battery_chart(state.past, view, low_at, strings));
+    let Some(past) = state.past.filter(|past| !past.readings.is_empty()) else {
+        return chart;
+    };
+    let bounds = Bounds::of(past, view.range());
+    // Nothing is sent, and nothing is painted anew, when the chart cannot go further.
+    let look = move |look| {
+        let mut next = view;
+        next.look(bounds, look);
+        (next != view).then_some(Msg::LookAtBattery(look))
+    };
+    chart
+        .key("battery-chart")
+        .on_adjust(move |adjust| match adjust {
+            // The end of a drag always counts: it lets go of the chart.
+            Adjust::To(_) => Some(Msg::LookAtBattery(Look::Move(adjust))),
+            _ => look(Look::Move(adjust)),
+        })
+        .on_drag(
+            |drag| match drag {
+                Drag::Along(at) => Some(Msg::LookAtBattery(Look::Drag(at))),
+                Drag::At(_) => None,
+            },
+            Msg::LookAtBattery(Look::Drop),
+        )
+        .on_zoom(move |zoom| look(Look::Zoom(zoom)))
 }
 
 /// Returns the card with how long each of the last charges lasted, once one did.

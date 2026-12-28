@@ -8,10 +8,15 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{LevelChart, LevelLine, LevelPoint, Readout};
 
 use crate::battery_history::{PowerState, Reading, calendar_drain, with_unseen_charges};
+use crate::battery_view::{BatteryView, Span};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::devices::BatteryPast;
 
 const HOUR: u64 = 3600;
+
+/// How many days ahead a day is told; beyond that nobody knows how the device will be
+/// used.
+pub(crate) const FORECAST_DAYS: u64 = 30;
 
 /// How long a level may stay without counting as a rest.
 const SHORT_REST: u64 = HOUR;
@@ -58,30 +63,59 @@ impl BatteryRange {
         }
     }
 
-    /// Returns the seconds between two named times.
-    const fn step(self) -> u64 {
-        match self {
-            Self::Day => 6 * HOUR,
-            Self::Week => SECONDS_PER_DAY,
-            Self::Month => 7 * SECONDS_PER_DAY,
-        }
-    }
-
-    /// Returns the name of `time` below the chart.
-    fn time_name(self, time: u64, strings: &Strings) -> String {
-        match self {
-            Self::Day => clock_text(time),
-            Self::Week => strings.weekdays[weekday(time)].to_owned(),
-            Self::Month => Date::of(time).day_and_month(&strings.months),
+    /// Returns the time it shows at `now`.
+    pub(crate) const fn span(self, now: u64) -> Span {
+        Span {
+            start: now.saturating_sub(self.seconds()),
+            seconds: self.seconds() + self.ahead(),
         }
     }
 }
 
-/// Returns the chart of `past` over `range`; the battery is low from `low_at`
+/// Returns the seconds between two named times on a chart of `whole` seconds.
+const fn step(whole: u64) -> u64 {
+    match whole.div_ceil(HOUR) {
+        0..=12 => 2 * HOUR,
+        13..=36 => 6 * HOUR,
+        37..=72 => 12 * HOUR,
+        73..=216 => SECONDS_PER_DAY,
+        217..=480 => 2 * SECONDS_PER_DAY,
+        481..=1080 => 7 * SECONDS_PER_DAY,
+        _ => 14 * SECONDS_PER_DAY,
+    }
+}
+
+/// Returns the name of `time` below a chart of `whole` seconds.
+fn time_name(time: u64, whole: u64, strings: &Strings) -> String {
+    let step = step(whole);
+    let is_new_day = whole > SECONDS_PER_DAY && time.is_multiple_of(SECONDS_PER_DAY);
+    if step > SECONDS_PER_DAY {
+        Date::of(time).day_and_month(&strings.months)
+    } else if step == SECONDS_PER_DAY || is_new_day {
+        strings.weekdays[weekday(time)].to_owned()
+    } else {
+        clock_text(time)
+    }
+}
+
+/// Returns the days that `span` shows: "12 Dec – 15 Dec".
+pub(crate) fn period_text(span: Span, strings: &Strings) -> String {
+    let date = |time| Date::of(time).day_and_month(&strings.months);
+    let first = date(span.start);
+    // Midnight still belongs to the day before.
+    let last = date(span.end().saturating_sub(1));
+    if first == last {
+        first
+    } else {
+        format!("{first} – {last}")
+    }
+}
+
+/// Returns the chart of `past` over the time of `view`; the battery is low from `low_at`
 /// percent down.
 pub(crate) fn battery_chart(
     past: Option<&BatteryPast>,
-    range: BatteryRange,
+    view: BatteryView,
     low_at: u8,
     strings: &Strings,
 ) -> LevelChart {
@@ -90,16 +124,19 @@ pub(crate) fn battery_chart(
         return chart;
     };
     let now = past.now;
-    let start = now.saturating_sub(range.seconds());
-    let whole = range.seconds() + range.ahead();
+    let span = view.span(now);
+    let (start, whole) = (span.start, span.seconds);
     let along = move |time: u64| part(time.saturating_sub(start), whole);
-    let lines = level_lines(&with_unseen_charges(&past.readings), start);
-    let expected = expected(past, range);
+    let lines = level_lines(&with_unseen_charges(&past.readings), span);
+    let expected = expected(past, span);
     let ahead = expected.iter().map(|&(time, level)| LevelPoint {
         along: along(time),
         level,
     });
-    let chart = chart.now(along(now), strings.now).expected(ahead.collect());
+    let mut chart = chart.expected(ahead.collect());
+    if (start..=span.end()).contains(&now) {
+        chart = chart.now(along(now), strings.now);
+    }
     let chart = lines.iter().fold(chart, |chart, line| {
         let points = line.points.iter().map(|&(time, level)| LevelPoint {
             along: along(time),
@@ -107,20 +144,22 @@ pub(crate) fn battery_chart(
         });
         chart.line(line.kind, points.collect())
     });
-    let step = range.step();
+    let step = step(whole);
     let mut named = (start / step + 1) * step;
     let mut chart = chart;
     while named < start + whole {
-        chart = chart.time(along(named), range.time_name(named, strings));
+        chart = chart.time(along(named), time_name(named, whole, strings));
         named += step;
     }
     let (weekdays, months) = (strings.weekdays, strings.months);
     let words = (strings.not_measured, strings.about_level);
+    let is_dated = view.is_moved() || view.range() == BatteryRange::Month;
     chart.on_hover(move |along| {
         let time = start + seconds_until(along, whole);
-        let day = match range {
-            BatteryRange::Month => Date::of(time).day_and_month(&months),
-            BatteryRange::Day | BatteryRange::Week => weekdays[weekday(time)].to_owned(),
+        let day = if is_dated {
+            Date::of(time).day_and_month(&months)
+        } else {
+            weekdays[weekday(time)].to_owned()
         };
         let (level, shown) = level_text(&lines, &expected, now, time, words);
         let text = format!("{day} {}  {shown}", clock_text(time));
@@ -131,21 +170,39 @@ pub(crate) fn battery_chart(
     })
 }
 
-/// Returns how the level goes on from now, down to 0 or to the end of the chart, if
-/// the battery drains and it is known how fast.
-fn expected(past: &BatteryPast, range: BatteryRange) -> Vec<(u64, f32)> {
+/// Returns how the level goes on from now, as `span` shows it.
+fn expected(past: &BatteryPast, span: Span) -> Vec<(u64, f32)> {
+    let line = expected_line(past);
+    let line = line.and_then(|[first, last]| cut(first, last, span));
+    line.map_or_else(Vec::new, |line| line.to_vec())
+}
+
+/// Returns when the battery is expected to be empty, but at most [`FORECAST_DAYS`]
+/// after now.
+pub(crate) fn expected_end(past: &BatteryPast) -> Option<u64> {
+    expected_line(past).map(|[_, (end, _)]| end)
+}
+
+/// Returns how the level goes on from now until the battery is empty, if it drains
+/// and it is known how fast.
+fn expected_line(past: &BatteryPast) -> Option<[(u64, f32); 2]> {
     let now = past.now;
     let last = past.readings.last();
-    let last = last.filter(|last| last.time >= now && last.power == PowerState::Battery);
-    let (Some(last), Some(pace)) = (last, calendar_drain(&past.readings, now)) else {
-        return Vec::new();
-    };
-    let passed = pace.seconds_for(last.percent).min(range.ahead());
-    if passed == 0 {
-        return Vec::new();
-    }
+    let last = last.filter(|last| last.time >= now && last.power == PowerState::Battery)?;
+    let pace = calendar_drain(&past.readings, now)?;
+    let passed = pace.seconds_for(last.percent);
+    let passed = passed.min(FORECAST_DAYS * SECONDS_PER_DAY);
     let end = pace.level_after(last.percent, passed);
-    vec![(now, last.percent.into()), (now + passed, end)]
+    (passed > 0).then(|| [(now, last.percent.into()), (now + passed, end)])
+}
+
+/// Returns the part of the straight line from `first` to `last` that `span` shows;
+/// `None` if that is nothing or only a point.
+fn cut(first: (u64, f32), last: (u64, f32), span: Span) -> Option<[(u64, f32); 2]> {
+    let start = first.0.max(span.start);
+    let end = last.0.min(span.end());
+    let at = |time| (time, level_between(first, last, time));
+    (start < end).then(|| [at(start), at(end)])
 }
 
 /// Returns the level at `time` and how it is told: as `lines` have it, or after
@@ -176,21 +233,21 @@ struct Line {
     points: Vec<(u64, f32)>,
 }
 
-/// Returns the lines through `readings` from `start` on. Where nobody measured
+/// Returns the lines through `readings` that `span` shows. Where nobody measured
 /// there is none.
-fn level_lines(readings: &[Reading], start: u64) -> Vec<Line> {
+fn level_lines(readings: &[Reading], span: Span) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     for pair in readings.windows(2) {
         let (before, after) = (pair[0], pair[1]);
-        let Some(used) = after.used.filter(|_| after.time > start) else {
+        let Some(used) = after.used else {
             continue;
         };
         let kind = kind_between(before, after, used);
-        let end = (after.time, f32::from(after.percent));
-        let mut first = (before.time, f32::from(before.percent));
-        if first.0 < start {
-            first = (start, level_between(first, end, start));
-        }
+        let first = (before.time, f32::from(before.percent));
+        let last = (after.time, f32::from(after.percent));
+        let Some([first, end]) = cut(first, last, span) else {
+            continue;
+        };
         match lines.last_mut() {
             Some(line) if line.kind == kind && line.points.last() == Some(&first) => {
                 line.points.push(end);
@@ -259,9 +316,25 @@ fn clock_text(time: u64) -> String {
 #[cfg(test)]
 mod tests {
     use mygearpanel_i18n::Language;
+    use mygearpanel_ui::element::Adjust;
 
     use super::*;
     use crate::battery_history::Load;
+    use crate::battery_view::{Bounds, Look};
+
+    /// Returns all the time from `start` on.
+    const fn since(start: u64) -> Span {
+        Span {
+            start,
+            seconds: 1000 * SECONDS_PER_DAY,
+        }
+    }
+
+    /// Returns the chart of `past` in `view` as text, with its parts.
+    fn chart_text(past: &BatteryPast, view: BatteryView) -> String {
+        let chart = battery_chart(Some(past), view, 20, Language::English.strings());
+        format!("{chart:?}")
+    }
 
     /// Midnight before a Thursday.
     const START: u64 = 700 * SECONDS_PER_DAY;
@@ -291,7 +364,7 @@ mod tests {
                 reading(16, 100, Battery, Some(1)),
                 reading(17, 99, Battery, Some(1)),
             ],
-            0,
+            since(0),
         );
 
         let kinds: Vec<_> = lines
@@ -319,7 +392,7 @@ mod tests {
                 reading(9, 60, PowerState::Battery, None),
                 reading(10, 59, PowerState::Battery, Some(1)),
             ],
-            0,
+            since(0),
         );
 
         assert_eq!(lines.len(), 2);
@@ -336,7 +409,7 @@ mod tests {
                 reading(2, 88, PowerState::Battery, Some(2)),
                 reading(6, 80, PowerState::Battery, Some(4)),
             ],
-            START + 4 * HOUR,
+            since(START + 4 * HOUR),
         );
 
         assert_eq!(
@@ -359,8 +432,14 @@ mod tests {
             (BatteryRange::Week, "Thu", "czw."),
             (BatteryRange::Month, "2 Dec", "2 gru"),
         ] {
-            assert_eq!(range.time_name(time, english), in_english);
-            assert_eq!(range.time_name(time, polish), in_polish);
+            assert_eq!(
+                time_name(time, range.span(START).seconds, english),
+                in_english
+            );
+            assert_eq!(
+                time_name(time, range.span(START).seconds, polish),
+                in_polish
+            );
         }
     }
 
@@ -386,13 +465,13 @@ mod tests {
     fn expected_line_goes_on_from_now_until_empty_or_the_end() {
         let past = draining(PowerState::Battery);
 
-        assert_eq!(expected(&past, BatteryRange::Day), []);
+        assert_eq!(expected(&past, BatteryRange::Day.span(past.now)), []);
         assert_eq!(
-            expected(&past, BatteryRange::Week),
+            expected(&past, BatteryRange::Week.span(past.now)),
             [(past.now, 60.0), (past.now + 48 * HOUR, 40.0)]
         );
         assert_eq!(
-            expected(&past, BatteryRange::Month),
+            expected(&past, BatteryRange::Month.span(past.now)),
             [(past.now, 60.0), (past.now + 144 * HOUR, 0.0)]
         );
     }
@@ -403,8 +482,11 @@ mod tests {
         let mut old = draining(PowerState::Battery);
         old.now += HOUR;
 
-        assert_eq!(expected(&charging, BatteryRange::Week), []);
-        assert_eq!(expected(&old, BatteryRange::Week), []);
+        assert_eq!(
+            expected(&charging, BatteryRange::Week.span(charging.now)),
+            []
+        );
+        assert_eq!(expected(&old, BatteryRange::Week.span(old.now)), []);
     }
 
     #[test]
@@ -416,7 +498,7 @@ mod tests {
             (BatteryRange::Month, "now: Some((0.8108108, "),
         ] {
             for past in [draining(PowerState::Battery), draining(PowerState::Cable)] {
-                let chart = battery_chart(Some(&past), range, 20, strings);
+                let chart = battery_chart(Some(&past), BatteryView::new(range), 20, strings);
 
                 let text = format!("{chart:?}");
                 assert!(text.contains(now), "{text}");
@@ -424,12 +506,117 @@ mod tests {
         }
     }
 
+    /// Returns the view of the last week moved back by `tenths` of what it shows.
+    fn moved_back(past: &BatteryPast, tenths: i32) -> BatteryView {
+        let mut view = BatteryView::default();
+        let bounds = Bounds::of(past, view.range());
+        view.look(bounds, Look::Move(Adjust::Step(-tenths)));
+        view
+    }
+
+    #[test]
+    fn moved_chart_ends_at_its_right_edge() {
+        let past = draining(PowerState::Battery);
+        let span = Span {
+            start: START + 12 * HOUR,
+            seconds: 48 * HOUR,
+        };
+
+        let lines = level_lines(&past.readings, span);
+
+        let points = [
+            (START + 12 * HOUR, 95.0),
+            (START + 24 * HOUR, 90.0),
+            (START + 48 * HOUR, 80.0),
+            (START + 60 * HOUR, 75.0),
+        ];
+        let shown: Vec<_> = lines.into_iter().flat_map(|line| line.points).collect();
+        assert_eq!(shown.first(), points.first());
+        assert_eq!(shown.last(), points.last());
+        assert!(points.iter().all(|point| shown.contains(point)));
+    }
+
+    #[test]
+    fn chart_of_an_earlier_time_has_no_now() {
+        let mut past = draining(PowerState::Battery);
+        let first = past.readings[0];
+        past.readings.insert(
+            0,
+            Reading {
+                time: START - 20 * SECONDS_PER_DAY,
+                ..first
+            },
+        );
+
+        let usual = chart_text(&past, BatteryView::default());
+        let at_the_edge = chart_text(&past, moved_back(&past, 2));
+        let earlier = chart_text(&past, moved_back(&past, 3));
+
+        assert!(usual.contains("now: Some((0.7"), "{usual}");
+        assert!(at_the_edge.contains("now: Some((0.9"), "{at_the_edge}");
+        assert!(earlier.contains("now: None"), "{earlier}");
+        assert!(earlier.contains("expected: []"), "{earlier}");
+    }
+
+    #[test]
+    fn expected_line_is_cut_on_both_sides() {
+        let past = draining(PowerState::Battery);
+        let span = Span {
+            start: past.now + 24 * HOUR,
+            seconds: 24 * HOUR,
+        };
+
+        assert_eq!(
+            expected(&past, span),
+            [(past.now + 24 * HOUR, 50.0), (past.now + 48 * HOUR, 40.0)]
+        );
+        assert_eq!(expected_end(&past), Some(past.now + 144 * HOUR));
+    }
+
+    #[test]
+    fn names_suit_what_is_shown() {
+        let strings = Language::English.strings();
+        let name = |hours, whole| time_name(START + hours * HOUR, whole * HOUR, strings);
+
+        for (whole, hours) in [
+            (6, 2),
+            (12, 2),
+            (24, 6),
+            (72, 12),
+            (216, 24),
+            (480, 48),
+            (888, 168),
+            (2000, 336),
+        ] {
+            assert_eq!(step(whole * HOUR), hours * HOUR, "{whole}");
+        }
+        // A midnight is a new day, but the last 24 hours have only one.
+        assert_eq!([name(12, 24), name(0, 24)], ["12:00", "0:00"]);
+        assert_eq!([name(12, 48), name(0, 48)], ["12:00", "Thu"]);
+        assert_eq!(name(0, 300), "2 Dec");
+    }
+
+    #[test]
+    fn period_text_names_one_day_once() {
+        let text = |start, hours, language: Language| {
+            let span = Span {
+                start: START + start * HOUR,
+                seconds: hours * HOUR,
+            };
+            period_text(span, language.strings())
+        };
+
+        assert_eq!(text(0, 24, Language::English), "2 Dec");
+        assert_eq!(text(6, 24, Language::English), "2 Dec – 3 Dec");
+        assert_eq!(text(0, 72, Language::Polish), "2 gru – 4 gru");
+    }
+
     #[test]
     fn readout_tells_the_expected_level_ahead_of_now() {
         let strings = Language::English.strings();
         let past = draining(PowerState::Battery);
-        let lines = level_lines(&past.readings, START);
-        let line = expected(&past, BatteryRange::Month);
+        let lines = level_lines(&past.readings, since(START));
+        let line = expected(&past, BatteryRange::Month.span(past.now));
         let words = (strings.not_measured, strings.about_level);
         let read = |hours| {
             let time = past.now + hours * HOUR;
@@ -454,7 +641,7 @@ mod tests {
                 readings: Vec::new(),
             }),
         ] {
-            let chart = battery_chart(past.as_ref(), BatteryRange::Week, 20, strings);
+            let chart = battery_chart(past.as_ref(), BatteryView::default(), 20, strings);
 
             assert!(format!("{chart:?}").contains("lines: []"));
         }

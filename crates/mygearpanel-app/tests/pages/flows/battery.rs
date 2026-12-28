@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use mygearpanel_app::battery_view::BatteryView;
 use mygearpanel_app::devices::{Command, Environment, VendorApp, WaitOutcome, Worker};
 use mygearpanel_app::settings_store::SettingsStore;
 use mygearpanel_core::{
@@ -220,6 +221,224 @@ impl Run {
             })
             .collect()
     }
+}
+
+/// Returns the app with the battery of a mouse, which has 30 days behind it.
+fn app_with_past() -> TestApp {
+    let mut app = app_with_mouse();
+    for msg in steps_in(SampleState::Connected) {
+        app.worker(msg);
+    }
+    app.click(app.strings().battery);
+    assert_eq!(app.sliders().len(), 1);
+    app
+}
+
+/// Returns the period that is told beside the ranges.
+fn period(app: &TestApp) -> Option<String> {
+    app.texts().into_iter().find(|text| text.contains(" – "))
+}
+
+/// Returns whether the button that leads back to now is there. The chart has the same
+/// name on it.
+fn has_way_back(app: &TestApp) -> bool {
+    let named = app.clickables(app.strings().now);
+    named.iter().any(|(id, _)| !app.sliders().contains(id))
+}
+
+/// Returns what the line under the mouse tells.
+fn readout(app: &TestApp) -> Option<String> {
+    let mut texts = app.texts().into_iter();
+    texts.find(|text| text.ends_with('%') && text.contains(':'))
+}
+
+/// Returns whether one of the ranges stands out as the chosen one.
+fn has_chosen_range(app: &TestApp) -> bool {
+    let strings = app.strings();
+    let painted = app.painted();
+    let color = |range: &str| {
+        let mut calls = painted.calls().iter();
+        calls.find_map(|call| match call {
+            DrawCall::Text { text, style, .. } if text == range => Some(style.color),
+            _ => None,
+        })
+    };
+    color(strings.last_week) != color(strings.last_day)
+}
+
+#[test]
+fn battery_chart_is_dragged_to_an_earlier_day_and_back() {
+    let mut app = app_with_past();
+    let usual = app.texts();
+    assert_eq!(period(&app), None);
+
+    app.press_slider(0, 0.2);
+    app.move_slider(0, 0.4);
+    app.move_slider(0, 0.6);
+    let held = period(&app);
+    assert!(held.is_some() && readout(&app).is_none());
+    assert!(!has_chosen_range(&app));
+    app.release_slider(0, 0.6);
+
+    assert_eq!(period(&app), held);
+    assert!(has_way_back(&app));
+    // Days of an earlier week need their date.
+    let told = readout(&app).expect("the level is told");
+    assert!(told.contains(" Dec "), "{told}");
+    assert_eq!(app.effects(), []);
+
+    app.click(app.strings().now);
+    app.event(InputEvent::PointerLeft);
+    assert_eq!(app.texts(), usual);
+    assert!(has_chosen_range(&app));
+    assert!(!has_way_back(&app));
+}
+
+#[test]
+fn battery_chart_is_not_moved_by_a_click() {
+    let mut app = app_with_past();
+    let at = app.slider_point(0, 0.5);
+
+    app.event(InputEvent::PointerMoved(at));
+    app.event(InputEvent::PointerPressed(at));
+    app.event(InputEvent::PointerMoved(Point::new(at.x + 1.0, at.y)));
+    app.event(InputEvent::PointerReleased(Point::new(at.x + 1.0, at.y)));
+
+    assert!(!has_way_back(&app));
+}
+
+#[test]
+fn battery_chart_zooms_with_control_and_the_wheel() {
+    let mut app = app_with_past();
+    let at = app.slider_point(0, 0.5);
+    app.event(InputEvent::PointerMoved(at));
+
+    app.event(InputEvent::Zoom { notches: 8.0 });
+
+    // Less than two days: the names are times of the day.
+    assert!(app.shows("12:00"), "{:?}", app.texts());
+    assert!(period(&app).is_some() && has_way_back(&app));
+
+    // A range is a way back too.
+    app.click(app.strings().last_day);
+    assert!(!has_way_back(&app));
+}
+
+#[test]
+fn battery_chart_moves_by_keyboard() {
+    let mut app = app_with_past();
+    let chart = app.sliders()[0];
+    app.focus_element(chart);
+
+    app.key(Key::Left);
+    let first = period(&app);
+    assert!(first.is_some());
+    app.key(Key::PageUp);
+    app.key(Key::Home);
+    assert_ne!(period(&app), first);
+    app.type_text("+");
+    app.type_text("-");
+    assert!(has_way_back(&app));
+
+    app.key(Key::End);
+    assert!(!has_way_back(&app));
+    let chart = app.sliders()[0];
+    assert!(app.has_focus(chart));
+}
+
+#[test]
+fn escape_ends_a_drag_of_the_battery_chart() {
+    let mut app = app_with_past();
+
+    app.press_slider(0, 0.2);
+    app.move_slider(0, 0.7);
+    assert!(has_way_back(&app));
+    app.key(Key::Escape);
+
+    assert!(!has_way_back(&app));
+    app.release_slider(0, 0.9);
+    assert!(!has_way_back(&app));
+}
+
+#[test]
+fn battery_chart_asks_for_nothing_at_its_limits() {
+    let mut app = app_with_past();
+    let at = app.slider_point(0, 0.5);
+    app.event(InputEvent::PointerMoved(at));
+
+    for notches in [90.0, -90.0] {
+        app.event(InputEvent::Zoom { notches });
+        app.effects.borrow_mut().clear();
+        app.event(InputEvent::Zoom { notches });
+        assert_eq!(app.effects.borrow().len(), 0, "{notches}");
+    }
+}
+
+#[test]
+fn battery_chart_that_goes_away_during_a_drag_is_let_go() {
+    let mut app = app_with_past();
+    let past = app.model().battery_past.clone().expect("the past is known");
+    app.press_slider(0, 0.2);
+    app.move_slider(0, 0.7);
+    assert!(has_way_back(&app));
+
+    app.worker(Msg::DevicesChanged(Vec::new()));
+    app.worker(Msg::DevicesChanged(vec![mouse()]));
+    app.worker(Msg::BatteryPast(past));
+
+    let usual = BatteryView::new(BatteryRange::Week);
+    assert_eq!(app.model().battery_view, usual);
+}
+
+#[test]
+fn battery_chart_without_readings_cannot_be_moved() {
+    let mut app = app_with_past();
+    let mut past = app.model().battery_past.clone().expect("the past is known");
+    past.readings.clear();
+
+    app.worker(Msg::BatteryPast(past));
+
+    assert_eq!(app.sliders().len(), 0);
+}
+
+#[test]
+fn new_reading_does_not_end_a_drag_of_the_battery_chart() {
+    let mut app = app_with_past();
+    app.press_slider(0, 0.2);
+    app.move_slider(0, 0.4);
+    let before = app.model().battery_view;
+
+    let past = app.model().battery_past.clone();
+    app.worker(Msg::BatteryPast(past.expect("the past is known")));
+    assert_eq!(app.model().battery_view, before);
+    app.move_slider(0, 0.6);
+    assert_ne!(app.model().battery_view, before);
+    app.release_slider(0, 0.6);
+
+    assert!(has_way_back(&app));
+}
+
+#[test]
+fn battery_of_another_device_begins_with_the_usual_time() {
+    let mut app = app_with_past();
+    app.press_slider(0, 0.2);
+    app.release_slider(0, 0.6);
+    let mut other = mouse();
+    other.key = DeviceKey::new(9, 9);
+    other.info.name = "Other".to_owned();
+    app.worker(Msg::DevicesChanged(vec![mouse(), other]));
+    assert!(has_way_back(&app));
+
+    app.click("Other");
+    app.click(app.strings().battery);
+    // Its past is not here yet.
+    assert!(!has_way_back(&app) && period(&app).is_none());
+
+    let past = app.model().battery_past.clone();
+    let mut past = past.expect("the past is known");
+    past.device = DeviceKey::new(9, 9);
+    app.worker(Msg::BatteryPast(past));
+    assert!(!has_way_back(&app) && period(&app).is_none());
 }
 
 #[test]

@@ -51,6 +51,7 @@ pub mod autostart;
 pub mod battery_chart;
 pub mod battery_history;
 mod battery_page;
+pub mod battery_view;
 mod calendar;
 pub mod charged;
 pub mod color_card;

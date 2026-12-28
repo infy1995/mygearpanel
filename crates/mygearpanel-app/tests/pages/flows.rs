@@ -698,7 +698,7 @@ fn battery_chart_shows_another_time_and_the_level_under_the_mouse() {
     assert!(app.shows("A full battery usually lasts 6 days"));
 
     app.click(strings.last_month);
-    assert_eq!(app.model().battery_range, BatteryRange::Month);
+    assert_eq!(app.model().battery_view.range(), BatteryRange::Month);
     assert_eq!(app.effects(), []);
     assert!(!app.shows(strings.weekdays[2]));
 

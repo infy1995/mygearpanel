@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 
 use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
 use mygearpanel_app::battery_chart::BatteryRange;
+use mygearpanel_app::battery_view::Look;
 use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -30,6 +31,8 @@ use mygearpanel_core::{
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
+use mygearpanel_ui::Zoom;
+use mygearpanel_ui::element::Adjust;
 use mygearpanel_ui::widget::MapPick;
 
 /// How many mice the state `many-devices` has: more than the sidebar has
@@ -152,6 +155,18 @@ pub fn states(language: Language) -> Vec<State> {
     .collect()
 }
 
+/// Moves the chart of the battery in `model` back, and closer to a place on it.
+fn moved_battery(mut model: Model) -> Model {
+    let zoom = Zoom {
+        notches: 2.0,
+        at: 0.3,
+    };
+    for look in [Look::Move(Adjust::Step(-4)), Look::Zoom(zoom)] {
+        app::update(&mut model, Msg::LookAtBattery(look));
+    }
+    model
+}
+
 /// Returns the states of the Battery tab, by name.
 fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
     let battery_tab = |state, tab, range| {
@@ -174,6 +189,10 @@ fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "battery-mouse-month",
             battery_tab(SampleState::Connected, 1, month),
+        ),
+        (
+            "battery-mouse-moved",
+            moved_battery(battery_tab(SampleState::Connected, 1, week)),
         ),
         (
             "battery-mouse-low",
