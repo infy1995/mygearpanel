@@ -13535,6 +13535,7 @@ mod tests {
                     functions: &[],
                     has_fn_layer: state.stored_keys.contains_key(&KeyLayer::WithFn),
                     fixed: &[],
+                    macros: None,
                 }),
                 debounce_levels: None,
                 level_steps: Vec::new(),

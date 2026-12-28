@@ -40,6 +40,7 @@ pub(crate) fn work_name(work: KeyWork, layout: &KeyboardLayout, strings: &String
         KeyWork::Media(key) => media_name(key, strings).to_owned(),
         KeyWork::Mouse(action) => (strings.mouse_work)(mouse_name(action, strings)),
         KeyWork::Keyboard(function) => function_name(function, strings).to_owned(),
+        KeyWork::Macro { .. } => strings.key_macro.to_owned(),
         KeyWork::Nothing => strings.wheel_nothing.to_owned(),
     }
 }
@@ -112,6 +113,7 @@ pub(crate) fn work_sign(work: KeyWork, layout: &KeyboardLayout, strings: &String
         KeyWork::Media(key) => MapSign::Icon(media_icon(key)),
         KeyWork::Mouse(_) => MapSign::Icon(Glyph::MOUSE),
         KeyWork::Keyboard(function) => function_sign(function),
+        KeyWork::Macro { .. } => MapSign::Icon(Glyph::RECORD),
         KeyWork::Nothing => MapSign::Icon(Glyph::CROSS),
     }
 }
@@ -124,6 +126,7 @@ pub(crate) const fn work_glyph(work: KeyWork) -> Glyph {
         KeyWork::Media(key) => media_icon(key),
         KeyWork::Mouse(_) => Glyph::MOUSE,
         KeyWork::Keyboard(function) => function_glyph(function),
+        KeyWork::Macro { .. } => Glyph::RECORD,
         KeyWork::Nothing => Glyph::CROSS,
     }
 }

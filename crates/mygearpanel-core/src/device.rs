@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use crate::{
     Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent, KeyChange, KeyColors,
-    KeyLayer, KeyPair, KeyPairs, KeyboardLayout, PartId, Result, Setting, SettingKind, StoredKeys,
-    WaitHandle,
+    KeyLayer, KeyPair, KeyPairs, KeyboardLayout, MacroSlot, MacroWriteError, PartId, Result,
+    Setting, SettingKind, StoredKeys, StoredMacros, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -116,9 +116,9 @@ pub enum TableOutcome {
     Stored,
     /// The change is not stored, because the keys are not any more what they were when
     /// they were read: another program or computer has changed them, or there is no
-    /// room for one more pair. Nothing was written, unless a first write broke off
-    /// before the keys were read again: that one may have left a part of the change,
-    /// such as [half of a pair](KeyPairs::halves). The caller reads them again.
+    /// room for one more pair. Nothing was written, except for a pair whose first write
+    /// broke off before the keys were read again: that one may have left
+    /// [half of it](KeyPairs::halves). The caller reads them again.
     ChangedMeanwhile,
 }
 
@@ -419,8 +419,13 @@ pub trait Device {
     /// Makes one key do what `change` says and changes no other key. The keys are read
     /// again first, and nothing is written if the key does it already.
     ///
+    /// Only a change about a macro, one that [was seen](KeyChange::seen) or is wanted, is
+    /// written even then, because a write that broke off can look finished. To finish such
+    /// a change, name the macro in `seen` again, also if the key reads as wanted by now.
+    ///
     /// Returns [`TableOutcome::ChangedMeanwhile`] if it does something else by then
-    /// than what [was seen](KeyChange::seen), also if it became one of a pair.
+    /// than what [was seen](KeyChange::seen), also if it became one of a pair, or if it is
+    /// to play a macro that the device does not hold.
     ///
     /// The factory reset is never put on a key: it is no [`KeyWork`](crate::KeyWork).
     /// For the key that has it from the factory, the default is to type itself.
@@ -431,9 +436,72 @@ pub trait Device {
     /// have the key, if the key is [fixed](crate::StoredKeysSpec::fixed) or was seen
     /// as one of a pair, if the work is not [offered](crate::StoredKeysSpec), or if
     /// the device stores no keys, which is the default. Returns a transport/protocol
-    /// error if talking to it fails; it may have taken the change then.
+    /// error if talking to it fails, or if the key or the macro was changed after a first
+    /// write broke off; it may have taken the change then.
     fn change_key(&mut self, _change: &KeyChange) -> Result<TableOutcome> {
         Err(no_stored_keys())
+    }
+
+    /// Reads whose macros a keyboard holds
+    /// ([`StoredKeysSpec::macros`](crate::StoredKeysSpec::macros)): the slots `before` a
+    /// change, those `after` it, or something else. Without a change both are the slots
+    /// that the caller knows. What is in macros that are neither is not told, and not
+    /// even read when their numbers and places show it already.
+    ///
+    /// The read may stop a macro that is being played.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if the slots do not fit into
+    /// the device or if it stores no macros, which is the default. Returns a
+    /// transport/protocol error if talking to it fails.
+    fn check_macros(
+        &mut self,
+        _before: &[MacroSlot],
+        _after: &[MacroSlot],
+    ) -> Result<StoredMacros> {
+        Err(no_macros())
+    }
+
+    /// Replaces all macros, the slots `before`, by those `after`, and reads them back. They
+    /// are read again first. All of them are always written, also if the device holds the
+    /// slots after already, because a write that broke off can look like that. So it
+    /// finishes [such a write](crate::MacroState::Mixed), and it works on a device without
+    /// macros too.
+    ///
+    /// Returns [`TableOutcome::ChangedMeanwhile`] if it holds [something
+    /// else](crate::MacroState::Foreign), or if a key plays a macro that would be taken
+    /// away. Nothing was written then.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`], before anything is sent, if the slots do not fit into
+    /// the device or if it stores no macros, which is the default. Returns a
+    /// transport/protocol error if talking to it fails. The error tells whether a part
+    /// of the write [was sent](MacroWriteError::was_sent).
+    fn set_macros(
+        &mut self,
+        _before: &[MacroSlot],
+        _after: &[MacroSlot],
+    ) -> std::result::Result<TableOutcome, MacroWriteError> {
+        Err(MacroWriteError {
+            error: no_macros(),
+            was_sent: false,
+        })
+    }
+
+    /// Removes every macro, whoever stored it and in whatever state they are, without
+    /// reading what is in them. First each key that plays one gets its default, on every
+    /// layer; one without a known default does nothing then. Everything is always written,
+    /// so after an error it can be called again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Protocol`] if the device stores no macros, which is the default,
+    /// or a transport/protocol error if talking to it fails; a part may be done then, but
+    /// no key is left without its macro that had one.
+    fn remove_macros(&mut self) -> Result<()> {
+        Err(no_macros())
     }
 
     /// Returns the control over the lights of the device, and over what else it
@@ -556,6 +624,13 @@ fn no_key_colors() -> Error {
 fn no_key_pairs() -> Error {
     Error::Protocol {
         message: "the device stores no key pairs".to_owned(),
+    }
+}
+
+/// Returns the error of a device that stores no macros.
+fn no_macros() -> Error {
+    Error::Protocol {
+        message: "the device stores no macros".to_owned(),
     }
 }
 

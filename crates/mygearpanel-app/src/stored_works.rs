@@ -209,6 +209,7 @@ mod tests {
         let stored = StoredKeys {
             works: works.iter().copied().collect(),
             defaults: [(S, PAIRS)].into(),
+            ..StoredKeys::default()
         };
         let asked = asked.iter().copied().map(AskedChange::Key);
         ShownWorks::new(&LAYOUT, KeyLayer::WithFn, &stored, asked)

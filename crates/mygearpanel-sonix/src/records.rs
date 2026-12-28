@@ -13,6 +13,8 @@ pub(crate) const MOUSE: u8 = 0x01;
 pub(crate) const PLAIN: u8 = 0x02;
 /// First byte of the record of a media key.
 pub(crate) const MEDIA: u8 = 0x03;
+/// First byte of the record of a macro.
+pub(crate) const MACRO: u8 = 0x06;
 /// First byte of the record of a pair.
 pub(crate) const PAIR: u8 = 0x0B;
 /// First byte of the record of a function of the keyboard itself.

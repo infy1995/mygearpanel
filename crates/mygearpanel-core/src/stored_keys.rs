@@ -1,9 +1,9 @@
 //! [`StoredKeys`]: what single keys do, stored by a keyboard.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::PartId;
+use crate::{MacroId, MacroPlay, MacroSpec, PartId};
 
 /// Which presses of a key something is about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -205,6 +205,8 @@ pub enum KeyWorkKind {
     Mouse,
     /// [`KeyWork::Keyboard`].
     Keyboard,
+    /// [`KeyWork::Macro`].
+    Macro,
     /// [`KeyWork::Nothing`].
     Nothing,
 }
@@ -228,6 +230,14 @@ pub enum KeyWork {
     Mouse(MouseAction),
     /// It is for the keyboard itself.
     Keyboard(KeyboardFunction),
+    /// It plays a macro that the keyboard stores. If the keyboard has none with this
+    /// number, the key may play all of them.
+    Macro {
+        /// The number of the macro.
+        id: MacroId,
+        /// How it is played.
+        play: MacroPlay,
+    },
     /// It does nothing.
     Nothing,
 }
@@ -241,6 +251,7 @@ impl KeyWork {
             Self::Media(_) => KeyWorkKind::Media,
             Self::Mouse(_) => KeyWorkKind::Mouse,
             Self::Keyboard(_) => KeyWorkKind::Keyboard,
+            Self::Macro { .. } => KeyWorkKind::Macro,
             Self::Nothing => KeyWorkKind::Nothing,
         }
     }
@@ -297,6 +308,21 @@ pub struct StoredKeys {
     /// A part that is missing without Fn types itself. One that is missing with Fn does its
     /// factory work of the layer without Fn, whatever that layer holds now.
     pub defaults: BTreeMap<PartId, KeyWork>,
+    /// The macros that the layer names besides those in [`Self::works`]: for a key that
+    /// is not in the layout, or to be played in a way that is not known.
+    pub other_macros: BTreeSet<MacroId>,
+}
+
+impl StoredKeys {
+    /// Returns the number of every macro that the layer names, in no order and maybe more
+    /// than once.
+    pub fn macro_ids(&self) -> impl Iterator<Item = MacroId> + '_ {
+        let played = self.works.values().filter_map(|work| match work {
+            StoredWork::Set(KeyWork::Macro { id, .. }) => Some(*id),
+            _ => None,
+        });
+        played.chain(self.other_macros.iter().copied())
+    }
 }
 
 /// A change of what one key does.
@@ -326,6 +352,9 @@ pub struct StoredKeysSpec {
     pub has_fn_layer: bool,
     /// The keys that cannot be changed.
     pub fixed: &'static [(KeyLayer, PartId)],
+    /// How much room it has for macros, for [`KeyWorkKind::Macro`]; `None` if none can be
+    /// stored.
+    pub macros: Option<MacroSpec>,
 }
 
 #[cfg(test)]

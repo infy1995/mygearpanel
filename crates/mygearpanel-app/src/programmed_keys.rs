@@ -502,6 +502,7 @@ const fn kind_of(work: KeyWork) -> ActionKind {
         KeyWork::Media(_) => ActionKind::Media,
         KeyWork::Mouse(_) => ActionKind::Mouse,
         KeyWork::Keyboard(_) => ActionKind::Keyboard,
+        KeyWork::Macro { .. } => ActionKind::Macro,
         KeyWork::Nothing => ActionKind::Nothing,
     }
 }

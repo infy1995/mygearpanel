@@ -999,12 +999,14 @@ fn keyboard_with_stored_keys() -> DeviceView {
         defaults: media
             .map(|(part, key)| (PartId(part), KeyWork::Media(key)))
             .into(),
+        ..StoredKeys::default()
     };
     let with_fn = StoredKeys {
         works: [(KEY_DELETE, StoredWork::Reset)].into(),
         defaults: SHORTCUTS
             .map(|(part, function)| (part, KeyWork::Keyboard(function)))
             .into(),
+        ..StoredKeys::default()
     };
     view.stored_keys = [(KeyLayer::Plain, plain), (KeyLayer::WithFn, with_fn)].into();
     view

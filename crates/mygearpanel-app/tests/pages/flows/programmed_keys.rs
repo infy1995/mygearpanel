@@ -6,7 +6,7 @@ use mygearpanel_app::key_actions::key_parts;
 use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_core::{
     Connection, KeyChange, KeyLayer, KeyPair, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction,
-    MediaKey, Modifiers, MouseAction, PairRule, StoredKeysSpec, StoredWork,
+    MacroId, MacroPlay, MediaKey, Modifiers, MouseAction, PairRule, StoredKeysSpec, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_ui::widget::MapPick;
@@ -495,6 +495,7 @@ fn page_offers_only_what_another_keyboard_can_do() {
         functions: &[],
         has_fn_layer: false,
         fixed: &[],
+        macros: None,
     });
     let mut app = app_with(&other, KeyLayer::Plain);
     let strings = app.strings();
@@ -521,6 +522,7 @@ fn keys_tab_keeps_its_height_whatever_is_picked() {
         functions: &[KeyboardFunction::LightOff],
         has_fn_layer: true,
         fixed: &[],
+        macros: None,
     });
     let all = [
         ActionKind::Press,
@@ -613,7 +615,11 @@ fn everything_on_the_tab_works_with_the_keyboard_only() {
 fn work_that_the_page_does_not_offer_cannot_be_brought_back() {
     let connect_again = StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::ConnectAgain));
     let battery = StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::ShowBattery));
-    for (work, is_lost) in [(connect_again, true), (battery, false)] {
+    let macro_work = StoredWork::Set(KeyWork::Macro {
+        id: MacroId(3),
+        play: MacroPlay::Once,
+    });
+    for (work, is_lost) in [(connect_again, true), (battery, false), (macro_work, true)] {
         for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
             let mut app = app_with(&keyboard_with(layer, G, work), layer);
             let strings = app.strings();
@@ -624,6 +630,14 @@ fn work_that_the_page_does_not_offer_cannot_be_brought_back() {
         }
     }
     // Fn+4 connects again from the factory, so its default brings that back.
+    // A macro is told by its name.
+    let mut app = app_with(
+        &keyboard_with(KeyLayer::Plain, G, macro_work),
+        KeyLayer::Plain,
+    );
+    let strings = app.strings();
+    click_key(&mut app, G);
+    assert!(app.shows(strings.key_macro));
     let mut app = app_with(&keyboard(), KeyLayer::WithFn);
     let strings = app.strings();
     click_key(&mut app, PartId(33));

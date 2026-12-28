@@ -37,6 +37,7 @@ mod device;
 mod error;
 mod headset;
 mod key_colors;
+mod key_macros;
 mod key_pairs;
 mod keyboard;
 mod setting;
@@ -61,6 +62,10 @@ pub use headset::{
     MuteLedBrightness, WheelFunction,
 };
 pub use key_colors::KeyColors;
+pub use key_macros::{
+    KeyMacro, MacroEvent, MacroId, MacroPlay, MacroSlot, MacroSpec, MacroState, MacroWriteError,
+    PlayCount, StoredMacros,
+};
 pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairRule};
 pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,

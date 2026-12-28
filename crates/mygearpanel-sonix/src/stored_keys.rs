@@ -3,16 +3,18 @@
 //! Pure functions, no I/O. The byte layout and its sources are in
 //! `docs/protocols/sonix.md`, "Keys" and "Key positions".
 
+use std::collections::BTreeSet;
+
 use mygearpanel_core::{
-    Error, KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MediaKey,
-    Modifiers, MouseAction, PartId, Result, StoredKeys, StoredKeysSpec, StoredWork,
+    Error, KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MacroPlay,
+    MediaKey, Modifiers, MouseAction, PartId, Result, StoredKeys, StoredKeysSpec, StoredWork,
 };
 
 use crate::key_pairs::decode_key_pairs;
 use crate::layout::{has_part, has_usage};
 use crate::protocol::{Block, check_len};
 use crate::records::{
-    EMPTY, FUNCTION, MEDIA, MOUSE, PLAIN, RESET, Record, plain_record, records, set_record,
+    EMPTY, FUNCTION, MACRO, MEDIA, MOUSE, PLAIN, RESET, Record, plain_record, records, set_record,
 };
 
 /// What can be chosen for the keys of the ALU104 Onionite.
@@ -57,6 +59,8 @@ pub const ONIONITE_KEYS: StoredKeysSpec = StoredKeysSpec {
         (KeyLayer::WithFn, PartId(0x44)),
         (KeyLayer::WithFn, PartId(0x45)),
     ],
+    // Not offered yet, like the kind of work.
+    macros: None,
 };
 
 /// The Fn key.
@@ -121,6 +125,7 @@ pub(crate) fn decode_stored_keys(layer: KeyLayer, contents: &[u8]) -> Result<Sto
             .map(|(key, record)| (key, decode_work(layer, key, record)))
             .collect(),
         defaults: default_works(layer).iter().copied().collect(),
+        other_macros: BTreeSet::new(),
     };
     // Pairs are only in the table without Fn. The other one keeps such a record as one
     // that is not known.
@@ -228,7 +233,9 @@ fn is_offered(work: KeyWork) -> bool {
             // Without a key the record would be that of "nothing".
             KeyWork::Press { key, .. } => has_usage(PartId(key.0)),
             KeyWork::Keyboard(function) => ONIONITE_KEYS.functions.contains(&function),
-            KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Nothing => true,
+            KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Macro { .. } | KeyWork::Nothing => {
+                true
+            }
         }
 }
 
@@ -301,6 +308,7 @@ fn decode_key_work(record: Record) -> Option<KeyWork> {
 // a media key: [0] 0x03  [1..3] consumer usage (little endian)  [3] 0x00
 // the mouse: [0] 0x01  [1..3] see `mouse_bytes`  [3] 0x00
 // a function: [0] 0x0d  [1] 0x00  [2] 0x00  [3] code
+// a macro: [0] 0x06  [1] number  [2..4] see `play_bytes`
 // nothing: [0] 0x02  [1..4] 0x00
 const fn encode_work(work: KeyWork) -> Record {
     match work {
@@ -314,7 +322,21 @@ const fn encode_work(work: KeyWork) -> Record {
             [MOUSE, kind, value, 0x00]
         }
         KeyWork::Keyboard(function) => [FUNCTION, 0x00, 0x00, code_of(function)],
+        KeyWork::Macro { id, play } => {
+            let [mode, count] = play_bytes(play);
+            [MACRO, id.0, mode, count]
+        }
         KeyWork::Nothing => [PLAIN, 0x00, 0x00, 0x00],
+    }
+}
+
+/// Returns the two bytes that tell in the record of a macro how it is played.
+// [0] 0x00 once, 0x01 several times, 0x02 until pressed again  [1] how many times
+const fn play_bytes(play: MacroPlay) -> [u8; 2] {
+    match play {
+        MacroPlay::Once => [0x00, 0x00],
+        MacroPlay::Times(count) => [0x01, count.get()],
+        MacroPlay::UntilPressed => [0x02, 0x00],
     }
 }
 

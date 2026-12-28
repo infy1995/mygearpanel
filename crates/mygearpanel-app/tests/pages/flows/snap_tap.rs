@@ -600,6 +600,7 @@ fn line_of_the_switch_names_the_key_that_has_its_function_now() {
         let layer = |works: &[(PartId, StoredWork)], defaults: &[(PartId, KeyWork)]| StoredKeys {
             works: works.iter().copied().collect(),
             defaults: defaults.iter().copied().collect(),
+            ..StoredKeys::default()
         };
         let with_fn = layer(with_fn, &[(S, SWITCH)]);
         keyboard.stored_keys.insert(KeyLayer::WithFn, with_fn);

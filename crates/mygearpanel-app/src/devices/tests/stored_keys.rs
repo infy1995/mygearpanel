@@ -71,7 +71,7 @@ fn stored(changed: &[(PartId, Option<KeyWork>)]) -> StoredKeys {
     let changed = changed.iter().map(|&(part, wanted)| (part, work(wanted)));
     StoredKeys {
         works: plain.into_iter().chain(changed).collect(),
-        defaults: BTreeMap::new(),
+        ..StoredKeys::default()
     }
 }
 
