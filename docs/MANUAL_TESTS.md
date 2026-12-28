@@ -639,6 +639,15 @@ still to be done by hand.
     other one comes while it stays on the cable. Note the level and whether the
     device still says that it charges. Choose "At 80%", use it below 75 % and charge it again:
     the notification comes at 80 %. With "Off" none comes.
+51. **Moving the battery chart.** On the Battery tab of a device with some days behind
+    it, drag the chart to the right: the days follow the mouse, the period and "Now"
+    appear beside the ranges, and it stops at the first reading. Go on outside the
+    window and let go there; press Esc during another drag: the chart goes back.
+    Turn the wheel over it with Ctrl held, and pinch with two fingers on a touchpad:
+    the place under the mouse stays, down to 6 hours and up to all there is. Without
+    Ctrl the page scrolls. "Now" and each range bring the usual view back. Do the same
+    with the keyboard: Tab to the chart, arrows, Page Up and Page Down, Home, End, plus
+    and minus.
 
 ## Results
 
@@ -698,3 +707,4 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |
 | 50 Charged | not yet run; the rule is unit-tested |
+| 51 Moving the battery chart | not yet run by hand; the drag, the wheel and the keys are tested without a window |

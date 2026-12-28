@@ -73,7 +73,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `Tiles`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
-    with every move over it, and not otherwise.
+    with every move over it, and not otherwise. `Element::on_zoom` takes Ctrl and the
+    wheel over an element; where nothing can be zoomed they scroll the page.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs.
@@ -185,7 +186,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     runs and shortened at the start. From these lines it works out how fast a battery
     drains with the settings it has now, in use and by the calendar, how fast it
     charges, and how long each charge lasted. `battery_page.rs` words that,
-    `battery_chart.rs` draws it with the level that is expected. Until enough was
+    `battery_chart.rs` draws it with the level that is expected, and
+    `battery_view.rs` keeps which time the user moved or zoomed the chart to. Until enough was
     measured the page says how much is missing; no number comes from a test or the maker.
     A device that has a backup to make (`Device::backup`) gets one file more in
     the folder `backups` beside them, `keyboard-<vid>-<pid>.bak` or `headset-...`: what

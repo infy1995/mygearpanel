@@ -592,7 +592,7 @@ fn failed_change() -> Msg {
     })
 }
 
-/// Returns ten days of the battery of `view`, up to its level now: in use every
+/// Returns 30 days of the battery of `view`, up to its level now: in use every
 /// afternoon and evening, and charged when it was nearly empty.
 fn battery_past(view: &DeviceView) -> Option<Msg> {
     const HOUR: u64 = 3600;
