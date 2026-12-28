@@ -33,7 +33,7 @@ again every time the mouse connects, so keep it running.
 <!-- devices:steelseries:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| Apex Pro | keyboard | cable (USB `1038:1610`) | static RGB lighting, brightness, OLED live stats (128x40) |
+| Apex Pro | keyboard | cable (USB `1038:1610`) | RGB lighting (per-key, effects, profiles, static), brightness, OLED live stats (128x40) |
 | Arctis Nova 7 Wireless | headset | USB transmitter (USB `1038:22A1`) | volume limiter, microphone, equalizers, auto shut-off, mute light, Bluetooth, battery |
 <!-- devices:steelseries:end -->
 
@@ -47,8 +47,15 @@ preset overwrites the equalizer in the headset, so MyGearPanel saves your own cu
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
-"Display" what MyGearPanel drew last on the small screen. The keyboard does not report the
-colors of its own lighting, so the drawing is not lit while that is chosen.
+"Display" what MyGearPanel drew last on the small screen. While the keyboard controls itself,
+you can keep its onboard lighting (whose colors the keyboard does not report, so the
+drawing is not lit) or pick one static color for the whole keyboard. Choosing "Let
+MyGearPanel control it" unlocks per-key colors, up to five profiles kept by MyGearPanel,
+and twelve lighting effects (including "Music", which follows the computer's audio output
+with no microphone); the four effects that react to key presses are omitted because this
+HID interface does not report typed keys. Switching back brings back the lighting you chose
+for the keyboard. When the computer sleeps or MyGearPanel closes, the keyboard's onboard
+lighting returns.
 
 ### Turtle Beach
 

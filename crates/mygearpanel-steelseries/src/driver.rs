@@ -6,10 +6,10 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Band, Battery, Brightness, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
-    Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset, HeadsetSetting,
-    HeadsetSettingKind, KeyboardLayout, Lighting, MicPreset, Result, Setting, SettingKind,
-    Transport, WaitHandle, backup_text,
+    Band, Battery, Brightness, Capabilities, ComputerControl, Connection, ControlCapabilities,
+    Device, DeviceEvent, DeviceInfo, Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset,
+    HeadsetSetting, HeadsetSettingKind, KeyboardLayout, LightFrame, Lighting, MicPreset, Result,
+    Setting, SettingKind, Transport, WaitHandle, backup_text,
 };
 
 use crate::models::{KeyIdRange, Model};
@@ -18,7 +18,7 @@ use crate::protocol::{
     HeadsetBluetoothSettings, HeadsetEqBand, HeadsetNotification, HeadsetPowerSettings,
     HeadsetStatus, OLED_PIXELS_LEN, decode_headset_audio, decode_headset_bluetooth,
     decode_headset_eq, decode_headset_mic_muted, decode_headset_notification, decode_headset_power,
-    decode_headset_status, encode_direct_lighting, encode_headset_audio_read,
+    decode_headset_status, encode_direct_frame, encode_direct_lighting, encode_headset_audio_read,
     encode_headset_auto_shut_off, encode_headset_bluetooth_call_attenuation,
     encode_headset_bluetooth_on_power_up, encode_headset_eq_commit, encode_headset_eq_name_read,
     encode_headset_eq_name_write, encode_headset_eq_read, encode_headset_eq_write,
@@ -80,6 +80,8 @@ pub struct SteelSeriesKeyboard<T: Transport> {
     layout: Option<&'static KeyboardLayout>,
     lighting: Lighting,
     brightness: Brightness,
+    controlled: bool,
+    last_frame: Option<LightFrame>,
 }
 
 impl<T: Transport> SteelSeriesKeyboard<T> {
@@ -123,6 +125,8 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
             layout: model.layout,
             lighting: Lighting::Onboard,
             brightness: Brightness::FULL,
+            controlled: false,
+            last_frame: None,
         }
     }
 }
@@ -157,6 +161,7 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
                     encode_direct_lighting(self.lighting_key_ranges, color, self.brightness)?;
                 self.transport.write_feature(&report)?;
                 self.lighting = Lighting::Static(color);
+                self.last_frame = None;
                 Ok(())
             }
             Setting::Lighting(Lighting::Onboard) => {
@@ -169,10 +174,17 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
                 let report = encode_onboard_lighting();
                 self.transport.write(&report)?;
                 self.lighting = Lighting::Onboard;
+                self.last_frame = None;
                 Ok(())
             }
             Setting::Brightness(brightness) => {
-                if let Lighting::Static(color) = self.lighting {
+                if self.controlled {
+                    if let Some(frame) = &self.last_frame {
+                        let report =
+                            encode_direct_frame(self.lighting_key_ranges, frame, brightness)?;
+                        self.transport.write_feature(&report)?;
+                    }
+                } else if let Lighting::Static(color) = self.lighting {
                     let report =
                         encode_direct_lighting(self.lighting_key_ranges, color, brightness)?;
                     self.transport.write_feature(&report)?;
@@ -238,8 +250,57 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
         self.layout
     }
 
+    fn computer_control(&mut self) -> Option<&mut dyn ComputerControl> {
+        let can_light = self
+            .capabilities
+            .lighting
+            .is_some_and(|caps| caps.static_color);
+        (self.layout.is_some() && can_light).then_some(self)
+    }
+
     fn wait_handles(&self) -> Vec<WaitHandle> {
         self.transport.wait_handles()
+    }
+}
+
+impl<T: Transport> ComputerControl for SteelSeriesKeyboard<T> {
+    fn control_capabilities(&self) -> ControlCapabilities {
+        ControlCapabilities::default()
+    }
+
+    fn keep_alive_every(&self) -> Option<Duration> {
+        None
+    }
+
+    fn start(&mut self) -> Result<()> {
+        self.controlled = true;
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        if !self.controlled {
+            return Ok(());
+        }
+        // Clear control before the write so a failed 0x3B does not leave
+        // apply(Setting::Brightness) stuck in the controlled branch.
+        self.controlled = false;
+        self.last_frame = None;
+        let report = encode_onboard_lighting();
+        self.transport.write(&report)?;
+        self.lighting = Lighting::Onboard;
+        Ok(())
+    }
+
+    fn show(&mut self, frame: &LightFrame) -> Result<()> {
+        if !self.controlled {
+            return Err(Error::Protocol {
+                message: "computer control is not active".to_owned(),
+            });
+        }
+        let report = encode_direct_frame(self.lighting_key_ranges, frame, self.brightness)?;
+        self.transport.write_feature(&report)?;
+        self.last_frame = Some(frame.clone());
+        Ok(())
     }
 }
 

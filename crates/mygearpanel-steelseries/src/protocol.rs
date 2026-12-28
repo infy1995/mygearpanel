@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use mygearpanel_core::{
     AutoShutOff, Battery, BluetoothCallAttenuation, Brightness, Equalizer, Error, Gain, GamePreset,
-    Level, MicPreset, MuteLedBrightness, Result, RgbColor,
+    Level, LightFrame, MicPreset, MuteLedBrightness, PartId, Result, RgbColor,
 };
 
 use crate::models::KeyIdRange;
@@ -214,19 +214,18 @@ pub fn encode_oled_frame(pixels: &[u8]) -> Result<[u8; OLED_REPORT_LEN]> {
 }
 
 /// Builds the 643-byte HID feature report that lights every key in
-/// `key_ranges` with `color` scaled by `brightness`.
+/// `key_ranges` with its color from `frame`, scaled by `brightness`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Protocol`] if a range ends before its start, the key list
 /// is empty, or it exceeds [`MAX_DIRECT_LIGHTING_KEYS`].
 // [0] report id 0x00  [1] command 0x3A  [2] key count  [3..3+4*n] n x [key_id, R, G, B]  [3+4*n..643] 0x00
-pub fn encode_direct_lighting(
+pub fn encode_direct_frame(
     key_ranges: &[KeyIdRange],
-    color: RgbColor,
+    frame: &LightFrame,
     brightness: Brightness,
 ) -> Result<[u8; DIRECT_LIGHTING_REPORT_LEN]> {
-    let scaled = color.scale(brightness);
     let mut report = [0_u8; DIRECT_LIGHTING_REPORT_LEN];
     report[0] = OLED_REPORT_ID;
     report[1] = DIRECT_LIGHTING_COMMAND;
@@ -248,6 +247,7 @@ pub fn encode_direct_lighting(
                     ),
                 });
             }
+            let scaled = frame.color(PartId(key_id)).scale(brightness);
             let offset = 3 + count * 4;
             report[offset] = key_id;
             report[offset + 1] = scaled.r;
@@ -265,6 +265,21 @@ pub fn encode_direct_lighting(
         message: format!("direct RGB key count {count} exceeds u8::MAX"),
     })?;
     Ok(report)
+}
+
+/// Builds the 643-byte HID feature report that lights every key in
+/// `key_ranges` with `color` scaled by `brightness`.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if a range ends before its start, the key list
+/// is empty, or it exceeds [`MAX_DIRECT_LIGHTING_KEYS`].
+pub fn encode_direct_lighting(
+    key_ranges: &[KeyIdRange],
+    color: RgbColor,
+    brightness: Brightness,
+) -> Result<[u8; DIRECT_LIGHTING_REPORT_LEN]> {
+    encode_direct_frame(key_ranges, &LightFrame::filled(color), brightness)
 }
 
 /// Builds the 65-byte HID output report that restores the keyboard's onboard
@@ -1097,6 +1112,36 @@ mod tests {
 
         assert_eq!(&half[3..7], &[0x04, 0x00, 0x40, 0x80]);
         assert_eq!(&off[3..7], &[0x04, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn encode_direct_frame_sets_each_key_independently_and_scales_by_brightness() {
+        // capture: docs/protocols/captures/steelseries-apex-pro.md, Direct RGB (0x3A), Full 112-key test
+        let mut frame = LightFrame::filled(RgbColor::new(0x00, 0x40, 0x80));
+        // A (0x04) and W (0x1A) get their own colors.
+        frame.set(PartId(0x04), RgbColor::new(0xFF, 0x00, 0x00));
+        frame.set(PartId(0x1A), RgbColor::new(0x00, 0xFF, 0x00));
+
+        let full =
+            encode_direct_frame(MODELS[0].lighting_key_ranges, &frame, Brightness::FULL).unwrap();
+        let half = encode_direct_frame(
+            MODELS[0].lighting_key_ranges,
+            &frame,
+            Brightness::new(50).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(full[0], 0x00);
+        assert_eq!(full[1], 0x3A);
+        assert_eq!(full[2], 112);
+        // Key 0x04 is first (offset 3), 0x05 is second (offset 7), 0x1A is at index 22 (offset 91).
+        assert_eq!(&full[3..7], &[0x04, 0xFF, 0x00, 0x00]);
+        assert_eq!(&full[7..11], &[0x05, 0x00, 0x40, 0x80]);
+        assert_eq!(&full[91..95], &[0x1A, 0x00, 0xFF, 0x00]);
+
+        assert_eq!(&half[3..7], &[0x04, 0x80, 0x00, 0x00]);
+        assert_eq!(&half[7..11], &[0x05, 0x00, 0x20, 0x40]);
+        assert_eq!(&half[91..95], &[0x1A, 0x00, 0x80, 0x00]);
     }
 
     #[test]

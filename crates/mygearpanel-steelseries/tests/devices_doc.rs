@@ -14,7 +14,8 @@ use mygearpanel_steelseries::{MODELS, Model};
 
 const START: &str = "<!-- devices:steelseries:start -->";
 const END: &str = "<!-- devices:steelseries:end -->";
-const KEYBOARD_SETTINGS: &str = "static RGB lighting, brightness, OLED live stats (128x40)";
+const KEYBOARD_SETTINGS: &str =
+    "RGB lighting (per-key, effects, profiles, static), brightness, OLED live stats (128x40)";
 const HEADSET_SETTINGS: &str =
     "volume limiter, microphone, equalizers, auto shut-off, mute light, Bluetooth, battery";
 

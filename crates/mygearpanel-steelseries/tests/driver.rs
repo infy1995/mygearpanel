@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, Connection, Device,
-    DeviceEvent, Dpi, Equalizer, Error, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind,
-    Level, Lighting, MicPreset, MockTransport, MuteLedBrightness, Result, RgbColor, Setting,
-    SettingKind, Transport, WaitHandle,
+    AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, Connection,
+    ControlCapabilities, Device, DeviceEvent, Dpi, Equalizer, Error, Gain, GamePreset,
+    HeadsetSetting, HeadsetSettingKind, Level, LightFrame, Lighting, MicPreset, MockTransport,
+    MuteLedBrightness, PartId, Result, RgbColor, Setting, SettingKind, Transport, WaitHandle,
 };
 use mygearpanel_steelseries::{
     DIRECT_LIGHTING_REPORT_LEN, HEADSET_REPORT_LEN, MODELS, OLED_PIXELS_LEN, OLED_REPORT_LEN,
@@ -290,12 +290,132 @@ fn apply_lighting_propagates_transport_error_without_updating_state() {
 }
 
 #[test]
-fn keyboard_with_a_layout_cannot_be_controlled_by_the_computer() {
+fn keyboard_with_a_layout_offers_lights_only_computer_control() {
     let mut keyboard = SteelSeriesKeyboard::new(SharedMock::default(), &MODELS[0]);
 
     assert_eq!(keyboard.keyboard_layout(), MODELS[0].layout);
     assert!(keyboard.keyboard_layout().is_some());
-    assert!(keyboard.computer_control().is_none());
+    let control = keyboard.computer_control().unwrap();
+    assert_eq!(
+        control.control_capabilities(),
+        ControlCapabilities::default()
+    );
+    assert_eq!(control.keep_alive_every(), None);
+}
+
+#[test]
+fn computer_control_shows_per_key_frames_scales_brightness_and_restores_onboard_on_stop() {
+    // capture: docs/protocols/captures/steelseries-apex-pro.md, Direct RGB (0x3A) and Return to onboard lighting (0x3B)
+    let transport = SharedMock::default();
+    let mut keyboard = SteelSeriesKeyboard::new(transport.clone(), &MODELS[0]);
+
+    // Before start, show() refuses without touching the transport and stop() is a no-op.
+    let mut frame = LightFrame::filled(RgbColor::new(0x00, 0x40, 0x80));
+    frame.set(PartId(0x04), RgbColor::new(0xFF, 0x00, 0x00));
+    assert!(matches!(
+        keyboard.computer_control().unwrap().show(&frame),
+        Err(Error::Protocol { .. })
+    ));
+    keyboard.computer_control().unwrap().stop().unwrap();
+    assert_eq!(transport.written_features().len(), 0);
+    assert_eq!(transport.written_count(), 0);
+
+    // start() marks control active without sending a report ahead of show().
+    keyboard.computer_control().unwrap().start().unwrap();
+    assert_eq!(transport.written_features().len(), 0);
+
+    keyboard.computer_control().unwrap().show(&frame).unwrap();
+    let features = transport.written_features();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0].len(), DIRECT_LIGHTING_REPORT_LEN);
+    assert_eq!(&features[0][0..3], &[0x00, 0x3A, 0x70]);
+    assert_eq!(&features[0][3..7], &[0x04, 0xFF, 0x00, 0x00]);
+    assert_eq!(&features[0][7..11], &[0x05, 0x00, 0x40, 0x80]);
+
+    // Brightness change rescales and resends the active per-key frame.
+    keyboard
+        .apply(Setting::Brightness(Brightness::new(50).unwrap()))
+        .unwrap();
+    let features = transport.written_features();
+    assert_eq!(features.len(), 2);
+    assert_eq!(&features[1][3..7], &[0x04, 0x80, 0x00, 0x00]);
+    assert_eq!(&features[1][7..11], &[0x05, 0x00, 0x20, 0x40]);
+
+    // stop() sends 0x3B once; a second stop() does nothing.
+    keyboard.computer_control().unwrap().stop().unwrap();
+    keyboard.computer_control().unwrap().stop().unwrap();
+    let written = transport.written();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].len(), ONBOARD_LIGHTING_REPORT_LEN);
+    assert_eq!(&written[0][0..2], &[0x00, 0x3B]);
+    assert!(written[0][2..].iter().all(|&byte| byte == 0x00));
+
+    // After stop(), show() refuses again and brightness changes send nothing.
+    assert!(matches!(
+        keyboard.computer_control().unwrap().show(&frame),
+        Err(Error::Protocol { .. })
+    ));
+    keyboard
+        .apply(Setting::Brightness(Brightness::new(25).unwrap()))
+        .unwrap();
+    assert_eq!(transport.written_features().len(), 2);
+}
+
+struct TimeoutOnWriteTransport {
+    features: Rc<RefCell<Vec<Vec<u8>>>>,
+}
+
+impl Transport for TimeoutOnWriteTransport {
+    fn write(&mut self, _report: &[u8]) -> Result<()> {
+        Err(Error::Timeout)
+    }
+
+    fn write_feature(&mut self, report: &[u8]) -> Result<()> {
+        self.features.borrow_mut().push(report.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, _buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+        Err(Error::Timeout)
+    }
+}
+
+#[test]
+fn computer_control_stop_failure_clears_controlled_so_static_brightness_still_works() {
+    let features = Rc::new(RefCell::new(Vec::new()));
+    let transport = TimeoutOnWriteTransport {
+        features: Rc::clone(&features),
+    };
+    let mut keyboard = SteelSeriesKeyboard::new(transport, &MODELS[0]);
+
+    let frame = LightFrame::filled(RgbColor::new(0x00, 0x40, 0x80));
+    keyboard.computer_control().unwrap().start().unwrap();
+    keyboard.computer_control().unwrap().show(&frame).unwrap();
+
+    // stop() fails on the 0x3B write, yet control state is cleared.
+    assert!(matches!(
+        keyboard.computer_control().unwrap().stop(),
+        Err(Error::Timeout)
+    ));
+    assert!(matches!(
+        keyboard.computer_control().unwrap().show(&frame),
+        Err(Error::Protocol { .. })
+    ));
+
+    // Restoring a static color and then changing brightness still sends the
+    // scaled direct-RGB report instead of getting stuck in the controlled branch.
+    keyboard
+        .apply(Setting::Lighting(Lighting::Static(RgbColor::new(
+            0x00, 0x80, 0xFF,
+        ))))
+        .unwrap();
+    keyboard
+        .apply(Setting::Brightness(Brightness::new(50).unwrap()))
+        .unwrap();
+
+    let sent = features.borrow();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(&sent[2][3..7], &[0x04, 0x00, 0x40, 0x80]);
 }
 
 #[derive(Clone, Default)]

@@ -40,7 +40,7 @@ pub use protocol::{
     OLED_COMMAND, OLED_PIXELS_LEN, OLED_REPORT_ID, OLED_REPORT_LEN, ONBOARD_LIGHTING_COMMAND,
     ONBOARD_LIGHTING_REPORT_LEN, decode_headset_audio, decode_headset_bluetooth, decode_headset_eq,
     decode_headset_mic_muted, decode_headset_notification, decode_headset_power,
-    decode_headset_status, encode_direct_lighting, encode_headset_audio_read,
+    decode_headset_status, encode_direct_frame, encode_direct_lighting, encode_headset_audio_read,
     encode_headset_auto_shut_off, encode_headset_bluetooth_call_attenuation,
     encode_headset_bluetooth_on_power_up, encode_headset_eq_commit, encode_headset_eq_name_read,
     encode_headset_eq_name_write, encode_headset_eq_read, encode_headset_eq_write,
