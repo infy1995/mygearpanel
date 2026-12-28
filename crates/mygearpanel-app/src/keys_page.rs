@@ -12,8 +12,8 @@ use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Icon, IconTone, KeyCaps, Label, MapSign, NumberField,
-    PartTone, Switch, Tile, Tiles,
+    Button, Card, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField, PartTone, Switch,
+    Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -22,7 +22,7 @@ use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, keyboard_map, map_part, settings_notice,
+    PickingMap, TabState, button_when, help_button, keyboard_map, map_part, settings_notice,
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PressChange, PressTimes};
@@ -179,8 +179,10 @@ pub(crate) enum KeyRow {
         replay: Option<u64>,
         /// The press that is corrected, if one is picked.
         picked: Option<PickedPress>,
-        /// How long it plays.
+        /// How it plays.
         modes: Vec<KeyOption>,
+        /// What to know about these ways: not every keyboard has the same.
+        modes_help: &'static str,
         /// The pauses between its keys.
         pauses: Pauses,
     },
@@ -224,6 +226,7 @@ pub(crate) fn keys_tab(
         layout,
         keys,
         editor,
+        shows_animations: state.shows_animations,
         help: state.help,
         strings,
     };
@@ -241,6 +244,8 @@ struct KeysPage<'a> {
     layout: &'static KeyboardLayout,
     keys: &'a KeysView,
     editor: &'a KeyEditor,
+    /// Whether a replay can be seen.
+    shows_animations: bool,
     help: Option<HelpTopic>,
     strings: &'static Strings,
 }
@@ -370,9 +375,7 @@ impl KeysPage<'_> {
     }
 
     fn help_button(&self) -> Element<Msg> {
-        let topic = HelpTopic::Keys;
-        let is_open = self.help == Some(topic);
-        HelpButton::new(self.keys.help.as_str(), is_open, Msg::ToggleHelp(topic)).into()
+        help_button(HelpTopic::Keys, self.keys.help.as_str(), self.help).into()
     }
 
     /// Returns the line with the `picked` part, drawn as a key, and what it does
@@ -443,13 +446,14 @@ impl KeysPage<'_> {
                 line,
                 picked,
                 modes,
+                modes_help,
                 pauses,
                 ..
             } => vec![
                 self.recording_line(line),
                 self.time_line(line, *picked),
                 self.correction(line, *picked, *pauses),
-                named_row(self.strings.macro_playback, self.choices(modes).into()),
+                self.playback_line(modes, modes_help),
                 self.pauses_line(*pauses),
             ],
             KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
@@ -625,13 +629,13 @@ impl KeysPage<'_> {
         let key = Element::from(KeyCaps::new(vec![name.to_owned()]));
         Element::row(vec![
             key.width_from_theme(name_width),
-            times.width(Length::Fill),
-            Element::from(remove).once_per_press(),
+            // A number typed for one press is not for the next one, but the button is the
+            // same for all.
+            times.width(Length::Fill).key(("press", press.index)),
+            Element::from(remove).leaves_focus_near(),
         ])
         .align(Align::Start)
         .spacing(Space::M)
-        // A number typed for one press is not for the next one.
-        .key(("press", press.index))
     }
 
     /// Returns the field with a `time` in milliseconds, which sends what `msg` makes of
@@ -661,6 +665,23 @@ impl KeysPage<'_> {
                 Some(Msg::Keys(stepped(asked)))
             })
             .into()
+    }
+
+    /// Returns the line that chooses how a macro plays, one of `modes`. It goes on in a
+    /// second one where their names do not fit. `help` explains them.
+    fn playback_line(&self, modes: &[KeyOption], help: &'static str) -> Element<Msg> {
+        let strings = self.strings;
+        let help = help_button(HelpTopic::Macro, help, self.help);
+        let name = titled_row(vec![Label::new(strings.macro_playback).into(), help.into()]);
+        // It stands in the middle of the first line of the buttons.
+        let name = name.room_for(vec![self.choices(modes).into()]);
+        let modes = modes.chunks(1).map(|mode| self.choices(mode).into());
+        let modes = Element::wrapping_row(modes.collect()).spacing(Space::S);
+        let line = Element::row(vec![
+            name.width_from_theme(name_width),
+            modes.width(Length::Fill),
+        ]);
+        short_row(line.align(Align::Start).spacing(Space::M)).key(strings.macro_playback)
     }
 
     /// Returns the line that chooses the `pauses` of a macro.
@@ -714,14 +735,15 @@ impl KeysPage<'_> {
             line.keys()
         };
         let mut buttons = Vec::new();
-        if self.is_enabled() && !line.is_empty() {
+        if self.is_enabled() && self.shows_animations && !line.is_empty() {
             let play = Button::secondary(strings.macro_play).icon(Glyph::PLAY);
             let play = play.on_click(Msg::Keys(KeysMsg::Play));
             buttons.push(Element::from(play).once_per_press());
         }
         let record = Button::secondary(strings.record).icon(Glyph::RECORD);
         buttons.push(if self.is_enabled() {
-            record.on_click(Msg::Keys(KeysMsg::Record)).into()
+            // The focus may come here while Enter is held on "Remove".
+            Element::from(record.on_click(Msg::Keys(KeysMsg::Record))).once_per_press()
         } else {
             record.into()
         });
@@ -740,12 +762,8 @@ impl KeysPage<'_> {
                 .spacing(Space::Xl)
                 .width(Length::Fill)
         });
-        let topic = HelpTopic::ShortcutLock;
-        let help = HelpButton::new(
-            strings.shortcut_lock_hint,
-            self.help == Some(topic),
-            Msg::ToggleHelp(topic),
-        );
+        let (topic, text) = (HelpTopic::ShortcutLock, strings.shortcut_lock_hint);
+        let help = help_button(topic, text, self.help);
         let title = titled_row(vec![
             Label::new(strings.shortcut_lock_what)
                 .role(TextRole::SectionTitle)
@@ -829,6 +847,7 @@ mod tests {
             let show = move |(): &()| {
                 let state = TabState {
                     app_runs: false,
+                    shows_animations: true,
                     help: None,
                     pick: None,
                     last_colors: &[],

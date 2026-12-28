@@ -3,12 +3,12 @@
 use mygearpanel_app::app::{self, Msg};
 use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::key_editor::KeysMsg;
-use mygearpanel_app::macros::Pauses;
+use mygearpanel_app::macros::{Pauses, PressChange};
 use mygearpanel_app::profiles::ProfileMsg;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_core::PartId;
 use mygearpanel_ui::canvas::DrawCall;
-use mygearpanel_ui::{Key, Point, Rect};
+use mygearpanel_ui::{InputEvent, Key, Point, Rect};
 
 use super::{LARGE_WINDOW, TestApp, app_with_macro};
 
@@ -124,8 +124,7 @@ fn macro_press_gets_other_times_and_is_removed() {
 
     app.click(strings.macro_remove);
     assert_eq!(text(&app, key), "once recorded a2+0 a2-10000");
-    assert_eq!(app.model().key_editor.press(), None);
-    app.worker(Msg::Keys(KeysMsg::PickPress(Some(0))));
+    assert_eq!(app.model().key_editor.press(), Some(0), "the last one left");
     app.click(strings.macro_remove);
 
     assert_eq!(text(&app, key), "once recorded");
@@ -166,8 +165,8 @@ fn macro_press_is_removed_while_a_time_is_typed() {
 
     // The number counted first, and Ctrl is held through all that is left.
     assert_eq!(text(&app, key), "once recorded a2+0 a2-450");
-    assert_eq!(app.model().key_editor.press(), None);
-    assert!(!app.shows(strings.macro_held));
+    assert_eq!(app.model().key_editor.press(), Some(0));
+    assert!(app.shows("450"));
 }
 
 #[test]
@@ -189,6 +188,37 @@ fn macro_press_is_corrected_with_the_keyboard() {
     app.key(Key::Down);
 
     assert_eq!(text(&app, key), "once recorded a2+0 43+200 43-590 a2-200");
+}
+
+#[test]
+fn macro_presses_are_removed_one_after_another_with_the_keyboard_only() {
+    for pauses in [Pauses::Recorded, Pauses::default()] {
+        let (mut app, key) = app_with(THREE_KEYS);
+        app.worker(Msg::Keys(KeysMsg::SetPauses(pauses)));
+        app.worker(Msg::Keys(KeysMsg::PickPress(Some(1))));
+        let remove = Msg::Keys(KeysMsg::ChangePress(PressChange::Remove));
+        app.focus(|msg| *msg == remove);
+
+        app.key(Key::Activate);
+        assert_eq!(app.model().key_editor.press(), Some(1), "that of C");
+        assert_eq!(
+            text(&app, key),
+            format!("once {pauses} 41+0 41-100 43+100 43-100")
+        );
+        app.key(Key::Activate);
+        assert_eq!(app.model().key_editor.press(), Some(0), "that of A");
+        assert_eq!(text(&app, key), format!("once {pauses} 41+0 41-100"));
+        app.key(Key::Activate);
+        assert_eq!(app.model().key_editor.press(), None);
+        assert_eq!(text(&app, key), format!("once {pauses}"));
+
+        // Nothing is left to remove, so the focus is on "Record".
+        app.effects();
+        app.event(InputEvent::KeyRepeat(Key::Activate));
+        assert_eq!(app.effects(), [], "Enter is still held");
+        app.key(Key::Activate);
+        assert_eq!(app.effects(), [app::Effect::StartRecording(key, CAPS_LOCK)]);
+    }
 }
 
 #[test]

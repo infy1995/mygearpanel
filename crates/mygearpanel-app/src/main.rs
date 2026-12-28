@@ -265,6 +265,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 .extend(worker.into_iter().chain(saver));
         },
         move |model, msg, proxy, shell| {
+            read_animations(model, &msg);
             let effect = app::update(model, msg);
             handle_effect(effect, model, proxy, shell, &while_running, simulated);
             report_view(model, &while_running, &mut told);
@@ -275,6 +276,19 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     );
     background.stop();
     Ok(result?)
+}
+
+/// Asks Windows whether it shows animations if `msg` says that the window comes into view
+/// or gets the focus. Nothing tells when the user changes that, but the user leaves the
+/// window to do it.
+#[cfg(windows)]
+fn read_animations(model: &mut mygearpanel_app::app::Model, msg: &mygearpanel_app::app::Msg) {
+    use mygearpanel_app::app::{self, Msg};
+
+    if matches!(msg, Msg::WindowVisible(true) | Msg::WindowFocused(true)) {
+        let are_shown = mygearpanel_win::shows_animations();
+        app::update(model, Msg::AnimationsShown(are_shown));
+    }
 }
 
 /// What the device worker was told last of what the user sees.

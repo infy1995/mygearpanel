@@ -168,7 +168,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   drawing), and for a short answer to what the user just did: at most 400 ms,
   a replay the user asked for at most 1.5 s, and no timer runs afterwards.
   A key of a drawing to pick on sinks for a moment when it is clicked or picked
-  with Space.
+  with Space or Enter.
   A macro is replayed on its time line and on the drawing, where its keys sink and are
   filled; it presses nothing.
   Never decoration that runs on its own. All of it stops when the page is not

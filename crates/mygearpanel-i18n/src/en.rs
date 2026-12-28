@@ -451,6 +451,11 @@ pub(crate) const EN: Strings = Strings {
     macro_once: "Once",
     macro_while_held: "While held",
     macro_until_pressed: "Until pressed again",
+    macro_hold: "Hold until pressed again",
+    macro_help: "“Hold until pressed again” presses each recorded key once and keeps it down \
+                 until you press the key of the macro again.\nSome online games forbid several \
+                 actions from one key press. Check the rules of the game before you use a macro \
+                 there.",
     macro_pauses: "Pauses",
     macro_pauses_recorded: "As recorded",
     macro_pauses_fixed: "Fixed",

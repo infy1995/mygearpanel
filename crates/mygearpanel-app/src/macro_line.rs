@@ -27,6 +27,10 @@ const SHORTEST_REPLAY: Duration = Duration::from_millis(600);
 /// long macro is shown faster. The window shows one every 50 ms or a little later.
 const SHORTEST_SINK: Duration = Duration::from_millis(80);
 
+/// How long a key is up again before its next press, where there is room, so that a
+/// picture shows it.
+const SHORTEST_RISE: Duration = Duration::from_millis(60);
+
 /// A key that a macro presses.
 #[derive(Clone, PartialEq)]
 struct Row {
@@ -150,14 +154,37 @@ impl MacroLine {
         &self,
         place: impl Fn(PartId) -> Option<usize>,
     ) -> impl Iterator<Item = (usize, Range<f32>)> {
-        let least = SHORTEST_SINK.div_duration_f32(self.replay(0).length);
-        self.presses.iter().filter_map(move |press| {
-            let index = place(self.rows.get(press.row)?.part?)?;
-            let time = self.shares(&press.time);
-            // The last one must not start when all is over.
-            let start = time.start.min(1.0 - least);
-            Some((index, start..time.end.max(start + least)))
-        })
+        let length = self.replay(0).length;
+        let least = SHORTEST_SINK.div_duration_f32(length);
+        let rise = SHORTEST_RISE.div_duration_f32(length);
+        self.presses
+            .iter()
+            .enumerate()
+            .filter_map(move |(at, press)| {
+                let index = place(self.rows.get(press.row)?.part?)?;
+                let end = self.shares(&press.time).end;
+                let start = self.sink_start(at, least)?;
+                let mut later = (at + 1..).zip(&self.presses[at + 1..]);
+                let next = later.find(|(_, other)| other.row == press.row);
+                let next = next.and_then(|(next, _)| self.sink_start(next, least));
+                let longer = next.map_or(start + least, |next| {
+                    let rise = rise.min((next - start) / 2.0);
+                    (start + least).min(next - rise)
+                });
+                Some((index, start..end.max(longer)))
+            })
+    }
+
+    /// Returns when the key of the press `at` goes down on the drawing, as a part of the
+    /// whole: as in the macro, but the last ones earlier, so that they are down for
+    /// `least` before all is over. The key was up before that.
+    fn sink_start(&self, at: usize, least: f32) -> Option<f32> {
+        let press = self.presses.get(at)?;
+        let mut earlier = self.presses[..at].iter();
+        let before = earlier.rfind(|other| other.row == press.row);
+        let up_since = before.map_or(0.0, |before| self.shares(&before.time).end);
+        let start = self.shares(&press.time).start;
+        Some(start.min(1.0 - least).max(up_since.midpoint(start)))
     }
 }
 
@@ -227,6 +254,39 @@ mod tests {
             let seen = length.mul_f32(time.end).min(length).saturating_sub(start);
             assert!(seen + millis(1) >= SHORTEST_SINK, "{time:?}");
         }
+    }
+
+    #[test]
+    fn macro_line_lets_a_key_pressed_many_times_come_up_every_time() {
+        // Apart by the shortest pause, by that of a fast hand, and more than fit.
+        for (count, held, apart) in [(10, 10, 20), (12, 50, 100), (3, 5, 200), (60, 10, 20)] {
+            let presses: Vec<_> = (0..count)
+                .map(|press| (1, press * apart, press * apart + held))
+                .collect();
+            let sinking = sinking(&line(&presses));
+
+            assert_eq!(sinking.len(), presses.len());
+            assert!(sinking.iter().all(|(_, time)| time.start < time.end));
+            for pair in sinking.windows(2) {
+                let (down, up) = (
+                    pair[0].1.end - pair[0].1.start,
+                    pair[1].1.start - pair[0].1.end,
+                );
+                assert!(up > 0.2 * down, "{count}, {held}, {apart}: {pair:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn macro_line_lets_a_key_come_up_before_a_last_press_that_was_moved() {
+        // The last press begins 30 ms before the end, so it goes down earlier.
+        let line = line(&[(1, 0, 900), (2, 900, 910), (2, 970, 1000)]);
+
+        let sinking = sinking(&line);
+
+        let (before, last) = (&sinking[1].1, &sinking[2].1);
+        assert!(last.start < 0.96, "{last:?}");
+        assert!(last.start - before.end > 0.01, "{before:?} {last:?}");
     }
 
     #[test]

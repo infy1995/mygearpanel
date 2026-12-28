@@ -200,6 +200,19 @@ mod tests {
     }
 
     #[test]
+    fn macro_help_quotes_the_name_of_the_way_to_play_it_explains() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            let quoted = match language {
+                Language::English => format!("“{}”", strings.macro_hold),
+                Language::Polish => format!("„{}”", strings.macro_hold),
+            };
+
+            assert!(strings.macro_help.contains(&quoted), "{language:?}");
+        }
+    }
+
+    #[test]
     fn language_default_is_english() {
         assert_eq!(Language::default(), Language::English);
     }
@@ -296,6 +309,8 @@ mod tests {
                 strings.macro_once,
                 strings.macro_while_held,
                 strings.macro_until_pressed,
+                strings.macro_hold,
+                strings.macro_help,
                 strings.macro_pauses,
                 strings.macro_pauses_recorded,
                 strings.macro_pauses_fixed,

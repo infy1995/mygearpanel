@@ -2182,6 +2182,7 @@ mod tests {
                 (InputEvent::PointerMoved(point), false),
                 (InputEvent::PointerReleased(point), true),
                 (InputEvent::Key(Key::Space), true),
+                (InputEvent::KeyRepeat(Key::Right), true),
             ];
             for (event, ends) in cases {
                 // SAFETY: `hwnd` is our window; the test ends before it fires.

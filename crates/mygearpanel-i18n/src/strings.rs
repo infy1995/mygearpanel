@@ -948,7 +948,7 @@ pub struct Strings {
     pub macro_more_keys: fn(usize) -> String,
     /// A time given in milliseconds, in seconds: "0.57 s".
     pub seconds: fn(u32) -> String,
-    /// Name of how long a macro plays: "Playback".
+    /// Name of how a macro plays: "Playback".
     pub macro_playback: &'static str,
     /// How long a macro plays: "Once".
     pub macro_once: &'static str,
@@ -956,6 +956,14 @@ pub struct Strings {
     pub macro_while_held: &'static str,
     /// How long a macro plays: until its key is pressed again.
     pub macro_until_pressed: &'static str,
+    /// How a macro plays: its keys go down once and stay down until its key is pressed
+    /// again. It must not be taken for [`Self::macro_while_held`] or
+    /// [`Self::macro_until_pressed`], which play over and over.
+    pub macro_hold: &'static str,
+    /// Behind the help button beside [`Self::macro_playback`]: what
+    /// [`Self::macro_hold`] does, which it names, and that some games have rules
+    /// against macros.
+    pub macro_help: &'static str,
     /// Name of the time between the keys of a macro: "Pauses".
     pub macro_pauses: &'static str,
     /// The pauses of a macro: "As recorded".

@@ -877,6 +877,31 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.end_hint();
     }
 
+    /// Clicks the focused element `id`. If it goes with the click, it may leave the focus to
+    /// a control near it ([`Element::leaves_focus_near`]).
+    fn click_with_key(&mut self, id: WidgetId, text: &mut dyn TextMeasure) {
+        let element = self.root.find(id);
+        if !element.is_some_and(Element::does_leave_focus_near) {
+            self.click(id, text);
+            return;
+        }
+        let mut ids = self.root.clickable_ids();
+        ids.retain(|&other| other == id || self.root.is_tab_stop(other));
+        let at = ids.iter().position(|&other| other == id).unwrap_or(0);
+        let (before, after) = ids.split_at(at);
+        let nearest = before.iter().rev().chain(after.iter().skip(1));
+        let nearest: Vec<Identity> = nearest.filter_map(|&id| self.root.identity(id)).collect();
+        self.click(id, text);
+        if self.focused.is_none() {
+            let clickable = self.root.clickable_ids();
+            self.focused = nearest
+                .into_iter()
+                .filter_map(|identity| self.root.find_identity(identity))
+                .find(|id| clickable.contains(id));
+            self.reveal_focus(text);
+        }
+    }
+
     /// Returns where element `id` is in the content, ignoring scrolling.
     fn content_rect(&self, id: WidgetId) -> Option<Rect> {
         let rect = self.root.find(id)?.rect();
@@ -1303,7 +1328,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             Key::Tab | Key::BackTab => self.move_focus(key == Key::BackTab, text),
             Key::Activate | Key::Space => {
                 if let Some(id) = self.focused {
-                    self.click(id, text);
+                    self.click_with_key(id, text);
                 }
                 self.focused.is_some()
             }
@@ -2858,6 +2883,38 @@ mod tests {
         let proxy = Proxy::new(sender, || {});
 
         assert!(!proxy.send(Msg::Add(1)));
+    }
+
+    #[test]
+    fn program_moves_the_focus_to_the_nearest_control_when_its_button_goes() {
+        // The buttons in `gone` are not there once the one in the middle was clicked.
+        for (gone, expected) in [
+            (&["middle"][..], Some("first")),
+            (&["middle", "first"], Some("last")),
+            (&["middle", "first", "last"], None),
+        ] {
+            let view = move |clicked: &bool| {
+                let names = ["first", "middle", "last"].into_iter();
+                let shown = names.filter(|name| !clicked || !gone.contains(name));
+                let button = |name| {
+                    Element::leaf(Block)
+                        .key(name)
+                        .on_click(name)
+                        .leaves_focus_near()
+                };
+                Element::column(shown.map(button).collect())
+            };
+            let mut text = RecordingCanvas::new();
+            let update = |clicked: &mut bool, name| *clicked |= name == "middle";
+            let mut program = Program::new(false, update, view, Theme::dark());
+            program.resize(Size::new(60.0, 60.0), &mut text);
+            for key in [Key::Tab, Key::Tab, Key::Activate] {
+                program.handle(InputEvent::Key(key), &mut text);
+            }
+
+            let focused = program.focused.and_then(|id| program.root.message(id));
+            assert_eq!(focused.copied(), expected, "{gone:?}");
+        }
     }
 
     #[test]

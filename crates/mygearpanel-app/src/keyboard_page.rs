@@ -61,6 +61,8 @@ const KEY_SAMPLE: (u16, u16) = (175, 100);
 pub(crate) struct TabState<'a> {
     /// Whether its vendor application runs.
     pub app_runs: bool,
+    /// Whether Windows shows animations.
+    pub shows_animations: bool,
     /// The explanation that is open.
     pub help: Option<HelpTopic>,
     /// Where the user is on the card for a color.

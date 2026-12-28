@@ -71,13 +71,14 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `HexField`, `Icon`, `KeyCaps`, `Label`, `LevelChart`, `NavItem`,
     `NumberField`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`, `Tiles`, `Toggles`). An element that follows the
+    `Switch`, `Tabs`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
     with every move over it, and not otherwise. `Element::on_zoom` takes Ctrl and the
     wheel over an element; where nothing can be zoomed they scroll the page.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
-    answer no timer runs.
+    answer no timer runs. How long a clicked part of a drawing stays down is timed by
+    `Program` itself, and so is a replay that the page asks for (`Element::replay`).
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
@@ -382,15 +383,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   user is told: a keyboard that could not give its keys back
   (`ComputerControl::may_have_silent_keys`) is not controlled without them, until it
   accepts a set of keys or was unplugged. A macro is played from a
-  copy with a timer that ends with it, and stops when it is changed meanwhile; all keys
+  copy with a timer that ends with it, and stops when it is changed meanwhile. One that
+  holds its keys down has no timer once they are down (Windows repeats no key that a
+  program holds) and ends with the next press of its key. All keys
   that are down are counted together, so it does not let go of one that another button
   holds. A moving lighting effect (`effects.rs`, pure: the layout, the user's colors,
-  the time since its start and the last pressed keys give a `LightFrame` and when the next one is due) has a timer while
-  it moves: 5 to 20 pictures a second, sent one at a time and after everything else in a
-  turn, and never an unchanged one. A slow keyboard gets as much time between two
-  pictures as it needed for one. "Static" and "Gradient" have no timer, "Key glow",
-  "Ripple", "Sparks" and "Heat map" only until the last key has faded or is cold;
-  for these four the driver also
+  the time since its start and the last pressed keys give a `LightFrame` and when the
+  next one is due) has a timer while it moves: 5 to 20 pictures a second, sent one at a
+  time and after everything else in a turn, and never an unchanged one. A slow keyboard
+  gets as much time between two pictures as it needed for one. "Static" and "Gradient"
+  have no timer, "Key glow", "Ripple", "Sparks" and "Heat map" only until the last key
+  has faded or is cold; for these four the driver also
   reports the keys that type (`ComputerControl::watch_typing`,
   `InputEvent::Typed`), which do nothing else. "Heat map" keeps one number for each
   warm key (`Press`), not when it was pressed before, and drops them with the

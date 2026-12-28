@@ -570,8 +570,8 @@ fn pixel_screens() -> Element<Msg> {
     .spacing(Space::S)
 }
 
-/// Returns a small map with a picked, a marked and a pressed part, a round one in its
-/// ring, a quiet shape, and a disabled map.
+/// Returns a small map with a picked and a marked part, a round one in its ring, and
+/// a quiet shape, and a disabled map.
 fn part_maps() -> Element<Msg> {
     let parts = || {
         let light = Some(Color::from_hex(SWATCH_COLORS[0]));
@@ -604,7 +604,6 @@ fn part_maps() -> Element<Msg> {
         PartMap::new(size, parts())
             .scenery(scenery())
             .screen(Rect::new(800.0, 5.0, 180.0, 80.0), "OLED")
-            .pressed([1])
             .into(),
         PartMap::new(size, parts())
             .scenery(scenery())

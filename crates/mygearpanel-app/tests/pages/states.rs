@@ -979,6 +979,13 @@ fn macro_states(language: Language) -> Vec<(&'static str, Model)> {
             ),
         ),
         (
+            "keyboard-macro-help",
+            keyboard(
+                corsair_keyboard(),
+                macro_steps(vec![Msg::ToggleHelp(HelpTopic::Macro)]),
+            ),
+        ),
+        (
             "keyboard-macro-recorded",
             keyboard(
                 corsair_keyboard(),

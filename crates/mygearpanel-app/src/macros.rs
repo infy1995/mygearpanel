@@ -165,7 +165,7 @@ impl FromStr for Pauses {
     }
 }
 
-/// How long a macro plays.
+/// How a macro plays.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlayMode {
     /// Once for each press of its key.
@@ -175,17 +175,25 @@ pub enum PlayMode {
     WhileHeld,
     /// Over and over until its key is pressed again.
     UntilPressed,
+    /// Its keys go down, each one once, and stay down until its key is pressed again.
+    HeldDown,
 }
 
 impl PlayMode {
     /// Every mode in the order of the page.
-    pub const ALL: [Self; 3] = [Self::Once, Self::WhileHeld, Self::UntilPressed];
+    pub const ALL: [Self; 4] = [
+        Self::Once,
+        Self::WhileHeld,
+        Self::UntilPressed,
+        Self::HeldDown,
+    ];
 
     const fn as_key(self) -> &'static str {
         match self {
             Self::Once => "once",
             Self::WhileHeld => "while_held",
             Self::UntilPressed => "until_pressed",
+            Self::HeldDown => "held_down",
         }
     }
 }
@@ -194,7 +202,7 @@ impl PlayMode {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Macro {
     steps: Vec<Step>,
-    /// How long it plays.
+    /// How it plays.
     pub mode: PlayMode,
     /// The pauses it plays with. The recorded ones are kept whatever they are.
     pub pauses: Pauses,
@@ -322,6 +330,37 @@ impl Macro {
                 .map_or(SHORTEST_PAUSE, |step| step.recorded_pause()),
             Pauses::Fixed(pause) => pause.get(),
         }
+    }
+
+    /// Returns the step that is played after the one with the index `last`, and the
+    /// pause before it; `None` if nothing follows.
+    fn step_after(&self, last: usize) -> Option<(usize, Duration)> {
+        let next = last + 1;
+        let follows = next < self.steps.len();
+        match self.mode {
+            PlayMode::Once => follows.then(|| (next, self.pause_before(next))),
+            PlayMode::WhileHeld | PlayMode::UntilPressed => Some(if follows {
+                (next, self.pause_before(next))
+            } else {
+                (0, self.pause_before_again())
+            }),
+            PlayMode::HeldDown => {
+                let next = (next..self.steps.len()).find(|&step| self.is_first_down(step))?;
+                let pause = match self.pauses {
+                    // The steps between them are not played, but their time is.
+                    Pauses::Recorded => self.time_between(last, next),
+                    Pauses::Fixed(pause) => pause.get(),
+                };
+                Some((next, pause))
+            }
+        }
+    }
+
+    /// Tells whether a key goes down for the first time in the step with this index.
+    fn is_first_down(&self, index: usize) -> bool {
+        let step = self.steps[index];
+        let mut before = self.steps[..index].iter();
+        step.is_down && before.all(|other| other.code != step.code)
     }
 
     /// Returns the pause before it starts over.
@@ -481,7 +520,8 @@ impl Recorder {
 pub struct Player {
     played: Macro,
     next: usize,
-    due: Instant,
+    /// When the next step is due; `None` once nothing is left to send.
+    due: Option<Instant>,
 }
 
 /// Without the keys.
@@ -500,7 +540,7 @@ impl Player {
         Self {
             played,
             next: 0,
-            due: now,
+            due: Some(now),
         }
     }
 
@@ -510,23 +550,26 @@ impl Player {
         &self.played
     }
 
-    /// Returns when the next step is due.
+    /// Returns when the next step is due: never again while the macro only holds its
+    /// keys down. Windows repeats no key that a program holds, and a game asks only
+    /// whether it is down, so there is nothing to send meanwhile.
     #[must_use]
-    pub const fn due(&self) -> Instant {
+    pub const fn due(&self) -> Option<Instant> {
         self.due
     }
 
-    /// Tells whether it played to the end.
+    /// Tells whether it played to the end. A macro that holds its keys down ends only
+    /// when it is stopped.
     #[must_use]
-    pub const fn is_over(&self) -> bool {
-        self.next >= self.played.steps.len()
+    pub fn is_over(&self) -> bool {
+        self.due.is_none() && self.played.mode != PlayMode::HeldDown
     }
 
     /// Returns what the steps that are due at `now` send. The caller keeps
     /// count of the keys that are down, because others may hold them too.
     pub fn play(&mut self, now: Instant) -> Vec<Output> {
         let mut outputs = Vec::new();
-        while now >= self.due {
+        while self.due.take_if(|due| now >= *due).is_some() {
             let Some(step) = self.played.steps.get(self.next) else {
                 break;
             };
@@ -535,16 +578,11 @@ impl Player {
             } else {
                 Output::KeyUp(step.code)
             });
-            self.next += 1;
-            if self.is_over() {
-                if self.played.mode != PlayMode::Once {
-                    self.next = 0;
-                    self.due = now + self.played.pause_before_again();
-                }
-                break;
+            if let Some((next, pause)) = self.played.step_after(self.next) {
+                self.next = next;
+                // From now, so a late turn does not press everything at once.
+                self.due = Some(now + pause);
             }
-            // From now, so a late turn does not press everything at once.
-            self.due = now + self.played.pause_before(self.next);
         }
         outputs
     }
@@ -567,8 +605,12 @@ mod tests {
 
     #[test]
     fn macro_text_round_trips_and_leaves_no_key_down() {
+        for mode in ["once", "while_held", "until_pressed", "held_down"] {
+            let written = copy(&format!("{mode} recorded"));
+            assert!(written.to_string().starts_with(mode));
+            assert_eq!(written.to_string().parse(), Ok(written));
+        }
         let copied = copy("while_held recorded");
-        assert_eq!(copied.to_string().parse(), Ok(copied.clone()));
         let codes = copied.presses().into_iter().map(|press| press.code);
         assert_eq!(codes.collect::<Vec<u16>>(), [CTRL, C]);
 
@@ -829,7 +871,7 @@ mod tests {
         let mut player = Player::new(copy("once recorded"), start);
 
         assert_eq!(player.play(start), [Output::KeyDown(CTRL)]);
-        assert_eq!(player.due(), start + millis(100));
+        assert_eq!(player.due(), Some(start + millis(100)));
         assert_eq!(player.play(start + millis(99)), []);
         let at = start + millis(100);
         assert_eq!(player.play(at), [Output::KeyDown(C)]);
@@ -853,9 +895,9 @@ mod tests {
         let mut player = Player::new(hasty, start);
 
         for _ in 0..8 {
-            let before = player.due();
+            let before = player.due().unwrap();
             assert_eq!(player.play(before).len(), 1);
-            assert_eq!(player.due(), before + SHORTEST_PAUSE);
+            assert_eq!(player.due(), Some(before + SHORTEST_PAUSE));
         }
         assert!(!player.is_over());
     }
@@ -865,9 +907,9 @@ mod tests {
         let mut player = Player::new(copy("until_pressed fixed:300"), Instant::now());
 
         for _ in 0..6 {
-            let before = player.due();
+            let before = player.due().unwrap();
             assert_eq!(player.play(before).len(), 1);
-            assert_eq!(player.due(), before + millis(300));
+            assert_eq!(player.due(), Some(before + millis(300)));
         }
     }
 
@@ -882,10 +924,45 @@ mod tests {
 
         let mut outputs = Vec::new();
         while !player.is_over() {
-            outputs.extend(player.play(player.due()));
+            outputs.extend(player.play(player.due().unwrap()));
         }
         let rest = [Output::KeyDown(C), Output::KeyUp(C), Output::KeyUp(CTRL)];
         assert_eq!(outputs, rest);
+    }
+
+    /// Returns the keys that `steps` hold down, each with the milliseconds since the
+    /// start.
+    fn held_down(steps: &str) -> Vec<(u16, u128)> {
+        let start = Instant::now();
+        let mut player = Player::new(format!("held_down {steps}").parse().unwrap(), start);
+        let mut downs = Vec::new();
+        while let Some(due) = player.due() {
+            for output in player.play(due) {
+                let Output::KeyDown(code) = output else {
+                    panic!("{output:?}");
+                };
+                downs.push((code, (due - start).as_millis()));
+            }
+        }
+        assert!(!player.is_over(), "it holds its keys");
+        assert_eq!(player.play(start + Duration::from_secs(60)), []);
+        downs
+    }
+
+    #[test]
+    fn player_that_holds_puts_every_key_down_once_and_waits() {
+        // C goes up before Ctrl, and comes twice.
+        let steps = "a2+500 43+100 43-50 43+30 43-40 41+60 41-10 a2-20";
+
+        assert_eq!(
+            held_down(&format!("recorded {steps}")),
+            [(CTRL, 0), (C, 100), (0x41, 280)]
+        );
+        assert_eq!(
+            held_down(&format!("fixed:300 {steps}")),
+            [(CTRL, 0), (C, 300), (0x41, 600)]
+        );
+        assert_eq!(held_down("quick 43+0 43-10000"), [(C, 0)]);
     }
 
     #[test]
@@ -895,9 +972,9 @@ mod tests {
         let mut player = Player::new(hasty, start);
 
         for pause in [10, 10, 11] {
-            let before = player.due();
+            let before = player.due().unwrap();
             assert_eq!(player.play(before).len(), 1);
-            assert_eq!(player.due(), before + millis(pause));
+            assert_eq!(player.due(), Some(before + millis(pause)));
         }
     }
 
@@ -908,6 +985,6 @@ mod tests {
 
         assert_eq!(player.play(start + millis(500)).len(), 1);
 
-        assert_eq!(player.due(), start + millis(500) + SHORTEST_PAUSE);
+        assert_eq!(player.due(), Some(start + millis(500) + SHORTEST_PAUSE));
     }
 }

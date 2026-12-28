@@ -284,8 +284,8 @@ pub enum MapPick {
 /// ([`MapPart::light`]) show their colors, also ones that move
 /// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
 /// drawing into a map of what the parts do. A part that is picked with a click or
-/// with Space goes down for a moment; [`PartMap::pressed`] holds parts down, and
-/// [`PartMap::replayed`] says when a replay does.
+/// with Space or Enter goes down for a moment, and [`PartMap::replayed`] says when a
+/// replay holds one down.
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
@@ -295,8 +295,6 @@ pub struct PartMap {
     cursor: Option<usize>,
     enabled: bool,
     movement: Option<Movement>,
-    /// See [`PartMap::pressed`].
-    pressed: Vec<usize>,
     /// See [`PartMap::replayed`].
     replayed: Replayed,
     /// How far a replay is.
@@ -347,7 +345,6 @@ impl PartMap {
             cursor: None,
             enabled: true,
             movement: None,
-            pressed: Vec::new(),
             replayed: Replayed(Vec::new()),
             replay_at: None,
             clicked: None,
@@ -394,14 +391,6 @@ impl PartMap {
         self
     }
 
-    /// Returns the map with the parts at `parts` down, like keys held on the
-    /// device.
-    #[must_use]
-    pub fn pressed(mut self, parts: impl IntoIterator<Item = usize>) -> Self {
-        self.pressed = parts.into_iter().collect();
-        self
-    }
-
     /// Returns the map with `parts` that go down during a replay (see
     /// [`Element::replay`]), each with the time it is down, as parts of the whole
     /// from 0.0 to 1.0. A part without a light is filled then, like the bars of a
@@ -421,7 +410,7 @@ impl PartMap {
 
     /// Tells whether the part at `index` is down now.
     fn is_down(&self, index: usize) -> bool {
-        self.is_replayed(index) || self.clicked == Some(index) || self.pressed.contains(&index)
+        self.is_replayed(index) || self.clicked == Some(index)
     }
 
     /// Returns the map as an element that sends what `on_pick` makes of each
@@ -1319,11 +1308,6 @@ mod tests {
     }
 
     #[test]
-    fn part_map_draws_every_pressed_part_down() {
-        assert_eq!(moved(map(), map().pressed([0, 2])), [2.0, 0.0, 2.0, 0.0]);
-    }
-
-    #[test]
     fn part_map_sinks_and_fills_a_part_while_the_replay_holds_it() {
         let accent = Theme::dark().colors.accent;
         let shown = |at| {
@@ -1347,7 +1331,10 @@ mod tests {
         let mut map = map();
         map.parts[1] = map.parts[1].clone().selected(true);
 
-        let by = moved(map.clone(), map.pressed([1]));
+        let mut clicked = map.clone();
+        clicked.clicked = Some(1);
+
+        let by = moved(map, clicked);
 
         // The three other faces stay; the picked one goes with what is round it.
         assert_eq!(by[..3], [0.0; 3]);

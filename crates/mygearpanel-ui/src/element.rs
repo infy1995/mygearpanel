@@ -483,6 +483,17 @@ pub struct Replay {
     pub length: Duration,
 }
 
+/// What a key does to an element with the focus while it is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldKey {
+    /// Every repeat counts.
+    Repeats,
+    /// See [`Element::once_per_press`].
+    ActsOnce,
+    /// See [`Element::leaves_focus_near`].
+    ActsOnceAndLeavesFocus,
+}
+
 /// A node of the UI tree; see the module docs.
 pub struct Element<Msg> {
     content: Content<Msg>,
@@ -494,8 +505,7 @@ pub struct Element<Msg> {
     on_drag: Option<DragPreview<Msg>>,
     on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
-    /// See [`Element::once_per_press`].
-    once_per_press: bool,
+    held_key: HeldKey,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -953,14 +963,32 @@ impl<Msg> Element<Msg> {
     /// that change no value repeat as everywhere.
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
-        self.once_per_press = true;
+        if matches!(self.held_key, HeldKey::Repeats) {
+            self.held_key = HeldKey::ActsOnce;
+        }
         self
     }
 
     /// Returns whether a held key changes the element only once, see
     /// [`Element::once_per_press`].
     pub(crate) const fn is_once_per_press(&self) -> bool {
-        self.once_per_press
+        !matches!(self.held_key, HeldKey::Repeats)
+    }
+
+    /// Returns the element leaving the keyboard focus to the nearest control before it, or
+    /// else after it, when it goes with its own click. Usually the focus is lost then, so
+    /// that a held key clicks nothing else: use this only near controls that are
+    /// [`Element::once_per_press`], as this one is too.
+    #[must_use]
+    pub const fn leaves_focus_near(mut self) -> Self {
+        self.held_key = HeldKey::ActsOnceAndLeavesFocus;
+        self
+    }
+
+    /// Returns whether the focus stays near the element, see
+    /// [`Element::leaves_focus_near`].
+    pub(crate) const fn does_leave_focus_near(&self) -> bool {
+        matches!(self.held_key, HeldKey::ActsOnceAndLeavesFocus)
     }
 
     /// Returns the stack passing the drag of the adjustable element in it to
@@ -1621,7 +1649,7 @@ impl<Msg> Element<Msg> {
             on_drag: None,
             on_zoom: None,
             edit: None,
-            once_per_press: false,
+            held_key: HeldKey::Repeats,
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,

@@ -217,17 +217,30 @@ still to be done by hand.
     capital letter and press the Windows key and Alt + Tab: nothing is typed
     anywhere and no window changes. Turn the wheel: nothing happens. Click
     "Stop": the line "Recording" names the keys, and all keys type again.
-    Press G1 in an editor: the word appears. Try the three ways to play it, the
+    Press G1 in an editor: the word appears. Try the first three ways to play it, the
     recorded pauses and fixed ones of 10 and 300 ms. With the recorded ones click
     a bar of the time line, give it other times and remove another one: the next
     press of G1 plays it that way, and no key stays pressed. While a macro plays
     until it is pressed again, lock the desktop, unplug the keyboard, start iCUE
     and quit MyGearPanel, each in turn: no key stays pressed. Start a recording
-    with Enter: Enter is not stuck. End recordings by closing the window, by
+    with Enter: Enter is not stuck. Click keys on the
+    drawing: each sinks for a moment and comes back. Click "Play": a line moves
+    through the time line, the keys sink on the drawing, and nothing is typed. Record
+    Shift and W and choose "Hold until pressed again": in a game, press and let go of G1
+    and you run until you press it once more; in an editor one W appears and does not
+    repeat. Then no key stays pressed. While the keys are held, do each of these in turn
+    and check the same: lock the desktop, unplug the keyboard, change the profile, click
+    "Record", let another program take the keyboard (iCUE), quit MyGearPanel. End
+    MyGearPanel in Task Manager while the keys are held: they stay down for Windows until
+    you press and let go of them by hand. Press and let go of W on the keyboard while G1
+    holds it: note whether you stop running until the next press. The sign beside
+    "Playback" opens a note on games, and choosing a way to play moves nothing at the
+    smallest window size. End recordings by closing the window, by
     opening another tab, by clicking another program and by waiting a minute: the
     keyboard types again each time. Hold a letter while a recording ends: note
-    whether it types once, and that it does not repeat after you let go. End MyGearPanel in Task Manager while recording
-    and note when the keys type again. The log names no key.
+    whether it types once, and that it does not repeat after you let go. End
+    MyGearPanel in Task Manager while recording and note when the keys type again. The
+    log names no key.
 29. **Profiles of the Corsair K100 RGB.** With MyGearPanel in control, click
     "Add" beside the name of the keyboard: profile 2 is chosen and nothing else
     changes. Give it another color, wheel function and work for G1. Press the

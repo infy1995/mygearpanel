@@ -161,6 +161,22 @@ fn macro_without_keys_cannot_be_played() {
 }
 
 #[test]
+fn macro_cannot_be_played_while_windows_shows_no_animations() {
+    let (mut app, _) = app_with_recorded(COPY);
+    let strings = app.strings();
+    let height = app.page_height();
+    let show = |app: &mut TestApp, shows| {
+        app.worker(Msg::AnimationsShown(shows));
+        assert_eq!(app.shows(strings.macro_play), shows);
+        assert!(app.shows(strings.record));
+        assert_eq!(app.page_height(), height);
+    };
+
+    show(&mut app, false);
+    show(&mut app, true);
+}
+
+#[test]
 fn macro_is_not_played_while_it_is_recorded() {
     let (mut app, key) = app_with_recorded(COPY);
     let strings = app.strings();

@@ -21,9 +21,10 @@
 //! The timers are that sign of life, where the keyboard needs one
 //! ([`ComputerControl::keep_alive_every`]), and, for a moment after the user did
 //! something, the gathering of wheel steps and the repeat of a held key. A macro
-//! has a timer while it plays, and a recording ends by itself. A lighting effect
-//! has one while it moves; the user's own colors need none. After a failure it
-//! waits to try again. No key and no button is written to the log.
+//! has a timer while it plays, but none while it only holds its keys down, and a
+//! recording ends by itself. A lighting effect has one while it moves; the user's
+//! own colors need none. After a failure it waits to try again. No key and no
+//! button is written to the log.
 //!
 //! The pictures of an effect are sent last in a turn and one at a time, and what
 //! the user did during a request is looked at before the next one.
@@ -368,7 +369,7 @@ impl Session {
         ]
         .into_iter()
         .flatten()
-        .chain(self.players.iter().map(|(_, player)| player.due()))
+        .chain(self.players.iter().filter_map(|(_, player)| player.due()))
         .min()
     }
 
@@ -1175,7 +1176,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         };
         match session.plays(part) {
-            Some(PlayMode::UntilPressed) => {
+            Some(PlayMode::UntilPressed | PlayMode::HeldDown) => {
                 let ups = session.release(part);
                 self.send_to_windows(&ups);
             }

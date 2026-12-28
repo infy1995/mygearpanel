@@ -199,6 +199,9 @@ pub struct Model {
     pub window_visible: bool,
     /// Whether the window has the keyboard focus.
     pub window_focused: bool,
+    /// Whether Windows shows no animations, as it was when the window last came into
+    /// view or got the focus. Then the page offers nothing that only moves.
+    pub without_animations: bool,
     /// Whether the desktop is locked or the computer asleep.
     pub session: SessionState,
     /// The language of every text.
@@ -536,6 +539,9 @@ pub enum Msg {
     SessionChanged(SessionState),
     /// The window came on the screen (`true`), or was hidden or minimized.
     WindowVisible(bool),
+    /// Whether Windows shows animations; sent before the window comes into view or gets
+    /// the focus.
+    AnimationsShown(bool),
     /// The window got the keyboard focus (`true`) or lost it.
     WindowFocused(bool),
 }
@@ -647,6 +653,8 @@ pub enum HelpTopic {
     Keys,
     /// The lock of the Windows shortcuts.
     ShortcutLock,
+    /// How a macro plays.
+    Macro,
     /// The pairs of keys of a keyboard.
     KeyPairs,
     /// How a keyboard filters double presses.
@@ -800,6 +808,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SessionChanged(session) => session_changed(model, session),
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
+        Msg::AnimationsShown(are_shown) => animations_shown(model, are_shown),
     }
 }
 
@@ -874,6 +883,12 @@ fn window_visible(model: &mut Model, visible: bool) -> Effect {
     if visible {
         return read_start_block(model);
     }
+    Effect::None
+}
+
+/// Notes whether Windows shows animations.
+const fn animations_shown(model: &mut Model, are_shown: bool) -> Effect {
+    model.without_animations = !are_shown;
     Effect::None
 }
 
@@ -2531,8 +2546,15 @@ fn change_macro(model: &mut Model, device: DeviceKey, part: PartId, msg: &KeysMs
                 return Effect::None;
             };
             if *change == PressChange::Remove {
-                // The next one gets its number.
-                model.key_editor.pick_press(None);
+                // The next one gets its number; after the last one there is only the one
+                // before.
+                let config = model.preferences.control_config(device);
+                let played = config.macros.get(&part);
+                let left = played.map_or(0, |played| played.presses().len().saturating_sub(1));
+                let last = left.checked_sub(1);
+                model
+                    .key_editor
+                    .pick_press(last.map(|last| press.min(last)));
             }
             ControlChange::MacroPress(part, press, *change)
         }
@@ -2942,6 +2964,7 @@ fn tab_content(
     let app_runs = has_running_app(model, view);
     let keyboard = keyboard_page::TabState {
         app_runs,
+        shows_animations: !model.without_animations,
         help: model.open_help,
         pick: model.color_pick.as_ref(),
         last_colors: &model.preferences.last_colors,

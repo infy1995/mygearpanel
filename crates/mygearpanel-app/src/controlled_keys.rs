@@ -282,6 +282,7 @@ impl ControlledKeys<'_> {
                 PlayMode::Once => strings.macro_once,
                 PlayMode::WhileHeld => strings.macro_while_held,
                 PlayMode::UntilPressed => strings.macro_until_pressed,
+                PlayMode::HeldDown => strings.macro_hold,
             },
             icon: None,
             is_chosen: mode == current,
@@ -299,6 +300,7 @@ impl ControlledKeys<'_> {
             replay: self.replay_of(part),
             picked,
             modes: modes.into(),
+            modes_help: strings.macro_help,
             pauses: played.map_or_default(|played| played.pauses),
         }
     }
@@ -547,7 +549,7 @@ mod tests {
         let sinking: Vec<usize> = line.sinking(index).map(|(part, _)| part).collect();
         assert_eq!(sinking, [105, 6], "left Ctrl and C");
         let chosen: Vec<_> = modes.iter().map(|mode| mode.is_chosen).collect();
-        assert_eq!(chosen, [false, false, true]);
+        assert_eq!(chosen, [false, false, true, false]);
         let once = ControlChange::MacroMode(A, PlayMode::Once);
         assert_eq!(change_in(&modes[0].msg), &once);
         assert_eq!(*pauses, Pauses::Recorded);
