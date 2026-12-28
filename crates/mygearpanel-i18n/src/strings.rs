@@ -133,6 +133,15 @@ pub struct Strings {
     pub pair_always: fn(&str) -> String,
     /// No key of a pair works: "Neither".
     pub pair_neither: &'static str,
+    /// Below the picture of a pair while no key of it is held, with the names of both:
+    /// "Hold A or D".
+    pub pair_hold: fn(&str, &str) -> String,
+    /// The same while one key arrives in the game: "The game gets A".
+    pub pair_gets: fn(&str) -> String,
+    /// The same while both keys arrive: "The game gets A and D".
+    pub pair_gets_both: fn(&str, &str) -> String,
+    /// The same while keys are held and none arrives: "The game gets nothing".
+    pub pair_gets_nothing: &'static str,
     /// Warning about games, below the choices for a pair.
     pub pair_warning: &'static str,
     /// What to do to make a pair of keys.

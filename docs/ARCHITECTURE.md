@@ -78,12 +78,14 @@ know nothing about devices, and the drivers know nothing about windows. Only
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs. How long a clicked part of a drawing stays down is timed by
-    `Program` itself, and so is a replay that the page asks for (`Element::replay`).
+    `Program` itself, and so is a replay that the page asks for (`Element::replay`);
+    a key that the user presses and a drawing in view has ends it. Where no timer would
+    run on, what glides is put in its place (`Draw::stop_moving`).
     `Program` also keeps the keys that the user holds on the keyboard (`held_key`: a
     `ScanCode` each, so the place of a key and not its letter) and shows them on every
-    `PartMap` in view whose parts know their key (`MapPart::pressed_by`). They never reach
-    the model, a message of the app, a log or `Debug`. A held key needs no timer, so it is
-    shown without animations in Windows too; then a short tap is not made longer.
+    `PartMap` in view whose parts know their key (`MapPart::pressed_by`) and on a
+    `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A held
+    key needs no timer, so it is shown without animations in Windows too; then a short tap is not made longer.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
     (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite

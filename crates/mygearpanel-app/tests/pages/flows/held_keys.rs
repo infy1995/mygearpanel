@@ -56,6 +56,8 @@ fn held_key_is_down_on_every_drawing_of_a_keyboard() {
             }
             app.worker(Msg::SelectTab(tab));
             app.effects();
+            // A replay would end with the key.
+            app.program.advance(Duration::from_secs(2));
             let before = tops(&app, "J");
             let is_drawn = has_drawing(&app);
             let next = app.program.next_picture();

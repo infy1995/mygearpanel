@@ -10,7 +10,7 @@ use mygearpanel_app::profiles::ProfileMsg;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_core::PartId;
 use mygearpanel_ui::canvas::DrawCall;
-use mygearpanel_ui::{InputEvent, Key};
+use mygearpanel_ui::{HeldKey, InputEvent, Key, ScanCode};
 
 use super::{TestApp, app_with_macro};
 
@@ -142,6 +142,17 @@ fn macro_replay_ends_when_the_window_loses_the_focus() {
     app.click(app.strings().macro_play);
 
     app.event(InputEvent::FocusLost);
+
+    assert!(!is_replaying(&app));
+    assert_eq!(app.program.next_picture(), None);
+}
+
+#[test]
+fn macro_replay_ends_when_the_user_presses_a_key() {
+    let (mut app, _) = app_with_recorded(COPY);
+    app.click(app.strings().macro_play);
+
+    app.event(InputEvent::Held(HeldKey::Down(ScanCode::new(0x24))));
 
     assert!(!is_replaying(&app));
     assert_eq!(app.program.next_picture(), None);

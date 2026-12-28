@@ -442,6 +442,12 @@ pub trait Draw {
         None
     }
 
+    /// Goes at once to where the element is moving on its own, because no timer would
+    /// bring it there. Returns whether that changed anything.
+    fn stop_moving(&mut self) -> bool {
+        false
+    }
+
     /// Returns the part that `pick` takes with a click or a key, for a drawing whose
     /// parts go down when that happens.
     fn clicked_part(&self, pick: Pick) -> Option<usize> {
@@ -1089,6 +1095,21 @@ impl<Msg> Element<Msg> {
             Content::Stack(stack) => {
                 let children = stack.children.iter_mut();
                 children.filter_map(|child| child.advance(time, view)).min()
+            }
+        }
+    }
+
+    /// Brings everything to where it is moving (see [`Draw::stop_moving`]); returns
+    /// whether anything moved.
+    pub(crate) fn stop_moving(&mut self) -> bool {
+        match &mut self.content {
+            Content::Leaf(draw) => draw.stop_moving(),
+            Content::Stack(stack) => {
+                let mut has_moved = false;
+                for child in &mut stack.children {
+                    has_moved |= child.stop_moving();
+                }
+                has_moved
             }
         }
     }

@@ -56,6 +56,10 @@ pub(crate) const EN: Strings = Strings {
     pair_latest: "Latest",
     pair_always,
     pair_neither: "Neither",
+    pair_hold,
+    pair_gets,
+    pair_gets_both,
+    pair_gets_nothing: "The game gets nothing",
     pair_warning: "Some games and tournaments forbid such pairs.",
     pick_two_keys: "Click two keys that should not work together.",
     pick_second_key: "and … click the second key.",
@@ -802,6 +806,18 @@ fn reset_off_then(key: &str) -> String {
 
 fn key_pair(first: &str, second: &str) -> String {
     format!("{first} and {second}")
+}
+
+fn pair_hold(first: &str, second: &str) -> String {
+    format!("Hold {first} or {second}")
+}
+
+fn pair_gets(key: &str) -> String {
+    format!("The game gets {key}")
+}
+
+fn pair_gets_both(first: &str, second: &str) -> String {
+    format!("The game gets {first} and {second}")
 }
 
 fn pair_always(key: &str) -> String {

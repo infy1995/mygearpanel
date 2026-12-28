@@ -58,6 +58,10 @@ pub(crate) const PL: Strings = Strings {
     pair_latest: "Ostatni",
     pair_always,
     pair_neither: "Żaden",
+    pair_hold,
+    pair_gets,
+    pair_gets_both,
+    pair_gets_nothing: "Gra nie dostaje nic",
     pair_warning: "Niektóre gry i turnieje zabraniają takich par.",
     pick_two_keys: "Kliknij dwa klawisze, które mają się wykluczać.",
     pick_second_key: "i … kliknij drugi klawisz.",
@@ -812,6 +816,18 @@ fn reset_off_then(key: &str) -> String {
 
 fn key_pair(first: &str, second: &str) -> String {
     format!("{first} i {second}")
+}
+
+fn pair_hold(first: &str, second: &str) -> String {
+    format!("Przytrzymaj {first} lub {second}")
+}
+
+fn pair_gets(key: &str) -> String {
+    format!("Gra dostaje {key}")
+}
+
+fn pair_gets_both(first: &str, second: &str) -> String {
+    format!("Gra dostaje {first} i {second}")
 }
 
 fn pair_always(key: &str) -> String {

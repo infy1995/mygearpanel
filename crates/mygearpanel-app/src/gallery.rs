@@ -15,13 +15,15 @@ use mygearpanel_ui::widget::{
     MapSign, NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
     StatTile, Steps, Switch, Tabs, Tile, Tiles, TimeBar, TimeLine, Toggles,
 };
-use mygearpanel_ui::{Align, Color, Element, Glyph, Hsv, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{
+    Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole,
+};
 
 use crate::app::{Msg, page};
 use crate::mouse_page;
 use crate::sample::{MOUSE_NAME, sample_dpi};
 use crate::setting_rows::warning;
-use crate::typing_page::rule_tile;
+use crate::typing_page::{pair_scene, rule_tile};
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];
@@ -226,6 +228,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("PixelScreen", pixel_screens()),
             section("Tiles", tiles()),
             section("Tiles, SpanRow", span_tiles()),
+            section("PairScene", pair_scenes(strings)),
             section("RingGauge, Button", status_and_buttons(strings)),
         ],
     )
@@ -609,6 +612,19 @@ fn part_maps() -> Element<Msg> {
             .scenery(scenery())
             .enabled(false)
             .into(),
+    ])
+}
+
+/// Returns the scene of A and D, which follows these keys, and a disabled one with long
+/// names.
+fn pair_scenes(strings: &Strings) -> Element<Msg> {
+    let scene = |names: [&str; 2]| pair_scene(names.map(str::to_owned), names, strings);
+    let keys = [0x1E, 0x20].map(|code| Some(ScanCode::new(code)));
+    let shifts = [(strings.left_key)("Shift"), (strings.right_key)("Shift")];
+    let shifts = shifts.each_ref().map(String::as_str);
+    equal_row(vec![
+        scene(["A", "D"]).pressed_by(keys).into(),
+        scene(shifts).enabled(false).into(),
     ])
 }
 

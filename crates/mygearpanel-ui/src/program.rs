@@ -434,7 +434,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let had_click = self.end_click();
                 let had_replay = self.end_replay();
                 let had_key = self.change_held_keys(HeldKey::AllLost);
-                self.drop_draft() || had_click || had_replay || had_key || was_active
+                let had_movement = self.stop_moving();
+                let was_shown = had_click || had_replay || had_key || had_movement;
+                self.drop_draft() || was_shown || was_active
             }
             InputEvent::PointerReleased(point) => {
                 self.pointer = Some(point);
@@ -699,12 +701,26 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Brings what moves to the current time.
     fn show_picture(&mut self) {
-        let moving = self.root.advance(self.time, self.view());
         let click = self.show_click();
         let replay = self.show_replay();
         let held = self.show_held_keys();
+        if !self.shows_animations {
+            self.root.stop_moving();
+        }
+        // Last, because the others can make something move.
+        let moving = self.root.advance(self.time, self.view());
         let next = moving.into_iter().chain(click).chain(replay).chain(held);
         self.next_picture = next.min();
+    }
+
+    /// Brings what moves on its own to its end, but for what never ends; returns whether
+    /// anything did.
+    fn stop_moving(&mut self) -> bool {
+        let has_moved = self.root.stop_moving();
+        if has_moved {
+            self.show_picture();
+        }
+        has_moved
     }
 
     /// Returns the part of the page that the window shows.
@@ -734,7 +750,17 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if self.held == before {
             return false;
         }
+        if let HeldKey::Down(key) = change
+            && self.shows_key(key)
+        {
+            // The drawing shows what the user does from now on.
+            self.end_replay();
+        }
         self.show_picture();
+        if change == HeldKey::AllLost {
+            // The window may not be in use any more, and then no timer runs.
+            self.stop_moving();
+        }
         let mut changed = before.changed_in(&self.held);
         changed.any(|key| self.shows_key(key))
     }
@@ -749,7 +775,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Begins the replay that the page asks for, if it is a new one, and shows how far
-    /// it is. It ends with its time or when the page does not ask for it any more.
+    /// it is. It ends with its time, when the page does not ask for it any more or when the
+    /// user presses a key that a drawing in view has.
     /// Returns when its next picture is due.
     fn show_replay(&mut self) -> Option<Duration> {
         let asked = self.root.asked_replay();
@@ -1668,7 +1695,7 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
     use crate::theme::Space;
-    use crate::widget::{MapLights, MapPart, PartMap, TimeBar, TimeLine};
+    use crate::widget::{MapLights, MapPart, PairScene, PairTexts, PartMap, TimeBar, TimeLine};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Msg {
@@ -4064,6 +4091,76 @@ mod tests {
 
         assert_eq!(replayed(&program), (0.0, false));
         assert_eq!(program.next_picture(), None);
+    }
+
+    #[test]
+    fn program_ends_a_replay_when_a_key_of_the_drawing_is_pressed() {
+        let (mut program, mut text) = pair_program();
+        assert!(program.next_picture().is_some(), "it is replayed");
+
+        program.handle(down(ELSEWHERE), &mut text);
+        assert!(program.replay.is_some(), "a key that is not on the page");
+        assert!(program.handle(down(SECOND), &mut text));
+
+        assert!(program.replay.is_none());
+        program.handle(up(SECOND, 500), &mut text);
+        let mut took = Duration::ZERO;
+        while let Some(next) = program.next_picture() {
+            program.advance(next);
+            took += next;
+        }
+        assert!(took <= millis(150), "{took:?}");
+        program.dispatch((), &mut text);
+        assert_eq!(program.next_picture(), None, "it does not go on");
+    }
+
+    #[test]
+    fn program_lets_a_ball_jump_when_no_timer_would_move_it() {
+        let (mut program, mut text) = pair_program();
+        program.handle(down(FIRST), &mut text);
+        assert!(program.next_picture().is_some(), "it glides");
+        assert!(program.handle(InputEvent::FocusLost, &mut text));
+        assert_eq!(program.next_picture(), None);
+
+        program.handle(down(FIRST), &mut text);
+        program.handle(InputEvent::Held(HeldKey::AllLost), &mut text);
+        assert_eq!(program.next_picture(), None);
+
+        program.set_animations(false);
+        let ball = |program: &Program<(), ()>| {
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            let mut calls = canvas.calls().iter().rev();
+            let ball = calls.find_map(|call| match call {
+                DrawCall::FillRect { rect, .. } => Some(rect.x),
+                _ => None,
+            });
+            ball.unwrap()
+        };
+        let before = ball(&program);
+        assert!(program.handle(down(FIRST), &mut text));
+        assert_eq!(program.next_picture(), None);
+        assert!(ball(&program) < before);
+        assert!(program.handle(up(FIRST, 10), &mut text));
+        assert!((ball(&program) - before).abs() < 0.01);
+    }
+
+    /// Returns a program with a scene of the keys [`FIRST`] and [`SECOND`], whose example
+    /// is replayed.
+    fn pair_program() -> (Program<(), ()>, RecordingCanvas) {
+        let view = |(): &()| {
+            let scene = PairScene::new(["A", "D"].map(str::to_owned), PairTexts::default());
+            let scene = scene.pressed_by([Some(FIRST), Some(SECOND)]);
+            let replay = Replay {
+                number: 1,
+                length: REPLAY,
+            };
+            Element::column(vec![scene.into()]).replay(Some(replay))
+        };
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        let mut text = RecordingCanvas::new();
+        program.resize(Size::new(300.0, 300.0), &mut text);
+        (program, text)
     }
 
     #[test]

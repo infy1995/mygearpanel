@@ -9,7 +9,9 @@ use mygearpanel_core::{
     DebounceLevel, KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId, Setting,
 };
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Banner, Button, Card, Label, Span, SpanRow, Steps, Tile, Tiles};
+use mygearpanel_ui::widget::{
+    Banner, Button, Card, Label, PairScene, PairTexts, Span, SpanRow, Steps, Tile, Tiles,
+};
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -119,6 +121,19 @@ pub(crate) fn rule_tile(rule: PairRule, labels: [&str; 2], name: &str) -> Tile<M
         SpanRow::new(works.collect()).result(),
     ];
     Tile::spans(rows, name)
+}
+
+/// Returns the scene of a pair of keys with these short `labels` on them, which are
+/// called `names` in a sentence.
+pub(crate) fn pair_scene(labels: [String; 2], names: [&str; 2], strings: &Strings) -> PairScene {
+    let [first, second] = names;
+    let texts = PairTexts {
+        hold: (strings.pair_hold)(first, second),
+        works: names.map(strings.pair_gets),
+        both: (strings.pair_gets_both)(first, second),
+        neither: strings.pair_gets_nothing.to_owned(),
+    };
+    PairScene::new(labels, texts)
 }
 
 /// Returns which key of a pair with `rule` works from when to when on its picture: the
