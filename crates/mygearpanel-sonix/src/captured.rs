@@ -1,4 +1,8 @@
-//! The two tables of keys of the recording, for the tests.
+//! The two tables of keys and the macros of the recording, for the tests.
+
+use std::time::Duration;
+
+use mygearpanel_core::{KeyMacro, KeyUsage, MacroEvent, MacroId, MacroSlot};
 
 /// The table with Fn, as it was found and as it is from the factory.
 // capture: docs/protocols/captures/sonix-alu104-onionite.md, Keys with Fn, whole table,
@@ -62,7 +66,77 @@ pub(crate) fn keys() -> Vec<u8> {
 
 /// Returns the table of keys with Fn.
 pub(crate) fn fn_keys() -> Vec<u8> {
-    let bytes = FN_KEYS.split_ascii_whitespace();
+    bytes_of(FN_KEYS)
+}
+
+/// The packets of the second try that hold more than zeros, and the last one.
+// capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing macros, receiver,
+// second try
+const MACRO_PACKETS: [&str; 6] = [
+    "00 aa 25 18 00 00 00 00 00 90 01 00 00 98 01 00 00 a4 01 00 00 b0 01 00 00 bc 01 00 00 c8 01 00 00",
+    "00 aa 25 18 90 01 00 00 00 02 00 00 00 e8 03 68 b0 04 00 00 00 30 75 69 b0 0a 00 69 30 04 00 00 00",
+    "00 aa 25 18 a8 01 00 00 00 64 00 6a b0 64 00 6a 30 04 00 00 00 a0 0f e1 b0 0a 00 e1 30 04 00 00 00",
+    "00 aa 25 18 c0 01 00 00 00 32 00 6b b0 32 00 6b 30 08 00 00 00 64 00 6c b0 2c 01 6c 30 bc 02 6d b0",
+    "00 aa 25 18 d8 01 00 00 00 dc 05 6d 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "00 aa 25 08 88 03 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+];
+
+/// Returns the captured packets that wrote macros and hold more than zeros, and the last
+/// one of them.
+pub(crate) fn macro_packets() -> Vec<Vec<u8>> {
+    MACRO_PACKETS.map(bytes_of).into()
+}
+
+/// Returns the block of macros that the captured packets wrote.
+pub(crate) fn macros() -> Vec<u8> {
+    let mut block = vec![0; 912];
+    for packet in macro_packets() {
+        let offset = usize::from(u16::from_le_bytes([packet[4], packet[5]]));
+        let len = usize::from(packet[3]);
+        block[offset..offset + len].copy_from_slice(&packet[9..9 + len]);
+    }
+    block
+}
+
+/// Returns what the captured packets wrote: six macros with F13 to F18 and left Shift.
+pub(crate) fn macro_slots() -> Vec<MacroSlot> {
+    // Of each event the key, whether it goes down, and the stored pause.
+    let slot = |id, offset, events: &[(u8, bool, u64)]| MacroSlot {
+        id: MacroId(id),
+        offset,
+        contents: KeyMacro {
+            events: events
+                .iter()
+                .map(|&(key, is_down, pause)| MacroEvent {
+                    key: KeyUsage(key),
+                    is_down,
+                    pause_after: Duration::from_micros(pause * 1230),
+                })
+                .collect(),
+        },
+    };
+    vec![
+        slot(0, 0, &[(0x68, true, 1000)]),
+        slot(1, 8, &[(0x69, true, 30_000), (0x69, false, 10)]),
+        slot(2, 20, &[(0x6A, true, 100), (0x6A, false, 100)]),
+        slot(3, 32, &[(0xE1, true, 4000), (0xE1, false, 10)]),
+        slot(4, 44, &[(0x6B, true, 50), (0x6B, false, 50)]),
+        slot(
+            5,
+            56,
+            &[
+                (0x6C, true, 100),
+                (0x6C, false, 300),
+                (0x6D, true, 700),
+                (0x6D, false, 1500),
+            ],
+        ),
+    ]
+}
+
+/// Returns the bytes in `text`, two digits for each.
+fn bytes_of(text: &str) -> Vec<u8> {
+    let bytes = text.split_ascii_whitespace();
     bytes
         .map(|byte| u8::from_str_radix(byte, 16).unwrap())
         .collect()

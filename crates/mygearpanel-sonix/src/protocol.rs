@@ -3,6 +3,8 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/sonix.md`.
 
+use std::ops::Range;
+
 use mygearpanel_core::{Battery, DebounceLevel, Error, Result, SleepTime};
 
 use crate::models::Link;
@@ -22,6 +24,15 @@ const HEADER_LEN: usize = 9;
 const INFO_START_LEN: usize = 24;
 /// Length of the longest report, one on the cable.
 pub(crate) const MAX_REPORT_LEN: usize = HEADER_LEN + packet_len(Link::Cable);
+
+/// Command that reads the macros.
+const COMMAND_READ_MACROS: u8 = 0x15;
+/// Command that writes the macros.
+const COMMAND_WRITE_MACROS: u8 = 0x25;
+/// Length of the index in front of the macros.
+pub(crate) const MACRO_INDEX_LEN: usize = 400;
+/// Length of the whole block of macros, as far as it is used.
+pub(crate) const MACROS_LEN: usize = 912;
 
 /// Mode "key colors" as the keyboard gives it; it is written as `0x80`.
 pub(crate) const MODE_READ_KEY_COLORS: u8 = 0x14;
@@ -107,6 +118,41 @@ impl Block {
     }
 }
 
+/// A part of the block of macros, which is no [`Block`]: its index can be read alone, and no
+/// packet holds bytes of both parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacroPart {
+    /// Where each macro is.
+    Index,
+    /// The macros themselves.
+    Contents,
+}
+
+impl MacroPart {
+    /// Both parts, in the order in which they are sent.
+    pub const ALL: [Self; 2] = [Self::Index, Self::Contents];
+
+    /// Returns where the packets of this part start on `link`, in the order in which they
+    /// are sent.
+    pub fn offsets(self, link: Link) -> impl Iterator<Item = usize> {
+        self.range().step_by(packet_len(link))
+    }
+
+    /// Returns where a packet of any part starts on any link, in no order.
+    pub fn all_offsets() -> impl Iterator<Item = usize> {
+        let links = [Link::Receiver, Link::Cable].into_iter();
+        links.flat_map(|link| Self::ALL.into_iter().flat_map(move |it| it.offsets(link)))
+    }
+
+    /// Returns which bytes of the block the part has.
+    const fn range(self) -> Range<usize> {
+        match self {
+            Self::Index => 0..MACRO_INDEX_LEN,
+            Self::Contents => MACRO_INDEX_LEN..MACROS_LEN,
+        }
+    }
+}
+
 /// One packet of a block, sent by the keyboard as the answer to a request.
 ///
 /// Every program that has the collection open gets every reply, so take the
@@ -169,7 +215,8 @@ pub struct Info {
 /// Returns [`Error::Protocol`] if no packet starts at `offset`.
 pub fn encode_read(link: Link, block: Block, offset: usize) -> Result<Vec<u8>> {
     check_offset(link, block, offset)?;
-    Ok(encode_header(link, block.read_command(), block, offset))
+    let rest = block.used_len(link) - offset;
+    Ok(encode_header(link, block.read_command(), offset, rest))
 }
 
 /// Builds the request that writes the packet at `offset` of `block`, whose
@@ -192,9 +239,42 @@ pub fn encode_write(link: Link, block: Block, contents: &[u8], offset: usize) ->
     if block == Block::Lighting {
         check_lighting(contents)?;
     }
-    let mut report = encode_header(link, command, block, offset);
+    let mut report = encode_header(link, command, offset, block.len() - offset);
     let data = &contents[offset..block.len().min(offset + packet_len(link))];
     report[HEADER_LEN..HEADER_LEN + data.len()].copy_from_slice(data);
+    Ok(report)
+}
+
+/// Builds the request that reads the packet of the macros at `offset`, one of
+/// [`MacroPart::offsets`].
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if no packet starts at `offset`.
+pub(crate) fn encode_read_macros(link: Link, offset: usize) -> Result<Vec<u8>> {
+    let packet = macro_packet(link, offset)?;
+    Ok(encode_macro_header(link, COMMAND_READ_MACROS, &packet))
+}
+
+/// Builds the request that writes the packet of the macros at `offset`, when `contents` is
+/// the whole block.
+///
+/// The keyboard needs every packet of both parts, the index first.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if `contents` is not the whole block or no packet starts at
+/// `offset`.
+pub(crate) fn encode_write_macros(link: Link, contents: &[u8], offset: usize) -> Result<Vec<u8>> {
+    if contents.len() != MACROS_LEN {
+        return Err(protocol_error(format!(
+            "the block of macros has {} bytes instead of {MACROS_LEN}",
+            contents.len()
+        )));
+    }
+    let packet = macro_packet(link, offset)?;
+    let mut report = encode_macro_header(link, COMMAND_WRITE_MACROS, &packet);
+    report[HEADER_LEN..HEADER_LEN + packet.len()].copy_from_slice(&contents[packet]);
     Ok(report)
 }
 
@@ -320,21 +400,37 @@ const fn packet_len(link: Link) -> usize {
     }
 }
 
-/// Builds a request without data for the packet at `start` of `block`, where
-/// a packet has to start.
+/// Builds a request without data for the packet at `start` of a block that has `rest`
+/// bytes from there on.
 // [0] report id 0x00  [1] 0xaa  [2] command  [3] number of data bytes
 // [4..6] offset (little endian)  [7] 1 in the last packet  [9..] data
-fn encode_header(link: Link, command: u8, block: Block, start: usize) -> Vec<u8> {
-    let rest = block.used_len(link) - start;
+fn encode_header(link: Link, command: u8, start: usize, rest: usize) -> Vec<u8> {
     let data_len = rest.min(packet_len(link));
     let mut report = vec![0; HEADER_LEN + packet_len(link)];
     report[1] = REQUEST;
     report[2] = command;
-    // Both numbers fit: a packet has at most 56 bytes, a block 512.
+    // Both numbers fit: a packet has at most 56 bytes, a block 912.
     report[3] = data_len.to_le_bytes()[0];
     report[4..6].copy_from_slice(&start.to_le_bytes()[..2]);
     report[7] = u8::from(data_len == rest);
     report
+}
+
+/// Builds a request without data for `packet` of the macros.
+// [7] 1 only in the last packet of the macros, not in that of the index
+fn encode_macro_header(link: Link, command: u8, packet: &Range<usize>) -> Vec<u8> {
+    let mut report = encode_header(link, command, packet.start, packet.len());
+    report[7] = u8::from(packet.end == MACROS_LEN);
+    report
+}
+
+/// Returns which bytes of the macros the packet at `offset` holds.
+fn macro_packet(link: Link, offset: usize) -> Result<Range<usize>> {
+    let mut parts = MacroPart::ALL.into_iter();
+    parts
+        .find(|part| part.offsets(link).any(|start| start == offset))
+        .map(|part| offset..part.range().end.min(offset + packet_len(link)))
+        .ok_or_else(|| protocol_error(format!("no packet of the macros starts at {offset}")))
 }
 
 /// Checks that a packet of `block` starts at `offset`.
@@ -589,6 +685,69 @@ mod tests {
                 assert_eq!(sent, contents, "{block:?} on {link:?}");
                 assert_eq!(last_flags.pop(), Some(1));
                 assert!(last_flags.iter().all(|&flag| flag == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn packets_of_the_macros_keep_the_index_apart_and_mark_only_the_end() {
+        // The numbers of the receiver are those of the capture:
+        // docs/protocols/captures/sonix-alu104-onionite.md, Writing macros, receiver.
+        for (link, index_end, first, end) in [
+            (Link::Receiver, (384, 16), (400, 24), (904, 8)),
+            (Link::Cable, (392, 8), (400, 56), (904, 8)),
+        ] {
+            for (offset, len) in [(0, packet_len(link)), index_end, first, end] {
+                let read = encode_read_macros(link, offset).unwrap();
+                let write = encode_write_macros(link, &[7; 912], offset).unwrap();
+
+                let is_last = u8::from(offset == 904);
+                let [low, high, ..] = offset.to_le_bytes();
+                let len_byte = len.to_le_bytes()[0];
+                assert_eq!(
+                    read[..9],
+                    [0, 0xAA, 0x15, len_byte, low, high, 0, is_last, 0]
+                );
+                assert_eq!(
+                    write[..9],
+                    [0, 0xAA, 0x25, len_byte, low, high, 0, is_last, 0]
+                );
+                assert!(read[9..].iter().all(|&byte| byte == 0));
+                assert_eq!(write[9..9 + len], vec![7; len]);
+                assert!(write[9 + len..].iter().all(|&byte| byte == 0));
+                assert_eq!(read.len(), 9 + packet_len(link));
+            }
+        }
+    }
+
+    #[test]
+    fn packets_of_the_macros_together_hold_the_whole_block() {
+        let contents: Vec<u8> = (0..=u8::MAX).cycle().take(912).collect();
+        for link in LINKS {
+            let mut sent = Vec::new();
+            for offset in MacroPart::ALL.into_iter().flat_map(|it| it.offsets(link)) {
+                let report = encode_write_macros(link, &contents, offset).unwrap();
+                sent.extend_from_slice(&report[9..9 + usize::from(report[3])]);
+            }
+
+            assert_eq!(sent, contents, "{link:?}");
+        }
+    }
+
+    #[test]
+    fn macros_outside_of_the_block_or_a_part_of_it_are_rejected() {
+        for link in LINKS {
+            for offset in [1, 408, 912, 928, 3072, usize::MAX] {
+                let read = encode_read_macros(link, offset);
+                let write = encode_write_macros(link, &[0; 912], offset);
+
+                assert!(matches!(read, Err(Error::Protocol { .. })), "{offset}");
+                assert!(matches!(write, Err(Error::Protocol { .. })), "{offset}");
+            }
+            for contents in [&[0; 400][..], &[0; 911], &[0; 913], &[]] {
+                let write = encode_write_macros(link, contents, 0);
+
+                assert!(matches!(write, Err(Error::Protocol { .. })));
             }
         }
     }

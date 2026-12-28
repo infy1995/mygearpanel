@@ -200,8 +200,8 @@ shortcuts" goes back to it from a picked key), and
 and without Fn a key of a pair until you separate it. "Connect again", the Mac lock and the page
 of the maker are shown and come back as the default of their own key, but cannot be put on others.
 **Fn+Del resets the keyboard to its factory settings.** The page warns about it and can turn it
-off. It cannot turn it on again. Work that MyGearPanel does not know, such as a macro, is shown as
-"Something set in another program" and is never replaced without a warning.
+off. It cannot turn it on again. A macro is shown as "Macro", and work that MyGearPanel does not
+know as "Something set in another program"; neither is ever replaced without a warning.
 
 Not possible yet: macros. The keyboard keeps those it has.
 

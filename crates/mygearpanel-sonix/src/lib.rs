@@ -15,6 +15,7 @@ mod key_colors;
 mod key_pairs;
 mod layout;
 mod lighting;
+mod macros;
 mod models;
 mod protocol;
 mod records;
@@ -25,6 +26,7 @@ pub use discovery::find_keyboards_noting;
 pub use driver::SonixKeyboard;
 pub use layout::ALU104_LAYOUT;
 pub use lighting::{ONIONITE_EFFECTS, ONIONITE_LIGHT, decode_light, with_light};
+pub use macros::ONIONITE_MACROS;
 pub use models::{
     Link, MODELS, Model, RECEIVER_PRODUCT_ID, VENDOR_ID, is_status_collection, link_for, model_for,
     model_for_bluetooth, model_for_receiver,

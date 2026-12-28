@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
-use crate::{Error, KeyUsage, StoredKeys};
+use crate::{Error, KeyUsage};
 
 /// The number of a macro in the keyboard, counted from 0. A key names the macro that it
 /// plays by it.
@@ -164,19 +164,6 @@ pub struct StoredMacros {
     pub ids: BTreeSet<MacroId>,
 }
 
-impl StoredMacros {
-    /// Returns the numbers that keys in `layers` name although there is no such macro.
-    /// The keyboard may play all macros for such a key.
-    #[must_use]
-    pub fn missing<'a>(
-        &self,
-        layers: impl IntoIterator<Item = &'a StoredKeys>,
-    ) -> BTreeSet<MacroId> {
-        let named = layers.into_iter().flat_map(StoredKeys::macro_ids);
-        named.filter(|id| !self.ids.contains(id)).collect()
-    }
-}
-
 /// Why [`Device::set_macros`](crate::Device::set_macros) failed, and whether that may
 /// have changed the keyboard.
 #[derive(Debug, thiserror::Error)]
@@ -194,7 +181,6 @@ pub struct MacroWriteError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KeyWork, PartId, StoredWork};
 
     #[test]
     fn play_count_below_2_is_none() {
@@ -246,33 +232,5 @@ mod tests {
         });
 
         assert_eq!((empty, two), (6, 12));
-    }
-
-    #[test]
-    fn missing_macros_are_those_that_any_layer_names_without_an_entry() {
-        let work = |id| {
-            StoredWork::Set(KeyWork::Macro {
-                id: MacroId(id),
-                play: MacroPlay::Once,
-            })
-        };
-        let plain = StoredKeys {
-            works: [(PartId(4), work(1)), (PartId(5), work(2))].into(),
-            ..StoredKeys::default()
-        };
-        let with_fn = StoredKeys {
-            other_macros: [MacroId(2), MacroId(9)].into(),
-            ..StoredKeys::default()
-        };
-        let macros = StoredMacros {
-            state: MacroState::Foreign,
-            ids: [MacroId(1), MacroId(7)].into(),
-        };
-
-        assert_eq!(
-            macros.missing([&plain, &with_fn]),
-            [MacroId(2), MacroId(9)].into()
-        );
-        assert_eq!(macros.missing([]), BTreeSet::new());
     }
 }

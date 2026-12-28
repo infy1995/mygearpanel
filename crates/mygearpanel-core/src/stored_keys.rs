@@ -313,18 +313,6 @@ pub struct StoredKeys {
     pub other_macros: BTreeSet<MacroId>,
 }
 
-impl StoredKeys {
-    /// Returns the number of every macro that the layer names, in no order and maybe more
-    /// than once.
-    pub fn macro_ids(&self) -> impl Iterator<Item = MacroId> + '_ {
-        let played = self.works.values().filter_map(|work| match work {
-            StoredWork::Set(KeyWork::Macro { id, .. }) => Some(*id),
-            _ => None,
-        });
-        played.chain(self.other_macros.iter().copied())
-    }
-}
-
 /// A change of what one key does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyChange {

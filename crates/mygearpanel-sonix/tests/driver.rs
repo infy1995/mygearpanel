@@ -217,11 +217,12 @@ impl WorkChange {
     /// Returns the position of the key, and its record before and after the change.
     // capture: docs/protocols/captures/sonix-alu104-onionite.md, Other work on keys,
     // receiver, and Keys with Fn, whole table, receiver: all but the usage of the
-    // shortcut and the unknown record, which is a macro as the notes describe it
+    // shortcut and the unknown record, which is made up and names no macro: a change of one
+    // that does is always written
     fn records(self) -> (usize, [u8; 4], [u8; 4]) {
         match self {
             Self::Shortcut => (34, [0x02, 0x00, W.0, 0x00], [0x02, 0x07, S.0, 0x00]),
-            Self::DefaultWithoutFn => (102, [0x06, 0x01, 0x01, 0x01], [0x02, 0x00, 0x48, 0x00]),
+            Self::DefaultWithoutFn => (102, [0x0F, 0x01, 0x01, 0x01], [0x02, 0x00, 0x48, 0x00]),
             Self::MediaWithFn => (50, [0x0D, 0x00, 0x00, 0x66], [0x03, 0xE2, 0x00, 0x00]),
             Self::NoReset => (106, [0x0D, 0x00, 0x00, 0x01], [0x02, 0x00, 0x4C, 0x00]),
         }
@@ -2283,7 +2284,7 @@ fn stored_key_whose_write_breaks_off_is_written_whole_once_more() {
 }
 
 #[test]
-fn stored_key_that_gets_other_work_after_a_write_that_broke_off_is_left_alone() {
+fn stored_key_that_gets_other_work_after_a_write_that_broke_off_is_an_error() {
     let play = [0x03, 0xCD, 0x00, 0x00];
     for link in LINKS {
         for change in WorkChange::ALL {
@@ -2294,9 +2295,10 @@ fn stored_key_that_gets_other_work_after_a_write_that_broke_off_is_left_alone() 
             transport.push_silence(3);
             push_long_block(&transport, link, read, &table);
 
-            let outcome = keyboard.change_key(&change.change()).unwrap();
+            let result = keyboard.change_key(&change.change());
 
-            assert_eq!(outcome, TableOutcome::ChangedMeanwhile, "{change:?}");
+            // The first write may have left a part.
+            assert!(matches!(result, Err(Error::Protocol { .. })), "{change:?}");
             // The first packet, three times.
             assert_eq!(transport.writes(write).len(), 3, "{change:?}");
         }

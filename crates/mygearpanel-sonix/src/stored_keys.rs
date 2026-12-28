@@ -6,15 +6,18 @@
 use std::collections::BTreeSet;
 
 use mygearpanel_core::{
-    Error, KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MacroPlay,
-    MediaKey, Modifiers, MouseAction, PartId, Result, StoredKeys, StoredKeysSpec, StoredWork,
+    Error, KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MacroId,
+    MacroPlay, MediaKey, Modifiers, MouseAction, PartId, PlayCount, Result, StoredKeys,
+    StoredKeysSpec, StoredWork,
 };
 
 use crate::key_pairs::decode_key_pairs;
 use crate::layout::{has_part, has_usage};
+use crate::macros::ONIONITE_MACROS;
 use crate::protocol::{Block, check_len};
 use crate::records::{
-    EMPTY, FUNCTION, MACRO, MEDIA, MOUSE, PLAIN, RESET, Record, plain_record, records, set_record,
+    EMPTY, FUNCTION, MACRO, MEDIA, MOUSE, PLAIN, RESET, Record, macro_records, plain_record,
+    records, set_record, without_macro_records,
 };
 
 /// What can be chosen for the keys of the ALU104 Onionite.
@@ -125,7 +128,7 @@ pub(crate) fn decode_stored_keys(layer: KeyLayer, contents: &[u8]) -> Result<Sto
             .map(|(key, record)| (key, decode_work(layer, key, record)))
             .collect(),
         defaults: default_works(layer).iter().copied().collect(),
-        other_macros: BTreeSet::new(),
+        other_macros: other_macros(contents),
     };
     // Pairs are only in the table without Fn. The other one keeps such a record as one
     // that is not known.
@@ -214,6 +217,26 @@ pub(crate) fn check_change(change: &KeyChange) -> Result<()> {
     }
 }
 
+/// Returns the contents to write to the [block](block_of) of `layer` so that no record
+/// names a macro any more, when the keyboard has given `current`: each gets the default of
+/// its position, or "nothing" where this keyboard has no key.
+pub(crate) fn without_macros(layer: KeyLayer, current: &[u8]) -> Vec<u8> {
+    without_macro_records(current, |part| {
+        part.map_or_else(
+            || encode_work(KeyWork::Nothing),
+            |part| default_record(layer, part),
+        )
+    })
+}
+
+/// Returns the macros that `contents` names in records which are not decoded as a macro of
+/// a part: at a position without a key, or with a mode or count that is not known.
+fn other_macros(contents: &[u8]) -> BTreeSet<MacroId> {
+    let others = macro_records(contents)
+        .filter(|(part, record)| part.is_none() || decode_key_work(*record).is_none());
+    others.map(|(_, [_, number, ..])| MacroId(number)).collect()
+}
+
 /// Returns an entry of [`FN_SHORTCUTS`].
 const fn shortcut(part: u8, function: KeyboardFunction) -> (PartId, KeyWork) {
     (PartId(part), KeyWork::Keyboard(function))
@@ -226,17 +249,19 @@ fn no_part(part: PartId) -> Error {
     }
 }
 
-/// Tells whether `work` is one that the user can choose.
+/// Tells whether `work` is one that a change can ask for.
 fn is_offered(work: KeyWork) -> bool {
-    ONIONITE_KEYS.kinds.contains(&work.kind())
-        && match work {
-            // Without a key the record would be that of "nothing".
-            KeyWork::Press { key, .. } => has_usage(PartId(key.0)),
-            KeyWork::Keyboard(function) => ONIONITE_KEYS.functions.contains(&function),
-            KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Macro { .. } | KeyWork::Nothing => {
-                true
-            }
+    let is_kind_offered = ONIONITE_KEYS.kinds.contains(&work.kind());
+    match work {
+        // Without a key the record would be that of "nothing".
+        KeyWork::Press { key, .. } => is_kind_offered && has_usage(PartId(key.0)),
+        KeyWork::Keyboard(function) => {
+            is_kind_offered && ONIONITE_KEYS.functions.contains(&function)
         }
+        // The driver can store it, although no page offers it yet.
+        KeyWork::Macro { id, .. } => id.0 < ONIONITE_MACROS.count,
+        KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Nothing => is_kind_offered,
+    }
 }
 
 /// Returns what the keys do from the factory on `layer`, if that is more than typing
@@ -278,6 +303,7 @@ fn decode_work(layer: KeyLayer, key: PartId, record: Record) -> StoredWork {
 // a media key: [0] 0x03  [1..3] consumer usage (little endian)  [3] 0x00
 // the mouse: [0] 0x01  [1..3] see `mouse_bytes`  [3] 0x00
 // a function: [0] 0x0d  [1] 0x00  [2] 0x00  [3] code
+// a macro: [0] 0x06  [1] number  [2..4] see `play_bytes`
 fn decode_key_work(record: Record) -> Option<KeyWork> {
     match record {
         [PLAIN, 0x00, 0x00, 0x00] => Some(KeyWork::Nothing),
@@ -299,6 +325,10 @@ fn decode_key_work(record: Record) -> Option<KeyWork> {
                 .map(KeyWork::Mouse)
         }
         [FUNCTION, 0x00, 0x00, code] => function_of(code).map(KeyWork::Keyboard),
+        [MACRO, number, mode, count] => Some(KeyWork::Macro {
+            id: MacroId(number),
+            play: play_of([mode, count])?,
+        }),
         _ => None,
     }
 }
@@ -327,6 +357,17 @@ const fn encode_work(work: KeyWork) -> Record {
             [MACRO, id.0, mode, count]
         }
         KeyWork::Nothing => [PLAIN, 0x00, 0x00, 0x00],
+    }
+}
+
+/// Returns how a macro is played, or `None` if the bytes are not those of [`play_bytes`].
+// [0] 0x00 once, 0x01 several times, 0x02 until pressed again  [1] how many times
+fn play_of(bytes: [u8; 2]) -> Option<MacroPlay> {
+    match bytes {
+        [0x00, 0x00] => Some(MacroPlay::Once),
+        [0x01, count] => PlayCount::new(count).map(MacroPlay::Times),
+        [0x02, 0x00] => Some(MacroPlay::UntilPressed),
+        _ => None,
     }
 }
 
@@ -416,7 +457,7 @@ const fn code_of(function: KeyboardFunction) -> u8 {
 mod tests {
     use super::*;
     use crate::captured;
-    use crate::layout::ALU104_LAYOUT;
+    use crate::layout::{ALU104_LAYOUT, part_at};
     use crate::records::check_no_new_reset;
 
     const LAYERS: [KeyLayer; 2] = [KeyLayer::Plain, KeyLayer::WithFn];
@@ -751,8 +792,11 @@ mod tests {
             [0x02, 0x01, 0x00, 0x00],
             [0x02, 0x00, 0xE7, 0x00],
             [0x02, 0x00, 0x16, 0x01],
-            // A macro, and a pair that does not name the key.
+            // A macro to be played once by a count or in an unknown way, and a pair that does
+            // not name the key.
             [0x06, 0x01, 0x01, 0x01],
+            [0x06, 0x01, 0x00, 0x01],
+            [0x06, 0x01, 0x03, 0x00],
             [0x0B, 0x03, 0x04, 0x07],
         ] {
             for layer in LAYERS {
@@ -771,6 +815,76 @@ mod tests {
                 let default = change(layer, G, other, None);
                 let changed = with_key_change(&stored, &default).unwrap();
                 assert_eq!(changed, Some(captured_table(layer)));
+            }
+        }
+    }
+
+    #[test]
+    fn macro_records_match_the_capture_both_ways() {
+        // capture: docs/protocols/captures/sonix-alu104-onionite.md, Writing macros,
+        // receiver
+        let three = PlayCount::new(3).unwrap();
+        for (record, id, play) in [
+            ([0x06, 0x00, 0x00, 0x00], 0, MacroPlay::Once),
+            ([0x06, 0x01, 0x01, 0x03], 1, MacroPlay::Times(three)),
+            ([0x06, 0x02, 0x02, 0x00], 2, MacroPlay::UntilPressed),
+        ] {
+            let id = MacroId(id);
+            let work = KeyWork::Macro { id, play };
+            for layer in LAYERS {
+                let change = change(layer, G, StoredWork::Default, Some(work));
+                let changed = with_key_change(&captured_table(layer), &change).unwrap();
+                let keys = decode_stored_keys(layer, &table(layer, &[(G, record)])).unwrap();
+
+                assert!(check_change(&change).is_ok());
+                assert_eq!(changed, Some(table(layer, &[(G, record)])));
+                assert_eq!(keys.works[&G], StoredWork::Set(work));
+                assert_eq!(keys.other_macros, BTreeSet::new());
+            }
+        }
+        let no_number = KeyWork::Macro {
+            id: MacroId(100),
+            play: MacroPlay::Once,
+        };
+        let change = change(KeyLayer::Plain, G, StoredWork::Default, Some(no_number));
+        assert!(matches!(check_change(&change), Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn macros_that_no_shown_work_names_are_told_apart() {
+        for layer in LAYERS {
+            // An unknown mode on G; positions without a key, in the middle and at the end.
+            let mut contents = table(layer, &[(G, [0x06, 0x07, 0x09, 0x00])]);
+            for (position, number) in [(97, 8), (127, 200)] {
+                contents[position * 4..][..4].copy_from_slice(&[0x06, number, 0x00, 0x00]);
+            }
+
+            let keys = decode_stored_keys(layer, &contents).unwrap();
+
+            let numbers = [MacroId(7), MacroId(8), MacroId(200)];
+            assert_eq!(keys.other_macros, numbers.into());
+        }
+    }
+
+    #[test]
+    fn without_macros_every_position_has_its_default_and_no_reset() {
+        for layer in LAYERS {
+            let captured = captured_table(layer);
+            for position in 0..128 {
+                let mut current = captured.clone();
+                current[position * 4..][..4].copy_from_slice(&[0x06, 0x05, 0x09, 0x01]);
+
+                let cleaned = without_macros(layer, &current);
+
+                assert!(check_no_new_reset(&current, &cleaned).is_ok());
+                assert_eq!(macro_records(&cleaned).count(), 0);
+                let part = part_at(u8::try_from(position).unwrap());
+                let expected = part.map_or([0x02, 0, 0, 0], |part| default_record(layer, part));
+                assert_eq!(cleaned[position * 4..][..4], expected, "{position}");
+                // Every other record stays.
+                let mut rest = cleaned.clone();
+                rest[position * 4..][..4].copy_from_slice(&captured[position * 4..][..4]);
+                assert_eq!(rest, captured);
             }
         }
     }

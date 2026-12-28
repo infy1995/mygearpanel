@@ -45,6 +45,34 @@ pub(crate) fn records(contents: &[u8]) -> impl Iterator<Item = (PartId, Record)>
     placed.filter_map(|(&record, position)| Some((part_at(position)?, record)))
 }
 
+/// Returns every record of a macro in `contents` with its part, or `None` for a position
+/// where this keyboard has no key. All positions count: the keyboard has records at more
+/// of them than it has keys.
+// a macro: [0] 0x06  [1] number  [2] mode  [3] count
+pub(crate) fn macro_records(contents: &[u8]) -> impl Iterator<Item = (Option<PartId>, Record)> {
+    let (records, _) = contents.as_chunks::<RECORD_LEN>();
+    let placed = records.iter().zip(0_u8..);
+    placed
+        .filter(|(record, _)| record[0] == MACRO)
+        .map(|(&record, position)| (part_at(position), record))
+}
+
+/// Returns `contents` with what `replacement` gives in place of every record of a macro,
+/// see [`macro_records`].
+pub(crate) fn without_macro_records(
+    contents: &[u8],
+    replacement: impl Fn(Option<PartId>) -> Record,
+) -> Vec<u8> {
+    let mut changed = contents.to_vec();
+    let (records, _) = changed.as_chunks_mut::<RECORD_LEN>();
+    for (record, position) in records.iter_mut().zip(0_u8..) {
+        if record[0] == MACRO {
+            *record = replacement(part_at(position));
+        }
+    }
+    changed
+}
+
 /// Writes `record` at the position of `key` in `contents`.
 pub(crate) fn set_record(contents: &mut [u8], key: PartId, record: Record) {
     let (records, _) = contents.as_chunks_mut::<RECORD_LEN>();

@@ -2,31 +2,34 @@
 //!
 //! The settings live in the keyboard and are only written as a whole block, so
 //! every change reads the block, changes it, writes it and reads it back. Byte
-//! layouts live in `protocol.rs`, `lighting.rs`, `key_colors.rs`, `key_pairs.rs` and
-//! `stored_keys.rs`; the facts behind them, in `docs/protocols/sonix.md`.
+//! layouts live in `protocol.rs`, `lighting.rs`, `key_colors.rs`, `key_pairs.rs`,
+//! `stored_keys.rs` and `macros.rs`; the facts behind them, in `docs/protocols/sonix.md`.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Battery, BrightnessControl, Capabilities, Connection, DebounceLevel, Device,
-    DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs,
-    KeyboardLayout, LightingCapabilities, PartId, Result, Setting, SettingKind, StoredColor,
-    StoredKeys, StoredLight, TableOutcome, Transport, WaitHandle, backup_text,
+    DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyWork,
+    KeyboardLayout, LightingCapabilities, MacroId, MacroSlot, MacroState, MacroWriteError, PartId,
+    Result, Setting, SettingKind, StoredColor, StoredKeys, StoredLight, StoredMacros, StoredWork,
+    TableOutcome, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
 use crate::key_pairs::{MAX_PAIRS, check_keys, decode_key_pairs, with_key_pair, without_key_pair};
 use crate::layout::ALU104_LAYOUT;
 use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
+use crate::macros::{self, encode_macros, macro_ids, state_of_block, state_of_index};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
-    Block, MAX_REPORT_LEN, Status, debounce_level, decode_info, decode_reply, decode_status,
-    encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
+    Block, MACROS_LEN, MAX_REPORT_LEN, MacroPart, Status, debounce_level, decode_info,
+    decode_reply, decode_status, encode_read, encode_read_macros, encode_write,
+    encode_write_macros, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };
-use crate::records::{check_no_new_reset, first_difference};
+use crate::records::{self, check_no_new_reset, first_difference, macro_records};
 use crate::stored_keys::{
-    ONIONITE_KEYS, block_of, check_change, decode_stored_keys, with_key_change,
+    ONIONITE_KEYS, block_of, check_change, decode_stored_keys, with_key_change, without_macros,
 };
 
 /// How long after its start one try of a request stops reading. Some replies
@@ -135,7 +138,7 @@ impl<T: Transport> SonixKeyboard<T> {
     fn change_settings(&mut self, change: impl Fn(&[u8]) -> Result<Vec<u8>>) -> Result<()> {
         self.awake_channel()?.change_block(
             Block::Settings,
-            |current| {
+            |_, current| {
                 let wanted = change(current)?;
                 let is_needed = wanted != current;
                 Ok(Some(Change { wanted, is_needed }))
@@ -148,26 +151,61 @@ impl<T: Transport> SonixKeyboard<T> {
     /// keyboard has now. `None` means that its keys are not what they were any more. The
     /// table is written whole, and all of it is compared. One in which another key gets
     /// the factory reset is refused.
+    ///
+    /// If the change gives a key the macro `needed`, the index of the macros is read right
+    /// before the write. Without that macro there nothing is written: the key would play all
+    /// of them.
+    ///
+    /// With `is_always_written` it is written also if it reads as wanted: the end of a write
+    /// that broke off may still be missing.
     fn change_table(
         &mut self,
         block: Block,
+        needed: Option<MacroId>,
+        is_always_written: bool,
         change: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>,
-    ) -> Result<TableOutcome> {
-        let mut outcome = TableOutcome::Stored;
+    ) -> Result<TableEnd> {
+        let mut end = TableEnd::Stored;
+        // What is reached once a write was tried already.
+        let mut refused = TableEnd::Refused;
         self.awake_channel()?.change_block(
             block,
-            |current| {
+            |channel, current| {
                 let Some(wanted) = change(current)? else {
-                    outcome = TableOutcome::ChangedMeanwhile;
+                    end = refused;
                     return Ok(None);
                 };
                 check_no_new_reset(current, &wanted)?;
-                let is_needed = wanted != current;
+                if let Some(id) = needed
+                    && !macro_ids(&channel.read_macros(MacroPart::Index)?).contains(&id)
+                {
+                    end = refused;
+                    return Ok(None);
+                }
+                refused = TableEnd::RefusedAfterWrite;
+                let is_needed = is_always_written || wanted != current;
                 Ok(Some(Change { wanted, is_needed }))
             },
             |stored, wanted| stored == wanted,
         )?;
-        Ok(outcome)
+        Ok(end)
+    }
+
+    /// Writes the whole table of `layer` without a record of a macro. It is written also if
+    /// it has none: the end of a write that broke off may still be missing.
+    fn clear_macro_records(&mut self, layer: KeyLayer) -> Result<()> {
+        self.awake_channel()?.change_block(
+            block_of(layer),
+            |_, current| {
+                let wanted = without_macros(layer, current);
+                check_no_new_reset(current, &wanted)?;
+                Ok(Some(Change {
+                    wanted,
+                    is_needed: true,
+                }))
+            },
+            |stored, wanted| stored == wanted,
+        )
     }
 
     /// Sets the whole light. What the keyboard has already is not sent, because
@@ -177,7 +215,7 @@ impl<T: Transport> SonixKeyboard<T> {
         let is_color_untold = matches!(light.color, StoredColor::One(_));
         self.awake_channel()?.change_block(
             Block::Lighting,
-            |current| {
+            |_, current| {
                 let wanted = with_light(current, light)?;
                 let is_needed = is_color_untold || !has_light(current, &wanted);
                 Ok(Some(Change { wanted, is_needed }))
@@ -293,7 +331,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         check_parts(colors)?;
         self.awake_channel()?.change_block(
             Block::KeyColors,
-            |current| {
+            |_, current| {
                 let wanted = with_key_colors(current, colors)?;
                 let is_needed = !has_key_colors(current, colors);
                 Ok(Some(Change { wanted, is_needed }))
@@ -309,14 +347,18 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn set_key_pair(&mut self, pair: &KeyPair) -> Result<TableOutcome> {
         check_keys(pair.first, pair.second)?;
-        self.change_table(Block::Keys, |current| with_key_pair(current, *pair))
+        let end = self.change_table(Block::Keys, None, false, |current| {
+            with_key_pair(current, *pair)
+        })?;
+        Ok(end.outcome())
     }
 
     fn separate_keys(&mut self, first: PartId, second: PartId) -> Result<TableOutcome> {
         check_keys(first, second)?;
-        self.change_table(Block::Keys, |current| {
+        let end = self.change_table(Block::Keys, None, false, |current| {
             without_key_pair(current, first, second)
-        })
+        })?;
+        Ok(end.outcome())
     }
 
     fn stored_keys(&mut self, layer: KeyLayer) -> Result<StoredKeys> {
@@ -326,9 +368,110 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     fn change_key(&mut self, change: &KeyChange) -> Result<TableOutcome> {
         check_change(change)?;
-        self.change_table(block_of(change.layer), |current| {
+        let needed = match change.wanted {
+            Some(KeyWork::Macro { id, .. }) => Some(id),
+            _ => None,
+        };
+        // Every write makes the keyboard blink, so an ordinary change is not repeated.
+        let is_about_macro = needed.is_some()
+            || matches!(
+                change.seen,
+                // The second one is a macro that is played in a way that is not known.
+                StoredWork::Set(KeyWork::Macro { .. }) | StoredWork::Other([records::MACRO, ..])
+            );
+        let end = self.change_table(block_of(change.layer), needed, is_about_macro, |current| {
             with_key_change(current, change)
-        })
+        })?;
+        match end {
+            TableEnd::RefusedAfterWrite => Err(Error::Protocol {
+                message: "the keys or macros were changed while the keys were written".to_owned(),
+            }),
+            _ => Ok(end.outcome()),
+        }
+    }
+
+    /// The index is read first. The rest is read only when the index can be that of the
+    /// slots.
+    fn check_macros(&mut self, before: &[MacroSlot], after: &[MacroSlot]) -> Result<StoredMacros> {
+        let (before, after) = (encode_macros(before)?, encode_macros(after)?);
+        self.awake_channel()?.find_macros(&before, &after)
+    }
+
+    /// The whole block is written, with zeros where no macro is, and all of it is compared.
+    /// Nothing is written either if a record at any position, also where no key is, names a
+    /// macro that would go.
+    ///
+    /// The block is written also when it reads as wanted: a write that broke off near its
+    /// end looks like that, but its last-packet mark never came (sonix.md, "Decisions").
+    fn set_macros(
+        &mut self,
+        before: &[MacroSlot],
+        after: &[MacroSlot],
+    ) -> std::result::Result<TableOutcome, MacroWriteError> {
+        let (mut is_second, mut was_sent) = (false, false);
+        let unsent = |error| MacroWriteError {
+            error,
+            was_sent: false,
+        };
+        let before = encode_macros(before).map_err(unsent)?;
+        let after = encode_macros(after).map_err(unsent)?;
+        let channel = self.awake_channel().map_err(unsent)?;
+        loop {
+            let failed = |error| MacroWriteError { error, was_sent };
+            let found = channel.find_macros(&before, &after).map_err(failed)?;
+            let is_refused = found.state == MacroState::Foreign
+                || channel.names_lost_macro(&found, &after).map_err(failed)?;
+            if is_refused && was_sent {
+                return Err(failed(Error::Protocol {
+                    message: "the macros or keys were changed while the macros were written"
+                        .to_owned(),
+                }));
+            }
+            if is_refused {
+                return Ok(TableOutcome::ChangedMeanwhile);
+            }
+            match channel.write_macros(&after) {
+                Ok(()) => break,
+                Err(failure) => {
+                    was_sent |= failure.was_sent;
+                    if is_second || !channel.can_repeat(&failure.error) {
+                        return Err(MacroWriteError {
+                            was_sent,
+                            ..failure
+                        });
+                    }
+                    is_second = true;
+                }
+            }
+        }
+        channel
+            .compare_macros(&after)
+            .map_err(|error| MacroWriteError {
+                error,
+                was_sent: true,
+            })?;
+        Ok(TableOutcome::Stored)
+    }
+
+    /// The tables of keys come first, so that no key ever names a macro that is gone. All
+    /// three are written in any case: the end of a write that broke off may be missing. What
+    /// is in the block is not read before, and what is read back are our zeros.
+    fn remove_macros(&mut self) -> Result<()> {
+        let zeros = [0; MACROS_LEN];
+        let mut is_second = false;
+        loop {
+            for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
+                self.clear_macro_records(layer)?;
+            }
+            let channel = self.awake_channel()?;
+            match channel.write_macros(&zeros) {
+                Ok(()) => return channel.compare_macros(&zeros),
+                Err(MacroWriteError { error, .. }) if !is_second && channel.can_repeat(&error) => {
+                    is_second = true;
+                }
+                Err(MacroWriteError { error, .. }) => return Err(error),
+            }
+        }
     }
 
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
@@ -394,6 +537,27 @@ struct Change {
     is_needed: bool,
 }
 
+/// How a change of a table of keys ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableEnd {
+    /// The keyboard holds what was asked for.
+    Stored,
+    /// The keys are not what they were any more, and nothing was written.
+    Refused,
+    /// The same, but a first write broke off before that and may have left a part.
+    RefusedAfterWrite,
+}
+
+impl TableEnd {
+    /// Returns the outcome for the caller, for whom both refusals are the same.
+    const fn outcome(self) -> TableOutcome {
+        match self {
+            Self::Stored => TableOutcome::Stored,
+            Self::Refused | Self::RefusedAfterWrite => TableOutcome::ChangedMeanwhile,
+        }
+    }
+}
+
 /// What a reply that answers no request of ours says about the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Proof {
@@ -426,6 +590,8 @@ struct Channel<T: Transport> {
     /// Whether it was reported as gone since the last request began, and not as
     /// awake after that.
     is_told_gone: bool,
+    /// How many times a request was sent, also when the transport failed on it.
+    sent: usize,
     /// Whether the next reply is reported as [`DeviceEvent::Heard`].
     proof: Proof,
 }
@@ -439,6 +605,7 @@ impl<T: Transport> Channel<T> {
             is_online: false,
             is_unanswered: false,
             is_told_gone: false,
+            sent: 0,
             proof: Proof::NotNeeded,
         }
     }
@@ -465,8 +632,9 @@ impl<T: Transport> Channel<T> {
 
     /// Changes `block` as the keyboard has it now: a shortcut on it or another
     /// computer may have changed it. `change` returns the whole new contents, or
-    /// `None` if the block must stay as it is now; `is_stored` tells whether what is
-    /// read back is what was written. Nothing is sent when the keyboard has it already.
+    /// `None` if the block must stay as it is now, and may read other blocks to find
+    /// that out; `is_stored` tells whether what is read back is what was written.
+    /// Nothing is written when the keyboard has it already.
     ///
     /// A write that breaks off is sent whole once more. The block is read again first,
     /// because seconds have passed since then. It is sent also when it reads as wanted
@@ -474,13 +642,13 @@ impl<T: Transport> Channel<T> {
     fn change_block(
         &mut self,
         block: Block,
-        mut change: impl FnMut(&[u8]) -> Result<Option<Change>>,
+        mut change: impl FnMut(&mut Self, &[u8]) -> Result<Option<Change>>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         let mut is_second = false;
         let written = loop {
             let current = self.read_block(block, TRIES)?;
-            let Some(Change { wanted, is_needed }) = change(&current)? else {
+            let Some(Change { wanted, is_needed }) = change(self, &current)? else {
                 return Ok(());
             };
             if !is_needed && !is_second {
@@ -488,7 +656,7 @@ impl<T: Transport> Channel<T> {
             }
             match self.write_block(block, &wanted) {
                 Ok(()) => break wanted,
-                Err(Error::Timeout) if !is_second && !self.is_told_gone => is_second = true,
+                Err(error) if !is_second && self.can_repeat(&error) => is_second = true,
                 Err(error) => return Err(error),
             }
         };
@@ -499,6 +667,86 @@ impl<T: Transport> Channel<T> {
             });
         }
         Ok(())
+    }
+
+    /// Tells whether a write that failed with `error` is worth sending whole once more. The
+    /// caller does that only once.
+    const fn can_repeat(&self, error: &Error) -> bool {
+        matches!(error, Error::Timeout) && !self.is_told_gone
+    }
+
+    /// Reads a part of the macros. The index alone does not end the block, so no packet of
+    /// it has the last-packet mark.
+    fn read_macros(&mut self, part: MacroPart) -> Result<Vec<u8>> {
+        let mut contents = Vec::new();
+        for offset in part.offsets(self.link) {
+            let request = encode_read_macros(self.link, offset)?;
+            contents.extend(self.request(&request, TRIES)?);
+        }
+        Ok(contents)
+    }
+
+    /// Reads the macros and compares them with the whole blocks `before` and `after` a
+    /// change. What cannot be one of them is not read behind the index.
+    fn find_macros(&mut self, before: &[u8], after: &[u8]) -> Result<StoredMacros> {
+        let mut block = self.read_macros(MacroPart::Index)?;
+        let ids = macro_ids(&block);
+        if let Some(state) = state_of_index(&block, before, after) {
+            return Ok(StoredMacros { state, ids });
+        }
+        block.extend(self.read_macros(MacroPart::Contents)?);
+        let state = state_of_block(&block, before, after);
+        Ok(StoredMacros { state, ids })
+    }
+
+    /// Reads both tables of keys and tells whether a record names a macro that is `found`
+    /// and that the block `after` does not hold any more. Nothing is read if no macro goes.
+    /// A record whose macro is missing already does not count, so that it holds up no repair.
+    fn names_lost_macro(&mut self, found: &StoredMacros, after: &[u8]) -> Result<bool> {
+        let kept = macro_ids(after);
+        let lost: BTreeSet<_> = found.ids.difference(&kept).copied().collect();
+        if lost.is_empty() {
+            return Ok(false);
+        }
+        for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
+            let table = self.read_block(block_of(layer), TRIES)?;
+            let mut named = macro_records(&table).map(|(_, [_, number, ..])| MacroId(number));
+            if named.any(|id| lost.contains(&id)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Writes the whole block of macros, the index first. The error tells whether a packet
+    /// was sent: the keyboard may hold a part of the new contents then.
+    fn write_macros(&mut self, contents: &[u8]) -> std::result::Result<(), MacroWriteError> {
+        let sent_before = self.sent;
+        let link = self.link;
+        for offset in MacroPart::ALL
+            .into_iter()
+            .flat_map(|part| part.offsets(link))
+        {
+            let answer = encode_write_macros(link, contents, offset)
+                .and_then(|request| self.request(&request, TRIES));
+            answer.map_err(|error| MacroWriteError {
+                error,
+                was_sent: self.sent != sent_before,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Reads the macros back and checks that they are what was `written`.
+    fn compare_macros(&mut self, written: &[u8]) -> Result<()> {
+        let mut stored = self.read_macros(MacroPart::Index)?;
+        stored.extend(self.read_macros(MacroPart::Contents)?);
+        if stored == written {
+            return Ok(());
+        }
+        Err(Error::Protocol {
+            message: macros::difference_after_write(&stored, written),
+        })
     }
 
     /// Sends `request` until it is answered, at most `tries` times, and returns
@@ -551,6 +799,8 @@ impl<T: Transport> Channel<T> {
         if self.is_told_gone {
             return Err(Error::Timeout);
         }
+        // Also when it fails: a part may have gone out.
+        self.sent += 1;
         self.transport.write(request)?;
         let mut buf = [0; MAX_REPORT_LEN];
         loop {
@@ -826,7 +1076,7 @@ mod tests {
                 push_replies(&mut transport, block, &table, false);
                 let mut keyboard = keyboard_on(transport);
 
-                let result = keyboard.change_table(block, |current| {
+                let result = keyboard.change_table(block, None, true, |current| {
                     let mut wanted = current.to_vec();
                     set_record(&mut wanted, key, record);
                     Ok(Some(wanted))
