@@ -77,9 +77,9 @@ A block is always written whole [S1]. The reply to each packet of a write repeat
 its offset and its data [C]. A read right after it gives the new values, except for
 a part of the lighting block, see below [C].
 
-- Written on the receiver: all blocks [C]. On the cable: settings, lighting, key colors and
-  the table of keys without Fn, the last one with this app: a media key set there worked [O]. The
-  table of keys with Fn and the macros were not written on the cable yet.
+- Written on the receiver: all blocks [C]. On the cable: settings, lighting, key colors, the
+  table of keys without Fn and the macros, the last two with this app: a media key and a macro set
+  there worked [O]. The table of keys with Fn was not written on the cable yet.
 - The sleep time, mode, brightness and color survive switching the keyboard off [O].
 - **A write makes the light blink**, also when it changes nothing; a read does not.
   Seen for lighting and for the keys with Fn, on the receiver [O].
@@ -302,8 +302,8 @@ never offered or written for another key.
 
 One block for all macros, read with `0x15` and written with `0x25`. Tried twice on
 2026-12-28 with test macros of our own, on the receiver unless said; every block was restored and
-compared after it [C] [O]. **On the cable the macros were only played**, after they had been written
-on the receiver; no write of them there was tried yet.
+compared after it [C] [O]. Then with this app: saved on the receiver and on the cable, and played on
+both [O]. A whole save took 4 to 6 seconds on the receiver and about one on the cable.
 
 | Offset | Size | Meaning |
 | ------ | ---- | ------- |
@@ -698,8 +698,8 @@ the first one, and leaves out the levels of the first 15 seconds.
   later than 500 ms, so the wait must be longer than that of the configurator.
 - When does the receiver report that the keyboard fell asleep or woke up, and when not?
 - Does it ever fall asleep on the cable?
-- Do writes of the macros and of the table of keys with Fn work on the cable? The driver sends them
-  there like the table of keys without Fn, which works.
+- Do writes of the table of keys with Fn work on the cable? The driver sends them there like the
+  macros and the table of keys without Fn, which work.
 - Does the keyboard keep a write whose last-packet mark never came, also when it is switched off?
 - Can the 3072 bytes for macros be used? Does the keyboard fall asleep while a macro
   holds a key?
