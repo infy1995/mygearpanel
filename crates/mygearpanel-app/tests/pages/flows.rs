@@ -37,7 +37,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_devices::ONIONITE_LIGHT;
 use mygearpanel_i18n::{Language, Strings};
-use mygearpanel_ui::canvas::DrawCall;
+use mygearpanel_ui::canvas::{DrawCall, Fill};
 use mygearpanel_ui::element::{Adjust, Interaction, WidgetId};
 use mygearpanel_ui::shell::SessionState;
 use mygearpanel_ui::theme::Glyph;
@@ -51,6 +51,7 @@ use crate::states::{
     pick_key, sleep_after, steelseries_keyboard,
 };
 
+mod battery;
 mod colors;
 mod stored_keys;
 mod typing;
@@ -692,6 +693,7 @@ fn battery_chart_shows_another_time_and_the_level_under_the_mouse() {
     app.click(strings.battery);
     assert!(app.shows(strings.weekdays[2]));
     assert!(!app.shows("29 Dec"));
+    assert!(app.shows("A full battery usually lasts 6 days"));
 
     app.click(strings.last_month);
     assert_eq!(app.model().battery_range, BatteryRange::Month);
@@ -745,6 +747,22 @@ fn taskbar_switch_on_the_device_page_is_saved() {
         ChargeNotice::At80
     );
     assert_eq!(app.effects(), vec![Effect::SavePreferences]);
+    // The two chosen levels stand out: 15 and 80.
+    let painted = app.painted();
+    let chosen = |text: &str| {
+        let mut calls = painted.calls().iter().rev();
+        calls.find_map(|call| match call {
+            DrawCall::Text {
+                text: shown, style, ..
+            } if shown == text => Some(*style),
+            _ => None,
+        })
+    };
+    let style = chosen("15");
+    assert!(style.is_some());
+    assert_eq!(chosen(&(strings.charge_notice_at)(80)), style);
+    assert_ne!(chosen(&(strings.charge_notice_at)(100)), style);
+    assert_ne!(chosen(strings.charge_notice_off), style);
 }
 
 #[test]

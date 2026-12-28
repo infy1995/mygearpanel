@@ -544,6 +544,44 @@ mod tests {
     }
 
     #[test]
+    fn outlook_tells_the_day_from_24_hours_on() {
+        // It lost 10 points a day: 10 last for a day.
+        let past = slow_past(10, None);
+        let is_until = |percent| {
+            let view = mouse(percent, PollingRate::Hz1000);
+            matches!(Outlook::of(&view, Some(&past), 5), Outlook::Until { .. })
+        };
+
+        assert!(is_until(10));
+        assert!(!is_until(9));
+    }
+
+    #[test]
+    fn outlook_tells_the_time_for_what_is_missing_until_full() {
+        let readings = (0..=10).map(|step: u8| Reading {
+            time: NOW - u64::from(10 - step) * 360,
+            percent: 70 + step,
+            power: PowerState::Charging,
+            used: (step > 0).then_some(360),
+            load: Load::default(),
+        });
+        let past = BatteryPast {
+            device: sample_mouse().key,
+            now: NOW,
+            readings: readings.collect(),
+        };
+        let mut view = mouse(80, PollingRate::Hz1000);
+        view.battery = Battery::new(80, true).ok();
+
+        let Outlook::Charging(Some(hours)) = Outlook::of(&view, Some(&past), 20) else {
+            panic!("it charges");
+        };
+
+        // 10 points an hour, 20 are missing.
+        assert!((hours - 2.0).abs() < 0.01, "{hours}");
+    }
+
+    #[test]
     fn outlook_tells_what_the_battery_does_otherwise() {
         let polish = Language::Polish;
         let mut view = mouse(60, PollingRate::Hz1000);
