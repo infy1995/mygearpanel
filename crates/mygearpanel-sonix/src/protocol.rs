@@ -783,8 +783,15 @@ mod tests {
     fn decode_status_reads_the_captured_switch_of_the_pairs_which_is_no_reply() {
         // capture: docs/protocols/captures/sonix-alu104-onionite.md, Reports sent on
         // their own, receiver: Fn+S
-        for (state, are_on) in [(0x01, true), (0x00, false)] {
-            let report = receiver_report(&[0x00, 0x55, 0xFA, 0x07, state, 0x01, 0x00, 0x01, 0x00]);
+        // The bytes after the state were others in a later run: sonix.md, Reports the
+        // keyboard sends on its own.
+        let runs = [[0x01, 0x00, 0x01], [0x00, 0x00, 0x01]];
+        let states = [(0x01, true), (0x00, false)];
+        for ([a, b, c], (state, are_on)) in runs
+            .into_iter()
+            .flat_map(|it| states.map(|state| (it, state)))
+        {
+            let report = receiver_report(&[0x00, 0x55, 0xFA, 0x07, state, a, b, c, 0x00]);
 
             assert_eq!(decode_status(&report), Some(Status::PairsSwitched(are_on)));
             assert_eq!(decode_reply(&report), None);

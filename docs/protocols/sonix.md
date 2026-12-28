@@ -246,8 +246,10 @@ orders [O]:
 
 - **Pairs can be switched off as a whole**, and then both keys type as usual although their
   records stay. Fn+S (`0D 00 00 66` in the table of keys with Fn) switches them off and on [O].
-  None of the blocks and nothing in the 48 bytes of the device info tells which it is, and
-  writing a pair does not switch them on [O]. The keyboard only reports the change, see "Reports the
+  Nothing that can be read tells which it is: 72 raw answers (settings, lighting, keys, keys with
+  Fn, key colors and the 48 bytes of the device info) were the same byte for byte with the pairs on
+  and off on 2026-12-28 [O]. No command that sets it is known, and none is tried. Writing a pair does not
+  switch them on [O]. The keyboard only reports the change, see "Reports the
   keyboard sends on its own". It remembers the state while the switch is moved to the middle
   and back [O].
 - A pair is taken apart by writing the plain key `02 00 <usage> 00` to both; they type as usual
@@ -357,14 +359,17 @@ that nothing came is [O]:
 | it wakes up | `05 A6 FF 01`, once or twice, but not always | - |
 | the switch leaves 2.4 GHz (to the cable or Bluetooth) | `05 A6 FE 02` | `00 55 FC 04` |
 | it falls asleep | - | `00 55 FC 04` often, else - |
-| Fn+S switches the pairs of keys on | - | `00 55 FA 07 01 01 00 01` |
-| Fn+S switches them off | - | `00 55 FA 07 00 01 00 01` |
+| Fn+S switches the pairs of keys on | - | `00 55 FA 07 01` ... |
+| Fn+S switches them off | - | `00 55 FA 07 00` ... |
 | Fn+B, brightness with Fn, on the receiver or the cable | - | - |
 | a charging cable is plugged in on 2.4 GHz | - | - |
 | the battery charges on 2.4 GHz, from 31 to 38 % in 20 minutes | - | - |
 
-The reports of Fn+S were seen once each, on the receiver [C]. What the bytes after the state mean is
-not known.
+The reports of Fn+S were seen once each on the receiver in the recording, with `01 00 01` after the
+state [C]. On 2026-12-28 each of four presses there was reported, with `00 00 01` after it [O]. What these
+bytes mean is not known, so nothing may rely on them. Three times the switch was moved away from
+2.4 GHz and back while the pairs were on: no report told the state [O]. The cable and Bluetooth were not
+tried.
 
 Moving the switch to the cable, in two runs [O]: the report of leaving 2.4 GHz came within a
 second of the new cable device in one, and 6 to 8 seconds after it in the other. There the
@@ -522,10 +527,9 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **A key with Fn that has no shortcut is called "no shortcut"**, not by what it types, because
   a key that has other work without Fn was not tried with Fn.
 - **Whether the pairs are switched on is unknown until Fn+S is pressed**, because nothing asks
-  for it. So the page never says that they work: it says that they are off after the report of
-  that, and otherwise only what Fn+S does. What it told last is kept while the keyboard is
-  away. If they were switched on another computer or connection meanwhile, the note on the page
-  is wrong until Fn+S is pressed again.
+  for it. The app remembers what the keyboard told last (`pairs_on` in `settings.ini`), over a restart
+  and for every connection, and shows it as a sign, not as a switch. If they were switched on another
+  computer, or while the app did not run, the sign is wrong until Fn+S is pressed again.
 - **A debounce level outside `1..5` is shown as unknown**, not as an error. A change keeps all
   other bytes of the settings. The page shows the levels without a number of milliseconds,
   because none is known.
