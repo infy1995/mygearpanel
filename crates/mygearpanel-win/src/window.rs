@@ -1092,8 +1092,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 None
             }
             WM_MOUSEWHEEL => {
-                let notches = f32::from(high_word(wparam.0)) / WHEEL_DELTA;
-                self.input(hwnd, InputEvent::Wheel { notches });
+                self.input(hwnd, wheel_event(wparam));
                 Some(LRESULT(0))
             }
             WM_KEYDOWN => {
@@ -1693,6 +1692,18 @@ fn key_event(wparam: WPARAM, lparam: LPARAM) -> Option<InputEvent> {
     } else {
         InputEvent::Key(key)
     })
+}
+
+/// Returns the event of a `WM_MOUSEWHEEL` message. Its low word has the keys and
+/// buttons held; Windows also sets Ctrl there for a pinch on a touchpad.
+fn wheel_event(wparam: WPARAM) -> InputEvent {
+    const MK_CONTROL: usize = 0x0008;
+    let notches = f32::from(high_word(wparam.0)) / WHEEL_DELTA;
+    if wparam.0 & MK_CONTROL == 0 {
+        InputEvent::Wheel { notches }
+    } else {
+        InputEvent::Zoom { notches }
+    }
 }
 
 /// Returns the character of a `WM_CHAR` message; `None` for control
@@ -2348,6 +2359,18 @@ mod tests {
         // The neighbours of the bit mean something else.
         assert_eq!(event(0xA14D_0001), Some(InputEvent::Key(Key::Right)));
         assert_eq!(key_event(WPARAM(0x41), LPARAM(0x4000_0001)), None);
+    }
+
+    #[test]
+    fn wheel_event_tells_zoom_by_the_control_key() {
+        let wheel = |notches| InputEvent::Wheel { notches };
+        let zoom = |notches| InputEvent::Zoom { notches };
+
+        assert_eq!(wheel_event(WPARAM(0x0078_0000)), wheel(1.0));
+        // Shift and the left button.
+        assert_eq!(wheel_event(WPARAM(0x0078_0005)), wheel(1.0));
+        assert_eq!(wheel_event(WPARAM(0x0078_0008)), zoom(1.0));
+        assert_eq!(wheel_event(WPARAM(0xff88_000c)), zoom(-1.0));
     }
 
     #[test]

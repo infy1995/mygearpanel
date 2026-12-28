@@ -24,6 +24,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{
     Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, WidgetId,
+    Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
@@ -61,6 +62,13 @@ pub enum InputEvent {
     /// The mouse wheel turned by `notches` (positive scrolls up).
     Wheel {
         /// Wheel notches; fractions come from smooth-scrolling devices.
+        notches: f32,
+    },
+    /// The mouse wheel turned by `notches` while Ctrl was held (positive comes
+    /// closer): zooms what is under the mouse ([`Element::on_zoom`]), or scrolls
+    /// where nothing can be zoomed. Does nothing while the mouse button holds something.
+    Zoom {
+        /// Wheel notches, as in [`InputEvent::Wheel`].
         notches: f32,
     },
     /// A key was pressed.
@@ -408,6 +416,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.update_hover();
                 true
             }
+            InputEvent::Zoom { notches } => self.zoom_or_scroll(notches, text),
             InputEvent::Wheel { notches } => {
                 let Some(region) = self.region_under_pointer() else {
                     return false;
@@ -432,7 +441,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 let shows_ring = self.show_ring();
                 !self.ignores_repeat(key) && self.handle_key(key, text) || shows_ring
             }
-            InputEvent::Text(character) => self.type_character(character),
+            InputEvent::Text(character) => {
+                self.zoom_by_character(character, text) || self.type_character(character)
+            }
         }
     }
 
@@ -904,6 +915,47 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             self.interaction.drag = Some((id, fraction));
         }
         true
+    }
+
+    /// Zooms the element under the mouse, or scrolls if it cannot be zoomed. The mouse
+    /// button keeps both away: what it holds would get another place.
+    fn zoom_or_scroll(&mut self, notches: f32, text: &mut dyn TextMeasure) -> bool {
+        if self.is_pressing() {
+            return false;
+        }
+        let place = self.pointer.and_then(|point| {
+            let id = self.root.hit_test(point)?;
+            let at = self.root.track_fraction(id, point, &self.theme)?;
+            self.root.is_zoomable(id).then_some((id, at))
+        });
+        match place {
+            Some((id, at)) => self.zoom(id, Zoom { notches, at }, text),
+            None => self.handle(InputEvent::Wheel { notches }, text),
+        }
+    }
+
+    /// Zooms the middle of the focused element if `character` is plus or minus, on
+    /// the key with or without Shift.
+    fn zoom_by_character(&mut self, character: char, text: &mut dyn TextMeasure) -> bool {
+        let notches = match character {
+            '+' | '=' => 1.0,
+            '-' | '_' => -1.0,
+            _ => return false,
+        };
+        let Some(id) = self.focused.filter(|_| !self.is_pressing()) else {
+            return false;
+        };
+        self.zoom(id, Zoom { notches, at: 0.5 }, text)
+    }
+
+    /// Sends the message for `zoom`; returns whether there was one.
+    fn zoom(&mut self, id: WidgetId, zoom: Zoom, text: &mut dyn TextMeasure) -> bool {
+        let msg = self.root.zoom(id, zoom);
+        let has_msg = msg.is_some();
+        if let Some(msg) = msg {
+            self.dispatch(msg, text);
+        }
+        has_msg
     }
 
     /// Returns the focused element if it takes typed digits.
@@ -1806,6 +1858,96 @@ mod tests {
         assert!(moves(101.0, 390.0));
         assert!(!moves(102.0, 390.0));
         assert_eq!(program.cursor(), Cursor::Arrow);
+    }
+
+    /// Returns a program with an element of 100 x 50 that can be zoomed, above one
+    /// that makes the page scroll. It counts what it was told.
+    fn zoomed() -> (Program<Vec<Option<Zoom>>, Option<Zoom>>, RecordingCanvas) {
+        let block = |height| {
+            let block = Element::leaf(crate::widget::LevelChart::new());
+            block
+                .width(Length::Fixed(100.0))
+                .height(Length::Fixed(height))
+        };
+        let view = move |_: &Vec<Option<Zoom>>| {
+            let zoomed = Element::leaf(Bare)
+                .width(Length::Fixed(100.0))
+                .height(Length::Fixed(50.0));
+            let zoomed = zoomed
+                .key("zoomed")
+                .on_adjust(|_| Some(None))
+                .on_zoom(|zoom| (zoom.notches.abs() < 5.0).then_some(Some(zoom)));
+            Element::column(vec![zoomed, block(500.0)])
+        };
+        let update = |told: &mut Vec<Option<Zoom>>, msg| told.push(msg);
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+        program.resize(Size::new(100.0, 200.0), &mut text);
+        (program, text)
+    }
+
+    /// Something to look at that needs no room of its own.
+    struct Bare;
+
+    impl crate::element::Draw for Bare {
+        fn paint(&self, _: Rect, _: &mut dyn Canvas, _: &Theme, _: crate::element::State) {}
+    }
+
+    #[test]
+    fn zoom_goes_to_the_element_under_the_mouse() {
+        let (mut program, mut text) = zoomed();
+        program.handle(InputEvent::PointerMoved(Point::new(25.0, 10.0)), &mut text);
+
+        assert!(program.handle(InputEvent::Zoom { notches: 2.0 }, &mut text));
+        // It wants nothing of that: the page does not scroll instead.
+        assert!(!program.handle(InputEvent::Zoom { notches: -9.0 }, &mut text));
+
+        let zoom = Zoom {
+            notches: 2.0,
+            at: 0.25,
+        };
+        assert_eq!(*program.model(), [Some(zoom)]);
+        assert!(program.scroll_of(0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn zoom_scrolls_where_nothing_can_be_zoomed() {
+        let (mut program, mut text) = zoomed();
+        program.handle(InputEvent::PointerMoved(Point::new(25.0, 100.0)), &mut text);
+
+        assert!(program.handle(InputEvent::Zoom { notches: -1.0 }, &mut text));
+
+        assert_eq!(*program.model(), []);
+        assert!((program.scroll_of(0) - WHEEL_STEP).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn zoom_does_nothing_while_the_mouse_holds_something() {
+        let (mut program, mut text) = zoomed();
+        program.handle(
+            InputEvent::PointerPressed(Point::new(25.0, 10.0)),
+            &mut text,
+        );
+
+        assert!(!program.handle(InputEvent::Zoom { notches: 1.0 }, &mut text));
+        assert!(!program.handle(InputEvent::Text('+'), &mut text));
+
+        assert_eq!(*program.model(), []);
+        assert!(program.scroll_of(0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn plus_and_minus_zoom_the_focused_element_in_its_middle() {
+        let (mut program, mut text) = zoomed();
+        assert!(!program.handle(InputEvent::Text('+'), &mut text));
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+
+        for character in "+=-_7".chars() {
+            program.handle(InputEvent::Text(character), &mut text);
+        }
+
+        let zoom = |notches| Some(Zoom { notches, at: 0.5 });
+        assert_eq!(*program.model(), [1.0, 1.0, -1.0, -1.0].map(zoom));
     }
 
     #[test]

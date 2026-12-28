@@ -242,6 +242,17 @@ pub enum Drag {
     At(Point),
 }
 
+/// One request to come closer to a place on an element or to go away from it, see
+/// [`Element::on_zoom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Zoom {
+    /// How many wheel notches closer; negative is away.
+    pub notches: f32,
+    /// The place along the element's [`Draw::track`], from 0.0 (start) to 1.0
+    /// (end), that stays where it is.
+    pub at: f32,
+}
+
 /// What an element tells while it is dragged, see [`Element::on_drag`].
 struct DragPreview<Msg> {
     preview: Rc<dyn Fn(Drag) -> Option<Msg>>,
@@ -451,6 +462,7 @@ pub struct Element<Msg> {
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
     on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
     on_drag: Option<DragPreview<Msg>>,
+    on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
     /// See [`Element::once_per_press`].
     once_per_press: bool,
@@ -818,6 +830,18 @@ impl<Msg> Element<Msg> {
             preview: Rc::new(preview),
             cancelled,
         });
+        self
+    }
+
+    /// Returns the element turning Ctrl and the mouse wheel over it, and plus and
+    /// minus while it has the keyboard focus, into messages. Only for elements with
+    /// [`Element::on_adjust`].
+    ///
+    /// `on_zoom` returns `None` when the request changes nothing, so nothing is
+    /// sent.
+    #[must_use]
+    pub fn on_zoom(mut self, on_zoom: impl Fn(Zoom) -> Option<Msg> + 'static) -> Self {
+        self.on_zoom = Some(Rc::new(on_zoom));
         self
     }
 
@@ -1324,6 +1348,19 @@ impl<Msg> Element<Msg> {
         on_pick(pick)
     }
 
+    /// Returns the message for `zoom` on element `id`, if it can be zoomed and the
+    /// request changes something.
+    pub(crate) fn zoom(&self, id: WidgetId, zoom: Zoom) -> Option<Msg> {
+        let on_zoom = self.find(id)?.on_zoom.as_ref()?;
+        on_zoom(zoom)
+    }
+
+    /// Returns whether element `id` can be zoomed.
+    pub(crate) fn is_zoomable(&self, id: WidgetId) -> bool {
+        self.find(id)
+            .is_some_and(|element| element.on_zoom.is_some())
+    }
+
     /// Returns the message for a drag that is at `drag` on element `id`.
     pub(crate) fn drag_preview(&self, id: WidgetId, drag: Drag) -> Option<Msg> {
         let on_drag = self.find(id)?.on_drag.as_ref()?;
@@ -1490,6 +1527,7 @@ impl<Msg> Element<Msg> {
             on_adjust: None,
             on_pick: None,
             on_drag: None,
+            on_zoom: None,
             edit: None,
             once_per_press: false,
             on_escape: None,
