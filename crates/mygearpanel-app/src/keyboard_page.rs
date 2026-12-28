@@ -7,15 +7,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use mygearpanel_core::{
-    Brightness, Connection, DeviceKind, Direction, KeyboardLayout, KeyboardPart, LightFrame,
-    Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor, Setting, SettingKind,
-    SleepTime,
+    Brightness, Connection, DebounceLevel, DeviceKind, Direction, KeyboardLayout, KeyboardPart,
+    LightFrame, Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor, Setting,
+    SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
+    PixelScreen, Slider, Steps, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -33,8 +33,8 @@ use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, device_page, named_row, percent_row, row_groups, slider_row, titled_row, warning,
-    wide_groups_width, with_help,
+    HeldKey, device_page, muted, named_row, percent_row, row_groups, slider_row, titled_row,
+    warning, wide_groups_width, with_help,
 };
 use crate::settings_store::DeviceKey;
 use crate::stored_light_page::stored_effects;
@@ -131,12 +131,21 @@ pub(crate) fn has_lighting(view: &DeviceView) -> bool {
         })
 }
 
+/// Returns the debounce level that the keyboard `view` reported.
+pub(crate) fn debounce(view: &DeviceView) -> Option<DebounceLevel> {
+    view.settings.iter().find_map(|setting| match setting {
+        Setting::Debounce(level) => Some(*level),
+        _ => None,
+    })
+}
+
 /// Returns whether the keyboard `view` has settings of the device itself, or the
 /// choice who controls it, which stands beside them.
 pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
     let of_the_device = [SettingKind::PollingRate, SettingKind::Sleep];
     view.info.kind == DeviceKind::Keyboard
         && (view.control.is_some()
+            || view.capabilities.debounce_levels.is_some()
             || of_the_device
                 .iter()
                 .any(|kind| view.supported.contains(kind)))
@@ -348,13 +357,43 @@ pub(crate) fn lighting_tab(
     tab_section(view, cards, state, strings)
 }
 
+/// Returns the card with how strictly the keyboard `view` filters double presses, with
+/// one bar for each of its `levels`. No bar is filled while the `level` is unknown.
+fn debounce_card(
+    view: &DeviceView,
+    level: Option<DebounceLevel>,
+    levels: u8,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let key = view.key;
+    let position = level.map_or(0, |level| usize::from(level.get() - DebounceLevel::MIN));
+    let steps = Steps::new(position, usize::from(levels), move |position| {
+        let level = u8::try_from(position).unwrap_or(levels);
+        let level = DebounceLevel::new(level.saturating_add(DebounceLevel::MIN));
+        let level = level.unwrap_or(DebounceLevel::LOWEST);
+        Msg::ApplySetting(key, Setting::Debounce(level))
+    })
+    .chosen(level.is_some())
+    .enabled(view.can_change());
+    let row = titled_row(vec![
+        muted(strings.debounce_faster),
+        steps.into(),
+        muted(strings.debounce_safer),
+    ]);
+    let card = Card::new().title(strings.debounce).child(row);
+    with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
+}
+
 /// Returns the tab with the settings of the device itself. `is_controlled`
 /// says whether MyGearPanel controls the keyboard, if it can; `sleep` when it
-/// sleeps, if that is known.
+/// sleeps, and `debounce` how it filters double presses, if
+/// that is known.
 pub(crate) fn device_tab(
     view: &DeviceView,
     is_controlled: Option<bool>,
     sleep: Option<SleepState>,
+    debounce: Option<DebounceLevel>,
     state: TabState<'_>,
     strings: &Strings,
 ) -> Element<Msg> {
@@ -362,7 +401,9 @@ pub(crate) fn device_tab(
     let enabled = view.can_change();
     let rate = polling_rate_card(view, enabled, state.help, strings);
     let sleep = sleep.map(|sleep| sleep_card(view, sleep, enabled, state.help, strings));
-    let cards = control.into_iter().chain(rate).chain(sleep);
+    let levels = view.capabilities.debounce_levels;
+    let debounce = levels.map(|levels| debounce_card(view, debounce, levels, state.help, strings));
+    let cards = control.into_iter().chain(rate).chain(sleep).chain(debounce);
     let notice = settings_notice(view, state.app_runs, strings);
     device_page(cards.collect(), notice)
 }

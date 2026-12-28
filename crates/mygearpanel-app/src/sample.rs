@@ -62,7 +62,7 @@ const KEY_WIN: PartId = PartId(0xE3);
 
 /// The places of the tabs "Keys" and "Typing" of that keyboard, after its light.
 const KEYS_TAB: usize = 1;
-const TYPING_TAB: usize = 2;
+const SNAP_TAP_TAB: usize = 2;
 
 /// A macro of Ctrl + C, as `app.ini` keeps it.
 const SHORT_MACRO: &str = "once quick a2+0 43+80 43-60 a2-40";
@@ -174,13 +174,13 @@ pub enum SampleState {
     /// The same keyboard on Bluetooth, where its settings cannot be changed.
     KeyboardLightBluetooth,
     /// The same keyboard with two pairs of keys, one of them picked.
-    KeyboardTyping,
+    KeyboardSnapTap,
     /// The same keyboard with two arrow keys picked for a new pair.
-    KeyboardTypingNewPair,
+    KeyboardSnapTapNewPair,
     /// The same keyboard asleep, before its pairs of keys were read.
-    KeyboardTypingNotRead,
+    KeyboardSnapTapNotRead,
     /// The same keyboard with its pairs switched off by Fn+S.
-    KeyboardTypingPairsOff,
+    KeyboardSnapTapOff,
     /// The same keyboard with Caps Lock picked, which presses Ctrl + Shift + Esc.
     KeyboardKeys,
     /// The same keyboard while the key for Caps Lock is chosen on the drawing.
@@ -242,10 +242,10 @@ impl SampleState {
         Self::KeyboardLightKeysPicked,
         Self::KeyboardLightAsleep,
         Self::KeyboardLightBluetooth,
-        Self::KeyboardTyping,
-        Self::KeyboardTypingNewPair,
-        Self::KeyboardTypingNotRead,
-        Self::KeyboardTypingPairsOff,
+        Self::KeyboardSnapTap,
+        Self::KeyboardSnapTapNewPair,
+        Self::KeyboardSnapTapNotRead,
+        Self::KeyboardSnapTapOff,
         Self::KeyboardKeys,
         Self::KeyboardKeysChoosing,
         Self::KeyboardKeysPair,
@@ -299,10 +299,10 @@ impl SampleState {
             Self::KeyboardLightKeysPicked => "keyboard-light-keys-picked",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
-            Self::KeyboardTyping => "keyboard-typing",
-            Self::KeyboardTypingNewPair => "keyboard-typing-new-pair",
-            Self::KeyboardTypingNotRead => "keyboard-typing-not-read",
-            Self::KeyboardTypingPairsOff => "keyboard-typing-pairs-off",
+            Self::KeyboardSnapTap => "keyboard-snap-tap",
+            Self::KeyboardSnapTapNewPair => "keyboard-snap-tap-new-pair",
+            Self::KeyboardSnapTapNotRead => "keyboard-snap-tap-not-read",
+            Self::KeyboardSnapTapOff => "keyboard-snap-tap-off",
             Self::KeyboardKeys => "keyboard-keys",
             Self::KeyboardKeysChoosing => "keyboard-keys-choosing",
             Self::KeyboardKeysPair => "keyboard-keys-pair",
@@ -440,7 +440,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.battery = Battery::new(64, true).ok();
             return vec![keyboard];
         }
-        SampleState::KeyboardAsleep | SampleState::KeyboardTypingNotRead => {
+        SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
             let mut keyboard = wireless_keyboard();
             keyboard.connection = None;
             return vec![keyboard];
@@ -472,10 +472,10 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.takes_settings = false;
             return vec![keyboard];
         }
-        SampleState::KeyboardTyping | SampleState::KeyboardTypingNewPair => {
+        SampleState::KeyboardSnapTap | SampleState::KeyboardSnapTapNewPair => {
             return vec![keyboard_with_pairs(None)];
         }
-        SampleState::KeyboardTypingPairsOff => return vec![keyboard_with_pairs(Some(false))],
+        SampleState::KeyboardSnapTapOff => return vec![keyboard_with_pairs(Some(false))],
         SampleState::KeyboardKeys
         | SampleState::KeyboardKeysChoosing
         | SampleState::KeyboardKeysPair
@@ -564,15 +564,15 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardLightKeysPicked => {
             return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
-        SampleState::KeyboardTyping | SampleState::KeyboardTypingPairsOff => {
+        SampleState::KeyboardSnapTap | SampleState::KeyboardSnapTapOff => {
             let pair = PairsMsg::PickPair([KEY_A, KEY_D]);
-            return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(pair)];
+            return vec![Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(pair)];
         }
-        SampleState::KeyboardTypingNewPair => {
+        SampleState::KeyboardSnapTapNewPair => {
             let arrows = PairsMsg::PickPair([ARROW_LEFT, ARROW_RIGHT]);
-            return vec![Msg::SelectTab(TYPING_TAB), Msg::Pairs(arrows)];
+            return vec![Msg::SelectTab(SNAP_TAP_TAB), Msg::Pairs(arrows)];
         }
-        SampleState::KeyboardTypingNotRead => return vec![Msg::SelectTab(TYPING_TAB)],
+        SampleState::KeyboardSnapTapNotRead => return vec![Msg::SelectTab(SNAP_TAP_TAB)],
         SampleState::KeyboardKeys | SampleState::KeyboardKeysHeld => {
             return keys_steps(KeyLayer::Plain, Some(KEY_CAPS));
         }

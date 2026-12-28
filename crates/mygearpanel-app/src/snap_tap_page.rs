@@ -1,16 +1,12 @@
-//! The tab with what helps to type and to play: the pairs of keys that a keyboard
-//! stores, and how it filters double presses.
+//! The tab "Snap Tap": the pairs of keys that a keyboard stores, of which not both work.
 //!
-//! Each card is there only for what the keyboard has. The drawing is the menu of the
-//! pairs: the card below it shows the one picked there and is always as tall as its
-//! tallest content. Only a choice there is sent to the keyboard.
+//! The drawing is the menu of the pairs: the card below it shows the one picked there and
+//! is always as tall as its tallest content. Only a choice there is sent to the keyboard.
 
-use mygearpanel_core::{
-    DebounceLevel, KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId, Setting,
-};
+use mygearpanel_core::{KeyPair, KeyboardLayout, KeyboardPart, PairRule, PartId};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Label, PairScene, PairTexts, Span, SpanRow, Steps, Tile, Tiles,
+    Banner, Button, Card, Label, PairScene, PairTexts, Span, SpanRow, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
@@ -23,7 +19,7 @@ use crate::keyboard_page::{
     settings_notice,
 };
 use crate::pair_pick::{PairPick, PairsMsg, PickedKeys, Refusal, ShownPair, ShownPairs};
-use crate::setting_rows::{centered, device_page, muted, titled_row, warning, with_help};
+use crate::setting_rows::{centered, device_page, muted, titled_row, warning};
 use crate::stored_works::stored_keys_of;
 
 /// The rules in the order of their tiles.
@@ -41,13 +37,11 @@ const EARLIER_AND_LATER: [[(f32, f32); 2]; 2] =
 
 /// What the tab shows besides what the keyboard reports.
 #[derive(Debug, Clone)]
-pub(crate) struct TypingState {
+pub(crate) struct SnapTapState {
     /// The pairs of keys, once they are read.
     pub pairs: Option<ShownPairs>,
     /// Which of them is picked.
     pub pick: PairPick,
-    /// The debounce level, once it is known.
-    pub debounce: Option<DebounceLevel>,
 }
 
 /// Returns the drawing on which pairs of keys are made, if the keyboard `view` stores
@@ -56,23 +50,15 @@ pub(crate) fn pairs_layout(view: &DeviceView) -> Option<&'static KeyboardLayout>
     view.capabilities.key_pairs.and(view.layout)
 }
 
-/// Returns the debounce level that the keyboard `view` reported.
-pub(crate) fn debounce(view: &DeviceView) -> Option<DebounceLevel> {
-    view.settings.iter().find_map(|setting| match setting {
-        Setting::Debounce(level) => Some(*level),
-        _ => None,
-    })
-}
-
 /// Returns whether the keyboard `view` has anything for the tab.
-pub(crate) fn has_typing_tab(view: &DeviceView) -> bool {
-    pairs_layout(view).is_some() || view.capabilities.debounce_levels.is_some()
+pub(crate) fn has_snap_tap_tab(view: &DeviceView) -> bool {
+    pairs_layout(view).is_some()
 }
 
 /// Returns the tab of the keyboard `view`.
-pub(crate) fn typing_tab(
+pub(crate) fn snap_tap_tab(
     view: &DeviceView,
-    state: &TypingState,
+    state: &SnapTapState,
     tab: TabState<'_>,
     strings: &'static Strings,
 ) -> Element<Msg> {
@@ -87,15 +73,6 @@ pub(crate) fn typing_tab(
             strings,
         };
         cards.extend([page.drawing_card(), page.pick_card()]);
-    }
-    if let Some(levels) = view.capabilities.debounce_levels {
-        cards.push(debounce_card(
-            view,
-            state.debounce,
-            levels,
-            tab.help,
-            strings,
-        ));
     }
     let notice = settings_notice(view, tab.app_runs, strings).or_else(|| {
         let are_off = state.pairs.is_some() && view.pairs_on == Some(false);
@@ -160,34 +137,6 @@ fn working(rule: PairRule) -> Vec<(usize, f32, f32)> {
     works
 }
 
-/// Returns the card with how strictly the keyboard `view` filters double presses, with
-/// one bar for each of its `levels`. No bar is filled while the `level` is unknown.
-fn debounce_card(
-    view: &DeviceView,
-    level: Option<DebounceLevel>,
-    levels: u8,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let key = view.key;
-    let position = level.map_or(0, |level| usize::from(level.get() - DebounceLevel::MIN));
-    let steps = Steps::new(position, usize::from(levels), move |position| {
-        let level = u8::try_from(position).unwrap_or(levels);
-        let level = DebounceLevel::new(level.saturating_add(DebounceLevel::MIN));
-        let level = level.unwrap_or(DebounceLevel::LOWEST);
-        Msg::ApplySetting(key, Setting::Debounce(level))
-    })
-    .chosen(level.is_some())
-    .enabled(view.can_change());
-    let row = titled_row(vec![
-        muted(strings.debounce_faster),
-        steps.into(),
-        muted(strings.debounce_safer),
-    ]);
-    let card = Card::new().title(strings.debounce).child(row);
-    with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
-}
-
 /// Everything the cards of the pairs are made from.
 #[derive(Clone, Copy)]
 struct PairsPage<'a> {
@@ -223,8 +172,8 @@ impl PairsPage<'_> {
         };
         let map = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
         // No title of the card: in a wide window that would stand beside the drawing.
-        let help = help_button(HelpTopic::KeyPairs, self.strings.key_pairs_help, self.help);
-        let title = Label::new(self.strings.key_pairs).role(TextRole::SectionTitle);
+        let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
+        let title = Label::new(self.strings.snap_tap_title).role(TextRole::SectionTitle);
         let title = Element::row(vec![title.into(), help.into()]).spacing(Space::Xs);
         Card::new()
             .child(title.align(Align::Center))
@@ -240,7 +189,7 @@ impl PairsPage<'_> {
         if self.pairs.is_some() && row.is_empty() {
             row.push(muted(self.strings.no_key_pairs));
         }
-        let button = Button::secondary(self.strings.key_pairs);
+        let button = Button::secondary(self.strings.snap_tap_title);
         Element::wrapping_row(row)
             .spacing(Space::S)
             .room_for(vec![button.into()])

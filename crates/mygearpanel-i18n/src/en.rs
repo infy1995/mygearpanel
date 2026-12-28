@@ -43,11 +43,11 @@ pub(crate) const EN: Strings = Strings {
     sleep_help: "The keyboard switches its lights off and sleeps when nothing is typed for this \
                  long. Any key wakes it. A new time counts from the next key press.",
     sleep_never_hint: "The battery empties faster when the keyboard never sleeps.",
-    typing: "Typing",
-    key_pairs: "Key pairs",
-    key_pairs_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
-                     or neither. In games this lets you change direction faster. Elsewhere it is \
-                     called Snap Tap or SOCD. Click two keys to pair them, or a key with a dot to \
+    snap_tap: "Snap Tap",
+    snap_tap_title: "Snap Tap (SOCD)",
+    snap_tap_help: "While you hold both keys of a pair, the keyboard sends only one of them, \
+                     or neither. In games this lets you change direction faster. Others \
+                     call it SOCD. Click two keys to pair them, or a key with a dot to \
                      change its pair.",
     no_key_pairs: "No pairs yet",
     key_pair,
@@ -72,8 +72,9 @@ pub(crate) const EN: Strings = Strings {
     pairs_not_read_asleep: "The pairs were not read yet. Press a key to wake the keyboard.",
     pair_stored_in_part: "This pair was stored only in part. Separate the keys, then pair them \
                           again.",
-    pairs_are_off: "Pairs are switched off on the keyboard. Out of the box, Fn+S switches them on.",
-    pairs_may_be_off: "No effect? Out of the box, Fn+S switches pairs on and off.",
+    pairs_are_off: "Snap Tap is switched off on the keyboard. Out of the box, Fn+S switches it \
+                    on.",
+    pairs_may_be_off: "No effect? Out of the box, Fn+S switches Snap Tap on and off.",
     left_key,
     right_key,
     debounce: "Debounce",
@@ -189,7 +190,7 @@ pub(crate) const EN: Strings = Strings {
     setting_debounce: "debounce level",
     setting_stored_light: "light effect",
     setting_key_colors: "key colors",
-    setting_key_pairs: "key pairs",
+    setting_snap_tap: "Snap Tap pair",
     setting_all: "settings",
     failure_apply,
     failure_of_device,
@@ -338,7 +339,7 @@ pub(crate) const EN: Strings = Strings {
     charge_notice_at,
     charged_title: "You can unplug it now",
     charged_line,
-    oled: "OLED",
+    display: "Display",
     oled_display: "OLED display",
     oled_live_stats: "Show clock, battery and load on the display",
     oled_refresh_interval: "Refresh interval",
@@ -406,12 +407,12 @@ pub(crate) const EN: Strings = Strings {
     function_connect_again: "Connect again",
     function_lock_windows: "Windows lock",
     function_lock_command: "Mac lock",
-    function_pairs: "Pairs on/off",
+    function_snap_tap: "Snap Tap on/off",
     function_maker_page: "Maker's page",
     layer_plain: "Without Fn",
     layer_with_fn: "With Fn",
     stored_keys_hint: "Click a key on the drawing and choose what it does. The keyboard remembers it, so it also works without MyGearPanel and on another computer. A dot marks the keys that do something else than usual.",
-    stored_keys_pairs_hint: "Keys of a pair have no dot: you find them on the tab \"Typing\".",
+    stored_keys_snap_tap_hint: "Keys of a pair have no dot: you find them on the tab \"Snap Tap\".",
     stored_keys_fn_hint: "\"With Fn\" shows what the keys do while you hold Fn.",
     pick_a_stored_key: "Click a key to change what it does.",
     shortcuts_with_fn: "Shortcuts with Fn",
@@ -421,7 +422,7 @@ pub(crate) const EN: Strings = Strings {
     no_shortcut: "no shortcut",
     cannot_be_changed: "The keyboard does not let you change this.",
     key_is_in_pair: "This key is in a pair. Separate the pair first.",
-    open_typing: "Open \"Typing\"",
+    open_snap_tap: "Open \"Snap Tap\"",
     open_keys: "Open \"Keys\"",
     work_unknown: "Something set in another program",
     unknown_work_is_lost: "If you change this, MyGearPanel cannot bring back what the key does now.",
@@ -431,7 +432,7 @@ pub(crate) const EN: Strings = Strings {
     turn_reset_off: "Turn the reset off",
     lock_may_stay_on: "If you change this while the Windows key is locked, it stays locked until you press another key with this function.",
     command_lock_may_stay_on: "If you change this while the Command key is locked, it stays locked until you press a key with this function again.",
-    pairs_may_stay_off: "If you change this while pairs are off, they stay off until you press another key with this function.",
+    pairs_may_stay_off: "If you change this while Snap Tap is off, it stays off until you press another key with this function.",
     stored_keys_not_read: "The keys were not read yet.",
     stored_keys_not_read_open_again: "The keys were not read yet. If they do not appear, open this tab again.",
     stored_keys_not_read_asleep: "The keys were not read yet. Press a key to wake the keyboard.",

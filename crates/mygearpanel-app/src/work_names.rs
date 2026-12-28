@@ -87,7 +87,7 @@ pub(crate) const fn function_name(function: KeyboardFunction, strings: &Strings)
         KeyboardFunction::ConnectAgain => strings.function_connect_again,
         KeyboardFunction::LockWindowsKey => strings.function_lock_windows,
         KeyboardFunction::LockCommandKey => strings.function_lock_command,
-        KeyboardFunction::SwitchPairs => strings.function_pairs,
+        KeyboardFunction::SwitchPairs => strings.function_snap_tap,
         KeyboardFunction::OpenMakerPage => strings.function_maker_page,
     }
 }

@@ -359,8 +359,8 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
 | a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |
-| pairs of keys of which only one works while both are held | the tab "Typing" in `typing_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it |
-| a debounce level | `debounce_card` in `typing_page.rs`; set `Capabilities::debounce_levels` |
+| pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it |
+| a debounce level | `debounce_card` in `keyboard_page.rs`, on the tab "Device"; set `Capabilities::debounce_levels` |
 | DPI | the DPI card in `mouse_page.rs` |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |

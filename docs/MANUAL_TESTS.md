@@ -117,8 +117,8 @@ still to be done by hand.
     seconds" with a "Try again" button. Connect the internet and click it:
     the update is installed.
 21. **OLED live stats, lock and sleep.** With a SteelSeries Apex Pro plugged
-    in and SteelSeries GG closed, open the keyboard page, switch to the OLED
-    tab, turn "Show clock, battery and load on the display" on and pick values (e.g. Clock,
+    in and SteelSeries GG closed, open the keyboard page, switch to the tab
+    "Display", turn "Show clock, battery and load on the display" on and pick values (e.g. Clock,
     Battery, CPU, RAM or GPU).
     The OLED updates at the chosen interval. Lock the session (`Win+L`) or put
     the computer to sleep: the display clears to black and stops updating.
@@ -329,7 +329,7 @@ still to be done by hand.
     the drawing with the keyboard: every key, the screen, the roller and the media
     key with its lit line are where they are on it, and color and brightness look
     alike, also at 10 % and 0 %. Clicking on the drawing does nothing and Tab
-    skips it. With "Onboard" the drawing is not lit. On the tab "OLED" turn
+    skips it. With "Onboard" the drawing is not lit. On the tab "Display" turn
     the live stats on: the drawing shows the same as the screen and changes with it.
     Turn them off: both are dark. Lock and unlock the desktop with them on:
     both show them again.
@@ -466,7 +466,7 @@ still to be done by hand.
     - *Receiver.* With the switch on 2.4G and the receiver unplugged, start
       MyGearPanel and plug the receiver in while it runs: within a few seconds the
       keyboard is listed once, with "Wireless receiver" and its battery, and has a widget
-      on the taskbar. It has the tabs "Lighting", "Keys", "Typing", "Battery" and "Device". Nothing on the keyboard
+      on the taskbar. It has the tabs "Lighting", "Keys", "Snap Tap", "Battery" and "Device". Nothing on the keyboard
       changes, it does not blink, and there is no backup file yet.
     - *Sleep and wake*, on the receiver. Open its page and leave the keyboard alone until
       its light goes out. The page follows within about 20 seconds, the sidebar on another page
@@ -493,7 +493,7 @@ still to be done by hand.
       blinks. Set 1 minute on the receiver and press a key: the light goes out after about a
       minute. Switch "Sleep" off: a line warns about the battery. Switch it on: the last
       time is back. Hold an arrow key on the slider: it moves one step.
-    - *Pairs of keys.* Open the tab "Typing" on the receiver: the pairs are there within a
+    - *Pairs of keys.* Open the tab "Snap Tap" on the receiver: the pairs are there within a
       second, each with a dot on its keys and a button. Click a free key and then another one:
       nothing is sent, and no tile is chosen. Click "Latest": the tile is chosen at once. In a
       text field hold the first key, press and let go of the second: the letters change as the
@@ -501,8 +501,8 @@ still to be done by hand.
       together. Click Fn, a key above the number pad and a key that does something else: a line
       says why it cannot be paired, and nothing moves. Restart MyGearPanel: the pairs are the
       same. Do one pair on the cable too.
-    - *Pairs, Fn+S.* With a stored pair picked, a line says that Fn+S switches pairs on and
-      off, out of the box. Press Fn+S: within a second a note says that the pairs are off, and they are. Press
+    - *Pairs, Fn+S.* With a stored pair picked, a line says that Fn+S switches Snap Tap on and
+      off, out of the box. Press Fn+S: within a second a note says that Snap Tap is off, and it is. Press
       it again: the note is gone, and the pair works.
     - *Pairs, asleep.* Choose another tile right after the keyboard fell asleep: the old one
       is back, a message says that it failed, and the pairs stay in view, muted. Press a key:
@@ -523,14 +523,14 @@ still to be done by hand.
       changed. Pick Fn+Del and read the warning; press the button only if you want to lose the
       reset, because MyGearPanel cannot bring it back. Put "Bluetooth 1" on another key: it
       changes the connection as Fn+1 does.
-    - *Keys and pairs.* Pick a key of a pair without Fn: a line leads to "Typing", where its pair
+    - *Keys and pairs.* Pick a key of a pair without Fn: a line leads to "Snap Tap", where its pair
       is picked. Click a key with other work there: the button leads back with that key picked.
       Pair two keys and open "Keys": both are shown as a pair.
     - *Keys, not taken.* Choose other work right after the keyboard fell asleep: the old one is
       back and a message says that it failed. With the page open, change the same key on another
       computer or on the page of the maker, then in MyGearPanel: nothing is replaced, and the
       message says that the keys were changed meanwhile.
-    - *Debounce.* Drag over the bars and let go: the level stays, also after a restart of
+    - *Debounce*, on the tab "Device". Drag over the bars and let go: the level stays, also after a restart of
       MyGearPanel. Hold an arrow key: it moves one step. Note whether the light blinks.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
       `settings.ini` in `%APPDATA%\MyGearPanel` if it is there, and give the light one color, not the

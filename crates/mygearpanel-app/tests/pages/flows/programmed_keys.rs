@@ -26,7 +26,7 @@ const RIGHT_SHIFT: PartId = PartId(0xE5);
 const LEFT_ALT: PartId = PartId(0xE2);
 
 const KEYS_TAB: usize = 1;
-const TYPING_TAB: usize = 2;
+const SNAP_TAP_TAB: usize = 2;
 
 const NEXT_TRACK: KeyWork = KeyWork::Media(MediaKey::NextTrack);
 const LIGHT_OFF: KeyWork = KeyWork::Keyboard(KeyboardFunction::LightOff);
@@ -320,8 +320,8 @@ fn key_of_a_pair_leads_to_its_pair_and_back() {
     click_key(&mut app, A);
     assert!(app.shows(&(strings.pair_with)("D")) && !app.shows(strings.key_default));
 
-    app.click(strings.open_typing);
-    assert_eq!(app.model().selected_tab, TYPING_TAB);
+    app.click(strings.open_snap_tap);
+    assert_eq!(app.model().selected_tab, SNAP_TAP_TAB);
     assert!(app.shows(strings.while_both_are_held));
 
     let caps = key_parts(&ALU104_LAYOUT).position(|key| key.id == CAPS_LOCK);
@@ -335,7 +335,7 @@ fn key_of_a_pair_leads_to_its_pair_and_back() {
     // With Fn there are no pairs.
     app.worker(Msg::Keys(KeysMsg::ShowLayer(KeyLayer::WithFn)));
     click_key(&mut app, A);
-    assert!(app.shows(strings.key_default) && !app.shows(strings.open_typing));
+    assert!(app.shows(strings.key_default) && !app.shows(strings.open_snap_tap));
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn asked_pair_and_asked_key_show_on_both_tabs() {
 
     app.worker(Msg::KeyPairRefused(device, pair));
     app.click(strings.wheel_nothing);
-    app.worker(Msg::SelectTab(TYPING_TAB));
+    app.worker(Msg::SelectTab(SNAP_TAP_TAB));
     let index = key_parts(&ALU104_LAYOUT).position(|key| key.id == G);
     app.worker(Msg::Pairs(PairsMsg::Pick(MapPick::Part(index.unwrap()))));
     assert!(app.shows(&(strings.key_does_something_else)("G")));
@@ -475,7 +475,7 @@ fn stored_keys_are_in_view_only_while_their_tab_and_layer_are_seen() {
 
     for (leave, come_back) in [
         (Msg::WindowFocused(false), Msg::WindowFocused(true)),
-        (Msg::SelectTab(TYPING_TAB), Msg::SelectTab(KEYS_TAB)),
+        (Msg::SelectTab(SNAP_TAP_TAB), Msg::SelectTab(KEYS_TAB)),
         (Msg::ShowPage(Page::Settings), Msg::ShowPage(Page::Main)),
     ] {
         app.worker(leave.clone());

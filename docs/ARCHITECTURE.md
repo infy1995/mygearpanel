@@ -123,7 +123,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `keys_page.rs` (what the keys do),
-    `typing_page.rs` (pairs of keys and the debounce level), `headset_page.rs` and
+    `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
     `battery_page.rs` build them from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
@@ -142,8 +142,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
     `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-    `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
-    `keyboard-typing-pairs-off`, `keyboard-keys`, `keyboard-keys-choosing`,
+    `keyboard-snap-tap`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
+    `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
     `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`;
     `--tab <number>` picks the tab, `--size 880x520` and
@@ -559,7 +559,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   without re-sampling CPU/RAM/GPU, and locking the desktop
   (`WM_WTSSESSION_CHANGE`) or sleeping (`WM_POWERBROADCAST`) clears the OLED
   to black, pauses all updates, and releases telemetry until unlock/resume.
-  While the tab "OLED" with the drawing of the display is in view
+  While the tab "Display" with the drawing of the display is in view
   (`Command::SetOledInView`), the worker also sends the page the picture it drew last
   (`Msg::OledChanged`), only when it is another one. That causes no telemetry, no
   timer and nothing sent to the keyboard; on every other tab a new picture does not

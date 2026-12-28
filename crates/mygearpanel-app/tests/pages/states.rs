@@ -320,7 +320,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .into_iter()
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
-    .chain(typing_states(language))
+    .chain(snap_tap_states(language))
     .chain(programmed_keys_states(language))
     .chain(last_color_states(language))
     .collect()
@@ -405,13 +405,16 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
 }
 
 /// Returns the states of the pairs of keys and the debounce of a keyboard, by name.
-fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
+fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
     let shown = |view: DeviceView, msgs: Vec<Msg>| {
-        let first = [Msg::DevicesChanged(vec![view]), Msg::SelectTab(TYPING_TAB)];
+        let first = [
+            Msg::DevicesChanged(vec![view]),
+            Msg::SelectTab(SNAP_TAP_TAB),
+        ];
         model(Page::Main, language, first.into_iter().chain(msgs))
     };
     let sample = |state| shown(devices_in(state).remove(0), steps_in(state));
-    let keyboard = || devices_in(SampleState::KeyboardTyping).remove(0);
+    let keyboard = || devices_in(SampleState::KeyboardSnapTap).remove(0);
     let changed = |change: fn(&mut DeviceView), msgs| {
         let mut view = keyboard();
         change(&mut view);
@@ -424,32 +427,35 @@ fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
     };
     let help = |topic| shown(keyboard(), vec![Msg::ToggleHelp(topic)]);
     vec![
-        ("keyboard-typing", sample(SampleState::KeyboardTyping)),
+        ("keyboard-snap-tap", sample(SampleState::KeyboardSnapTap)),
         (
-            "keyboard-typing-new-pair",
-            sample(SampleState::KeyboardTypingNewPair),
+            "keyboard-snap-tap-new-pair",
+            sample(SampleState::KeyboardSnapTapNewPair),
         ),
         (
-            "keyboard-typing-not-read",
-            sample(SampleState::KeyboardTypingNotRead),
+            "keyboard-snap-tap-not-read",
+            sample(SampleState::KeyboardSnapTapNotRead),
         ),
         (
-            "keyboard-typing-pairs-off",
-            sample(SampleState::KeyboardTypingPairsOff),
+            "keyboard-snap-tap-off",
+            sample(SampleState::KeyboardSnapTapOff),
         ),
-        ("keyboard-typing-no-pick", shown(keyboard(), Vec::new())),
+        ("keyboard-snap-tap-no-pick", shown(keyboard(), Vec::new())),
         // Q, and the two Shift keys, whose names are the longest on the tiles.
         (
-            "keyboard-typing-one-key",
+            "keyboard-snap-tap-one-key",
             shown(keyboard(), vec![click(20)]),
         ),
         (
-            "keyboard-typing-long-names",
+            "keyboard-snap-tap-long-names",
             shown(keyboard(), vec![click(0xE1), click(0xE5)]),
         ),
-        ("keyboard-typing-taken", shown(keyboard(), vec![click(72)])),
         (
-            "keyboard-typing-half",
+            "keyboard-snap-tap-taken",
+            shown(keyboard(), vec![click(72)]),
+        ),
+        (
+            "keyboard-snap-tap-half",
             changed(
                 |view| {
                     let pairs = view.key_pairs.as_mut().unwrap();
@@ -463,11 +469,11 @@ fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
             ),
         ),
         (
-            "keyboard-typing-full",
+            "keyboard-snap-tap-full",
             changed(fill_pairs, vec![click(0x65)]),
         ),
         (
-            "keyboard-typing-empty",
+            "keyboard-snap-tap-empty",
             changed(
                 |view| {
                     view.key_pairs = Some(KeyPairs::default());
@@ -477,7 +483,7 @@ fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
             ),
         ),
         (
-            "keyboard-typing-bluetooth",
+            "keyboard-snap-tap-bluetooth",
             changed(
                 |view| {
                     view.connection = Some(Connection::Bluetooth);
@@ -486,8 +492,8 @@ fn typing_states(language: Language) -> Vec<(&'static str, Model)> {
                 vec![Msg::Pairs(PairsMsg::PickPair([PartId(4), PartId(7)]))],
             ),
         ),
-        ("keyboard-typing-pairs-help", help(HelpTopic::KeyPairs)),
-        ("keyboard-typing-debounce-help", help(HelpTopic::Debounce)),
+        ("keyboard-snap-tap-help", help(HelpTopic::SnapTap)),
+        ("keyboard-snap-tap-debounce-help", help(HelpTopic::Debounce)),
     ]
 }
 
@@ -603,7 +609,7 @@ fn fill_pairs(view: &mut DeviceView) {
 
 /// The tabs of the wireless keyboard after the one with its light.
 const KEYS_TAB: usize = 1;
-const TYPING_TAB: usize = 2;
+const SNAP_TAP_TAB: usize = 2;
 const BATTERY_TAB: usize = 3;
 const DEVICE_TAB: usize = 4;
 

@@ -1,10 +1,9 @@
-//! The pairs of keys and the debounce that a keyboard stores: the tab "Typing".
+//! The pairs of keys that a keyboard stores: the tab "Snap Tap".
 
 use mygearpanel_app::devices::PairChange;
 use mygearpanel_app::pair_pick::{PairPick, PairsMsg};
-use mygearpanel_core::{DebounceLevel, HalfPair, KeyPair, KeyPairs, PairRule};
+use mygearpanel_core::{HalfPair, KeyPair, KeyPairs, PairRule};
 
-use super::colors::{press, release};
 use super::*;
 
 /// The numbers of A, B, D and F.
@@ -14,11 +13,11 @@ const D: PartId = PartId(7);
 const F: PartId = PartId(9);
 
 /// The place of the tab.
-const TYPING_TAB: usize = 2;
+const SNAP_TAP_TAB: usize = 2;
 
 /// Returns the keyboard with the pairs A and D (the latest works) and W and S.
 fn keyboard() -> DeviceView {
-    devices_in(SampleState::KeyboardTyping).remove(0)
+    devices_in(SampleState::KeyboardSnapTap).remove(0)
 }
 
 /// Returns the keyboard after `change` of its pairs.
@@ -32,7 +31,7 @@ fn keyboard_with(change: impl FnOnce(&mut KeyPairs)) -> DeviceView {
 /// scrolled.
 fn app_with(keyboard: &DeviceView) -> TestApp {
     let mut app = app_in(LARGE_WINDOW, keyboard, false);
-    app.worker(Msg::SelectTab(TYPING_TAB));
+    app.worker(Msg::SelectTab(SNAP_TAP_TAB));
     app.effects();
     app
 }
@@ -301,7 +300,7 @@ fn another_device_drops_the_picked_pair() {
     assert_eq!(app.model().pair_pick, PairPick::default());
 
     app.worker(Msg::SelectDevice(0));
-    app.worker(Msg::SelectTab(TYPING_TAB));
+    app.worker(Msg::SelectTab(SNAP_TAP_TAB));
     click_key(&mut app, "A");
     app.worker(Msg::DevicesChanged(vec![mouse()]));
     assert_eq!(app.model().pair_pick, PairPick::default());
@@ -468,7 +467,7 @@ fn click_key_if_possible(app: &mut TestApp, label: &str) {
 }
 
 #[test]
-fn typing_that_cannot_be_changed_is_only_shown() {
+fn pair_that_cannot_be_changed_is_only_shown() {
     let asleep = |view: &mut DeviceView| view.connection = None;
     let on_bluetooth = |view: &mut DeviceView| view.takes_settings = false;
     let changes: [fn(&mut DeviceView); 2] = [asleep, on_bluetooth];
@@ -486,12 +485,11 @@ fn typing_that_cannot_be_changed_is_only_shown() {
 
         app.worker(Msg::DevicesChanged(vec![view]));
 
-        assert!(app.shows(notice) && app.shows(strings.debounce));
+        assert!(app.shows(notice));
         assert!(app.shows(&(strings.key_pair)("A", "D")) && !has_button(&app, "A", "D"));
         for text in [strings.pair_neither, strings.separate_keys] {
             assert!(app.shows(text) && app.clickables(text).is_empty(), "{text}");
         }
-        assert_eq!(levels(&app), None);
         app.worker(Msg::ChangeKeyPair(
             keyboard().key,
             PairChange::Separate(A, D),
@@ -514,113 +512,21 @@ fn change_that_waits_goes_with_the_keyboard() {
     assert!(app.model().asked_keys.is_empty());
 }
 
-/// Returns the control with the debounce levels, if one can be chosen.
-fn levels(app: &TestApp) -> Option<WidgetId> {
-    let root = app.program.root();
-    let mut ids = root.clickable_ids().into_iter();
-    ids.find(|&id| {
-        let changed = root.adjustment(id, Adjust::First);
-        let changed = changed.or_else(|| root.adjustment(id, Adjust::Last));
-        matches!(changed, Some(Msg::ApplySetting(_, Setting::Debounce(_))))
-    })
-}
-
-/// Returns where the bar of `level` is.
-fn bar(app: &TestApp, level: u8) -> Point {
-    let id = levels(app).unwrap();
-    let rect = app.program.root().find(id).unwrap().rect();
-    let theme = app.program.theme();
-    let wanted = (f32::from(level) - 0.5) / 5.0;
-    let points = (0..400_u16).map(|step| {
-        let x = rect.x + rect.width * f32::from(step) / 400.0;
-        Point::new(x, rect.bottom() - 2.0)
-    });
-    let root = app.program.root();
-    let mut inside = points.filter(|&at| {
-        let part = root.track_fraction(id, at, theme);
-        part.is_some_and(|part| (part - wanted).abs() < 0.02)
-    });
-    inside.next().unwrap()
-}
-
-fn debounce(level: u8) -> Effect {
-    let level = DebounceLevel::new(level).unwrap();
-    Effect::ApplySetting(keyboard().key, Setting::Debounce(level))
-}
-
 #[test]
-fn debounce_is_sent_once_and_goes_back_when_it_failed() {
-    let mut app = app_with(&keyboard());
-    let (fourth, fifth) = (bar(&app, 4), bar(&app, 5));
-    let shown = |app: &TestApp| app.model().pending_debounce.first().map(|it| it.1.get());
+fn tab_is_there_only_for_a_keyboard_with_pairs() {
+    let mut without = keyboard();
+    without.capabilities.key_pairs = None;
 
-    press(&mut app, fourth);
-    app.event(InputEvent::PointerMoved(fifth));
-    assert_eq!(app.effects(), [], "while it is dragged");
-    release(&mut app, fifth);
-    assert_eq!(app.effects(), [debounce(5)]);
-    assert_eq!(shown(&app), Some(5));
-    app.click_at(fifth);
-    assert_eq!(app.effects(), [], "it is chosen already");
-
-    app.worker(Msg::ApplyFailed(DeviceFailure {
-        device: keyboard().key,
-        action: FailedAction::Apply,
-        setting: Some(SettingKind::Debounce),
-        reason: FailureReason::TimedOut,
-    }));
-    assert_eq!(shown(&app), None);
-    // The message about it moved the card.
-    let (second, fourth) = (bar(&app, 2), bar(&app, 4));
-    app.click_at(second);
-    assert_eq!(app.effects(), [], "the old level is back");
-    app.click_at(fourth);
-    assert_eq!(app.effects(), [debounce(4)]);
-
-    let mut taken = keyboard();
-    let level = DebounceLevel::new(4).unwrap();
-    taken
-        .settings
-        .retain(|it| it.kind() != SettingKind::Debounce);
-    taken.settings.push(Setting::Debounce(level));
-    app.worker(Msg::DevicesChanged(vec![taken]));
-    assert_eq!(shown(&app), None);
-}
-
-#[test]
-fn unknown_debounce_level_can_be_replaced() {
-    let mut keyboard = keyboard();
-    keyboard
-        .settings
-        .retain(|it| it.kind() != SettingKind::Debounce);
-    let mut app = app_with(&keyboard);
-
-    let first = bar(&app, 1);
-    app.click_at(first);
-
-    assert_eq!(app.effects(), [debounce(1)]);
-}
-
-#[test]
-fn each_card_is_there_only_for_what_the_keyboard_has() {
-    let shown = |change: fn(&mut DeviceView)| {
-        let mut view = keyboard();
-        change(&mut view);
+    for (view, expected) in [(keyboard(), true), (without, false)] {
         let app = app_with(&view);
         let strings = app.strings();
-        [strings.typing, strings.key_pairs, strings.debounce].map(|text| app.shows(text))
-    };
-
-    assert_eq!(shown(|_| {}), [true, true, true]);
-    let no_pairs = shown(|view| view.capabilities.key_pairs = None);
-    assert_eq!(no_pairs, [true, false, true]);
-    let no_levels = shown(|view| view.capabilities.debounce_levels = None);
-    assert_eq!(no_levels, [true, true, false]);
-    let neither = shown(|view| {
-        view.capabilities.key_pairs = None;
-        view.capabilities.debounce_levels = None;
-    });
-    assert_eq!(neither, [false; 3]);
+        let shown = [strings.snap_tap, strings.snap_tap_title].map(|text| app.shows(text));
+        assert_eq!(shown, [expected; 2]);
+        assert!(
+            !app.shows(strings.debounce),
+            "it is on the tab of the device"
+        );
+    }
 }
 
 /// Returns the drawing on which keys can be picked.

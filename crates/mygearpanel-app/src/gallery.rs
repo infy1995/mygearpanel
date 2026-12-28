@@ -23,7 +23,7 @@ use crate::app::{Msg, page};
 use crate::mouse_page;
 use crate::sample::{MOUSE_NAME, sample_dpi};
 use crate::setting_rows::warning;
-use crate::typing_page::{pair_scene, rule_tile};
+use crate::snap_tap_page::{pair_scene, rule_tile};
 
 /// DPI steps offered by the sample sensitivity control.
 const DPI_STEPS: [u32; 4] = [400, 800, 1600, 3200];

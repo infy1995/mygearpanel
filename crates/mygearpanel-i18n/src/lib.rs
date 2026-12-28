@@ -238,6 +238,26 @@ mod tests {
     }
 
     #[test]
+    fn snap_tap_is_not_translated() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            assert_eq!(strings.snap_tap, "Snap Tap");
+            assert_eq!(strings.snap_tap_title, "Snap Tap (SOCD)");
+            for text in [
+                strings.function_snap_tap,
+                strings.setting_snap_tap,
+                strings.pairs_are_off,
+                strings.pairs_may_be_off,
+                strings.stored_keys_snap_tap_hint,
+                strings.open_snap_tap,
+                strings.pairs_may_stay_off,
+            ] {
+                assert!(text.contains("Snap Tap"), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn short_names_of_computer_parts_are_the_same_in_both_languages() {
         for language in [Language::English, Language::Polish] {
             let strings = language.strings();
@@ -527,7 +547,7 @@ mod tests {
                 strings.setting_debounce,
                 strings.setting_stored_light,
                 strings.setting_key_colors,
-                strings.setting_key_pairs,
+                strings.setting_snap_tap,
                 strings.in_use,
                 strings.dismiss,
                 strings.failure_take_control,

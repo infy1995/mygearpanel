@@ -112,12 +112,13 @@ pub struct Strings {
     /// Warning while the keyboard never sleeps: "The battery empties faster
     /// when the keyboard never sleeps."
     pub sleep_never_hint: &'static str,
-    /// Tab of a keyboard with what helps to type and to play: "Typing".
-    pub typing: &'static str,
-    /// Title of the card with the pairs of keys: "Key pairs".
-    pub key_pairs: &'static str,
+    /// Tab of a keyboard with its pairs of keys of which not both work: "Snap Tap" in
+    /// every language, as players know it.
+    pub snap_tap: &'static str,
+    /// Title of the card on it, with the other name: "Snap Tap (SOCD)" in every language.
+    pub snap_tap_title: &'static str,
     /// What a pair of keys is and how to make one.
-    pub key_pairs_help: &'static str,
+    pub snap_tap_help: &'static str,
     /// In place of the buttons of the pairs while there are none: "No pairs yet".
     pub no_key_pairs: &'static str,
     /// Two keys that are a pair: "A and D".
@@ -421,8 +422,8 @@ pub struct Strings {
     pub setting_stored_light: &'static str,
     /// The colors of single keys, as named in failure messages: "key colors".
     pub setting_key_colors: &'static str,
-    /// A setting, as named in failure messages: "key pairs".
-    pub setting_key_pairs: &'static str,
+    /// A setting, as named in failure messages: "Snap Tap pair".
+    pub setting_snap_tap: &'static str,
     /// Every setting at once, as named in failure messages: "settings".
     pub setting_all: &'static str,
     /// A device did not take a value the user chose, with the setting
@@ -733,8 +734,8 @@ pub struct Strings {
     pub charged_title: &'static str,
     /// The name of such a device in the low-battery notification: "PRO X: charged".
     pub charged_line: fn(&str) -> String,
-    /// Tab label for a device's OLED display: "OLED".
-    pub oled: &'static str,
+    /// Tab label for a device's display: "Display".
+    pub display: &'static str,
     /// Title of the OLED card on a keyboard page: "OLED display".
     pub oled_display: &'static str,
     /// Switch that turns live stats on the keyboard's OLED display on or off:
@@ -861,8 +862,8 @@ pub struct Strings {
     pub function_lock_windows: &'static str,
     /// Function of a keyboard: the same lock for a Mac.
     pub function_lock_command: &'static str,
-    /// Function of a keyboard: pairs of keys on or off.
-    pub function_pairs: &'static str,
+    /// Function of a keyboard: [`Self::snap_tap`] on or off.
+    pub function_snap_tap: &'static str,
     /// Function of a keyboard: it opens the page of its maker.
     pub function_maker_page: &'static str,
     /// Choice above the drawing: what the keys do by themselves.
@@ -872,7 +873,7 @@ pub struct Strings {
     /// Explanation of the drawing of keys that the keyboard stores itself.
     pub stored_keys_hint: &'static str,
     /// The next sentence of that, for a keyboard with pairs of keys.
-    pub stored_keys_pairs_hint: &'static str,
+    pub stored_keys_snap_tap_hint: &'static str,
     /// The last sentence of that, for a keyboard with [`Self::layer_with_fn`].
     pub stored_keys_fn_hint: &'static str,
     /// No key is picked on the drawing yet.
@@ -891,8 +892,8 @@ pub struct Strings {
     pub cannot_be_changed: &'static str,
     /// Why a key of a pair cannot get other work.
     pub key_is_in_pair: &'static str,
-    /// Button that goes to the pair on the tab [`Self::typing`].
-    pub open_typing: &'static str,
+    /// Button that goes to the pair on the tab [`Self::snap_tap`].
+    pub open_snap_tap: &'static str,
     /// Button that goes to the key on the tab [`Self::keys`].
     pub open_keys: &'static str,
     /// What a key does that MyGearPanel does not know.
@@ -912,7 +913,7 @@ pub struct Strings {
     pub lock_may_stay_on: &'static str,
     /// Of the last key with [`Self::function_lock_command`].
     pub command_lock_may_stay_on: &'static str,
-    /// Of the last key with [`Self::function_pairs`].
+    /// Of the last key with [`Self::function_snap_tap`].
     pub pairs_may_stay_off: &'static str,
     /// In place of the keys before they were read, on a connection without settings.
     pub stored_keys_not_read: &'static str,

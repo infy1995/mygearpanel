@@ -54,13 +54,14 @@ use crate::states::{
 
 mod battery;
 mod colors;
+mod debounce;
 mod held_keys;
 mod macro_correction;
 mod macro_playback;
 mod macro_replay;
 mod programmed_keys;
+mod snap_tap;
 mod stored_keys;
-mod typing;
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
 /// one with more room, and a maximized one on a large screen.
@@ -2727,7 +2728,7 @@ fn keyboard_oled_switch_toggles_by_mouse_and_keyboard() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
 
-    app.click(strings.oled);
+    app.click(strings.display);
 
     // Off by default: interval and metrics cannot be toggled yet.
     assert!(!app.model().preferences.oled_config(key).enabled);
@@ -2761,7 +2762,7 @@ fn keyboard_oled_interval_and_metrics_change_by_mouse_and_keyboard() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
 
-    app.click(strings.oled);
+    app.click(strings.display);
     app.click(strings.oled_live_stats);
     app.effects();
 
@@ -2873,7 +2874,10 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
 
 /// Starts the app on the tab "Device" of a keyboard with the sleep `time`.
 fn app_with_sleep_time(time: SleepTime) -> TestApp {
-    let mut app = TestApp::new(vec![keyboard_that_sleeps(time)]);
+    let mut keyboard = keyboard_that_sleeps(time);
+    // Its levels would be another slider.
+    keyboard.capabilities.debounce_levels = None;
+    let mut app = TestApp::new(vec![keyboard]);
     app.click(app.strings().device);
     app
 }
@@ -3073,7 +3077,8 @@ fn wireless_keyboard_has_five_tabs_and_says_how_it_is_connected() {
 
             app.click(strings.device);
             assert!(app.shows(strings.sleep) && !app.shows(strings.keyboard_asleep));
-            assert_eq!(app.sliders().len(), 1);
+            // The sleep time and the debounce level.
+            assert_eq!(app.sliders().len(), 2);
         }
     }
 }
@@ -3196,7 +3201,7 @@ fn keyboard_tabs_switch_between_lighting_and_oled_by_mouse_and_keyboard() {
     assert!(!app.shows(strings.oled_live_stats));
 
     // Click OLED tab: OLED controls shown, lighting hidden.
-    app.click(strings.oled);
+    app.click(strings.display);
     assert_eq!(app.model().selected_tab, 1);
     assert!(app.shows(strings.oled_live_stats));
     assert!(!app.shows(strings.lighting_onboard));
@@ -3214,7 +3219,7 @@ fn keyboard_tabs_switch_between_lighting_and_oled_by_mouse_and_keyboard() {
     offline.connection = None;
     app.worker(Msg::DevicesChanged(vec![offline]));
     assert!(app.shows(strings.not_connected_hint));
-    app.click(strings.oled);
+    app.click(strings.display);
     assert_eq!(app.model().selected_tab, 1);
     assert!(app.shows(strings.not_connected_hint));
     assert!(app.shows(strings.oled_live_stats));
@@ -3240,9 +3245,9 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
     let key = apex_pro().key;
 
     assert!(["Esc", "W", "Ent"].iter().all(|text| app.shows(text)));
-    // The name of the tab and the screen on the drawing.
+    // The screen on the drawing says what it is.
     let named = app.texts().into_iter().filter(|text| text == "OLED");
-    assert_eq!(named.count(), 2);
+    assert_eq!(named.count(), 1);
     assert_eq!(app.clickables("W"), []);
     // The two tabs, the device and Settings, two modes, the field and the strip of
     // the color, its code and parts, nine ready colors, the brightness with a field
@@ -3294,7 +3299,7 @@ fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
 fn keyboard_screen_shows_the_picture_of_its_own_keyboard_only() {
     let keyboard = apex_pro();
     let mut app = TestApp::new(vec![keyboard.clone()]);
-    app.click(app.strings().oled);
+    app.click(app.strings().display);
     let dark = app.painted().calls().len();
     let picture = |device| {
         let mut dots = Box::new([0; OLED_BITMAP_LEN]);
@@ -3316,7 +3321,7 @@ fn keyboard_without_a_layout_has_no_drawing() {
     let strings = app.strings();
 
     assert!(app.shows(strings.lighting) && !app.shows("Esc"));
-    app.click(strings.oled);
+    app.click(strings.display);
     assert!(app.shows(strings.oled_live_stats));
 }
 

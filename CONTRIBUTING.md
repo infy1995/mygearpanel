@@ -88,13 +88,13 @@ crates/
     src/devices.rs      the device worker: the thread that talks to devices
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/keyboard_page.rs  the settings of the selected keyboard (Lighting and
-                        OLED tabs)
+                        Display tabs, and the Device tab with the debounce level)
     src/stored_light_page.rs  the Lighting tab of a keyboard that computes its
                         effects itself
     src/keys_page.rs    the Keys tab, drawn from a view of the keys; programmed_keys.rs
                         makes it for a keyboard that stores what they do,
                         controlled_keys.rs for one that MyGearPanel controls
-    src/typing_page.rs  the Typing tab: pairs of keys and the debounce level
+    src/snap_tap_page.rs  the Snap Tap tab: pairs of keys of which not both work
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
     src/sample.rs       sample devices in named states: screenshots and tests
     src/simulated.rs    simulated mice for the device worker (`--sample-devices`)

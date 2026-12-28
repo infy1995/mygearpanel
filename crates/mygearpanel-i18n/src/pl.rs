@@ -45,11 +45,11 @@ pub(crate) const PL: Strings = Strings {
     sleep_help: "Gdy nic nie piszesz przez ten czas, klawiatura gasi światło i zasypia. Budzi ją \
                  dowolny klawisz. Nowy czas liczy się od następnego naciśnięcia klawisza.",
     sleep_never_hint: "Bez usypiania bateria szybciej się rozładuje.",
-    typing: "Pisanie",
-    key_pairs: "Pary klawiszy",
-    key_pairs_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
-                     żaden. W grach pozwala to szybciej zmienić kierunek. Gdzie indziej nazywa \
-                     się to Snap Tap albo SOCD. Kliknij dwa klawisze, żeby je połączyć, albo \
+    snap_tap: "Snap Tap",
+    snap_tap_title: "Snap Tap (SOCD)",
+    snap_tap_help: "Gdy trzymasz oba klawisze pary, klawiatura wysyła tylko jeden z nich albo \
+                     żaden. W grach pozwala to szybciej zmienić kierunek. Inni \
+                     nazywają to SOCD. Kliknij dwa klawisze, żeby je połączyć, albo \
                      klawisz z kropką, żeby zmienić jego parę.",
     no_key_pairs: "Nie ma jeszcze par",
     key_pair,
@@ -75,8 +75,8 @@ pub(crate) const PL: Strings = Strings {
                             klawiaturę.",
     pair_stored_in_part: "Ta para zapisała się tylko częściowo. Rozłącz klawisze i połącz je \
                           jeszcze raz.",
-    pairs_are_off: "Pary są wyłączone na klawiaturze. Fabrycznie włącza je Fn+S.",
-    pairs_may_be_off: "Nie działa? Fabrycznie pary włącza i wyłącza Fn+S.",
+    pairs_are_off: "Snap Tap jest wyłączony na klawiaturze. Fabrycznie włącza go Fn+S.",
+    pairs_may_be_off: "Nie działa? Fabrycznie Snap Tap włącza i wyłącza Fn+S.",
     left_key,
     right_key,
     debounce: "Filtr drgań",
@@ -193,7 +193,7 @@ pub(crate) const PL: Strings = Strings {
     setting_debounce: "filtr drgań",
     setting_stored_light: "efekt podświetlenia",
     setting_key_colors: "kolory klawiszy",
-    setting_key_pairs: "pary klawiszy",
+    setting_snap_tap: "Snap Tap",
     setting_all: "wszystkie ustawienia",
     failure_apply,
     failure_of_device,
@@ -344,7 +344,7 @@ pub(crate) const PL: Strings = Strings {
     charge_notice_at,
     charged_title: "Możesz już odłączyć kabel",
     charged_line,
-    oled: "OLED",
+    display: "Ekran",
     oled_display: "Ekran OLED",
     oled_live_stats: "Pokazuj zegar, baterię i obciążenie na ekranie",
     oled_refresh_interval: "Częstotliwość odświeżania",
@@ -413,12 +413,12 @@ pub(crate) const PL: Strings = Strings {
     function_connect_again: "Połącz ponownie",
     function_lock_windows: "Blokada Windows",
     function_lock_command: "Blokada dla Maców",
-    function_pairs: "Pary wł./wył.",
+    function_snap_tap: "Snap Tap wł./wył.",
     function_maker_page: "Strona producenta",
     layer_plain: "Bez Fn",
     layer_with_fn: "Z Fn",
     stored_keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić. Klawiatura to zapamiętuje, więc działa to też bez MyGearPanel i na innym komputerze. Kropka oznacza klawisze, które robią coś innego niż zwykle.",
-    stored_keys_pairs_hint: "Klawisze z pary nie mają kropki: znajdziesz je w zakładce „Pisanie”.",
+    stored_keys_snap_tap_hint: "Klawisze z pary nie mają kropki: znajdziesz je w zakładce „Snap Tap”.",
     stored_keys_fn_hint: "„Z Fn” pokazuje, co robią klawisze, gdy trzymasz Fn.",
     pick_a_stored_key: "Kliknij klawisz, aby zmienić, co robi.",
     shortcuts_with_fn: "Skróty z Fn",
@@ -428,7 +428,7 @@ pub(crate) const PL: Strings = Strings {
     no_shortcut: "bez skrótu",
     cannot_be_changed: "Klawiatura nie pozwala tego zmienić.",
     key_is_in_pair: "Ten klawisz jest w parze. Najpierw ją rozłącz.",
-    open_typing: "Otwórz „Pisanie”",
+    open_snap_tap: "Otwórz „Snap Tap”",
     open_keys: "Otwórz „Klawisze”",
     work_unknown: "Coś ustawionego w innym programie",
     unknown_work_is_lost: "Jeśli to zmienisz, MyGearPanel nie przywróci obecnego działania.",
@@ -438,7 +438,7 @@ pub(crate) const PL: Strings = Strings {
     turn_reset_off: "Wyłącz reset",
     lock_may_stay_on: "Jeśli zmienisz to przy włączonej blokadzie, klawisz Windows nie zadziała, dopóki nie naciśniesz innego klawisza z tą funkcją.",
     command_lock_may_stay_on: "Jeśli zmienisz to przy włączonej blokadzie, klawisz Command nie zadziała, dopóki nie naciśniesz znowu klawisza z tą funkcją.",
-    pairs_may_stay_off: "Jeśli zmienisz to przy wyłączonych parach, nie zadziałają, dopóki nie naciśniesz innego klawisza z tą funkcją.",
+    pairs_may_stay_off: "Jeśli zmienisz to przy wyłączonym Snap Tap, nie zadziała, dopóki nie naciśniesz innego klawisza z tą funkcją.",
     stored_keys_not_read: "Klawisze nie są jeszcze odczytane.",
     stored_keys_not_read_open_again: "Klawisze nie są jeszcze odczytane. Jeśli się nie pojawią, otwórz tę zakładkę jeszcze raz.",
     stored_keys_not_read_asleep: "Klawisze nie są jeszcze odczytane. Naciśnij klawisz, żeby obudzić klawiaturę.",

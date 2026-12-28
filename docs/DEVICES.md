@@ -47,7 +47,7 @@ preset overwrites the equalizer in the headset, so MyGearPanel saves your own cu
 them: [protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
-"OLED" what MyGearPanel drew last on the small screen. The keyboard does not report the
+"Display" what MyGearPanel drew last on the small screen. The keyboard does not report the
 colors of its own lighting, so the drawing is not lit while that is chosen.
 
 ### Turtle Beach
@@ -172,7 +172,7 @@ effects. Going from one to the other changes nothing on the keyboard: it shows i
 you choose one or click "Turn on", and an effect when you choose that. The colors stay stored
 while an effect runs.
 
-The tab "Typing" has the pairs of keys, elsewhere called Snap Tap or SOCD. While both keys of a
+The tab "Snap Tap" has pairs of keys; others call this SOCD. While both keys of a
 pair are held, only the one pressed last works, always the same one, or neither. Click two keys
 on the drawing and choose which; the choice is stored in the keyboard. It has room for 40 pairs,
 and a key can be in one. Fn, the four keys above the number pad and a key that does something
@@ -180,14 +180,14 @@ else cannot be paired. Fn+S, unless you change it, switches all pairs off and on
 that only at that moment, so until then the page does not know it. Some games and tournaments
 forbid such pairs. The pairs are read when the tab is opened.
 
-The same tab has the debounce level: a worn switch can report one press twice, and a higher
+The tab "Device" has the debounce level: a worn switch can report one press twice, and a higher
 level is meant to filter that. What the five levels do exactly is not known, and on quick taps
 no difference between them could be measured.
 
 The tab "Keys" changes what a key does, by itself ("Without Fn") and while Fn is held ("With Fn"):
 another key or a shortcut with the left Ctrl, Shift, Alt and Windows keys, a media key, a button
 or the wheel of a mouse, a function of the keyboard (brighter, next effect, lights off, battery,
-Bluetooth 1 to 3, Windows lock, pairs on or off), or nothing. The keyboard stores it, so it works
+Bluetooth 1 to 3, Windows lock, Snap Tap on or off), or nothing. The keyboard stores it, so it works
 without MyGearPanel too. With Fn, the drawing shows all shortcuts with a list below it ("All
 shortcuts" goes back to it from a picked key), and
 "Default" brings a shortcut of the factory back. What cannot be changed: Fn, F1 to F12 with Fn,

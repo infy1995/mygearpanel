@@ -167,7 +167,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::TakeControl => strings.failure_take_control.to_owned(),
         FailedAction::Save => strings.failure_save.to_owned(),
         FailedAction::ChangeKeyColors => (strings.failure_apply)(strings.setting_key_colors),
-        FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_key_pairs),
+        FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_snap_tap),
         FailedAction::ChangeStoredKey => strings.failure_change_key.to_owned(),
     };
     let reason = match failure.reason {
@@ -422,8 +422,8 @@ mod tests {
             (
                 FailedAction::ChangeKeyPair,
                 None,
-                "key pairs",
-                "pary klawiszy",
+                "Snap Tap pair",
+                "Snap Tap",
             ),
         ] {
             let failure = DeviceFailure {
@@ -494,12 +494,12 @@ mod tests {
 
         assert_eq!(
             text(Language::English),
-            "Could not change the key pairs. The keys were changed meanwhile, so nothing was \
+            "Could not change the Snap Tap pair. The keys were changed meanwhile, so nothing was \
              stored. Try again."
         );
         assert_eq!(
             text(Language::Polish),
-            "Nie udało się zmienić ustawienia „pary klawiszy”. Klawisze zmieniły się w \
+            "Nie udało się zmienić ustawienia „Snap Tap”. Klawisze zmieniły się w \
              międzyczasie, więc nic nie zapisano. Spróbuj jeszcze raz."
         );
     }

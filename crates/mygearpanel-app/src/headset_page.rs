@@ -193,8 +193,8 @@ pub(crate) fn tab(
         DeviceTab::Sensor
         | DeviceTab::Lighting
         | DeviceTab::Keys
-        | DeviceTab::Typing
-        | DeviceTab::Oled
+        | DeviceTab::SnapTap
+        | DeviceTab::Display
         | DeviceTab::Battery => Vec::new(),
     };
     device_page(

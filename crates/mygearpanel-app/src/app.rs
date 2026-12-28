@@ -57,10 +57,10 @@ use crate::programmed_keys::{ProgrammedKeys, press_with};
 use crate::selection::{DrawingMsg, Selection};
 use crate::setting_rows::warning;
 use crate::settings_store::DeviceKey;
+use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
 use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
 use crate::stored_works::{ShownWorks, stored_keys_of, usage_of};
-use crate::typing_page::{self, TypingState};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
 /// The name of the app, the same in every language.
@@ -97,10 +97,10 @@ pub enum DeviceTab {
     Lighting,
     /// The G keys and the control wheel of a keyboard.
     Keys,
-    /// What helps to type and to play: pairs of keys and the debounce of the keys.
-    Typing,
+    /// The pairs of keys of a keyboard of which not both work.
+    SnapTap,
     /// Monochrome OLED display.
-    Oled,
+    Display,
     /// What the wearer of a headset hears.
     Sound,
     /// The microphone of a headset.
@@ -656,7 +656,7 @@ pub enum HelpTopic {
     /// How a macro plays.
     Macro,
     /// The pairs of keys of a keyboard.
-    KeyPairs,
+    SnapTap,
     /// How a keyboard filters double presses.
     Debounce,
     /// Picking keys on the drawing of a keyboard.
@@ -1108,7 +1108,7 @@ pub fn on_taskbar(model: &Model) -> BTreeSet<DeviceKey> {
 /// for the device worker: its tab is open and its layout is known.
 #[must_use]
 pub fn oled_in_view(model: &Model) -> Option<DeviceKey> {
-    let view = tab_in_view(model, DeviceTab::Oled)?;
+    let view = tab_in_view(model, DeviceTab::Display)?;
     view.layout.map(|_| view.key)
 }
 
@@ -1132,8 +1132,8 @@ pub fn stored_light_in_view(model: &Model) -> Option<DeviceKey> {
 /// the user is at this window: reading them keeps the keyboard awake.
 #[must_use]
 pub fn key_pairs_in_view(model: &Model) -> Option<DeviceKey> {
-    let view = tab_in_view(model, DeviceTab::Typing)?;
-    (typing_page::pairs_layout(view).is_some() && is_typed_here(model)).then_some(view.key)
+    let view = tab_in_view(model, DeviceTab::SnapTap)?;
+    (snap_tap_page::pairs_layout(view).is_some() && is_typed_here(model)).then_some(view.key)
 }
 
 /// Returns the keyboard whose stored keys the page shows, and their layer, for the device
@@ -1524,7 +1524,7 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
         views.iter().any(|view| {
             view.key == key
                 && view.connection.is_some()
-                && typing_page::debounce(view) != Some(expected)
+                && keyboard_page::debounce(view) != Some(expected)
         })
     });
     model.pending_stored_light.retain(|&(key, expected)| {
@@ -2053,7 +2053,7 @@ fn shown_debounce(model: &Model, view: &DeviceView) -> Option<DebounceLevel> {
     let asked = asked.find(|(key, _)| *key == view.key);
     asked
         .map(|&(_, level)| level)
-        .or_else(|| typing_page::debounce(view))
+        .or_else(|| keyboard_page::debounce(view))
 }
 
 /// Shows `picture` as what MyGearPanel drew last on the OLED display.
@@ -2448,7 +2448,7 @@ fn open_device_tab(model: &mut Model, tab: DeviceTab) -> Effect {
 
 /// Shows the pair of `keys` on its tab.
 fn open_pair(model: &mut Model, keys: [PartId; 2]) -> Effect {
-    let effect = open_device_tab(model, DeviceTab::Typing);
+    let effect = open_device_tab(model, DeviceTab::SnapTap);
     model.pair_pick.pick_pair(keys);
     follow_pairs(model);
     effect
@@ -2473,7 +2473,7 @@ fn pick_pair(model: &mut Model, msg: &PairsMsg) -> Effect {
         return Effect::None;
     };
     let (Some(layout), Some(pairs)) = (
-        typing_page::pairs_layout(view),
+        snap_tap_page::pairs_layout(view),
         shown_key_pairs(model, view),
     ) else {
         return Effect::None;
@@ -2637,8 +2637,8 @@ const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
         DeviceTab::Sensor => strings.sensor,
         DeviceTab::Lighting => strings.lighting,
         DeviceTab::Keys => strings.keys,
-        DeviceTab::Typing => strings.typing,
-        DeviceTab::Oled => strings.oled,
+        DeviceTab::SnapTap => strings.snap_tap,
+        DeviceTab::Display => strings.display,
         DeviceTab::Sound => strings.sound,
         DeviceTab::Microphone => strings.microphone,
         DeviceTab::Controls => strings.controls,
@@ -2658,11 +2658,11 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
     if view.control.is_some_and(|can| can.keys) || stored_keys_of(view).is_some() {
         tabs.push(DeviceTab::Keys);
     }
-    if typing_page::has_typing_tab(view) {
-        tabs.push(DeviceTab::Typing);
+    if snap_tap_page::has_snap_tap_tab(view) {
+        tabs.push(DeviceTab::SnapTap);
     }
     if view.capabilities.oled.is_some() {
-        tabs.push(DeviceTab::Oled);
+        tabs.push(DeviceTab::Display);
     }
     if keyboard_page::has_device_tab(view) {
         tabs.push(DeviceTab::Device);
@@ -3019,20 +3019,20 @@ fn tab_content(
             let editor = &model.key_editor;
             keys_page::keys_tab(view, layout, &keys.view(), editor, keyboard, strings)
         }
-        DeviceTab::Typing => {
-            let state = TypingState {
+        DeviceTab::SnapTap => {
+            let state = SnapTapState {
                 pairs: shown_key_pairs(model, view),
                 pick: model.pair_pick,
-                debounce: shown_debounce(model, view),
             };
-            typing_page::typing_tab(view, &state, keyboard, strings)
+            snap_tap_page::snap_tap_tab(view, &state, keyboard, strings)
         }
         DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
             let is_controlled = control.map(|control| control.enabled);
             let sleep = shown_sleep(model, view);
-            keyboard_page::device_tab(view, is_controlled, sleep, keyboard, strings)
+            let debounce = shown_debounce(model, view);
+            keyboard_page::device_tab(view, is_controlled, sleep, debounce, keyboard, strings)
         }
-        DeviceTab::Oled => {
+        DeviceTab::Display => {
             let oled = model.preferences.oled_config(view.key);
             let picture = model.oled_picture.as_ref();
             let picture = picture.filter(|picture| picture.device == view.key);
@@ -4357,13 +4357,13 @@ mod tests {
 
     #[test]
     fn key_pairs_are_in_view_only_while_their_tab_is_seen() {
-        let state = crate::sample::SampleState::KeyboardTyping;
+        let state = crate::sample::SampleState::KeyboardSnapTap;
         let keyboard = crate::sample::devices_in(state).remove(0);
         let key = keyboard.key;
         let tabs = device_tabs(&keyboard);
         let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
         let mut model = model_with(keyboard.clone());
-        model.selected_tab = tab(DeviceTab::Typing);
+        model.selected_tab = tab(DeviceTab::SnapTap);
         assert_eq!(key_pairs_in_view(&model), None, "the window starts hidden");
 
         update(&mut model, Msg::WindowVisible(true));
@@ -4376,7 +4376,7 @@ mod tests {
         // A keyboard with only a debounce level has nothing to read there.
         let mut without = keyboard;
         without.capabilities.key_pairs = None;
-        update(&mut model, Msg::SelectTab(tab(DeviceTab::Typing)));
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::SnapTap)));
         update(&mut model, Msg::DevicesChanged(vec![without]));
         assert_eq!(key_pairs_in_view(&model), None);
     }
@@ -4417,7 +4417,7 @@ mod tests {
         let tabs = device_tabs(&keyboard);
         let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
         let mut model = model_with(keyboard.clone());
-        model.selected_tab = tab(DeviceTab::Oled);
+        model.selected_tab = tab(DeviceTab::Display);
         assert_eq!(oled_in_view(&model), None, "the window starts hidden");
 
         update(&mut model, Msg::WindowVisible(true));
@@ -4425,12 +4425,12 @@ mod tests {
         update(&mut model, Msg::SelectTab(tab(DeviceTab::Lighting)));
         assert_eq!(oled_in_view(&model), None);
         assert_eq!(shown(&model), Shown::Device(key), "the page is still shown");
-        update(&mut model, Msg::SelectTab(tab(DeviceTab::Oled)));
+        update(&mut model, Msg::SelectTab(tab(DeviceTab::Display)));
         assert_eq!(oled_in_view(&model), Some(key));
         update(&mut model, Msg::ShowPage(Page::Settings));
         assert_eq!(oled_in_view(&model), None);
         update(&mut model, Msg::SelectDevice(0));
-        model.selected_tab = tab(DeviceTab::Oled);
+        model.selected_tab = tab(DeviceTab::Display);
         assert_eq!(oled_in_view(&model), Some(key));
 
         // Without a layout the tab has no drawing.
@@ -5578,17 +5578,17 @@ mod tests {
         update(&mut model, Msg::DevicesChanged(without_lighting.clone()));
         let oled = device_tabs(&without_lighting[0])
             .iter()
-            .position(|&tab| tab == DeviceTab::Oled);
+            .position(|&tab| tab == DeviceTab::Display);
         update(&mut model, Msg::SelectTab(oled.unwrap()));
 
         update(&mut model, Msg::DevicesChanged(with_all.clone()));
 
-        assert_ne!(device_tabs(&with_all[0])[0], DeviceTab::Oled);
-        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
+        assert_ne!(device_tabs(&with_all[0])[0], DeviceTab::Display);
+        assert_eq!(open_tab(&model), Some(DeviceTab::Display));
 
         update(&mut model, Msg::DevicesChanged(without_lighting));
 
-        assert_eq!(open_tab(&model), Some(DeviceTab::Oled));
+        assert_eq!(open_tab(&model), Some(DeviceTab::Display));
     }
 
     #[test]
@@ -5719,13 +5719,13 @@ mod tests {
 
         assert_eq!(
             device_tabs(&keyboard),
-            vec![DeviceTab::Lighting, DeviceTab::Oled]
+            vec![DeviceTab::Lighting, DeviceTab::Display]
         );
 
         keyboard.supported.push(SettingKind::PollingRate);
         assert_eq!(
             device_tabs(&keyboard),
-            vec![DeviceTab::Lighting, DeviceTab::Oled, DeviceTab::Device]
+            vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
         );
 
         // The sleep time alone is enough for the tab.
@@ -5734,12 +5734,12 @@ mod tests {
         assert!(keyboard_page::has_device_tab(&keyboard));
         assert_eq!(
             device_tabs(&keyboard),
-            vec![DeviceTab::Lighting, DeviceTab::Oled, DeviceTab::Device]
+            vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
         );
 
         keyboard.supported.clear();
         keyboard.capabilities.lighting = None;
-        assert_eq!(device_tabs(&keyboard), vec![DeviceTab::Oled]);
+        assert_eq!(device_tabs(&keyboard), vec![DeviceTab::Display]);
     }
 
     #[test]

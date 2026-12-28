@@ -118,7 +118,7 @@ impl ProgrammedKeys<'_> {
         let mut help = strings.stored_keys_hint.to_owned();
         let has_pairs = self.device.capabilities.key_pairs.is_some();
         let more = [
-            has_pairs.then_some(strings.stored_keys_pairs_hint),
+            has_pairs.then_some(strings.stored_keys_snap_tap_hint),
             self.spec
                 .has_fn_layer
                 .then_some(strings.stored_keys_fn_hint),
@@ -192,7 +192,7 @@ impl ProgrammedKeys<'_> {
         let rows = match works.stored(part.id) {
             StoredWork::Paired(partner) => vec![KeyRow::Link {
                 text: strings.key_is_in_pair,
-                name: strings.open_typing,
+                name: strings.open_snap_tap,
                 msg: Msg::Keys(KeysMsg::OpenPair([part.id, partner])),
             }],
             StoredWork::Reset => {

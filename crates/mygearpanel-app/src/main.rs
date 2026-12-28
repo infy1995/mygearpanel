@@ -30,8 +30,8 @@
 //!   `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
 //!   `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
 //!   `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-//!   `keyboard-typing`, `keyboard-typing-new-pair`, `keyboard-typing-not-read`,
-//!   `keyboard-typing-pairs-off`)
+//!   `keyboard-snap-tap`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
+//!   `keyboard-snap-tap-off`)
 //!   instead of the connected devices;
 //!   without it, run the app with simulated mice (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
