@@ -236,8 +236,8 @@ pub fn plan_change(
         Wanted::Macro(played) => played,
     };
 
-    let (contents, play) = played.to_stored().map_err(Refusal::NotStorable)?;
-    if !was_cleared && let Some(after) = with_same_events(slots, now, played, &contents) {
+    let (contents, play) = played.to_stored(&room).map_err(Refusal::NotStorable)?;
+    if !was_cleared && let Some(after) = with_same_events(&room, slots, now, played, &contents) {
         let wanted = macro_of(now).map(|id| KeyWork::Macro { id, play });
         return Ok(Plan {
             journal: journal(after, wanted),
@@ -378,8 +378,10 @@ fn write_again(spec: &StoredKeysSpec, slot: &OwnMacro, work: StoredWork) -> Opti
 }
 
 /// Returns `slots` with `played` in place of the macro of a key that does `now`, if the
-/// keyboard stores the same `contents` for both: then only the way it is played changes.
+/// keyboard with this `room` stores the same `contents` for both: then only the way it is
+/// played changes.
 fn with_same_events(
+    room: &MacroSpec,
     slots: &[OwnMacro],
     now: StoredWork,
     played: &Macro,
@@ -388,7 +390,7 @@ fn with_same_events(
     let id = macro_of(now)?;
     let mut after = slots.to_vec();
     let slot = after.iter_mut().find(|slot| slot.id == id)?;
-    let (stored, _) = slot.played.to_stored().ok()?;
+    let (stored, _) = slot.played.to_stored(room).ok()?;
     slot.played = played.clone();
     (stored == *contents).then_some(after)
 }
@@ -400,7 +402,7 @@ fn make_room(
     mut kept: Vec<OwnMacro>,
     len: usize,
 ) -> Result<(Vec<OwnMacro>, usize), Refusal> {
-    let lens: BTreeMap<MacroId, usize> = to_slots(&kept)
+    let lens: BTreeMap<MacroId, usize> = to_slots(&kept, room)
         .iter()
         .map(|slot| (slot.id, room.len_of(&slot.contents)))
         .collect();
@@ -445,7 +447,9 @@ pub fn as_played(played: &Macro, play: MacroPlay) -> Macro {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::{KeyWorkKind, MediaKey, PlayCount};
+    use std::time::Duration;
+
+    use mygearpanel_core::{KeyWorkKind, MacroMode, MediaKey, PlayCount};
 
     use super::*;
 
@@ -473,6 +477,15 @@ mod tests {
             count: 5,
             bytes_per_macro: 4,
             bytes_per_event: 4,
+            modes: &[
+                MacroMode::Once,
+                MacroMode::Times,
+                MacroMode::UntilPressed,
+                MacroMode::Held,
+            ],
+            longest_pause: Duration::from_secs(60),
+            pause_between_plays: Duration::from_millis(12),
+            stops_when_read: true,
         }),
     };
 
@@ -737,7 +750,7 @@ mod tests {
                 HOME,
                 default,
                 Wanted::Macro(taps("while_held", 1)),
-                Refusal::NotStorable(NotStorable::WhileHeld),
+                Refusal::NotStorable(NotStorable::Mode),
             ),
         ] {
             assert_eq!(ask(&keyboard, part, seen, wanted), Err(refusal), "{part:?}");

@@ -10,12 +10,12 @@ use mygearpanel_ui::theme::Glyph;
 use crate::app::Msg;
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, code_of, key_parts};
+use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
-use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey, PickedPress};
-use crate::macro_line::MacroLine;
-use crate::macros::{Macro, MacroReplay, PlayMode};
+use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
+use crate::macro_rows::{macro_line, picked_press};
+use crate::macros::{MacroReplay, PlayMode};
 
 /// How many functions of the wheel or of a key stand in one row.
 const WHEEL_COLUMNS: usize = 4;
@@ -60,6 +60,7 @@ impl ControlledKeys<'_> {
         let tallest = [ActionKind::Press, ActionKind::Macro, ActionKind::Keyboard]
             .map(|kind| self.key_rows(PartId(0), kind, self.can_lock()));
         KeysView {
+            can_pick: self.device.connection.is_some(),
             can_change: self.device.connection.is_some(),
             is_recording: self.is_recording,
             marked: changed.map(|part| part.id).collect(),
@@ -68,6 +69,7 @@ impl ControlledKeys<'_> {
             layer: None,
             faces: BTreeMap::new(),
             picked: picked.map(|part| self.picked(part)),
+            problem: None,
             tallest: tallest.into(),
         }
     }
@@ -275,21 +277,25 @@ impl ControlledKeys<'_> {
     /// Returns the macro of `part` and how it plays.
     fn macro_row(&self, part: PartId) -> KeyRow {
         let played = self.control.macros.get(&part);
-        let line = played.map_or_default(|played| macro_line(played, self.layout));
-        let is_there = |press: &usize| line.key_of(*press).is_some();
-        let press = self.editor.press().filter(is_there);
-        let picked = press.map(|index| PickedPress {
-            index,
-            times: played.and_then(|played| played.press_times(index)),
-        });
+        // Only the device worker knows what is being recorded.
+        let shown = played.filter(|_| !self.is_recording);
+        let line = shown.map_or_default(|played| macro_line(played, self.layout));
+        let picked = shown.and_then(|played| picked_press(played, &line, self.editor.press()));
+        let strings = self.strings;
         KeyRow::Macro {
             line,
             replay: self.replay_of(part),
             picked,
             mode: played.map_or_default(|played| played.mode),
-            modes: &PlayMode::ALL,
-            modes_help: self.strings.macro_help,
+            modes: PlayMode::ALL.to_vec(),
+            modes_help: [
+                strings.macro_hold_help,
+                strings.macro_times_help,
+                strings.macro_games_help,
+            ]
+            .join("\n"),
             pauses: played.map_or_default(|played| played.pauses),
+            can_record: true,
         }
     }
 
@@ -325,15 +331,6 @@ fn kind_of(own: Option<KeyAction>) -> ActionKind {
         Some(KeyAction::Function(_)) => ActionKind::Keyboard,
         Some(KeyAction::Nothing) => ActionKind::Nothing,
     }
-}
-
-/// Returns what `recorded` presses and when, with the keys of `layout`.
-fn macro_line(recorded: &Macro, layout: &KeyboardLayout) -> MacroLine {
-    let presses = recorded.presses().into_iter();
-    MacroLine::new(presses.map(|press| (press.code, press.time)), |&code| {
-        let part = key_parts(layout).find(|part| code_of(part.id) == Some(code));
-        (KeyPress::new(code).name(layout), part.map(|part| part.id))
-    })
 }
 
 const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'static str {

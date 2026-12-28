@@ -306,9 +306,8 @@ pub enum Command {
         change: KeyChange,
     },
     /// Change the macros that a keyboard stores ([`Device::set_macros`]). That takes seconds,
-    /// and no key of that keyboard is changed meanwhile. The answer is the next
-    /// [`DeviceView::macros`]: when nothing is being changed any more, it tells whose they
-    /// are, and what went wrong.
+    /// and no key of that keyboard is changed meanwhile. [`DeviceView::macros`] then tells
+    /// whose they are, and what went wrong; [`Msg::MacroTaskOver`] follows.
     ChangeMacros {
         /// The keyboard.
         device: DeviceKey,

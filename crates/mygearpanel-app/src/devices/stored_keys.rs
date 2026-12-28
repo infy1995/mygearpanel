@@ -18,15 +18,21 @@ pub(super) fn work_after(wanted: Option<KeyWork>) -> StoredWork {
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
-    /// Takes over of which keyboard and layer the page shows now what the keys do.
+    /// Takes over of which keyboard and layer the page shows now what the keys do. If it is
+    /// told once more, what could not be read is read again.
     pub(super) fn set_stored_keys_in_view(&mut self, shown: Option<(DeviceKey, KeyLayer)>) {
         let macros_before = self.table_in_view(Table::Macros);
         self.stored_keys_in_view = shown;
         for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
             self.follow_table_view(Table::Keys(layer));
         }
+        let macros_now = self.table_in_view(Table::Macros);
+        let mut slots = self.slots.iter();
+        let has_failed = slots.any(|slot| {
+            Some(slot.key) == macros_now && slot.table_misses.contains_key(&Table::Macros)
+        });
         // They belong to both layers, and reading them stops one that plays.
-        if self.table_in_view(Table::Macros) != macros_before {
+        if macros_now != macros_before || has_failed {
             self.follow_table_view(Table::Macros);
         }
     }

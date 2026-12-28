@@ -994,10 +994,13 @@ pub struct Strings {
     /// How a macro plays: as often as the field beside it says, 2 to 255 times, or until
     /// its key is pressed again: "Several times".
     pub macro_times: &'static str,
-    /// Behind the help button beside [`Self::macro_playback`]: what
-    /// [`Self::macro_hold`] and [`Self::macro_times`] do, which it names, and that some
-    /// games have rules against macros.
-    pub macro_help: &'static str,
+    /// Behind the help button beside [`Self::macro_playback`]: what [`Self::macro_hold`]
+    /// does, which it names.
+    pub macro_hold_help: &'static str,
+    /// In the same place: what [`Self::macro_times`] does, which it names.
+    pub macro_times_help: &'static str,
+    /// In the same place: some games have rules against macros.
+    pub macro_games_help: &'static str,
     /// Name of the time between the keys of a macro: "Pauses".
     pub macro_pauses: &'static str,
     /// The pauses of a macro: "As recorded".
@@ -1018,6 +1021,102 @@ pub struct Strings {
     pub macro_pause_after: &'static str,
     /// Button that takes one press of a key out of a macro: "Remove".
     pub macro_remove: &'static str,
+    /// Name of the bar with how much of the room for macros in a keyboard is used: "Space".
+    pub macro_space: &'static str,
+    /// Button that stores a macro in the keyboard: "Save in the keyboard".
+    pub save_macro: &'static str,
+    /// Beside [`Self::save_macro`], for a macro that only MyGearPanel has.
+    pub macro_not_saved: &'static str,
+    /// While a macro or other work of a key that plays one is stored, which takes seconds.
+    /// Nothing can be changed meanwhile.
+    pub macros_saving: &'static str,
+    /// While a change of the macros that broke off is finished.
+    pub macros_finishing: &'static str,
+    /// While all macros of a keyboard are removed.
+    pub macros_removing: &'static str,
+    /// Beside [`Self::save_macro`], for a macro that does not fit. Says what helps.
+    pub macro_too_long: &'static str,
+    /// In the same place when not even one key can be recorded.
+    pub macros_are_full: &'static str,
+    /// In the same place when the user took every key out of a macro that the keyboard still
+    /// has. Names [`Self::key_default`].
+    pub macro_without_keys: &'static str,
+    /// Why a recording ended: there is no room for more keys.
+    pub recording_was_full: &'static str,
+    /// Why a recording ended: it took one minute.
+    pub recording_was_long: &'static str,
+    /// Why a recording ended: the user went to another window.
+    pub recording_lost_window: &'static str,
+    /// Why a recording ended: the page showed something else.
+    pub recording_was_left: &'static str,
+    /// A macro was not stored. The reason follows.
+    pub macro_not_stored: &'static str,
+    /// A change of all macros did not work. The reason follows.
+    pub macros_not_changed: &'static str,
+    /// Why a macro was not stored: a key in it.
+    pub macro_unknown_key: &'static str,
+    /// Why a macro was not stored: the file that must be written first.
+    pub macro_no_copy: &'static str,
+    /// After a macro was not stored: the key was already made free for it.
+    pub key_does_nothing_now: &'static str,
+    /// What a key does that plays a macro which the keyboard does not have: "Missing macro".
+    pub macro_is_missing: &'static str,
+    /// What such a key does. What helps follows.
+    pub missing_macro_plays_all: &'static str,
+    /// What helps then if MyGearPanel still knows the macro. Names [`Self::key_default`].
+    pub save_macro_again: &'static str,
+    /// What helps then if it does not.
+    pub record_macro_again: &'static str,
+    /// What a key does that plays a macro of another program.
+    pub foreign_macro: &'static str,
+    /// Title above [`Self::foreign_macros_text`].
+    pub foreign_macros: &'static str,
+    /// Why no macro can be stored: another program has stored some.
+    pub foreign_macros_text: &'static str,
+    /// Button that asks [`Self::ask_remove_macros`]: "Remove all macros".
+    pub remove_all_macros: &'static str,
+    /// The question before all macros are removed.
+    pub ask_remove_macros: &'static str,
+    /// Button that answers it: "Remove for good".
+    pub remove_for_good: &'static str,
+    /// Title above [`Self::macros_unreadable_text`].
+    pub macros_unreadable: &'static str,
+    /// Why no macro can be shown or stored: they were not read.
+    pub macros_unreadable_text: &'static str,
+    /// In place of the macro of a key before the macros were read.
+    pub macros_not_read: &'static str,
+    /// In place of what is known of the macros while the keyboard is not connected and they
+    /// may have changed since they were read.
+    pub macros_read_when_back: &'static str,
+    /// Title above the texts about a change of the macros that broke off.
+    pub macros_unfinished: &'static str,
+    /// What a change that broke off means, and what helps. Names [`Self::finish_macros`].
+    pub macros_unfinished_text: &'static str,
+    /// Button that finishes it: "Finish the change".
+    pub finish_macros: &'static str,
+    /// The same when all macros were to be removed. Names [`Self::finish_removal`].
+    pub removal_unfinished_text: &'static str,
+    /// Button that finishes that: "Finish removing".
+    pub finish_removal: &'static str,
+    /// The same when somebody else has changed the keyboard since then, so only removing all
+    /// macros helps.
+    pub macros_unclear_text: &'static str,
+    /// On the tab with the pairs of keys, after a change of the macros broke off.
+    pub keys_wait_for_macros: &'static str,
+    /// Behind the help button beside [`Self::macro_playback`], for a keyboard that stores its
+    /// macros: who plays them.
+    pub stored_macro_help: &'static str,
+    /// In the same place: how long a macro lasts that is not in the keyboard.
+    pub macro_draft_help: &'static str,
+    /// In the same place: what stops a macro.
+    pub macro_stops_help: &'static str,
+    /// In the same place: what cannot and should not be recorded.
+    pub macro_keys_help: &'static str,
+    /// How many of the bytes for macros are used, of how many there are: "236 of 512 bytes".
+    pub macro_bytes: fn(usize, usize) -> String,
+    /// In the same place as [`Self::stored_macro_help`]: the milliseconds between two plays
+    /// of a macro that plays over and over.
+    pub macro_restart_help: fn(u32) -> String,
     /// Button that chooses the key of a shortcut on the drawing.
     pub choose_key: &'static str,
     /// Button that gives up what was started: "Cancel".

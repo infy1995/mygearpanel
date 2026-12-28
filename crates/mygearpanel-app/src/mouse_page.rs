@@ -170,7 +170,12 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_snap_tap),
         FailedAction::ChangeStoredKey => strings.failure_change_key.to_owned(),
     };
-    let reason = match failure.reason {
+    format!("{action} {}", reason_text(failure.reason, strings))
+}
+
+/// Returns the sentence about `reason`.
+pub(crate) const fn reason_text(reason: FailureReason, strings: &Strings) -> &'static str {
+    match reason {
         FailureReason::NotConnected => strings.reason_not_connected,
         FailureReason::TimedOut => strings.reason_timed_out,
         FailureReason::InvalidValue => strings.reason_invalid_value,
@@ -179,8 +184,7 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailureReason::Transport => strings.reason_transport,
         FailureReason::NoBackup => strings.reason_no_backup,
         FailureReason::ChangedMeanwhile => strings.reason_changed_meanwhile,
-    };
-    format!("{action} {reason}")
+    }
 }
 
 /// Returns the sensitivity card: presets, one slider (two with separate X

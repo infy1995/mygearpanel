@@ -194,7 +194,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if !slot.connected || slot.access == SettingsAccess::Closed || !slot.stores(table) {
             return;
         }
-        let own = (table == Table::Macros).then(|| self.read_own_macros(index));
+        let own = slot.macro_spec().filter(|_| table == Table::Macros);
+        let own = own.and_then(|spec| Some(self.read_own_macros(index)?.to_slots(&spec)));
         let slot = &mut self.slots[index];
         let Some(device) = slot.device.as_mut() else {
             return;
@@ -207,9 +208,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Table::Keys(layer) => device.stored_keys(layer).map(|keys| {
                 slot.stored_keys.insert(layer, keys);
             }),
-            Table::Macros => match own.flatten() {
-                Some(own) => {
-                    let (before, after) = own.to_slots();
+            Table::Macros => match own {
+                Some((before, after)) => {
                     let macros = device.check_macros(&before, &after);
                     macros.map(|macros| slot.macros = Some(macros))
                 }

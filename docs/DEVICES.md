@@ -193,17 +193,40 @@ no difference between them could be measured.
 The tab "Keys" changes what a key does, by itself ("Without Fn") and while Fn is held ("With Fn"):
 another key or a shortcut with the left Ctrl, Shift, Alt and Windows keys, a media key, a button
 or the wheel of a mouse, a function of the keyboard (brighter, next effect, lights off, battery,
-Bluetooth 1 to 3, Windows lock, Snap Tap on or off), or nothing. The keyboard stores it, so it works
+Bluetooth 1 to 3, Windows lock, Snap Tap on or off), a macro, or nothing. The keyboard stores it, so it works
 without MyGearPanel too. With Fn, the drawing shows all shortcuts with a list below it ("All
 shortcuts" goes back to it from a picked key), and
 "Default" brings a shortcut of the factory back. What cannot be changed: Fn, F1 to F12 with Fn,
 and without Fn a key of a pair until you separate it. "Connect again", the Mac lock and the page
 of the maker are shown and come back as the default of their own key, but cannot be put on others.
 **Fn+Del resets the keyboard to its factory settings.** The page warns about it and can turn it
-off. It cannot turn it on again. A macro is shown as "Macro", and work that MyGearPanel does not
-know as "Something set in another program"; neither is ever replaced without a warning.
+off. It cannot turn it on again. Work that MyGearPanel does not know is shown as "Something set in
+another program", and a macro of another program as such; neither is ever replaced without a warning.
 
-Not possible yet: macros. The keyboard keeps those it has.
+A macro can be on any key that can be changed, by itself and with Fn. It is recorded and corrected
+on the page like that of the keyboard above, plays once, several times, until the key is pressed
+again, or holds its keys down until then, and has the recorded pauses or the same one everywhere. It
+stays a draft until you click "Save in the keyboard", which takes a few seconds; no other key can be
+changed meanwhile. When the key gets other work, its macro becomes a draft again. The drafts are
+gone when you exit MyGearPanel. The keyboard plays the macro itself, also without MyGearPanel and on
+another computer.
+
+- There is room for 512 bytes in all macros together, about 60 key presses; a bar shows how much is taken.
+- A macro that plays stops when you open a page of this keyboard in MyGearPanel. One that repeats
+  starts over after about 12 ms, whatever its pauses are.
+- The Windows key, Alt+Tab and Ctrl+Alt+Del cannot be recorded, and neither can media keys.
+  **Do not record passwords:** the macro is kept as text in `%APPDATA%\MyGearPanel\macros` and can be
+  read from the keyboard.
+- Some online games forbid several actions from one key press.
+- Not everything was tried on the keyboard yet: holding keys down only with a single key, and saving
+  a macro only on the receiver, never over the cable.
+- Macros of another program cannot be shown or kept: MyGearPanel does not read them. To
+  store your own, remove them all first; the page asks before that, and no backup has them.
+- If saving breaks off, because the keyboard fell asleep or was unplugged, the page says so and
+  offers to finish it or to remove all macros. Until then a key can do nothing or press something
+  wrong, and no other key can be changed.
+- A key can play a macro that is not in the keyboard any more, for instance after another program
+  removed it. It then plays all stored macros. The page marks such a key and says what repairs it.
 
 Every change of the light makes the keyboard blink once. It does not tell its color, so
 MyGearPanel remembers the one that it has set last. While the light has one color and

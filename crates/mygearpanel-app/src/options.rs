@@ -305,7 +305,24 @@ mod tests {
              keyboard-snap-tap-example, keyboard-snap-tap-none, keyboard-snap-tap-new-pair, keyboard-snap-tap-not-read, keyboard-snap-tap-on, keyboard-snap-tap-off, keyboard-keys, keyboard-keys-choosing, \
                  keyboard-keys-pair, keyboard-keys-unknown, keyboard-keys-fn, \
                  keyboard-keys-fn-key, keyboard-keys-fn-lock, keyboard-keys-reset, \
-                 keyboard-keys-held)".to_owned())
+                 keyboard-keys-held, \
+                 keyboard-stored-macro, keyboard-stored-macro-saved, \
+                 keyboard-stored-macro-press, keyboard-stored-macro-help, \
+                 keyboard-stored-macro-recording, keyboard-stored-macro-draft, \
+                 keyboard-stored-macro-left, keyboard-stored-macro-full, \
+                 keyboard-stored-macro-too-long, keyboard-stored-macro-no-room, \
+                 keyboard-stored-macro-saving, keyboard-stored-macro-failed, \
+                 keyboard-stored-macro-away, \
+                 keyboard-stored-macro-missing, \
+                 keyboard-stored-macro-missing-unknown, \
+                 keyboard-stored-macro-unreadable, \
+                 keyboard-stored-macro-foreign, \
+                 keyboard-stored-macro-foreign-ask, \
+                 keyboard-stored-macro-unfinished, \
+                 keyboard-stored-macro-unfinished-ask, \
+                 keyboard-stored-macro-finishing, \
+                 keyboard-stored-macro-unfinished-removal, \
+                 keyboard-stored-macro-unclear)".to_owned())
         );
     }
 

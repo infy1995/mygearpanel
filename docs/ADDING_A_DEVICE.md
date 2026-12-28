@@ -250,6 +250,13 @@ returned by `Device::keyboard_layout`:
   implements `Device::stored_keys` and `Device::change_key`. A change touches one key and only if it
   still does what the page showed (`KeyChange::seen`). What the driver does not know is
   `StoredWork::Other` with its bytes, never a guess, and a factory reset is never written.
+- A keyboard that also stores macros says so in `StoredKeysSpec::macros` (`MacroSpec`: how much room
+  there is, the ways to play, the longest pause, how long the pause between two plays is, whether
+  one that plays stops when the keyboard is read) and offers `KeyWorkKind::Macro`. It implements the
+  calls of `Device` about macros; the order in which they are made, the file with our copy and what
+  happens when a change breaks off are in the app already (`devices/key_macros.rs`, `macro_plan.rs`),
+  and so is the page. What is different about your keyboard goes into its `MacroSpec`,
+  never into a comparison with its name.
 - A keyboard with a debounce level lists `SettingKind::Debounce` and says how many levels it has
   in `Capabilities::debounce_levels`. A level that is not known is read as `None`.
 - Effects that MyGearPanel computes, other work for keys and profiles show only
@@ -374,6 +381,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, which draws a `KeysView` and does not know who keeps the work of the keys; `controlled_keys.rs` makes it for a keyboard that MyGearPanel controls, from `KeyAction` and `Macro` |
 | a macro to show and to replay on the page | `KeyRow::Macro` in `keys_page.rs`, filled with a `MacroLine` (`macro_line.rs`): give it every press with its time, and the name and the place on the drawing of each key. The time line, the "Play" button and the keys that sink come from it. For the corrections give it the press of `KeyEditor::press` with its times (`Macro::press_times`) and the `Pauses`; the page answers with `KeysMsg::ChangePress` and `KeysMsg::SetPauses`. List the ways to play that the keyboard has (`PlayMode`); the page answers with `KeysMsg::SetMode` |
+| macros that the keyboard stores itself | nothing to build: `macro_rows.rs` makes the rows from `StoredKeysSpec::macros` and the worker's `MacrosView`, among them `KeyRow::Stored` (the room and "Save in the keyboard") and `KeyRow::Problem` (what is wrong and the buttons that settle it), and `macro_drafts.rs` does what the user wants. Try every state with `--sample-devices keyboard-stored-macro-...` |
 | keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |

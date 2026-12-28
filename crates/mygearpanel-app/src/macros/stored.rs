@@ -1,15 +1,9 @@
 //! A [`Macro`] in the form in which a keyboard stores it and plays it itself.
 
-use std::time::Duration;
-
-use mygearpanel_core::{KeyMacro, MacroEvent, MacroPlay, MacroSpec};
+use mygearpanel_core::{KeyMacro, MacroEvent, MacroMode, MacroPlay, MacroSpec};
 
 use super::{MAX_STEPS, Macro, PlayMode, SHORTEST_PAUSE};
 use crate::key_actions::usage_of_code;
-
-/// The longest time in one event of a macro that holds its keys down. For more, the key
-/// goes down once more, which changes nothing while it is down.
-const LONGEST_HOLD: Duration = Duration::from_secs(60);
 
 /// Why a keyboard cannot store a [`Macro`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,14 +12,14 @@ pub enum NotStorable {
     Empty,
     /// It has a key that a keyboard cannot press.
     UnknownKey,
-    /// It plays while its key is held ([`PlayMode::WhileHeld`]), and the keyboard does not
-    /// hear of the release.
-    WhileHeld,
+    /// The keyboard does not play macros in that way. None hears of the release of a key, as
+    /// [`PlayMode::WhileHeld`] needs.
+    Mode,
 }
 
 /// Returns how many steps a recorded macro can have that takes up to `bytes` in a keyboard
-/// with this `spec`: each is an event there. With [`PlayMode::HeldDown`] there are never
-/// more.
+/// with this `spec`: each is an event there, unless a pause is split. With
+/// [`PlayMode::HeldDown`] there are never more.
 #[must_use]
 pub fn steps_in(spec: &MacroSpec, bytes: usize) -> usize {
     let events = bytes.saturating_sub(spec.bytes_per_macro);
@@ -33,8 +27,31 @@ pub fn steps_in(spec: &MacroSpec, bytes: usize) -> usize {
     steps.unwrap_or(0).min(MAX_STEPS)
 }
 
+/// Returns the ways to play a macro that a keyboard with this `spec` offers, in the order of
+/// the page.
+#[must_use]
+pub fn modes_in(spec: &MacroSpec) -> Vec<PlayMode> {
+    let modes = PlayMode::ALL.into_iter();
+    modes
+        .filter(|&mode| play_of(mode, spec).is_some())
+        .collect()
+}
+
+/// Returns how a key of a keyboard with this `spec` plays its macro in this `mode`; `None` if
+/// it cannot.
+fn play_of(mode: PlayMode, spec: &MacroSpec) -> Option<MacroPlay> {
+    let (mode, play) = match mode {
+        PlayMode::Once => (MacroMode::Once, MacroPlay::Once),
+        PlayMode::Times(count) => (MacroMode::Times, MacroPlay::Times(count)),
+        PlayMode::UntilPressed => (MacroMode::UntilPressed, MacroPlay::UntilPressed),
+        PlayMode::HeldDown => (MacroMode::Held, MacroPlay::UntilPressed),
+        PlayMode::WhileHeld => return None,
+    };
+    spec.modes.contains(&mode).then_some(play)
+}
+
 impl Macro {
-    /// Returns what the keyboard stores and how its key plays it.
+    /// Returns what a keyboard with this `spec` stores and how its key plays it.
     ///
     /// The same keys and pauses give the same events in every mode but
     /// [`PlayMode::HeldDown`], so another mode changes only the work of the key. A keyboard
@@ -46,13 +63,9 @@ impl Macro {
     /// # Errors
     ///
     /// Returns why the macro cannot be stored. No key is ever left out.
-    pub fn to_stored(&self) -> Result<(KeyMacro, MacroPlay), NotStorable> {
-        let play = match self.mode {
-            PlayMode::Once => MacroPlay::Once,
-            PlayMode::Times(count) => MacroPlay::Times(count),
-            PlayMode::UntilPressed | PlayMode::HeldDown => MacroPlay::UntilPressed,
-            PlayMode::WhileHeld => return Err(NotStorable::WhileHeld),
-        };
+    pub fn to_stored(&self, spec: &MacroSpec) -> Result<(KeyMacro, MacroPlay), NotStorable> {
+        let play = play_of(self.mode, spec).ok_or(NotStorable::Mode)?;
+        let longest = spec.longest_pause.max(SHORTEST_PAUSE);
         let mut events = Vec::with_capacity(self.steps.len());
         let mut next = (!self.is_empty()).then_some(0);
         while let Some(index) = next {
@@ -64,7 +77,7 @@ impl Macro {
             let mut event = MacroEvent {
                 key: usage_of_code(step.code).ok_or(NotStorable::UnknownKey)?,
                 is_down: step.is_down,
-                pause_after: LONGEST_HOLD,
+                pause_after: longest,
             };
             let mut pause = match after {
                 Some((_, pause)) => pause,
@@ -75,10 +88,10 @@ impl Macro {
                 }
                 None => SHORTEST_PAUSE,
             };
-            // Only the pauses between keys that are held get that long.
-            while pause > LONGEST_HOLD {
+            // Meanwhile the key goes the same way once more, which changes nothing.
+            while pause > longest {
                 events.push(event);
-                pause -= LONGEST_HOLD;
+                pause -= longest;
             }
             // What is left of a long pause can be too short.
             event.pause_after = pause.max(SHORTEST_PAUSE);
@@ -94,7 +107,7 @@ impl Macro {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use mygearpanel_core::PlayCount;
 
@@ -105,7 +118,7 @@ mod tests {
     const STEPS: &str = "a0+500 7c+100 7c-50 a0-0 7d+30 7d-40";
 
     fn stored(text: &str) -> Result<(KeyMacro, MacroPlay), NotStorable> {
-        text.parse::<Macro>().unwrap().to_stored()
+        text.parse::<Macro>().unwrap().to_stored(&SPEC)
     }
 
     /// Returns the usage, the direction and the pause in milliseconds of each event.
@@ -231,7 +244,7 @@ mod tests {
         assert_eq!(stored("held_down quick"), Err(NotStorable::Empty));
         assert_eq!(
             stored(&format!("while_held quick {STEPS}")),
-            Err(NotStorable::WhileHeld)
+            Err(NotStorable::Mode)
         );
         // Between two keys that can be stored.
         for mode in ["once", "held_down"] {
@@ -246,7 +259,7 @@ mod tests {
                     },
                 );
             }
-            assert_eq!(odd.to_stored(), Err(NotStorable::UnknownKey), "{mode}");
+            assert_eq!(odd.to_stored(&SPEC), Err(NotStorable::UnknownKey), "{mode}");
         }
     }
 
@@ -255,7 +268,46 @@ mod tests {
         count: 100,
         bytes_per_macro: 4,
         bytes_per_event: 4,
+        modes: &[
+            MacroMode::Once,
+            MacroMode::Times,
+            MacroMode::UntilPressed,
+            MacroMode::Held,
+        ],
+        longest_pause: Duration::from_secs(60),
+        pause_between_plays: Duration::from_millis(12),
+        stops_when_read: true,
     };
+
+    #[test]
+    fn keyboard_with_fewer_ways_to_play_stores_only_those() {
+        let spec = MacroSpec {
+            modes: &[MacroMode::Once, MacroMode::UntilPressed],
+            longest_pause: Duration::from_millis(200),
+            ..SPEC
+        };
+        let stored = |mode: &str| {
+            let played: Macro = format!("{mode} recorded {STEPS}").parse().unwrap();
+            played.to_stored(&spec)
+        };
+
+        assert_eq!(modes_in(&spec), [PlayMode::Once, PlayMode::UntilPressed]);
+        for mode in ["times:3", "held_down", "while_held"] {
+            assert_eq!(stored(mode), Err(NotStorable::Mode), "{mode}");
+        }
+        let (_, play) = stored("until_pressed").unwrap();
+        assert_eq!(play, MacroPlay::UntilPressed);
+
+        // The keyboard cannot wait half a second at once.
+        let slow: Macro = "once recorded 7c+0 7c-500".parse().unwrap();
+        let (contents, _) = slow.to_stored(&spec).unwrap();
+        let events = contents.events.iter();
+        let events: Vec<_> = events
+            .map(|event| (event.is_down, event.pause_after.as_millis()))
+            .collect();
+        let expected = [(true, 200), (true, 200), (true, 100), (false, 10)];
+        assert_eq!(events, expected);
+    }
 
     #[test]
     fn recorded_macro_fits_into_the_bytes_that_are_free() {
@@ -274,7 +326,7 @@ mod tests {
             let mut played = recorder.finish();
             for mode in [PlayMode::Once, PlayMode::HeldDown] {
                 played.mode = mode;
-                let (contents, _) = played.to_stored().expect("it can be stored");
+                let (contents, _) = played.to_stored(&SPEC).expect("it can be stored");
                 assert!(SPEC.len_of(&contents) <= bytes, "{mode}, {bytes}");
             }
         }

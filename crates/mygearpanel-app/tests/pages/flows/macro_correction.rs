@@ -78,6 +78,17 @@ fn pick(app: &mut TestApp, press: usize) {
 }
 
 #[test]
+fn hint_under_the_time_line_stays_when_the_keyboard_is_gone() {
+    let (mut app, _) = app_with_copy();
+    let mut views = app.model().device_views.clone();
+    views[0].connection = None;
+
+    app.worker(Msg::DevicesChanged(views));
+
+    assert!(app.shows(app.strings().macro_pick_hint));
+}
+
+#[test]
 fn macro_press_is_picked_and_let_go_with_a_click() {
     let (mut app, _) = app_with_copy();
     let strings = app.strings();

@@ -21,9 +21,9 @@ use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, Error,
     KeyChange, KeyLayer, KeyPair, KeyPairs, KeyWork, MacroId, MacroPlay, MacroSlot, MacroState,
     MacroWriteError, MediaKey, PartId, PollingRate, Result, Setting, SettingKind, StoredKeys,
-    StoredKeysSpec, StoredMacros, StoredWork, TableOutcome, Transport, WaitHandle,
+    StoredMacros, StoredWork, TableOutcome, Transport, WaitHandle,
 };
-use mygearpanel_sonix::{Link, ONIONITE_KEYS, ONIONITE_MACROS, SonixKeyboard};
+use mygearpanel_sonix::{Link, ONIONITE_MACROS, SonixKeyboard};
 
 pub(crate) const KEY: DeviceKey = DeviceKey::new(0x0C45, 0x80CC);
 pub(crate) const MOUSE: DeviceKey = DeviceKey::new(0x046D, 0x40A9);
@@ -284,10 +284,6 @@ impl Device for MacroKeyboard {
         Ok(Capabilities {
             battery: false,
             lighting: None,
-            stored_keys: Some(StoredKeysSpec {
-                macros: Some(ONIONITE_MACROS),
-                ..ONIONITE_KEYS
-            }),
             ..self.0.capabilities()?
         })
     }
@@ -537,8 +533,13 @@ impl Run {
         panic!("the change of the macros does not end");
     }
 
+    /// Returns the keyboard as the page sees it.
+    pub(crate) fn view(&self) -> &DeviceView {
+        self.view.as_ref().unwrap()
+    }
+
     pub(crate) fn macros(&self) -> &MacrosView {
-        self.view.as_ref().unwrap().macros.as_ref().unwrap()
+        self.view().macros.as_ref().unwrap()
     }
 
     pub(crate) fn failure(&self) -> Option<MacroFailureReason> {
@@ -643,7 +644,7 @@ pub(crate) fn check_holds(
         assert_eq!(slot.played.to_string(), *text);
         assert_eq!(keyboard.work(*layer, *part), plays(slot.id, text));
     }
-    let (slots, _) = own.to_slots();
+    let (slots, _) = own.to_slots(&ONIONITE_MACROS);
     // It compares the whole block, also what nothing names.
     let stored = keyboard.driver().check_macros(&slots, &slots).unwrap();
     let state = if expected.is_empty() {

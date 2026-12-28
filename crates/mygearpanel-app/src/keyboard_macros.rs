@@ -131,14 +131,14 @@ pub struct OwnMacros {
 }
 
 impl OwnMacros {
-    /// Returns what a keyboard that belongs to this holds before and after the change that is
-    /// not finished. Without one both are the same.
+    /// Returns what a keyboard with this `room` that belongs to this holds before and after
+    /// the change that is not finished. Without one both are the same.
     #[must_use]
-    pub fn to_slots(&self) -> (Vec<MacroSlot>, Vec<MacroSlot>) {
-        let slots = to_slots(&self.slots);
+    pub fn to_slots(&self, room: &MacroSpec) -> (Vec<MacroSlot>, Vec<MacroSlot>) {
+        let slots = to_slots(&self.slots, room);
         match &self.journal {
-            Some(journal) if journal.was_cleared => (Vec::new(), to_slots(&journal.after)),
-            Some(journal) => (slots, to_slots(&journal.after)),
+            Some(journal) if journal.was_cleared => (Vec::new(), to_slots(&journal.after, room)),
+            Some(journal) => (slots, to_slots(&journal.after, room)),
             None => (slots.clone(), slots),
         }
     }
@@ -146,10 +146,11 @@ impl OwnMacros {
     /// Tells whether a keyboard with this `room` can hold the macros, before and after the
     /// change.
     fn fits(&self, room: &MacroSpec) -> bool {
-        let (before, after) = self.to_slots();
-        [to_slots(&self.slots), before, after]
+        let after = self.journal.as_ref().map(|journal| &journal.after);
+        [Some(&self.slots), after]
             .into_iter()
-            .all(|slots| fits(slots, room))
+            .flatten()
+            .all(|macros| fits(macros, room))
     }
 
     /// Returns the lines of the file.
@@ -356,16 +357,19 @@ impl KeyboardMacros {
     }
 }
 
-/// Tells whether `slots` have places of their own in a keyboard with this `room`.
-fn fits(mut slots: Vec<MacroSlot>, room: &MacroSpec) -> bool {
+/// Tells whether a keyboard with this `room` can store all `macros`, each at a place of its
+/// own.
+fn fits(macros: &[OwnMacro], room: &MacroSpec) -> bool {
+    let mut slots = to_slots(macros, room);
     slots.sort_by_key(|slot| slot.offset);
     let mut end = 0;
-    slots.iter().all(|slot| {
+    let have_places = slots.iter().all(|slot| {
         let is_free = slot.offset >= end && slot.offset.is_multiple_of(room.bytes_per_event);
         let next = slot.offset.checked_add(room.len_of(&slot.contents));
         end = next.unwrap_or(usize::MAX);
         is_free && slot.id.0 < room.count && end <= room.bytes
-    })
+    });
+    have_places && slots.len() == macros.len()
 }
 
 /// Returns the name of the file of the keyboard `key`.
@@ -384,12 +388,13 @@ fn key_of(name: &str) -> Option<DeviceKey> {
     name.starts_with(&file_name(key)).then_some(key)
 }
 
-/// Returns `slots` as the keyboard stores them.
+/// Returns `slots` as a keyboard with this `room` stores them.
 #[must_use]
-pub fn to_slots(slots: &[OwnMacro]) -> Vec<MacroSlot> {
+pub fn to_slots(slots: &[OwnMacro], room: &MacroSpec) -> Vec<MacroSlot> {
     let stored = slots.iter().filter_map(|slot| {
-        // Neither the planner nor the file lets one through that cannot be stored.
-        let (contents, _) = slot.played.to_stored().ok()?;
+        // Neither the planner nor `KeyboardMacros::read` lets one through that cannot be
+        // stored.
+        let (contents, _) = slot.played.to_stored(room).ok()?;
         Some(MacroSlot {
             id: slot.id,
             offset: slot.offset,
@@ -474,14 +479,13 @@ fn slot_text(slot: &OwnMacro) -> String {
 
 fn parse_slot(text: &str) -> Option<OwnMacro> {
     let mut words = text.splitn(5, ' ');
-    let slot = OwnMacro {
+    Some(OwnMacro {
         id: MacroId(words.next()?.parse().ok()?),
         offset: words.next()?.parse().ok()?,
         layer: parse_layer(words.next()?)?,
         part: parse_part(words.next()?)?,
         played: words.next()?.parse().ok()?,
-    };
-    slot.played.to_stored().is_ok().then_some(slot)
+    })
 }
 
 fn parse_change(text: &str) -> Option<Change> {
@@ -612,6 +616,9 @@ fn named_in<T: Copy>(names: &[(T, &'static str)], name: &str) -> Option<T> {
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::time::Duration;
+
+    use mygearpanel_core::MacroMode;
 
     use super::*;
 
@@ -621,6 +628,15 @@ mod tests {
         count: 100,
         bytes_per_macro: 4,
         bytes_per_event: 4,
+        modes: &[
+            MacroMode::Once,
+            MacroMode::Times,
+            MacroMode::UntilPressed,
+            MacroMode::Held,
+        ],
+        longest_pause: Duration::from_secs(60),
+        pause_between_plays: Duration::from_millis(12),
+        stops_when_read: true,
     };
     const OTHER: DeviceKey = DeviceKey::new(0x0C45, 0x0001);
 
@@ -779,9 +795,6 @@ mod tests {
             "macro 1 12 plain 48 once quick 7c+0 7c-",
             // It has the same number.
             good,
-            // Such a macro cannot be in a keyboard.
-            "macro 1 12 plain 48 while_held quick 7c+0 7c-85",
-            "macro 1 12 plain 48 once quick",
             "after 1 12 plain 48 once quick 7c+0 7c-85",
             "change plain 48 default",
             "change plain 48 default reset",
@@ -847,6 +860,12 @@ mod tests {
             (slot(100, 0), false),
             (slot(0, 2), false),
             (slot(0, 0) + &slot(1, 8), false),
+            // The keyboard cannot store such a macro.
+            (
+                slot(0, 0) + &slot(1, 12).replace("once", "while_held"),
+                false,
+            ),
+            (slot(0, 0) + "macro 1 12 plain 48 once quick\n", false),
             (
                 good + &slot(1, 504).replace("macro", "after") + journal,
                 false,

@@ -63,6 +63,7 @@ mod macro_replay;
 mod programmed_keys;
 mod snap_tap;
 mod stored_keys;
+mod stored_macros;
 
 /// The windows in which a page is laid out differently: the smallest, a new one,
 /// one with more room, and a maximized one on a large screen.

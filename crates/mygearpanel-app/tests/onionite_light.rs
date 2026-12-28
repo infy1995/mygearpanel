@@ -37,6 +37,7 @@ const READ_SETTINGS: u8 = 0x11;
 const READ_KEYS: u8 = 0x12;
 const READ_LIGHTING: u8 = 0x13;
 const READ_KEY_COLORS: u8 = 0x14;
+const READ_MACROS: u8 = 0x15;
 const READ_FN_KEYS: u8 = 0x16;
 const WRITE_SETTINGS: u8 = 0x21;
 const WRITE_KEYS: u8 = 0x22;
@@ -89,6 +90,7 @@ impl FakeKeyboard {
             (READ_INFO, INFO.to_vec()),
             (READ_SETTINGS, settings),
             (READ_LIGHTING, light.to_vec()),
+            (READ_MACROS, vec![0; 512]),
         ];
         Self(Arc::new(Mutex::new(Memory {
             blocks: blocks.into_iter().chain(tables).collect(),
@@ -717,8 +719,9 @@ fn chosen_work_of_a_key_with_fn_is_backed_up_stored_and_read_back() {
     keyboard.take_commands();
 
     run.send(Command::SetStoredKeysInView(Some((KEY, layer))));
-    // Only this layer, once, in packets of 24 bytes.
-    assert_eq!(keyboard.take_requests(), requests(&[(READ_FN_KEYS, 22)]));
+    // Only this layer, once, in packets of 24 bytes, and the macros of all keys.
+    let expected = requests(&[(READ_FN_KEYS, 22), (READ_MACROS, 17)]);
+    assert_eq!(keyboard.take_requests(), expected);
     let work = |run: &Run| run.view().stored_keys[&layer].works[&a];
     assert_eq!(work(&run), StoredWork::Default);
     assert_eq!(run.view().stored_keys.len(), 1);

@@ -13,10 +13,11 @@ use mygearpanel_core::{
     KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName, PlayCount,
 };
 use mygearpanel_i18n::Strings;
+use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField, PartTone, Switch,
-    Tile, Tiles,
+    Button, Card, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField, PartTone,
+    ProgressBar, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -47,6 +48,8 @@ const TIME_STEP: Duration = Duration::from_millis(10);
 /// that the tab is the same for every keyboard.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct KeysView {
+    /// Whether a key can be picked on the drawing.
+    pub can_pick: bool,
     /// Whether the keyboard takes a change now.
     pub can_change: bool,
     /// Whether a macro is being recorded. Then only its end can be chosen.
@@ -65,6 +68,9 @@ pub(crate) struct KeysView {
     /// filled on the drawing. Both must be the same part, or the card would change
     /// another key than the one that looks picked.
     pub picked: Option<PickedKey>,
+    /// What the card shows in place of all that, for every key: nothing can be chosen
+    /// before it is settled.
+    pub problem: Option<Problem>,
     /// The rows of the tallest cards, which always have room.
     pub tallest: Vec<Vec<KeyRow>>,
 }
@@ -73,7 +79,8 @@ impl KeysView {
     /// Returns the macro of the picked part and the number of its replay, while the card
     /// shows it.
     fn macro_line(&self) -> Option<(&MacroLine, Option<u64>)> {
-        let mut rows = self.picked.iter().flat_map(|picked| &picked.rows);
+        let picked = self.picked.iter().filter(|_| self.problem.is_none());
+        let mut rows = picked.flat_map(|picked| &picked.rows);
         rows.find_map(|row| match row {
             KeyRow::Macro { line, replay, .. } => Some((line, *replay)),
             _ => None,
@@ -128,7 +135,7 @@ pub(crate) enum KeyRow {
     /// What to know before choosing.
     Muted(&'static str),
     /// What to be careful with.
-    Warning(&'static str),
+    Warning(String),
     /// Why there is no choice, and a button that goes where there is one.
     Link {
         /// Why.
@@ -189,14 +196,86 @@ pub(crate) enum KeyRow {
         mode: PlayMode,
         /// The ways to play that the keyboard has, from left to right. One with a number
         /// has the number that it starts with.
-        modes: &'static [PlayMode],
-        /// What to know about these ways.
-        modes_help: &'static str,
+        modes: Vec<PlayMode>,
+        /// What to know about the macro and these ways; each line is a paragraph.
+        modes_help: String,
         /// The pauses between its keys.
         pauses: Pauses,
+        /// Whether there is room to record a key.
+        can_record: bool,
     },
+    /// The room for macros in the keyboard, and the button that stores the one above there.
+    Stored(StoredMacro),
+    /// What is in the way of any choice, and what can be done about it.
+    Problem(Problem),
     /// The shortcuts that the lock on this key is for.
     LockedShortcuts(Vec<KeyOption>),
+}
+
+/// The macro of the picked part and the memory of the keyboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredMacro {
+    /// How many bytes all macros take with this one; `None` if that is not known until the
+    /// keyboard is back.
+    pub used: Option<usize>,
+    /// How many there are.
+    pub room: usize,
+    /// What there is to say about it.
+    pub status: Option<Status>,
+    /// The texts that can stand there, which always have room.
+    pub texts: Vec<String>,
+    /// The button that stores it.
+    pub save: SaveButton,
+}
+
+/// A line about something that goes on or went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Status {
+    /// What it says.
+    pub text: String,
+    /// Whether something is wrong.
+    pub is_warning: bool,
+}
+
+/// How the button looks that stores a macro. Its place is always there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SaveButton {
+    /// It is not there: there is nothing to store.
+    Hidden,
+    /// It cannot be clicked now.
+    Disabled,
+    /// It can be clicked.
+    Enabled,
+}
+
+/// Something that has to be settled first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Problem {
+    /// What is wrong, in short.
+    pub title: &'static str,
+    /// What it means and what helps.
+    pub text: &'static str,
+    /// The texts that can take its place, which always have room.
+    pub texts: Vec<&'static str>,
+    /// What went wrong with the last try.
+    pub failure: Option<String>,
+    /// The button at the start of the line.
+    pub left: Option<RowButton>,
+    /// The button at its end.
+    pub right: Option<RowButton>,
+}
+
+/// A button of a [`Problem`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowButton {
+    /// Its name.
+    pub name: &'static str,
+    /// Its sign.
+    pub icon: Glyph,
+    /// Whether it is what the user most likely wants.
+    pub is_primary: bool,
+    /// What a click on it sends.
+    pub msg: Msg,
 }
 
 /// The press of a macro that is corrected.
@@ -294,7 +373,7 @@ impl KeysPage<'_> {
             map: keyboard_map(self.layout, parts).replayed(self.sinking()),
             cursor: editor.cursor(),
             has_pick: editor.part().is_some(),
-            enabled: self.is_enabled(),
+            enabled: self.keys.can_pick && !self.keys.is_recording,
         };
         let map = map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)));
         match self.keys.layer {
@@ -329,11 +408,11 @@ impl KeysPage<'_> {
 
     /// Returns the card with what the picked part does.
     fn key_card(&self) -> Element<Msg> {
-        let picked = self.keys.picked.as_ref();
-        let shown = picked.map_or_else(
-            || self.nothing_picked(),
-            |picked| self.card_body(self.title_row(picked), &picked.rows),
-        );
+        let shown = match (&self.keys.problem, &self.keys.picked) {
+            (Some(problem), _) => problem_lines(problem),
+            (None, Some(picked)) => self.card_body(self.title_row(picked), &picked.rows),
+            (None, None) => self.nothing_picked(),
+        };
         let tallest = self.keys.tallest.iter();
         let title = || self.title_row(&PickedKey::default());
         let others = tallest.map(|rows| self.card_body(title(), rows));
@@ -432,7 +511,7 @@ impl KeysPage<'_> {
         match row {
             KeyRow::Note(text) => vec![Label::new(*text).into()],
             KeyRow::Muted(text) => vec![muted(text)],
-            KeyRow::Warning(text) => vec![warning(text)],
+            KeyRow::Warning(text) => vec![short_row(warning(text))],
             KeyRow::Link { text, name, msg } => vec![titled_row(vec![
                 muted(text).width(Length::Fill),
                 button_when(true, name, msg.clone()),
@@ -458,16 +537,74 @@ impl KeysPage<'_> {
                 modes,
                 modes_help,
                 pauses,
+                can_record,
                 ..
             } => vec![
-                self.recording_line(line),
+                self.recording_line(line, *can_record),
                 self.time_line(line, *picked),
                 self.correction(line, *picked, *pauses),
                 self.playback_line(*mode, modes, modes_help),
                 self.pauses_line(*pauses),
             ],
+            KeyRow::Stored(stored) => vec![self.room_line(stored), self.save_line(stored)],
+            KeyRow::Problem(problem) => vec![problem_lines(problem)],
             KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
         }
+    }
+
+    /// Returns the bar with the room that the macros of the keyboard take.
+    fn room_line(&self, stored: &StoredMacro) -> Element<Msg> {
+        let strings = self.strings;
+        let room = stored.room;
+        // The numbers are small: a keyboard has a few hundred bytes.
+        let part = |bytes| u16::try_from(bytes).map_or(f32::INFINITY, f32::from);
+        let line = if let Some(used) = stored.used {
+            let bar = ProgressBar::new(part(used) / part(room)).warning(used > room);
+            let count = Label::new((strings.macro_bytes)(used, room))
+                .role(TextRole::Muted)
+                .align(TextAlign::End);
+            let line = Element::row(vec![
+                Element::from(bar),
+                Element::from(count).width_from_theme(bytes_width),
+            ]);
+            line.align(Align::Center).spacing(Space::M)
+        } else {
+            muted(strings.macros_read_when_back)
+        };
+        let name = Element::from(Label::new(strings.macro_space));
+        let line = Element::row(vec![
+            name.width_from_theme(name_width),
+            line.width(Length::Fill),
+        ]);
+        short_row(line.align(Align::Center).spacing(Space::M))
+    }
+
+    /// Returns the line that says whether the macro is in the keyboard, with the button that
+    /// stores it there. Its height is the same whatever it says.
+    fn save_line(&self, stored: &StoredMacro) -> Element<Msg> {
+        let line = |text: Element<Msg>, save: SaveButton| {
+            let button = Button::primary(self.strings.save_macro).icon(Glyph::SAVE);
+            let is_enabled = save == SaveButton::Enabled && self.is_enabled();
+            let button = Element::from(if is_enabled {
+                button.on_click(Msg::Keys(KeysMsg::SaveMacro))
+            } else {
+                button
+            });
+            let button = match save {
+                SaveButton::Hidden => button.only_place(),
+                _ => button.once_per_press().leaves_focus_near(),
+            };
+            let line = Element::row(vec![text.width(Length::Fill), button]);
+            line.align(Align::Center).spacing(Space::M)
+        };
+        let text = match &stored.status {
+            Some(status) if status.is_warning => warning(&status.text),
+            Some(status) => muted(&status.text),
+            None => Element::spacer().height(Length::Hug),
+        };
+        let texts = stored.texts.iter();
+        let others = texts.map(|text| line(warning(text), SaveButton::Hidden));
+        short_row(line(text, stored.save).room_for(others.collect()))
     }
 
     /// Returns `options` side by side, of which one is chosen.
@@ -557,14 +694,13 @@ impl KeysPage<'_> {
         lines
     }
 
-    /// Returns the time line of a macro, on which a press is picked to correct it. While
-    /// it is recorded again there is none to show.
+    /// Returns the time line of a macro, on which a press is picked to correct it, but not
+    /// while it is recorded.
     fn time_line(&self, line: &MacroLine, picked: Option<PickedPress>) -> Element<Msg> {
-        if self.keys.is_recording {
-            let empty = MacroLine::default().time_line(self.strings);
-            return short_row(empty.enabled(false));
-        }
         let shown = line.time_line(self.strings);
+        if self.keys.is_recording {
+            return short_row(shown.enabled(!line.is_empty()));
+        }
         let shown = shown.picked(picked.map(|press| press.index));
         if !self.is_enabled() || line.is_empty() {
             return short_row(shown.enabled(self.is_enabled()));
@@ -679,12 +815,7 @@ impl KeysPage<'_> {
 
     /// Returns the line that chooses how a macro plays: one of `modes`, now `mode`. It
     /// goes on in a second one where their names do not fit. `help` explains them.
-    fn playback_line(
-        &self,
-        mode: PlayMode,
-        modes: &[PlayMode],
-        help: &'static str,
-    ) -> Element<Msg> {
+    fn playback_line(&self, mode: PlayMode, modes: &[PlayMode], help: &str) -> Element<Msg> {
         let strings = self.strings;
         let help = help_button(HelpTopic::Macro, help, self.help);
         let name = titled_row(vec![Label::new(strings.macro_playback).into(), help.into()]);
@@ -765,8 +896,8 @@ impl KeysPage<'_> {
     }
 
     /// Returns the line with the keys of the macro `line` that replays it or records it
-    /// again.
-    fn recording_line(&self, line: &MacroLine) -> Element<Msg> {
+    /// again, if it `can_record`.
+    fn recording_line(&self, line: &MacroLine, can_record: bool) -> Element<Msg> {
         let strings = self.strings;
         let row = |text: Label, buttons: Vec<Element<Msg>>| {
             let mut row = vec![Element::from(text).width(Length::Fill)];
@@ -793,7 +924,7 @@ impl KeysPage<'_> {
             buttons.push(Element::from(play).once_per_press());
         }
         let record = Button::secondary(strings.record).icon(Glyph::RECORD);
-        buttons.push(if self.is_enabled() {
+        buttons.push(if self.is_enabled() && can_record {
             // The focus may come here while Enter is held on "Remove".
             Element::from(record.on_click(Msg::Keys(KeysMsg::Record))).once_per_press()
         } else {
@@ -830,6 +961,40 @@ impl KeysPage<'_> {
     }
 }
 
+/// Returns what is wrong, what that means, and the buttons that settle it.
+fn problem_lines(problem: &Problem) -> Element<Msg> {
+    let title = titled_row(vec![
+        Icon::new(Glyph::WARNING).tone(IconTone::Warning).into(),
+        Label::new(problem.title).role(TextRole::CardTitle).into(),
+    ]);
+    // The text of the question is shorter, but its buttons stay on the same line.
+    let texts = problem.texts.iter().map(|text| Label::new(*text).into());
+    let text = Element::from(Label::new(problem.text)).room_for(texts.collect());
+    let failure = problem.failure.as_deref().map(warning);
+    let button = |button: &RowButton| {
+        let face = if button.is_primary {
+            Button::primary(button.name)
+        } else {
+            Button::secondary(button.name)
+        };
+        Element::from(face.icon(button.icon).on_click(button.msg.clone())).once_per_press()
+    };
+    let has_buttons = problem.left.is_some() || problem.right.is_some();
+    let buttons = has_buttons.then(|| {
+        let left = problem.left.iter().map(button);
+        let right = problem.right.iter().map(button);
+        // With a key of its own for each button, the keyboard focus does not go from one to
+        // another.
+        titled_row(
+            left.chain([Element::spacer().height(Length::Hug)])
+                .chain(right)
+                .collect(),
+        )
+    });
+    let lines = [title, text].into_iter().chain(failure).chain(buttons);
+    short_row(Element::column(lines.collect()).spacing(Space::M))
+}
+
 const fn mode_name(mode: PlayMode, strings: &'static Strings) -> &'static str {
     match mode {
         PlayMode::Once => strings.macro_once,
@@ -856,6 +1021,12 @@ const fn name_width(theme: &Theme) -> f32 {
 /// one line.
 fn time_name_width(theme: &Theme) -> f32 {
     0.65 * theme.metrics.row_label_width
+}
+
+/// Returns how wide the number of bytes beside the bar is, so that the bar always ends at the
+/// same place.
+fn bytes_width(theme: &Theme) -> f32 {
+    0.8 * theme.metrics.row_label_width
 }
 
 /// Returns how wide the keys of a shortcut stand in the list, so that what they do starts
@@ -1006,8 +1177,10 @@ mod tests {
             },
         ];
         KeysView {
+            can_pick: true,
             can_change: true,
             is_recording: false,
+            problem: None,
             marked: BTreeSet::new(),
             help: String::new(),
             nothing_picked: NothingPicked::Line("nothing is picked"),
@@ -1058,6 +1231,7 @@ mod tests {
         assert_eq!(tab.click(media), [open]);
 
         let asleep = KeysView {
+            can_pick: false,
             can_change: false,
             ..view()
         };

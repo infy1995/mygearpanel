@@ -59,6 +59,21 @@ pub enum MacroPlay {
     UntilPressed,
 }
 
+/// A way to play a macro that a keyboard can have, see [`MacroSpec::modes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MacroMode {
+    /// [`MacroPlay::Once`].
+    Once,
+    /// [`MacroPlay::Times`].
+    Times,
+    /// [`MacroPlay::UntilPressed`].
+    UntilPressed,
+    /// [`MacroPlay::UntilPressed`] with keys that only go down, which holds them until the
+    /// key is pressed again. The keyboard must not let go of them when it starts over, but
+    /// must at the end.
+    Held,
+}
+
 /// A key that goes down or up in a [`KeyMacro`].
 ///
 /// [`fmt::Debug`] tells nothing about it: it is what the user typed.
@@ -106,7 +121,7 @@ pub struct MacroSlot {
     pub contents: KeyMacro,
 }
 
-/// How much room a keyboard has for macros.
+/// How much room a keyboard has for macros, and how it plays them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MacroSpec {
     /// The bytes for all macros together.
@@ -117,6 +132,17 @@ pub struct MacroSpec {
     pub bytes_per_macro: usize,
     /// The bytes of one event.
     pub bytes_per_event: usize,
+    /// The ways in which a key can play a macro, with [`MacroMode::Once`].
+    pub modes: &'static [MacroMode],
+    /// The longest [`MacroEvent::pause_after`] that the app stores. A longer pause is split.
+    /// The macros in a keyboard are known by their events, so this must not change once
+    /// some are stored.
+    pub longest_pause: Duration,
+    /// About how long the keyboard waits before it starts a macro over, whatever the pauses
+    /// in it are.
+    pub pause_between_plays: Duration,
+    /// Whether a macro that plays stops when the keyboard is asked what it has stored.
+    pub stops_when_read: bool,
 }
 
 impl MacroSpec {
@@ -219,6 +245,10 @@ mod tests {
             count: 5,
             bytes_per_macro: 6,
             bytes_per_event: 3,
+            modes: &[MacroMode::Once],
+            longest_pause: Duration::from_secs(60),
+            pause_between_plays: Duration::from_millis(12),
+            stops_when_read: true,
         };
         let event = MacroEvent {
             key: KeyUsage(0x68),

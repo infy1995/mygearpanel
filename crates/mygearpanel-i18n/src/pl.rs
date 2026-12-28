@@ -402,7 +402,7 @@ pub(crate) const PL: Strings = Strings {
     key_is_fixed: "Klawisz Fn działa wewnątrz klawiatury i nie można go zmienić.",
     key_as_usual: "działa jak zwykle",
     key_default: "Domyślnie",
-    key_or_shortcut: "Klawisz, skrót",
+    key_or_shortcut: "Klawisz",
     key_media: "Multimedia",
     key_keyboard: "Klawiatura",
     key_mouse: "Mysz",
@@ -476,12 +476,13 @@ pub(crate) const PL: Strings = Strings {
     macro_until_pressed: "Do ponownego wciśnięcia",
     macro_hold: "Wciśnięte na stałe",
     macro_times: "Kilka razy",
-    macro_help: "„Wciśnięte na stałe” wciska każdy nagrany klawisz raz i trzyma go, dopóki \
-                 nie naciśniesz klawisza makra jeszcze raz. Oś czasu i „Odtwórz” \
-                 pokazują nagranie, a nie to, że klawisze zostają wciśnięte.\n„Kilka razy” kończy się samo. \
-                 Naciśnij klawisz makra jeszcze raz, aby przerwać wcześniej.\nNiektóre gry online zabraniają kilku \
-                 czynności po jednym naciśnięciu klawisza. Zanim użyjesz tam makra, sprawdź \
-                 zasady gry.",
+    macro_hold_help: "„Wciśnięte na stałe” wciska każdy nagrany klawisz raz i trzyma go, \
+                      dopóki nie naciśniesz klawisza makra jeszcze raz. Oś czasu i „Odtwórz” \
+                      pokazują nagranie, a nie to, że klawisze zostają wciśnięte.",
+    macro_times_help: "„Kilka razy” kończy się samo. Naciśnij klawisz makra jeszcze raz, aby \
+                       przerwać wcześniej.",
+    macro_games_help: "Niektóre gry online zabraniają kilku czynności po jednym naciśnięciu \
+                       klawisza. Zanim użyjesz tam makra, sprawdź zasady gry.",
     macro_pauses: "Przerwy",
     macro_pauses_recorded: "Jak nagrane",
     macro_pauses_fixed: "Stałe",
@@ -490,6 +491,68 @@ pub(crate) const PL: Strings = Strings {
     macro_held: "Czas trzymania",
     macro_pause_after: "Potem przerwa",
     macro_remove: "Usuń",
+    macro_space: "Miejsce",
+    save_macro: "Zapisz w klawiaturze",
+    macro_not_saved: "Jeszcze niezapisane. Klawisz odtworzy to dopiero po zapisaniu w klawiaturze.",
+    macros_saving: "Trwa zapisywanie w klawiaturze. To zajmie kilka sekund.",
+    macros_finishing: "Trwa kończenie zmiany. To zajmie kilka sekund.",
+    macros_removing: "Trwa usuwanie wszystkich makr. To zajmie kilka sekund.",
+    macro_too_long: "To makro się nie zmieści. Usuń z niego kilka klawiszy albo ustaw coś \
+                     innego na klawiszu z innym makrem.",
+    macros_are_full: "Nie ma miejsca na kolejne makro. Ustaw coś innego na klawiszu, który \
+                      ma makro.",
+    macro_without_keys: "Nie ma czego zapisać, a klawisz nadal odtwarza stare makro. Nagraj \
+                         nowe albo wybierz „Domyślnie”.",
+    recording_was_full: "Nagrywanie się skończyło, bo zabrakło miejsca.",
+    recording_was_long: "Nagrywanie skończyło się po minucie, bo dłuższe być nie może.",
+    recording_lost_window: "Nagrywanie się skończyło, bo to okno przestało być aktywne.",
+    recording_was_left: "Nagrywanie się skończyło, bo na stronie pokazano coś innego.",
+    macro_not_stored: "Makro nie zostało zapisane.",
+    macros_not_changed: "Nie udało się.",
+    macro_unknown_key: "Klawiatura nie potrafi wcisnąć jednego z klawiszy.",
+    macro_no_copy: "Nie udało się najpierw zapisać kopii na komputerze.",
+    key_does_nothing_now: "Klawisz teraz nic nie robi.",
+    macro_is_missing: "Brakuje makra",
+    missing_macro_plays_all: "W klawiaturze nie ma makra tego klawisza. Naciśnięcie odtworzy \
+                              wszystkie zapisane makra.",
+    save_macro_again: "Zapisz to makro jeszcze raz albo wybierz „Domyślnie”.",
+    record_macro_again: "Wybierz „Domyślnie” albo nagraj nowe makro.",
+    foreign_macro: "Makro z innego programu",
+    foreign_macros: "Makra z innego programu",
+    foreign_macros_text: "W klawiaturze są makra, których MyGearPanel nie zna, zwykle z \
+                          innego programu, więc nie może ich pokazać ani zachować. Aby \
+                          zapisać własne, najpierw usuń tamte. Znikną na zawsze, bo nie ma \
+                          ich w żadnej kopii.",
+    remove_all_macros: "Usuń wszystkie makra",
+    ask_remove_macros: "Usunąć wszystkie makra z klawiatury? Nie ma ich w żadnej kopii, więc \
+                        nie da się ich przywrócić. Klawisze z makrami będą działać jak \
+                        zwykle.",
+    remove_for_good: "Usuń na zawsze",
+    macros_unreadable: "Nie udało się odczytać makr",
+    macros_unreadable_text: "Nadal są w klawiaturze. Dopóki nie zostaną odczytane, nie można \
+                             zapisać makra.",
+    macros_not_read: "Trwa odczytywanie makr z klawiatury.",
+    macros_read_when_back: "Makra zostaną odczytane, gdy klawiatura wróci.",
+    macros_unfinished: "Zmiana nie została dokończona",
+    macros_unfinished_text: "Klawisz może teraz nic nie robić albo pisać coś innego. Wybierz \
+                             „Dokończ zmianę”, zanim zmienisz inny klawisz.",
+    finish_macros: "Dokończ zmianę",
+    removal_unfinished_text: "Nie wszystkie makra zostały usunięte, więc klawisz może teraz \
+                              nic nie robić albo pisać coś innego. Wybierz „Dokończ \
+                              usuwanie”, zanim zmienisz jakiś klawisz.",
+    finish_removal: "Dokończ usuwanie",
+    macros_unclear_text: "Od tego czasu coś innego zmieniło klawiaturę, więc MyGearPanel nie \
+                          może dokończyć zmiany. Dopóki nie usuniesz wszystkich makr, \
+                          klawisz może nic nie robić albo pisać coś innego.",
+    keys_wait_for_macros: "Zmiana makra nie została dokończona. Dokończ ją, zanim zmienisz parę.",
+    stored_macro_help: "Klawiatura sama odtwarza makro, także gdy MyGearPanel nie działa.",
+    macro_draft_help: "To, czego nie zapiszesz, zniknie, gdy zakończysz MyGearPanel.",
+    macro_stops_help: "Odtwarzane makro zatrzyma się, gdy otworzysz tu stronę tej klawiatury.",
+    macro_keys_help: "Nie da się nagrać klawisza Windows, Alt + Tab ani Ctrl + Alt + Del. \
+                      Nie nagrywaj haseł: makro jest zapisane jako tekst w pliku na tym \
+                      komputerze i w klawiaturze.",
+    macro_bytes,
+    macro_restart_help,
     choose_key: "Wybierz na rysunku",
     cancel: "Anuluj",
     volume_up: "Głośniej",
@@ -807,6 +870,16 @@ fn charged_line(name: &str) -> String {
 
 fn macro_more_keys(count: usize) -> String {
     format!("i jeszcze {count}")
+}
+
+fn macro_bytes(used: usize, room: usize) -> String {
+    format!("{used} z {room} bajtów")
+}
+
+fn macro_restart_help(millis: u32) -> String {
+    format!(
+        "Gdy makro powtarza się samo, zaczyna od nowa po około {millis} ms, niezależnie od przerw."
+    )
 }
 
 fn seconds(millis: u32) -> String {

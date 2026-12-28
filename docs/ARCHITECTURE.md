@@ -168,7 +168,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
     `keyboard-snap-tap-on`, `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
     `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
-    `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`;
+    `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`,
+    `keyboard-stored-macro`, and the same name with `-saved`, `-press`, `-help`, `-recording`,
+    `-draft`, `-left`, `-full`, `-too-long`, `-no-room`, `-saving`, `-failed`, `-away`, `-missing`,
+    `-missing-unknown`, `-unreadable`, `-foreign`, `-foreign-ask`, `-unfinished`,
+    `-unfinished-ask`, `-finishing`, `-unfinished-removal` or `-unclear`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale).
     `--sample-devices` without `--screenshot` runs the app with simulated
@@ -411,7 +415,20 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   no key is changed until the user finishes it or removes all macros. A removal that broke off is
   finished only if no other program has stored macros meanwhile. Finishing never removes what nobody
   asked to remove: if somebody has cleared the keyboard since a change broke off, only the user can
-  end it, by removing all.
+  end it, by removing all. On the page such a macro is a draft for its device, layer and key
+  (`macro_drafts.rs`) until the user clicks "Save in the keyboard": a write takes seconds, so there is
+  one for all corrections, and a failure loses nothing. The drafts live until the app ends and are
+  never written to a file. A draft that is the same as what the key plays is dropped. Before a key
+  gets other work, its macro becomes its draft (`put_aside`), because the
+  keyboard and our file lose it with that change. Until a change
+  is over the page shows the macros as they were before it; then the worker sends `Msg::MacroTaskOver`,
+  whether it succeeded or not, and until that the page asks for nothing else. `macro_rows.rs` makes
+  what the page says about every state, and takes the ways to play from `MacroSpec::modes`. Reading
+  stops a macro that plays, so the macros are read only when the page is opened, when the keyboard is
+  back while it is open, and after a change that failed. If that did not work, they are read again on
+  the same occasions, but no more on its own after two failures in a row, or when the user asks
+  (`Effect::ReadStoredKeysAgain`). Never on a timer. While the keyboard is gone after a change that
+  may have been written, the page says that they are read when it is back.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

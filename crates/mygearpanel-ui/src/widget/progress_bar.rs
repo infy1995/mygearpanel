@@ -7,9 +7,12 @@ use crate::theme::Theme;
 
 /// A rounded bar, filled with the accent color from the left up to its
 /// value. It takes the full width of its parent.
+///
+/// The color of a [warning](Self::warning) alone tells nothing: say beside it what is wrong.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProgressBar {
     value: f32,
+    is_warning: bool,
 }
 
 impl ProgressBar {
@@ -20,7 +23,16 @@ impl ProgressBar {
     pub fn new(value: f32) -> Self {
         Self {
             value: clamp_fraction(value),
+            is_warning: false,
         }
+    }
+
+    /// Returns the bar filled with the warning color if `is_warning`, e.g. because
+    /// something does not fit.
+    #[must_use]
+    pub const fn warning(mut self, is_warning: bool) -> Self {
+        self.is_warning = is_warning;
+        self
     }
 }
 
@@ -37,13 +49,17 @@ impl Draw for ProgressBar {
             // Never narrower than it is high, so the rounded ends stay round.
             let width = (rect.width * self.value).max(rect.height).min(rect.width);
             let (filled, _) = rect.split_left(width);
-            let gradient = LinearGradient {
-                start: Point::new(filled.x, filled.y),
-                end: Point::new(filled.right(), filled.y),
-                from: colors.accent_pressed,
-                to: colors.accent,
+            let fill = if self.is_warning {
+                Fill::Solid(colors.warning)
+            } else {
+                Fill::Gradient(LinearGradient {
+                    start: Point::new(filled.x, filled.y),
+                    end: Point::new(filled.right(), filled.y),
+                    from: colors.accent_pressed,
+                    to: colors.accent,
+                })
             };
-            canvas.fill_rect(filled, radius, Fill::Gradient(gradient));
+            canvas.fill_rect(filled, radius, fill);
         }
     }
 }
@@ -81,6 +97,17 @@ mod tests {
         };
         assert_eq!(rect.width, 50.0);
         assert!(matches!(fill, Fill::Gradient(_)));
+    }
+
+    #[test]
+    fn progress_bar_with_a_warning_has_its_color() {
+        let theme = Theme::dark();
+
+        let bar = ProgressBar::new(1.0).warning(true);
+        let (_, canvas) = render::<u8>(bar, Size::new(200.0, 6.0), None);
+
+        let colors = [theme.colors.track, theme.colors.warning];
+        assert_eq!(canvas.fill_colors(), colors);
     }
 
     #[test]

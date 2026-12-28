@@ -287,7 +287,7 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         .get(gallery.polling_rate)
         .copied()
         .unwrap_or(PollingRate::Hz1000);
-    equal_row(vec![
+    let tiles = equal_row(vec![
         StatTile::new(Glyph::TARGET, strings.sensitivity, dpi.to_string())
             .unit(strings.unit_dpi)
             .note((strings.dpi_stage)(gallery.dpi + 1, DPI_STEPS.len()))
@@ -301,7 +301,12 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .note((strings.battery_time_left)(70))
             .footer(ProgressBar::new(0.85))
             .into(),
-    ])
+    ]);
+    let too_much = StatTile::new(Glyph::RECORD, strings.macro_space, "528")
+        .unit("/ 512")
+        .note(strings.macros_are_full)
+        .footer(ProgressBar::new(1.03).warning(true));
+    Element::column(vec![tiles, too_much.into()]).spacing(Space::M)
 }
 
 /// Normal, low, charging and not connected sample badges, as shown on the taskbar.

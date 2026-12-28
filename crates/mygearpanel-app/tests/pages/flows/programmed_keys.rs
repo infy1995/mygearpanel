@@ -526,6 +526,7 @@ fn keys_tab_keeps_its_height_whatever_is_picked() {
     });
     let all = [
         ActionKind::Press,
+        ActionKind::Macro,
         ActionKind::Media,
         ActionKind::Mouse,
         ActionKind::Keyboard,

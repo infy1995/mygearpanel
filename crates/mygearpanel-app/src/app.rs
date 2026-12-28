@@ -33,8 +33,8 @@ use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
-    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, PairChange, SaveFailure,
-    Shown, VendorApp,
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacroTask, MacrosState,
+    PairChange, SaveFailure, Shown, VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::gallery::{self, Gallery, GalleryMsg};
@@ -42,12 +42,14 @@ use crate::headset_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
-use crate::key_recording::{self, KeyRecording, RecordedMacro};
+use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
 use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
+use crate::macro_drafts::{self, MacroDrafts, MacroRequest, can_change_keys};
+use crate::macro_rows::MacroRows;
 use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
@@ -308,8 +310,16 @@ pub struct Model {
     /// The macro that is recorded from the keys that this window gets, for a key that a
     /// keyboard stores. Meanwhile they do nothing else.
     pub key_recording: Option<KeyRecording>,
-    /// What the last one of these recorded, until the next one starts.
+    /// What the last one of these recorded, until the next one starts, or the user corrects
+    /// or saves it.
     pub recorded_macro: Option<RecordedMacro>,
+    /// The macros for keyboards that store them, until they are saved there.
+    pub macro_drafts: MacroDrafts,
+    /// What was asked of the macros in keyboards and is not over yet: at most one thing for
+    /// each keyboard.
+    pub asked_macros: Vec<(DeviceKey, MacroRequest)>,
+    /// Whether the page asks before all macros are removed from the keyboard.
+    pub asks_remove_macros: bool,
     /// The last replay of a macro that the user asked for. The page shows it only
     /// while the same macro is in view.
     pub macro_replay: Option<MacroReplay>,
@@ -480,6 +490,10 @@ pub enum Msg {
     /// A key of a keyboard was not changed like this. [`Self::ApplyFailed`] with the reason
     /// follows.
     StoredKeyRefused(DeviceKey, KeyChange),
+    /// What the user asked of the macros in this keyboard
+    /// ([`Command::ChangeMacros`](crate::devices::Command::ChangeMacros)) is over, whether it
+    /// worked or not. [`DeviceView::macros`] was reported before.
+    MacroTaskOver(DeviceKey),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// What was reported with [`Self::ApplyFailed`] has worked since then.
@@ -609,6 +623,14 @@ pub enum Effect {
     /// Send [`Command::ChangeStoredKey`](crate::devices::Command::ChangeStoredKey) to the
     /// device worker.
     ChangeStoredKey(DeviceKey, KeyChange),
+    /// Send [`Command::ChangeMacros`](crate::devices::Command::ChangeMacros) to the device
+    /// worker.
+    ChangeMacros(DeviceKey, MacroTask),
+    /// Send
+    /// [`Command::SetStoredKeysInView`](crate::devices::Command::SetStoredKeysInView) with
+    /// [`stored_keys_in_view`] to the device worker once more: what could not be read is then
+    /// read again.
+    ReadStoredKeysAgain,
     /// Save preferences and send [`Command::SetOled`](crate::devices::Command::SetOled)
     /// to the device worker.
     UpdateOled(DeviceKey, OledConfig),
@@ -781,6 +803,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::PairsSwitched(device) => pairs_switched(model, device),
         Msg::Pairs(msg) => pick_pair(model, &msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
+        Msg::MacroTaskOver(device) => macro_task_over(model, device),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
         Msg::FailureOver(failure) => failure_over(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
@@ -1081,6 +1104,7 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
 const fn close_what_is_open(model: &mut Model) {
     model.open_help = None;
     model.asks_delete_profile = None;
+    model.asks_remove_macros = false;
     model.both_arrive = None;
 }
 
@@ -1502,6 +1526,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     model.device_views = views;
     name_problem_device(model);
     follow_pairs(model);
+    macro_drafts::follow(model);
     // A device can get or lose a tab before the open one, so its place changes.
     if let Some(open_tab) = open_tab.filter(|_| is_same_device) {
         let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
@@ -2372,6 +2397,9 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     let Some(layout) = stored.map(|(_, layout)| layout).or(controlled) else {
         return Effect::None;
     };
+    if stored.is_some() {
+        return change_stored_keys(model, device, layout, msg);
+    }
     let pick = match msg {
         KeysMsg::ShowLayer(layer) => {
             model.key_editor.show_layer(*layer);
@@ -2389,30 +2417,25 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.key_editor.show_pressing(*is_pressing);
             return Effect::None;
         }
-        KeysMsg::Record if stored.is_some() => {
-            key_recording::start(model);
-            return Effect::None;
-        }
         KeysMsg::Record
         | KeysMsg::Play
         | KeysMsg::PickPress(_)
         | KeysMsg::ChangePress(_)
         | KeysMsg::SetMode(_)
         | KeysMsg::SetPauses(_) => {
-            let part = macro_to_change(model, device, layout).filter(|_| stored.is_none());
+            let part = macro_to_change(model, device, layout);
             return part.map_or(Effect::None, |part| change_macro(model, device, part, msg));
         }
-        KeysMsg::OpenPair(_) => return Effect::None,
-        KeysMsg::StopRecording if model.key_recording.is_some() => {
-            key_recording::stop(model);
-            return Effect::None;
-        }
+        // It stores no pairs and no macros.
+        KeysMsg::OpenPair(_)
+        | KeysMsg::SaveMacro
+        | KeysMsg::FinishMacros
+        | KeysMsg::AskRemoveMacros(_)
+        | KeysMsg::RemoveAllMacros
+        | KeysMsg::ReadMacrosAgain => return Effect::None,
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
-    if stored.is_some() {
-        return pick_stored_key(model, device, layout, pick);
-    }
     let Some((part, code)) = model.key_editor.pick(layout, pick, code_of) else {
         return Effect::None;
     };
@@ -2426,6 +2449,28 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
     change_control(model, device, &change)
 }
 
+/// Does what the user wants on the tab with the keys that the keyboard `device` stores.
+fn change_stored_keys(
+    model: &mut Model,
+    device: DeviceKey,
+    layout: &'static KeyboardLayout,
+    msg: &KeysMsg,
+) -> Effect {
+    // Only its own buttons answer the question.
+    if !matches!(msg, KeysMsg::RemoveAllMacros) {
+        model.asks_remove_macros = false;
+    }
+    match msg {
+        KeysMsg::Pick(pick) => return pick_stored_key(model, device, layout, pick),
+        KeysMsg::Open(kind) => model.key_editor.open(*kind),
+        KeysMsg::ShowLayer(layer) => model.key_editor.show_layer(*layer),
+        KeysMsg::ShowPressing(is_pressing) => model.key_editor.show_pressing(*is_pressing),
+        KeysMsg::Choose(is_choosing) => model.key_editor.choose(*is_choosing),
+        _ => return macro_drafts::change(model, msg),
+    }
+    Effect::None
+}
+
 /// Changes which stored key of the keyboard `device` is being changed, or gives it the key
 /// it shall press.
 fn pick_stored_key(
@@ -2435,10 +2480,15 @@ fn pick_stored_key(
     pick: &MapPick,
 ) -> Effect {
     let key_of = |part| usage_of(layout, part);
+    let layer = model.key_editor.layer();
+    let before = model.key_editor.part();
     let Some((part, key)) = model.key_editor.pick(layout, pick, key_of) else {
+        if model.key_editor.part() != before && macro_drafts::has_draft(model, layer) {
+            // The user goes on where they left it.
+            model.key_editor.open(ActionKind::Macro);
+        }
         return Effect::None;
     };
-    let layer = model.key_editor.layer();
     let view = model.device_views.get(model.selected_device);
     let Some(works) = view.and_then(|view| shown_works(model, view, layer)) else {
         return Effect::None;
@@ -2464,15 +2514,27 @@ fn change_stored_key(model: &mut Model, device: DeviceKey, change: KeyChange) ->
         model.key_editor.choose(false);
     }
     let mut views = model.device_views.iter();
-    let view = views.find(|view| view.key == device && view.can_change());
+    let view = views.find(|view| view.key == device && can_change_keys(model, view));
     let works = view.and_then(|view| shown_works(model, view, change.layer));
     let wanted = works.and_then(|works| works.change(change.part, change.wanted));
     // The user chose it in place of what the page showed, and of nothing else.
     let Some(change) = wanted.filter(|wanted| wanted.seen == change.seen) else {
         return Effect::None;
     };
+    let key = MacroKey {
+        device,
+        layer: change.layer,
+        part: change.part,
+    };
+    macro_drafts::put_aside(model, key);
     model.asked_keys.ask(device, change);
     Effect::ChangeStoredKey(device, change)
+}
+
+/// Forgets what the user has asked of the macros in `device`: it is over.
+fn macro_task_over(model: &mut Model, device: DeviceKey) -> Effect {
+    model.asked_macros.retain(|(of, _)| *of != device);
+    Effect::None
 }
 
 /// Forgets that `device` was asked for this `change`, which it stores now.
@@ -2491,7 +2553,7 @@ fn stored_key_refused(model: &mut Model, device: DeviceKey, change: KeyChange) -
 }
 
 /// Returns what the keys of `view` do on `layer` as its page shows it, once it is read.
-fn shown_works(model: &Model, view: &DeviceView, layer: KeyLayer) -> Option<ShownWorks> {
+pub(crate) fn shown_works(model: &Model, view: &DeviceView, layer: KeyLayer) -> Option<ShownWorks> {
     let (_, layout) = stored_keys_of(view)?;
     let stored = view.stored_keys.get(&layer)?;
     let asked = model.asked_keys.of(view.key);
@@ -2578,7 +2640,7 @@ fn pairs_switched(model: &mut Model, device: DeviceKey) -> Effect {
 /// once. A pair that is chosen, also again, plays its example.
 fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> Effect {
     let mut views = model.device_views.iter();
-    let view = views.find(|view| view.key == device && view.can_change());
+    let view = views.find(|view| view.key == device && can_change_keys(model, view));
     let Some(pairs) = view.and_then(|view| shown_key_pairs(model, view)) else {
         return Effect::None;
     };
@@ -2612,6 +2674,10 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     };
     let example = model.pair_example;
     let example = example.filter(|example| shows(example.device, example.pair));
+    let macros = view.macros.as_ref();
+    let is_unfinished = macros.is_some_and(|macros| macros.state == MacrosState::Unfinished);
+    let mut tabs = device_tabs(view).into_iter();
+    let keys_tab = tabs.position(|tab| tab == DeviceTab::Keys);
     let both_arrive = model.both_arrive;
     let both_arrive = both_arrive.is_some_and(|(device, pair)| shows(device, pair));
     SnapTapState {
@@ -2620,6 +2686,11 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
         works: [KeyLayer::Plain, KeyLayer::WithFn].map(|layer| shown_works(model, view, layer)),
         example: example.map(|example| example.number),
         both_arrive: both_arrive && view.pairs_on != Some(false),
+        can_change: can_change_keys(model, view),
+        open_keys: is_unfinished
+            .then_some(keys_tab)
+            .flatten()
+            .map(Msg::SelectTab),
         has_asked: model.asked_keys.of(view.key).next().is_some(),
         switched: model.pairs_switched,
     }
@@ -2696,6 +2767,7 @@ fn replay_macro(model: &mut Model, device: DeviceKey, part: PartId) {
     model.macro_replay = Some(MacroReplay {
         number,
         device,
+        layer: KeyLayer::Plain,
         part,
         played,
     });
@@ -2703,7 +2775,7 @@ fn replay_macro(model: &mut Model, device: DeviceKey, part: PartId) {
 
 /// Returns a number that no replay on any page had before. Whoever takes it drops the
 /// last replay of the other kind: only the last one is known to be over.
-fn next_replay(model: &Model) -> u64 {
+pub(crate) fn next_replay(model: &Model) -> u64 {
     let of_macro = model.macro_replay.as_ref().map(|last| last.number);
     let of_pair = model.pair_example.map(|last| last.number);
     of_macro.max(of_pair).unwrap_or_default() + 1
@@ -3079,6 +3151,8 @@ fn stored_keys_tab(
         works: works.as_ref(),
         others: others.as_ref(),
         editor,
+        can_change: can_change_keys(model, view),
+        macros: MacroRows::new(model, view, layout),
         strings,
     };
     let keys = keys.view();

@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{PartId, PlayCount};
+use mygearpanel_core::{KeyLayer, PartId, PlayCount};
 
 use crate::control::Output;
 use crate::key_actions::is_key;
@@ -16,7 +16,7 @@ use crate::settings_store::DeviceKey;
 
 mod stored;
 
-pub use stored::{NotStorable, steps_in};
+pub use stored::{NotStorable, modes_in, steps_in};
 
 /// Most steps of a macro; a key pressed and let go is two.
 pub const MAX_STEPS: usize = 400;
@@ -480,6 +480,8 @@ pub struct MacroReplay {
     pub number: u64,
     /// The keyboard.
     pub device: DeviceKey,
+    /// The layer of the key.
+    pub layer: KeyLayer,
     /// The key that plays the macro.
     pub part: PartId,
     /// The macro as it was then. The page shows the replay only while it is still the

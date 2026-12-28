@@ -21,6 +21,7 @@ use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_names::{full_name, key_part};
 use crate::keys_page::{KeyFace, KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
+use crate::macro_rows::MacroRows;
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
 use crate::work_names::{
@@ -65,6 +66,10 @@ pub(crate) struct ProgrammedKeys<'a> {
     pub others: Option<&'a ShownWorks>,
     /// The key being changed.
     pub editor: &'a KeyEditor,
+    /// Whether a key can be changed now.
+    pub can_change: bool,
+    /// What there is to show of the macros, if the keyboard stores any.
+    pub macros: Option<MacroRows<'a>>,
     /// The texts.
     pub strings: &'static Strings,
 }
@@ -79,14 +84,20 @@ impl ProgrammedKeys<'_> {
             ..Known::default()
         });
         KeysView {
-            can_change: self.works.is_some() && self.device.can_change(),
-            is_recording: false,
+            can_pick: self.works.is_some() && self.device.can_change(),
+            can_change: self.works.is_some() && self.can_change,
+            is_recording: self.macros.is_some_and(|macros| macros.is_recording()),
             layer: self.spec.has_fn_layer.then_some(layer),
             faces: known.faces,
             marked: known.marked,
             help: self.help(),
             nothing_picked: known.nothing_picked,
             picked: known.picked,
+            // On Bluetooth nothing can be settled.
+            problem: self
+                .macros
+                .filter(|_| self.device.can_change())
+                .and_then(|macros| macros.problem_of_all()),
             tallest: self.tallest(layer),
         }
     }
@@ -98,10 +109,10 @@ impl ProgrammedKeys<'_> {
         let picked = picked.map(|part| self.picked(works, part));
         match works.layer() {
             KeyLayer::Plain => Known {
+                faces: self.missing_faces(works.layer()),
                 marked: works.changed().collect(),
                 nothing_picked: NothingPicked::Line(self.strings.pick_a_stored_key),
                 picked,
-                ..Known::default()
             },
             KeyLayer::WithFn => Known {
                 faces: self.shortcut_faces(works),
@@ -142,6 +153,17 @@ impl ProgrammedKeys<'_> {
         }
     }
 
+    /// Returns the look of the keys whose macro on `layer` is missing.
+    fn missing_faces(&self, layer: KeyLayer) -> BTreeMap<PartId, KeyFace> {
+        let macros = self.macros.iter();
+        let missing = macros.flat_map(|macros| macros.missing_on(layer));
+        let face = KeyFace {
+            sign: Some(MapSign::Icon(Glyph::WARNING)),
+            tone: PartTone::Plain,
+        };
+        missing.map(|part| (part, face.clone())).collect()
+    }
+
     /// Returns the look of the keys with Fn: the sign of each shortcut, and all others dim.
     fn shortcut_faces(&self, works: &ShownWorks) -> BTreeMap<PartId, KeyFace> {
         let faces = key_parts(self.layout).map(|part| {
@@ -163,7 +185,7 @@ impl ProgrammedKeys<'_> {
             };
             (part.id, KeyFace { sign, tone })
         });
-        faces.collect()
+        faces.chain(self.missing_faces(works.layer())).collect()
     }
 
     /// Returns what is told of the picked `part`.
@@ -177,7 +199,7 @@ impl ProgrammedKeys<'_> {
         };
         let card = |work: String, rows| PickedKey {
             names,
-            sign: sign_of(works, part.id).filter(|_| !work.is_empty()),
+            sign: self.sign_of(works, part.id).filter(|_| !work.is_empty()),
             work,
             is_pressing: None,
             rows,
@@ -222,6 +244,11 @@ impl ProgrammedKeys<'_> {
             }
             StoredWork::Reset => strings.keyboard_reset.to_owned(),
             StoredWork::Other(_) => strings.work_unknown.to_owned(),
+            StoredWork::Set(KeyWork::Macro { .. }) => {
+                let macros = self.macros.as_ref();
+                let text = macros.and_then(|macros| macros.work_text(works.layer(), part));
+                text.unwrap_or(strings.key_macro).to_owned()
+            }
             StoredWork::Default | StoredWork::Set(_) => match works.work(part) {
                 Some(work) => work_name(work, self.layout, strings),
                 None if works.layer() == KeyLayer::WithFn => strings.no_shortcut.to_owned(),
@@ -243,7 +270,15 @@ impl ProgrammedKeys<'_> {
             StoredWork::Other(_) => true,
             _ => false,
         };
-        let note = if is_lost {
+        let busy = self.macros.and_then(|macros| macros.busy_text());
+        let note = if let Some(busy) = busy.filter(|_| kind != Some(ActionKind::Macro)) {
+            Some(busy)
+        } else if kind == Some(ActionKind::Macro)
+            && self.macros.is_some_and(|macros| macros.asks_remove())
+        {
+            // The question is not about this key alone.
+            None
+        } else if is_lost {
             Some(self.strings.unknown_work_is_lost)
         } else {
             self.stays_switched(works, part)
@@ -251,12 +286,14 @@ impl ProgrammedKeys<'_> {
         self.rows_of(works, part, kind, note)
     }
 
-    /// Tells whether the page offers `work` for a key.
+    /// Tells whether the page offers `work` for a key, so that it can come back. A macro
+    /// that is not ours cannot.
     fn is_offered(&self, work: KeyWork) -> bool {
         let spec = self.spec;
         spec.kinds.contains(&work.kind())
             && match work {
                 KeyWork::Keyboard(function) => spec.functions.contains(&function),
+                KeyWork::Macro { .. } => self.macros.is_some_and(|macros| macros.are_ours()),
                 _ => true,
             }
     }
@@ -265,7 +302,7 @@ impl ProgrammedKeys<'_> {
     /// key does `then`.
     fn reset_rows(&self, turn_off: Msg, then: String) -> Vec<KeyRow> {
         vec![
-            KeyRow::Warning(self.strings.keyboard_reset_warning),
+            KeyRow::Warning(self.strings.keyboard_reset_warning.to_owned()),
             KeyRow::Action {
                 name: self.strings.turn_reset_off,
                 msg: turn_off,
@@ -289,6 +326,11 @@ impl ProgrammedKeys<'_> {
                 ActionKind::Press,
                 KeyWorkKind::Press,
                 Msg::Keys(KeysMsg::Choose(true)),
+            ),
+            (
+                ActionKind::Macro,
+                KeyWorkKind::Macro,
+                Msg::Keys(KeysMsg::Open(ActionKind::Macro)),
             ),
             (
                 ActionKind::Media,
@@ -316,34 +358,40 @@ impl ProgrammedKeys<'_> {
             }
         }
         let options = match kind {
-            Some(ActionKind::Press) => Some(self.press_row(works, part)),
+            Some(ActionKind::Press) => vec![self.press_row(works, part)],
+            Some(ActionKind::Macro) => {
+                let macros = self.macros.as_ref();
+                let stored = works.stored(part);
+                macros.map_or_default(|macros| macros.rows(works.layer(), part, stored))
+            }
             Some(ActionKind::Media) => {
                 let media = MEDIA.map(|key| {
                     let icon = Some(media_icon(key));
                     (KeyWork::Media(key), media_name(key, self.strings), icon)
                 });
-                Some(self.options(works, part, media, MEDIA_COLUMNS))
+                vec![self.options(works, part, media, MEDIA_COLUMNS)]
             }
             Some(ActionKind::Mouse) => {
                 let mouse = MouseAction::ALL
                     .map(|it| (KeyWork::Mouse(it), mouse_name(it, self.strings), None));
-                Some(self.options(works, part, mouse, COLUMNS))
+                vec![self.options(works, part, mouse, COLUMNS)]
             }
             Some(ActionKind::Keyboard) => {
                 // Four names with signs have no room in the smallest window.
                 let functions = self.spec.functions.iter();
                 let functions = functions
                     .map(|&it| (KeyWork::Keyboard(it), function_name(it, self.strings), None));
-                Some(self.options(works, part, functions, COLUMNS))
+                vec![self.options(works, part, functions, COLUMNS)]
             }
-            Some(ActionKind::Usual | ActionKind::Macro | ActionKind::Nothing) | None => None,
+            Some(ActionKind::Usual | ActionKind::Nothing) | None => Vec::new(),
         };
-        let kinds = KeyRow::Kinds {
+        let mut rows = vec![KeyRow::Kinds {
             kinds,
             chosen: kind,
-        };
-        let note = note.map(KeyRow::Muted);
-        [Some(kinds), options, note].into_iter().flatten().collect()
+        }];
+        rows.extend(options);
+        rows.extend(note.map(KeyRow::Muted));
+        rows
     }
 
     /// Returns the options with these works for `part`.
@@ -445,6 +493,11 @@ impl ProgrammedKeys<'_> {
                 cards.push(rows);
             }
         }
+        if let Some(macros) = &self.macros {
+            let mut rows = self.rows_of(&empty, part, None, None);
+            rows.extend(macros.tallest());
+            cards.push(rows);
+        }
         let nothing = Msg::Keys(KeysMsg::Choose(false));
         for then in [
             self.strings.usual_after_reset.to_owned(),
@@ -466,6 +519,20 @@ impl ProgrammedKeys<'_> {
         };
         Msg::ChangeStoredKey(self.device.key, change)
     }
+
+    /// Returns the sign beside what `part` does now.
+    fn sign_of(&self, works: &ShownWorks, part: PartId) -> Option<Glyph> {
+        let macros = self.macros.as_ref();
+        if macros.is_some_and(|macros| macros.is_missing(works.layer(), part)) {
+            return Some(Glyph::WARNING);
+        }
+        match works.stored(part) {
+            StoredWork::Paired(_) => Some(Glyph::PAIR),
+            StoredWork::Reset => Some(Glyph::WARNING),
+            StoredWork::Other(_) => None,
+            StoredWork::Default | StoredWork::Set(_) => works.work(part).map(work_glyph),
+        }
+    }
 }
 
 /// The parts of the view that need what was read.
@@ -483,16 +550,6 @@ pub(crate) fn press_with(works: &ShownWorks, part: PartId, key: KeyUsage) -> Key
     let held = works.press(part);
     let modifiers = held.map_or(Modifiers::NONE, |(modifiers, _)| modifiers);
     KeyWork::Press { modifiers, key }
-}
-
-/// Returns the sign beside what `part` does now.
-fn sign_of(works: &ShownWorks, part: PartId) -> Option<Glyph> {
-    match works.stored(part) {
-        StoredWork::Paired(_) => Some(Glyph::PAIR),
-        StoredWork::Reset => Some(Glyph::WARNING),
-        StoredWork::Other(_) => None,
-        StoredWork::Default | StoredWork::Set(_) => works.work(part).map(work_glyph),
-    }
 }
 
 /// Returns the kind of `work`.

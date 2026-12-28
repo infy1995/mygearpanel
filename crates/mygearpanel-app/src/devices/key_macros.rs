@@ -16,14 +16,15 @@ use std::mem;
 use std::path::Path;
 
 use mygearpanel_core::{
-    Device, Error, KeyChange, KeyLayer, KeyWork, MacroId, MacroState, PartId, StoredKeys,
-    StoredMacros, StoredWork, TableOutcome,
+    Device, Error, KeyChange, KeyLayer, KeyWork, MacroId, MacroSpec, MacroState, PartId,
+    StoredKeys, StoredMacros, StoredWork, TableOutcome,
 };
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
 use super::stored_tables::Table;
 use super::{Environment, FailureReason, SettingsAccess, Slot, Worker};
+use crate::app::Msg;
 use crate::keyboard_macros::{KeyboardMacros, OwnMacros, to_slots};
 use crate::macro_plan::{
     Asked, Held, Refusal, Step, Wanted, as_played, may_name_macro, plan_change, plan_finish,
@@ -117,6 +118,9 @@ pub enum MacrosState {
     Ours {
         /// The keys that play one of them.
         played: BTreeMap<(KeyLayer, PartId), Macro>,
+        /// Those of them that play the same one as another key: it stays when only one of
+        /// them gets something else.
+        shared: BTreeSet<(KeyLayer, PartId)>,
         /// How many bytes these macros take.
         bytes: usize,
     },
@@ -136,10 +140,6 @@ pub struct MacroFailure {
     pub key: Option<(KeyLayer, PartId)>,
     /// Why.
     pub reason: MacroFailureReason,
-    /// Whether something may have been written. Unless the state is
-    /// [`MacrosState::Unfinished`] that was only the way in which a key plays its macro, or
-    /// the work of a key while the macros are those of another program.
-    pub was_written: bool,
 }
 
 /// The reason of a [`MacroFailure`].
@@ -304,6 +304,7 @@ impl Slot {
             let played = self.played_macros(own);
             MacrosState::Ours {
                 bytes: self.bytes_of(own, &played),
+                shared: shared_in(&played),
                 played: played
                     .into_iter()
                     .map(|(key, (_, played))| (key, played))
@@ -331,6 +332,11 @@ impl Slot {
             missing: missing.collect(),
             ..MacrosView::default()
         }
+    }
+
+    /// Returns what the keyboard can store as a macro, if it can.
+    pub(super) fn macro_spec(&self) -> Option<MacroSpec> {
+        self.capabilities.stored_keys?.macros
     }
 
     /// Returns every key that plays a macro, with its number and the work, on the layers that
@@ -365,16 +371,17 @@ impl Slot {
         own: &OwnMacros,
         played: &BTreeMap<(KeyLayer, PartId), (MacroId, Macro)>,
     ) -> usize {
-        let spec = self.capabilities.stored_keys.and_then(|keys| keys.macros);
-        let Some(spec) = spec else { return 0 };
+        let Some(spec) = self.macro_spec() else {
+            return 0;
+        };
         let ids: BTreeSet<MacroId> = played.values().map(|(id, _)| *id).collect();
-        let slots = to_slots(&own.slots).into_iter();
+        let slots = to_slots(&own.slots, &spec).into_iter();
         let used = slots.filter(|slot| ids.contains(&slot.id));
         used.map(|slot| spec.len_of(&slot.contents)).sum()
     }
 }
 
-impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
+impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Loads the macros that we have stored in keyboards from the files in `folder`. Without
     /// it none can be stored.
     pub fn load_keyboard_macros(&mut self, folder: &Path) {
@@ -384,10 +391,17 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
     /// Returns what the page is told of the macros in the keyboard of `slot`; `None` if it
     /// cannot store any.
     pub(super) fn macros_view(&self, slot: &Slot) -> Option<MacrosView> {
-        slot.stores(Table::Macros).then(|| MacrosView {
-            is_changing: self.is_changing_macros(slot.key),
+        if !slot.stores(Table::Macros) {
+            return None;
+        }
+        // Until a change ends the page shows what was there before it.
+        let run = self.macro_runs.iter().find(|run| run.key == slot.key);
+        let before = run.and_then(|run| run.put_back.clone());
+        let own = before.unwrap_or_else(|| self.own_macros(slot.key));
+        Some(MacrosView {
+            is_changing: run.is_some(),
             failure: self.macro_failures.get(&slot.key).copied(),
-            ..slot.macros_view(&self.own_macros(slot.key))
+            ..slot.macros_view(&own)
         })
     }
 
@@ -401,7 +415,7 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
     pub(super) fn read_own_macros(&mut self, index: usize) -> Option<OwnMacros> {
         let slot = &self.slots[index];
         let key = slot.key;
-        let room = slot.capabilities.stored_keys?.macros?;
+        let room = slot.macro_spec()?;
         let is_read = self.keyboard_macros.read(key, &room);
         is_read.then(|| self.own_macros(key))
     }
@@ -485,8 +499,9 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
         };
         let is_finish = run.task == MacroTask::Finish;
         if is_finish && !is_unfinished {
-            // The page shows it soon.
+            // There is nothing to finish, as the page sees then.
             self.publish();
+            self.report_task_over(&run);
         } else if is_finish && unfinished_in(&own) == Some(UnfinishedChange::Unclear) {
             // Only a removal helps, and nobody has asked for one.
             self.end_refused_run(&run, &RunError::Refused(Refusal::KeyChanged));
@@ -544,8 +559,9 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
             }
             Call::CheckRest => self.check_rest(run.key, index, &own)?,
             Call::Check => {
+                let spec = self.spec_for_macros(index)?;
                 let own = self.read_own_macros(index).ok_or(RunError::NotSaved)?;
-                let (before, after) = own.to_slots();
+                let (before, after) = own.to_slots(&spec);
                 let stored = self.open_device(index)?.check_macros(&before, &after)?;
                 self.slots[index].macros = Some(stored.clone());
                 self.plan_run(run, index, own, &stored)?;
@@ -557,7 +573,7 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
                 stored_or_changed(result?)?;
             }
             Call::Step(Step::Macros) => {
-                let (before, after) = own.to_slots();
+                let (before, after) = own.to_slots(&self.spec_for_macros(index)?);
                 let result = self.open_device(index)?.set_macros(&before, &after);
                 let may_differ = match &result {
                     Ok(outcome) => *outcome == TableOutcome::Stored,
@@ -655,10 +671,12 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
         index: usize,
         own: &OwnMacros,
     ) -> Result<(), RunError> {
+        let spec = self.spec_for_macros(index)?;
         let mut stored = None;
         // A change that broke off before the removal can have left either.
-        let after = own.journal.as_ref().map(|journal| to_slots(&journal.after));
-        for slots in [Some(to_slots(&own.slots)), after].into_iter().flatten() {
+        let after = own.journal.as_ref().map(|journal| &journal.after);
+        for slots in [Some(&own.slots), after].into_iter().flatten() {
+            let slots = to_slots(slots, &spec);
             let found = self.open_device(index)?.check_macros(&slots, &[])?;
             // Without a number there is no macro of anybody, only what a change left behind.
             let is_ours = found.state != MacroState::Foreign || found.ids.is_empty();
@@ -693,6 +711,7 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
             })
         };
         let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
+            self.report_task_over(run);
             return;
         };
         // Without a journal the macros are those of another program, and stay.
@@ -718,6 +737,7 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
             self.report_taken_key(key, change);
         }
         self.publish();
+        self.report_task_over(run);
     }
 
     /// Ends `run`, which came to an `error`. If nothing was written, the macros are what they
@@ -730,13 +750,13 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
         let failure = MacroFailure {
             key: run.task.key(),
             reason: error.reason(),
-            was_written: run.was_written,
         };
         self.macro_failures.insert(key, failure);
         if let MacroTask::Replace(change) = &run.task {
             self.report_refused_key(key, change, error.reason_for_key());
         }
         let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
+            self.report_task_over(run);
             return;
         };
         if let RunError::Call(error) = error {
@@ -755,6 +775,15 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
             }
         }
         self.publish();
+        self.report_task_over(run);
+    }
+
+    /// Tells the page that what it asked of the macros is over. The change of a key has an
+    /// answer of its own.
+    fn report_task_over(&mut self, run: &MacroRun) {
+        if !matches!(run.task, MacroTask::Replace(_)) {
+            self.report(Msg::MacroTaskOver(run.key));
+        }
     }
 
     /// Leaves the changes of macros that are on their way, because the app exits. One that
@@ -782,6 +811,12 @@ impl<E: Environment, S: FnMut(super::Msg) -> bool> Worker<E, S> {
         Ok(index)
     }
 
+    /// Returns what the keyboard in slot `index` can store as a macro.
+    fn spec_for_macros(&self, index: usize) -> Result<MacroSpec, RunError> {
+        let spec = self.slots[index].macro_spec();
+        spec.ok_or(RunError::Refused(Refusal::Unsupported))
+    }
+
     fn open_device(&mut self, index: usize) -> Result<&mut (dyn Device + Send), Error> {
         let device = self.slots[index].device.as_mut();
         Ok(device.ok_or(Error::Disconnected)?.as_mut())
@@ -799,6 +834,17 @@ const fn unfinished_in(own: &OwnMacros) -> Option<UnfinishedChange> {
     } else {
         None
     }
+}
+
+/// Returns the keys in `played` that play the same macro as another one.
+fn shared_in(
+    played: &BTreeMap<(KeyLayer, PartId), (MacroId, Macro)>,
+) -> BTreeSet<(KeyLayer, PartId)> {
+    let keys_with = |id| played.values().filter(move |(other, _)| *other == id);
+    let shared = played
+        .iter()
+        .filter(|(_, (id, _))| keys_with(*id).count() > 1);
+    shared.map(|(&key, _)| key).collect()
 }
 
 /// Returns `played` as a key with `work` plays it.

@@ -394,7 +394,7 @@ pub(crate) const EN: Strings = Strings {
     key_is_fixed: "Fn works inside the keyboard and cannot be changed.",
     key_as_usual: "as usual",
     key_default: "Default",
-    key_or_shortcut: "Key, shortcut",
+    key_or_shortcut: "Key",
     key_media: "Media",
     key_keyboard: "Keyboard",
     key_mouse: "Mouse",
@@ -468,12 +468,12 @@ pub(crate) const EN: Strings = Strings {
     macro_until_pressed: "Until pressed again",
     macro_hold: "Hold until pressed again",
     macro_times: "Several times",
-    macro_help: "“Hold until pressed again” presses each recorded key once and keeps it down \
-                 until you press the key of the macro again. The time line and \"Play\" \
-                 show the recording, not that the keys stay down.\n“Several times” ends by \
-                 itself. Press the key again to stop it earlier.\nSome online games forbid several \
-                 actions from one key press. Check the rules of the game before you use a macro \
-                 there.",
+    macro_hold_help: "“Hold until pressed again” presses each recorded key once and keeps it \
+                      down until you press the key of the macro again. The time line and \
+                      \"Play\" show the recording, not that the keys stay down.",
+    macro_times_help: "“Several times” ends by itself. Press the key again to stop it earlier.",
+    macro_games_help: "Some online games forbid several actions from one key press. Check \
+                       the rules of the game before you use a macro there.",
     macro_pauses: "Pauses",
     macro_pauses_recorded: "As recorded",
     macro_pauses_fixed: "Fixed",
@@ -482,6 +482,67 @@ pub(crate) const EN: Strings = Strings {
     macro_held: "Held for",
     macro_pause_after: "Pause after",
     macro_remove: "Remove",
+    macro_space: "Space",
+    save_macro: "Save in the keyboard",
+    macro_not_saved: "Not saved yet. The key plays it once it is in the keyboard.",
+    macros_saving: "Saving in the keyboard. This takes a few seconds.",
+    macros_finishing: "Finishing the change. This takes a few seconds.",
+    macros_removing: "Removing all macros. This takes a few seconds.",
+    macro_too_long: "There is no room for this macro. Remove some of its keys, or give a key \
+                     with another macro other work.",
+    macros_are_full: "There is no room for another macro. Give a key with a macro other work.",
+    macro_without_keys: "Nothing is left to save, and the key still plays its old macro. \
+                         Record a new one, or choose \"Default\".",
+    recording_was_full: "The recording ended because there is no more room.",
+    recording_was_long: "The recording ended after one minute, the longest it can take.",
+    recording_lost_window: "The recording ended because you left this window.",
+    recording_was_left: "The recording ended because the page showed something else.",
+    macro_not_stored: "The macro was not saved.",
+    macros_not_changed: "That did not work.",
+    macro_unknown_key: "The keyboard cannot press one of its keys.",
+    macro_no_copy: "MyGearPanel could not write its own copy of it first.",
+    key_does_nothing_now: "The key does nothing now.",
+    macro_is_missing: "Missing macro",
+    missing_macro_plays_all: "The macro of this key is not in the keyboard. Pressing the key \
+                              plays every stored macro.",
+    save_macro_again: "Save this macro again, or choose \"Default\".",
+    record_macro_again: "Choose \"Default\", or record a new macro.",
+    foreign_macro: "Macro of another program",
+    foreign_macros: "Macros of another program",
+    foreign_macros_text: "The keyboard has macros that MyGearPanel does not know, usually \
+                          from another program, so it cannot show or keep them. To save your \
+                          own, remove these first. They will be gone for good: no backup has \
+                          them.",
+    remove_all_macros: "Remove all macros",
+    ask_remove_macros: "Remove all macros from the keyboard? No backup has them, so they \
+                        cannot be brought back. Their keys work as usual then.",
+    remove_for_good: "Remove for good",
+    macros_unreadable: "The macros could not be read",
+    macros_unreadable_text: "They are still in the keyboard. No macro can be saved until they \
+                             are read.",
+    macros_not_read: "The macros in the keyboard are being read.",
+    macros_read_when_back: "The macros are read when the keyboard is back.",
+    macros_unfinished: "A change was not finished",
+    macros_unfinished_text: "A key can do nothing or type something wrong now. Choose \
+                             \"Finish the change\" before you change any other key.",
+    finish_macros: "Finish the change",
+    removal_unfinished_text: "Not all macros were removed, so a key can do nothing or type \
+                              something wrong now. Choose \"Finish removing\" before you \
+                              change any key.",
+    finish_removal: "Finish removing",
+    macros_unclear_text: "Something else has changed the keyboard since then, so MyGearPanel \
+                          cannot finish the change. A key can do nothing or type something \
+                          wrong until you remove all macros.",
+    keys_wait_for_macros: "A change of a macro was not finished. Finish it before you change \
+                           a pair.",
+    stored_macro_help: "The keyboard plays the macro itself, also when MyGearPanel is not running.",
+    macro_draft_help: "What you do not save is gone when you exit MyGearPanel.",
+    macro_stops_help: "A macro that plays stops when you open a page of this keyboard here.",
+    macro_keys_help: "The Windows key, Alt + Tab and Ctrl + Alt + Del cannot be recorded. Do \
+                      not record passwords: the macro is kept as text in a file on this \
+                      computer and in the keyboard.",
+    macro_bytes,
+    macro_restart_help,
     choose_key: "Choose on the drawing",
     cancel: "Cancel",
     volume_up: "Louder",
@@ -796,6 +857,17 @@ fn charged_line(name: &str) -> String {
 
 fn macro_more_keys(count: usize) -> String {
     format!("and {count} more")
+}
+
+fn macro_bytes(used: usize, room: usize) -> String {
+    format!("{used} of {room} bytes")
+}
+
+fn macro_restart_help(millis: u32) -> String {
+    format!(
+        "Played several times or until you press the key again, it starts over after about \
+         {millis} ms, whatever the pauses are."
+    )
 }
 
 fn seconds(millis: u32) -> String {

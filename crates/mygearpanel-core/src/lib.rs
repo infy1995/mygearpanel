@@ -63,8 +63,8 @@ pub use headset::{
 };
 pub use key_colors::KeyColors;
 pub use key_macros::{
-    KeyMacro, MacroEvent, MacroId, MacroPlay, MacroSlot, MacroSpec, MacroState, MacroWriteError,
-    PlayCount, StoredMacros,
+    KeyMacro, MacroEvent, MacroId, MacroMode, MacroPlay, MacroSlot, MacroSpec, MacroState,
+    MacroWriteError, PlayCount, StoredMacros,
 };
 pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairRule};
 pub use keyboard::{

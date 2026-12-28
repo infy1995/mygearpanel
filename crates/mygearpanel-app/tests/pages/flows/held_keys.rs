@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use mygearpanel_app::app::Msg;
-use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
+use mygearpanel_app::sample::{SampleState, StoredMacroState, devices_in, steps_in};
 use mygearpanel_ui::canvas::DrawCall;
 use mygearpanel_ui::{HeldKey, InputEvent, ScanCode};
 
@@ -48,7 +48,10 @@ fn has_drawing(app: &TestApp) -> bool {
 #[test]
 fn held_key_is_down_on_every_drawing_of_a_keyboard() {
     let mut drawings = 0;
-    for state in SampleState::ALL {
+    // While a macro is recorded, the keys go to that alone.
+    let is_recording = SampleState::KeyboardStoredMacro(StoredMacroState::Recording);
+    let states = SampleState::ALL.into_iter();
+    for state in states.filter(|state| *state != is_recording) {
         for tab in 0..6 {
             let mut app = app_in(state);
             if !app.can_send(&Msg::SelectTab(tab)) {

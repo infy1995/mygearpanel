@@ -548,6 +548,43 @@ still to be done by hand.
       back and a message says that it failed. With the page open, change the same key on another
       computer or on the page of the maker, then in MyGearPanel: nothing is replaced, and the
       message says that the keys were changed meanwhile.
+    - *Macros.* On the receiver, open "Keys", pick Pause, choose "Macro" and record a short word
+      with a capital letter (Shift and a letter) in it. Each key shows on the time line as it is
+      pressed and does nothing else on the page. Correct one time, then click "Save in the
+      keyboard" and note how long it takes. Close MyGearPanel and press Pause in a text editor: the
+      word is there and no key stays down. Do the same for a key with Fn.
+    - *Macros, ways to play.* Try all four. "Hold until pressed again" with Shift and a letter:
+      both stay down until the next press. "Until pressed again": it stops with the next press, and
+      also when you open a page of this keyboard. "Several times" with 3: exactly three. With
+      255: note whether a second press stops it; nobody has measured that, so the page
+      promises nothing. After each: type a few letters, no key is stuck.
+    - *Macros, drafts.* Record one and do not save it. Pick other keys, the other layer and
+      another tab and come back: it is still there, and Pause does what it did. Choose "Default" on a
+      key with a saved macro: the key works as usual and the bar has more room.
+    - *Macros, a change that breaks off.* Save one right after the keyboard fell asleep: a line says
+      that it was not saved, the draft is still there and a second click after a key press saves it.
+      Unplug the receiver in the middle of a save, and once more close MyGearPanel in the middle
+      of one: afterwards the page says that a change was not finished, and no other key and no
+      pair can be changed. "Finish the change": the key plays the macro. Break one off again and choose
+      "Remove all macros": it asks first, and then every key with a macro works as usual.
+    - *Macros, cable and Bluetooth.* Save and play one on the cable. On Bluetooth nothing can be
+      changed, and the saved one still plays.
+    - *Macros, what is recorded.* Record each of these and look at the time line. Left Shift held,
+      then right Shift, then a letter; the same with both Ctrl and both Alt keys. With Num Lock on:
+      Shift held, 7 and then 4 of the number pad, Shift let go: one press of Shift around both.
+      The same with 7 and 4 overlapping, with the pad key held long, with Shift let go
+      before the pad key, with the right Shift, and with Num Lock off. AltGr with a letter: no Ctrl; left
+      Ctrl and then right Alt pressed apart: both. Alt alone, Alt with a letter, F10: no menu opens
+      and nothing sounds. Print Screen, also with Alt, Pause, Caps Lock, Num Lock. A volume
+      key is left out. A dead key of the keyboard layout, then a letter. Tab, Escape and the arrows
+      move nothing on the page.
+    - *Macros, how a recording ends.* Alt+Tab, Shift+Alt+Tab, and a letter with Alt before
+      Alt+Tab: it ends, a line says why, and neither Alt nor Shift of the switch is in the macro. The
+      Windows key, Win+V, Win+Shift+S, Win+L and back, Ctrl+Alt+Del and back: it ended and no
+      key is stuck on the drawing. Alt+F4 closes the window. A minute without a key: it ends and says
+      so. Enter or Space held on "Record" and on "Stop": nothing starts again.
+    - *Shift on the drawing.* Without a recording, hold Shift and press 7 and 4 of the number pad with
+      Num Lock on: Shift stays down on the drawing.
     - *Debounce*, on the tab "Device". Drag over the bars and let go: the level stays, also after a restart of
       MyGearPanel. Hold an arrow key: it moves one step. Note whether the light blinks.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
@@ -748,7 +785,7 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, the pairs of keys and the debounce level on the page, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, the pairs of keys and the debounce level on the page, the macros, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
 | 47 Sign-out and shutdown | not yet run |
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

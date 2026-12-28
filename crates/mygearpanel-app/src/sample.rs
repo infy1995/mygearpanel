@@ -3,6 +3,8 @@
 //! not real device data. The app run with simulated mice keeps its files in
 //! [`folder`].
 
+mod stored_macros;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -22,7 +24,9 @@ use mygearpanel_ui::widget::MapPick;
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
 use crate::control::ControlChange;
-use crate::devices::{BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason};
+use crate::devices::{
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacrosState, MacrosView,
+};
 use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
@@ -34,6 +38,8 @@ use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
+
+pub use stored_macros::StoredMacroState;
 
 /// Name of the sample mouse.
 pub(crate) const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
@@ -211,11 +217,13 @@ pub enum SampleState {
     KeyboardKeysReset,
     /// The same keyboard while several of its keys are held down.
     KeyboardKeysHeld,
+    /// The same keyboard with Pause picked and its macro in this state.
+    KeyboardStoredMacro(StoredMacroState),
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 80] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -273,6 +281,29 @@ impl SampleState {
         Self::KeyboardKeysFnLock,
         Self::KeyboardKeysReset,
         Self::KeyboardKeysHeld,
+        Self::KeyboardStoredMacro(StoredMacroState::Empty),
+        Self::KeyboardStoredMacro(StoredMacroState::Saved),
+        Self::KeyboardStoredMacro(StoredMacroState::Press),
+        Self::KeyboardStoredMacro(StoredMacroState::Help),
+        Self::KeyboardStoredMacro(StoredMacroState::Recording),
+        Self::KeyboardStoredMacro(StoredMacroState::Draft),
+        Self::KeyboardStoredMacro(StoredMacroState::Left),
+        Self::KeyboardStoredMacro(StoredMacroState::Full),
+        Self::KeyboardStoredMacro(StoredMacroState::TooLong),
+        Self::KeyboardStoredMacro(StoredMacroState::NoRoom),
+        Self::KeyboardStoredMacro(StoredMacroState::Saving),
+        Self::KeyboardStoredMacro(StoredMacroState::Failed),
+        Self::KeyboardStoredMacro(StoredMacroState::Away),
+        Self::KeyboardStoredMacro(StoredMacroState::Missing),
+        Self::KeyboardStoredMacro(StoredMacroState::MissingUnknown),
+        Self::KeyboardStoredMacro(StoredMacroState::Unreadable),
+        Self::KeyboardStoredMacro(StoredMacroState::Foreign),
+        Self::KeyboardStoredMacro(StoredMacroState::ForeignAsk),
+        Self::KeyboardStoredMacro(StoredMacroState::Unfinished),
+        Self::KeyboardStoredMacro(StoredMacroState::UnfinishedAsk),
+        Self::KeyboardStoredMacro(StoredMacroState::Finishing),
+        Self::KeyboardStoredMacro(StoredMacroState::UnfinishedRemoval),
+        Self::KeyboardStoredMacro(StoredMacroState::Unclear),
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -336,6 +367,7 @@ impl SampleState {
             Self::KeyboardKeysFnLock => "keyboard-keys-fn-lock",
             Self::KeyboardKeysReset => "keyboard-keys-reset",
             Self::KeyboardKeysHeld => "keyboard-keys-held",
+            Self::KeyboardStoredMacro(state) => state.name(),
         }
     }
 
@@ -506,6 +538,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardKeysReset
         | SampleState::KeyboardKeysHeld => return vec![keyboard_with_stored_keys()],
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
+        SampleState::KeyboardStoredMacro(state) => return vec![stored_macros::keyboard(state)],
     }
     vec![mouse]
 }
@@ -626,6 +659,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardKeysFnKey => return keys_steps(KeyLayer::WithFn, Some(KEY_G)),
         SampleState::KeyboardKeysFnLock => return keys_steps(KeyLayer::WithFn, Some(KEY_WIN)),
         SampleState::KeyboardKeysReset => return keys_steps(KeyLayer::WithFn, Some(KEY_DELETE)),
+        SampleState::KeyboardStoredMacro(state) => return stored_macros::steps(state),
         SampleState::KeyboardWheel => steps.extend(pick(PartId(137))),
         SampleState::KeyboardLock => steps.extend(pick(PartId(114))),
         _ => {
@@ -1020,6 +1054,10 @@ fn keyboard_with_stored_keys() -> DeviceView {
         ..StoredKeys::default()
     };
     view.stored_keys = [(KeyLayer::Plain, plain), (KeyLayer::WithFn, with_fn)].into();
+    view.macros = Some(MacrosView {
+        state: MacrosState::None,
+        ..MacrosView::default()
+    });
     view
 }
 

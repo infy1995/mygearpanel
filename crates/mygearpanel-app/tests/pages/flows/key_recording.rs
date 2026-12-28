@@ -1,12 +1,12 @@
 //! A macro for a keyboard that stores its macros is recorded from the keys of the window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use mygearpanel_app::devices::{MacrosState, MacrosView};
 use mygearpanel_app::key_actions::key_parts;
 use mygearpanel_app::key_recording::{MacroKey, RecordedMacro, RecordingEnd};
-use mygearpanel_core::{KeyLayer, MacroSpec};
+use mygearpanel_core::{KeyLayer, MacroMode, MacroSpec};
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_ui::widget::MapPick;
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
@@ -36,6 +36,15 @@ fn keyboard(state: MacrosState, bytes: usize) -> DeviceView {
         count: 100,
         bytes_per_macro: 4,
         bytes_per_event: 4,
+        modes: &[
+            MacroMode::Once,
+            MacroMode::Times,
+            MacroMode::UntilPressed,
+            MacroMode::Held,
+        ],
+        longest_pause: Duration::from_secs(60),
+        pause_between_plays: Duration::from_millis(12),
+        stops_when_read: true,
     });
     keyboard.macros = Some(MacrosView {
         state,
@@ -126,7 +135,9 @@ fn recording_takes_the_places_of_the_keys_and_the_time_between_them() {
     assert_eq!(recorded(&app), Some(expected));
     assert!(app.effects().iter().all(|effect| *effect == Effect::None));
     let RecordedMacro { recorded, .. } = app.model().recorded_macro.clone().unwrap();
-    assert!(recorded.to_stored().is_ok());
+    let spec = empty_keyboard().capabilities.stored_keys.unwrap();
+    let spec = spec.macros.unwrap();
+    assert!(recorded.to_stored(&spec).is_ok());
 }
 
 #[test]
@@ -339,6 +350,13 @@ fn recording_starts_only_with_room_for_a_macro_that_can_be_stored() {
     let own: Macro = "once quick 7c+0 7c-0".parse().unwrap();
     let ours = |part| MacrosState::Ours {
         played: BTreeMap::from([((KeyLayer::Plain, part), own.clone())]),
+        shared: BTreeSet::new(),
+        bytes: 12,
+    };
+    let both = [G, PartId(4)].map(|part| (KeyLayer::Plain, part));
+    let shared = MacrosState::Ours {
+        played: both.map(|key| (key, own.clone())).into(),
+        shared: both.into(),
         bytes: 12,
     };
     let mut no_macros = empty_keyboard();
@@ -350,6 +368,9 @@ fn recording_starts_only_with_room_for_a_macro_that_can_be_stored() {
         (keyboard(ours(G), 12), true),
         (keyboard(ours(PartId(4)), 12), false),
         (keyboard(ours(PartId(4)), 24), true),
+        // Another key plays the same one, so it stays.
+        (keyboard(shared.clone(), 12), false),
+        (keyboard(shared, 24), true),
         (keyboard(MacrosState::Unknown, 512), false),
         (keyboard(MacrosState::Unreadable, 512), false),
         (keyboard(MacrosState::OtherProgram, 512), false),

@@ -17,16 +17,21 @@ use mygearpanel_core::{
 };
 
 use super::setup::{
-    Board, G, G_POSITION, H, J, KEY, Keyboard, LONG, LONGER, MOUSE, MUTE, Meddling, ONE,
-    OTHER_DEVICE, PLAIN, Players, READ_FN_KEYS, READ_KEYS, READ_MACROS, Run, THREE, TO_WRITE, TWO,
-    TempDir, WITH_FN, change_g, change_key, check_holds, clear_macros, macros, places_to_break,
-    plays, put_foreign, replace, reset_keys, save,
+    Board, G, G_POSITION, H, H_POSITION, J, KEY, Keyboard, LONG, LONGER, MOUSE, MUTE, Meddling,
+    ONE, OTHER_DEVICE, PLAIN, Players, READ_FN_KEYS, READ_KEYS, READ_MACROS, Run, THREE, TO_WRITE,
+    TWO, TempDir, WITH_FN, change_g, change_key, check_holds, clear_macros, macros,
+    places_to_break, plays, put_foreign, replace, reset_keys, save,
 };
 
 /// A keyboard with a folder for the app.
 fn desk() -> (TempDir, Keyboard) {
     let keyboard = Keyboard::over(Board::new(true));
     (TempDir::new(), keyboard)
+}
+
+/// Tells whether `msg` says that what the page asked of the macros is over.
+fn is_task_over(msg: &Msg) -> bool {
+    matches!(msg, Msg::MacroTaskOver(KEY))
 }
 
 fn writes_in(requests: &[(u8, usize)]) -> BTreeSet<u8> {
@@ -57,11 +62,11 @@ fn another_way_to_play_writes_only_the_key() {
         keyboard.take_requests();
         keyboard.board().breaks_at = Some(place);
         run.change(task);
-        assert!(run.macros().failure.unwrap().was_written);
+        assert!(run.failure().is_some());
         keyboard.board().restart();
 
         run = Run::start(&dir, &keyboard);
-        let MacrosState::Ours { played, bytes } = &run.macros().state else {
+        let MacrosState::Ours { played, bytes, .. } = &run.macros().state else {
             panic!("{:?}", run.macros());
         };
         let played = played[&(PLAIN, G)].to_string();
@@ -70,6 +75,30 @@ fn another_way_to_play_writes_only_the_key() {
         run.change(save(&keyboard, PLAIN, G, &times));
         check_holds(&dir, &keyboard, &[(PLAIN, G, &times)]);
     }
+}
+
+#[test]
+fn macros_are_not_known_while_the_keyboard_is_gone_after_a_change_of_the_way_to_play() {
+    let (dir, keyboard) = desk();
+    let mut run = Run::start(&dir, &keyboard);
+    run.change(save(&keyboard, PLAIN, G, ONE));
+    let task = save(&keyboard, PLAIN, G, &ONE.replace("once", "until_pressed"));
+    keyboard.take_requests();
+    run.change(task);
+    let requests = keyboard.take_requests();
+    let write = requests.iter().position(|request| request.0 >= 0x20);
+    let task = save(&keyboard, PLAIN, G, ONE);
+    keyboard.take_requests();
+    keyboard.board().breaks_at = write;
+
+    run.change(task);
+
+    // The page tells both apart by the connection, and shows why it failed.
+    assert_eq!(run.view().connection, None);
+    assert_eq!(run.macros().state, MacrosState::Unknown);
+    assert_eq!(run.macros().unfinished, None);
+    let not_connected = MacroFailureReason::Device(FailureReason::NotConnected);
+    assert_eq!(run.failure(), Some(not_connected));
 }
 
 #[test]
@@ -87,6 +116,7 @@ fn page_is_told_whose_macros_there_are() {
         let played = keys.map(|&(layer, part, text)| ((layer, part), text.parse().unwrap()));
         MacrosState::Ours {
             played: played.collect(),
+            shared: BTreeSet::new(),
             bytes,
         }
     };
@@ -113,6 +143,110 @@ fn page_is_told_whose_macros_there_are() {
     assert_ne!(dir.text(), "");
     run.change(save(&keyboard, PLAIN, J, THREE));
     check_holds(&dir, &keyboard, &[(PLAIN, J, THREE)]);
+}
+
+#[test]
+fn page_is_told_which_keys_play_the_same_macro() {
+    let (dir, keyboard) = desk();
+    let mut run = Run::start(&dir, &keyboard);
+    run.change(save(&keyboard, PLAIN, G, ONE));
+    run.change(save(&keyboard, PLAIN, J, TWO));
+    // Another program lets H do what G does.
+    keyboard.board().meddle(|blocks| {
+        let table = blocks.get_mut(&READ_KEYS).unwrap();
+        table.copy_within(G_POSITION * 4..G_POSITION * 4 + 4, H_POSITION * 4);
+    });
+
+    let run = Run::start(&dir, &keyboard);
+
+    let MacrosState::Ours { shared, bytes, .. } = &run.macros().state else {
+        panic!("{:?}", run.macros());
+    };
+    assert_eq!(*shared, [(PLAIN, G), (PLAIN, H)].into());
+    // It is there once.
+    assert_eq!(*bytes, 32);
+}
+
+#[test]
+fn page_shows_the_macros_from_before_until_a_change_is_over() {
+    let (dir, keyboard) = desk();
+    let mut run = Run::start(&dir, &keyboard);
+    run.change(save(&keyboard, PLAIN, G, ONE));
+    let before = run.macros().state.clone();
+    run.answers.clear();
+
+    run.send(macros(save(&keyboard, PLAIN, G, TWO)));
+    while run.macros().is_changing {
+        assert_eq!(run.macros().state, before);
+        assert!(!run.answers.iter().any(is_task_over));
+        run.turn();
+    }
+
+    assert_ne!(run.macros().state, before);
+    let ends = run.answers.iter().filter(|it| is_task_over(it));
+    assert_eq!(ends.count(), 1);
+}
+
+#[test]
+fn every_task_of_the_page_ends_with_one_answer() {
+    let (dir, keyboard) = desk();
+    let mut run = Run::start(&dir, &keyboard);
+    for (task, failure) in [
+        (save(&keyboard, PLAIN, G, ONE), None),
+        // The key was changed since it was seen.
+        (
+            save(&keyboard, PLAIN, G, TWO),
+            Some(MacroFailureReason::ChangedMeanwhile),
+        ),
+        // There is nothing to finish.
+        (MacroTask::Finish, None),
+        (MacroTask::RemoveAll, None),
+    ] {
+        run.answers.clear();
+
+        run.change(task.clone());
+
+        assert_eq!(run.failure(), failure, "{task:?}");
+        let ends = run.answers.iter().filter(|it| is_task_over(it));
+        assert_eq!(ends.count(), 1, "{task:?}");
+    }
+
+    // The change of a key is answered on its own.
+    run.change(save(&keyboard, PLAIN, G, ONE));
+    run.answers.clear();
+    run.send(replace(&keyboard, G, MUTE));
+    run.settle();
+    assert_eq!(keyboard.work(PLAIN, G), StoredWork::Set(MUTE.unwrap()));
+    assert!(!run.answers.iter().any(is_task_over));
+}
+
+#[test]
+fn macros_that_could_not_be_read_are_read_again_when_the_page_asks() {
+    let (dir, keyboard) = desk();
+    let mut run = Run::start(&dir, &keyboard);
+    run.change(save(&keyboard, PLAIN, G, ONE));
+    drop(run);
+    let text = dir.text();
+    // A folder cannot be read like a file.
+    fs::remove_file(dir.file()).unwrap();
+    fs::create_dir(dir.file()).unwrap();
+    let mut run = Run::start(&dir, &keyboard);
+    assert_eq!(run.macros().state, MacrosState::Unreadable);
+    fs::remove_dir(dir.file()).unwrap();
+    dir.set_text(&text);
+    keyboard.take_requests();
+
+    run.send(Command::SetStoredKeysInView(Some((KEY, PLAIN))));
+
+    assert!(matches!(run.macros().state, MacrosState::Ours { .. }));
+    let requests = keyboard.take_requests();
+    assert!(writes_in(&requests).is_empty());
+    assert!(requests.iter().any(|it| it.0 == READ_MACROS));
+
+    // Once they are read, nothing asks for them again: that would stop one that plays.
+    run.send(Command::SetStoredKeysInView(Some((KEY, WITH_FN))));
+    let requests = keyboard.take_requests();
+    assert!(!requests.iter().any(|it| it.0 == READ_MACROS));
 }
 
 #[test]
@@ -276,7 +410,6 @@ fn macros_of_another_program_are_never_read_and_go_only_with_all() {
     let failure = MacroFailure {
         key: Some((PLAIN, G)),
         reason: MacroFailureReason::OtherProgram,
-        was_written: false,
     };
     assert_eq!(run.macros().failure, Some(failure));
     // Other work changes only the key that plays one.
@@ -413,7 +546,7 @@ fn macro_without_room_or_a_way_to_be_stored_writes_nothing() {
         (LONGER, MacroFailureReason::Full),
         (
             "while_held quick 7c+0 7c-0",
-            MacroFailureReason::NotStorable(NotStorable::WhileHeld),
+            MacroFailureReason::NotStorable(NotStorable::Mode),
         ),
         (
             "once quick",
@@ -514,7 +647,6 @@ fn no_key_is_changed_while_a_change_of_the_macros_is_unfinished() {
         failure.reason,
         MacroFailureReason::Device(FailureReason::NotConnected)
     );
-    assert!(failure.was_written);
     keyboard.board().restart();
     let mut run = Run::start(&dir, &keyboard);
     assert_eq!(run.macros().state, MacrosState::Unfinished);

@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::Duration;
 
-use mygearpanel_core::{Error, MacroEvent, MacroId, MacroSlot, MacroSpec, MacroState, Result};
+use mygearpanel_core::{
+    Error, MacroEvent, MacroId, MacroMode, MacroSlot, MacroSpec, MacroState, Result,
+};
 
 use crate::protocol::{MACRO_INDEX_LEN, MACROS_LEN, MacroPart};
 
@@ -20,6 +22,15 @@ pub const ONIONITE_MACROS: MacroSpec = MacroSpec {
     count: 100,
     bytes_per_macro: COUNT_LEN,
     bytes_per_event: EVENT_LEN,
+    modes: &[
+        MacroMode::Once,
+        MacroMode::Times,
+        MacroMode::UntilPressed,
+        MacroMode::Held,
+    ],
+    longest_pause: Duration::from_secs(60),
+    pause_between_plays: Duration::from_millis(12),
+    stops_when_read: true,
 };
 
 /// Length of the entry of one macro in the index.

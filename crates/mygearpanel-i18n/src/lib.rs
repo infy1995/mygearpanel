@@ -208,7 +208,7 @@ mod tests {
                 Language::Polish => format!("„{}”", strings.macro_hold),
             };
 
-            assert!(strings.macro_help.contains(&quoted), "{language:?}");
+            assert!(strings.macro_hold_help.contains(&quoted), "{language:?}");
         }
     }
 
@@ -331,7 +331,9 @@ mod tests {
                 strings.macro_until_pressed,
                 strings.macro_hold,
                 strings.macro_times,
-                strings.macro_help,
+                strings.macro_hold_help,
+                strings.macro_times_help,
+                strings.macro_games_help,
                 strings.macro_pauses,
                 strings.macro_pauses_recorded,
                 strings.macro_pauses_fixed,
@@ -344,6 +346,58 @@ mod tests {
                 strings.cancel,
             ]
             .to_vec()
+        });
+    }
+
+    #[test]
+    fn strings_pl_and_en_have_texts_of_stored_macros() {
+        assert_translated(|strings| {
+            [
+                strings.macro_space,
+                strings.save_macro,
+                strings.macro_not_saved,
+                strings.macros_saving,
+                strings.macros_finishing,
+                strings.macros_removing,
+                strings.macro_too_long,
+                strings.macros_are_full,
+                strings.macro_without_keys,
+                strings.recording_was_full,
+                strings.recording_was_long,
+                strings.recording_lost_window,
+                strings.recording_was_left,
+                strings.macro_not_stored,
+                strings.macros_not_changed,
+                strings.macro_unknown_key,
+                strings.macro_no_copy,
+                strings.key_does_nothing_now,
+                strings.macro_is_missing,
+                strings.missing_macro_plays_all,
+                strings.save_macro_again,
+                strings.record_macro_again,
+                strings.foreign_macro,
+                strings.foreign_macros,
+                strings.foreign_macros_text,
+                strings.remove_all_macros,
+                strings.ask_remove_macros,
+                strings.remove_for_good,
+                strings.macros_unreadable,
+                strings.macros_unreadable_text,
+                strings.macros_not_read,
+                strings.macros_read_when_back,
+                strings.macros_unfinished,
+                strings.macros_unfinished_text,
+                strings.finish_macros,
+                strings.removal_unfinished_text,
+                strings.finish_removal,
+                strings.macros_unclear_text,
+                strings.keys_wait_for_macros,
+                strings.stored_macro_help,
+                strings.macro_draft_help,
+                strings.macro_stops_help,
+                strings.macro_keys_help,
+            ]
+            .into()
         });
     }
 

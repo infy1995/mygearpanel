@@ -24,6 +24,7 @@ use crate::records::{
 pub const ONIONITE_KEYS: StoredKeysSpec = StoredKeysSpec {
     kinds: &[
         KeyWorkKind::Press,
+        KeyWorkKind::Macro,
         KeyWorkKind::Media,
         KeyWorkKind::Mouse,
         KeyWorkKind::Keyboard,
@@ -62,8 +63,7 @@ pub const ONIONITE_KEYS: StoredKeysSpec = StoredKeysSpec {
         (KeyLayer::WithFn, PartId(0x44)),
         (KeyLayer::WithFn, PartId(0x45)),
     ],
-    // Not offered yet, like the kind of work.
-    macros: None,
+    macros: Some(ONIONITE_MACROS),
 };
 
 /// The Fn key.
@@ -258,8 +258,7 @@ fn is_offered(work: KeyWork) -> bool {
         KeyWork::Keyboard(function) => {
             is_kind_offered && ONIONITE_KEYS.functions.contains(&function)
         }
-        // The driver can store it, although no page offers it yet.
-        KeyWork::Macro { id, .. } => id.0 < ONIONITE_MACROS.count,
+        KeyWork::Macro { id, .. } => is_kind_offered && id.0 < ONIONITE_MACROS.count,
         KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Nothing => is_kind_offered,
     }
 }

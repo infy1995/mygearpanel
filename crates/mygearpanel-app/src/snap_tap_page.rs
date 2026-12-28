@@ -12,8 +12,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Icon, IconTone, Label, PairExample, PairScene, PairTexts, Span, SpanRow, Tile,
-    Tiles,
+    Banner, Button, Card, Icon, IconTone, Label, PairExample, PairScene, PairTexts, Span, SpanRow,
+    Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
 
@@ -67,6 +67,11 @@ pub(crate) struct SnapTapState {
     /// Whether both keys of the pair that is shown arrived together: a hint that the pairs
     /// are switched off.
     pub both_arrive: bool,
+    /// Whether a pair can be changed now.
+    pub can_change: bool,
+    /// What opens the keys, while a change of their macros has to be finished before any
+    /// pair can be changed.
+    pub open_keys: Option<Msg>,
     /// Whether the keyboard has not answered a change of its keys yet.
     pub has_asked: bool,
     /// How often the pairs were switched on or off: only keys that go down after that show
@@ -100,13 +105,18 @@ pub(crate) fn snap_tap_tab(
         pick: state.pick,
         works: &state.works,
         both_arrive: state.both_arrive,
+        can_change: state.can_change,
         has_asked: state.has_asked,
         switched: state.switched,
         help: tab.help,
         strings,
     });
     let cards = page.iter().map(PairsPage::card).collect();
-    let notice = settings_notice(view, tab.app_runs, strings);
+    let notice = settings_notice(view, tab.app_runs, strings).or_else(|| {
+        let open = state.open_keys.clone()?;
+        let notice = Banner::warning(strings.keys_wait_for_macros);
+        Some(notice.button(strings.open_keys, open))
+    });
     let replay = state.example.map(|number| Replay {
         number,
         length: EXAMPLE_TIME,
@@ -215,6 +225,7 @@ struct PairsPage<'a> {
     pick: PairPick,
     works: &'a [Option<ShownWorks>; 2],
     both_arrive: bool,
+    can_change: bool,
     has_asked: bool,
     switched: u64,
     help: Option<HelpTopic>,
@@ -224,7 +235,7 @@ struct PairsPage<'a> {
 impl PairsPage<'_> {
     /// Returns whether something can be picked and chosen.
     const fn is_enabled(&self) -> bool {
-        self.view.can_change() && self.pairs.is_some()
+        self.can_change && self.pairs.is_some()
     }
 
     /// Returns the card. The drawing of the keys is there only while a new pair is

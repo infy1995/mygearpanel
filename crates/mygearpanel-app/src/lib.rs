@@ -18,6 +18,7 @@
 //! - [`key_recording`]: a macro recorded from the keys that the window gets,
 //! - [`keyboard_macros`]: our copy of the macros that keyboards store,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
+//! - [`macro_drafts`]: the macros for keyboards that store them, until they are saved,
 //! - [`macro_plan`]: in which order such macros are changed,
 //! - [`macros`]: keys recorded once and played with one key,
 //! - [`mouse_page`]: the settings of the selected mouse,
@@ -77,8 +78,10 @@ mod keys_page;
 mod light_preview;
 pub mod links;
 pub mod low_battery;
+pub mod macro_drafts;
 mod macro_line;
 pub mod macro_plan;
+mod macro_rows;
 pub mod macros;
 pub mod mouse_page;
 pub mod oled;

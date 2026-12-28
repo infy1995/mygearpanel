@@ -4,15 +4,15 @@
 //! The page starts it with [`KeysMsg::Record`] and ends it with [`KeysMsg::StopRecording`].
 //! Meanwhile the window hands every key to the recording and to nothing else
 //! ([`Element::on_raw_key`]), which [`crate::app::view`] asks for. The place of a key
-//! counts, not its letter. However the recording ends, what was recorded is in
-//! [`Model::recorded_macro`], with the reason.
+//! counts, not its letter. However the recording ends, what was recorded is the draft of its
+//! key ([`crate::macro_drafts`]), and in [`Model::recorded_macro`] with the reason.
 //!
 //! The Windows keys are left out. The window hears of them, but a tap opens Start, and a
 //! macro with one would do that too when it is played.
 
 use std::fmt;
 
-use mygearpanel_core::{KeyLayer, KeyboardLayout, PartId};
+use mygearpanel_core::{KeyLayer, KeyboardLayout, MacroSpec, PartId};
 #[cfg(doc)]
 use mygearpanel_ui::Element;
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
@@ -22,6 +22,7 @@ use crate::devices::{DeviceView, MacrosState};
 use crate::key_actions::code_of;
 #[cfg(doc)]
 use crate::key_editor::KeysMsg;
+use crate::macro_drafts::{self, can_change_keys};
 use crate::macros::{Macro, Recorder, steps_in};
 use crate::scan_codes::scan_code_of;
 use crate::settings_store::DeviceKey;
@@ -100,6 +101,12 @@ impl KeyRecording {
         self.key
     }
 
+    /// Returns what was recorded until now. It lets go of every key.
+    #[must_use]
+    pub fn so_far(&self) -> Macro {
+        self.recorder.clone().finish()
+    }
+
     /// Records `raw`; a key that is not on the drawing is left out. Returns `false` if there
     /// is no room for it.
     fn record(&mut self, raw: RawKey) -> bool {
@@ -126,18 +133,22 @@ fn code_at(layout: &KeyboardLayout, place: ScanCode) -> Option<u16> {
     code_of(part.id).filter(|code| !WINDOWS_KEYS.contains(code))
 }
 
-/// Returns how many bytes the keyboard `view` has for a macro of the key `part` on `layer`,
-/// with those that its macro takes now; `None` if no macro can be stored now.
+/// Returns how many bytes the keyboard `view` has for another macro of the key `part` on
+/// `layer`, with those that its macro takes now, unless another key plays that too; `None` if
+/// no macro can be stored now.
 #[must_use]
 pub fn free_bytes(view: &DeviceView, layer: KeyLayer, part: PartId) -> Option<usize> {
     let spec = view.capabilities.stored_keys?.macros?;
     match &view.macros.as_ref()?.state {
         MacrosState::None => Some(spec.bytes),
-        MacrosState::Ours { played, bytes } => {
-            let stored = played.get(&(layer, part)).map(Macro::to_stored);
-            let own = stored.map_or(0, |stored| {
-                stored.map_or(0, |(contents, _)| spec.len_of(&contents))
-            });
+        MacrosState::Ours {
+            played,
+            shared,
+            bytes,
+        } => {
+            let key = (layer, part);
+            let goes = played.get(&key).filter(|_| !shared.contains(&key));
+            let own = goes.map_or(0, |played| len_of(played, &spec));
             Some((spec.bytes + own).saturating_sub(*bytes))
         }
         MacrosState::Unknown
@@ -145,6 +156,40 @@ pub fn free_bytes(view: &DeviceView, layer: KeyLayer, part: PartId) -> Option<us
         | MacrosState::OtherProgram
         | MacrosState::Unfinished => None,
     }
+}
+
+/// Returns how many bytes all macros in the keyboard `view` take once the key `part` on
+/// `layer` plays `played`; `None` if no macro can be stored now.
+#[must_use]
+pub fn bytes_with(
+    view: &DeviceView,
+    layer: KeyLayer,
+    part: PartId,
+    played: &Macro,
+) -> Option<usize> {
+    let spec = view.capabilities.stored_keys?.macros?;
+    let free = free_bytes(view, layer, part)?;
+    if let MacrosState::Ours {
+        played: stored,
+        bytes,
+        ..
+    } = &view.macros.as_ref()?.state
+        && let Some(stored) = stored.get(&(layer, part))
+        && let (Ok((before, _)), Ok((after, _))) =
+            (stored.to_stored(&spec), played.to_stored(&spec))
+        && before == after
+    {
+        // Only the way in which the key plays it is written.
+        return Some(*bytes);
+    }
+    Some(spec.bytes.saturating_sub(free) + len_of(played, &spec))
+}
+
+/// Returns how many bytes `played` takes in a keyboard with this `spec`: none if it cannot be
+/// stored.
+fn len_of(played: &Macro, spec: &MacroSpec) -> usize {
+    let stored = played.to_stored(spec);
+    stored.map_or(0, |(contents, _)| spec.len_of(&contents))
 }
 
 /// Starts recording a macro for the picked key of the keyboard in view. Nothing starts if
@@ -171,7 +216,7 @@ fn prepare(model: &Model) -> Option<(MacroKey, &'static KeyboardLayout, Recorder
     let key = key_in_view(model)?;
     let view = tab_in_view(model, DeviceTab::Keys)?;
     let (spec, layout) = stored_keys_of(view)?;
-    let bytes = free_bytes(view, key.layer, key.part)?;
+    let bytes = free_bytes(view, key.layer, key.part).filter(|_| can_change_keys(model, view))?;
     let recorder = Recorder::new(steps_in(&spec.macros?, bytes));
     recorder.has_room().then_some((key, layout, recorder))
 }
@@ -220,11 +265,13 @@ fn end(model: &mut Model, end: RecordingEnd) {
         if end == RecordingEnd::FocusLost {
             forget_way_out(&mut recording.recorder);
         }
-        model.recorded_macro = Some(RecordedMacro {
+        let recorded = RecordedMacro {
             key: recording.key,
             recorded: recording.recorder.finish(),
             end,
-        });
+        };
+        macro_drafts::take(model, &recorded);
+        model.recorded_macro = Some(recorded);
     }
 }
 
@@ -243,7 +290,7 @@ fn forget_way_out(recorder: &mut Recorder) {
 }
 
 /// Returns the picked key on the page of the keys, if that is in view.
-fn key_in_view(model: &Model) -> Option<MacroKey> {
+pub(crate) fn key_in_view(model: &Model) -> Option<MacroKey> {
     let view = tab_in_view(model, DeviceTab::Keys)?;
     Some(MacroKey {
         device: view.key,
@@ -257,7 +304,7 @@ mod tests {
     use std::time::Instant;
 
     use mygearpanel_core::PartLabel;
-    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT};
+    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT, ONIONITE_KEYS};
 
     use super::*;
 
@@ -267,6 +314,7 @@ mod tests {
         // number pad are media keys, and a keyboard stores only keys of the keyboard page in
         // a macro.
         const LEFT_OUT: [u8; 6] = [0xE3, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4];
+        let spec = ONIONITE_KEYS.macros.expect("it stores macros");
         for part in ALU104_LAYOUT.parts() {
             let code = scan_code_of(part).and_then(|place| code_at(&ALU104_LAYOUT, place));
             let is_left_out = LEFT_OUT.contains(&part.id.0);
@@ -278,7 +326,10 @@ mod tests {
             let mut recorder = Recorder::new(2);
             assert!(recorder.add(code, true, now) && recorder.add(code, false, now));
 
-            let (stored, _) = recorder.finish().to_stored().expect("it can be stored");
+            let (stored, _) = recorder
+                .finish()
+                .to_stored(&spec)
+                .expect("it can be stored");
 
             // The number of a part is the usage of its key. Enter of the number pad
             // becomes the other one.

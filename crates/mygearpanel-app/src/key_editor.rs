@@ -55,6 +55,17 @@ pub enum KeysMsg {
     SetMode(PlayMode),
     /// Chooses the pauses of that macro.
     SetPauses(Pauses),
+    /// Stores that macro in the keyboard.
+    SaveMacro,
+    /// Finishes the change of the macros in the keyboard that broke off.
+    FinishMacros,
+    /// Asks (`true`) before all macros are removed from the keyboard, or takes the question
+    /// back.
+    AskRemoveMacros(bool),
+    /// Removes them all, whoever stored them: the answer to that question.
+    RemoveAllMacros,
+    /// Reads the macros in the keyboard again.
+    ReadMacrosAgain,
 }
 
 /// The key being changed.

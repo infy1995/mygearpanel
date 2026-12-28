@@ -119,7 +119,12 @@ fn macro_help_tells_of_the_rules_of_games_and_moves_nothing() {
     click_help(&mut app, HelpTopic::Macro);
 
     assert_eq!(app.model().open_help, Some(HelpTopic::Macro));
-    let said = strings.macro_help.replace('\n', " ");
+    let said = [
+        strings.macro_hold_help,
+        strings.macro_times_help,
+        strings.macro_games_help,
+    ];
+    let said = said.join(" ");
     assert_eq!(explanation(&app).as_deref(), Some(&*said));
     assert_eq!(app.page_height(), height);
     app.key(Key::Escape);
