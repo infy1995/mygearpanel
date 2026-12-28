@@ -71,13 +71,15 @@ therefore be checked against the command and the offset that were asked for [O].
 | key colors | 512 | `0x14` [C] | `0x24` [C] [S1] [S2] |
 | keys with Fn | 512 | `0x16` [C] | `0x26` [C] [S1] |
 | keys with Fn from the factory | 512 | `0x1C` [C] | - |
+| macros | 912 used, see "Macros" | `0x15` [O] | `0x25` [C] [S1] |
 
 A block is always written whole [S1]. The reply to each packet of a write repeats
 its offset and its data [C]. A read right after it gives the new values, except for
 a part of the lighting block, see below [C].
 
-- Written on the receiver: all blocks [C]. On the cable: settings, lighting and key
-  colors [O].
+- Written on the receiver: all blocks [C]. On the cable: settings, lighting, key colors and
+  the table of keys without Fn, the last one with this app: a media key set there worked [O]. The
+  table of keys with Fn and the macros were not written on the cable yet.
 - The sleep time, mode, brightness and color survive switching the keyboard off [O].
 - **A write makes the light blink**, also when it changes nothing; a read does not.
   Seen for lighting and for the keys with Fn, on the receiver [O].
@@ -230,7 +232,7 @@ On 2026-12-27 the driver changed key colors on the receiver [O]:
 | `0D 00 00 <code>` | a function of the keyboard itself | [C] |
 | `01 01 <button> 00` | a mouse button: `01` left, `02` right, `04` middle, `08` back, `10` forward | [S1] [O] |
 | `01 03 <direction> 00` | the wheel: `01` up, `FF` down | [S1] [O] |
-| `06 <number> <mode> <count>` | a macro, never written by us | [S1] |
+| `06 <number> <mode> <count>` | a macro, see "Macros" | [C] [O] [S1] |
 | `0B <mode> <usage> <usage>` | two keys that cancel each other; the same record on both keys, several pairs at once | [C] |
 
 A changed key works at once, in both tables [O]. The mode of a pair says what happens
@@ -295,6 +297,70 @@ record. **The factory table (`0x1C`) was the same as ours**, all 512 bytes [C].
 `0D 00 00 01` is the factory reset, on Fn+Del [S1]. Zeros mean the factory default (**single
 source** [S1]), so on Del with Fn they are the reset too. It stays where it was read and is
 never offered or written for another key.
+
+### Macros
+
+One block for all macros, read with `0x15` and written with `0x25`. Tried twice on
+2026-12-28 with test macros of our own, on the receiver unless said; every block was restored and
+compared after it [C] [O]. **On the cable the macros were only played**, after they had been written
+on the receiver; no write of them there was tried yet.
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| `0..400` | 100 x 4 | the index: for each number from 0 the offset of its macro from the start of the block, little endian; `0` means none |
+| `400..` | | the macros, each at its offset |
+
+A macro is `count` (4 bytes, little endian: **twice** the number of events), then 4 bytes for
+each event:
+
+| Offset | Size | Meaning |
+| ------ | ---- | ------- |
+| `0` | 2 | pause after the event, little endian |
+| `2` | 1 | key, by its HID usage; left Shift (`E1`) works too |
+| `3` | 1 | `B0` down, `30` up |
+
+The packets have the usual form, and their offsets count on from the index to the macros. The
+index is written first, without the last-packet mark: its last packet ends at 400, so on the
+receiver it has 16 bytes. The mark stands on the last packet of the macros.
+
+- **Written and read back the same:** the index with 232 bytes of macros (632 bytes, 547 ms), and
+  with 512 bytes, the free part filled with zeros (912 bytes, 798 ms); 912 zeros took 804 ms [O].
+- The keyboard names 3072 bytes for the macros [O]; the configurator keeps to 512 for all of them
+  [S1]. More than 512 was not tried.
+- **A pause comes after its event.** That of the last event is not played, in a loop either:
+  about 12 ms lie between the end and the next start [O].
+- **Everything takes 1.23 times the stored pause:** 100, 300, 700 and 10 became 123, 370, 862 and
+  12 ms; on the cable 100, 300 and 700 became 124, 377 and 880 [O].
+- Ten taps with pauses of 10 all arrived. With 1 most were not seen by our listener, so nothing
+  below 10 is proven [O].
+
+The mode in the record of the key, `06 <number> <mode> <count>`. All three were tried without Fn;
+with Fn only `06 00 00 00` was, and it worked [O]:
+
+| Mode | Plays | Count |
+| ---- | ----- | ----- |
+| `0` | once | `0` |
+| `1` | as often as the count says; 3 was tried | the count |
+| `2` | over and over, until the key is pressed again, which stops it at once | `0` |
+
+What was seen [O]:
+
+- **A key whose macro is missing** (its entry in the index is `0`) **plays everything that is
+  stored**, one macro after the other.
+- Holding the key changes nothing: mode `1` played three times on a tap and on a hold of 3 s.
+- A macro with a down and no up is held in mode `2` without a gap: 5.7 s with a pause of 1000,
+  and 5.1 s with one of 30 s. The second press lets go at once. It was tried with one key only.
+- A macro that is cut in the middle lets go of its key at once.
+- When the keyboard is switched off while a macro holds a key, the key is let go. After the return
+  the macro does not go on, and all macros are still stored.
+
+| What happens while a macro runs | What the macro does |
+| ------------------------------- | ------------------- |
+| a write of the macros or of a table of keys | stops at once and lets go of its key; the next single press starts it again |
+| a read of the settings, the light, the keys or the index of the macros, with and without the last-packet mark (each once) | the same |
+| the key of another macro is pressed | ends; a held Shift is let go before the other one starts |
+| a read of the device info, which holds the battery (three times) | goes on |
+| other keys are typed | goes on |
 
 ### Key positions
 
@@ -460,8 +526,8 @@ the first one, and leaves out the levels of the first 15 seconds.
   unseen. The one exception is turning the key colors on, which the user asks for: the
   color of the effect is lost then and becomes the rainbow.
 - **The color of the light cannot be saved before the first write**, because it cannot be
-  read. The user is told so. Macros are not in the backup either: the app does not read
-  or change them. The settings, the light, the keys with and without Fn and the key
+  read. The user is told so. Macros are not in the backup either: they are what somebody
+  typed. The settings, the light, the keys with and without Fn and the key
   colors are saved.
 - **A backup holds the blocks as they are read**, without the device info. So the
   lighting in it must be changed before a write, like every lighting block that was read.
@@ -500,8 +566,11 @@ the first one, and leaves out the levels of the first 15 seconds.
   right before the write. If the key does something else by then than the page showed, nothing is
   written and the caller is told; for a record that we do not know, its four bytes are compared.
   When a first write broke off, the wanted record may be there already, and the table is still sent
-  whole once more. All 512 bytes must read back as written. Nothing is written when the key
-  does the wanted work already.
+  whole once more. If the key does something else by then, that is an error, not a refusal: the first
+  write may have left a part. All 512 bytes must read back as written. Nothing
+  is written when the key does the wanted work already, because a write makes the light
+  blink. Only a change that gives a key a macro or takes one from it is written even then, for the
+  same reason as the macros: the end of an earlier write may be missing.
 - **The default of a key is written as its record of the factory table, never as zeros**, which are
   only read as the default. For Del with Fn it is the plain Del, not the reset.
 - **No change puts the factory reset on a key**: not `0D 00 00 01` and not zeros, in both tables.
@@ -510,13 +579,37 @@ the first one, and leaves out the levels of the first 15 seconds.
   records anew. Those that the keyboard holds already are written back as they are.
 - **A record is known only in the exact form that we would write**, for the keys, media keys, mouse
   and functions in "Keys". Any other keeps its bytes and is shown as unknown: right modifiers,
-  usages that no key of this keyboard has, macros, `05 03 00 00`, and a pair in the table with Fn.
+  usages that no key of this keyboard has, `05 03 00 00`, a pair in the table with Fn, and a macro
+  with another mode or count than those in "Macros". Such a macro still counts as used by the key.
   `0D 00 00 01` is read as the reset on every key.
 - **Refused before anything is sent:** Fn in both tables, F1 to F12 with Fn, a key of a pair (it is
   taken apart first), and the functions `05`, `4B` and `9E` as a choice. They are named when they
   are read, and come back to their own key as its default.
 - **Of a table of keys that reads back wrong the error names only the position**, because its bytes
   tell what the user types.
+- **The macros are always written and compared whole**: 912 bytes, the free part as zeros, so that
+  nothing of a removed macro stays. Never more than 512 bytes after the index.
+- **No key may point to a missing macro**, because it would play all of them. The driver takes no
+  macro away while a record in one of the two tables names it, and reads the index right before it
+  gives a key a macro. A record counts at every position, also where this keyboard has no key and
+  with a mode that we do not know.
+- **Macros of another program are not read, changed or shown.** The driver compares the index with
+  that of our own macros first, and reads the rest only when it can be ours. It tells the app
+  the numbers in the index and whose the block is, never what is in it.
+- **A write of the macros that broke off can be told**: every packet of the block is then that of
+  the macros before or after the change. It counts for the packets of both connections, because the
+  switch may be moved in between.
+- **Macros that read as wanted after a write that broke off are not finished**: the last packets hold
+  mostly zeros, before and after, so only the last-packet mark may be missing, and what the keyboard
+  does without it is not known. If it dropped the write when it is switched off, a key could name a
+  missing macro. So a change of the macros always writes the whole block, and removing all macros
+  always writes both tables of keys and the block, whatever they hold.
+- **Removing all macros works from every state.** Every record `06` in both tables gets the default
+  of its position, or `02 00 00 00` where no key of ours is; only then the block gets zeros. What was
+  in it is not read.
+- **Pauses are stored as real time / 1.23**, rounded and never below 10.
+- **Of macros that read back wrong the error names only the offset**, because their bytes tell what
+  somebody typed.
 - **The page says what a change cannot undo, before it is made**: for unknown work, for
   a function that is not offered (a key can have it from elsewhere, for example "connect again" on
   G), for the reset, which can only be turned off, and for the last key known to have `16`, `66` or
@@ -567,9 +660,11 @@ the first one, and leaves out the levels of the first 15 seconds.
 
 ## Never send
 
-- `AA 0F` (factory reset) and `AA 80` to `AA 86` (firmware, bootloader, serial
+- `AA 0F` (factory reset, and with the part `04` it erases the macros) and `AA 80` to `AA 86` (firmware, bootloader, serial
   number) [S1]. "Restore defaults" must write normal settings instead.
 - In both tables of keys, the record `0D 00 00 01` or zeros for any position that did not have just that.
+- A record `06` whose number has no entry in the index, a part of the block of macros, or more than
+  912 bytes of it.
 - `0x1C`: it can be read, but the app does not need it, because the factory table is known.
 - A lighting block as it was read, see "Lighting".
 - Any command that is not in the table above.
@@ -594,13 +689,20 @@ the first one, and leaves out the levels of the first 15 seconds.
   later than 500 ms, so the wait must be longer than that of the configurator.
 - When does the receiver report that the keyboard fell asleep or woke up, and when not?
 - Does it ever fall asleep on the cable?
+- Do writes of the macros and of the table of keys with Fn work on the cable? The driver sends them
+  there like the table of keys without Fn, which works.
+- Does the keyboard keep a write whose last-packet mark never came, also when it is switched off?
+- Can the 3072 bytes for macros be used? Is a macro without an up held with several keys at once, and
+  does the keyboard fall asleep while it holds?
+- What does a key do whose macro has a number above 99?
 
 ## Sources
 
 - [C] our own [recording](captures/sonix-alu104-onionite.md), 2026-12-26
 - [O] observed on the same keyboard on the same day: what it showed, what did not come,
   and the checks on the cable, whose raw packets were not kept; the modes `1` to `19`,
-  the video of them, Bluetooth and the change of key colors on 2026-12-27
+  the video of them, Bluetooth and the change of key colors on 2026-12-27; the macros on
+  2026-12-28
 - [S1] the vendor's web configurator, app.darkproject.eu, read on 2026-12-26;
   facts only. Confirmed only where [C] or [O] is named too.
 - [S2] [ajazz-mk87](https://github.com/w32394045-dotcom/ajazz-mk87): notes and code

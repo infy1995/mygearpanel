@@ -13,7 +13,7 @@ Raw bytes recorded from one real ALU104 Onionite wireless. Meaning and sources:
 - Firmware: not known; device info bytes 8 and 9 are `25 01`
 - Software running alongside: none that talks to the keyboard, except where noted
 - Requests sent: reads, and the writes marked as such, each restored afterwards except the color of the light, which cannot be read
-- Left out: macros, serial numbers and Bluetooth addresses were not read
+- Left out: serial numbers and Bluetooth addresses were not read; the macros that were stored are not shown here
 
 Reports are padded with `00` to 33 bytes on the receiver and 65 on the cable; the
 padding is left out here. The leading `00` is the report ID that Windows adds.
@@ -336,4 +336,54 @@ used on the keyboard:
 ```text
 06 fd fd fd 00 00 00 00 01 05 03 00 00 00 00 00
 07 00 ff 00 00 00 00 00 00 05 04 00 00 00 00 00
+```
+
+## Writing macros, receiver
+
+2026-12-28. Test macros of our own with F13 to F19 and left Shift, written with a small program of
+our own. Every packet was answered with the same report, `55` in place of `AA`; the data of the
+replies was compared and not recorded, so only requests stand here. Packets that hold nothing but
+zeros are left out where the text says so.
+
+First try: the index and 232 bytes of macros. The first packet, the second one and the last one of
+the index (between them only zeros), then all packets of the macros:
+
+```text
+> 00 aa 25 18 00 00 00 00 00 90 01 00 00 a4 01 00 00 b0 01 00 00 bc 01 00 00 d0 01 00 00 24 02 00 00
+> 00 aa 25 18 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 00 aa 25 10 80 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 00 aa 25 18 90 01 00 00 00 08 00 00 00 64 00 68 b0 2c 01 68 30 bc 02 69 b0 dc 05 69 30 04 00 00 00
+> 00 aa 25 18 a8 01 00 00 00 32 00 6a b0 96 00 6a 30 04 00 00 00 64 00 6b b0 c8 00 6b 30 08 00 00 00
+> 00 aa 25 18 c0 01 00 00 00 32 00 e1 b0 32 00 6c b0 32 00 6c 30 32 00 e1 30 28 00 00 00 0a 00 6d b0
+> 00 aa 25 18 d8 01 00 00 00 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0
+> 00 aa 25 18 f0 01 00 00 00 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0
+> 00 aa 25 18 08 02 00 00 00 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0 0a 00 6d 30 0a 00 6d b0
+> 00 aa 25 18 20 02 00 00 00 0a 00 6d 30 28 00 00 00 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30
+> 00 aa 25 18 38 02 00 00 00 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30
+> 00 aa 25 18 50 02 00 00 00 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30
+> 00 aa 25 10 68 02 00 01 00 01 00 6e b0 01 00 6e 30 01 00 6e b0 01 00 6e 30 00 00 00 00 00 00 00 00
+```
+
+Second try: the index and 512 bytes, so 912 with the free part as zeros. The first packet, the
+packets with macros, and the last one; every other packet holds only zeros:
+
+```text
+> 00 aa 25 18 00 00 00 00 00 90 01 00 00 98 01 00 00 a4 01 00 00 b0 01 00 00 bc 01 00 00 c8 01 00 00
+> 00 aa 25 18 90 01 00 00 00 02 00 00 00 e8 03 68 b0 04 00 00 00 30 75 69 b0 0a 00 69 30 04 00 00 00
+> 00 aa 25 18 a8 01 00 00 00 64 00 6a b0 64 00 6a 30 04 00 00 00 a0 0f e1 b0 0a 00 e1 30 04 00 00 00
+> 00 aa 25 18 c0 01 00 00 00 32 00 6b b0 32 00 6b 30 08 00 00 00 64 00 6c b0 2c 01 6c 30 bc 02 6d b0
+> 00 aa 25 18 d8 01 00 00 00 dc 05 6d 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 00 aa 25 08 88 03 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Records of keys that play a macro. **They are not from a recording but from the source of the program
+that wrote them.** In the table of keys, on keys of the number pad: once, three times, over and over,
+and one whose number had no entry in the index. The first one was also written in the table of keys
+with Fn, on J:
+
+```text
+06 00 00 00
+06 01 01 03
+06 02 02 00
+06 32 00 00
 ```
