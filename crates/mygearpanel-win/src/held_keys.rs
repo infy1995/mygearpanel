@@ -26,6 +26,10 @@ const PRINT_SCREEN: ScanCode = ScanCode::extended(0x37);
 const PAUSE: ScanCode = ScanCode::new(0x45);
 const NUM_LOCK: ScanCode = ScanCode::extended(0x45);
 
+/// How long two keys must be down together before it is told, in milliseconds. A
+/// keyboard that lets one key go for the other does that in much less.
+const TOGETHER_TIME: u32 = 100;
+
 /// What a key message says.
 #[derive(Clone, Copy)]
 pub(crate) struct KeyStroke {
@@ -124,10 +128,34 @@ impl KeyReader {
             let others = self.release_where(now, |held| held.key != key && held.is_up(&is_down));
             (others, self.press(stroke, now))
         } else {
-            (self.release(stroke.key, now), self.check(now, is_down))
+            let together = self.together_with(stroke, &is_down);
+            let mut changes = self.release(stroke.key, now);
+            changes.extend(together);
+            (changes, self.check(now, is_down))
         };
         changes.extend(others);
         changes
+    }
+
+    /// Returns the keys that were down for a while together with that of `stroke`, which is
+    /// let go. It counts the times of the messages: the window may have been busy.
+    fn together_with(&self, stroke: KeyStroke, is_down: impl Fn(u16) -> bool) -> Vec<HeldKey> {
+        let is_shift = |key| matches!(key, LEFT_SHIFT | RIGHT_SHIFT);
+        let key = stroke.key;
+        let Some(at) = self.position(key) else {
+            return Vec::new();
+        };
+        let since = |held: &Held| stroke.time.wrapping_sub(held.time);
+        let released = since(&self.0[at]);
+        let others = self.0.iter().filter(|held| {
+            // Which of two held Shift keys is let go is not told.
+            held.key != key && !(is_shift(held.key) && is_shift(key))
+        });
+        let others = others
+            .filter(|held| !held.is_up(&is_down) && released.min(since(held)) >= TOGETHER_TIME);
+        others
+            .map(|held| HeldKey::Together([held.key, key]))
+            .collect()
     }
 
     fn press(&mut self, stroke: KeyStroke, now: Instant) -> Vec<HeldKey> {
@@ -259,6 +287,55 @@ mod tests {
             reader.read(stroke(code, scan, is_down, time), Instant::now(), |_| true);
         }
         reader.0.iter().map(|held| held.key).collect()
+    }
+
+    #[test]
+    fn keys_are_held_together_when_both_were_down_for_a_while() {
+        let with_v_up = |code: u16| code != VK_V.0;
+        let all_down = |_: u16| true;
+        let together = |v_at: u32, w_up: u32, is_down: &dyn Fn(u16) -> bool| {
+            let mut reader = KeyReader::default();
+            let now = Instant::now();
+            // The clock of Windows starts again from 0 meanwhile.
+            let start = u32::MAX - 40;
+            for (code, scan, time) in [(VK_W, 0x11, 0), (VK_V, 0x2F, v_at)] {
+                let press = stroke(code, scan, true, start.wrapping_add(time));
+                reader.read(press, now, all_down);
+            }
+            let release = stroke(VK_W, 0x11, false, start.wrapping_add(w_up));
+            let changes = reader.read(release, now, is_down);
+            changes.contains(&HeldKey::Together([V, W]))
+        };
+
+        assert!(together(50, 150, &all_down));
+        assert!(!together(50, 149, &all_down), "one just before the other");
+        assert!(!together(50, 1000, &with_v_up), "its release was lost");
+    }
+
+    #[test]
+    fn keys_are_not_held_together_when_nobody_let_one_go() {
+        let now = Instant::now();
+        let held = |strokes: &[(VIRTUAL_KEY, isize)]| {
+            let mut reader = KeyReader::default();
+            for &(code, scan) in strokes {
+                reader.read(stroke(code, scan, true, 0), now, |_| true);
+            }
+            reader
+        };
+        let is_together = |change: &HeldKey| matches!(change, HeldKey::Together(_));
+
+        let mut reader = held(&[(VK_W, 0x11), (VK_V, 0x2F)]);
+        assert!(!reader.release_all(now).iter().any(is_together));
+        let mut reader = held(&[(VK_W, 0x11), (VK_V, 0x2F)]);
+        assert!(!reader.check(now, |_| false).iter().any(is_together));
+        // Windows does not tell which of two Shift keys it is.
+        let mut reader = held(&[(VK_SHIFT, 0x2A), (VK_SHIFT, 0x36)]);
+        let changes = reader.read(stroke(VK_SHIFT, 0x36, false, 500), now, |_| true);
+        assert!(!changes.iter().any(is_together));
+        // The release of a key that was never seen going down.
+        let mut reader = held(&[(VK_W, 0x11)]);
+        let changes = reader.read(stroke(VK_V, 0x2F, false, 500), now, |_| true);
+        assert!(!changes.iter().any(is_together));
     }
 
     #[test]

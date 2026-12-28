@@ -545,6 +545,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             InputEvent::Text(character) => {
                 self.zoom_by_character(character, text) || self.type_character(character)
             }
+            InputEvent::Held(HeldKey::Together(keys)) => {
+                let msg = self.root.held_together_message(keys).cloned();
+                let is_asked = msg.is_some();
+                if let Some(msg) = msg {
+                    self.dispatch(msg, text);
+                }
+                is_asked
+            }
             InputEvent::Held(change) => self.change_held_keys(change),
         }
     }
@@ -3947,6 +3955,33 @@ mod tests {
 
         program.handle(down(FIRST), &mut text);
         assert!(program.handle(InputEvent::Key(Key::Tab), &mut text));
+    }
+
+    #[test]
+    fn page_hears_only_that_the_keys_it_names_were_held_together() {
+        let view = |heard: &u32| {
+            let scene = Element::leaf(Block).on_held_together([Some(FIRST), Some(SECOND)], 1);
+            let without_place = Element::leaf(Block).on_held_together([Some(FIRST), None], 100);
+            Element::column(vec![without_place, Element::column(vec![scene])]).key(*heard)
+        };
+        let mut text = RecordingCanvas::new();
+        let update = |heard: &mut u32, msg: u32| *heard += msg;
+        let mut program = Program::new(0, update, view, Theme::dark());
+        program.resize(Size::new(200.0, 400.0), &mut text);
+        let held = |change| InputEvent::Held(change);
+
+        program.handle(held(HeldKey::Down(FIRST)), &mut text);
+        program.handle(held(HeldKey::Down(SECOND)), &mut text);
+        let others = HeldKey::Together([FIRST, FIRST]);
+        assert!(!program.handle(held(others), &mut text));
+        assert_eq!(*program.model(), 0);
+
+        for (heard, keys) in [(1, [FIRST, SECOND]), (2, [SECOND, FIRST])] {
+            assert!(program.handle(held(HeldKey::Together(keys)), &mut text));
+            assert_eq!(*program.model(), heard);
+        }
+        // Which keys are down is told by the other changes alone.
+        assert_eq!(program.held.keys(), [FIRST, SECOND]);
     }
 
     #[test]

@@ -544,6 +544,8 @@ pub struct Element<Msg> {
     held_key: HeldKey,
     /// See [`Element::ignores_keys`].
     ignored_keys: Vec<ScanCode>,
+    /// See [`Element::on_held_together`].
+    on_held_together: Option<([ScanCode; 2], Msg)>,
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
@@ -1020,6 +1022,31 @@ impl<Msg> Element<Msg> {
     pub fn ignores_keys(mut self, keys: impl IntoIterator<Item = Option<ScanCode>>) -> Self {
         self.ignored_keys = keys.into_iter().flatten().collect();
         self
+    }
+
+    /// Returns the element sending `msg` when the user held both `keys` of the keyboard and
+    /// both arrived together for a while, as one of them is let go. The order does not
+    /// matter. With a key whose place is not known it sends nothing.
+    #[must_use]
+    pub fn on_held_together(mut self, keys: [Option<ScanCode>; 2], msg: Msg) -> Self {
+        self.on_held_together = match keys {
+            [Some(first), Some(second)] => Some(([first, second], msg)),
+            _ => None,
+        };
+        self
+    }
+
+    /// Returns the message for `keys` that were held together, see
+    /// [`Element::on_held_together`].
+    pub(crate) fn held_together_message(&self, keys: [ScanCode; 2]) -> Option<&Msg> {
+        let [first, second] = keys;
+        match &self.on_held_together {
+            Some((asked, msg)) if *asked == keys || *asked == [second, first] => Some(msg),
+            _ => {
+                let mut children = self.children().iter();
+                children.find_map(|child| child.held_together_message(keys))
+            }
+        }
     }
 
     /// Tells whether the element ignores `key`, see [`Element::ignores_keys`].
@@ -1789,6 +1816,7 @@ impl<Msg> Element<Msg> {
             edit: None,
             held_key: HeldKey::Repeats,
             ignored_keys: Vec::new(),
+            on_held_together: None,
             on_escape: None,
             popup: None,
             is_skipped_by_tab: false,

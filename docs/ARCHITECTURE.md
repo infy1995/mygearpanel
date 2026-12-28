@@ -95,8 +95,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Program` also keeps the keys that the user holds on the keyboard (`held_key`: a
     `ScanCode` each, so the place of a key and not its letter) and shows them on every
     `PartMap` in view whose parts know their key (`MapPart::pressed_by`) and on a
-    `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A held
-    key needs no timer, so it is shown without animations in Windows too; then a short
+    `PairScene`. They never reach the model, a message of the app, a log or `Debug`. A page can only ask
+    to be told, without the keys, that two keys which it names arrived together for a while
+    (`Element::on_held_together`); that is judged when one is let go, from the times of the
+    messages, without a timer. A held key needs no timer, so it is shown without animations in Windows too; then a short
     tap is not made longer.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar

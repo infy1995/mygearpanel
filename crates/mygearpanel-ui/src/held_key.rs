@@ -2,7 +2,8 @@
 //!
 //! A key is its place on the keyboard ([`ScanCode`]), not what it types. Which keys are
 //! down stays in [`Program`](crate::Program): the model never hears of it, and no
-//! `Debug` output shows it.
+//! `Debug` output shows it. A page can only ask to be told when two keys that it names were
+//! down together (`Element::on_held_together`).
 
 use std::fmt;
 use std::time::Duration;
@@ -52,6 +53,9 @@ pub enum HeldKey {
     },
     /// It was reported as down, but nobody pressed it.
     NeverDown(ScanCode),
+    /// These two were down together for a while, not only for a moment as when one is
+    /// pressed just before the other is let go. It comes when one of them is let go.
+    Together([ScanCode; 2]),
     /// Nobody tells any more when the keys that are down come up.
     AllLost,
 }
@@ -95,6 +99,8 @@ impl HeldKeys {
                 }
             }
             HeldKey::NeverDown(key) => self.remove(key),
+            // Both were told already.
+            HeldKey::Together(_) => {}
             HeldKey::AllLost => self.0.clear(),
         }
     }
