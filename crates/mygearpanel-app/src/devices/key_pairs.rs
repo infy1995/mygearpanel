@@ -74,6 +74,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     layer == KeyLayer::Plain && old.keys().iter().any(|it| keys.contains(it))
                 }
                 Change::StoredKey(old) => old.layer == layer && keys.contains(&old.part),
+                Change::Macros(task) => task
+                    .key()
+                    .is_none_or(|(on, part)| on == layer && keys.contains(&part)),
                 Change::Setting(_) | Change::KeyColors(_) => false,
             };
             *other == key && is_about_them
@@ -120,6 +123,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         index: usize,
         change: PairChange,
     ) -> Result<(), ChangeError> {
+        self.check_no_unfinished_macros(index)?;
         self.send_table_change(index, Table::KeyPairs, |device| match change {
             PairChange::Set(pair) => device.set_key_pair(&pair),
             PairChange::Separate(first, second) => device.separate_keys(first, second),

@@ -16,8 +16,8 @@
 //! `fn`) and the key that it was recorded for, and the [`Macro`]. The other lines are there
 //! only while a change is not finished: `after` is one that the keyboard holds then, and
 //! `change` tells the key, what it did before and what it is to do. `cleared` says that the
-//! keyboard held no macro when the change began, and `removing` that all of them were
-//! being removed, or have to be because it is not known any more what lies there.
+//! keyboard held no macro when the change began, `removing` that all of them were
+//! being removed, and `unclear` that a change broke off which cannot be finished any more.
 //!
 //! It is what the user typed. So nothing of it is ever shown in an error or a log, and a
 //! damaged file is removed without a copy of it. Then the macros in that keyboard count as
@@ -123,9 +123,11 @@ pub struct OwnMacros {
     pub slots: Vec<OwnMacro>,
     /// The change that is not finished.
     pub journal: Option<Journal>,
-    /// Whether all macros were being removed, and that is not known to be finished. Also set
-    /// if they have to be, because it is not known any more what the keyboard holds.
+    /// Whether the user has asked to remove all macros, and that is not known to be finished.
     pub is_removing: bool,
+    /// Whether a change broke off that cannot be finished any more, and a part of it can
+    /// still lie in the keyboard. Only a removal ends that.
+    pub is_unclear: bool,
 }
 
 impl OwnMacros {
@@ -178,18 +180,21 @@ impl OwnMacros {
         if self.is_removing {
             add("removing".to_owned());
         }
+        if self.is_unclear {
+            add("unclear".to_owned());
+        }
         text
     }
 
     /// Tells whether something was begun and is not known to be finished.
     #[must_use]
     pub const fn is_unfinished(&self) -> bool {
-        self.journal.is_some() || self.is_removing
+        self.journal.is_some() || self.is_removing || self.is_unclear
     }
 
     /// Tells whether there is nothing to remember.
     fn is_empty(&self) -> bool {
-        self.slots.is_empty() && self.journal.is_none() && !self.is_removing
+        self.slots.is_empty() && !self.is_unfinished()
     }
 }
 
@@ -405,6 +410,7 @@ fn parse(text: &str) -> Option<OwnMacros> {
             "change" if lines.change.is_none() => lines.change = Some(parse_change(rest)?),
             "cleared" => lines.was_cleared = true,
             "removing" => lines.is_removing = true,
+            "unclear" => lines.is_unclear = true,
             _ => return None,
         }
     }
@@ -419,6 +425,7 @@ struct Lines {
     was_cleared: bool,
     change: Option<Change>,
     is_removing: bool,
+    is_unclear: bool,
 }
 
 /// What the line `change` says: the key, what it did and what it is to do.
@@ -450,6 +457,7 @@ impl Lines {
             slots: self.slots,
             journal,
             is_removing: self.is_removing,
+            is_unclear: self.is_unclear,
         })
     }
 }
@@ -666,6 +674,7 @@ mod tests {
             ],
             journal: None,
             is_removing: false,
+            is_unclear: false,
         }
     }
 
@@ -695,6 +704,10 @@ mod tests {
             OwnMacros {
                 is_removing: true,
                 ..OwnMacros::default()
+            },
+            OwnMacros {
+                is_unclear: true,
+                ..some_macros()
             },
         ] {
             let mut file = KeyboardMacros::load(&dir.0);

@@ -26,14 +26,18 @@ pub(super) enum Table {
     KeyPairs,
     /// What they do on one layer ([`Device::stored_keys`]).
     Keys(KeyLayer),
+    /// The macros that they play ([`Device::check_macros`]).
+    Macros,
 }
 
 impl Table {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::KeyColors,
         Self::KeyPairs,
         Self::Keys(KeyLayer::Plain),
         Self::Keys(KeyLayer::WithFn),
+        // After the keys, which tell what of them is still played.
+        Self::Macros,
     ];
 
     /// Returns its name for the log.
@@ -43,6 +47,7 @@ impl Table {
             Self::KeyPairs => "key pairs",
             Self::Keys(KeyLayer::Plain) => "keys without Fn",
             Self::Keys(KeyLayer::WithFn) => "keys with Fn",
+            Self::Macros => "macros",
         }
     }
 
@@ -55,6 +60,7 @@ impl Table {
                 &[Self::KeyPairs, Self::Keys(KeyLayer::Plain)]
             }
             Self::Keys(KeyLayer::WithFn) => &[Self::Keys(KeyLayer::WithFn)],
+            Self::Macros => &[Self::Macros],
         }
     }
 }
@@ -72,6 +78,10 @@ impl Slot {
                 let stored = self.capabilities.stored_keys;
                 stored.is_some_and(|stored| layer == KeyLayer::Plain || stored.has_fn_layer)
             }
+            Table::Macros => {
+                let stored = self.capabilities.stored_keys;
+                stored.is_some_and(|stored| stored.macros.is_some())
+            }
         }
     }
 
@@ -81,6 +91,7 @@ impl Slot {
             Table::KeyColors => self.key_colors.is_some(),
             Table::KeyPairs => self.key_pairs.is_some(),
             Table::Keys(layer) => self.stored_keys.contains_key(&layer),
+            Table::Macros => self.macros.is_some(),
         }
     }
 
@@ -92,13 +103,14 @@ impl Slot {
             Table::Keys(layer) => {
                 self.stored_keys.remove(&layer);
             }
+            Table::Macros => self.macros = None,
         }
     }
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Returns the keyboard whose `table` the page shows.
-    fn table_in_view(&self, table: Table) -> Option<DeviceKey> {
+    pub(super) fn table_in_view(&self, table: Table) -> Option<DeviceKey> {
         match table {
             Table::KeyColors => self.stored_light_in_view,
             Table::KeyPairs => self.key_pairs_in_view,
@@ -106,6 +118,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let shown = self.stored_keys_in_view.filter(|shown| shown.1 == layer);
                 shown.map(|(device, _)| device)
             }
+            Table::Macros => self.stored_keys_in_view.map(|(device, _)| device),
         }
     }
 
@@ -157,12 +170,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Reads `table` if that is planned.
+    /// Reads `table` if that is planned. While the macros of the keyboard are being changed
+    /// it waits: what the keys do is not settled then.
     pub(super) fn read_due_table(&mut self, table: Table) {
-        if !self.tables_due.remove(&table) {
+        let in_view = self.table_in_view(table);
+        let is_unsettled = table != Table::KeyColors
+            && in_view.is_some_and(|device| self.is_changing_macros(device));
+        if is_unsettled || !self.tables_due.remove(&table) {
             return;
         }
-        let in_view = self.table_in_view(table);
         let mut slots = self.slots.iter();
         let Some(index) = slots.position(|slot| Some(slot.key) == in_view) else {
             return;
@@ -174,10 +190,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// last stays.
     fn read_table(&mut self, index: usize, table: Table) {
         let in_view = self.table_in_view(table);
-        let slot = &mut self.slots[index];
+        let slot = &self.slots[index];
         if !slot.connected || slot.access == SettingsAccess::Closed || !slot.stores(table) {
             return;
         }
+        let own = (table == Table::Macros).then(|| self.read_own_macros(index));
+        let slot = &mut self.slots[index];
         let Some(device) = slot.device.as_mut() else {
             return;
         };
@@ -189,6 +207,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Table::Keys(layer) => device.stored_keys(layer).map(|keys| {
                 slot.stored_keys.insert(layer, keys);
             }),
+            Table::Macros => match own.flatten() {
+                Some(own) => {
+                    let (before, after) = own.to_slots();
+                    let macros = device.check_macros(&before, &after);
+                    macros.map(|macros| slot.macros = Some(macros))
+                }
+                None => Err(Error::Protocol {
+                    message: "our copy of the macros cannot be read".to_owned(),
+                }),
+            },
         };
         let name = &slot.info.name;
         self.log.note(|| {

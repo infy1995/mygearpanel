@@ -235,8 +235,17 @@ know nothing about devices, and the drivers know nothing about windows. Only
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
     goes back only when the user chooses "Custom". While it is written to the headset, the
     file marks it as `unfinished`, so that a part of it never replaces the whole.
+    The macros that the app stored in a keyboard are also in the folder `macros` beside them,
+    one file per keyboard, `keyboard-<vid>-<pid>.dat` (`keyboard_macros.rs`): a keyboard does
+    not tell whose macros it holds, so only those of this file count as ours. The file is
+    written before the keyboard gets the first packet of a change, and says how to finish one
+    that broke off (`macro_plan.rs`). It holds what the user typed, so a damaged one is removed
+    without a `.bad` copy, and it goes with the last macro. Two keyboards of one model share
+    the file; only a change writes it, so looking at the other one forgets nothing. If another
+    program holds the file, the macros count as unreadable and not as foreign, and it is read
+    again when the page is opened or something is changed.
     So the folder holds `app.ini`, `settings.ini`, `battery.dat` and the folders
-    `backups` and `logs` (see "UI flow").
+    `backups`, `macros` and `logs` (see "UI flow").
   - `mygearpanel-cli`: the command line tool, for scripting and debugging.
 
 ## UI flow (Elm architecture)
@@ -372,7 +381,15 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`asked_keys.rs`), which drops a replaced change by the same rule as the worker, because that never
   answers it. `keys_page.rs` draws a `KeysView`, which `programmed_keys.rs` makes from the
   `StoredKeysSpec` and these works (`ShownWorks` in `stored_works.rs`), and `controlled_keys.rs` for a
-  keyboard that MyGearPanel controls.
+  keyboard that MyGearPanel controls. The macros that such keys play (`Command::ChangeMacros`,
+  `devices/key_macros.rs`) are changed in up to eight calls of the driver, one in each turn of the
+  worker, so that other devices are served in between; the other changes of the keys of that
+  keyboard wait until the last one. A key that plays a macro is always changed this way. No call
+  starts once the app exits. After a change of the macros that broke off once something was written,
+  no key is changed until the user finishes it or removes all macros. A removal that broke off is
+  finished only if no other program has stored macros meanwhile. Finishing never removes what nobody
+  asked to remove: if somebody has cleared the keyboard since a change broke off, only the user can
+  end it, by removing all.
   The Corsair keyboard is also read half a second after another program, such as
   `mygearpanel-cli`, last got an answer from it (`DeviceEvent::OtherProgram`), only
   while its page is shown and at most every 5 seconds. With the settings the worker reads

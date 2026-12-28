@@ -3852,6 +3852,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         };
         let mut model = Model::new(
             Page::Main,
@@ -4000,6 +4001,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         }
     }
 
@@ -4099,6 +4101,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -4191,6 +4194,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -5808,6 +5812,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         };
 
         assert_eq!(
@@ -5873,6 +5878,7 @@ mod tests {
             key_pairs: None,
             pairs_on: None,
             stored_keys: BTreeMap::new(),
+            macros: None,
         };
         let model = model_with(keyboard);
         let strings = model.strings();

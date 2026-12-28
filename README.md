@@ -60,10 +60,12 @@ version, click "Update and restart": MyGearPanel downloads it, installs it and
 starts again with your settings kept. Nothing is downloaded without that click.
 
 To uninstall, use "Installed apps" in the Windows settings. Your MyGearPanel
-settings, the log and a backup of what a keyboard had stored stay in
-`%APPDATA%\MyGearPanel`; delete that folder to remove them too. There is one
-backup per keyboard model: a second keyboard of the same model on the same
-computer gets none of its own.
+settings, the log, a backup of what a keyboard had stored and a copy of the macros
+that MyGearPanel stored in it stay in `%APPDATA%\MyGearPanel`; delete that folder to
+remove them too. There is one
+backup and one copy of the macros per keyboard model. A second keyboard of the same
+model on the same computer gets no backup of its own, and once you store or remove a
+macro in one of them, MyGearPanel takes those in the other for macros of another program.
 
 ## Building and checking
 

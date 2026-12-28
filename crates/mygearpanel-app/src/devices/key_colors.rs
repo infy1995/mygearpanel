@@ -16,6 +16,7 @@ use mygearpanel_core::{
 };
 
 use super::backup::ChangeError;
+use super::key_macros::MacroTask;
 use super::key_pairs::PairChange;
 use super::stored_keys::work_after;
 use super::stored_light::complete_setting;
@@ -38,6 +39,8 @@ pub(super) enum Change {
     KeyPair(PairChange),
     /// Other work of a single key.
     StoredKey(KeyChange),
+    /// Something to do with the macros that the keyboard stores.
+    Macros(MacroTask),
 }
 
 impl Slot {
@@ -66,6 +69,7 @@ impl Slot {
                 let wanted = change.wanted.filter(|work| usual != Some(work));
                 keys.works.get(&change.part) == Some(&work_after(wanted))
             }),
+            Change::Macros(_) => false,
         }
     }
 }
@@ -80,6 +84,7 @@ impl fmt::Display for Change {
             }
             Self::KeyPair(change) => write!(f, "key pair {change:?}"),
             Self::StoredKey(change) => write!(f, "key {change:?}"),
+            Self::Macros(task) => write!(f, "macros {task:?}"),
         }
     }
 }
@@ -116,7 +121,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.pending.retain_mut(|(other, waiting)| match waiting {
             _ if *other != key => true,
             Change::Setting(old) => !replaces(setting.kind(), old.kind()),
-            Change::KeyPair(_) | Change::StoredKey(_) => true,
+            Change::KeyPair(_) | Change::StoredKey(_) | Change::Macros(_) => true,
             Change::KeyColors(old) => {
                 if setting.kind() == SettingKind::StoredLight {
                     old.turns_on = false;
@@ -143,7 +148,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 change.brightness = Some(light.brightness);
                 false
             }
-            Change::Setting(_) | Change::KeyPair(_) | Change::StoredKey(_) => true,
+            Change::Setting(_) | Change::KeyPair(_) | Change::StoredKey(_) | Change::Macros(_) => {
+                true
+            }
             Change::KeyColors(old) => {
                 change.colors.merge(old.colors.clone());
                 change.turns_on |= old.turns_on;

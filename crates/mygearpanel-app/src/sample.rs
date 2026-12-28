@@ -401,6 +401,7 @@ pub fn sample_mouse() -> DeviceView {
         key_pairs: None,
         pairs_on: None,
         stored_keys: BTreeMap::new(),
+        macros: None,
     }
 }
 
@@ -1230,6 +1231,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         key_pairs: None,
         pairs_on: None,
         stored_keys: BTreeMap::new(),
+        macros: None,
     }
 }
 
@@ -1306,6 +1308,7 @@ fn other_device(
         key_pairs: None,
         pairs_on: None,
         stored_keys: BTreeMap::new(),
+        macros: None,
     }
 }
 

@@ -7,6 +7,7 @@ use mygearpanel_core::{KeyChange, KeyLayer, KeyWork, StoredWork};
 
 use super::backup::ChangeError;
 use super::key_colors::Change;
+use super::key_macros::MacroTask;
 use super::stored_tables::Table;
 use super::{DeviceFailure, Environment, FailedAction, FailureReason, Msg, Worker, outcome};
 use crate::settings_store::DeviceKey;
@@ -19,9 +20,14 @@ pub(super) fn work_after(wanted: Option<KeyWork>) -> StoredWork {
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Takes over of which keyboard and layer the page shows now what the keys do.
     pub(super) fn set_stored_keys_in_view(&mut self, shown: Option<(DeviceKey, KeyLayer)>) {
+        let macros_before = self.table_in_view(Table::Macros);
         self.stored_keys_in_view = shown;
         for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
             self.follow_table_view(Table::Keys(layer));
+        }
+        // They belong to both layers, and reading them stops one that plays.
+        if self.table_in_view(Table::Macros) != macros_before {
+            self.follow_table_view(Table::Macros);
         }
     }
 
@@ -41,8 +47,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.pending.push((key, Change::StoredKey(change)));
     }
 
-    /// Makes a change the user asked for, and reads the keys of its layer again.
+    /// Makes a change the user asked for, and reads the keys of its layer again. One of a key
+    /// that plays a macro takes longer: see the `key_macros` module.
     pub(super) fn change_stored_key(&mut self, key: DeviceKey, change: &KeyChange) {
+        if self.is_about_macro(key, change) {
+            self.begin_macro_task(key, MacroTask::Replace(*change));
+            return;
+        }
         let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
             self.report_refused_key(key, change, FailureReason::NotConnected);
             return;
@@ -53,15 +64,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let table = Table::Keys(change.layer);
         match result {
             Ok(()) => {
-                self.refused_key = None;
                 self.follow_taken_table(index, table);
-                self.report(Msg::StoredKeyTaken(key, *change));
-                self.note_success(key, FailedAction::ChangeStoredKey, None);
+                self.report_taken_key(key, *change);
             }
             Err(error) => {
                 self.report_refused_key(key, change, error.reason());
                 self.follow_refused_table(index, table, &error);
-                self.refused_key = Some((key, *change));
             }
         }
     }
@@ -80,8 +88,21 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         (is_next && *now == refused.seen).then_some(refused.seen)
     }
 
+    /// Reports that the keyboard `key` made `change`.
+    pub(super) fn report_taken_key(&mut self, key: DeviceKey, change: KeyChange) {
+        self.refused_key = None;
+        self.report(Msg::StoredKeyTaken(key, change));
+        self.note_success(key, FailedAction::ChangeStoredKey, None);
+    }
+
     /// Reports that the keyboard `key` did not make `change`, and why.
-    fn report_refused_key(&mut self, key: DeviceKey, change: &KeyChange, reason: FailureReason) {
+    pub(super) fn report_refused_key(
+        &mut self,
+        key: DeviceKey,
+        change: &KeyChange,
+        reason: FailureReason,
+    ) {
+        self.refused_key = Some((key, *change));
         self.report(Msg::StoredKeyRefused(key, *change));
         let failure = DeviceFailure {
             device: key,
@@ -92,12 +113,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.report_failed_change(failure, Change::StoredKey(*change));
     }
 
-    /// Sends `change` like [`Self::send_table_change`].
+    /// Sends `change` like [`Self::send_table_change`]. It never gives a key a macro: that is
+    /// [`MacroTask::Save`].
     pub(super) fn send_stored_key(
         &mut self,
         index: usize,
         change: &KeyChange,
     ) -> Result<(), ChangeError> {
+        if matches!(change.wanted, Some(KeyWork::Macro { .. })) {
+            return Err(ChangeError::Unsupported);
+        }
+        self.check_no_unfinished_macros(index)?;
         let table = Table::Keys(change.layer);
         self.send_table_change(index, table, |device| device.change_key(change))
     }

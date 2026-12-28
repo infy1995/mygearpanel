@@ -24,7 +24,8 @@
 //! that a keyboard stores is saved too, because it does not tell all of it: see the
 //! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
 //! module, the pairs of keys: see the `key_pairs` module, and what single keys do: see the
-//! `stored_keys` module. When such a table is read: see the `stored_tables` module.
+//! `stored_keys` module. The macros that such keys play: see the `key_macros` module. When
+//! such a table is read: see the `stored_tables` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -54,7 +55,7 @@
 //! sent. Failures are reported as data ([`DeviceFailure`], [`SaveFailure`]),
 //! which the UI words in its language.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,7 @@ use std::{fmt, fs, io, mem};
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
     DeviceInfo, Equalizer, Error, KeyChange, KeyColors, KeyLayer, KeyPairs, KeyboardLayout,
-    Lighting, PartId, Setting, SettingKind, StoredKeys, WaitHandle,
+    Lighting, PartId, Setting, SettingKind, StoredKeys, StoredMacros, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -81,6 +82,7 @@ use crate::data_file::{
 };
 use crate::effects::LightsPicture;
 use crate::indicators::IndicatorStates;
+use crate::keyboard_macros::KeyboardMacros;
 use crate::oled::{
     OLED_BITMAP_LEN, OLED_SHIFT_INTERVAL, OLED_SHIFT_OFFSETS, OledCadence, OledConfig,
     OledInterval, OledMetric, OledPicture, OledSnapshot, render_oled_frame_shifted,
@@ -98,6 +100,7 @@ mod batteries;
 mod controlled;
 pub(crate) mod curve;
 mod key_colors;
+mod key_macros;
 mod key_pairs;
 mod stored_keys;
 mod stored_light;
@@ -113,6 +116,11 @@ use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
 use key_colors::Change;
+use key_macros::MacroRun;
+pub use key_macros::{
+    MacroFailure, MacroFailureReason, MacroSave, MacroTask, MacrosState, MacrosView,
+    UnfinishedChange,
+};
 pub use key_pairs::PairChange;
 use stored_tables::Table;
 
@@ -297,6 +305,16 @@ pub enum Command {
         /// for an answer: they are sent before it.
         change: KeyChange,
     },
+    /// Change the macros that a keyboard stores ([`Device::set_macros`]). That takes seconds,
+    /// and no key of that keyboard is changed meanwhile. The answer is the next
+    /// [`DeviceView::macros`]: when nothing is being changed any more, it tells whose they
+    /// are, and what went wrong.
+    ChangeMacros {
+        /// The keyboard.
+        device: DeviceKey,
+        /// What to do.
+        task: MacroTask,
+    },
     /// Update the live OLED display configuration of a device.
     SetOled(DeviceKey, OledConfig),
     /// Change whether and how MyGearPanel controls a keyboard.
@@ -436,6 +454,8 @@ pub struct DeviceView {
     /// What its keys do on each layer, as it stores it and as it was read last. A layer
     /// that is missing is not known.
     pub stored_keys: BTreeMap<KeyLayer, StoredKeys>,
+    /// The macros that it stores; `None` if it cannot store any.
+    pub macros: Option<MacrosView>,
 }
 
 impl DeviceView {
@@ -947,10 +967,19 @@ const fn local_time(unix: u64) -> u64 {
 /// The name of the folder for the backups.
 const BACKUP_FOLDER: &str = "backups";
 
+/// The folder for our copy of the macros in the keyboards, in `%APPDATA%\MyGearPanel`.
+const MACRO_FOLDER: &str = "macros";
+
 /// Returns the folder for the backups, `%APPDATA%\MyGearPanel\backups`, or `None` if
 /// `APPDATA` is not set or empty.
 fn backup_folder() -> Option<PathBuf> {
     app_data_folder().map(|folder| folder.join(BACKUP_FOLDER))
+}
+
+/// Returns the folder for our copy of the macros that keyboards store, or `None` if
+/// `APPDATA` is not set or empty.
+fn macro_folder() -> Option<PathBuf> {
+    app_data_folder().map(|folder| folder.join(MACRO_FOLDER))
 }
 
 /// Returns the path of the diagnostic log, `%APPDATA%\MyGearPanel\logs\mygearpanel.log`,
@@ -1149,6 +1178,8 @@ struct Slot {
     key_pairs: Option<KeyPairs>,
     /// What its keys do on each layer, as it stores it and as it was read last.
     stored_keys: BTreeMap<KeyLayer, StoredKeys>,
+    /// Whose macros it stores, as they were read last or written since then.
+    macros: Option<StoredMacros>,
     /// How many reads of each table that it stores failed in a row. The report that the
     /// device connects, or the user, starts anew.
     table_misses: BTreeMap<Table, usize>,
@@ -1436,6 +1467,12 @@ pub struct Worker<E, S> {
     /// The change of a key that was refused last. The user can have chosen the next one
     /// before the page told it.
     refused_key: Option<(DeviceKey, KeyChange)>,
+    /// The macros that we have stored in keyboards.
+    keyboard_macros: KeyboardMacros,
+    /// The changes of macros that are on their way, at most one per keyboard.
+    macro_runs: VecDeque<MacroRun>,
+    /// What went wrong with the macros of a keyboard the last time.
+    macro_failures: BTreeMap<DeviceKey, MacroFailure>,
     /// The device list last sent to the UI; an equal list is not sent again.
     published: Option<Vec<DeviceView>>,
     /// Signalled once a running vendor app exits.
@@ -1558,6 +1595,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             failures: Vec::new(),
             unproven: Vec::new(),
             refused_key: None,
+            keyboard_macros: KeyboardMacros::default(),
+            macro_runs: VecDeque::new(),
+            macro_failures: BTreeMap::new(),
             published: None,
             vendor_app_watches: Vec::new(),
             other_program_seen: None,
@@ -1653,6 +1693,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// takes too long to write: a saved curve, and a whole table once there is no time.
     pub fn finish(&mut self) {
         let end = self.exit_by.unwrap_or_else(|| self.clock() + EXIT_WAIT);
+        self.leave_macro_runs();
         let unsent = self.remember_pending();
         if self.save_due.is_some() || self.save_retry.is_needed {
             self.save_now();
@@ -1679,6 +1720,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Change::KeyColors(change) => self.send_key_color_change(index, change),
                 Change::KeyPair(change) => self.send_key_pair(index, *change),
                 Change::StoredKey(change) => self.send_stored_key(index, change),
+                // Left out above.
+                Change::Macros(_) => continue,
             };
             self.log
                 .note(|| format!("apply {change} at exit: {}", outcome(&result)));
@@ -1703,6 +1746,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return Some("no backup yet");
         }
         let takes_too_long = match change {
+            // Many steps, of which none may start any more.
+            Change::Macros(_) => true,
+            Change::StoredKey(change) if self.is_about_macro(self.slots[index].key, change) => true,
             // A curve can take longer than the app waits, and is one click away.
             Change::Setting(setting) => self.chosen_curve(index, *setting).is_some(),
             Change::KeyColors(change) => change.has_colors() && !self.has_time_for_table(end),
@@ -1807,7 +1853,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.save_due_devices(now);
         self.ask_devices(vendor_apps_checked);
         self.ask_silent_if_awake();
+        // No step of a change of macros starts once the app exits.
+        if !self.macro_runs.is_empty() && !self.take_commands(commands) {
+            return false;
+        }
         // After everything that can bring a keyboard back.
+        self.call_for_macros();
         self.read_due_tables();
         self.follow_batteries();
         self.report_battery();
@@ -1840,7 +1891,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .filter_map(|&(_, watch)| watch),
         );
         let vendor_app_end = handles.len();
-        let looks_again = self.events_waiting || self.rescan_due || self.expects_late_events();
+        let looks_again = self.events_waiting
+            || self.rescan_due
+            || self.expects_late_events()
+            || !self.macro_runs.is_empty()
+            || !self.pending.is_empty();
         let timeout = if looks_again {
             Some(Duration::ZERO)
         } else {
@@ -1965,6 +2020,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             } => self.queue_key_colors(device, colors, turns_on),
             Command::ChangeKeyPair { device, change } => self.queue_key_pair(device, change),
             Command::ChangeStoredKey { device, change } => self.queue_stored_key(device, change),
+            Command::ChangeMacros { device, task } => {
+                self.pending.push((device, Change::Macros(task)));
+            }
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.oled_configs.insert(key, config);
@@ -2046,15 +2104,22 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sends the pending changes one by one, taking new commands after
-    /// each, so a burst never sends values that were already replaced.
+    /// each, so a burst never sends values that were already replaced. Those that wait for
+    /// the macros of their keyboard stay.
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
-        while !self.pending.is_empty() && !self.stopped {
-            let (key, change) = self.pending.remove(0);
+        while !self.stopped {
+            let mut pending = self.pending.iter();
+            let next = pending.position(|(key, change)| !self.waits_for_macros(*key, change));
+            let Some(next) = next else {
+                break;
+            };
+            let (key, change) = self.pending.remove(next);
             match change {
                 Change::Setting(setting) => self.apply_requested(key, setting),
                 Change::KeyColors(change) => self.change_key_colors(key, change),
                 Change::KeyPair(change) => self.change_key_pair(key, change),
                 Change::StoredKey(change) => self.change_stored_key(key, &change),
+                Change::Macros(task) => self.begin_macro_task(key, task),
             }
             if !self.take_commands(commands) {
                 return false;
@@ -2672,6 +2737,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             key_colors: old.and_then(|old| old.key_colors.clone()),
             key_pairs: old.and_then(|old| old.key_pairs.clone()),
             stored_keys: old.map_or_default(|old| old.stored_keys.clone()),
+            macros: old.and_then(|old| old.macros.clone()),
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
             // The last values stay in case it cannot be read now.
@@ -3246,6 +3312,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 key_pairs: slot.key_pairs.clone(),
                 pairs_on: self.store.pairs_on(slot.key),
                 stored_keys: slot.stored_keys.clone(),
+                macros: self.macros_view(slot),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -3420,6 +3487,7 @@ pub fn spawn(
         Files {
             settings: path,
             batteries: app_data_file("battery.dat"),
+            macros: macro_folder(),
             backups: backup_folder(),
             log: log_path(),
         },
@@ -3446,6 +3514,7 @@ pub fn spawn_simulated(
         Files {
             settings: Some(folder.join("settings.ini")),
             batteries: Some(folder.join("battery.dat")),
+            macros: Some(folder.join(MACRO_FOLDER)),
             backups: Some(folder.join(BACKUP_FOLDER)),
             log: None,
         },
@@ -3458,6 +3527,8 @@ pub fn spawn_simulated(
 struct Files {
     settings: Option<PathBuf>,
     batteries: Option<PathBuf>,
+    /// The folder for our copy of the macros that keyboards store.
+    macros: Option<PathBuf>,
     /// The folder for the backups of keyboards.
     backups: Option<PathBuf>,
     log: Option<PathBuf>,
@@ -3495,6 +3566,9 @@ fn spawn_worker<E: Environment>(
             worker.set_control_configs(control_configs);
             if let Some(path) = files.batteries {
                 worker.set_battery_history(BatteryHistory::load(&path, unix_time()));
+            }
+            if let Some(folder) = files.macros {
+                worker.load_keyboard_macros(&folder);
             }
             if let Some(folder) = files.backups {
                 worker.set_backup_folder(folder);
@@ -4851,7 +4925,7 @@ mod tests {
     }
 
     #[test]
-    fn log_and_backups_have_folders_of_their_own_beside_the_preferences() {
+    fn logs_backups_and_macros_have_folders_of_their_own_beside_the_preferences() {
         let preferences = Preferences::default_path();
         let folder = preferences.as_deref().and_then(Path::parent);
 
@@ -4863,6 +4937,7 @@ mod tests {
             folder.map(|it| it.join("logs").join("mygearpanel.log"))
         );
         assert_eq!(backups, folder.map(|it| it.join("backups")));
+        assert_eq!(macro_folder(), folder.map(|it| it.join("macros")));
     }
 
     #[test]
