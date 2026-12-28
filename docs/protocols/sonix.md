@@ -349,8 +349,13 @@ What was seen [O]:
   stored**, one macro after the other.
 - Holding the key changes nothing: mode `1` played three times on a tap and on a hold of 3 s.
 - A macro with a down and no up is held in mode `2` without a gap: 5.7 s with a pause of 1000,
-  and 5.1 s with one of 30 s. The second press lets go at once. It was tried with one key only.
+  and 5.1 s with one of 30 s. The second press lets go at once. Shift and three letters were held
+  together in the same way, and all were let go.
 - A macro that is cut in the middle lets go of its key at once.
+- **The first write after one that broke off may not be kept.** The switch was moved to Bluetooth in
+  the middle of a write of the table of keys. Back on the receiver the next whole write of the same
+  table was confirmed packet by packet, but the changed record read back as before. The same write
+  sent again was kept. It was seen once.
 - When the keyboard is switched off while a macro holds a key, the key is let go. After the return
   the macro does not go on, and all macros are still stored.
 
@@ -548,6 +553,10 @@ the first one, and leaves out the levels of the first 15 seconds.
 - **A block whose write broke off is written whole once more**, also when it reads as wanted by
   then: the packets that did not arrive may hold nothing new, but the last one of them has the
   mark that ends the block. What the keyboard does without that mark is not known.
+- **A block that reads back as before the write is written once more**, because the first write
+  after one that broke off may not be kept ("Macros"). If it reads back in any other way, that is
+  an error at once. Macros are written again also then: a save only if the block can still be ours,
+  and removing all of them in any case.
 - **A pair is the same record on both keys, which it names.** A record that names its own
   key while the other key does not hold the same one is half of a pair: a write that broke
   off can leave it. It can be made whole or taken apart, and its other key gets no other pair.
@@ -692,8 +701,8 @@ the first one, and leaves out the levels of the first 15 seconds.
 - Do writes of the macros and of the table of keys with Fn work on the cable? The driver sends them
   there like the table of keys without Fn, which works.
 - Does the keyboard keep a write whose last-packet mark never came, also when it is switched off?
-- Can the 3072 bytes for macros be used? Is a macro without an up held with several keys at once, and
-  does the keyboard fall asleep while it holds?
+- Can the 3072 bytes for macros be used? Does the keyboard fall asleep while a macro
+  holds a key?
 - What does a key do whose macro has a number above 99?
 
 ## Sources

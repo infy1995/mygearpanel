@@ -218,8 +218,8 @@ another computer.
   **Do not record passwords:** the macro is kept as text in `%APPDATA%\MyGearPanel\macros` and can be
   read from the keyboard.
 - Some online games forbid several actions from one key press.
-- Not everything was tried on the keyboard yet: holding keys down only with a single key, and saving
-  a macro only on the receiver, never over the cable.
+- Not everything was tried on the keyboard yet: saving a macro only on the receiver, never over the
+  cable.
 - Macros of another program cannot be shown or kept: MyGearPanel does not read them. To
   store your own, remove them all first; the page asks before that, and no backup has them.
 - If saving breaks off, because the keyboard fell asleep or was unplugged, the page says so and

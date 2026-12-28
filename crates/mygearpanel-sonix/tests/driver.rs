@@ -947,7 +947,7 @@ fn write_that_breaks_off_is_not_sent_again_to_a_silent_keyboard() {
 #[test]
 fn read_back_that_differs_is_a_protocol_error() {
     // In the sleep time, and in a byte that nobody asked to change.
-    for stored in [settings(3, 2), settings(5, 4)] {
+    for stored in [settings(4, 2), settings(5, 4)] {
         let (mut keyboard, transport) = connected(Link::Cable).unwrap();
         transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
         transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 2));
@@ -957,6 +957,24 @@ fn read_back_that_differs_is_a_protocol_error() {
 
         assert!(matches!(result, Err(Error::Protocol { .. })));
         assert_eq!(transport.writes(WRITE_SETTINGS).len(), 1);
+    }
+}
+
+/// After a write that broke off the keyboard can confirm the next one and not keep it.
+#[test]
+fn write_that_reads_back_as_before_is_sent_once_more() {
+    for (last, is_kept) in [(settings(5, 2), true), (settings(3, 2), false)] {
+        let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+        for stored in [settings(3, 2), last] {
+            transport.push_block(Link::Cable, READ_SETTINGS, &settings(3, 2));
+            transport.push_block(Link::Cable, WRITE_SETTINGS, &settings(5, 2));
+            transport.push_block(Link::Cable, READ_SETTINGS, &stored);
+        }
+
+        let result = keyboard.apply(sleep_after(5).unwrap());
+
+        assert_eq!(result.is_ok(), is_kept, "{result:?}");
+        assert_eq!(transport.writes(WRITE_SETTINGS).len(), 2);
     }
 }
 

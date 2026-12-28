@@ -372,7 +372,8 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             Some(KeyWork::Macro { id, .. }) => Some(id),
             _ => None,
         };
-        // Every write makes the keyboard blink, so an ordinary change is not repeated.
+        // Every write makes the keyboard blink, so an ordinary change that is stored already is
+        // not written.
         let is_about_macro = needed.is_some()
             || matches!(
                 change.seen,
@@ -408,7 +409,8 @@ impl<T: Transport> Device for SonixKeyboard<T> {
         before: &[MacroSlot],
         after: &[MacroSlot],
     ) -> std::result::Result<TableOutcome, MacroWriteError> {
-        let (mut is_second, mut was_sent) = (false, false);
+        let (mut broke_off, mut was_sent) = (false, false);
+        let mut read_back_wrong = None;
         let unsent = |error| MacroWriteError {
             error,
             was_sent: false,
@@ -422,35 +424,35 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             let is_refused = found.state == MacroState::Foreign
                 || channel.names_lost_macro(&found, &after).map_err(failed)?;
             if is_refused && was_sent {
-                return Err(failed(Error::Protocol {
-                    message: "the macros or keys were changed while the macros were written"
-                        .to_owned(),
-                }));
+                return Err(failed(read_back_wrong.unwrap_or_else(|| Error::Protocol {
+                    message:
+                        "the macros or keys were changed while the macros were written".to_owned(),
+                })));
             }
             if is_refused {
                 return Ok(TableOutcome::ChangedMeanwhile);
             }
-            match channel.write_macros(&after) {
-                Ok(()) => break,
-                Err(failure) => {
-                    was_sent |= failure.was_sent;
-                    if is_second || !channel.can_repeat(&failure.error) {
-                        return Err(MacroWriteError {
-                            was_sent,
-                            ..failure
-                        });
-                    }
-                    is_second = true;
+            if let Err(failure) = channel.write_macros(&after) {
+                was_sent |= failure.was_sent;
+                if broke_off || !channel.can_repeat(&failure.error) {
+                    return Err(MacroWriteError {
+                        was_sent,
+                        ..failure
+                    });
                 }
+                broke_off = true;
+                continue;
+            }
+            was_sent = true;
+            match channel.compare_macros(&after) {
+                Ok(()) => return Ok(TableOutcome::Stored),
+                // The keyboard may not have kept it, as in `change_block`.
+                Err(error @ Error::Protocol { .. }) if read_back_wrong.is_none() => {
+                    read_back_wrong = Some(error);
+                }
+                Err(error) => return Err(MacroWriteError { error, was_sent }),
             }
         }
-        channel
-            .compare_macros(&after)
-            .map_err(|error| MacroWriteError {
-                error,
-                was_sent: true,
-            })?;
-        Ok(TableOutcome::Stored)
     }
 
     /// The tables of keys come first, so that no key ever names a macro that is gone. All
@@ -458,18 +460,23 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     /// is in the block is not read before, and what is read back are our zeros.
     fn remove_macros(&mut self) -> Result<()> {
         let zeros = [0; MACROS_LEN];
-        let mut is_second = false;
+        let (mut broke_off, mut read_back_wrong) = (false, false);
         loop {
             for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
                 self.clear_macro_records(layer)?;
             }
             let channel = self.awake_channel()?;
             match channel.write_macros(&zeros) {
-                Ok(()) => return channel.compare_macros(&zeros),
-                Err(MacroWriteError { error, .. }) if !is_second && channel.can_repeat(&error) => {
-                    is_second = true;
+                Ok(()) => {}
+                Err(MacroWriteError { error, .. }) if !broke_off && channel.can_repeat(&error) => {
+                    broke_off = true;
+                    continue;
                 }
                 Err(MacroWriteError { error, .. }) => return Err(error),
+            }
+            match channel.compare_macros(&zeros) {
+                Err(Error::Protocol { .. }) if !read_back_wrong => read_back_wrong = true,
+                compared => return compared,
             }
         }
     }
@@ -544,7 +551,8 @@ enum TableEnd {
     Stored,
     /// The keys are not what they were any more, and nothing was written.
     Refused,
-    /// The same, but a first write broke off before that and may have left a part.
+    /// The same, but a first write was tried before that. It broke off or was not kept, and may
+    /// have left a part.
     RefusedAfterWrite,
 }
 
@@ -639,34 +647,44 @@ impl<T: Transport> Channel<T> {
     /// A write that breaks off is sent whole once more. The block is read again first,
     /// because seconds have passed since then. It is sent also when it reads as wanted
     /// by now: the keyboard may still have missed the last packets.
+    ///
+    /// A block that reads back as before the write is sent whole once more too: after a write
+    /// that broke off the keyboard can confirm every packet of the next one and not keep it
+    /// (sonix.md, "Decisions"). One that reads back in another way is an error at once.
     fn change_block(
         &mut self,
         block: Block,
         mut change: impl FnMut(&mut Self, &[u8]) -> Result<Option<Change>>,
         is_stored: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
-        let mut is_second = false;
-        let written = loop {
+        let (mut broke_off, mut was_not_kept) = (false, false);
+        loop {
             let current = self.read_block(block, TRIES)?;
             let Some(Change { wanted, is_needed }) = change(self, &current)? else {
                 return Ok(());
             };
-            if !is_needed && !is_second {
+            if !is_needed && !broke_off && !was_not_kept {
                 return Ok(());
             }
             match self.write_block(block, &wanted) {
-                Ok(()) => break wanted,
-                Err(error) if !is_second && self.can_repeat(&error) => is_second = true,
+                Ok(()) => {}
+                Err(error) if !broke_off && self.can_repeat(&error) => {
+                    broke_off = true;
+                    continue;
+                }
                 Err(error) => return Err(error),
             }
-        };
-        let stored = self.read_block(block, TRIES)?;
-        if !is_stored(&stored, &written) {
-            return Err(Error::Protocol {
-                message: difference_after_write(block, &stored, &written),
-            });
+            let stored = self.read_block(block, TRIES)?;
+            if is_stored(&stored, &wanted) {
+                return Ok(());
+            }
+            if was_not_kept || stored != current {
+                return Err(Error::Protocol {
+                    message: difference_after_write(block, &stored, &wanted),
+                });
+            }
+            was_not_kept = true;
         }
-        Ok(())
     }
 
     /// Tells whether a write that failed with `error` is worth sending whole once more. The

@@ -56,6 +56,9 @@ struct Script {
     broken: Option<(u8, usize)>,
     /// A byte of the macros that is stored wrong.
     wrong: Option<usize>,
+    /// The command whose next whole writes are confirmed and not kept, as the real one does it
+    /// after a write that broke off, and how many.
+    unkept: Option<(u8, usize)>,
 }
 
 /// The keyboard as the test sees it.
@@ -118,7 +121,13 @@ impl Board {
         let block = self.blocks.entry(block).or_default();
         let mut answer = request.to_vec();
         answer[1] = 0x55;
-        if is_write {
+        if let Some((unkept, times)) = &mut self.script.unkept
+            && *unkept == command
+            && *times > 0
+        {
+            // The last-packet mark ends the write.
+            *times -= usize::from(request[7]);
+        } else if is_write {
             block[offset..offset + len].copy_from_slice(&request[9..9 + len]);
             if let Some(wrong) = self.script.wrong
                 && command == WRITE_MACROS
@@ -681,6 +690,60 @@ fn macros_that_are_read_back_differently_are_an_error_without_their_bytes() {
     for text in [format!("{failed:?}"), format!("{:?}", slot(0, 0, 2))] {
         assert!(TYPED.iter().all(|typed| !text.contains(typed)), "{text}");
     }
+}
+
+/// It happened on the real keyboard with the table of keys: the first change after a write that
+/// broke off read back as before, the next one was kept.
+#[test]
+fn write_that_the_keyboard_confirms_and_does_not_keep_is_sent_once_more() {
+    let nothing = StoredWork::Set(KeyWork::Nothing);
+    for link in LINKS {
+        for (times, is_kept) in [(1, true), (2, false)] {
+            let unkept = |command| Script {
+                unkept: Some((command, times)),
+                ..Script::default()
+            };
+            let (mut keyboard, transport) = connect(link).unwrap();
+            transport.put(READ_KEYS, G_POSITION, [0x02, 0, 0, 0]);
+
+            transport.script(unkept(WRITE_MACROS));
+            let stored = keyboard.set_macros(&[], &[slot(0, 0, 2)]);
+            assert_eq!(stored.is_ok(), is_kept, "{stored:?}");
+            let starts = offsets_of(&transport.take_requests(), WRITE_MACROS);
+            assert_eq!(starts, macro_offsets(link).repeat(2));
+
+            transport.put_macros(&macros(&[(0, 0, 2)]));
+            transport.script(unkept(WRITE_KEYS));
+            let given = keyboard.change_key(&give(KeyLayer::Plain, nothing, 0));
+            assert_eq!(given.is_ok(), is_kept, "{given:?}");
+            assert_eq!(transport.macro_records(), usize::from(is_kept));
+
+            transport.script(unkept(WRITE_MACROS));
+            let removed = keyboard.remove_macros();
+            assert_eq!(removed.is_ok(), is_kept, "{removed:?}");
+            assert_eq!(transport.macro_records(), 0);
+        }
+    }
+}
+
+/// The whole write after one that broke off is the one that is not kept, so both can happen
+/// in one change.
+#[test]
+fn change_whose_first_write_broke_off_and_whose_second_is_not_kept_is_stored() {
+    let (mut keyboard, transport) = connect(Link::Receiver).unwrap();
+    transport.put(READ_KEYS, G_POSITION, [0x02, 0, 0, 0]);
+    transport.put_macros(&macros(&[(0, 0, 2)]));
+    transport.script(Script {
+        missed: Some((WRITE_KEYS, 48, 3)),
+        unkept: Some((WRITE_KEYS, 1)),
+        ..Script::default()
+    });
+
+    let nothing = StoredWork::Set(KeyWork::Nothing);
+    let given = keyboard.change_key(&give(KeyLayer::Plain, nothing, 0));
+
+    assert_eq!(given.unwrap(), TableOutcome::Stored);
+    assert_eq!(transport.macro_records(), 1);
 }
 
 #[test]
