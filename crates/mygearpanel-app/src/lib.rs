@@ -15,7 +15,9 @@
 //! - [`control`]: what MyGearPanel does with a keyboard it controls,
 //! - [`key_actions`]: what a key does instead of its own work,
 //! - [`key_editor`]: which key the user changes on the drawing,
+//! - [`keyboard_macros`]: our copy of the macros that keyboards store,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
+//! - [`macro_plan`]: in which order such macros are changed,
 //! - [`macros`]: keys recorded once and played with one key,
 //! - [`mouse_page`]: the settings of the selected mouse,
 //! - [`options`]: command line options,
@@ -67,12 +69,14 @@ pub mod indicators;
 pub mod key_actions;
 pub mod key_editor;
 mod key_names;
+pub mod keyboard_macros;
 pub mod keyboard_page;
 mod keys_page;
 mod light_preview;
 pub mod links;
 pub mod low_battery;
 mod macro_line;
+pub mod macro_plan;
 pub mod macros;
 pub mod mouse_page;
 pub mod oled;

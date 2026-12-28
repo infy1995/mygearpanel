@@ -47,8 +47,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use mygearpanel_core::{
-    Brightness, Connection, DebounceLevel, Dpi, Equalizer, PollingRate, Setting, SettingKind,
-    SleepTime,
+    Brightness, Connection, DebounceLevel, DeviceKind, Dpi, Equalizer, PollingRate, Setting,
+    SettingKind, SleepTime,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
@@ -105,6 +105,17 @@ impl DeviceKey {
     #[must_use]
     pub fn as_u32(self) -> u32 {
         (u32::from(self.vendor_id) << 16) | u32::from(self.product_id)
+    }
+
+    /// Returns the name of a file about this device, which is of `kind`, without its
+    /// ending: `keyboard-0c45-80cc`.
+    #[must_use]
+    pub fn file_stem(self, kind: DeviceKind) -> String {
+        let Self {
+            vendor_id,
+            product_id,
+        } = self;
+        format!("{}-{vendor_id:04x}-{product_id:04x}", kind.name())
     }
 }
 

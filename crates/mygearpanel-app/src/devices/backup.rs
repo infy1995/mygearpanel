@@ -75,8 +75,7 @@ impl Backups {
     fn place(&self, key: DeviceKey, info: &DeviceInfo) -> io::Result<Place> {
         let folder = self.folder.as_ref();
         let folder = folder.ok_or_else(|| io::Error::other("there is no folder for it"))?;
-        let kind = info.kind.name();
-        let name = format!("{kind}-{}", key.to_string().replace(':', "-"));
+        let name = key.file_stem(info.kind);
         let mut path = folder.join(format!("{name}.bak"));
         let mut number = 1;
         loop {
