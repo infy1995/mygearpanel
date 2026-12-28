@@ -38,6 +38,11 @@ const WHEEL_STEP: f32 = 48.0;
 /// apart.
 const SCROLL_NOISE: f32 = 0.01;
 
+/// The time between two pictures of a movement that ends by itself after a moment, such as
+/// a replay: about 60 a second. What moves for longer asks for far fewer (see
+/// [`Draw::advance`](crate::element::Draw::advance)).
+pub const SMOOTH_PICTURE: Duration = Duration::from_millis(16);
+
 /// How long the mouse rests on an element until its popup opens (see
 /// [`Element::popup_on_hover`]), so nothing flashes where it only passes.
 pub const HINT_DELAY: Duration = Duration::from_millis(300);
@@ -302,9 +307,6 @@ struct Click {
     /// When it was, in [`Program::time`].
     start: Duration,
 }
-
-/// The longest time between two pictures of a replay. The window may make it longer.
-const REPLAY_PICTURE: Duration = Duration::from_millis(16);
 
 /// A replay that runs (see [`Element::replay`]).
 #[derive(Debug, Clone, Copy)]
@@ -696,7 +698,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .interaction
             .pressed
             .and_then(|id| self.root.identity(id));
+        let movements = self.root.movements();
         self.root = (self.view)(&self.model);
+        // Before anything is shown, or it would stand where it belongs at once.
+        self.root.go_on(movements);
         if let Some(owner) = self.open_hint_owner() {
             self.root.set_hint(Some(owner));
         }
@@ -871,7 +876,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.held.has(key) && self.shows_key(key)
     }
 
-    fn shows_key(&self, key: ScanCode) -> bool {
+    /// Tells whether a drawing in view has `key`.
+    pub fn shows_key(&self, key: ScanCode) -> bool {
         self.root.has_key_in(self.view(), key)
     }
 
@@ -901,7 +907,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
         let at = over.as_secs_f32() / running.replay.length.as_secs_f32();
         self.root.show_replay(Some(at));
-        Some(left.min(REPLAY_PICTURE))
+        Some(left.min(SMOOTH_PICTURE))
     }
 
     /// Ends the replay that runs; returns whether there was one.
@@ -1795,7 +1801,9 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
     use crate::theme::Space;
-    use crate::widget::{MapLights, MapPart, PairScene, PairTexts, PartMap, TimeBar, TimeLine};
+    use crate::widget::{
+        MapLights, MapPart, PairExample, PairScene, PairTexts, PartMap, TimeBar, TimeLine,
+    };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Msg {
@@ -4343,6 +4351,40 @@ mod tests {
     }
 
     #[test]
+    fn effect_is_painted_often_only_while_something_short_moves() {
+        let view = |(): &()| {
+            let part = MapPart::new(Rect::new(0.0, 0.0, 2.0, 1.0), "");
+            let map = PartMap::new(Size::new(2.0, 1.0), vec![part]).moving(|_| MapLights {
+                colors: Vec::new(),
+                next_in: Some(millis(50)),
+            });
+            let scene = PairScene::new(["A", "D"].map(str::to_owned), PairTexts::default());
+            let scene = scene.pressed_by([Some(FIRST), Some(SECOND)]);
+            Element::column(vec![map.into(), scene.into()])
+        };
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        let mut text = RecordingCanvas::new();
+        program.resize(Size::new(300.0, 500.0), &mut text);
+        assert_eq!(program.next_picture(), Some(millis(50)));
+
+        program.handle(down(FIRST), &mut text);
+
+        let mut took = Duration::ZERO;
+        while let Some(next) = program.next_picture()
+            && next <= SMOOTH_PICTURE
+        {
+            program.advance(next);
+            took += next;
+            assert!(took <= millis(150), "it goes on");
+        }
+        assert!(took >= millis(100), "{took:?}");
+        for _ in 0..5 {
+            assert_eq!(program.next_picture(), Some(millis(50)));
+            program.advance(millis(50));
+        }
+    }
+
+    #[test]
     fn program_lets_a_ball_jump_when_no_timer_would_move_it() {
         let (mut program, mut text) = pair_program();
         program.handle(down(FIRST), &mut text);
@@ -4389,6 +4431,87 @@ mod tests {
         let mut text = RecordingCanvas::new();
         program.resize(Size::new(300.0, 300.0), &mut text);
         (program, text)
+    }
+
+    /// Returns a program with a scene of [`FIRST`] and [`SECOND`] for the pair of the model,
+    /// which a message changes. Its example is replayed if it `plays`.
+    fn scene_program(plays: bool) -> (Program<u32, u32>, RecordingCanvas) {
+        let view = move |pair: &u32| {
+            let example = PairExample {
+                held: [0.0..0.9, 0.3..0.6],
+                works: vec![(0, 0.0..0.3), (1, 0.3..0.6), (0, 0.6..0.9)],
+            };
+            let scene = PairScene::new(["A", "D"].map(str::to_owned), PairTexts::default())
+                .pressed_by([Some(FIRST), Some(SECOND)])
+                .example(example);
+            let replay = plays.then_some(Replay {
+                number: 1,
+                length: REPLAY,
+            });
+            Element::column(vec![Element::from(scene).key(pair)]).replay(replay)
+        };
+        let update = |pair: &mut u32, new| *pair = new;
+        let mut program = Program::new(1, update, view, Theme::dark());
+        let mut text = RecordingCanvas::new();
+        program.resize(Size::new(300.0, 300.0), &mut text);
+        (program, text)
+    }
+
+    /// Returns where the ball of the scene is.
+    fn ball_of(program: &Program<u32, u32>) -> f32 {
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let mut calls = canvas.calls().iter();
+        let ball = calls.find_map(|call| match call {
+            DrawCall::FillRect { rect, .. } if (rect.width - 22.0).abs() < 0.01 => Some(rect.x),
+            _ => None,
+        });
+        ball.unwrap()
+    }
+
+    #[test]
+    fn rebuilt_page_goes_on_with_a_glide_and_an_example() {
+        for plays in [false, true] {
+            let (mut rebuilt, mut text) = scene_program(plays);
+            let (mut other, _) = scene_program(plays);
+            if !plays {
+                let middle = ball_of(&other);
+                for program in [&mut rebuilt, &mut other] {
+                    program.handle(down(SECOND), &mut text);
+                    assert!((ball_of(program) - middle).abs() < 0.01);
+                }
+            }
+            let mut places = Vec::new();
+            while other.next_picture().is_some() {
+                rebuilt.dispatch(1, &mut text);
+                let place = ball_of(&other);
+                assert!((ball_of(&rebuilt) - place).abs() < 0.01, "{places:?}");
+                assert_eq!(rebuilt.next_picture(), other.next_picture());
+                places.push(place);
+                rebuilt.advance(millis(10));
+                other.advance(millis(10));
+            }
+            assert!(places.len() > 10, "{places:?}");
+            assert_eq!(rebuilt.next_picture(), None);
+            assert!((ball_of(&rebuilt) - ball_of(&other)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn scene_of_another_pair_takes_no_ball_over() {
+        let (mut program, mut text) = scene_program(false);
+        program.handle(down(SECOND), &mut text);
+        program.advance(millis(150));
+        let end = ball_of(&program);
+        let (mut program, mut text) = scene_program(false);
+        program.handle(down(SECOND), &mut text);
+        program.advance(millis(40));
+        assert!(ball_of(&program) < end - 1.0, "on its way");
+
+        program.dispatch(2, &mut text);
+
+        assert!((ball_of(&program) - end).abs() < 0.01);
+        assert_eq!(program.next_picture(), None);
     }
 
     #[test]

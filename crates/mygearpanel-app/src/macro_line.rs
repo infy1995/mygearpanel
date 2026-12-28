@@ -23,8 +23,8 @@ const LONGEST_REPLAY: Duration = Duration::from_millis(1400);
 /// it.
 const SHORTEST_REPLAY: Duration = Duration::from_millis(600);
 
-/// How long a key of the drawing is down at least, so that no picture misses it when a
-/// long macro is shown faster. The window shows one every 50 ms or a little later.
+/// How long a key of the drawing is down at least, also when a long macro is shown
+/// faster: shorter than this nobody would see it.
 const SHORTEST_SINK: Duration = Duration::from_millis(80);
 
 /// How long a key is up again before its next press, where there is room, so that a

@@ -1,5 +1,6 @@
 //! Two keys of which not both may work, and which of them does now.
 
+use std::any::Any;
 use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::held_key::ScanCode;
+use crate::program::SMOOTH_PICTURE;
 use crate::theme::{Color, TextRole, Theme};
 
 /// Largest width of the scene, in DIPs: in a wider place it stands in the middle.
@@ -32,12 +34,9 @@ const BALL: f32 = 22.0;
 /// Thickness of the line below it, in DIPs.
 const LINE: f32 = 4.0;
 
-/// How long the ball takes to its next place. The timer of the window can be a little
-/// late, and it must be there after 150 ms.
-const GLIDE: Duration = Duration::from_millis(120);
-
-/// The longest time between two pictures of a glide. The window may make it longer.
-const PICTURE: Duration = Duration::from_millis(16);
+/// How long the ball takes to its next place. The timer of the window can be a step late,
+/// and it must be there after 150 ms.
+const GLIDE: Duration = Duration::from_millis(130);
 
 /// The places of the ball, as parts of the way from the first key to the second.
 const MIDDLE: f32 = 0.5;
@@ -83,6 +82,9 @@ enum Working {
 /// It follows the keys that the user holds ([`PairScene::pressed_by`]), so it shows what
 /// arrives from the keyboard and not what the fingers do. During a replay (see
 /// [`Element::replay`]) it shows its [example](PairScene::example) instead.
+///
+/// Give it a key of its own for its pair ([`Element::key`]): the ball then goes on from
+/// where it is when the page is built again.
 #[derive(Clone)]
 pub struct PairScene {
     names: [String; 2],
@@ -281,6 +283,16 @@ impl Draw for PairScene {
         self.ball.stop()
     }
 
+    fn movement(&self) -> Option<Box<dyn Any>> {
+        self.ball.is_seen.then(|| Box::new(self.ball.clone()) as _)
+    }
+
+    fn go_on(&mut self, movement: Box<dyn Any>) {
+        if let Ok(ball) = movement.downcast() {
+            self.ball = *ball;
+        }
+    }
+
     fn show_replay(&mut self, at: Option<f32>) {
         self.replay_at = at;
         self.follow();
@@ -349,7 +361,7 @@ struct Ball {
     /// Where it belongs.
     target: f32,
     glide: Option<Glide>,
-    /// Whether it was painted before. A ball of a new view stands where it belongs.
+    /// Whether it was painted before. The ball of a new scene stands where it belongs.
     is_seen: bool,
 }
 
@@ -403,7 +415,7 @@ impl Ball {
         // Fast at first, then slower: it comes to rest without swinging.
         let rest = left.as_secs_f32() / GLIDE.as_secs_f32();
         self.place = self.target + (glide.from - self.target) * rest * rest;
-        Some(left.min(PICTURE))
+        Some(left.min(SMOOTH_PICTURE))
     }
 
     /// Puts it where it belongs; returns whether it moved.
@@ -530,6 +542,30 @@ mod tests {
         let mut other = self::scene();
         other.show_held_keys(&KEYS[1..]);
         assert!((seen(&other).0 - places.last().unwrap()).abs() < 0.01);
+    }
+
+    #[test]
+    fn ball_is_painted_at_every_step_of_the_timer_until_it_lies_still() {
+        // How far apart the timers of Windows can fire.
+        let step = Duration::from_micros(15_625);
+        let mut scene = scene();
+        scene.advance(Duration::ZERO);
+        scene.show_held_keys(&KEYS[1..]);
+
+        let mut time = Duration::ZERO;
+        let mut places = Vec::new();
+        while let Some(next) = scene.advance(time) {
+            assert!(next <= SMOOTH_PICTURE, "{next:?}");
+            places.push(seen(&scene).0);
+            time += step;
+        }
+        places.push(seen(&scene).0);
+
+        assert!(places.len() >= 8, "{places:?}");
+        assert!(time <= millis(150), "{time:?}");
+        let moves: Vec<_> = places.windows(2).map(|two| two[1] - two[0]).collect();
+        assert!(moves.iter().all(|&by| by > 0.0), "each one moves it");
+        assert!(moves.iter().rev().is_sorted(), "ever slower: {moves:?}");
     }
 
     #[test]

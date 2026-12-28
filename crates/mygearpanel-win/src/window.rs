@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use mygearpanel_ui::element::Identity;
-use mygearpanel_ui::program::HINT_DELAY;
+use mygearpanel_ui::program::{HINT_DELAY, SMOOTH_PICTURE};
 use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{
@@ -46,11 +46,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ENDSESSION, WM_ENTERMENULOOP, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-    WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
-    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    USER_TIMER_MINIMUM, WINDOW_EX_STYLE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ENDSESSION, WM_ENTERMENULOOP, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POWERBROADCAST, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -122,8 +123,6 @@ const HINT_TIMER: usize = 12;
 /// The timer that paints the window again after a paint that failed.
 const REPAINT_TIMER: usize = 13;
 
-/// The shortest time between two pictures: no eye needs more of them.
-const MIN_PICTURE_TIME: Duration = Duration::from_millis(50);
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -751,8 +750,11 @@ struct WindowState<Model, Msg> {
     focused: bool,
     /// When the state was made: presses of the mouse button are timed from here.
     started: Instant,
-    /// When [`PICTURE_TIMER`] was started, while it runs.
+    /// Up to when what moves was moved on, while [`PICTURE_TIMER`] runs.
     picture_since: Option<Instant>,
+    /// The same from an event or the timer until the paint after it, which starts the
+    /// timer: the time that the paint takes counts too.
+    moved_at: Option<Instant>,
     /// What the mouse rests on while [`HINT_TIMER`] runs.
     hint: Option<Identity>,
     /// The keys that are down.
@@ -786,6 +788,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             focused: false,
             started: Instant::now(),
             picture_since: None,
+            moved_at: None,
             hint: None,
             keys: KeyReader::default(),
         })
@@ -871,6 +874,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         // painted before that was told.
         if !visible {
             self.painter.release();
+            self.moved_at = None;
         }
     }
 
@@ -1185,18 +1189,25 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn input(&mut self, hwnd: HWND, event: InputEvent) {
-        // Whether something goes down now for a moment, which counts from now, not from
-        // the last picture, and may need the next one sooner than the timer that runs.
+        let now = Instant::now();
+        // Whether something goes down or begins to move now for a moment, which counts from
+        // now, not from the last picture, and may need the next one sooner than the timer
+        // that runs.
         let is_timed = match event {
             InputEvent::PointerReleased(_) | InputEvent::Key(_) | InputEvent::KeyRepeat(_) => true,
             InputEvent::Held(HeldKey::Up { key, .. }) => self.program.is_key_down(key),
+            InputEvent::Held(HeldKey::Down(key)) => self.program.shows_key(key),
             _ => false,
         };
         if is_timed {
             self.move_on(hwnd);
-        }
-        if is_timed || matches!(event, InputEvent::Held(HeldKey::Down(_))) {
             self.program.set_animations(shows_animations());
+        }
+        // What the event sets in motion counts from now.
+        let is_first =
+            self.picture_since.is_none() && self.moved_at.is_none() && is_on_screen(hwnd);
+        if is_first {
+            self.moved_at = Some(now);
         }
         if let InputEvent::PointerPressed(_) = event {
             self.program.catch_up(self.started.elapsed());
@@ -1204,6 +1215,9 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
         if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
+        } else if is_first {
+            // No paint follows.
+            self.moved_at = None;
         }
         // A click or a key may have sent a message.
         self.update_shell_if_updated();
@@ -1302,7 +1316,14 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if !is_on_screen(hwnd) {
             // Nobody would see it, and the graphics would be made again for it.
             validate(hwnd);
+            self.moved_at = None;
             return;
+        }
+        // A paint can wait for the screen and take a whole step of the timer, so the timer
+        // of a smooth movement must run before.
+        let next = self.program.next_picture();
+        if next.is_some_and(|next| next <= SMOOTH_PICTURE) {
+            self.wait_for_picture(hwnd);
         }
         let program = &self.program;
         let repaint = self
@@ -1317,6 +1338,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         // After a failed paint only the repaints above are tried, a few times.
         if self.painter.has_target() {
             self.wait_for_picture(hwnd);
+        } else if self.picture_since.take().is_some() {
+            stop_timer(hwnd, PICTURE_TIMER);
         }
         self.wait_for_hint(hwnd);
     }
@@ -1346,6 +1369,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     /// minimized. Neither does it behind another window, e.g. a game: the
     /// picture stands still until the window is active again.
     fn wait_for_picture(&mut self, hwnd: HWND) {
+        let moved_at = self.moved_at.take();
         let Some(next) = self.program.next_picture() else {
             return;
         };
@@ -1356,11 +1380,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         if is_running || !is_active || self.session.is_paused() || !shows_animations() {
             return;
         }
-        let pause = next.max(MIN_PICTURE_TIME).as_millis();
-        let pause = u32::try_from(pause).unwrap_or(u32::MAX);
         // SAFETY: `hwnd` is our window; no callback, so it gets WM_TIMER.
-        let timer = unsafe { SetTimer(Some(hwnd), PICTURE_TIMER, pause, None) };
-        self.picture_since = (timer != 0).then(Instant::now);
+        let timer = unsafe { SetTimer(Some(hwnd), PICTURE_TIMER, picture_pause(next), None) };
+        let since = moved_at.unwrap_or_else(Instant::now);
+        self.picture_since = (timer != 0).then_some(since);
     }
 
     /// Moves what moves on to now and ends the wait for the next picture; painting
@@ -1368,7 +1391,10 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     fn move_on(&mut self, hwnd: HWND) {
         if let Some(since) = self.picture_since.take() {
             stop_timer(hwnd, PICTURE_TIMER);
-            self.program.advance(since.elapsed());
+            let now = Instant::now();
+            self.program.advance(now.saturating_duration_since(since));
+            // Without a paint after it, it would go stale until the window is back.
+            self.moved_at = is_on_screen(hwnd).then_some(now);
             invalidate(hwnd);
         }
     }
@@ -1401,6 +1427,18 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             }
             _ => false,
         }
+    }
+}
+
+/// Returns for how long to set the timer for a picture that is due after `next`, in
+/// milliseconds. A timer fires with the next step of the clock of Windows, usually every
+/// 15.6 ms, so one of 16 ms often takes two steps. A smooth movement asks for less, which
+/// gives a picture with every step.
+fn picture_pause(next: Duration) -> u32 {
+    if next <= SMOOTH_PICTURE {
+        USER_TIMER_MINIMUM
+    } else {
+        u32::try_from(next.as_millis()).unwrap_or(u32::MAX)
     }
 }
 
@@ -1928,6 +1966,14 @@ mod tests {
         assert_eq!(missed_message(NOTIFY_TIMER), None);
     }
 
+    #[test]
+    fn only_a_smooth_movement_gets_a_picture_with_every_step_of_the_timer() {
+        for (next, expected) in [(0, 10), (3, 10), (16, 10), (17, 17), (50, 50), (120, 120)] {
+            assert_eq!(picture_pause(Duration::from_millis(next)), expected);
+        }
+        assert_eq!(picture_pause(Duration::MAX), u32::MAX);
+    }
+
     /// Returns the state of a window that knows it has the keyboard focus, and
     /// where its messages go: 1 for a lost focus, 2 for one it got, 3 for a click
     /// anywhere.
@@ -2354,6 +2400,77 @@ mod tests {
                 state.program.advance(Duration::from_millis(150));
                 assert!(!state.program.is_key_down(KEY_W));
             }
+        });
+    }
+
+    #[test]
+    fn time_of_what_moves_counts_from_the_event_and_through_the_paint() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            show_drawing(&mut state);
+
+            // Moving over nothing paints nothing.
+            state.input(hwnd, InputEvent::PointerMoved(Point::new(5.0, 90.0)));
+            state.moved_at = None;
+            state.input(hwnd, InputEvent::PointerMoved(Point::new(6.0, 90.0)));
+            assert_eq!(state.moved_at, None);
+
+            let before = Instant::now();
+            state.input(hwnd, InputEvent::Held(HeldKey::Down(KEY_W)));
+            let began = state.moved_at.unwrap();
+            assert!(began >= before);
+            // Before the paint something else happens.
+            state.input(hwnd, InputEvent::Held(HeldKey::Down(KEY_W)));
+            assert_eq!(state.moved_at, Some(began));
+
+            // The next picture goes on from the time up to which this one was moved.
+            state.moved_at = None;
+            state.picture_since = Some(began);
+            state.move_on(hwnd);
+            assert!(state.moved_at.unwrap() >= began);
+            assert_eq!(state.picture_since, None);
+
+            // Nothing is made up for once the window is active again.
+            state.session.locked = true;
+            state.wait_for_picture(hwnd);
+            assert_eq!((state.moved_at, state.picture_since), (None, None));
+        });
+    }
+
+    #[test]
+    fn hidden_window_makes_nothing_up_for_what_moves_once_it_is_back() {
+        with_shown_window(|hwnd, state, _| {
+            show_drawing(&mut state.borrow_mut());
+            let timer = |state: &mut WindowState<(), u8>| {
+                let timer = WPARAM(PICTURE_TIMER);
+                assert!(state.handle_picture_message(hwnd, WM_TIMER, timer));
+            };
+            let key = |state: &mut WindowState<(), u8>, change| {
+                state.input(hwnd, InputEvent::Held(change));
+            };
+            let effect_runs = |state: &mut WindowState<(), u8>| {
+                state.visible = true;
+                state.moved_at = Some(Instant::now());
+                state.picture_since = state.moved_at;
+            };
+
+            // The timer fires once more after the window is gone, or before.
+            effect_runs(&mut state.borrow_mut());
+            state.borrow_mut().hide(hwnd);
+            timer(&mut state.borrow_mut());
+            assert_eq!(state.borrow().moved_at, None);
+            show_again(hwnd, state);
+            effect_runs(&mut state.borrow_mut());
+            timer(&mut state.borrow_mut());
+            key(&mut state.borrow_mut(), HeldKey::Down(KEY_W));
+            state.borrow_mut().hide(hwnd);
+            assert_eq!(state.borrow().moved_at, None);
+            // What happens while nobody sees the window is not painted.
+            key(&mut state.borrow_mut(), HeldKey::Down(KEY_W));
+            assert_eq!(state.borrow().moved_at, None);
+
+            show_again(hwnd, state);
+            assert_eq!(state.borrow().moved_at, None);
         });
     }
 

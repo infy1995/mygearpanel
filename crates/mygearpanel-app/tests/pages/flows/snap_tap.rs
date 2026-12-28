@@ -256,6 +256,8 @@ fn new_pair_that_was_refused_stays_picked_and_is_not_stored() {
     assert!(!has_button(&app, "B", "F") && !app.shows(strings.separate_keys));
     assert!(has_drawing(&app));
     assert_eq!(chosen(&app, "B", "F"), None);
+    // At most the ball goes back to the middle.
+    app.program.advance(Duration::from_millis(150));
     assert_eq!(app.program.next_picture(), None, "its example ended");
 }
 
@@ -897,6 +899,62 @@ fn choice_plays_what_it_does_once() {
         assert!(took <= Duration::from_millis(1500), "{took:?}");
     }
     assert_eq!(asked(&mut app).len(), 4, "the last click changed nothing");
+}
+
+/// Returns where the ball of the scene is.
+fn ball(app: &TestApp) -> f32 {
+    let painted = app.painted();
+    let mut calls = painted.calls().iter();
+    let ball = calls.find_map(|call| match call {
+        DrawCall::FillRect { rect, .. }
+            if (rect.width - 22.0).abs() < 0.01 && (rect.height - 22.0).abs() < 0.01 =>
+        {
+            Some(rect.x)
+        }
+        _ => None,
+    });
+    ball.unwrap()
+}
+
+#[test]
+fn answer_of_the_keyboard_disturbs_no_movement_of_the_example() {
+    let new = pair(B, F, PairRule::Latest);
+    let mut pairs = keyboard().key_pairs.unwrap().pairs;
+    pairs[0].rule = PairRule::Second;
+    let changed = pairs.clone();
+    pairs[0].rule = PairRule::Latest;
+    pairs.push(new);
+    let always_d = pair(A, D, PairRule::Second);
+    for (is_new, choice, pairs) in [(false, always_d, changed), (true, new, pairs)] {
+        let mut apps = [(); 2].map(|()| {
+            let mut app = app_with(&keyboard());
+            let strings = app.strings();
+            if is_new {
+                app.click(strings.new_pair);
+                click_key(&mut app, "B");
+                click_key(&mut app, "F");
+                app.program.advance(Duration::from_secs(1));
+                app.click(strings.pair_latest);
+            } else {
+                app.program.advance(Duration::from_secs(1));
+                let middle = ball(&app);
+                app.click(&(strings.pair_always)("D"));
+                assert!((ball(&app) - middle).abs() < 0.01, "it glides from there");
+            }
+            app
+        });
+        for step in 0..150 {
+            if step % 3 == 0 {
+                take(&mut apps[1], PairChange::Set(choice), &pairs);
+            }
+            let [quiet, answered] = apps.each_ref().map(ball);
+            assert!((quiet - answered).abs() < 0.01, "{is_new}, step {step}");
+            for app in &mut apps {
+                app.program.advance(Duration::from_millis(10));
+            }
+        }
+        assert_eq!(apps[1].program.next_picture(), None);
+    }
 }
 
 #[test]

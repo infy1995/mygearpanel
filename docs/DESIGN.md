@@ -174,6 +174,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the accent color: that is for a picked key and for a replay.
   An element that shows a state of its own, such as the ball of a `PairScene`, may glide to
   the next one for at most 150 ms, without swinging; without animations it jumps.
+  Such a glide and a replay get about 60 pictures a second, or they stutter; lights get at
+  most 20.
   A macro is replayed on its time line and on the drawing, where its keys sink and are
   filled; it presses nothing.
   Never decoration that runs on its own. All of it stops when the page is not

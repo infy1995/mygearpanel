@@ -36,6 +36,7 @@
 //! Widgets (`crate::widget`) are small builders that produce elements; the
 //! app only composes widgets.
 
+use std::any::Any;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
@@ -436,7 +437,10 @@ pub trait Draw {
 
     /// Goes to the picture that belongs to `time` after the start of the app,
     /// for elements that move. Returns how long it stays; `None` when nothing
-    /// moves any more until the next view.
+    /// moves any more until the next view. The window takes that as it is, so
+    /// only what ends by itself after a moment may ask for a picture every
+    /// [`SMOOTH_PICTURE`](crate::program::SMOOTH_PICTURE); what goes on for longer
+    /// asks for at most 20 a second.
     fn advance(&mut self, time: Duration) -> Option<Duration> {
         let _ = time;
         None
@@ -446,6 +450,19 @@ pub trait Draw {
     /// bring it there. Returns whether that changed anything.
     fn stop_moving(&mut self) -> bool {
         false
+    }
+
+    /// Returns where the element is with what it moves on its own, for the element with
+    /// the same key (see [`Element::key`]) in the next view: that one gets it with
+    /// [`Draw::go_on`]. `None` if a new one may start anew.
+    fn movement(&self) -> Option<Box<dyn Any>> {
+        None
+    }
+
+    /// Goes on from `movement`, which the element in its place in the view before
+    /// returned from [`Draw::movement`].
+    fn go_on(&mut self, movement: Box<dyn Any>) {
+        let _ = movement;
     }
 
     /// Returns the part that `pick` takes with a click or a key, for a drawing whose
@@ -1126,6 +1143,53 @@ impl<Msg> Element<Msg> {
                     has_moved |= child.stop_moving();
                 }
                 has_moved
+            }
+        }
+    }
+
+    /// Returns the movements of all elements with a key of their own (see
+    /// [`Draw::movement`]).
+    pub(crate) fn movements(&self) -> Vec<(Identity, Box<dyn Any>)> {
+        let mut found = Vec::new();
+        self.add_movements(None, &mut found);
+        found
+    }
+
+    /// Does it inside `scope`, as in `find_keyed`.
+    fn add_movements(&self, scope: Option<Identity>, found: &mut Vec<(Identity, Box<dyn Any>)>) {
+        let own = self.key.map(|key| Identity::new(scope, key));
+        match &self.content {
+            Content::Leaf(draw) => found.extend(own.zip(draw.movement())),
+            Content::Stack(stack) => {
+                for child in &stack.children {
+                    child.add_movements(own.or(scope), found);
+                }
+            }
+        }
+    }
+
+    /// Passes the `movements` of the view before to the elements with the same keys (see
+    /// [`Draw::go_on`]). It needs no layout.
+    pub(crate) fn go_on(&mut self, mut movements: Vec<(Identity, Box<dyn Any>)>) {
+        if !movements.is_empty() {
+            self.go_on_in(None, &mut movements);
+        }
+    }
+
+    /// Does it inside `scope`, as in `find_keyed`.
+    fn go_on_in(&mut self, scope: Option<Identity>, movements: &mut Vec<(Identity, Box<dyn Any>)>) {
+        let own = self.key.map(|key| Identity::new(scope, key));
+        match &mut self.content {
+            Content::Leaf(draw) => {
+                let mut all = movements.iter();
+                if let Some(index) = all.position(|&(identity, _)| own == Some(identity)) {
+                    draw.go_on(movements.swap_remove(index).1);
+                }
+            }
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.go_on_in(own.or(scope), movements);
+                }
             }
         }
     }

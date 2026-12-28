@@ -77,10 +77,15 @@ know nothing about devices, and the drivers know nothing about windows. Only
     wheel over an element; where nothing can be zoomed they scroll the page.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
-    answer no timer runs. How long a clicked part of a drawing stays down is timed by
+    answer no timer runs. The window keeps to that answer: lights ask for at most 20
+    pictures a second, and only what ends by itself after a moment for about 60
+    (`SMOOTH_PICTURE`). Its time runs from the event through the paint, so an uneven
+    picture makes no uneven speed. How long a clicked part of a drawing stays down is timed by
     `Program` itself, and so is a replay that the page asks for (`Element::replay`);
     a key that the user presses and a drawing in view has ends it. Where no timer would
-    run on, what glides is put in its place (`Draw::stop_moving`).
+    run on, what glides is put in its place (`Draw::stop_moving`). A glide goes on when the
+    page is built again: the element with the same key gets it (`Draw::movement`,
+    `Draw::go_on`).
     A press of the mouse button that is the second one of a double click does nothing
     when another element is under the mouse than for the first one, because the page
     changed (`Program::set_double_click`, with the time and distance of Windows). So

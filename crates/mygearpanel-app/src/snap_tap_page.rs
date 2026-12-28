@@ -387,7 +387,10 @@ impl PairsPage<'_> {
             self.rule_tiles(keys, rule),
         ]);
         Element::row(vec![
-            Element::from(scene).width(Length::Fill),
+            // The keyboard answers while the example of a choice is played.
+            Element::from(scene)
+                .key(format!("scene {} {}", keys[0].0, keys[1].0))
+                .width(Length::Fill),
             choices.spacing(Space::S).width(Length::Fill),
         ])
         .spacing(Space::L)

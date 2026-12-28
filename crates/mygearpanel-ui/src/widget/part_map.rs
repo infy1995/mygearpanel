@@ -17,6 +17,10 @@ const GAP: f32 = 1.0;
 /// How far a part that is down sinks, in DIPs.
 const SINK: f32 = 2.0;
 
+/// The shortest time between two pictures of the lights: they may move for as long as the
+/// page is open, and no eye needs more of them.
+const LIGHTS_PICTURE: Duration = Duration::from_millis(50);
+
 /// Size of the dot on a part that was changed, in DIPs.
 const DOT: f32 = 4.0;
 
@@ -333,7 +337,8 @@ impl fmt::Debug for Replayed {
 pub struct MapLights {
     /// The color of each part, in the order of the map.
     pub colors: Vec<Color>,
-    /// How long they stay; `None` when nothing moves any more.
+    /// How long they stay; `None` when nothing moves any more. The map paints at most 20
+    /// pictures a second.
     pub next_in: Option<Duration>,
 }
 
@@ -749,7 +754,7 @@ impl Draw for PartMap {
         for (part, color) in self.parts.iter_mut().zip(lights.colors) {
             part.light = Some(color);
         }
-        lights.next_in
+        lights.next_in.map(|stay| stay.max(LIGHTS_PICTURE))
     }
 
     fn clicked_part(&self, pick: Pick) -> Option<usize> {
@@ -1190,6 +1195,18 @@ mod tests {
         assert_eq!(map.parts[3].light, Some(Color::rgba(204, 200, 200, 255)));
         assert_eq!(map.advance(Duration::from_secs(5)), None);
         assert_eq!(self::map().advance(Duration::ZERO), None);
+    }
+
+    #[test]
+    fn lights_ask_for_at_most_20_pictures_a_second() {
+        for (asked, expected) in [(0, 50), (16, 50), (50, 50), (70, 70)] {
+            let mut map = map().moving(move |_| MapLights {
+                colors: Vec::new(),
+                next_in: Some(Duration::from_millis(asked)),
+            });
+            let expected = Duration::from_millis(expected);
+            assert_eq!(map.advance(Duration::ZERO), Some(expected), "{asked}");
+        }
     }
 
     #[test]
