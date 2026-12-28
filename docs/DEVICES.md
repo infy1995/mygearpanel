@@ -227,15 +227,17 @@ another computer.
 - A key can play a macro that is not in the keyboard any more, for instance after another program
   removed it. It then plays all stored macros. The page marks such a key and says what repairs it.
 
-Every change of the light makes the keyboard blink once. It does not tell its color, so
-MyGearPanel remembers the one that it has set last. While the light has one color and
-MyGearPanel has set none yet, the page asks for a color before anything else of the light can be
-changed. A color that was changed with Fn or on another computer is not noticed: the page
-shows the old one until you choose a color. If the color of the effect is not known when the
+Every change of the light makes the keyboard blink once. It tells a color that was chosen with
+Fn, but not one that a program has set, so MyGearPanel remembers the last one. While the light has
+one color that MyGearPanel does not know, the page asks for a color before anything else of the
+light can be changed. A color that another program or computer has set is not noticed: the page
+shows the old one until you choose a color. Nor does the keyboard tell that the light was switched
+off with Fn+Print Screen. If the color of the effect is not known when the
 key colors are turned on, that color is lost. The colors of single keys are read from the
-keyboard. Any other change of the light with Fn shows only when the page is opened again, the
+keyboard. A change of the light with Fn shows within about 5 seconds, but only for 30 seconds after
+you came to the page or after the last change; later it shows when the page is opened again, the
 window is shown or the session is unlocked. A change on an open page before that may put the
-old light back.
+old light back, but keeps a color that was chosen with Fn.
 
 Only the white one (`WH` in the name of its receiver) was tested; other colors are found by
 the form of that name and must report the same product ID.
@@ -262,8 +264,9 @@ The card "Backup of the settings" on the tab "Device" compares it with the keybo
 puts back what differs: the keys, the shortcuts with Fn, the key colors, the sleep time, the
 debounce level and the light. A key that plays a macro now keeps it, and one that played a
 macro then works as usual, because the backup does not hold macros. The shortcut for the
-factory reset is never put back. If the light had one color, it gets the color chosen last in
-MyGearPanel; without one the light is left out. A light that was off is only switched off. A light
+factory reset is never put back. The backup has the color of the light
+only if it was chosen with Fn. Without it the light gets the color that was chosen last, and is left
+out if none is known. A light that was off is only switched off. A light
 with an effect, a sleep time or a debounce level that MyGearPanel does not know is left out too.
 The card says each of these. If a restore breaks off, "Try again" goes on
 with what is missing.

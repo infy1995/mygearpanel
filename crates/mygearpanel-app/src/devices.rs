@@ -2166,11 +2166,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             self.report_failure(failure(FailureReason::NotConnected));
             return;
         };
-        let result = self.send_change(index, setting);
+        let sent = self.with_told_color(index, setting);
+        let result = self.send_change(index, sent);
         self.log
-            .note(|| format!("apply {setting:?}: {}", outcome(&result)));
+            .note(|| format!("apply {sent:?}: {}", outcome(&result)));
         match result {
-            Ok(()) => self.follow_taken_setting(index, setting),
+            Ok(()) => self.follow_taken_setting(index, sent, setting),
             Err(error) => {
                 self.report_failed_change(failure(error.reason()), Change::Setting(setting));
                 // Otherwise it was not changed, and it answered.
@@ -2182,8 +2183,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Follows a `setting` that the device in slot `index` has taken from the user, and
-    /// reports it.
-    fn follow_taken_setting(&mut self, index: usize, setting: Setting) {
+    /// reports what the user `asked` for.
+    fn follow_taken_setting(&mut self, index: usize, setting: Setting, asked: Setting) {
         let key = self.slots[index].key;
         let keeps = self.slots[index].kept.is_some();
         if keeps {
@@ -2214,7 +2215,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.publish();
         if keeps {
-            self.report(Msg::SettingTaken(key, setting));
+            self.report(Msg::SettingTaken(key, asked));
         }
         self.note_success(key, FailedAction::Apply, Some(setting.kind()));
     }
@@ -13479,6 +13480,8 @@ mod tests {
         sleeps_after_change: bool,
         /// The light it shows, if its light is what can be changed.
         light: Option<StoredLight>,
+        /// Whether it tells the color of that, because it was chosen with Fn.
+        tells_color: bool,
         /// How the next change of the light fails, although it is made.
         light_error: Option<Error>,
         /// The colors of its keys, if it stores them.
@@ -13646,7 +13649,10 @@ mod tests {
             state.is_silent = state.sleeps_after_change;
             match setting {
                 Setting::Brightness(brightness) => state.brightness = brightness.get(),
-                Setting::StoredLight(light) => state.light = Some(light),
+                Setting::StoredLight(light) => {
+                    state.light = Some(light);
+                    state.tells_color = false;
+                }
                 _ => {}
             }
             state.light_error.take().map_or(Ok(()), Err)
@@ -13694,7 +13700,7 @@ mod tests {
             state.ask("read")?;
             Ok(Some(state.light.map_or_else(
                 || brightness(state.brightness),
-                |light| Setting::StoredLight(told(light)),
+                |light| Setting::StoredLight(told(light, state.tells_color)),
             )))
         }
 
@@ -13886,15 +13892,15 @@ mod tests {
         key_colors: false,
     };
 
-    /// Returns what a keyboard tells of its `light`: not its color, and while it is
-    /// off not its effect.
-    fn told(light: StoredLight) -> StoredLight {
+    /// Returns what a keyboard tells of its `light`: its color only if `tells_color`,
+    /// and while it is off not its effect.
+    fn told(light: StoredLight, tells_color: bool) -> StoredLight {
         StoredLight {
             effect: light.effect.filter(|_| light.is_on),
             direction: light.direction.filter(|_| light.is_on),
             color: match light.color {
-                StoredColor::Rainbow => StoredColor::Rainbow,
-                StoredColor::One(_) | StoredColor::Unknown => StoredColor::Unknown,
+                StoredColor::One(_) if !tells_color => StoredColor::Unknown,
+                color => color,
             },
             ..light
         }
@@ -16966,13 +16972,131 @@ mod tests {
         let dir = TempDir::new("light-fn");
         let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
         harness.change_light("on wave 100 3 right 00ccff", 1);
-        // The keyboard does not tell that its color was changed too.
+        // Another program changed its color too, which the keyboard does not tell.
         state.lock().unwrap().light = Some("on snow 40 5 - ff0000".parse().unwrap());
 
         harness.show(Shown::Device(SLEEPER_KEY));
         harness.turn_at(Duration::from_secs(2));
 
         harness.assert_light("on snow 40 5 - 00ccff");
+    }
+
+    /// Changes the light with Fn to `light`, whose color the keyboard then tells.
+    fn press_fn(state: &Mutex<SleeperState>, light: &str) {
+        let mut state = state.lock().unwrap();
+        state.light = Some(light.parse().unwrap());
+        state.tells_color = true;
+    }
+
+    #[test]
+    fn color_chosen_with_fn_is_followed_in_view_and_saved_without_sending() {
+        let dir = TempDir::new("light-fn-color");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(2);
+        harness.look_at_light(true, 3);
+
+        press_fn(&state, "on wave 100 3 right ff8000");
+        assert_eq!(harness.light_reads(&state, 4..=7), [7]);
+        harness.assert_light("on wave 100 3 right ff8000");
+        // A new color counts as a change: the light is followed for as long from then.
+        let reads = [12, 17, 22, 27, 32, 37];
+        assert_eq!(harness.light_reads(&state, 8..=120), reads);
+        let saved = stored_light("on wave 100 3 right ff8000");
+        assert_eq!(harness.light_on_disk(), Some(saved));
+
+        // Another brightness keeps it, also once the keyboard does not tell it any more.
+        harness.change_light("on wave 40 3 right ff8000", 121);
+        harness.assert_light("on wave 40 3 right ff8000");
+        // The next effect begins with all colors.
+        press_fn(&state, "on snow 40 5 - rainbow");
+        harness.look_at_light(true, 122);
+        harness.turn_at_second(127);
+        harness.assert_light("on snow 40 5 - rainbow");
+    }
+
+    #[test]
+    fn color_chosen_with_fn_is_known_when_the_keyboard_is_back() {
+        let dir = TempDir::new("light-fn-back");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+        harness.change_light("on wave 100 3 right 00ccff", 1);
+        fall_asleep_at(&mut harness, &state, Duration::from_secs(2));
+        press_fn(&state, "on wave 100 3 right ff8000");
+        state.lock().unwrap().is_silent = false;
+        report(&state, DeviceEvent::Connected);
+
+        harness.turn_at_second(20);
+
+        harness.assert_light("on wave 100 3 right ff8000");
+    }
+
+    #[test]
+    fn change_of_something_else_keeps_a_color_that_the_page_does_not_show_yet() {
+        let blue = "on wave 100 3 right 00ccff";
+        for (asked, expected) in [
+            ("on wave 40 3 right 00ccff", "on wave 40 3 right ff8000"),
+            ("on snow 100 3 - 00ccff", "on snow 100 3 - ff8000"),
+            // The user chooses a color, also the one that is shown.
+            ("on wave 100 3 right 00ff00", "on wave 100 3 right 00ff00"),
+            (blue, blue),
+        ] {
+            let dir = TempDir::new("light-fn-unseen");
+            let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+            harness.change_light(blue, 1);
+            // Nobody looks, so nothing is read.
+            press_fn(&state, "on wave 100 3 right ff8000");
+
+            harness.change_light(asked, 2);
+
+            let light = state.lock().unwrap().light;
+            assert_eq!(light, Some(expected.parse().unwrap()), "{asked}");
+            harness.assert_light(expected);
+            // The page waits for the answer to what it asked for.
+            let taken = Msg::SettingTaken(SLEEPER_KEY, stored_light(asked));
+            let messages = harness.messages.lock().unwrap();
+            assert!(messages.contains(&taken), "{asked}");
+        }
+    }
+
+    #[test]
+    fn color_chosen_with_fn_before_the_app_has_set_any_is_known_after_a_restart() {
+        let dir = TempDir::new("light-fn-first");
+        let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+        press_fn(&state, "on wave 100 3 right ff8000");
+        harness.show(Shown::Device(SLEEPER_KEY));
+        harness.turn_at_second(2);
+        harness.assert_light("on wave 100 3 right ff8000");
+        assert!(!take_requests(&state).contains(&"apply"));
+        harness.worker.finish();
+        drop(harness);
+
+        // The new keyboard does not tell the color.
+        let (harness, _state) = light_harness(&dir, "on wave 100 3 right ff8000");
+
+        harness.assert_light("on wave 100 3 right ff8000");
+    }
+
+    #[test]
+    fn failed_change_after_a_color_from_fn_makes_only_another_color_unknown() {
+        for (new, expected) in [
+            ("on wave 60 3 right ff8000", "on wave 60 3 right ff8000"),
+            ("on wave 60 3 right 00ff00", "on wave 60 3 right unknown"),
+        ] {
+            let dir = TempDir::new("light-fn-failed");
+            let (mut harness, state) = light_harness(&dir, "on wave 100 3 right rainbow");
+            harness.change_light("on wave 100 3 right 00ccff", 1);
+            press_fn(&state, "on wave 100 3 right ff8000");
+            harness.show(Shown::Device(SLEEPER_KEY));
+            harness.turn_at_second(2);
+            state.lock().unwrap().light_error = Some(odd_reply());
+
+            // The keyboard took it all the same.
+            harness.change_light(new, 3);
+
+            harness.assert_light(expected);
+            assert_eq!(failures(&harness.messages.lock().unwrap()).len(), 1);
+        }
     }
 
     #[test]

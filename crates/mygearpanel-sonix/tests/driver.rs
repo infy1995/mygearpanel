@@ -1046,6 +1046,25 @@ fn light_in_one_color_is_always_written_because_the_color_is_not_told() {
 }
 
 #[test]
+fn color_that_was_not_kept_is_sent_once_more() {
+    let (mut keyboard, transport) = connected(Link::Cable).unwrap();
+    let mut green = RED_READ;
+    green[1..4].copy_from_slice(&[0x00, 0xFF, 0x00]);
+    for stored in [green, RED_READ] {
+        transport.push_block(Link::Cable, READ_LIGHTING, &green);
+        transport.push_block(Link::Cable, WRITE_LIGHTING, &RED_WRITTEN);
+        // It still tells the color that was chosen with Fn, then none.
+        transport.push_block(Link::Cable, READ_LIGHTING, &stored);
+    }
+
+    keyboard
+        .apply(light("on static 100 3 - ff0000").unwrap())
+        .unwrap();
+
+    assert_eq!(transport.writes(WRITE_LIGHTING).len(), 2);
+}
+
+#[test]
 fn keyboard_that_falls_asleep_before_the_light_is_written_is_a_timeout() {
     let (mut asleep, before_read) = connected(Link::Receiver).unwrap();
     before_read.push_silence(3);

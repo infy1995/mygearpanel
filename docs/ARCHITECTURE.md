@@ -384,8 +384,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   Corsair keyboard)
   is read on connect, when the window is shown or its page opened, after a
   change and when the session is unlocked; nothing of it is saved, except the light
-  that a keyboard stores (`Setting::StoredLight`). A keyboard does not tell all of that: not the
-  color, nor the effect while it is off. The light it took last is therefore saved, fills
+  that a keyboard stores (`Setting::StoredLight`). A keyboard may not tell all of that: not a
+  color that was written, nor the effect while it is off. The light it took last is therefore
+  saved, with a newer color if the keyboard tells one, fills
   these gaps whenever it is read (`devices/stored_light.rs`), and is never sent on connect.
   After a failed change to another color the saved color is unknown, because the keyboard
   may have taken it.

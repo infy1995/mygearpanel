@@ -589,7 +589,7 @@ still to be done by hand.
       MyGearPanel. Hold an arrow key: it moves one step. Note whether the light blinks.
     - *Light, first change.* Close MyGearPanel, delete the line `0c45:80cc.stored_light` in
       `settings.ini` in `%APPDATA%\MyGearPanel` if it is there, and give the light one color, not the
-      rainbow, with Fn on the keyboard or on the page of its maker (close that again). Start
+      rainbow, on the page of its maker (close that again; a color from Fn is told). Start
       MyGearPanel and open the tab "Lighting": it asks for a color, none is chosen, and the
       effects, the brightness, the speed and the direction cannot be changed. The keyboard
       did not blink. Choose a color: the keyboard blinks once and has it, the question is
@@ -628,9 +628,12 @@ still to be done by hand.
       page follows within about 5 seconds, without a blink. It does so for 30 seconds after
       you came to it or after the last change; go to another window and back to start anew.
       Leave that tab open: the keyboard falls asleep, at most 30 seconds later than usual.
-      Change one thing in the app: the others stay. A
-      color that was changed with Fn is not noticed: the page shows the old one until you
-      choose one.
+      Change one thing in the app: the others stay.
+    - *Color changed with Fn.* With the tab "Lighting" open and an effect that has a color, press
+      Fn+Enter some times, with 7 seconds between: the page shows each color, then the rainbow. Stop
+      at one, change the brightness in the app: the color stays. Choose another color in the app: it is
+      shown and lit. Press Fn+Enter again, close the window, restart MyGearPanel: the page shows
+      the color that is lit.
     - *Light, key colors.* While an effect runs, open "Colors": the drawing shows the stored
       colors, a note names the effect, and the keyboard does not blink. Click "Turn on": the
       keyboard shows what the drawing shows, and the note is gone. Pick W, A, S and D, by a
@@ -793,7 +796,7 @@ owner's desktop with a real mouse. "Not yet run" marks what is left.
 | 42 Locked desktop with the Corsair K100 RGB | not yet run |
 | 43 Battery history | not yet run |
 | 44 SteelSeries Arctis Nova 7 Wireless | contributor's desktop (`1038:22A1`), 2026-12-26: OK, live connection state, battery, volume limiter, microphone sensitivity/monitoring, auto shut-off, mute light (Off/Low/Medium/High), Bluetooth on power-up and call attenuation verified; 2026-12-27: live microphone mute badge, volume limiter power-cycle persistence, 10-band ±12 dB game/microphone equalizers and presets, and debounced onboard save while playing audio verified (switching off within 2 s and computer sleep right after a change: not yet run) |
-| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; 2026-12-28, the backup on the receiver: compared, the keys, a shortcut with Fn, a key color and the light restored, broken off in the keys with the switch and finished with "Try again" while a key kept its macro; not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, the pairs of keys and the debounce level on the page, the macros, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
+| 45 Dark Project ALU104 Onionite | owner's desktop (white, `0C45:FEFE` and `0C45:80CC`), 2026-12-27: OK, receiver plugged in while running, start while it does not answer, sleep and wake, sleep time over both connections, backup file, receiver to cable and back; the light: all 19 effects in the rainbow, directions except "Flowing" left, speeds 1, 3 and 5, one color, off and a restart, the steps of the brightness also with Fn, falling asleep after the light was followed, effect and color on the cable; the colors of single keys on the receiver: the first color while an effect ran, picked keys and groups, the brightness, an effect again; Bluetooth: start on it, its level, to the receiver and the cable and back, a charge that is not told; 2026-12-28, the backup on the receiver: compared, the keys, a shortcut with Fn, a key color and the light restored, broken off in the keys with the switch and finished with "Try again" while a key kept its macro; the color changed with Fn on the receiver: followed on the page, kept by a change of the brightness after a minute without a change, replaced by a color from the app (without the restart); not yet run: falling asleep on Bluetooth with the page open and with the window hidden, the other effects in one color, key colors: the button "Turn on" and falling asleep with "Colors" open, the pairs of keys and the debounce level on the page, the macros, a second controlled keyboard meanwhile, raising the light with Fn after it was switched off in the app, session locked, sleep switched off, Bluetooth turned off in Windows, start without a battery history |
 | 47 Sign-out and shutdown | not yet run |
 | 48 Started next to a copy that runs as administrator | a name that lets nobody in is unit-tested; Windows Sandbox runs everything as administrator, so the real case: not yet run |
 | 49 MyGearPanel cannot run | sandbox, 2026-12-27, a build that crashes on purpose: OK, the log has the place and not the quoted text; the message: not yet run |

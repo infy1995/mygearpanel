@@ -458,7 +458,7 @@ pub(crate) fn check_len(block: Block, contents: &[u8]) -> Result<()> {
 }
 
 /// Checks that the lighting block `contents` has the form for a write. The
-/// keyboard gives another one, with a wrong color and for two modes a wrong
+/// keyboard gives another one, mostly without a color and for two modes with a wrong
 /// number, which must never be written back.
 // [0] mode  [4] 0xff  [14..16] 0xaa 0x55
 fn check_lighting(contents: &[u8]) -> Result<()> {

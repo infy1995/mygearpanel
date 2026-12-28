@@ -340,7 +340,42 @@ fn light_of_one_color_that_nobody_knows_is_left_out() {
     assert_eq!(found.parts, [LIGHT]);
     assert!(run.puts_back());
     assert_eq!(run.light().unwrap(), "on static 100 3 - 00ccff");
-    assert_eq!(run.compare().light, Some(LightNote::ColorNotCompared));
+    assert_eq!(run.compare().light, Some(LightNote::ColorNotSaved));
+}
+
+#[test]
+fn light_with_a_color_from_fn_gets_the_color_of_the_backup_back() {
+    let mut red = one_color(0x09);
+    red[1..4].copy_from_slice(&[0xFF, 0x00, 0x00]);
+    let mut orange = red;
+    orange[2] = 0x80;
+    let dir = TempDir::new("restore-fn-color");
+    let keyboard = FakeKeyboard::new(red);
+    let mut run = Run::start(&dir, &keyboard).unwrap();
+    run.choose("on snow 50 4 - 00ccff").unwrap();
+    keyboard.press_fn(red);
+    assert_eq!(run.compare(), Comparison::default());
+
+    keyboard.press_fn(orange);
+    let found = run.compare();
+    assert_eq!((found.parts, found.light), (vec![LIGHT], None));
+    keyboard.take_lights();
+    assert!(run.puts_back());
+
+    let written = [
+        0x09, 0xFF, 0, 0, 0xFF, 0, 0, 0, 0, 5, 3, 0, 0, 0, 0xAA, 0x55,
+    ];
+    assert_eq!(keyboard.take_lights(), [written]);
+    assert_eq!(run.light().unwrap(), "on fountain 100 3 - ff0000");
+    // The keyboard does not tell the color that was written, the app remembers it.
+    let found = run.compare();
+    assert_eq!(found.parts, []);
+    assert_eq!(found.light, Some(LightNote::ColorNotCompared));
+
+    // Another color that it does not tell either differs from the backup.
+    run.choose("on fountain 100 3 - 00ff00").unwrap();
+    let found = run.compare();
+    assert_eq!((found.parts, found.light), (vec![LIGHT], None));
 }
 
 #[test]

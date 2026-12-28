@@ -202,7 +202,7 @@ impl<T: Transport> SonixKeyboard<T> {
 
     /// Sets the whole light. What the keyboard has already is not sent, because
     /// every write makes the light blink (sonix.md, "Commands"). One color is always
-    /// sent: the keyboard does not tell which one it has.
+    /// sent: the keyboard does not tell one that was written.
     fn set_light(&mut self, light: &StoredLight) -> Result<()> {
         let is_color_untold = matches!(light.color, StoredColor::One(_));
         self.awake_channel()?.change_block(
@@ -299,7 +299,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
 
     /// The blocks are saved as the keyboard gives them. The lighting must be
     /// changed before it is written back (sonix.md, "Lighting"), and its color
-    /// cannot be read. Macros are not read.
+    /// is there only if it was chosen with Fn. Macros are not read.
     fn backup(&mut self) -> Result<Option<String>> {
         let channel = self.awake_channel()?;
         let mut blocks = Vec::with_capacity(BACKUP_BLOCKS.len());

@@ -112,7 +112,7 @@ impl FakeKeyboard {
         })))
     }
 
-    /// Changes the light with Fn, which the keyboard does not tell.
+    /// Changes the light with Fn, which the keyboard does not report.
     fn press_fn(&self, light: [u8; 16]) {
         let mut memory = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         memory.blocks.insert(READ_LIGHTING, light.to_vec());

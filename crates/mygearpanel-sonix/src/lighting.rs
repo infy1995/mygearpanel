@@ -60,6 +60,9 @@ pub const ONIONITE_EFFECTS: &[EffectOptions] = &[
     effect(StoredEffect::Launch),
 ];
 
+/// What the keyboard gives in place of a color that was written, not chosen with Fn.
+const UNTOLD_COLOR: [u8; 3] = [0xFD; 3];
+
 /// The light of the ALU104 Onionite: [`ONIONITE_EFFECTS`], its five levels
 /// of brightness, and a color for every key.
 pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
@@ -71,7 +74,7 @@ pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
 /// Returns the light in the contents of [`Block::Lighting`] as the keyboard
 /// gives them.
 ///
-/// The keyboard never tells the color, so one color is
+/// The keyboard tells one color only if it was chosen with Fn, else it is
 /// [`StoredColor::Unknown`]. A level that does not exist becomes the nearest one.
 /// Without brightness the light is off, but its effect is known.
 ///
@@ -79,8 +82,8 @@ pub const ONIONITE_LIGHT: StoredEffects = StoredEffects {
 ///
 /// Returns [`Error::Protocol`](mygearpanel_core::Error::Protocol) if `contents`
 /// is not the whole block.
-// [0] mode  [8] 1 rainbow, 0 one color  [9] brightness  [10] speed
-// [11] direction
+// [0] mode  [1..4] red, green, blue  [8] 1 rainbow, 0 one color
+// [9] brightness  [10] speed  [11] direction
 pub fn decode_light(contents: &[u8]) -> Result<StoredLight> {
     check_len(Block::Lighting, contents)?;
     let mode = read_mode(contents[0]);
@@ -97,9 +100,19 @@ pub fn decode_light(contents: &[u8]) -> Result<StoredLight> {
         color: if contents[8] == 1 {
             StoredColor::Rainbow
         } else {
-            StoredColor::Unknown
+            one_color([contents[1], contents[2], contents[3]])
         },
     })
+}
+
+/// Returns the one color of a light that the keyboard gives as `bytes`.
+///
+/// Black counts as unknown too: no keyboard has told it, and nobody would choose it.
+const fn one_color(bytes: [u8; 3]) -> StoredColor {
+    match bytes {
+        UNTOLD_COLOR | [0, 0, 0] => StoredColor::Unknown,
+        [r, g, b] => StoredColor::One(RgbColor::new(r, g, b)),
+    }
 }
 
 /// Returns the contents to write to [`Block::Lighting`] for `light`, when the
@@ -142,11 +155,13 @@ pub fn with_light(current: &[u8], light: &StoredLight) -> Result<Vec<u8>> {
 }
 
 /// Tells whether `stored`, as the keyboard gives it, is the light of `written`,
-/// as far as it tells: it never tells the color.
+/// as far as it tells. After a write it does not tell the color; one that it does tell
+/// is from before the write.
 ///
 /// Only what the effect has is compared, and for a light that is off only that.
 /// Nobody sees the rest, and the keyboard may keep it in its own way.
-// [0] mode  [8] rainbow  [9] brightness  [10] speed  [11] direction
+// [0] mode  [1..4] red, green, blue  [8] rainbow  [9] brightness  [10] speed
+// [11] direction
 pub(crate) fn has_light(stored: &[u8], written: &[u8]) -> bool {
     let (Some(&stored_mode), Some(&written_mode)) = (stored.first(), written.first()) else {
         return false;
@@ -162,10 +177,21 @@ pub(crate) fn has_light(stored: &[u8], written: &[u8]) -> bool {
     let options = effect_of(mode).and_then(|effect| ONIONITE_LIGHT.options(effect));
     is_same(9)
         && options.is_none_or(|options| {
-            (!options.has_color || is_same(8))
+            (!options.has_color || (is_same(8) && !tells_other_color(stored, written)))
                 && (!options.has_speed || is_same(10))
                 && (options.directions.is_empty() || is_same(11))
         })
+}
+
+/// Tells whether `stored` has one color that the keyboard tells, but not the one of
+/// `written`.
+fn tells_other_color(stored: &[u8], written: &[u8]) -> bool {
+    let color = |block: &[u8]| match *block {
+        [_, r, g, b, _, _, _, _, 0, ..] => one_color([r, g, b]),
+        _ => StoredColor::Unknown,
+    };
+    let told = color(stored);
+    told != StoredColor::Unknown && told != color(written)
 }
 
 /// Returns the mode number of `effect` in a write.
@@ -266,6 +292,9 @@ mod tests {
     const KEY_COLORS: [[u8; 16]; 2] = written_and_read(0x80, 0x14);
     const OFF: [[u8; 16]; 2] = written_and_read(0x00, 0x15);
 
+    // capture: docs/protocols/captures/sonix-alu104-onionite.md, The color of the light
+    const FN_RED: [u8; 16] = [0x09, 0xFF, 0, 0, 0, 0, 0, 0, 0, 5, 3, 0, 0, 0, 0, 0];
+
     const fn written_and_read(written: u8, read: u8) -> [[u8; 16]; 2] {
         [
             [
@@ -296,6 +325,21 @@ mod tests {
             (RED[1], "on static 100 3 - unknown"),
             (KEY_COLORS[1], "on key_colors 100 3 - unknown"),
             (OFF[1], "off - 100 3 - unknown"),
+            // Chosen with Fn, the captures of 2026-12-28.
+            (FN_RED, "on fountain 100 3 - ff0000"),
+            (changed(FN_RED, &[(2, 0x80)]), "on fountain 100 3 - ff8000"),
+            (
+                changed(FN_RED, &[(2, 0xFF), (3, 0xFF)]),
+                "on fountain 100 3 - ffffff",
+            ),
+            (changed(FN_RED, &[(9, 1)]), "off fountain 25 3 - ff0000"),
+            // Made up: a color where none is shown, and black.
+            (
+                changed(FN_RED, &[(0, 0x14)]),
+                "on key_colors 100 3 - ff0000",
+            ),
+            (changed(FN_RED, &[(8, 1)]), "on fountain 100 3 - rainbow"),
+            (changed(FN_RED, &[(1, 0)]), "on fountain 100 3 - unknown"),
         ] {
             assert_eq!(decode_light(&block).unwrap(), light(expected));
         }
@@ -354,6 +398,14 @@ mod tests {
                 assert_eq!(can_be_written, is_known, "mode {mode}");
             }
         }
+    }
+
+    #[test]
+    fn color_that_the_keyboard_tells_can_be_written_again() {
+        let written = with_light(&FN_RED, &decode_light(&FN_RED).unwrap()).unwrap();
+
+        let expected = [9, 0xFF, 0, 0, 0xFF, 0, 0, 0, 0, 5, 3, 0, 0, 0, 0xAA, 0x55];
+        assert_eq!(written, expected);
     }
 
     #[test]
@@ -498,9 +550,13 @@ mod tests {
     #[test]
     fn has_light_compares_only_what_the_effect_has() {
         for (text, read, compared) in [
-            ("on wave 100 3 right 00ccff", 11, &[0, 8, 9, 10, 11][..]),
-            ("on snow 100 3 - 00ccff", 5, &[0, 8, 9, 10]),
-            ("on static 100 3 - 00ccff", 1, &[0, 8, 9]),
+            (
+                "on wave 100 3 right 00ccff",
+                11,
+                &[0, 1, 2, 3, 8, 9, 10, 11][..],
+            ),
+            ("on snow 100 3 - 00ccff", 5, &[0, 1, 2, 3, 8, 9, 10]),
+            ("on static 100 3 - 00ccff", 1, &[0, 1, 2, 3, 8, 9]),
             ("on color_cycle 100 3 - 00ccff", 8, &[0, 9, 10]),
             ("on key_colors 100 3 - 00ccff", 0x14, &[0, 9]),
             ("off wave 100 3 right 00ccff", 0x15, &[0]),

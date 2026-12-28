@@ -244,6 +244,22 @@ mod tests {
     }
 
     #[test]
+    fn light_has_its_color_only_if_the_keyboard_told_it() {
+        // The first bytes of the block: the effect fountain, and the color.
+        for (told, color) in [("09ff8000", "ff8000"), ("09fdfdfd", "unknown")] {
+            let zeros = format!("lighting {}", "0".repeat(32));
+            let light = format!("lighting {told}000000000005030000000000");
+            let text = text(3, 2, 5).replace(&zeros, &light);
+
+            let contents = decode_backup(&parse(&text)).unwrap();
+
+            let expected = format!("on fountain 100 3 - {color}");
+            let expected = Setting::StoredLight(expected.parse().unwrap());
+            assert_eq!(contents.settings[2], expected);
+        }
+    }
+
+    #[test]
     fn values_that_are_not_known_are_only_named() {
         let contents = decode_backup(&parse(&text(31, 9, 5))).unwrap();
 

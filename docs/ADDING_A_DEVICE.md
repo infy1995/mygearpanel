@@ -233,7 +233,8 @@ returned by `Device::keyboard_layout`:
     whose record holds no color is read as dark. Black is still written to it when asked, but
     the page takes it for dark already and does not ask for that alone.
   - `Device::read` returns the whole `StoredLight`. What the keyboard does not tell is
-    `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last.
+    `StoredColor::Unknown` or no effect, never a guess: the app fills it with what it set last. A
+    color that the keyboard does tell replaces the remembered one.
   - `Device::apply` gets the whole light too. Check it with `StoredEffects::check`, send it
     once, read it back, and send nothing if the keyboard has it already. One color whose
     value cannot be read is always sent.

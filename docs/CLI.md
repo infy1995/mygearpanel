@@ -87,7 +87,8 @@ hardware and exit with code 1 (`this device cannot report its lighting`).
 
 `lighting` of a keyboard that computes its effects itself (the ALU104 Onionite) is its
 whole light: on or off, the effect, the brightness in percent, the speed from 1 to 5, the
-direction, and `rainbow` or `unknown` for one color, which the keyboard does not tell. A
+direction, and `rainbow`, a hex color like `ff8000` that was chosen with Fn, or
+`unknown` for one that a program has set, which the keyboard does not tell. A
 `-` stands for what it does not have or does not tell, such as the effect while the light
 is off.
 

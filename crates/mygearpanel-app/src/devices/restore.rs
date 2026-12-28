@@ -16,7 +16,7 @@ use mygearpanel_core::{
 };
 
 use super::backup::{Backups, ChangeError};
-use super::stored_light::{complete, saved_light};
+use super::stored_light::{complete, remember_color, saved_light};
 use super::stored_tables::Table;
 use super::{Environment, FailedAction, FailureReason, Msg, Worker, is_link_error};
 use crate::data_file::read_patiently;
@@ -121,8 +121,11 @@ pub struct Comparison {
 /// What the user should know about the light of a backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightNote {
-    /// It is the same but for its one color, which the device does not tell.
+    /// It is the same, but the device does not tell its one color: what the app remembers
+    /// is that of the backup.
     ColorNotCompared,
+    /// It is the same but for its one color, which the backup does not have.
+    ColorNotSaved,
     /// It gets the one color that was chosen last: the backup does not have its own.
     GetsLastColor,
     /// It is left out, because no color was chosen that it could get.
@@ -529,9 +532,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                             Some(Setting::StoredLight(now)) => Some(now),
                             _ => None,
                         };
+                        // A color that was just chosen with Fn is the last one too.
+                        let new_color = now
+                            .map(Setting::StoredLight)
+                            .filter(|now| remember_color(&mut self.store, key, *now));
                         let light = light_to_restore(&self.store, key, saved);
-                        let is_same = now.is_some_and(|now| is_same_light(&effects, now, saved));
-                        found.light = note_about(&effects, saved, light, is_same);
+                        let last = saved_light(&self.store, key);
+                        let same =
+                            now.filter(|now| is_same_light(&effects, complete(*now, last), saved));
+                        let is_same = same.is_some();
+                        found.light = note_about(&effects, saved, light, same);
+                        if let Some(read) = new_color {
+                            self.keep(index, read);
+                            self.schedule_save();
+                        }
                         let stays = matches!(
                             found.light,
                             Some(LightNote::LacksColor | LightNote::UnknownEffect)
@@ -607,7 +621,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 };
                 let result = self.send_change(index, setting);
                 match &result {
-                    Ok(()) => self.follow_taken_setting(index, setting),
+                    Ok(()) => self.follow_taken_setting(index, setting, setting),
                     Err(ChangeError::Device(error)) => self.follow_failed_setting(index, error),
                     Err(_) => {}
                 }
@@ -687,41 +701,49 @@ fn light_to_restore(store: &SettingsStore, key: DeviceKey, saved: StoredLight) -
 }
 
 /// Returns what to tell about the light `saved` in a backup that would be written as
-/// `light`, if the device has another one now or the same (`is_same`).
+/// `light`, if the device has the `same` one now, as it tells it, or another one.
 fn note_about(
     effects: &StoredEffects,
     saved: StoredLight,
     light: StoredLight,
-    is_same: bool,
+    same: Option<StoredLight>,
 ) -> Option<LightNote> {
     if saved.is_on && saved.effect.is_none() {
         return Some(LightNote::UnknownEffect);
     }
     let options = saved.effect.and_then(|effect| effects.options(effect));
-    let has_one_color = saved.is_on
-        && saved.color == StoredColor::Unknown
-        && options.is_some_and(|options| options.has_color);
-    match (has_one_color, is_same) {
-        (false, _) => None,
-        (true, true) => Some(LightNote::ColorNotCompared),
-        (true, false) if light.color == StoredColor::Unknown => Some(LightNote::LacksColor),
-        (true, false) => Some(LightNote::GetsLastColor),
+    if !saved.is_on || !options.is_some_and(|options| options.has_color) {
+        return None;
+    }
+    match (saved.color, same) {
+        (StoredColor::Rainbow, _) | (StoredColor::One(_), None) => None,
+        (StoredColor::One(_), Some(now)) => {
+            (now.color == StoredColor::Unknown).then_some(LightNote::ColorNotCompared)
+        }
+        (StoredColor::Unknown, Some(_)) => Some(LightNote::ColorNotSaved),
+        (StoredColor::Unknown, None) if light.color == StoredColor::Unknown => {
+            Some(LightNote::LacksColor)
+        }
+        (StoredColor::Unknown, None) => Some(LightNote::GetsLastColor),
     }
 }
 
-/// Tells whether a light looks `now` as it was `saved`, as far as the device tells: not
-/// which color it has if it is only one.
+/// Tells whether a light looks `now` as it was `saved`. One color is compared only if the
+/// backup has it.
 fn is_same_light(effects: &StoredEffects, now: StoredLight, saved: StoredLight) -> bool {
     if !now.is_on || !saved.is_on {
         return now.is_on == saved.is_on;
     }
-    let is_rainbow = |light: StoredLight| light.color == StoredColor::Rainbow;
+    let has_color_of_backup = match saved.color {
+        StoredColor::Unknown => now.color != StoredColor::Rainbow,
+        color => now.color == color,
+    };
     let options = saved.effect.and_then(|effect| effects.options(effect));
     now.effect == saved.effect
         && now.brightness == saved.brightness
         && options.is_none_or(|options| {
             (!options.has_speed || now.speed == saved.speed)
-                && (!options.has_color || is_rainbow(now) == is_rainbow(saved))
+                && (!options.has_color || has_color_of_backup)
                 && (options.directions.is_empty() || now.direction == saved.direction)
         })
 }

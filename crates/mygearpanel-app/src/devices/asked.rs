@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{AskSchedule, Battery, Connection, Device, Error, Setting};
 
-use super::stored_light::complete_setting;
+use super::stored_light::{complete_setting, remember_color};
 use super::{Environment, Msg, OTHER_PROGRAM_PAUSE, OTHER_PROGRAM_QUIET, Slot, VendorApp, Worker};
 use crate::settings_store::DeviceKey;
 
@@ -500,22 +500,32 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// then, because every question would wait as long again.
     pub(super) fn read_kept_settings(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         let slot = &mut self.slots[index];
+        let mut is_new_color = false;
+        let mut result = Ok(());
         if let Some(device) = slot.device.as_mut()
             && let Some(kept) = slot.kept.as_mut()
         {
             for &kind in &slot.supported {
                 let setting = match device.read(kind) {
                     Ok(setting) => setting,
-                    Err(error) if super::is_link_error(&error) => return Err(error),
+                    Err(error) if super::is_link_error(&error) => {
+                        result = Err(error);
+                        break;
+                    }
                     Err(_) => continue,
                 };
+                is_new_color |=
+                    setting.is_some_and(|read| remember_color(&mut self.store, slot.key, read));
                 kept.retain(|old| old.kind() != kind);
                 kept.extend(
                     setting.map(|setting| complete_setting(&self.store, slot.key, setting)),
                 );
             }
         }
-        Ok(())
+        if is_new_color {
+            self.schedule_save();
+        }
+        result
     }
 
     /// Reads the values of a device that keeps its settings again after a change

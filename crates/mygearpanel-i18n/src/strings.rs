@@ -258,6 +258,8 @@ pub struct Strings {
     pub backup_lacks_color: &'static str,
     /// A note after the comparison: the light has one color, which the device does not tell.
     pub backup_hides_color: &'static str,
+    /// The same, but the backup does not have the color.
+    pub backup_has_no_color: &'static str,
     /// The light gets another color than it had.
     pub backup_gets_last_color: &'static str,
     /// The effect in the backup is not known.

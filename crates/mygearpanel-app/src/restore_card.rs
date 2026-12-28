@@ -250,6 +250,7 @@ fn notes(restore: &RestoreView, strings: &Strings) -> Vec<String> {
     };
     let light = found.light.map(|note| match note {
         LightNote::ColorNotCompared => strings.backup_hides_color,
+        LightNote::ColorNotSaved => strings.backup_has_no_color,
         LightNote::GetsLastColor => strings.backup_gets_last_color,
         LightNote::LacksColor => strings.backup_lacks_color,
         LightNote::UnknownEffect => strings.backup_unknown_effect,

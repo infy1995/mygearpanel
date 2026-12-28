@@ -6,12 +6,13 @@
 //! that is read is completed from there ([`complete`]). The saved light is never
 //! sent on its own, also not on connect.
 //!
-//! The completed color may be wrong: when it was changed with Fn on the keyboard
-//! or by another program, nothing tells.
+//! A color that the keyboard does tell, because it was changed with Fn, replaces the
+//! saved one ([`remember_color`]). The completed color may still be wrong: when another
+//! program changed it, nothing tells.
 
 use std::time::Duration;
 
-use mygearpanel_core::{Setting, SettingKind, StoredColor, StoredLight};
+use mygearpanel_core::{Setting, SettingKind, StoredColor, StoredEffect, StoredLight};
 
 use super::stored_tables::Table;
 use super::{Environment, Msg, SettingsAccess, Worker};
@@ -39,7 +40,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Reads the light of the device in slot `index` again if the page shows it and
-    /// it is followed: it can be changed with Fn, which nothing tells.
+    /// it is followed: it can be changed with Fn, which nothing reports.
     ///
     /// Called right after the device answered. If it does not answer now, its light
     /// stays as it was, and the next question for its level tells what is wrong.
@@ -66,10 +67,46 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let Ok(Some(read)) = result else {
             return;
         };
+        let is_new_color = remember_color(&mut self.store, slot.key, read);
         if !kept.contains(&complete_setting(&self.store, slot.key, read)) {
             self.keep(index, read);
             self.follow_light_on();
             self.publish();
+        }
+        if is_new_color {
+            self.schedule_save();
+        }
+    }
+
+    /// Returns the light `asked` for the device in slot `index` with the color that the
+    /// keyboard tells now, if the user changed something else: the page may not show a
+    /// color yet that was just chosen with Fn. Everything else is returned as it is.
+    pub(super) fn with_told_color(&mut self, index: usize, asked: Setting) -> Setting {
+        let Setting::StoredLight(wanted) = asked else {
+            return asked;
+        };
+        let kept = self.slots[index].kept.iter().flatten();
+        let shown = kept.copied().find_map(|setting| match setting {
+            Setting::StoredLight(light) => Some(light),
+            _ => None,
+        });
+        let changes_something_else =
+            shown.is_some_and(|shown| shown.color == wanted.color && shown != wanted);
+        // Nobody sees that color while the keys have their own, and before these are
+        // turned on the light was read.
+        let hides_color = wanted.effect == Some(StoredEffect::KeyColors);
+        if !changes_something_else || hides_color || self.check_change(index, asked).is_err() {
+            return asked;
+        }
+        let device = self.slots[index].device.as_mut();
+        let read = device.map(|device| device.read(SettingKind::StoredLight));
+        // Without an answer the change fails too, and tells why.
+        match read {
+            Some(Ok(Some(Setting::StoredLight(StoredLight {
+                color: color @ StoredColor::One(_),
+                ..
+            })))) => Setting::StoredLight(StoredLight { color, ..wanted }),
+            _ => asked,
         }
     }
 
@@ -106,6 +143,28 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.follow_light_on();
         self.schedule_save();
     }
+}
+
+/// Writes the color of the light `read` from the device `key` into `store`, if the
+/// device tells one that is not the saved one. Returns whether it did.
+///
+/// Else the app would keep a color that it knows is old, and show and send that one as
+/// soon as the device does not tell its color any more.
+pub(super) fn remember_color(store: &mut SettingsStore, key: DeviceKey, read: Setting) -> bool {
+    let Setting::StoredLight(read) = read else {
+        return false;
+    };
+    let saved = saved_light(store, key).unwrap_or(read);
+    let light = StoredLight {
+        color: read.color,
+        ..saved
+    };
+    let is_new =
+        matches!(read.color, StoredColor::One(_)) && saved_light(store, key) != Some(light);
+    if is_new {
+        store.set_read(key, Setting::StoredLight(light), None);
+    }
+    is_new
 }
 
 /// Returns `setting` of the device `key`, a light [completed](complete) with the one

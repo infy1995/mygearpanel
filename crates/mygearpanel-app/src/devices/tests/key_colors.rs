@@ -10,12 +10,14 @@ const DARK: RgbColor = RgbColor::new(0, 0, 0);
 const RED: RgbColor = RgbColor::new(0xFF, 0, 0);
 const BLUE: RgbColor = RgbColor::new(0, 0, 0xFF);
 
-// What the keyboard is asked for. A light is read after it was sent; for the switch to
-// the key colors it is read before that too.
-const LIGHT: &[&str] = &["apply", "read"];
+// What the keyboard is asked for. A light is read before it is sent, for its color or
+// for the switch to the key colors, and after that.
+const LIGHT: &[&str] = &["read", "apply", "read"];
 const SWITCH: &[&str] = &["read", "apply", "read"];
-const LIGHT_THEN_TABLE: &[&str] = &["apply", "read", "change key colors"];
-const TABLE_THEN_LIGHT: &[&str] = &["change key colors", "apply", "read"];
+const LIGHT_THEN_TABLE: &[&str] = &["read", "apply", "read", "change key colors"];
+const TABLE_THEN_LIGHT: &[&str] = &["change key colors", "read", "apply", "read"];
+// The brightness of the key colors, whose own color nobody sees.
+const TABLE_THEN_BRIGHTNESS: &[&str] = &["change key colors", "apply", "read"];
 const TABLE_THEN_SWITCH: &[&str] = &["change key colors", "read", "apply", "read"];
 
 /// Commands that wait together, what they ask the keyboard for, each change of its
@@ -659,7 +661,7 @@ fn waiting_light_and_key_colors_become_what_was_asked_for_last() {
         ),
         (
             vec![red(), light(dim)],
-            TABLE_THEN_LIGHT,
+            TABLE_THEN_BRIGHTNESS,
             &[&[(A, RED)]],
             dim,
         ),
@@ -878,6 +880,23 @@ fn key_colors_that_get_no_answer_are_not_read_again_and_again() {
         state.lock().unwrap().is_silent = false;
         assert_eq!(table_reads(&mut harness, &state, 252..=320).len(), 1);
     }
+}
+
+#[test]
+fn turning_on_keeps_a_color_that_was_just_chosen_with_fn() {
+    let dir = TempDir::new("keys-fn-color");
+    let (mut harness, state) = key_harness(&dir, "on wave 60 4 right rainbow");
+    {
+        let mut state = state.lock().unwrap();
+        state.light = Some("on wave 60 4 right ff8000".parse().unwrap());
+        state.tells_color = true;
+    }
+
+    harness.send_at([color(&[(A, RED)], true)], 1);
+
+    let expected = "on key_colors 60 4 - ff8000";
+    assert_eq!(state.lock().unwrap().light, Some(expected.parse().unwrap()));
+    harness.assert_light(expected);
 }
 
 #[test]

@@ -19,7 +19,7 @@ use super::backup::ChangeError;
 use super::key_macros::MacroTask;
 use super::key_pairs::PairChange;
 use super::stored_keys::work_after;
-use super::stored_light::complete_setting;
+use super::stored_light::{complete_setting, remember_color};
 use super::stored_tables::Table;
 use super::{
     DeviceFailure, Environment, FailedAction, FailureReason, Msg, Slot, Worker, is_link_error,
@@ -307,6 +307,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.check_key_colors(index)?;
         let read = self.read(index, SettingKind::StoredLight)?;
         let key = self.slots[index].key;
+        if let Some(read) = read
+            && remember_color(&mut self.store, key, read)
+        {
+            self.keep(index, read);
+            self.schedule_save();
+        }
         let Some(Setting::StoredLight(light)) =
             read.map(|read| complete_setting(&self.store, key, read))
         else {
