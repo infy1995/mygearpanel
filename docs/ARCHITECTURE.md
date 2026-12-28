@@ -125,7 +125,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
-    `keyboard-macro`, `keyboard-macro-replay`, `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
+    `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
+    `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`,
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
@@ -380,11 +381,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   the control starts anew. If the refusal lasts, it ends after the usual tries and the
   user is told: a keyboard that could not give its keys back
   (`ComputerControl::may_have_silent_keys`) is not controlled without them, until it
-  accepts a set of keys or was unplugged. A macro is
-  played with a timer that ends with it; all keys that are down are counted together, so
-  it does not let go of one that another button holds. A moving lighting effect
-  (`effects.rs`, pure: the layout, the user's colors, the time since its start and the
-  last pressed keys give a `LightFrame` and when the next one is due) has a timer while
+  accepts a set of keys or was unplugged. A macro is played from a
+  copy with a timer that ends with it, and stops when it is changed meanwhile; all keys
+  that are down are counted together, so it does not let go of one that another button
+  holds. A moving lighting effect (`effects.rs`, pure: the layout, the user's colors,
+  the time since its start and the last pressed keys give a `LightFrame` and when the next one is due) has a timer while
   it moves: 5 to 20 pictures a second, sent one at a time and after everything else in a
   turn, and never an unchanged one. A slow keyboard gets as much time between two
   pictures as it needed for one. "Static" and "Gradient" have no timer, "Key glow",

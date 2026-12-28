@@ -215,6 +215,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
+| an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
@@ -224,7 +225,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
 | a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
-| what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. During a replay (`Element::replay`) a line moves through it |
+| what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which gets an outline; what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge` |
 | a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also `NavItem::note` in the sidebar |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |

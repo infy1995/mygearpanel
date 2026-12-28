@@ -956,8 +956,26 @@ pub struct Strings {
     pub macro_while_held: &'static str,
     /// How long a macro plays: until its key is pressed again.
     pub macro_until_pressed: &'static str,
-    /// Switch: the macro keeps the pauses between its keys as recorded.
+    /// Name of the time between the keys of a macro: "Pauses".
     pub macro_pauses: &'static str,
+    /// The pauses of a macro: "As recorded".
+    pub macro_pauses_recorded: &'static str,
+    /// The pauses of a macro: all the same, their length stands beside it: "Fixed".
+    pub macro_pauses_fixed: &'static str,
+    /// Below the time line of a macro while no bar is picked, with the recorded pauses:
+    /// "Pick a bar to correct or remove it."
+    pub macro_pick_hint: &'static str,
+    /// The same with fixed pauses, which leave no times to correct:
+    /// "Pick a bar to remove it."
+    pub macro_remove_hint: &'static str,
+    /// Name of the time a key of a macro is down, before a field with the milliseconds:
+    /// "Held for".
+    pub macro_held: &'static str,
+    /// Name of the time after a key of a macro went up, before a field with the
+    /// milliseconds: "Pause after".
+    pub macro_pause_after: &'static str,
+    /// Button that takes one press of a key out of a macro: "Remove".
+    pub macro_remove: &'static str,
     /// Button that chooses the key of a shortcut on the drawing.
     pub choose_key: &'static str,
     /// Button that gives up what was started: "Cancel".

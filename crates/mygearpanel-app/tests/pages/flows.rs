@@ -23,7 +23,7 @@ use mygearpanel_app::key_actions::KeyAction;
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::links::Link;
-use mygearpanel_app::macros::Macro;
+use mygearpanel_app::macros::{Macro, Pauses};
 use mygearpanel_app::oled::{OLED_BITMAP_LEN, OledInterval, OledMetric, OledPicture};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
@@ -54,6 +54,7 @@ use crate::states::{
 
 mod battery;
 mod colors;
+mod macro_correction;
 mod macro_replay;
 mod programmed_keys;
 mod stored_keys;
@@ -1981,6 +1982,8 @@ fn app_with_macro() -> (TestApp, DeviceKey) {
 #[test]
 fn keyboard_macro_is_recorded_and_plays_as_chosen() {
     let (mut app, key) = app_with_macro();
+    // The whole card is in view.
+    app.program.resize(LARGE_WINDOW, &mut app.canvas);
     let strings = app.strings();
     let caps_lock = PartId(57);
     let text = |app: &TestApp| {
@@ -2012,8 +2015,7 @@ fn keyboard_macro_is_recorded_and_plays_as_chosen() {
     let config = app.model().preferences.control_config(key);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config)]);
     app.click(strings.macro_while_held);
-    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::MacroPauses(caps_lock, true)));
-    app.key(Key::Activate);
+    app.click(strings.macro_pauses_recorded);
     let expected = "while_held recorded a2+0 43+100 43-50 a2-20";
     assert_eq!(text(&app).as_deref(), Some(expected));
 
@@ -2540,6 +2542,15 @@ fn keyboard_keys_tab_keeps_its_height_with_the_fullest_card() {
             give(&mut app, "macro");
             app.worker(Msg::MacroRecorded(key, caps_lock, long.parse().unwrap()));
             assert_eq!(app.page_height(), height, "macro, {language:?}, {size:?}");
+            for msg in [
+                KeysMsg::PickPress(Some(2)),
+                KeysMsg::SetPauses(Pauses::Recorded),
+                KeysMsg::PickPress(Some(8)),
+                KeysMsg::PickPress(None),
+            ] {
+                app.worker(Msg::Keys(msg.clone()));
+                assert_eq!(app.page_height(), height, "{msg:?}, {language:?}, {size:?}");
+            }
             app.worker(Msg::Keys(KeysMsg::Record));
             assert_eq!(
                 app.page_height(),

@@ -27,6 +27,7 @@ use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::keyboard_page::LightsView;
+use crate::macros::Macro;
 use crate::oled::{OledConfig, OledPicture, OledSnapshot, render_oled_frame_shifted};
 use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
@@ -61,6 +62,12 @@ const KEY_WIN: PartId = PartId(0xE3);
 /// The places of the tabs "Keys" and "Typing" of that keyboard, after its light.
 const KEYS_TAB: usize = 1;
 const TYPING_TAB: usize = 2;
+
+/// A macro of Ctrl + C, as `app.ini` keeps it.
+const SHORT_MACRO: &str = "once quick a2+0 43+80 43-60 a2-40";
+
+/// A macro of Ctrl + C, the arrow down and V.
+const LONGER_MACRO: &str = "once recorded a2+0 43+60 43-140 a2-100 28+30 28-60 56+50 56-130";
 
 /// What the keys of that keyboard do with Fn from the factory.
 const SHORTCUTS: [(PartId, KeyboardFunction); 17] = [
@@ -133,6 +140,8 @@ pub enum SampleState {
     KeyboardMacro,
     /// The keyboard with G1 picked, whose longer macro is just replayed.
     KeyboardMacroReplay,
+    /// The same macro, with one press picked to correct it.
+    KeyboardMacroPress,
     /// The keyboard with the wheel picked.
     KeyboardWheel,
     /// The keyboard with the lock button picked.
@@ -191,7 +200,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 50] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -214,6 +223,7 @@ impl SampleState {
         Self::KeyboardIndicators,
         Self::KeyboardMacro,
         Self::KeyboardMacroReplay,
+        Self::KeyboardMacroPress,
         Self::KeyboardWheel,
         Self::KeyboardLock,
         Self::KeyboardOneColor,
@@ -269,6 +279,7 @@ impl SampleState {
             Self::KeyboardIndicators => "keyboard-indicators",
             Self::KeyboardMacro => "keyboard-macro",
             Self::KeyboardMacroReplay => "keyboard-macro-replay",
+            Self::KeyboardMacroPress => "keyboard-macro-press",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
             Self::KeyboardOneColor => "keyboard-one-color",
@@ -410,6 +421,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardIndicators
         | SampleState::KeyboardMacro
         | SampleState::KeyboardMacroReplay
+        | SampleState::KeyboardMacroPress
         | SampleState::KeyboardWheel
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
@@ -537,16 +549,9 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
             };
             steps.push(Msg::ChangeControl(key, ControlChange::Effect(music)));
         }
-        // Ctrl down, C down and up, Ctrl up.
-        SampleState::KeyboardMacro => {
-            steps.extend(macro_steps(key, "a2+0 43+80 43-60 a2-40", false));
-        }
-        // The same, then the arrow down and V.
-        SampleState::KeyboardMacroReplay => {
-            let recorded = "a2+0 43+60 43-140 a2-100 28+30 28-60 56+50 56-130";
-            steps.extend(macro_steps(key, recorded, true));
-            steps.push(Msg::Keys(KeysMsg::Play));
-        }
+        SampleState::KeyboardMacro
+        | SampleState::KeyboardMacroReplay
+        | SampleState::KeyboardMacroPress => steps.extend(macro_steps(key, state)),
         SampleState::KeyboardLightKeysNote => {
             return vec![Msg::ShowLights(LightsView::Colors)];
         }
@@ -591,21 +596,24 @@ pub fn replay_in(state: SampleState) -> Option<f32> {
     (state == SampleState::KeyboardMacroReplay).then_some(0.25)
 }
 
-/// Returns the steps to G1 of the keyboard `key`, which plays the macro with these
-/// `steps`, with its recorded pauses or without.
-fn macro_steps(key: DeviceKey, steps: &str, has_pauses: bool) -> Vec<Msg> {
+/// Returns the steps to G1 of the keyboard `key`, which plays the macro of `state`.
+fn macro_steps(key: DeviceKey, state: SampleState) -> Vec<Msg> {
     let g1 = PartId(131);
-    let recorded = format!("once quick {steps}").parse();
-    let changes = [
-        recorded
-            .ok()
-            .map(|recorded| ControlChange::MacroKeys(g1, recorded)),
-        Some(ControlChange::MacroPauses(g1, has_pauses)),
-        Some(ControlChange::Key(g1, Some(KeyAction::Macro))),
-    ];
-    let changes = changes.into_iter().flatten();
+    let (recorded, last) = match state {
+        SampleState::KeyboardMacroReplay => (LONGER_MACRO, Some(KeysMsg::Play)),
+        SampleState::KeyboardMacroPress => (LONGER_MACRO, Some(KeysMsg::PickPress(Some(1)))),
+        _ => (SHORT_MACRO, None),
+    };
+    let work = Some(KeyAction::Macro);
+    let changes = [ControlChange::Key(g1, work)].into_iter();
+    let recorded = recorded.parse().ok();
+    let pauses = recorded.as_ref().map(|recorded: &Macro| recorded.pauses);
+    let changes = changes
+        .chain(recorded.map(|recorded| ControlChange::MacroKeys(g1, recorded)))
+        .chain(pauses.map(|pauses| ControlChange::MacroPauses(g1, pauses)));
     let changes = changes.map(|change| Msg::ChangeControl(key, change));
-    changes.chain(pick(g1)).collect()
+    let last = last.map(Msg::Keys);
+    changes.chain(pick(g1)).chain(last).collect()
 }
 
 /// Returns the message about a setting that the headset did not take.

@@ -6,15 +6,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::time::Duration;
 
 use mygearpanel_core::{KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Icon, IconTone, KeyCaps, Label, MapSign, PartTone, Switch,
-    Tile, Tiles,
+    Button, Card, Choices, HelpButton, Icon, IconTone, KeyCaps, Label, MapSign, NumberField,
+    PartTone, Switch, Tile, Tiles,
 };
-use mygearpanel_ui::{Element, Length, Space, TextRole, Theme};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 use crate::devices::DeviceView;
@@ -24,10 +25,17 @@ use crate::keyboard_page::{
     PickingMap, TabState, button_when, keyboard_map, map_part, settings_notice,
 };
 use crate::macro_line::MacroLine;
+use crate::macros::{FixedPause, Pauses, PressChange, PressTimes};
 use crate::setting_rows::{
     centered, device_page, muted, named_row, short_row, titled_row, warning,
 };
 use crate::shortcut_list::ShortcutLine;
+
+/// Digits of the longest time of a macro: a key can be held around many others.
+const TIME_DIGITS: usize = 6;
+
+/// How far an arrow key moves a time of a macro.
+const TIME_STEP: Duration = Duration::from_millis(10);
 
 /// What the tab shows of the keys. Whoever keeps what they do makes one, so
 /// that the tab is the same for every keyboard.
@@ -169,13 +177,24 @@ pub(crate) enum KeyRow {
         /// The number of its replay on the page, once the user asked for one. It goes
         /// when the replay does not belong to this macro any more.
         replay: Option<u64>,
+        /// The press that is corrected, if one is picked.
+        picked: Option<PickedPress>,
         /// How long it plays.
         modes: Vec<KeyOption>,
-        /// Whether it keeps its recorded pauses.
-        pauses: KeyOption,
+        /// The pauses between its keys.
+        pauses: Pauses,
     },
     /// The shortcuts that the lock on this key is for.
     LockedShortcuts(Vec<KeyOption>),
+}
+
+/// The press of a macro that is corrected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PickedPress {
+    /// Its index in the [`MacroLine`].
+    pub index: usize,
+    /// How long it and the pause after it take; `None` if that cannot be changed.
+    pub times: Option<PressTimes>,
 }
 
 /// One choice for the picked part.
@@ -422,14 +441,16 @@ impl KeysPage<'_> {
             KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
             KeyRow::Macro {
                 line,
+                picked,
                 modes,
                 pauses,
                 ..
             } => vec![
                 self.recording_line(line),
-                self.time_line(line),
+                self.time_line(line, *picked),
+                self.correction(line, *picked, *pauses),
                 named_row(self.strings.macro_playback, self.choices(modes).into()),
-                short_row(self.switch(pauses)),
+                self.pauses_line(*pauses),
             ],
             KeyRow::LockedShortcuts(shortcuts) => vec![self.locked_shortcuts(shortcuts)],
         }
@@ -522,15 +543,152 @@ impl KeysPage<'_> {
         lines
     }
 
-    /// Returns the time line of a macro. While it is recorded again there is none to
-    /// show.
-    fn time_line(&self, line: &MacroLine) -> Element<Msg> {
-        let line = if self.keys.is_recording {
-            MacroLine::default().time_line(self.strings)
-        } else {
-            line.time_line(self.strings)
+    /// Returns the time line of a macro, on which a press is picked to correct it. While
+    /// it is recorded again there is none to show.
+    fn time_line(&self, line: &MacroLine, picked: Option<PickedPress>) -> Element<Msg> {
+        if self.keys.is_recording {
+            let empty = MacroLine::default().time_line(self.strings);
+            return short_row(empty.enabled(false));
+        }
+        let shown = line.time_line(self.strings);
+        let shown = shown.picked(picked.map(|press| press.index));
+        if !self.is_enabled() || line.is_empty() {
+            return short_row(shown.enabled(self.is_enabled()));
+        }
+        short_row(shown.on_pick(|press| Some(Msg::Keys(KeysMsg::PickPress(press)))))
+    }
+
+    /// Returns the line that corrects the `picked` press of the macro `line`. It has the
+    /// same height whatever is picked.
+    fn correction(
+        &self,
+        line: &MacroLine,
+        picked: Option<PickedPress>,
+        pauses: Pauses,
+    ) -> Element<Msg> {
+        let in_controls = |control| {
+            let name = Element::spacer().height(Length::Hug);
+            Element::row(vec![name.width_from_theme(name_width), control]).spacing(Space::M)
         };
-        short_row(line.enabled(self.is_enabled()))
+        let hint = |text| in_controls(muted(text).width(Length::Fill));
+        let (correct, remove) = (self.strings.macro_pick_hint, self.strings.macro_remove_hint);
+        let picked = picked.filter(|_| !self.keys.is_recording);
+        let shown = match picked {
+            Some(press) => self.press_line(line.key_of(press.index).unwrap_or_default(), press),
+            None if line.is_empty() || self.keys.is_recording => {
+                Element::spacer().height(Length::Hug)
+            }
+            None => hint(if pauses == Pauses::Recorded {
+                correct
+            } else {
+                remove
+            }),
+        };
+        let fullest = PickedPress {
+            index: 0,
+            times: Some(PressTimes {
+                held: Duration::ZERO,
+                pause_after: Some(Duration::ZERO),
+            }),
+        };
+        short_row(shown.room_for(vec![
+            self.press_line("", fullest),
+            hint(correct),
+            hint(remove),
+        ]))
+    }
+
+    /// Returns the line with the key `name` of a `press`, its times and the button that
+    /// removes it.
+    fn press_line(&self, name: &str, press: PickedPress) -> Element<Msg> {
+        let strings = self.strings;
+        let held = press.times.map(|times| times.held);
+        let pause = press.times.and_then(|times| times.pause_after);
+        let times = [
+            (strings.macro_held, held, PressChange::HeldFor as fn(_) -> _),
+            (strings.macro_pause_after, pause, PressChange::PauseAfter),
+        ];
+        let times = times.into_iter().filter_map(|(name, time, change)| {
+            let field = self.time_field(time?, move |time| KeysMsg::ChangePress(change(time)));
+            let label = Element::from(Label::new(name)).width_from_theme(time_name_width);
+            Some(Element::row(vec![label, field]).spacing(Space::S).key(name))
+        });
+        let times = Element::grid(1, Space::L, times.collect())
+            .spacing(Space::S)
+            .widens_to(2, |theme| 1.3 * theme.metrics.row_label_width);
+        let remove = Button::secondary(strings.macro_remove).icon(Glyph::DELETE);
+        let remove = if self.is_enabled() {
+            remove.on_click(Msg::Keys(KeysMsg::ChangePress(PressChange::Remove)))
+        } else {
+            remove
+        };
+        let key = Element::from(KeyCaps::new(vec![name.to_owned()]));
+        Element::row(vec![
+            key.width_from_theme(name_width),
+            times.width(Length::Fill),
+            Element::from(remove).once_per_press(),
+        ])
+        .align(Align::Start)
+        .spacing(Space::M)
+        // A number typed for one press is not for the next one.
+        .key(("press", press.index))
+    }
+
+    /// Returns the field with a `time` in milliseconds, which sends what `msg` makes of
+    /// another one.
+    fn time_field(
+        &self,
+        time: Duration,
+        msg: impl Fn(Duration) -> KeysMsg + Clone + 'static,
+    ) -> Element<Msg> {
+        let stepped = msg.clone();
+        NumberField::new(u32::try_from(time.as_millis()).unwrap_or(u32::MAX))
+            .digits(TIME_DIGITS)
+            .unit("ms")
+            .enabled(self.is_enabled())
+            .once_per_press()
+            .on_commit(move |millis| {
+                let asked = Duration::from_millis(millis.into());
+                (asked != time).then(|| Msg::Keys(msg(asked)))
+            })
+            .on_step(move |steps| {
+                let step = TIME_STEP * steps.unsigned_abs();
+                let asked = if steps > 0 {
+                    time.saturating_add(step)
+                } else {
+                    time.saturating_sub(step)
+                };
+                Some(Msg::Keys(stepped(asked)))
+            })
+            .into()
+    }
+
+    /// Returns the line that chooses the `pauses` of a macro.
+    fn pauses_line(&self, pauses: Pauses) -> Element<Msg> {
+        let strings = self.strings;
+        let fixed = match pauses {
+            Pauses::Recorded => None,
+            Pauses::Fixed(pause) => Some(pause),
+        };
+        let choices = [
+            (strings.macro_pauses_recorded, Pauses::Recorded),
+            (
+                strings.macro_pauses_fixed,
+                Pauses::Fixed(fixed.unwrap_or_default()),
+            ),
+        ];
+        let choices =
+            choices.map(|(name, pauses)| (name.to_owned(), Msg::Keys(KeysMsg::SetPauses(pauses))));
+        let choices = Choices::new(choices, usize::from(fixed.is_some()))
+            .enabled(self.is_enabled())
+            .once_per_press();
+        let mut row: Vec<Element<Msg>> = vec![choices.into()];
+        row.extend(fixed.map(|pause| {
+            self.time_field(pause.get(), |time| {
+                KeysMsg::SetPauses(Pauses::Fixed(FixedPause::nearest(time)))
+            })
+        }));
+        named_row(strings.macro_pauses, Element::row(row).spacing(Space::S))
     }
 
     /// Returns the line with the keys of the macro `line` that replays it or records it
@@ -600,6 +758,17 @@ impl KeysPage<'_> {
             .spacing(Space::Xs)
             .key(strings.shortcut_lock_what)
     }
+}
+
+/// Returns how wide the names of a card are, so that what follows starts in one line.
+const fn name_width(theme: &Theme) -> f32 {
+    theme.metrics.row_label_width
+}
+
+/// Returns how wide the names of the times of a macro are, so that their fields stand in
+/// one line.
+fn time_name_width(theme: &Theme) -> f32 {
+    0.65 * theme.metrics.row_label_width
 }
 
 /// Returns how wide the keys of a shortcut stand in the list, so that what they do starts

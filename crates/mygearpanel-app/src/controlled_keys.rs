@@ -13,7 +13,7 @@ use crate::devices::DeviceView;
 use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, code_of, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
-use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
+use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey, PickedPress};
 use crate::macro_line::MacroLine;
 use crate::macros::{Macro, MacroReplay, PlayMode};
 
@@ -287,17 +287,19 @@ impl ControlledKeys<'_> {
             is_chosen: mode == current,
             msg: self.change(ControlChange::MacroMode(part, mode)),
         });
-        let has_pauses = played.is_some_and(|played| played.has_pauses);
+        let line = played.map_or_default(|played| macro_line(played, self.layout));
+        let is_there = |press: &usize| line.key_of(*press).is_some();
+        let press = self.editor.press().filter(is_there);
+        let picked = press.map(|index| PickedPress {
+            index,
+            times: played.and_then(|played| played.press_times(index)),
+        });
         KeyRow::Macro {
-            line: played.map_or_default(|played| macro_line(played, self.layout)),
+            line,
             replay: self.replay_of(part),
+            picked,
             modes: modes.into(),
-            pauses: KeyOption {
-                name: strings.macro_pauses,
-                icon: None,
-                is_chosen: has_pauses,
-                msg: self.change(ControlChange::MacroPauses(part, !has_pauses)),
-            },
+            pauses: played.map_or_default(|played| played.pauses),
         }
     }
 
@@ -392,6 +394,7 @@ mod tests {
     use mygearpanel_ui::widget::MapPick;
 
     use super::*;
+    use crate::macros::Pauses;
     use crate::sample::{SampleState, devices_in};
 
     const A: PartId = PartId(4);
@@ -524,7 +527,7 @@ mod tests {
         let control = changed(A, "macro")
             .with(ControlChange::MacroKeys(A, recorded.unwrap()))
             .with(ControlChange::MacroMode(A, PlayMode::UntilPressed))
-            .with(ControlChange::MacroPauses(A, true));
+            .with(ControlChange::MacroPauses(A, Pauses::Recorded));
         let picked = picked_of(&control, A, None);
 
         let [
@@ -547,11 +550,7 @@ mod tests {
         assert_eq!(chosen, [false, false, true]);
         let once = ControlChange::MacroMode(A, PlayMode::Once);
         assert_eq!(change_in(&modes[0].msg), &once);
-        assert!(pauses.is_chosen);
-        assert_eq!(
-            change_in(&pauses.msg),
-            &ControlChange::MacroPauses(A, false)
-        );
+        assert_eq!(*pauses, Pauses::Recorded);
     }
 
     #[test]

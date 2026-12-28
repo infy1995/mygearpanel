@@ -216,6 +216,7 @@ impl Selection {
             | ControlChange::MacroKeys(..)
             | ControlChange::MacroMode(..)
             | ControlChange::MacroPauses(..)
+            | ControlChange::MacroPress(..)
             | ControlChange::Indicator(..)
             | ControlChange::Shortcut(..) => return,
         };

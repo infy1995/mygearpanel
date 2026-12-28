@@ -20,9 +20,9 @@ pub const MAX_STEPS: usize = 400;
 /// Longest pause that is recorded.
 const MAX_PAUSE: Duration = Duration::from_secs(10);
 
-/// Pause between two steps without the recorded pauses, the shortest one with
-/// them, and the one before a macro starts over. Programs miss keys that come all at once.
-const QUICK_PAUSE: Duration = Duration::from_millis(10);
+/// The shortest pause between two steps, and the one before a macro with its recorded
+/// pauses starts over. Programs miss keys that come all at once.
+const SHORTEST_PAUSE: Duration = Duration::from_millis(10);
 
 /// One key that goes down or up.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,14 @@ struct Step {
     is_down: bool,
     /// Time since the step before, in milliseconds.
     pause: u16,
+}
+
+impl Step {
+    /// Returns the recorded pause before it as it is played: keys pressed at almost the
+    /// same time are recorded without one.
+    fn recorded_pause(self) -> Duration {
+        Duration::from_millis(self.pause.into()).max(SHORTEST_PAUSE)
+    }
 }
 
 /// One press of a key in a [`Macro`].
@@ -47,6 +55,113 @@ pub struct MacroPress {
 impl fmt::Debug for MacroPress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MacroPress").finish_non_exhaustive()
+    }
+}
+
+/// How long a [`MacroPress`] and the pause after it take, as they are played.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PressTimes {
+    /// From when the key goes down until it goes up.
+    pub held: Duration,
+    /// From then until the next key goes down or up; `None` at the end of the macro.
+    pub pause_after: Option<Duration>,
+}
+
+/// Without the times: they are how the user typed.
+impl fmt::Debug for PressTimes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PressTimes").finish_non_exhaustive()
+    }
+}
+
+/// A correction of one press of a macro.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PressChange {
+    /// Its key goes up this long after it went down.
+    HeldFor(Duration),
+    /// The next key goes down or up this long after it.
+    PauseAfter(Duration),
+    /// The key is not pressed at all.
+    Remove,
+}
+
+/// Without the times.
+impl fmt::Debug for PressChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::HeldFor(_) => "HeldFor",
+            Self::PauseAfter(_) => "PauseAfter",
+            Self::Remove => "Remove",
+        })
+    }
+}
+
+/// A pause that is the same between all steps of a macro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedPause(Duration);
+
+impl FixedPause {
+    /// Returns the pause of `pause`, or the shortest or longest one there is.
+    #[must_use]
+    pub fn nearest(pause: Duration) -> Self {
+        Self(pause.clamp(SHORTEST_PAUSE, MAX_PAUSE))
+    }
+
+    /// Returns how long it is.
+    #[must_use]
+    pub const fn get(self) -> Duration {
+        self.0
+    }
+}
+
+/// The shortest one.
+impl Default for FixedPause {
+    fn default() -> Self {
+        Self(SHORTEST_PAUSE)
+    }
+}
+
+/// The pauses between the steps of a macro when it plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pauses {
+    /// As they were recorded and corrected.
+    Recorded,
+    /// All the same.
+    Fixed(FixedPause),
+}
+
+impl Default for Pauses {
+    fn default() -> Self {
+        Self::Fixed(FixedPause::default())
+    }
+}
+
+/// As in `app.ini`: `recorded`, `fixed:25` in milliseconds, or `quick` for the shortest.
+impl fmt::Display for Pauses {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Recorded => f.write_str("recorded"),
+            Self::Fixed(pause) if *pause == FixedPause::default() => f.write_str("quick"),
+            Self::Fixed(pause) => write!(f, "fixed:{}", pause.get().as_millis()),
+        }
+    }
+}
+
+impl FromStr for Pauses {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "recorded" => return Ok(Self::Recorded),
+            "quick" => return Ok(Self::default()),
+            _ => {}
+        }
+        let millis = text.strip_prefix("fixed:").ok_or(())?;
+        let asked = Duration::from_millis(millis.parse().map_err(|_| ())?);
+        let pause = FixedPause::nearest(asked);
+        (pause.get() == asked)
+            .then_some(Self::Fixed(pause))
+            .ok_or(())
     }
 }
 
@@ -81,8 +196,8 @@ pub struct Macro {
     steps: Vec<Step>,
     /// How long it plays.
     pub mode: PlayMode,
-    /// Whether it keeps the pauses as they were recorded.
-    pub has_pauses: bool,
+    /// The pauses it plays with. The recorded ones are kept whatever they are.
+    pub pauses: Pauses,
 }
 
 /// Without the keys.
@@ -90,14 +205,14 @@ impl fmt::Debug for Macro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Macro")
             .field("mode", &self.mode)
-            .field("has_pauses", &self.has_pauses)
+            .field("pauses", &self.pauses)
             .finish_non_exhaustive()
     }
 }
 
 impl Macro {
     /// Returns every press in the order the keys go down, with the pauses that are
-    /// played: the recorded ones or short ones.
+    /// played.
     #[must_use]
     pub fn presses(&self) -> Vec<MacroPress> {
         let mut presses: Vec<MacroPress> = Vec::new();
@@ -129,13 +244,91 @@ impl Macro {
         self.steps = recorded.steps;
     }
 
+    /// Returns the times of the press with this index in [`Macro::presses`]; `None`
+    /// with fixed pauses, which leave nothing to correct.
+    #[must_use]
+    pub fn press_times(&self, press: usize) -> Option<PressTimes> {
+        let (down, up) = self.steps_of(press)?;
+        (self.pauses == Pauses::Recorded).then(|| PressTimes {
+            held: self.time_between(down, up),
+            pause_after: (up + 1 < self.steps.len()).then(|| self.pause_before(up + 1)),
+        })
+    }
+
+    /// Makes `change` to the press with this index in [`Macro::presses`]. The keys go
+    /// down and up in the same order afterwards, so a time that would change it
+    /// becomes the nearest one that does not. With fixed pauses a press can only be
+    /// removed.
+    pub fn change_press(&mut self, press: usize, change: PressChange) {
+        let Some((down, up)) = self.steps_of(press) else {
+            return;
+        };
+        let has_times = self.pauses == Pauses::Recorded;
+        match change {
+            PressChange::Remove => {
+                // The later one first, so the other keeps its index.
+                self.remove_step(up);
+                self.remove_step(down);
+            }
+            PressChange::HeldFor(time) if has_times => {
+                let others = self.time_between(down, up - 1);
+                self.set_pause_before(up, time.saturating_sub(others));
+            }
+            PressChange::PauseAfter(time) if has_times => self.set_pause_before(up + 1, time),
+            PressChange::HeldFor(_) | PressChange::PauseAfter(_) => {}
+        }
+    }
+
+    /// Returns where the key of a press goes down and up in the steps.
+    fn steps_of(&self, press: usize) -> Option<(usize, usize)> {
+        let mut steps = self.steps.iter().enumerate();
+        let (down, pressed) = steps.by_ref().filter(|(_, step)| step.is_down).nth(press)?;
+        let (up, _) = steps.find(|(_, step)| step.code == pressed.code)?;
+        Some((down, up))
+    }
+
+    /// Returns the time from the step `from` to the step `to`.
+    fn time_between(&self, from: usize, to: usize) -> Duration {
+        (from + 1..=to).map(|step| self.pause_before(step)).sum()
+    }
+
+    fn set_pause_before(&mut self, step: usize, pause: Duration) {
+        if let Some(step) = self.steps.get_mut(step) {
+            step.pause = as_millis(FixedPause::nearest(pause).get());
+        }
+    }
+
+    /// Removes one step of a press. The time before it stays where another key is held
+    /// meanwhile, so that one is held as long as before, and goes with it otherwise.
+    fn remove_step(&mut self, index: usize) {
+        let removed = self.steps.remove(index);
+        let others = self.steps[..index]
+            .iter()
+            .filter(|step| step.code != removed.code);
+        let (downs, ups): (Vec<&Step>, Vec<&Step>) = others.partition(|step| step.is_down);
+        if downs.len() > ups.len()
+            && let Some(next) = self.steps.get_mut(index)
+        {
+            let pause = removed.recorded_pause() + next.recorded_pause();
+            next.pause = as_millis(pause.min(MAX_PAUSE));
+        }
+    }
+
     fn pause_before(&self, step: usize) -> Duration {
-        let recorded = self.steps.get(step).map_or(0, |step| step.pause);
-        if self.has_pauses {
-            // Keys pressed at almost the same time are recorded without one.
-            Duration::from_millis(recorded.into()).max(QUICK_PAUSE)
-        } else {
-            QUICK_PAUSE
+        match self.pauses {
+            Pauses::Recorded => self
+                .steps
+                .get(step)
+                .map_or(SHORTEST_PAUSE, |step| step.recorded_pause()),
+            Pauses::Fixed(pause) => pause.get(),
+        }
+    }
+
+    /// Returns the pause before it starts over.
+    const fn pause_before_again(&self) -> Duration {
+        match self.pauses {
+            Pauses::Recorded => SHORTEST_PAUSE,
+            Pauses::Fixed(pause) => pause.get(),
         }
     }
 
@@ -156,17 +349,11 @@ impl Macro {
     }
 }
 
-/// As in `app.ini`: the mode, `recorded` or `quick` pauses, then each step as
-/// the key in hexadecimal, `+` down or `-` up, and the pause before it:
-/// `once quick 43+0 43-85`.
+/// As in `app.ini`: the mode, the [`Pauses`], then each step as the key in hexadecimal,
+/// `+` down or `-` up, and the pause before it: `once quick 43+0 43-85`.
 impl fmt::Display for Macro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.mode.as_key())?;
-        f.write_str(if self.has_pauses {
-            " recorded"
-        } else {
-            " quick"
-        })?;
+        write!(f, "{} {}", self.mode.as_key(), self.pauses)?;
         for step in &self.steps {
             write!(f, " {:02x}", step.code)?;
             f.write_char(if step.is_down { '+' } else { '-' })?;
@@ -185,16 +372,12 @@ impl FromStr for Macro {
         let mode = PlayMode::ALL
             .into_iter()
             .find(|known| known.as_key() == mode);
-        let has_pauses = match words.next() {
-            Some("recorded") => true,
-            Some("quick") => false,
-            _ => return Err(()),
-        };
+        let pauses = words.next().ok_or(())?.parse()?;
         let steps = words.map(parse_step).collect::<Option<Vec<Step>>>();
         let parsed = Self {
             steps: steps.ok_or(())?,
             mode: mode.ok_or(())?,
-            has_pauses,
+            pauses,
         };
         // A key left down by a file edited by hand would stay down.
         if parsed.steps.len() > MAX_STEPS || !parsed.is_balanced() {
@@ -214,6 +397,11 @@ fn parse_step(text: &str) -> Option<Step> {
         is_down: text[sign..].starts_with('+'),
         pause,
     })
+}
+
+/// Returns `pause` as it is kept in a [`Step`].
+fn as_millis(pause: Duration) -> u16 {
+    u16::try_from(pause.as_millis()).unwrap_or(u16::MAX)
 }
 
 /// A replay of a macro on the page: it shows what the macro does and presses nothing.
@@ -265,7 +453,7 @@ impl Recorder {
         self.steps.push(Step {
             code,
             is_down,
-            pause: u16::try_from(pause.as_millis()).unwrap_or(0),
+            pause: as_millis(pause),
         });
         // Each key that is down needs a step to go up.
         self.steps.len() + self.down.len() + 2 <= MAX_STEPS
@@ -351,7 +539,7 @@ impl Player {
             if self.is_over() {
                 if self.played.mode != PlayMode::Once {
                     self.next = 0;
-                    self.due = now + QUICK_PAUSE;
+                    self.due = now + self.played.pause_before_again();
                 }
                 break;
             }
@@ -393,17 +581,168 @@ mod tests {
             "once quick 43+0 43+0 43-0",
             "once quick 01+0 01-0",
             "once quick 43+0 43-10001",
+            "once fixed 43+0 43-0",
+            "once fixed: 43+0 43-0",
+            "once fixed:9 43+0 43-0",
+            "once fixed:10001 43+0 43-0",
+            "once fixed:-25 43+0 43-0",
+            "once fixed:99999999999999999999 43+0 43-0",
         ] {
             assert_eq!(wrong.parse::<Macro>(), Err(()), "{wrong}");
         }
     }
 
     #[test]
+    fn macro_with_fixed_pauses_keeps_the_recorded_ones() {
+        for (written, read) in [
+            ("once fixed:25", "once fixed:25"),
+            ("once fixed:10000", "once fixed:10000"),
+            ("once fixed:10", "once quick"),
+        ] {
+            let mut copied = copy(written);
+            assert_eq!(
+                copied.to_string(),
+                format!("{read} a2+0 43+100 43-50 a2-20")
+            );
+
+            copied.pauses = Pauses::Recorded;
+            assert_eq!(copied, copy("once recorded"));
+        }
+        assert_eq!(copy("once quick").pauses, Pauses::default());
+        let nearest = |count| FixedPause::nearest(millis(count)).get();
+        assert_eq!([nearest(0), nearest(99_999)], [millis(10), millis(10_000)]);
+    }
+
+    #[test]
     fn macro_debug_output_shows_no_keys() {
-        let copied = copy("once quick");
-        let text = format!("{copied:?} {:?}", copied.presses());
+        let copied = copy("once recorded");
+        let times = copied.press_times(1).unwrap();
+        assert_eq!(times.held, millis(50));
+        let change = PressChange::HeldFor(millis(50));
+        let text = format!("{copied:?} {:?} {times:?} {change:?}", copied.presses());
 
         assert!(!text.contains("67") && !text.contains("43"), "{text}");
+        assert!(!text.contains("50"), "{text}");
+    }
+
+    /// Returns `steps` with their recorded pauses after `change` of the press `press`.
+    fn changed(steps: &str, press: usize, change: PressChange) -> String {
+        let mut changed: Macro = format!("once recorded {steps}").parse().unwrap();
+        changed.change_press(press, change);
+        let text = changed.to_string();
+        assert_eq!(text.parse(), Ok(changed), "every key goes up again");
+        text.replace("once recorded", "").trim_start().to_owned()
+    }
+
+    #[test]
+    fn press_held_longer_moves_what_comes_after_it() {
+        let held = |steps, press, count| changed(steps, press, PressChange::HeldFor(millis(count)));
+
+        let typed = "41+0 41-50 42+100 42-60";
+        assert_eq!(held(typed, 0, 200), "41+0 41-200 42+100 42-60");
+        // C inside Ctrl, and Ctrl around it.
+        let copy = "a2+0 43+100 43-50 a2-20";
+        assert_eq!(held(copy, 1, 80), "a2+0 43+100 43-80 a2-20");
+        assert_eq!(held(copy, 0, 400), "a2+0 43+100 43-50 a2-250");
+        // It cannot go up before C does, and no pause is longer than 10 seconds.
+        assert_eq!(held(copy, 0, 30), "a2+0 43+100 43-50 a2-10");
+        assert_eq!(held(copy, 0, 60_000), "a2+0 43+100 43-50 a2-10000");
+        assert_eq!(held(copy, 1, 0), "a2+0 43+100 43-10 a2-20");
+        assert_eq!(held(copy, 2, 80), copy, "there is no such press");
+    }
+
+    #[test]
+    fn press_gets_another_pause_after_it() {
+        let pause =
+            |steps, press, count| changed(steps, press, PressChange::PauseAfter(millis(count)));
+
+        let copy = "a2+0 43+100 43-50 a2-20";
+        assert_eq!(pause(copy, 1, 300), "a2+0 43+100 43-50 a2-300");
+        assert_eq!(pause(copy, 1, 0), "a2+0 43+100 43-50 a2-10");
+        assert_eq!(pause(copy, 1, 99_999), "a2+0 43+100 43-50 a2-10000");
+        assert_eq!(pause(copy, 0, 300), copy, "nothing comes after Ctrl");
+    }
+
+    #[test]
+    fn press_times_are_those_that_are_played() {
+        let times = |text: &str, press| {
+            let times = text.parse::<Macro>().unwrap().press_times(press);
+            times.map(|times| (times.held, times.pause_after))
+        };
+
+        let copy = "once recorded a2+500 43+100 43-0 a2-20";
+        assert_eq!(times(copy, 0), Some((millis(130), None)));
+        assert_eq!(times(copy, 1), Some((millis(10), Some(millis(20)))));
+        assert_eq!(times(copy, 2), None);
+        assert_eq!(times("once quick a2+0 a2-20", 0), None);
+    }
+
+    #[test]
+    fn removed_press_leaves_the_others_held_as_long_as_before() {
+        let removed = |steps, press| changed(steps, press, PressChange::Remove);
+
+        // One after the other: no hole is left.
+        let typed = "41+0 41-50 42+100 42-60 43+70 43-80";
+        assert_eq!(removed(typed, 0), "42+100 42-60 43+70 43-80");
+        assert_eq!(removed(typed, 1), "41+0 41-50 43+70 43-80");
+        assert_eq!(removed(typed, 2), "41+0 41-50 42+100 42-60");
+        // One inside another.
+        let copy = "a2+0 43+100 43-0 a2-20";
+        assert_eq!(removed(copy, 1), "a2+0 a2-130");
+        assert_eq!(removed(copy, 0), "43+100 43-0");
+        // Overlapping: A is held for 110, B for 80, C for 50.
+        let rolled = "41+0 42+80 41-30 43+40 42-10 43-40";
+        assert_eq!(removed(rolled, 0), "42+80 43+70 42-10 43-40");
+        assert_eq!(removed(rolled, 1), "41+0 41-110 43+40 43-50");
+        assert_eq!(removed(rolled, 2), "41+0 42+80 41-30 42-50");
+        // The same key twice.
+        assert_eq!(removed("41+0 41-50 41+70 41-60", 0), "41+70 41-60");
+        // 10 seconds are the longest pause also here.
+        let long = "a2+0 43+9000 43-9000 a2-9000";
+        assert_eq!(removed(long, 1), "a2+0 a2-10000");
+        assert_eq!(removed("41+0 41-50", 0), "");
+    }
+
+    #[test]
+    fn press_of_a_macro_with_fixed_pauses_can_only_be_removed() {
+        let mut fixed = copy("once fixed:25");
+        for change in [
+            PressChange::HeldFor(millis(400)),
+            PressChange::PauseAfter(millis(400)),
+        ] {
+            fixed.change_press(1, change);
+        }
+        assert_eq!(fixed, copy("once fixed:25"));
+
+        fixed.change_press(1, PressChange::Remove);
+
+        assert_eq!(fixed.to_string(), "once fixed:25 a2+0 a2-170");
+        fixed.change_press(0, PressChange::Remove);
+        assert!(fixed.is_empty());
+        assert_eq!(fixed.to_string().parse(), Ok(fixed));
+    }
+
+    #[test]
+    fn macro_stays_whole_after_any_corrections() {
+        let steps = "41+0 42+80 41-30 43+40 42-10 41+5 43-40 44+0 41-7 44-9";
+        for first in 0..5 {
+            for second in 0..5 {
+                for change in [
+                    PressChange::Remove,
+                    PressChange::HeldFor(millis(1)),
+                    PressChange::HeldFor(millis(50_000)),
+                    PressChange::PauseAfter(millis(1)),
+                ] {
+                    let mut edited: Macro = format!("once recorded {steps}").parse().unwrap();
+                    edited.change_press(first, change);
+                    edited.change_press(second, PressChange::Remove);
+                    edited.change_press(second, change);
+
+                    assert!(edited.is_balanced());
+                    assert_eq!(edited.to_string().parse(), Ok(edited));
+                }
+            }
+        }
     }
 
     #[test]
@@ -430,6 +769,13 @@ mod tests {
         assert_eq!(
             times("once recorded 43+0 43-50 43+100 43-0"),
             [(C, millis(0), millis(50)), (C, millis(150), millis(160))]
+        );
+        assert_eq!(
+            times("once fixed:300 a2+500 43+100 43-50 a2-20"),
+            [
+                (CTRL, millis(0), millis(900)),
+                (C, millis(300), millis(600))
+            ]
         );
         assert_eq!(times("once quick"), []);
     }
@@ -509,9 +855,37 @@ mod tests {
         for _ in 0..8 {
             let before = player.due();
             assert_eq!(player.play(before).len(), 1);
-            assert_eq!(player.due(), before + QUICK_PAUSE);
+            assert_eq!(player.due(), before + SHORTEST_PAUSE);
         }
         assert!(!player.is_over());
+    }
+
+    #[test]
+    fn player_makes_the_fixed_pause_also_before_it_starts_over() {
+        let mut player = Player::new(copy("until_pressed fixed:300"), Instant::now());
+
+        for _ in 0..6 {
+            let before = player.due();
+            assert_eq!(player.play(before).len(), 1);
+            assert_eq!(player.due(), before + millis(300));
+        }
+    }
+
+    #[test]
+    fn player_plays_what_it_started_with_when_the_macro_is_corrected() {
+        let start = Instant::now();
+        let mut corrected = copy("once recorded");
+        let mut player = Player::new(corrected.clone(), start);
+        player.play(start);
+
+        corrected.change_press(0, PressChange::Remove);
+
+        let mut outputs = Vec::new();
+        while !player.is_over() {
+            outputs.extend(player.play(player.due()));
+        }
+        let rest = [Output::KeyDown(C), Output::KeyUp(C), Output::KeyUp(CTRL)];
+        assert_eq!(outputs, rest);
     }
 
     #[test]
@@ -534,6 +908,6 @@ mod tests {
 
         assert_eq!(player.play(start + millis(500)).len(), 1);
 
-        assert_eq!(player.due(), start + millis(500) + QUICK_PAUSE);
+        assert_eq!(player.due(), start + millis(500) + SHORTEST_PAUSE);
     }
 }

@@ -13,7 +13,7 @@ use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, S
 use crate::effects::{Bars, EdgeLight, Elapsed, LightEffect, Picture, Press, Scene};
 use crate::indicators::{Indicator, IndicatorStates, Indicators};
 use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
-use crate::macros::{Macro, PlayMode};
+use crate::macros::{Macro, Pauses, PlayMode, PressChange};
 
 /// How long the steps of the wheel are gathered before they count.
 ///
@@ -212,8 +212,10 @@ pub enum ControlChange {
     MacroKeys(PartId, Macro),
     /// How long the macro of a key plays.
     MacroMode(PartId, PlayMode),
-    /// Whether the macro of a key keeps its recorded pauses.
-    MacroPauses(PartId, bool),
+    /// The pauses that the macro of a key plays with.
+    MacroPauses(PartId, Pauses),
+    /// A correction of one press of the macro of a key, counted from 0.
+    MacroPress(PartId, usize, PressChange),
     /// Whether the lock keeps a shortcut from working.
     Shortcut(Shortcut, bool),
 }
@@ -256,8 +258,13 @@ impl ControlConfig {
             ControlChange::MacroMode(part, mode) => {
                 self.macros.entry(part).or_default().mode = mode;
             }
-            ControlChange::MacroPauses(part, has_pauses) => {
-                self.macros.entry(part).or_default().has_pauses = has_pauses;
+            ControlChange::MacroPauses(part, pauses) => {
+                self.macros.entry(part).or_default().pauses = pauses;
+            }
+            ControlChange::MacroPress(part, press, change) => {
+                if let Some(corrected) = self.macros.get_mut(&part) {
+                    corrected.change_press(press, change);
+                }
             }
             ControlChange::Shortcut(shortcut, true) => {
                 self.shortcuts.insert(shortcut);
@@ -534,7 +541,7 @@ mod tests {
         let recorded: Macro = "once quick 43+0 43-85".parse().unwrap();
         let config = ControlConfig::default()
             .with(ControlChange::MacroMode(g1, PlayMode::WhileHeld))
-            .with(ControlChange::MacroPauses(g1, true))
+            .with(ControlChange::MacroPauses(g1, Pauses::Recorded))
             .with(ControlChange::MacroKeys(g1, recorded))
             .with(ControlChange::Key(g1, Some(KeyAction::Macro)))
             .with(ControlChange::Key(g1, None));

@@ -259,6 +259,9 @@ struct DragPreview<Msg> {
     cancelled: Msg,
 }
 
+/// What turns picks into messages (see [`Element::on_pick`]).
+pub(crate) type Picker<Msg> = Rc<dyn Fn(Pick) -> Option<Msg>>;
+
 /// What the program keeps of an element with [`Element::on_drag`] from the
 /// press on: the view its preview rebuilds knows nothing of where the drag
 /// started.
@@ -266,7 +269,7 @@ pub(crate) struct DragStart<Msg> {
     pub(crate) identity: Option<Identity>,
     pub(crate) cancelled: Msg,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
-    on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+    on_pick: Option<Picker<Msg>>,
 }
 
 impl<Msg> DragStart<Msg> {
@@ -487,7 +490,7 @@ pub struct Element<Msg> {
     height: Length,
     on_click: Option<Msg>,
     on_adjust: Option<Rc<dyn Fn(Adjust) -> Option<Msg>>>,
-    on_pick: Option<Rc<dyn Fn(Pick) -> Option<Msg>>>,
+    on_pick: Option<Picker<Msg>>,
     on_drag: Option<DragPreview<Msg>>,
     on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
@@ -1407,6 +1410,11 @@ impl<Msg> Element<Msg> {
     pub fn pick(&self, id: WidgetId, pick: Pick) -> Option<Msg> {
         let on_pick = self.find(id)?.on_pick.as_ref()?;
         on_pick(pick)
+    }
+
+    /// Returns what turns picks on element `id` into messages, if it can be picked.
+    pub(crate) fn picker(&self, id: WidgetId) -> Option<Picker<Msg>> {
+        self.find(id)?.on_pick.clone()
     }
 
     /// Returns the part of element `id` that `pick` clicks down (see

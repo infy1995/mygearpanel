@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{
-    Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Replay,
-    WidgetId, Zoom,
+    Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Picker,
+    Replay, WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
@@ -305,6 +305,9 @@ pub struct Program<Model, Msg> {
     /// The drag of an element with [`Element::on_drag`], kept here as the
     /// element may be gone when it ends.
     drag_start: Option<DragStart<Msg>>,
+    /// What picks on the pressed element, from before a typed number was used: that may
+    /// have moved what is drawn in the element.
+    seen_picker: Option<Picker<Msg>>,
     hint: Option<Hint>,
     /// How long things have moved so far (see [`Program::advance`]).
     time: Duration,
@@ -347,6 +350,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             hovered_bar: None,
             held_bar: None,
             drag_start: None,
+            seen_picker: None,
             hint: None,
             time: Duration::ZERO,
             next_picture: None,
@@ -438,6 +442,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 // The release has the last word, also if its change takes the
                 // element away.
                 let start = self.drag_start.take();
+                let seen_picker = self.seen_picker.take();
                 let pressed = self.interaction.pressed.take();
                 let clicked = pressed.filter(|&id| self.is_on_pressed(id, point));
                 self.pressed_at = None;
@@ -445,7 +450,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 if let Some(start) = start {
                     self.release_previewed(&start, text);
                 } else if let Some((id, area)) = self.interaction.area.take() {
-                    self.pick(id, Pick::Area(area), text);
+                    let picker = seen_picker.or_else(|| self.root.picker(id));
+                    self.pick_with(picker, id, Pick::Area(area), text);
                 } else if let Some((id, fraction)) = self.interaction.drag.take() {
                     // The one message of a drag: its final position.
                     self.adjust(id, Adjust::To(fraction), text);
@@ -493,8 +499,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// first uses a number typed elsewhere and closes the popup, and both can change
     /// the page. If that moves the element, the mouse holds it as if it had not moved,
     /// until the button is let go: a release where the element stood is a click, and a
-    /// drag goes on from the value that was under the mouse. If the element is gone or
-    /// disabled then, the press does nothing.
+    /// drag goes on from the value that was under the mouse. A part is picked as they
+    /// stood before the number was used. If the element is gone or disabled then, the
+    /// press does nothing.
     fn press(&mut self, point: Point, text: &mut dyn TextMeasure) -> bool {
         self.pointer = Some(point);
         // A drag that never got its release.
@@ -508,7 +515,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         // Pressing anywhere but the field being typed into is
         // leaving it: the typed number is used first.
         let aim = self.aim_at(point);
+        self.seen_picker = None;
         if aim.map(|aim| aim.id) != self.focused {
+            let typed = self.interaction.draft.and(aim);
+            self.seen_picker = typed.and_then(|aim| self.root.picker(aim.id));
             self.commit_draft(text);
         }
         if !self.is_on_popup(point) {
@@ -883,6 +893,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.interaction.area = None;
         self.pressed_at = None;
         self.moved = None;
+        self.seen_picker = None;
         self.held_bar = None;
     }
 
@@ -1006,9 +1017,21 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Sends the message for `pick`; returns whether there was one.
     fn pick(&mut self, id: WidgetId, pick: Pick, text: &mut dyn TextMeasure) -> bool {
+        self.pick_with(self.root.picker(id), id, pick, text)
+    }
+
+    /// Picks on element `id` with `picker`, which may be older than the tree; returns
+    /// whether there was a message.
+    fn pick_with(
+        &mut self,
+        picker: Option<Picker<Msg>>,
+        id: WidgetId,
+        pick: Pick,
+        text: &mut dyn TextMeasure,
+    ) -> bool {
         // Before the message: the new view gets the click too.
         self.start_click(id, pick);
-        let msg = self.root.pick(id, pick);
+        let msg = picker.and_then(|picker| picker(pick));
         let has_msg = msg.is_some();
         if let Some(msg) = msg {
             self.dispatch(msg, text);
@@ -3363,6 +3386,57 @@ mod tests {
             // Nothing stood there, and then the last button does.
             let below = Point::new(50.0, 180.0);
             assert_eq!(told(Commit::Inserts, buttons, below, &[], below), []);
+        }
+
+        /// What was picked: how many numbers the app had as the picker was made, and where.
+        type Picked = (usize, Area);
+
+        /// Types 5 into a field if `types`, then draws a frame across what is below it.
+        fn picked(types: bool) -> Vec<Picked> {
+            let mut text = RecordingCanvas::new();
+            let update = |(numbers, picked): &mut (usize, Vec<Picked>), msg| match msg {
+                Ok(pick) => picked.push(pick),
+                Err(()) => *numbers += 1,
+            };
+            let view = |&(numbers, _): &(usize, Vec<Picked>)| {
+                let part = |height| {
+                    let part = Element::leaf(Block).width(Length::Fill);
+                    part.height(Length::Fixed(height))
+                };
+                let field = part(40.0).key("field").on_edit(1, 3, |_| Some(Err(())));
+                let map = part(100.0).key("map").on_pick(move |pick| match pick {
+                    Pick::Area(area) => Some(Ok((numbers, area))),
+                    _ => None,
+                });
+                Element::column(vec![field, map])
+            };
+            let mut program = Program::new((0, Vec::new()), update, view, Theme::dark());
+            program.resize(Size::new(100.0, 140.0), &mut text);
+            let field = Point::new(50.0, 20.0);
+            program.handle(InputEvent::PointerPressed(field), &mut text);
+            program.handle(InputEvent::PointerReleased(field), &mut text);
+            if types {
+                program.handle(InputEvent::Text('5'), &mut text);
+            }
+            // The second frame finds no typed number.
+            for _ in 0..2 {
+                let (from, to) = (Point::new(25.0, 65.0), Point::new(75.0, 115.0));
+                program.handle(InputEvent::PointerPressed(from), &mut text);
+                program.handle(InputEvent::PointerMoved(to), &mut text);
+                program.handle(InputEvent::PointerReleased(to), &mut text);
+            }
+            program.model().1.clone()
+        }
+
+        #[test]
+        fn program_picks_what_was_seen_before_the_typed_number_was_used() {
+            let area = Area {
+                from: Point::new(0.25, 0.25),
+                to: Point::new(0.75, 0.75),
+            };
+
+            assert_eq!(picked(true), [(0, area), (1, area)]);
+            assert_eq!(picked(false), [(0, area), (0, area)]);
         }
 
         #[test]

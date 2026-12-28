@@ -217,14 +217,16 @@ still to be done by hand.
     capital letter and press the Windows key and Alt + Tab: nothing is typed
     anywhere and no window changes. Turn the wheel: nothing happens. Click
     "Stop": the line "Recording" names the keys, and all keys type again.
-    Press G1 in an editor: the word appears. Try the three ways to play it and
-    the recorded pauses. While a macro plays until it is pressed again, lock the
-    desktop, unplug the keyboard, start iCUE and quit MyGearPanel, each in turn:
-    no key stays pressed. Start a recording with Enter: Enter is not stuck. End
-    recordings by closing the window, by opening another tab, by clicking another
-    program and by waiting a minute: the keyboard types again each time. Hold a
-    letter while a recording ends: note whether it types once, and that it does
-    not repeat after you let go. End MyGearPanel in Task Manager while recording
+    Press G1 in an editor: the word appears. Try the three ways to play it, the
+    recorded pauses and fixed ones of 10 and 300 ms. With the recorded ones click
+    a bar of the time line, give it other times and remove another one: the next
+    press of G1 plays it that way, and no key stays pressed. While a macro plays
+    until it is pressed again, lock the desktop, unplug the keyboard, start iCUE
+    and quit MyGearPanel, each in turn: no key stays pressed. Start a recording
+    with Enter: Enter is not stuck. End recordings by closing the window, by
+    opening another tab, by clicking another program and by waiting a minute: the
+    keyboard types again each time. Hold a letter while a recording ends: note
+    whether it types once, and that it does not repeat after you let go. End MyGearPanel in Task Manager while recording
     and note when the keys type again. The log names no key.
 29. **Profiles of the Corsair K100 RGB.** With MyGearPanel in control, click
     "Add" beside the name of the keyboard: profile 2 is chosen and nothing else

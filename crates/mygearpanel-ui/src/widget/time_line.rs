@@ -1,10 +1,11 @@
 //! What is held when, one row per key: the time line of a macro.
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::ops::Range;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
-use crate::element::{Draw, Element, State};
+use crate::element::{Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::{Color, Space, TextRole, Theme};
 
@@ -20,6 +21,9 @@ const BAR_GAP: f32 = 1.0;
 /// The narrowest bar, in DIPs: a short press in a long time is still seen.
 const BAR_MIN: f32 = 2.0;
 
+/// [`TimeLine::ROWS`] as a number to reckon with.
+const ROWS: u8 = 5;
+
 /// The gap between the names and the time, as between the name of a setting and its
 /// control.
 const NAME_GAP: Space = Space::M;
@@ -29,6 +33,10 @@ const ENDS_GAP: Space = Space::Xs;
 
 /// How much of the accent color is in the bars of the row for all other keys.
 const OTHERS_SHARE: f32 = 0.55;
+
+/// How far beside a bar a click still picks it, as a part of the whole time: short
+/// presses are narrow.
+const NEAR: f32 = 0.01;
 
 /// One stretch of time in which something is held.
 #[derive(Clone, PartialEq)]
@@ -52,7 +60,8 @@ impl fmt::Debug for TimeBar {
 /// It is always [`TimeLine::ROWS`] rows high, also while it is empty, so nothing
 /// below it moves when it is filled. With more rows the last one stands for all
 /// others ([`TimeLine::others`]). While a replay runs around it (see
-/// [`Element::replay`]), a line moves through the time.
+/// [`Element::replay`]), a line moves through the time. With [`TimeLine::on_pick`] a
+/// bar can be picked.
 #[derive(Clone, PartialEq)]
 pub struct TimeLine {
     names: Vec<String>,
@@ -60,6 +69,8 @@ pub struct TimeLine {
     others: String,
     ends: Option<(String, String)>,
     at: Option<f32>,
+    /// The index of the picked bar.
+    picked: Option<usize>,
     enabled: bool,
 }
 
@@ -75,7 +86,7 @@ impl fmt::Debug for TimeLine {
 
 impl TimeLine {
     /// How many rows are shown.
-    pub const ROWS: usize = 5;
+    pub const ROWS: usize = ROWS as usize;
 
     /// Creates a time line with one row for each of `names`, from top to bottom, and
     /// `bars` in them. A bar without a row is not shown.
@@ -87,6 +98,7 @@ impl TimeLine {
             others: String::new(),
             ends: None,
             at: None,
+            picked: None,
             enabled: true,
         }
     }
@@ -114,6 +126,87 @@ impl TimeLine {
     pub const fn at(mut self, share: f32) -> Self {
         self.at = Some(share);
         self
+    }
+
+    /// Returns the time line with the bar with index `picked` marked.
+    #[must_use]
+    pub const fn picked(mut self, picked: Option<usize>) -> Self {
+        self.picked = picked;
+        self
+    }
+
+    /// Returns the time line as an element on which a bar can be picked. `on_pick` gets
+    /// the index of the bar to pick, or `None` to let go of the picked one.
+    ///
+    /// A click picks the bar under the mouse; a click on the picked one, or where there
+    /// is none, lets go. It is one stop for the Tab key: the arrow keys go to the bar
+    /// before or after the picked one, Space and Escape let go.
+    pub fn on_pick<Msg: 'static>(
+        self,
+        on_pick: impl Fn(Option<usize>) -> Option<Msg> + 'static,
+    ) -> Element<Msg> {
+        let line = self.clone();
+        Element::from(self)
+            .on_pick(move |pick| {
+                let picked = line.picked_after(pick);
+                (picked != line.picked).then(|| on_pick(picked))?
+            })
+            .key("time line")
+            .follow_pointer()
+    }
+
+    /// Returns the index of the bar that is picked after `pick`.
+    fn picked_after(&self, pick: Pick) -> Option<usize> {
+        match pick {
+            Pick::Area(area) => {
+                let at = self.bar_at(area.from);
+                // A hand that shakes during a click stays on the bar.
+                if at != self.bar_at(area.to) {
+                    return self.picked;
+                }
+                at.filter(|_| at != self.picked)
+            }
+            Pick::Move(right, down) => {
+                let last = self.bars.len().checked_sub(1)?;
+                let is_forward = right > 0 || down > 0;
+                Some(match self.picked {
+                    Some(picked) if is_forward => (picked + 1).min(last),
+                    Some(picked) => picked.saturating_sub(1),
+                    None if is_forward => 0,
+                    None => last,
+                })
+            }
+            Pick::Toggle if self.picked.is_none() => (!self.bars.is_empty()).then_some(0),
+            Pick::Toggle | Pick::Clear => None,
+        }
+    }
+
+    /// Returns the bar at `point`, given as parts of the rows of the time: the one
+    /// painted on top, or the nearest one beside it.
+    fn bar_at(&self, point: Point) -> Option<usize> {
+        // A point beside the time counts as its nearest edge.
+        if point.x <= 0.0 || point.y >= 1.0 {
+            return None;
+        }
+        let distance = |time: &Range<f32>| (time.start - point.x).max(point.x - time.end).max(0.0);
+        let bars = self.bars.iter().enumerate();
+        bars.filter(|(_, bar)| {
+            // The gaps between the rows are shared by both.
+            let row = f32::from(u8::try_from(self.shown_row(bar)).unwrap_or(u8::MAX));
+            let from = point.y * f32::from(ROWS) - row;
+            (0.0..1.0).contains(&from) && distance(&bar.time) <= NEAR
+        })
+        .min_by(|(one, a), (other, b)| {
+            let order = |index: usize| (self.picked != Some(index), Reverse(index));
+            let nearer = distance(&a.time).total_cmp(&distance(&b.time));
+            nearer.then_with(|| order(*one).cmp(&order(*other)))
+        })
+        .map(|(index, _)| index)
+    }
+
+    /// Returns the row in which `bar` is shown.
+    fn shown_row(&self, bar: &TimeBar) -> usize {
+        bar.row.min(Self::own_rows(self.names.len()))
     }
 
     /// Returns the time line enabled (the default) or muted.
@@ -147,7 +240,7 @@ impl TimeLine {
         if bar.row >= self.names.len() || bar.time.start.is_nan() || bar.time.end.is_nan() {
             return None;
         }
-        let track = places.track(bar.row.min(Self::own_rows(self.names.len())));
+        let track = places.track(self.shown_row(bar));
         let start = bar.time.start.clamp(0.0, 1.0) * track.width;
         let end = bar.time.end.clamp(0.0, 1.0) * track.width;
         // One at the very end is moved to the left, so it is not cut off.
@@ -179,8 +272,8 @@ struct Places {
 }
 
 impl Places {
-    fn new(rect: Rect, text: &mut dyn TextMeasure, theme: &Theme) -> Self {
-        let row_height = row_height(text, theme);
+    /// Returns the places in `rect` with rows of this height.
+    fn new(rect: Rect, row_height: f32, theme: &Theme) -> Self {
         let height = rows_height(row_height);
         // In a narrow place the time keeps at least half of the width.
         let names = theme.metrics.row_label_width + theme.spacing.get(NAME_GAP);
@@ -229,10 +322,10 @@ impl Draw for TimeLine {
         Size::new(width, rows_height(row_height(text, theme)) + ends)
     }
 
-    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
         let radius = theme.radii.small;
-        let places = Places::new(rect, canvas, theme);
+        let places = Places::new(rect, row_height(canvas, theme), theme);
         let own_rows = Self::own_rows(self.names.len());
         for index in 0..Self::ROWS {
             canvas.fill_rect(places.track(index), radius, Fill::Solid(colors.control));
@@ -252,15 +345,42 @@ impl Draw for TimeLine {
             canvas.text_trimmed(self.name(index), places.name(index), &style);
         }
         let (own, others) = self.bar_colors(theme);
-        for bar in &self.bars {
-            if let Some(place) = self.bar_rect(bar, &places) {
-                let color = if bar.row < own_rows { own } else { others };
-                // A narrow one would be all corners.
-                let radius = radius.min(place.width / 2.0);
-                canvas.fill_rect(place, radius, Fill::Solid(color));
-            }
-        }
         let time = places.time;
+        let pointer = state.pointer.filter(|&at| time.contains(at));
+        let hovered = pointer.and_then(|at| {
+            self.bar_at(Point::new(
+                (at.x - time.x) / time.width,
+                (at.y - time.y) / time.height,
+            ))
+        });
+        let mut paint = |index: usize| {
+            let Some(bar) = self.bars.get(index) else {
+                return;
+            };
+            let Some(place) = self.bar_rect(bar, &places) else {
+                return;
+            };
+            let is_picked = self.picked == Some(index);
+            let color = if hovered == Some(index) {
+                colors.accent_hover
+            } else if bar.row < own_rows || is_picked {
+                own
+            } else {
+                others
+            };
+            // A narrow one would be all corners.
+            let radius = radius.min(place.width / 2.0);
+            canvas.fill_rect(place, radius, Fill::Solid(color));
+            if is_picked {
+                let width = theme.metrics.focus_width;
+                let ring = place.inset(-width / 2.0, -width / 2.0);
+                canvas.stroke_rect(ring, theme.radii.small, Stroke::solid(name_color, width));
+            }
+        };
+        let is_other = |index: &usize| self.picked != Some(*index);
+        (0..self.bars.len()).filter(is_other).for_each(&mut paint);
+        // Last, because its outline reaches over its neighbors.
+        self.picked.into_iter().for_each(&mut paint);
         if let Some((start, end)) = &self.ends {
             let y = time.bottom() + theme.spacing.get(ENDS_GAP);
             let below = Rect::new(time.x, y, time.width, line_height(canvas, theme));
@@ -285,6 +405,14 @@ impl Draw for TimeLine {
     fn show_replay(&mut self, at: Option<f32>) {
         self.at = at;
     }
+
+    /// The rows of the time.
+    fn track(&self, rect: Rect, theme: &Theme) -> Rect {
+        // As high as measured, which is one line of text for each row and one below.
+        let others = theme.spacing.get(ENDS_GAP) + rows_height(2.0 * ROW_PADDING);
+        let line = (rect.height - others) / (f32::from(ROWS) + 1.0);
+        Places::new(rect, line + 2.0 * ROW_PADDING, theme).time
+    }
 }
 
 /// Returns how every text looks, in `color`.
@@ -306,8 +434,7 @@ fn row_height(text: &mut dyn TextMeasure, theme: &Theme) -> f32 {
 
 /// Returns the height of all rows, each `row` high.
 fn rows_height(row: f32) -> f32 {
-    let rows = f32::from(u8::try_from(TimeLine::ROWS).unwrap_or(u8::MAX));
-    rows * (row + ROW_GAP) - ROW_GAP
+    f32::from(ROWS) * (row + ROW_GAP) - ROW_GAP
 }
 
 #[cfg(test)]
@@ -315,6 +442,7 @@ mod tests {
     use super::super::test_support::{measure, render};
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::program::{InputEvent, Key, Program};
 
     /// The names take 160 DIPs and their gap 12, the time the other 200.
     const WIDTH: f32 = 372.0;
@@ -452,6 +580,160 @@ mod tests {
         line.show_replay(None);
 
         assert_eq!(x(line), None);
+    }
+
+    /// The model is what is picked; the element sends what to pick.
+    fn picking(line: &TimeLine) -> Program<Option<usize>, Option<usize>> {
+        let line = line.clone();
+        let show = move |picked: &Option<usize>| {
+            // In a column it is as high as it measures, as on a page.
+            Element::column(vec![line.clone().picked(*picked).on_pick(Some)])
+        };
+        let mut program = Program::new(None, |model, msg| *model = msg, show, Theme::dark());
+        program.resize(Size::new(WIDTH, 200.0), &mut RecordingCanvas::new());
+        program
+    }
+
+    fn click(program: &mut Program<Option<usize>, Option<usize>>, at: Point) -> Option<usize> {
+        for event in [
+            InputEvent::PointerMoved(at),
+            InputEvent::PointerPressed(at),
+            InputEvent::PointerReleased(at),
+        ] {
+            program.handle(event, &mut RecordingCanvas::new());
+        }
+        *program.model()
+    }
+
+    #[test]
+    fn time_line_picks_the_clicked_bar_and_lets_go_with_the_next_click() {
+        let line = line(
+            &["Ctrl", "C"],
+            &[(0, 0.1, 0.6), (1, 0.2, 0.4), (1, 0.8, 0.8)],
+        );
+        let bars = bars(line.clone());
+        let mut program = picking(&line);
+
+        assert_eq!(click(&mut program, bars[0].center()), Some(0));
+        assert_eq!(click(&mut program, bars[1].center()), Some(1));
+        assert_eq!(
+            click(&mut program, bars[1].center()),
+            None,
+            "a second click"
+        );
+        let short = Point::new(bars[2].x - 1.5, bars[2].center().y);
+        assert_eq!(click(&mut program, short), Some(2), "it is hard to hit");
+
+        // The empty part of a row, a name, and the ends below.
+        let empty = Point::new(bars[1].right() + 20.0, bars[1].center().y);
+        let name = Point::new(20.0, bars[0].center().y);
+        let below = Point::new(bars[0].center().x, 115.0);
+        for beside in [empty, name, below] {
+            click(&mut program, bars[0].center());
+            assert_eq!(click(&mut program, beside), None, "{beside:?}");
+            assert_eq!(click(&mut program, beside), None, "nothing is picked");
+        }
+    }
+
+    #[test]
+    fn time_line_picks_every_row_where_it_is_painted() {
+        let bars = [0, 1, 2, 3, 4].map(|row| (row, 0.2, 0.4));
+        let line = line(&["1", "2", "3", "4", "5"], &bars);
+        for (index, bar) in self::bars(line.clone()).into_iter().enumerate() {
+            for y in [bar.y + 0.5, bar.bottom() - 0.5] {
+                let at = Point::new(bar.center().x, y);
+                assert_eq!(click(&mut picking(&line), at), Some(index), "{at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn time_line_picks_the_bar_that_is_seen_where_two_overlap() {
+        let names = ["1", "2", "3", "4", "5", "6"];
+        let line = line(&names, &[(4, 0.0, 0.5), (5, 0.2, 0.7)]);
+        let row = rects(line.clone())[TimeLine::ROWS - 1];
+        let both = Point::new(row.x + 0.4 * row.width, row.center().y);
+        let first = Point::new(row.x + 0.1 * row.width, row.center().y);
+        let mut program = picking(&line);
+
+        assert_eq!(click(&mut program, both), Some(1));
+        assert_eq!(click(&mut program, first), Some(0));
+        assert_eq!(click(&mut program, both), None, "the picked one is on top");
+    }
+
+    #[test]
+    fn time_line_goes_through_the_bars_with_the_arrow_keys() {
+        let mut program = picking(&line(&["A", "B"], &[(0, 0.0, 0.2), (1, 0.4, 1.0)]));
+        let mut press = |key| {
+            program.handle(InputEvent::Key(key), &mut RecordingCanvas::new());
+            *program.model()
+        };
+        press(Key::Tab);
+
+        assert_eq!(press(Key::Right), Some(0));
+        assert_eq!(press(Key::Down), Some(1));
+        assert_eq!(press(Key::Right), Some(1), "it is the last one");
+        assert_eq!(press(Key::Left), Some(0));
+        assert_eq!(press(Key::Up), Some(0));
+        assert_eq!(press(Key::Space), None);
+        assert_eq!(press(Key::Space), Some(0));
+        assert_eq!(press(Key::Escape), None);
+        assert_eq!(press(Key::Left), Some(1));
+
+        let mut empty = picking(&line(&[], &[]));
+        for key in [Key::Tab, Key::Right, Key::Space] {
+            empty.handle(InputEvent::Key(key), &mut RecordingCanvas::new());
+            assert_eq!(*empty.model(), None);
+        }
+    }
+
+    #[test]
+    fn time_line_marks_the_picked_bar_with_an_outline() {
+        let outlines = |line: TimeLine| {
+            let canvas = painted(line);
+            let calls = canvas.calls().iter();
+            let rings = calls.filter_map(|call| match call {
+                DrawCall::StrokeRect { rect, .. } => Some(*rect),
+                _ => None,
+            });
+            rings.collect::<Vec<Rect>>()
+        };
+        let line = line(&["A"], &[(0, 0.0, 0.2), (0, 0.5, 0.7)]);
+        assert_eq!(outlines(line.clone()), []);
+
+        let bar = bars(line.clone())[1];
+        let ring = outlines(line.clone().picked(Some(1)));
+
+        assert_eq!(ring, [bar.inset(-1.0, -1.0)]);
+        assert_eq!(outlines(line.picked(Some(7))), [], "there is no such bar");
+    }
+
+    #[test]
+    fn time_line_makes_the_bar_under_the_mouse_lighter() {
+        let line = line(&["A", "B"], &[(0, 0.0, 0.2), (1, 0.5, 0.7)]);
+        let bars = bars(line.clone());
+        let mut program = picking(&line);
+        let mut colors = |at: Point| {
+            program.handle(InputEvent::PointerMoved(at), &mut RecordingCanvas::new());
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            let color = |bar: &Rect| {
+                canvas.calls().iter().find_map(|call| match call {
+                    DrawCall::FillRect { rect, fill, .. } if rect == bar => Some(*fill),
+                    _ => None,
+                })
+            };
+            bars.iter().filter_map(color).collect::<Vec<Fill>>()
+        };
+        let theme = Theme::dark().colors;
+        let (usual, lighter) = (Fill::Solid(theme.accent), Fill::Solid(theme.accent_hover));
+        assert_ne!(usual, lighter);
+
+        assert_eq!(colors(bars[0].center()), [lighter, usual]);
+        assert_eq!(colors(bars[1].center()), [usual, lighter]);
+        // Beside both, in the row of the first one.
+        let empty = Point::new(bars[1].center().x, bars[0].center().y);
+        assert_eq!(colors(empty), [usual, usual]);
     }
 
     #[test]

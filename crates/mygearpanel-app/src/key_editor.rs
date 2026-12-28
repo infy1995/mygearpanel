@@ -4,6 +4,7 @@ use mygearpanel_core::{KeyLayer, KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
 use crate::key_actions::key_parts;
+use crate::macros::{Pauses, PressChange};
 
 /// The kinds of work a key can do. Some need one more choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,12 @@ pub enum KeysMsg {
     StopRecording,
     /// Replays the macro of the key being changed on the page. It presses nothing.
     Play,
+    /// Picks a press of that macro to correct it, counted from 0, or lets go of it.
+    PickPress(Option<usize>),
+    /// Corrects the picked press.
+    ChangePress(PressChange),
+    /// Chooses the pauses of that macro.
+    SetPauses(Pauses),
 }
 
 /// The key being changed.
@@ -63,6 +70,8 @@ pub struct KeyEditor {
     opened: Option<ActionKind>,
     /// Whether the page shows what pressing the wheel does.
     is_pressing: bool,
+    /// The press of its macro that is corrected.
+    press: Option<usize>,
 }
 
 impl KeyEditor {
@@ -112,6 +121,17 @@ impl KeyEditor {
         self.is_pressing
     }
 
+    /// Returns the press of the macro of the key that is corrected, counted from 0.
+    #[must_use]
+    pub const fn press(&self) -> Option<usize> {
+        self.press
+    }
+
+    /// Picks the `press` to correct, or lets go of it.
+    pub const fn pick_press(&mut self, press: Option<usize>) {
+        self.press = press;
+    }
+
     /// Shows the options of `kind`.
     pub const fn open(&mut self, kind: ActionKind) {
         self.choose(false);
@@ -144,10 +164,11 @@ impl KeyEditor {
     }
 
     /// Starts or gives up choosing the key to press. The options of another
-    /// kind of work are closed.
+    /// kind of work are closed, and no press of a macro is picked any more.
     pub const fn choose(&mut self, is_choosing: bool) {
         self.has_missed = false;
         self.opened = None;
+        self.press = None;
         self.is_choosing = is_choosing && self.part.is_some();
     }
 
@@ -246,6 +267,28 @@ mod tests {
         assert!(!editor.is_pressing());
         editor.choose(true);
         assert_eq!(editor.opened(), Some(ActionKind::Press));
+    }
+
+    #[test]
+    fn key_editor_lets_go_of_the_picked_press_with_its_key_and_its_kind_of_work() {
+        let away: [fn(&mut KeyEditor); 5] = [
+            |editor| _ = editor.pick(&LAYOUT, &click(6), code_of),
+            |editor| _ = editor.pick(&LAYOUT, &MapPick::Clear, code_of),
+            |editor| editor.open(ActionKind::Media),
+            |editor| editor.choose(false),
+            |editor| editor.show_layer(KeyLayer::WithFn),
+        ];
+        for go in away {
+            let mut editor = KeyEditor::default();
+            editor.pick(&LAYOUT, &click(131), code_of);
+            editor.pick_press(Some(2));
+            editor.pick(&LAYOUT, &click(131), code_of);
+            assert_eq!(editor.press(), Some(2), "it is the same key");
+
+            go(&mut editor);
+
+            assert_eq!(editor.press(), None);
+        }
     }
 
     #[test]

@@ -16,7 +16,7 @@ use mygearpanel_app::effects::{EdgeLight, EffectKind};
 use mygearpanel_app::key_actions::{KeyAction, key_parts};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
-use mygearpanel_app::macros::Macro;
+use mygearpanel_app::macros::{Macro, Pauses};
 use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
@@ -964,6 +964,17 @@ fn macro_states(language: Language) -> Vec<(&'static str, Model)> {
                 macro_steps(vec![
                     Msg::MacroRecorded(corsair_keyboard().key, G1, long_macro()),
                     Msg::Keys(KeysMsg::Play),
+                ]),
+            ),
+        ),
+        (
+            "keyboard-macro-press",
+            keyboard(
+                corsair_keyboard(),
+                macro_steps(vec![
+                    Msg::MacroRecorded(corsair_keyboard().key, G1, long_macro()),
+                    Msg::Keys(KeysMsg::SetPauses(Pauses::Recorded)),
+                    Msg::Keys(KeysMsg::PickPress(Some(0))),
                 ]),
             ),
         ),

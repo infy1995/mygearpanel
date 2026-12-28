@@ -47,7 +47,7 @@ use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
-use crate::macros::{Macro, MacroReplay};
+use crate::macros::{Macro, MacroReplay, PressChange};
 use crate::mouse_page;
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::pair_pick::{PairPick, PairsMsg, ShownPairs};
@@ -2313,20 +2313,15 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
             model.key_editor.show_pressing(*is_pressing);
             return Effect::None;
         }
-        KeysMsg::Record if stored.is_none() => {
-            let Some(part) = macro_to_change(model, device, layout) else {
-                return Effect::None;
-            };
-            model.recording = Some((device, part));
-            return Effect::StartRecording(device, part);
+        KeysMsg::Record
+        | KeysMsg::Play
+        | KeysMsg::PickPress(_)
+        | KeysMsg::ChangePress(_)
+        | KeysMsg::SetPauses(_) => {
+            let part = macro_to_change(model, device, layout).filter(|_| stored.is_none());
+            return part.map_or(Effect::None, |part| change_macro(model, device, part, msg));
         }
-        KeysMsg::Play if stored.is_none() => {
-            if let Some(part) = macro_to_change(model, device, layout) {
-                replay_macro(model, device, part);
-            }
-            return Effect::None;
-        }
-        KeysMsg::Record | KeysMsg::Play | KeysMsg::OpenPair(_) => return Effect::None,
+        KeysMsg::OpenPair(_) => return Effect::None,
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
@@ -2515,6 +2510,38 @@ fn macro_to_change(
     (plays && model.recording.is_none()).then_some(part)
 }
 
+/// Does what the user wants with the macro of `part` of `device`.
+fn change_macro(model: &mut Model, device: DeviceKey, part: PartId, msg: &KeysMsg) -> Effect {
+    let change = match msg {
+        KeysMsg::Record => {
+            model.key_editor.pick_press(None);
+            model.recording = Some((device, part));
+            return Effect::StartRecording(device, part);
+        }
+        KeysMsg::Play => {
+            replay_macro(model, device, part);
+            return Effect::None;
+        }
+        KeysMsg::PickPress(press) => {
+            model.key_editor.pick_press(*press);
+            return Effect::None;
+        }
+        KeysMsg::ChangePress(change) => {
+            let Some(press) = model.key_editor.press() else {
+                return Effect::None;
+            };
+            if *change == PressChange::Remove {
+                // The next one gets its number.
+                model.key_editor.pick_press(None);
+            }
+            ControlChange::MacroPress(part, press, *change)
+        }
+        KeysMsg::SetPauses(pauses) => ControlChange::MacroPauses(part, *pauses),
+        _ => return Effect::None,
+    };
+    change_control(model, device, &change)
+}
+
 /// Shows on the page what the macro of `part` of `device` does, from its start.
 fn replay_macro(model: &mut Model, device: DeviceKey, part: PartId) {
     let mut control = model.preferences.control_config(device);
@@ -2539,6 +2566,10 @@ fn macro_recorded(model: &mut Model, device: DeviceKey, part: PartId, recorded: 
         .take_if(|asked| *asked == (device, part));
     if recorded.is_empty() || dropped.is_some() {
         return Effect::None;
+    }
+    if is_selected(model, device) && model.key_editor.part() == Some(part) {
+        // It was picked in the macro from before.
+        model.key_editor.pick_press(None);
     }
     change_control(model, device, &ControlChange::MacroKeys(part, recorded))
 }

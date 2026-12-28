@@ -5,7 +5,7 @@ use std::time::Duration;
 use mygearpanel_app::app::{self, Msg};
 use mygearpanel_app::control::ControlChange;
 use mygearpanel_app::key_editor::KeysMsg;
-use mygearpanel_app::macros::{Macro, PlayMode};
+use mygearpanel_app::macros::{FixedPause, Macro, Pauses, PlayMode};
 use mygearpanel_app::profiles::ProfileMsg;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_core::PartId;
@@ -24,7 +24,7 @@ fn app_with_recorded(steps: &str) -> (TestApp, DeviceKey) {
     let (mut app, key) = app_with_macro();
     let recorded = format!("once quick {steps}").parse().unwrap();
     app.worker(Msg::MacroRecorded(key, CAPS_LOCK, recorded));
-    let pauses = ControlChange::MacroPauses(CAPS_LOCK, true);
+    let pauses = ControlChange::MacroPauses(CAPS_LOCK, Pauses::Recorded);
     app.worker(Msg::ChangeControl(key, pauses));
     app.effects();
     let_keys_up(&mut app);
@@ -112,7 +112,10 @@ fn macro_replay_ends_when_something_else_comes_into_view() {
         Msg::Keys(KeysMsg::Open(super::ActionKind::Media)),
         Msg::Keys(KeysMsg::Record),
         Msg::MacroRecorded(key, CAPS_LOCK, recorded),
-        change(ControlChange::MacroPauses(CAPS_LOCK, false)),
+        change(ControlChange::MacroPauses(
+            CAPS_LOCK,
+            Pauses::Fixed(FixedPause::default()),
+        )),
         change(ControlChange::MacroMode(CAPS_LOCK, PlayMode::WhileHeld)),
         change(ControlChange::Key(CAPS_LOCK, None)),
         Msg::Profile(key, ProfileMsg::Add),

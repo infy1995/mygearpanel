@@ -184,6 +184,8 @@ impl Glyph {
     pub const SHORTCUT: Self = Self('\u{EDA7}');
     /// A dot in a circle, for recording.
     pub const RECORD: Self = Self('\u{E7C8}');
+    /// A bin, for what is removed.
+    pub const DELETE: Self = Self('\u{E74D}');
     /// An arrow that turns back, for what was there before.
     pub const UNDO: Self = Self('\u{E7A7}');
     /// A plus, for what can be added.

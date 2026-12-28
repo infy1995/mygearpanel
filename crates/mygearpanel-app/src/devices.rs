@@ -3735,7 +3735,7 @@ mod tests {
     use crate::effects::{EdgeLight, EffectKind, LightEffect};
     use crate::indicators::{Indicator, Indicators};
     use crate::key_actions::KeyAction;
-    use crate::macros::MAX_STEPS;
+    use crate::macros::{MAX_STEPS, PressChange};
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
 
@@ -11157,6 +11157,8 @@ mod tests {
         let mut other_work = same.clone();
         other_work.keys.insert(G1, KeyAction::Nothing);
         let other_mode = with_macros(&[(G1, "once recorded 43+0 43-10000")]);
+        let shorter = PressChange::HeldFor(Duration::from_millis(50));
+        let corrected = same.clone().with(ControlChange::MacroPress(G1, 0, shorter));
         let mut other_key = same.clone();
         other_key.keys.insert(CAPS_LOCK, KeyAction::Nothing);
         for (name, config, stops) in [
@@ -11164,6 +11166,7 @@ mod tests {
             ("color", other_color, false),
             ("work", other_work, true),
             ("mode", other_mode, true),
+            ("press", corrected, true),
         ] {
             let dir = TempDir::new(&format!("macro-changed-{name}"));
             let (mut harness, state) = macro_harness(&dir, &[(G1, endless)]);

@@ -297,6 +297,13 @@ mod tests {
                 strings.macro_while_held,
                 strings.macro_until_pressed,
                 strings.macro_pauses,
+                strings.macro_pauses_recorded,
+                strings.macro_pauses_fixed,
+                strings.macro_pick_hint,
+                strings.macro_remove_hint,
+                strings.macro_held,
+                strings.macro_pause_after,
+                strings.macro_remove,
                 strings.choose_key,
                 strings.cancel,
             ]

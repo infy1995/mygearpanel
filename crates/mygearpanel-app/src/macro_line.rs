@@ -99,6 +99,12 @@ impl MacroLine {
         names.join(" · ")
     }
 
+    /// Returns the name of the key of the press with this index.
+    pub fn key_of(&self, press: usize) -> Option<&str> {
+        let row = self.rows.get(self.presses.get(press)?.row)?;
+        Some(&row.name)
+    }
+
     /// Returns how long the macro takes.
     fn length(&self) -> Duration {
         let ends = self.presses.iter().map(|press| press.time.end);
@@ -185,6 +191,7 @@ mod tests {
         let rows: Vec<usize> = line.presses.iter().map(|press| press.row).collect();
         assert_eq!(rows, [0, 1, 0]);
         assert_eq!(line.keys(), "K1 · K2 · K1");
+        assert_eq!([line.key_of(1), line.key_of(3)], [Some("K2"), None]);
         assert_eq!(line.replay(3).length, millis(1000));
         assert_eq!(sinking(&line)[1], (2, 0.1..0.2));
     }

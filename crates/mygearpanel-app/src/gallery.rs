@@ -613,8 +613,8 @@ fn part_maps() -> Element<Msg> {
     ])
 }
 
-/// Returns a time line in the middle of a replay, one with more keys than rows, an empty
-/// one and a disabled one.
+/// Returns a time line in the middle of a replay, one with more keys than rows and
+/// a picked bar, an empty one and a disabled one.
 fn time_lines(strings: &Strings) -> Element<Msg> {
     let line = |names: &[&str], bars: &[(usize, f32, f32)]| {
         let names = names.iter().map(|&name| name.to_owned()).collect();
@@ -636,7 +636,10 @@ fn time_lines(strings: &Strings) -> Element<Msg> {
     let typed = line(&names, &typed.collect::<Vec<_>>());
     let ends = |line: TimeLine| line.ends("0", (strings.seconds)(570));
     Element::column(vec![
-        equal_row(vec![ends(copy.clone()).at(0.2).into(), ends(typed).into()]),
+        equal_row(vec![
+            ends(copy.clone()).at(0.2).into(),
+            ends(typed).picked(Some(2)).into(),
+        ]),
         equal_row(vec![
             TimeLine::new(Vec::new(), Vec::new()).into(),
             ends(copy).enabled(false).into(),
