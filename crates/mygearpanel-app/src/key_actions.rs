@@ -7,7 +7,9 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, Shortcut};
+use mygearpanel_core::{
+    KeyUsage, KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, Shortcut,
+};
 
 /// How long a key is held before it repeats.
 pub const REPEAT_AFTER: Duration = Duration::from_millis(500);
@@ -25,6 +27,14 @@ pub(crate) const CAPS_LOCK: u16 = 0x14;
 /// Virtual-key codes of F13 and F24. G1 sends the first, G2 the next.
 const F13: u16 = 0x7C;
 const F24: u16 = 0x87;
+
+/// USB HID usage of F13; the others up to F24 follow.
+const F13_USAGE: u16 = 0x68;
+
+/// The number of left Ctrl in [`code_of`], and its USB HID usage. The other modifiers
+/// follow in the same order.
+const LEFT_CTRL_PART: u8 = 105;
+const LEFT_CTRL_USAGE: u8 = 0xE0;
 
 /// Virtual-key codes of the keys in the shortcuts that can be locked.
 const TAB: u16 = 0x09;
@@ -458,6 +468,20 @@ pub fn code_of(part: PartId) -> Option<u16> {
     Some(code)
 }
 
+/// Returns the key of a USB keyboard that Windows takes for the one with the virtual-key
+/// `code`; `None` if there is none for it. For Enter it is not that of the number pad.
+pub(crate) fn usage_of_code(code: u16) -> Option<KeyUsage> {
+    if (F13..=F24).contains(&code) {
+        return u8::try_from(F13_USAGE + code - F13).ok().map(KeyUsage);
+    }
+    let part = (0..=u8::MAX).find(|&part| code_of(PartId(part)) == Some(code))?;
+    Some(KeyUsage(if part < LEFT_CTRL_PART {
+        part
+    } else {
+        part - LEFT_CTRL_PART + LEFT_CTRL_USAGE
+    }))
+}
+
 /// Tells whether `code` is a key that can be chosen.
 pub(crate) fn is_key(code: u16) -> bool {
     (F13..=F24).contains(&code) || (0..=u8::MAX).any(|part| code_of(PartId(part)) == Some(code))
@@ -595,6 +619,47 @@ mod tests {
                 // Only the two Enter keys are one key for Windows.
                 assert!(codes.insert(code) || code == 0x0D, "{part:?}");
             }
+        }
+    }
+
+    #[test]
+    fn every_key_that_can_be_chosen_has_a_usage_of_its_own() {
+        let codes = (0..=u16::MAX).filter(|&code| is_key(code));
+        let usages: Vec<u8> = codes
+            .map(|code| usage_of_code(code).expect("it has a usage").0)
+            .collect();
+
+        let different: BTreeSet<u8> = usages.iter().copied().collect();
+        assert_eq!(different.len(), usages.len());
+        // On the number pad only Enter is no key of its own.
+        assert!(!different.contains(&0x58));
+    }
+
+    #[test]
+    fn usage_of_a_code_is_that_of_the_usb_tables() {
+        for (code, usage) in [
+            (0x41, 0x04),
+            (0x30, 0x27),
+            (0x0D, 0x28),
+            (0x7B, 0x45),
+            (0x7C, 0x68),
+            (0x87, 0x73),
+            (0x26, 0x52),
+            (0x60, 0x62),
+            (0x5D, 0x65),
+            (0xA2, 0xE0),
+            (0xA0, 0xE1),
+            (0xA4, 0xE2),
+            (0x5B, 0xE3),
+            (0xA3, 0xE4),
+            (0xA1, 0xE5),
+            (0xA5, 0xE6),
+        ] {
+            assert_eq!(usage_of_code(code), Some(KeyUsage(usage)), "{code:02x}");
+        }
+        // The left mouse button, louder, and no key at all.
+        for code in [0x01, 0xAF, 0xFF, 0x0141] {
+            assert_eq!(usage_of_code(code), None, "{code:02x}");
         }
     }
 

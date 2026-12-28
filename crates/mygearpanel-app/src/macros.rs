@@ -14,6 +14,10 @@ use crate::control::Output;
 use crate::key_actions::is_key;
 use crate::settings_store::DeviceKey;
 
+mod stored;
+
+pub use stored::NotStorable;
+
 /// Most steps of a macro; a key pressed and let go is two.
 pub const MAX_STEPS: usize = 400;
 
