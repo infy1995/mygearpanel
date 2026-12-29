@@ -77,7 +77,7 @@ through one too. The tag comes after the merge.
 2. Update the crate versions in `Cargo.lock` (CI builds with `--locked`):
    `cargo update --workspace`, in the repository. Then run
    `scripts/check.ps1`.
-   Do checks 4 to 6 of [MANUAL_TESTS.md](MANUAL_TESTS.md) with a release build.
+   Do checks 4 to 6 of [Checks by hand](#checks-by-hand) with a release build.
    Checks 1 to 3 need an installed one: do them with a test release (below), or
    right after publishing.
 3. Generate the changelog section from the commits since the last normal
@@ -115,6 +115,36 @@ through one too. The tag comes after the merge.
    `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
    `MyGearPanel-Setup.exe`, sets the notes with the new contributors and, with
    its last request, publishes the release.
+
+## Checks by hand
+
+Run these on Windows 11 with a device that has a battery connected. The list is
+only for what neither a test nor `scripts/ui-check.ps1` can check and a release
+could break for many users. How a new feature or device was tried goes in its
+pull request, not here.
+
+1. **Install an update.** Install a version older than the newest release and
+   change a device setting and a preference. In Settings click "Check for
+   updates", then "Update and restart". MyGearPanel starts again on the Settings
+   page with "MyGearPanel was updated to ..."; the setting and the preference
+   are kept.
+2. **Failed download.** As in check 1, but disconnect the network before you
+   click "Update and restart". The page says "Could not update: ..." with a
+   "Try again" button. Connect the network and click it: the update is installed.
+3. **Start with Windows.** With an installed build, sign out and in. No window
+   opens, the widgets (or the tray icon) appear and the device has its saved
+   settings. Turn off "Start with Windows" in Settings: the entry in Task
+   Manager, Startup apps, disappears.
+4. **Lock, sleep and sign-out.** Lock the computer, then let it sleep and wake
+   it: the devices connect again, and the lights and the display of a keyboard
+   that MyGearPanel controls are back. Change a setting and sign out at once:
+   after the sign-in it is as you left it.
+5. **Scaling.** With the display scaling at 100 % and 150 %, and with two
+   monitors at different scaling, the widgets and the tray icon are sharp and
+   have the right size.
+6. **Taskbar.** With "Automatically hide the taskbar" on, the widgets slide
+   together with the taskbar. With a video in full screen, no widget is on top
+   of it.
 
 ## When the release workflow fails
 

@@ -20,7 +20,7 @@ Start with the row that matches what you want to do.
 | learn how the settings of a Turtle Beach headset are read and changed | [protocols/turtle-beach.md](protocols/turtle-beach.md) |
 | use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
 | look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
-| check the running app before a release, with a script and by hand | [MANUAL_TESTS.md](MANUAL_TESTS.md) |
+| check the running app by hand before a release | [RELEASING.md](RELEASING.md#checks-by-hand) |
 | change the UI | [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements), then [ARCHITECTURE.md](ARCHITECTURE.md) |
 | add a translation or a text | [CONTRIBUTING.md](../CONTRIBUTING.md#translations) |
 | write code that fits the project | [CONTRIBUTING.md](../CONTRIBUTING.md) |

@@ -127,7 +127,6 @@ docs/
   CLI.md                the `mygearpanel-cli` command: every command, exit codes, errors
   ADDING_A_DEVICE.md    the recipe for supporting a new device
   REVIEWING.md          how to review a pull request or your own branch
-  MANUAL_TESTS.md       the script and the checks that need a real desktop
   RELEASING.md          how to publish a release
   protocols/            protocol research (layout: protocols/README.md)
     README.md           rules and templates
@@ -569,7 +568,7 @@ that fits our architecture.
   mouse and keyboard and checks what is shown and the effects asked for.
 - What needs a real desktop (taskbar, tray icon, windows) is a case in the
   optional `scripts/ui-check.ps1`: a new case is one `Add-Case` block there.
-  How to run it: [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md).
+  How to run it: the comment at the top of the script.
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.
