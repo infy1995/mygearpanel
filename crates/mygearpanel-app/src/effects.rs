@@ -31,7 +31,7 @@ pub use music::Bars;
 use patterns::{Aurora, Burst, fire_at};
 
 /// A full turn, and a share of 100 %.
-const WHOLE: u32 = 1 << 16;
+pub(crate) const WHOLE: u32 = 1 << 16;
 
 /// How much of the user's colors is left at the darkest moment of a breath,
 /// as a part of [`WHOLE`]. Never dark, so the keys stay readable.
@@ -1401,7 +1401,7 @@ fn keys_across(rows: &[&'static [KeyboardPart]]) -> Vec<&'static KeyboardPart> {
 }
 
 /// Returns where the middle of `part` is, from the left and from the top.
-fn middle_of(part: &KeyboardPart) -> (u32, u32) {
+pub(crate) fn middle_of(part: &KeyboardPart) -> (u32, u32) {
     let place = part.place;
     let middle = |start: u16, size: u16| u32::from(start) + u32::from(size) / 2;
     (middle(place.x, place.width), middle(place.y, place.height))
@@ -1487,7 +1487,7 @@ fn soften(share: u32) -> u32 {
 }
 
 /// Returns `from` with `share` of `to` in it.
-fn blend(from: RgbColor, to: RgbColor, share: u32) -> RgbColor {
+pub(crate) fn blend(from: RgbColor, to: RgbColor, share: u32) -> RgbColor {
     let share = share.min(WHOLE);
     let channel = |from: u8, to: u8| {
         let sum = u32::from(from) * (WHOLE - share) + u32::from(to) * share;

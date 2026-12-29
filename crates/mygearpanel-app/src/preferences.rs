@@ -8,6 +8,7 @@
 //! start_with_windows = true
 //! taskbar.046d:40a9 = false
 //! last_colors = #1ec8ff #7a00ff
+//! gradient = across 0:#ffdc3c 100:#aa0014
 //! ```
 //!
 //! The first profile of a keyboard that MyGearPanel controls has the lines
@@ -19,7 +20,8 @@
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
 //! another level than usual, `charged.<vid:pid> = 80` (or `off`) only for those
 //! of which the user is not told when they are full. `last_colors` are the colors that the user chose
-//! last, newest first. Blank lines and `#` comments are skipped; any other line this
+//! last, newest first; `gradient` is the blend of colors used last
+//! ([`crate::gradient`]). Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
@@ -40,6 +42,7 @@ use crate::color_card::is_ready_color;
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
+use crate::gradient::Gradient;
 use crate::indicators::Indicators;
 use crate::key_actions::KeyAction;
 use crate::oled::{OledConfig, OledInterval, OledMetric};
@@ -54,6 +57,7 @@ const CHARGED_PREFIX: &str = "charged.";
 const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
 const LAST_COLORS_KEY: &str = "last_colors";
+const GRADIENT_KEY: &str = "gradient";
 
 /// How many of the colors used last are kept.
 const MAX_LAST_COLORS: usize = 7;
@@ -96,6 +100,8 @@ pub struct Preferences {
     /// The colors used last, newest first ([`remember_color`]); one list for
     /// all devices.
     pub last_colors: Vec<RgbColor>,
+    /// The blend of colors used last; one for all devices.
+    pub gradient: Gradient,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -122,6 +128,7 @@ impl fmt::Debug for Preferences {
             oled,
             control,
             last_colors,
+            gradient,
             unknown_lines,
         } = self;
         f.debug_struct("Preferences")
@@ -133,6 +140,7 @@ impl fmt::Debug for Preferences {
             .field("oled", oled)
             .field("control", control)
             .field("last_colors", last_colors)
+            .field("gradient", gradient)
             .field("unknown_lines", &unknown_lines.len())
             .finish()
     }
@@ -149,6 +157,7 @@ impl Default for Preferences {
             oled: BTreeMap::new(),
             control: BTreeMap::new(),
             last_colors: Vec::new(),
+            gradient: Gradient::default(),
             unknown_lines: Vec::new(),
         }
     }
@@ -243,6 +252,13 @@ impl Preferences {
         }
         if key == LAST_COLORS_KEY {
             self.last_colors = parse_last_colors(value);
+            return true;
+        }
+        if key == GRADIENT_KEY {
+            let Ok(gradient) = value.parse() else {
+                return false;
+            };
+            self.gradient = gradient;
             return true;
         }
         if let Some(device) = key.strip_prefix(LOW_BATTERY_PREFIX) {
@@ -375,6 +391,9 @@ impl Preferences {
         if !self.last_colors.is_empty() {
             let colors: Vec<String> = self.last_colors.iter().map(ToString::to_string).collect();
             let _ = writeln!(text, "{LAST_COLORS_KEY} = {}", colors.join(" "));
+        }
+        if self.gradient != Gradient::default() {
+            let _ = writeln!(text, "{GRADIENT_KEY} = {}", self.gradient);
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -884,6 +903,29 @@ mod tests {
         }
 
         assert_eq!(colors, []);
+    }
+
+    #[test]
+    fn gradient_used_last_round_trips_and_a_bad_one_is_kept_as_a_line() {
+        let mut preferences = Preferences::default();
+        assert!(!preferences.to_text().contains("gradient"));
+        let text = "gradient = down 0:#ffdc3c 100:#aa0014\n";
+        preferences.gradient = "down 0:#ffdc3c 100:#aa0014".parse().unwrap();
+        assert!(preferences.to_text().contains(text));
+        assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
+
+        let bad = "gradient = across 0:#ffdc3c\n";
+        let preferences = Preferences::parse(bad);
+        assert_eq!(preferences.gradient, Gradient::default());
+        assert!(preferences.to_text().contains(bad));
+
+        // The bad line is written after the good one, and does not take its place.
+        let preferences = Preferences::parse(&format!("{text}{bad}"));
+        assert_eq!(
+            preferences.gradient.to_string(),
+            "down 0:#ffdc3c 100:#aa0014"
+        );
+        assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
     }
 
     #[test]

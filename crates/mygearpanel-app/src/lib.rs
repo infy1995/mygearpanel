@@ -66,6 +66,7 @@ pub mod data_file;
 pub mod devices;
 pub mod effects;
 pub mod gallery;
+pub mod gradient;
 mod headset_page;
 pub mod indicators;
 pub mod key_actions;
