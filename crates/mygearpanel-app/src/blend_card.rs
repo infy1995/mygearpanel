@@ -10,23 +10,22 @@ use std::sync::Arc;
 
 use mygearpanel_core::{KeyboardLayout, PartId, RgbColor};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{
-    BarChange, Button, Choices, GradientBar, GradientStop, Picking, Tile, Tiles,
-};
-use mygearpanel_ui::{Element, Space};
+use mygearpanel_ui::widget::{BarChange, Button, Choices, GradientBar, GradientStop, Picking};
+use mygearpanel_ui::{Color, Element, Length, Space};
 
 use crate::app::{self, Effect, Model, Msg};
 use crate::color_card::{ColorCard, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
-use crate::part_colors::color_spread;
+use crate::part_colors::{color_spread, picked_head_end};
 use crate::selection::StepsOf;
-use crate::setting_rows::{HeldKey, titled_row};
+use crate::setting_rows::{HeldKey, muted, named_row, titled_row};
 use crate::stored_light_page::key_colors_layout;
 
-/// How many colors the picture of a theme has.
-const THEME_COLORS: u8 = 16;
+/// How many columns and rows of colors a small picture of a blend has. Both are odd, so one
+/// is in the middle, and twice as many columns, as it is twice as wide.
+const PICTURE: (u8, u8) = (21, 11);
 
 /// What the keys are filled with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +103,7 @@ fn changed(gradient: &Gradient, chosen: usize, change: BlendChange) -> Option<(G
 
 /// Changes `model` for `msg`.
 pub(crate) fn update(model: &mut Model, msg: FillMsg) -> Effect {
+    model.takes_color = None;
     match msg {
         FillMsg::Show(fill) => {
             model.blend.fill = Some(fill);
@@ -289,6 +289,23 @@ impl<'a> KeysCard<'a> {
         Some(parts.map(|part| (part, color)).collect())
     }
 
+    /// Returns what stands at the end of the first line of the card: what the colors are for,
+    /// or what the user is asked for.
+    pub fn head_end(
+        &self,
+        layout: &KeyboardLayout,
+        has_several_colors: bool,
+        strings: &Strings,
+    ) -> Vec<Element<Msg>> {
+        if self.one_color.from_key == Some(true) {
+            return vec![muted(strings.take_color_hint)];
+        }
+        let picked = self.one_color.target.place.keys();
+        picked.map_or(Vec::new(), |picked| {
+            picked_head_end(layout, picked, has_several_colors, strings)
+        })
+    }
+
     /// Returns the message for `change`.
     fn msg(&self, change: BlendChange) -> Msg {
         Msg::Fill(FillMsg::Blend {
@@ -307,10 +324,11 @@ impl<'a> KeysCard<'a> {
         ];
         let at = fills.iter().position(|&(_, one)| one == fill);
         let fills = fills.map(|(name, fill)| (name.to_owned(), Msg::Fill(FillMsg::Show(fill))));
-        let mut head = vec![Choices::new(fills, at.unwrap_or_default()).into()];
+        let fills = Choices::new(fills, at.unwrap_or_default());
+        let fills = named_row(strings.fill, fills.into());
         if fill == KeysFill::OneColor {
             let rows = self.one_color.groups(brightness, strings);
-            return Element::column(vec![titled_row(head), rows]).spacing(Space::M);
+            return Element::column(vec![fills, rows]).spacing(Space::M);
         }
         let chosen = self.edit.chosen_of(self.gradient);
         let button = |name: &str, change| {
@@ -324,16 +342,21 @@ impl<'a> KeysCard<'a> {
             // On every keyboard: a held key would add all colors there can be.
             Element::from(button).once_per_press()
         };
-        head.push(Element::spacer());
-        head.push(button(strings.blend_add, BlendChange::Add));
-        head.push(button(strings.blend_remove, BlendChange::Remove).leaves_focus_near());
-        // Across the whole card: the names of the themes need that room.
+        let chosen_card = self.chosen_card();
+        let buttons = titled_row(vec![
+            button(strings.blend_add, BlendChange::Add),
+            // With two colors left it is off, and the one before it is not.
+            button(strings.blend_remove, BlendChange::Remove).leaves_focus_near(),
+        ]);
+        // The bar stands by the field that changes its chosen color, and is as long as it can
+        // be.
+        let bar = Element::column(vec![named_row(strings.effect_colors, buttons), self.bar()]);
         let rows = vec![
-            titled_row(head),
-            self.bar(),
-            self.themes(strings),
-            self.directions(strings),
-            self.chosen_card().groups(brightness, strings),
+            fills,
+            named_row(strings.themes, self.themes(strings)),
+            named_row(strings.effect_direction, self.directions(strings)),
+            bar.spacing(Space::S),
+            chosen_card.groups(brightness, strings),
         ];
         Element::column(rows)
             .key(&self.one_color.target)
@@ -374,37 +397,54 @@ impl<'a> KeysCard<'a> {
         .into()
     }
 
-    /// Returns the tiles of the themes. One is marked while the keys show it.
+    /// Returns the choice of a theme. One is marked while the keys show it.
     fn themes(&self, strings: &Strings) -> Element<Msg> {
         let direction = self.gradient.direction();
-        let tiles = GradientTheme::ALL.map(|theme| {
-            let sample = theme.gradient(direction).sample(THEME_COLORS);
-            let sample = sample.into_iter().map(ui_color).collect();
-            let tile = Tile::colors(sample, theme_name(theme, strings));
-            (tile, self.msg(BlendChange::Theme(theme)))
+        let themes = GradientTheme::ALL.map(|theme| {
+            let gradient = theme.gradient(direction);
+            let picture = gradient.directed(GradientDirection::Across);
+            let is_shown = theme.gradient(direction) == *self.gradient;
+            let name = theme_name(theme, strings);
+            (name, picture, BlendChange::Theme(theme), is_shown)
         });
-        let mut themes = GradientTheme::ALL.into_iter();
-        let chosen = themes.position(|theme| theme.gradient(direction) == *self.gradient);
-        let chosen = chosen.filter(|_| self.shown.in_keys);
-        let columns = tiles.len();
-        let tiles = Tiles::new(tiles, columns, chosen.unwrap_or(usize::MAX));
-        let tiles = tiles.enabled(self.one_color.enabled);
-        self.one_color.held.tiles(tiles).into()
+        self.choice(themes)
     }
 
     /// Returns the choice of the direction. One is marked while the keys show it.
     fn directions(&self, strings: &Strings) -> Element<Msg> {
-        let options = GradientDirection::ALL.map(|direction| {
-            let name = direction_name(direction, strings).to_owned();
-            (name, self.msg(BlendChange::Direction(direction)))
+        let directions = GradientDirection::ALL.map(|direction| {
+            let picture = self.gradient.clone().directed(direction);
+            let is_shown = direction == self.gradient.direction();
+            let name = direction_name(direction, strings);
+            (name, picture, BlendChange::Direction(direction), is_shown)
         });
-        let mut all = GradientDirection::ALL.into_iter();
-        let chosen = all.position(|direction| direction == self.gradient.direction());
-        let chosen = chosen.filter(|_| self.shown.in_keys);
-        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
-        let choices = choices.enabled(self.one_color.enabled);
-        self.one_color.held.choices(choices).into()
+        self.choice(directions)
     }
+
+    /// Returns buttons with a name, a picture of a blend, what changes with a click, and
+    /// whether it is that of the blend now.
+    fn choice<const COUNT: usize>(
+        &self,
+        options: [(&str, Gradient, BlendChange, bool); COUNT],
+    ) -> Element<Msg> {
+        let chosen = options.iter().position(|(.., is_shown)| *is_shown);
+        let chosen = chosen.filter(|_| self.shown.in_keys);
+        let samples = options
+            .each_ref()
+            .map(|(_, gradient, ..)| picture(gradient));
+        let options = options.map(|(name, _, change, _)| (name.to_owned(), self.msg(change)));
+        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
+        let choices = choices.samples(samples).enabled(self.one_color.enabled);
+        Element::from(self.one_color.held.choices(choices)).width(Length::Fill)
+    }
+}
+
+/// Returns the colors of a small picture of `gradient`.
+fn picture(gradient: &Gradient) -> Vec<Vec<Color>> {
+    let (columns, rows) = PICTURE;
+    let rows = gradient.picture(columns, rows).into_iter();
+    rows.map(|row| row.into_iter().map(ui_color).collect())
+        .collect()
 }
 
 const fn theme_name(theme: GradientTheme, strings: &Strings) -> &'static str {

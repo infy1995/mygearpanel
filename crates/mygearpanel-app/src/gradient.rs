@@ -207,6 +207,25 @@ impl Gradient {
                 (part.id, (f64::from(x), f64::from(y)))
             })
             .collect();
+        self.over(&middles).into_iter().collect()
+    }
+
+    /// Returns the colors of a small keyboard with `rows` rows of `columns` keys, for a
+    /// picture of the direction.
+    #[must_use]
+    pub fn picture(&self, columns: u8, rows: u8) -> Vec<Vec<RgbColor>> {
+        // Like on a keyboard, where a letter key is 100 wide.
+        let middle = |index: u8| f64::from(index) * 100.0;
+        let keys = |row| (0..columns).map(move |column| (row, (middle(column), middle(row))));
+        let keys: Vec<_> = (0..rows).flat_map(keys).collect();
+        let colors = self.over(&keys);
+        let rows = colors.chunks(usize::from(columns.max(1)));
+        rows.map(|row| row.iter().map(|&(_, color)| color).collect())
+            .collect()
+    }
+
+    /// Returns the color of each of the keys with these middles.
+    fn over<Key: Copy>(&self, middles: &[(Key, (f64, f64))]) -> Vec<(Key, RgbColor)> {
         let box_ends = |of: fn(&(f64, f64)) -> f64| ends(middles.iter().map(|(_, at)| of(at)));
         let (left, right) = box_ends(|at| at.0);
         let (top, bottom) = box_ends(|at| at.1);
@@ -348,6 +367,26 @@ mod tests {
         let colors = from_red_to_blue(direction).colors(&ALU104_LAYOUT, &[W, A, S, D].into());
         assert_eq!(colors.len(), 4);
         [W, A, S, D].map(|part| colors[&part])
+    }
+
+    #[test]
+    fn picture_shows_the_direction() {
+        let across = GradientTheme::Neon.gradient(GradientDirection::Across);
+        let rows = across.picture(13, 5);
+        assert_eq!((rows.len(), rows[0].len()), (5, 13));
+        assert_eq!(rows[0], across.sample(13));
+        assert!(rows.iter().all(|row| *row == rows[0]));
+
+        let down = across.directed(GradientDirection::Down).picture(13, 5);
+        assert!(
+            down.iter()
+                .all(|row| row.iter().all(|color| *color == row[0]))
+        );
+        assert_ne!(down[0], down[4]);
+        let middle = GradientTheme::Neon.gradient(GradientDirection::FromMiddle);
+        let rows = middle.picture(13, 5);
+        assert_eq!(rows[2][6], middle.stops()[0].1);
+        assert_eq!(rows[0][0], middle.stops()[2].1);
     }
 
     #[test]

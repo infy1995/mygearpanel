@@ -34,7 +34,7 @@ use crate::keyboard_page::{
     plain_drawing_card, settings_notice, ui_color,
 };
 use crate::light_preview::{stored_picture, stored_preview};
-use crate::part_colors::{PickingCard, picked_head_end, views_head};
+use crate::part_colors::{PickingCard, views_head};
 use crate::selection::Selection;
 use crate::setting_rows::{
     HeldKey, PercentSteps, device_page, named_row, row_groups, stepped_percent_row, titled_row,
@@ -312,6 +312,7 @@ pub(crate) fn stored_light_tab(
         last_colors: tab.last_colors,
         gradient: tab.gradient,
         blend: tab.blend,
+        takes_color: tab.takes_color,
         strings,
     };
     let notice = if page.can_change {
@@ -332,6 +333,10 @@ pub(crate) fn stored_light_tab(
 
 /// What every part of the tab needs.
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 struct Page<'a> {
     key: DeviceKey,
     layout: Option<&'static KeyboardLayout>,
@@ -353,19 +358,26 @@ struct Page<'a> {
     gradient: &'a Gradient,
     /// Where the user is on it.
     blend: &'a BlendEdit,
+    /// Whether the next click on the drawing takes the color of a key.
+    takes_color: bool,
     strings: &'static Strings,
+}
+
+/// Tells whether the page shows the controls of the colors of single keys: those the user
+/// asked for, else those of the stored effect `light`, on or off.
+pub(crate) fn has_colors_in_view(light: Option<ShownLight>, asked: Option<LightsView>) -> bool {
+    match asked {
+        Some(view) => view == LightsView::Colors,
+        None => light.is_some_and(|shown| shown.light.effect == Some(StoredEffect::KeyColors)),
+    }
 }
 
 impl<'a> Page<'a> {
     /// Returns the colors of single keys if the page shows their controls: those the
     /// user asked for, else those of the stored effect, on or off.
     fn colors_in_view(self, shown: Option<ShownLight>) -> Option<&'a KeysState<'a>> {
-        let has_colors =
-            shown.is_some_and(|shown| shown.light.effect == Some(StoredEffect::KeyColors));
-        self.keys.filter(|keys| match keys.shown {
-            Some(view) => view == LightsView::Colors,
-            None => has_colors,
-        })
+        self.keys
+            .filter(|keys| has_colors_in_view(shown, keys.shown))
     }
 
     /// Returns what the user should know about a light that the keyboard does not
@@ -452,6 +464,7 @@ impl<'a> Page<'a> {
             pick: self.pick,
             enabled: self.can_change && known.is_some(),
             held: HeldKey::MovesOnce,
+            from_key: Some(self.takes_color),
         };
         let none = BlendShown {
             in_keys: false,
@@ -484,7 +497,7 @@ impl<'a> Page<'a> {
         let colors = keys.colors.as_ref();
         let has_several =
             colors.is_some_and(|colors| colors.common(picked).is_none()) && !card.shown.in_keys;
-        let end = picked_head_end(keys.layout, picked, has_several, strings);
+        let end = card.head_end(keys.layout, has_several, strings);
         let brightness = shown.map(|shown| self.brightness_row(shown));
         Card::new()
             .child(views_head(STORED_VIEWS, LightsView::Colors, end, strings))
@@ -511,6 +524,7 @@ impl<'a> Page<'a> {
             pick: self.pick,
             enabled: self.can_change,
             held: HeldKey::MovesOnce,
+            from_key: None,
         }
     }
 
@@ -570,6 +584,7 @@ impl<'a> Page<'a> {
             map,
             selection: keys.selection,
             shows_undo: in_view && keys.selection.can_undo(),
+            takes_color: self.takes_color,
             enabled: self.can_change && keys.colors.is_some() && shown.is_some(),
             help: self.help,
         };

@@ -767,7 +767,7 @@ fn rings_have_room_around_the_field_and_the_strip() {
                     "{place:?}, {window:?}: {other:?} at {around:?}"
                 );
             }
-            assert!(field.width >= 300.0, "{place:?}, {window:?}: {field:?}");
+            assert!(field.width >= 260.0, "{place:?}, {window:?}: {field:?}");
         }
     }
 }

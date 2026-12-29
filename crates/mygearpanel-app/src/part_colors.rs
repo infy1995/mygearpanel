@@ -29,6 +29,8 @@ pub(crate) struct PickingCard<'a> {
     pub selection: &'a Selection,
     /// Whether the last color can be taken back here.
     pub shows_undo: bool,
+    /// Whether the next click takes the color of a key.
+    pub takes_color: bool,
     /// Whether parts can be picked now.
     pub enabled: bool,
     /// The explanation that is open.
@@ -42,7 +44,8 @@ impl PickingCard<'_> {
         let map = PickingMap {
             map: self.map,
             cursor: self.selection.cursor(),
-            has_pick: !self.selection.parts().is_empty(),
+            // Escape first gives up taking a color.
+            has_pick: !self.selection.parts().is_empty() && !self.takes_color,
             enabled,
         };
         let map = map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)));

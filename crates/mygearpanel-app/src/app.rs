@@ -29,6 +29,7 @@ use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::blend_card::{self, BlendEdit, FillMsg};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
+use crate::color_from_key;
 use crate::control::{ControlChange, ControlConfig};
 use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
@@ -288,6 +289,8 @@ pub struct Model {
     /// Where the user is on the card for a color. It stays after the color was
     /// sent, because only it knows the hue of black.
     pub color_pick: Option<ColorPick>,
+    /// What the color of the next key that the user clicks on the drawing is for.
+    pub takes_color: Option<ColorTarget>,
     /// Where the user is on the blend of colors over the keys.
     pub blend: BlendEdit,
     /// The keyboard and the effect in view whose samples ended, because the user
@@ -448,6 +451,8 @@ pub enum Msg {
         /// Whether the user drags, is done or gave up.
         how: Picking,
     },
+    /// The next click on the drawing takes the color of a key for this; `None` ends that.
+    TakeColor(Option<ColorTarget>),
     /// The user changes what fills the keys: one color or a blend.
     Fill(FillMsg),
     /// The user chose which color of an effect with two to change.
@@ -747,6 +752,7 @@ pub enum HelpTopic {
 pub fn update(model: &mut Model, msg: Msg) -> Effect {
     let effect = change(model, msg);
     forget_pressed_keys(model);
+    color_from_key::follow(model);
     key_recording::follow(model);
     effect
 }
@@ -792,6 +798,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChooseLight(device, light) => choose_light(model, device, light),
         Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
         Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
+        Msg::TakeColor(target) => color_from_key::ask(model, target),
         Msg::Fill(msg) => blend_card::update(model, msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
@@ -1127,6 +1134,7 @@ const fn close_what_is_open(model: &mut Model) {
 fn forget_color(model: &mut Model) {
     model.color_slot = 0;
     model.color_pick = None;
+    model.takes_color = None;
     model.blend = BlendEdit::default();
 }
 
@@ -1934,7 +1942,7 @@ fn change_key_colors(
 
 /// Returns the colors of the keys and the light that the page of `device` shows, if
 /// it stores such colors and they can be changed now.
-fn changeable_keys(model: &Model, device: DeviceKey) -> Option<(ShownKeys, ShownLight)> {
+pub(crate) fn changeable_keys(model: &Model, device: DeviceKey) -> Option<(ShownKeys, ShownLight)> {
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == device && view.can_change())?;
     Some((shown_keys(model, view)?, shown_light(model, view)?))
@@ -1963,7 +1971,14 @@ const fn choose_color_slot(model: &mut Model, slot: usize) -> Effect {
 
 /// Follows the user on the card for the color of `target`: `color` is only shown
 /// while the user drags and goes to the device once, unless it has that color.
-fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picking) -> Effect {
+pub(crate) fn pick_color(
+    model: &mut Model,
+    target: &ColorTarget,
+    color: Picked,
+    how: Picking,
+) -> Effect {
+    // The color is there.
+    model.takes_color = None;
     let Some(current) = current_color(model, target) else {
         model.color_pick = None;
         return Effect::None;
@@ -2099,7 +2114,7 @@ fn active_profile(model: &Model, device: DeviceKey) -> usize {
 }
 
 /// Returns the light that the page of `view` shows, if the keyboard stores one.
-fn shown_light(model: &Model, view: &DeviceView) -> Option<ShownLight> {
+pub(crate) fn shown_light(model: &Model, view: &DeviceView) -> Option<ShownLight> {
     let effects = stored_light_page::stored_effects(view)?;
     let light = shown_stored_light(model, view)?;
     Some(ShownLight::new(light, effects))
@@ -2410,6 +2425,9 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
     let Some(layout) = controlled.or_else(|| stored_light_page::key_colors_layout(view)) else {
         return Effect::None;
     };
+    if let Some(effect) = color_from_key::click(model, layout, msg) {
+        return effect;
+    }
     match msg {
         DrawingMsg::Pick(pick) => {
             // A part is picked to give it a color.
@@ -2929,7 +2947,7 @@ fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
 }
 
 /// Returns the tab that is open on the page of the selected device.
-fn open_tab(model: &Model) -> Option<DeviceTab> {
+pub(crate) fn open_tab(model: &Model) -> Option<DeviceTab> {
     let view = model.device_views.get(model.selected_device)?;
     device_tabs(view).get(model.selected_tab).copied()
 }
@@ -3148,6 +3166,9 @@ fn main_page(model: &Model) -> Element<Msg> {
     };
     let page = shell(model, sections, width);
     let is_choosing = model.pair_pick.new_pair().is_some();
+    if model.takes_color.is_some() {
+        return page.on_escape(Msg::TakeColor(None));
+    }
     if is_choosing && open_tab(model) == Some(DeviceTab::SnapTap) {
         return page.on_escape(Msg::Pairs(PairsMsg::GiveUp));
     }
@@ -3161,7 +3182,10 @@ const fn text_page_width(theme: &Theme, _room: Size) -> f32 {
 
 /// Returns what the page shows of the lights of the selected keyboard, which
 /// `control` is for.
-fn controlled_lights<'a>(model: &'a Model, control: &'a ControlConfig) -> ControlledLights<'a> {
+pub(crate) fn controlled_lights<'a>(
+    model: &'a Model,
+    control: &'a ControlConfig,
+) -> ControlledLights<'a> {
     let presses = match &model.lights_picture {
         Some(picture) => Presses::Real(picture),
         None if model.pressed_effect.is_some() => Presses::Over,
@@ -3223,6 +3247,7 @@ fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page:
         last_colors: &model.preferences.last_colors,
         gradient: &model.preferences.gradient,
         blend: &model.blend,
+        takes_color: model.takes_color.is_some(),
     }
 }
 

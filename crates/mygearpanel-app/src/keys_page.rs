@@ -1090,6 +1090,7 @@ mod tests {
                 let state = TabState {
                     gradient: &Gradient::default(),
                     blend: &BlendEdit::default(),
+                    takes_color: false,
                     app_runs: false,
                     shows_animations: true,
                     help: None,

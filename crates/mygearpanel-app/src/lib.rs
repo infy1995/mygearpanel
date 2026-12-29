@@ -61,6 +61,7 @@ pub mod blend_card;
 mod calendar;
 pub mod charged;
 pub mod color_card;
+mod color_from_key;
 pub mod control;
 mod controlled_keys;
 pub mod crash_log;

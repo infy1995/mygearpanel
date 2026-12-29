@@ -154,7 +154,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `start-blocked`,
     `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-blend`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
+    `keyboard-usual`, `keyboard-blend`, `keyboard-take-color`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
     `keyboard-macro-times`,

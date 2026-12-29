@@ -11,13 +11,13 @@ use mygearpanel_core::{PartId, RgbColor};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    ColorField, ColorStrip, ColorSwatch, HexField, Label, NumberField, Picking,
+    Button, ColorField, ColorStrip, ColorSwatch, HexField, Label, NumberField, Picking,
 };
 use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
-use crate::setting_rows::{HeldKey, named_row, row_groups, titled_row};
+use crate::setting_rows::{HeldKey, centered, named_row, row_groups, titled_row};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -77,6 +77,14 @@ pub enum ColorPlace {
 }
 
 impl ColorPlace {
+    /// Returns the keys that a blend is over; anything else as it is.
+    pub(crate) fn over_keys(&self) -> &Self {
+        match self {
+            Self::Blend(keys, _) => keys,
+            other => other,
+        }
+    }
+
     /// Returns the keys that it is for, none for all; `None` if it is not about single
     /// keys.
     pub(crate) fn keys(&self) -> Option<&BTreeSet<PartId>> {
@@ -218,6 +226,9 @@ pub(crate) struct ColorCard<'a> {
     pub enabled: bool,
     /// What a held key does.
     pub held: HeldKey,
+    /// Whether the user is asked for a key whose color it gets; `None` where there are
+    /// no keys with colors.
+    pub from_key: Option<bool>,
 }
 
 impl ColorCard<'_> {
@@ -236,7 +247,7 @@ impl ColorCard<'_> {
     }
 
     /// Returns the field, the strip beside it and the color as numbers.
-    pub fn picker(&self) -> Element<Msg> {
+    pub fn picker(&self, strings: &Strings) -> Element<Msg> {
         let start = self.current.start;
         let pick = self.pick.filter(|pick| pick.is_for(&self.target));
         let hsv = pick.map_or_else(
@@ -261,21 +272,24 @@ impl ColorCard<'_> {
         Element::row(vec![
             field.on_pick(on_pick()).into(),
             strip.on_pick(on_pick()).into(),
-            self.numbers(self.preview().unwrap_or(start)),
+            self.numbers(self.preview().unwrap_or(start), strings),
         ])
         .key(&self.target)
         .spacing(Space::M)
         .align(Align::Stretch)
     }
 
-    /// Returns a sample of `color` with its code, and its red, green and blue part
-    /// in lines that are spread over the height of the field.
-    fn numbers(&self, color: RgbColor) -> Element<Msg> {
+    /// Returns a big sample of `color`, its code, and its red, green and blue part, as
+    /// tall as the field.
+    fn numbers(&self, color: RgbColor, strings: &Strings) -> Element<Msg> {
         let sample = if self.enabled {
             ColorSwatch::sample(ui_color(color))
         } else {
             ColorSwatch::new(ui_color(color))
         };
+        let sample = Element::from(sample)
+            .width(Length::Fill)
+            .height(Length::Fill);
         let target = self.target.clone();
         let code = HexField::new(ui_color(color))
             .enabled(self.enabled)
@@ -286,16 +300,34 @@ impl ColorCard<'_> {
                     how: Picking::Released,
                 })
             });
-        let mut lines = vec![titled_row(vec![sample.into(), code.into()])];
-        for (at, name) in CHANNELS.into_iter().enumerate() {
-            let label = Element::from(Label::new(name).role(TextRole::Muted));
+        let mut line = vec![Element::from(code).width(Length::Fill)];
+        line.extend(
+            self.from_key
+                .map(|is_asked| self.key_button(is_asked, strings)),
+        );
+        let channels = CHANNELS.into_iter().enumerate().map(|(at, name)| {
+            let name = Label::new(name).role(TextRole::Muted);
             let field = Element::from(self.channel(color, at)).width(Length::Fill);
-            // As wide as the sample above, so the boxes stand below each other.
-            let label = label.width_from_theme(|theme| theme.metrics.control_height);
-            lines.push(Element::spacer());
-            lines.push(titled_row(vec![label, field]).key(name));
+            let column = Element::column(vec![centered(vec![name.into()]), field]);
+            column.spacing(Space::Xs).key(at).width(Length::Fill)
+        });
+        let channels = Element::row(channels.collect()).spacing(Space::S);
+        Element::column(vec![sample, titled_row(line), channels]).spacing(Space::S)
+    }
+
+    /// Returns the button that takes the color of a key on the drawing, or ends that.
+    fn key_button(&self, is_asked: bool, strings: &Strings) -> Element<Msg> {
+        let (button, target) = if is_asked {
+            (Button::primary(strings.take_color), None)
+        } else {
+            let button = Button::secondary(strings.take_color);
+            (button, Some(self.target.clone()))
+        };
+        if self.enabled {
+            button.on_click(Msg::TakeColor(target)).into()
+        } else {
+            button.into()
         }
-        Element::column(lines)
     }
 
     /// Returns the field for the part `at` of `color`: 0 is red, 1 green, 2 blue.
@@ -360,7 +392,7 @@ impl ColorCard<'_> {
 
     /// Returns all rows of the card.
     pub fn rows(&self, strings: &Strings) -> Vec<Element<Msg>> {
-        let mut rows = vec![self.picker()];
+        let mut rows = vec![self.picker(strings)];
         rows.extend(self.swatches(strings));
         rows
     }
@@ -370,6 +402,6 @@ impl ColorCard<'_> {
     /// first color used last.
     pub fn groups(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
         let rows = brightness.into_iter().chain(self.swatches(strings));
-        row_groups(vec![vec![self.picker()], rows.collect()])
+        row_groups(vec![vec![self.picker(strings)], rows.collect()])
     }
 }

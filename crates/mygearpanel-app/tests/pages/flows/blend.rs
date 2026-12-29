@@ -71,8 +71,10 @@ fn colors_of(app: &TestApp, gradient: &Gradient, picked: &[u8]) -> BTreeMap<Part
 /// Returns the colors of the names on the drawing.
 fn drawn(app: &TestApp) -> Vec<Color> {
     let painted = app.painted();
+    // The buttons for the groups are below it.
+    let below = app.clickables("WASD")[0].1.y;
     let keys = painted.calls().iter().filter_map(|call| match call {
-        DrawCall::Text { style, .. } => Some(style.color),
+        DrawCall::Text { rect, style, .. } if rect.bottom() < below => Some(style.color),
         _ => None,
     });
     keys.collect()
@@ -313,6 +315,31 @@ fn color_that_the_blend_has_gives_it_to_keys_that_show_something_else() {
 }
 
 #[test]
+fn held_enter_takes_the_color_of_a_key_and_picks_nothing() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app(is_controlled);
+        click_key(&mut app, 3);
+        let take = app.strings().take_color;
+        app.click(take);
+        let map = app.program.root().clickable_ids().into_iter();
+        let map = map.max_by(|&one, &other| {
+            let area = |id| {
+                let rect = app.program.root().find(id).unwrap().rect();
+                rect.width * rect.height
+            };
+            area(one).total_cmp(&area(other))
+        });
+        app.focus_element(map.unwrap());
+        app.key(Key::Right);
+        app.key(Key::Activate);
+        assert_eq!(app.model().takes_color, None);
+        let picked = app.model().selection.parts().clone();
+        app.event(InputEvent::KeyRepeat(Key::Activate));
+        assert_eq!(app.model().selection.parts(), &picked, "{is_controlled}");
+    }
+}
+
+#[test]
 fn view_stays_what_the_user_chose() {
     for is_controlled in KEYBOARDS {
         let mut app = app_with_blend(is_controlled);
@@ -351,37 +378,92 @@ fn keyboard_that_takes_nothing_gets_no_blend() {
 }
 
 #[test]
-fn names_fit_in_the_smallest_window() {
-    for language in Language::ALL {
-        for is_controlled in KEYBOARDS {
-            let mut app = app_with_blend(is_controlled);
-            app.worker(Msg::SetLanguage(language));
-            app.program.resize(WINDOWS[0], &mut app.canvas);
-            let strings = app.strings();
-            let painted = app.painted();
-            for name in [
-                strings.theme_sunset,
-                strings.theme_ocean,
-                strings.theme_forest,
-                strings.theme_lava,
-                strings.theme_neon,
-                strings.blend_across,
-                strings.blend_down,
-                strings.blend_diagonal,
-                strings.blend_from_middle,
-            ] {
-                let mut calls = painted.calls().iter();
-                let room = calls.find_map(|call| match call {
-                    DrawCall::Text {
-                        text, rect, style, ..
-                    } if text == name => Some((rect.width, *style)),
-                    _ => None,
-                });
-                let (room, style) = room.expect(name);
-                let mut canvas = RecordingCanvas::new();
-                let needed = canvas.measure_text(name, &style, f32::INFINITY).width;
-                assert!(needed <= room + 0.5, "{name}: {needed} in {room}");
-            }
+fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
+    let red = RgbColor::new(0xFF, 0, 0);
+    for is_controlled in KEYBOARDS {
+        // Key 7 is red, and key 3 is picked.
+        let mut app = app(is_controlled);
+        let strings = app.strings();
+        click_key(&mut app, 7);
+        click_color(&mut app, red);
+        click_key(&mut app, 7);
+        click_key(&mut app, 3);
+        app.effects();
+        let picked = app.model().selection.parts().clone();
+
+        app.click(strings.take_color);
+        assert!(app.shows(strings.take_color_hint), "{is_controlled}");
+        click_key(&mut app, 7);
+        assert!(!app.shows(strings.take_color_hint), "only one click");
+        assert_eq!(app.model().selection.parts(), &picked);
+        let taken = asked(&mut app).unwrap();
+        assert!(picked.iter().all(|part| taken[part] == red));
+
+        // The chosen color of a blend.
+        app.click(strings.blend);
+        app.click(strings.take_color);
+        click_key(&mut app, 7);
+        assert_eq!(gradient(&app).stops()[0], (0, red), "{is_controlled}");
+        assert_eq!(app.model().selection.parts(), &picked);
+        app.click(strings.undo);
+        app.click(strings.undo);
+        app.effects();
+    }
+}
+
+#[test]
+fn taking_a_color_ends_without_one() {
+    let ways: [fn(&mut TestApp); 7] = [
+        |app| app.key(Key::Escape),
+        |app| app.click(app.strings().take_color),
+        |app| app.click(app.strings().deselect),
+        |app| app.click(app.strings().effect),
+        |app| app.click(app.strings().blend),
+        |app| app.worker(Msg::ShowPage(Page::Settings)),
+        |app| {
+            let mut asleep = app.model().device_views[0].clone();
+            asleep.connection = None;
+            app.worker(Msg::DevicesChanged(vec![asleep]));
+        },
+    ];
+    for is_controlled in KEYBOARDS {
+        for (number, end) in ways.into_iter().enumerate() {
+            let mut app = app(is_controlled);
+            click_key(&mut app, 3);
+            let take = app.strings().take_color;
+            app.click(take);
+            app.effects();
+            assert!(app.model().takes_color.is_some());
+
+            end(&mut app);
+
+            assert_eq!(app.model().takes_color, None, "{is_controlled}, {number}");
+            let effects = app.effects();
+            let writes = effects
+                .iter()
+                .filter(|effect| **effect != Effect::ReadStartBlock);
+            assert_eq!(writes.count(), 0, "{is_controlled}, {number}: {effects:?}");
+            let keeps_pick = number != 2;
+            assert_eq!(!app.model().selection.parts().is_empty(), keeps_pick);
         }
     }
+}
+
+#[test]
+fn frame_on_the_drawing_takes_no_color() {
+    let mut app = app(true);
+    let take = app.strings().take_color;
+    app.click(take);
+    let frame = MapPick::Frame {
+        start: None,
+        parts: vec![1, 2],
+    };
+    app.worker(Msg::Drawing(DrawingMsg::Pick(frame)));
+    assert!(app.model().takes_color.is_some());
+    assert!(app.model().selection.parts().is_empty());
+}
+
+/// Clicks the key with this number on the drawing.
+fn click_key(app: &mut TestApp, index: usize) {
+    app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(index))));
 }

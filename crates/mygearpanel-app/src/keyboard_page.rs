@@ -30,7 +30,7 @@ use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, preview as moving_lights};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::part_colors::{PickingCard, common_color, picked_head_end, views_head};
+use crate::part_colors::{PickingCard, common_color, views_head};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::restore_card::restore_card;
 use crate::scan_codes::scan_code_of;
@@ -77,6 +77,8 @@ pub(crate) struct TabState<'a> {
     pub gradient: &'a Gradient,
     /// Where the user is on it.
     pub blend: &'a BlendEdit,
+    /// Whether the next click on the drawing takes the color of a key.
+    pub takes_color: bool,
 }
 
 /// Color offered when the user first switches from onboard to static lighting.
@@ -308,7 +310,7 @@ impl ControlledLights<'_> {
     }
 
     /// Returns what the color that the user picks on the keyboard is for.
-    fn parts_target(&self, device: DeviceKey) -> ColorTarget {
+    pub fn parts_target(&self, device: DeviceKey) -> ColorTarget {
         let place = ColorPlace::Parts(self.profile, Arc::new(self.selection.parts().clone()));
         ColorTarget { device, place }
     }
@@ -320,7 +322,7 @@ impl ControlledLights<'_> {
     }
 
     /// Returns the controls that the page shows.
-    fn view(&self) -> LightsView {
+    pub fn view(&self) -> LightsView {
         self.shown.unwrap_or(if self.has_effect() {
             LightsView::Effect
         } else {
@@ -778,6 +780,7 @@ fn drawing_card(
         map,
         selection,
         shows_undo: selection.can_undo() && lights.view() == LightsView::Colors,
+        takes_color: state.takes_color,
         enabled,
         help: state.help,
     };
@@ -828,9 +831,7 @@ fn lights_card(
     state: TabState<'_>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let ControlledLights {
-        control, selection, ..
-    } = lights;
+    let ControlledLights { control, .. } = lights;
     let help = state.help;
     let shown = lights.view();
     let indicators = offered_indicators(view, layout).next();
@@ -839,10 +840,9 @@ fn lights_card(
     let views = views.into_iter().chain(indicators);
     let end = match shown {
         LightsView::Colors => {
-            let picked = selection.parts();
             let card = keys_card(view, layout, lights, state);
             let is_mixed = card.one_color.current.selected.is_none() && !card.shown.in_keys;
-            picked_head_end(layout, picked, is_mixed, strings)
+            card.head_end(layout, is_mixed, strings)
         }
         LightsView::Effect => {
             let button = help_button(HelpTopic::Effects, strings.effects_hint, help);
@@ -954,6 +954,7 @@ fn keys_card<'a>(
             pick: tab.pick,
             enabled: view.can_change(),
             held: HeldKey::Repeats,
+            from_key: Some(tab.takes_color),
         },
         gradient: tab.gradient,
         edit: tab.blend,
@@ -1021,6 +1022,7 @@ fn lighting_card(
         pick: tab.pick,
         enabled: view.can_change() && is_static,
         held: HeldKey::Repeats,
+        from_key: None,
     };
     let has_brightness =
         caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
@@ -1046,7 +1048,7 @@ fn lighting_card(
 
     let mut card = Card::new().title(strings.lighting).child(modes);
     if caps.static_color {
-        card = card.child(colors.picker());
+        card = card.child(colors.picker(strings));
     }
     if has_brightness {
         card = card.child(brightness_control(
@@ -1206,6 +1208,7 @@ fn effect_rows(
             pick: state.pick,
             enabled: view.can_change(),
             held: HeldKey::Repeats,
+            from_key: None,
         };
         if shown.len() > 1 {
             let mut shown = shown.to_vec();

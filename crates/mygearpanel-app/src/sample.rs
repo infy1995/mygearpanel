@@ -144,6 +144,8 @@ pub enum SampleState {
     KeyboardUsual,
     /// The keyboard with a blend of colors over all keys.
     KeyboardBlend,
+    /// The same keyboard while a click takes the color of a key for that blend.
+    KeyboardTakeColor,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
     /// The keyboard with keys that glow in one color when they are pressed.
@@ -242,7 +244,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 98] = [
+    pub const ALL: [Self; 99] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -261,6 +263,7 @@ impl SampleState {
         Self::KeyboardControlled,
         Self::KeyboardUsual,
         Self::KeyboardBlend,
+        Self::KeyboardTakeColor,
         Self::KeyboardEffect,
         Self::KeyboardGlow,
         Self::KeyboardEffectHelp,
@@ -365,6 +368,7 @@ impl SampleState {
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardBlend => "keyboard-blend",
+            Self::KeyboardTakeColor => "keyboard-take-color",
             Self::KeyboardEffect => "keyboard-effect",
             Self::KeyboardGlow => "keyboard-glow",
             Self::KeyboardEffectHelp => "keyboard-effect-help",
@@ -513,6 +517,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
         | SampleState::KeyboardBlend
+        | SampleState::KeyboardTakeColor
         | SampleState::KeyboardEffect
         | SampleState::KeyboardGlow
         | SampleState::KeyboardEffectHelp
@@ -633,8 +638,8 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
         SampleState::KeyboardUsual => {}
-        SampleState::KeyboardBlend => {
-            steps.push(blend_over_all(key, ColorPlace::Parts(0, Arc::default())));
+        SampleState::KeyboardBlend | SampleState::KeyboardTakeColor => {
+            steps.extend(blend_steps(key, state));
         }
         SampleState::KeyboardEffect
         | SampleState::KeyboardEffectHelp
@@ -907,6 +912,18 @@ fn effect_step(device: DeviceKey, kind: EffectKind) -> Msg {
         ..LightEffect::default()
     };
     Msg::ChangeControl(device, ControlChange::Effect(effect))
+}
+
+/// Returns the steps to `state`, a blend over all keys of `device`, which MyGearPanel
+/// controls.
+fn blend_steps(device: DeviceKey, state: SampleState) -> Vec<Msg> {
+    let keys = ColorPlace::Parts(0, Arc::default());
+    let mut steps = vec![blend_over_all(device, keys.clone())];
+    if state == SampleState::KeyboardTakeColor {
+        let place = ColorPlace::Blend(Arc::new(keys), 0);
+        steps.push(Msg::TakeColor(Some(ColorTarget { device, place })));
+    }
+    steps
 }
 
 /// Returns the steps to a blend over all keys of a keyboard that stores their colors.
