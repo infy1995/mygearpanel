@@ -15,7 +15,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Steps, Switch, Tile, Tiles, Toggles, card_width_around, wide_tiles_width,
+    PixelScreen, Slider, Steps, Switch, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -27,6 +27,7 @@ use crate::devices::DeviceView;
 use crate::effects::{
     EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors, has_edge_lights,
 };
+use crate::effects_box::{EFFECT_COLUMNS, EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
@@ -46,11 +47,6 @@ use crate::stored_light_page::stored_effects;
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
-
-/// How many tiles of effects stand side by side in the smallest window; twice as
-/// many where there is room. The 16 effects of MyGearPanel fill their last row
-/// either way; those that a keyboard stores may not, as many as it has.
-const EFFECT_COLUMNS: usize = 4;
 
 /// What the indicator of Caps Lock is called, the same in every language.
 const CAPS_LOCK: &str = "Caps Lock";
@@ -81,6 +77,8 @@ pub(crate) struct TabState<'a> {
     pub blend: &'a BlendEdit,
     /// Whether the next click on the drawing takes the color of a key.
     pub takes_color: bool,
+    /// Which effects are in view.
+    pub effect_filter: &'a EffectFilter,
 }
 
 /// Color offered when the user first switches from onboard to static lighting.
@@ -1121,11 +1119,10 @@ fn effect_tiles(
     layout: &'static KeyboardLayout,
     control: &ControlConfig,
     effect: LightEffect,
-    help: Option<HelpTopic>,
+    state: TabState<'_>,
     strings: &Strings,
 ) -> Element<Msg> {
     let key = view.key;
-    let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     let own = control.frame(layout);
     let map = tile_map(layout);
@@ -1133,8 +1130,8 @@ fn effect_tiles(
     let offered = EffectKind::ALL
         .into_iter()
         .filter(|kind| can.typing || !kind.follows_keys());
-    let chosen = offered.clone().position(|kind| kind == effect.kind);
-    let kinds = offered.map(|kind| {
+    let effects = offered.map(|kind| {
+        let name = effect_name(kind, strings);
         let effect = LightEffect { kind, ..effect };
         let scene = Scene {
             layout,
@@ -1154,33 +1151,32 @@ fn effect_tiles(
         }
         let lights = moving_lights(scene, own, |_| {}, true);
         let (drawing, round) = ((map.clone(), layout), scene.even_round());
-        let tile = effect_tile(drawing, lights, round, effect_name(kind, strings));
-        let sign = if kind.follows_keys() {
-            Glyph::KEYBOARD
+        let group = if kind.follows_keys() {
+            EffectGroup::Keys
         } else if kind.follows_sound() {
-            Glyph::MUSIC
+            EffectGroup::Sound
         } else {
-            Glyph::INFO
+            EffectGroup::Own
         };
-        let button = help_button(HelpTopic::Effect(kind), effect_help(kind, strings), help);
-        (tile.help(button.sign(sign)), change(effect))
+        let topic = HelpTopic::Effect(kind);
+        let help = help_button(topic, effect_help(kind, strings), state.help);
+        ShownEffect {
+            name,
+            group,
+            tile: effect_tile(drawing, lights, round, name).help(help.sign(group.sign())),
+            msg: change(effect),
+        }
     });
-    effect_grid(kinds, chosen, enabled, HeldKey::Repeats, strings)
-}
-
-/// Returns `tiles` of effects, each with its message, in the rows that every
-/// keyboard has; `chosen` is the place of the chosen one. `held` says what a held
-/// key does.
-pub(crate) fn effect_grid(
-    tiles: impl Iterator<Item = (Tile<Msg>, Msg)>,
-    chosen: Option<usize>,
-    enabled: bool,
-    held: HeldKey,
-    strings: &Strings,
-) -> Element<Msg> {
-    let tiles = Tiles::new(tiles, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
-    let tiles = held.tiles(tiles.widens().enabled(enabled));
-    Element::from(tiles).key(strings.effect)
+    let effects = effects.collect();
+    let effects_box = EffectsBox {
+        map: Some(map),
+        chosen: Some(effect_name(effect.kind, strings)),
+        filter: state.effect_filter,
+        enabled: view.connection.is_some(),
+        held: HeldKey::Repeats,
+        strings,
+    };
+    effects_box.with(effects)
 }
 
 /// Returns the lighting effects, with `effect` chosen, and only the options
@@ -1197,7 +1193,7 @@ fn effect_rows(
     let key = view.key;
     let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
-    let kinds = effect_tiles(view, layout, control, effect, state.help, strings);
+    let kinds = effect_tiles(view, layout, control, effect, state, strings);
     let choices = |options, selected: Option<usize>| {
         let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
         choices.enabled(enabled).into()
@@ -1326,7 +1322,7 @@ fn edge_row(view: &DeviceView, chosen: EdgeLight, strings: &Strings) -> Element<
     named_row(strings.edge_lights, choices.into())
 }
 
-const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
+pub(crate) const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
     match kind {
         EffectKind::Static => strings.effect_static,
         EffectKind::Breathing => strings.effect_breathing,

@@ -1341,6 +1341,23 @@ pub struct Strings {
     /// Explanation of the signs on the tiles of the lighting effects for a
     /// keyboard that does not report pressed keys (only the note and "i").
     pub effects_lights_hint: &'static str,
+    /// Filter of the lighting effects: every one. Keep the four words of the filter
+    /// short, they share a line with the search.
+    pub effects_all: &'static str,
+    /// That filter: effects that run by themselves or stand still.
+    pub effects_own: &'static str,
+    /// That filter: effects that follow the keys.
+    pub effects_keys: &'static str,
+    /// That filter: effects that follow the sound.
+    pub effects_sound: &'static str,
+    /// In the empty field that finds a lighting effect by its name.
+    pub effects_search: &'static str,
+    /// Button below the first lighting effects that shows all of them; gets their number.
+    pub effects_show_all: fn(usize) -> String,
+    /// The same button while all are shown.
+    pub effects_show_fewer: &'static str,
+    /// In place of the lighting effects when the search finds none.
+    pub effects_none: &'static str,
     /// Lighting effect: single keys dim and come back, or take a color for a while.
     pub effect_stars: &'static str,
     /// Lighting effect: flakes of light fall over the keyboard.

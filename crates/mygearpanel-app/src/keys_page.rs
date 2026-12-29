@@ -1091,6 +1091,7 @@ mod tests {
                     gradient: &Gradient::default(),
                     blend: &BlendEdit::default(),
                     takes_color: false,
+                    effect_filter: &crate::effects_box::EffectFilter::default(),
                     app_runs: false,
                     shows_animations: true,
                     help: None,

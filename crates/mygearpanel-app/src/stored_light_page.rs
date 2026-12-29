@@ -28,10 +28,11 @@ use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{BLACK, ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
+use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::keyboard_page::{
-    DEFAULT_STATIC_COLOR, LightsView, TabState, effect_grid, help_button, lights_map,
-    plain_drawing_card, settings_notice,
+    DEFAULT_STATIC_COLOR, LightsView, TabState, help_button, lights_map, plain_drawing_card,
+    settings_notice,
 };
 use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map};
 use crate::part_colors::{PickingCard, views_head};
@@ -313,6 +314,7 @@ pub(crate) fn stored_light_tab(
         gradient: tab.gradient,
         blend: tab.blend,
         takes_color: tab.takes_color,
+        effect_filter: tab.effect_filter,
         strings,
     };
     let notice = if page.can_change {
@@ -360,6 +362,8 @@ struct Page<'a> {
     blend: &'a BlendEdit,
     /// Whether the next click on the drawing takes the color of a key.
     takes_color: bool,
+    /// Which effects are in view.
+    effect_filter: &'a EffectFilter,
     strings: &'static Strings,
 }
 
@@ -656,9 +660,8 @@ impl<'a> Page<'a> {
         let works = self.can_change && shown.is_some_and(|shown| !shown.asks_for_color());
         let chosen = shown.and_then(|shown| shown.light.effect);
         let shown = shown.unwrap_or(ShownLight::new(NEVER_READ, self.effects));
-        let effects = self.effects.effects;
         let map = self.layout.map(|layout| (tile_map(layout), layout));
-        let tiles = effects.iter().map(|options| {
+        let effects = self.effects.effects.iter().map(|options| {
             let light = shown.with_effect(options);
             let name = effect_name(options.effect, strings);
             let tile = match map.clone() {
@@ -682,19 +685,30 @@ impl<'a> Page<'a> {
                 }
                 None => Tile::new(Glyph::LIGHTING, name),
             };
-            let sign = if options.effect.follows_keys() {
-                Glyph::KEYBOARD
+            let group = if options.effect.follows_keys() {
+                EffectGroup::Keys
             } else {
-                Glyph::INFO
+                EffectGroup::Own
             };
             let topic = HelpTopic::StoredEffect(options.effect);
             let help = help_button(topic, effect_help(options.effect, strings), self.help);
-            (tile.help(help.sign(sign)), self.choose(light))
+            ShownEffect {
+                name,
+                group,
+                tile: tile.help(help.sign(group.sign())),
+                msg: self.choose(light),
+            }
         });
-        let chosen = effects
-            .iter()
-            .position(|options| Some(options.effect) == chosen);
-        effect_grid(tiles, chosen, works, HeldKey::MovesOnce, strings)
+        let effects = effects.collect();
+        let effects_box = EffectsBox {
+            map: map.map(|(map, _)| map),
+            chosen: chosen.map(|effect| effect_name(effect, strings)),
+            filter: self.effect_filter,
+            enabled: works,
+            held: HeldKey::MovesOnce,
+            strings,
+        };
+        effects_box.with(effects)
     }
 
     /// Returns the row for the brightness of `shown`.
@@ -807,7 +821,7 @@ const fn direction_name(
     }
 }
 
-const fn effect_name(effect: StoredEffect, strings: &Strings) -> &'static str {
+pub(crate) const fn effect_name(effect: StoredEffect, strings: &Strings) -> &'static str {
     match effect {
         StoredEffect::Static => strings.effect_static,
         StoredEffect::Wave => strings.effect_wave,

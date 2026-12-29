@@ -421,7 +421,7 @@ pub struct Metrics {
     /// moves to the middle: in a window that is hardly wider than the content
     /// it begins where it does in a narrow one.
     pub content_slack: f32,
-    /// Smallest width of a tile when more of them stand side by side.
+    /// Smallest width of a tile when half as many again stand side by side.
     pub tile_min_width: f32,
     /// Smallest width of a group of names and controls beside another group.
     pub group_min_width: f32,
@@ -575,7 +575,7 @@ impl Theme {
                 drawing_page_max_width: 1240.0,
                 drawing_page_ratio: 1.2,
                 content_slack: 48.0,
-                tile_min_width: 120.0,
+                tile_min_width: 160.0,
                 group_min_width: 500.0,
                 title_width: 280.0,
                 popup_max_width: 360.0,

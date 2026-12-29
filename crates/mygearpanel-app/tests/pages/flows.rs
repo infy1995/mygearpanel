@@ -57,6 +57,7 @@ mod battery;
 mod blend;
 mod colors;
 mod debounce;
+mod effects_box;
 mod held_keys;
 mod key_recording;
 mod macro_correction;
@@ -1259,6 +1260,8 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
+    // So wide that all effects and their options are in view.
+    app.program.resize(WINDOWS[2], &mut app.canvas);
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
     let names = effect_names(strings);
@@ -1272,6 +1275,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     app.effects();
     assert!(!app.can_send(&glow), "the colors are shown first");
     app.click(strings.effect);
+    app.worker(effects_box::show_all(true));
     assert!(!app.shows(strings.effect_speed), "nothing moves yet");
     let all = Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::LikeKeys));
     // The effects are at the end of the page.
@@ -1341,6 +1345,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     scroll(&mut app, 100.0);
     app.click("W");
     app.click(strings.effect);
+    app.worker(effects_box::show_all(true));
     scroll(&mut app, -100.0);
     app.click(strings.effect_static);
     assert!(!app.shows(strings.speed_fast), "it has no speed");
@@ -1362,6 +1367,7 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     let strings = app.strings();
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.click(strings.effect);
+    app.worker(effects_box::show_all(true));
     scroll_to_effects(&mut app);
 
     app.click(strings.effect_wave);
@@ -1373,6 +1379,7 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     assert_eq!(app.program.next_picture(), None, "another tab");
     app.worker(Msg::SelectTab(0));
     app.worker(Msg::ShowLights(LightsView::Effect));
+    app.worker(effects_box::show_all(true));
     app.click(strings.effect_static);
     assert_eq!(app.program.next_picture(), None, "nothing moves");
 
@@ -1496,6 +1503,7 @@ fn app_with_tiles(language: Language, size: Size) -> (TestApp, DeviceKey) {
     let (mut app, key) = app_with_effect(EffectKind::Wave);
     app.worker(Msg::SetLanguage(language));
     app.program.resize(size, &mut app.canvas);
+    app.worker(effects_box::show_all(true));
     app.effects();
     (app, key)
 }
@@ -3539,11 +3547,12 @@ fn controls_of_a_mouse_and_a_headset_never_end_lower_because_the_page_is_wider()
 }
 
 #[test]
-fn keyboard_effects_stand_in_two_rows_and_all_fits_in_a_maximized_window() {
+fn keyboard_effects_have_more_columns_and_all_fits_in_a_maximized_window() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 8, 8, 8, 8]) {
+    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 6, 6, 6, 6]) {
         let mut app = app_in(size, &keyboard, true);
         app.click(app.strings().effect);
+        app.worker(effects_box::show_all(true));
         let signs: Vec<Rect> = EffectKind::ALL
             .map(|kind| sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind))))
             .to_vec();
@@ -3552,6 +3561,7 @@ fn keyboard_effects_stand_in_two_rows_and_all_fits_in_a_maximized_window() {
     }
     let mut app = app_in(LARGE_WINDOW, &keyboard, true);
     app.click(app.strings().effect);
+    app.worker(effects_box::show_all(true));
     let regions = app.program.root().regions();
     let view = regions.last().unwrap().scroll_view().unwrap();
     assert!(app.page_height() < view.height);
@@ -3684,6 +3694,7 @@ fn effects_that_follow_keys_need_a_keyboard_that_reports_them() {
         };
         let mut app = app_with_control(can, &mygearpanel_devices::K100_LAYOUT);
         app.worker(Msg::ShowLights(LightsView::Effect));
+        app.worker(effects_box::show_all(true));
         let strings = app.strings();
         let of_keys = [
             strings.effect_key_glow,
@@ -4559,6 +4570,9 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     assert!(!app.shows(strings.effect_sparks));
     assert!(app.shows(strings.effect_wave));
     assert!(app.shows(strings.effect_music));
+    // They fit in the first rows, so nothing is there to show more or to find one.
+    assert!(!app.shows(&(strings.effects_show_all)(12)));
+    assert!(!app.shows(strings.effects_search));
     app.worker(Msg::ToggleHelp(HelpTopic::Effects));
     let shown_help = app.texts().join("\n");
     assert!(shown_help.contains("the note means the sound"));

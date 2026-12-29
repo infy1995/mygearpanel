@@ -20,8 +20,8 @@ use mygearpanel_core::{
     PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
     SpareBattery, StoredKeys, StoredWork, WheelFunction,
 };
-use mygearpanel_ui::ScanCode;
 use mygearpanel_ui::widget::{MapPick, Picking};
+use mygearpanel_ui::{ScanCode, Typing};
 
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
@@ -32,6 +32,7 @@ use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacrosState, MacrosView,
 };
 use crate::effects::{EffectKind, LightEffect, WaveColors};
+use crate::effects_box::{EffectGroup, EffectsMsg};
 use crate::gradient::GradientTheme;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
@@ -191,7 +192,15 @@ pub enum SampleState {
     KeyboardLightKeys,
     /// The same keyboard with those colors in view, while it shows a wave.
     KeyboardLightKeysNote,
-    /// The same keyboard with those colors on, and W, A, S and D picked.
+    /// The keyboard with only the effects that follow the keys in view.
+    KeyboardEffectFilter,
+    /// The keyboard with all of its effects in view.
+    KeyboardEffectsAll,
+    /// The keyboard of the stored light, with a part of a name to search for.
+    KeyboardLightSearch,
+    /// The same keyboard, with a search that finds nothing.
+    KeyboardLightNotFound,
+    /// The same keyboard with colors of single keys on, and W, A, S and D picked.
     KeyboardLightKeysPicked,
     /// The same keyboard with a blend of colors over all keys.
     KeyboardLightKeysBlend,
@@ -246,7 +255,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 100] = [
+    pub const ALL: [Self; 104] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -288,6 +297,10 @@ impl SampleState {
         Self::KeyboardLightOff,
         Self::KeyboardLightKeys,
         Self::KeyboardLightKeysNote,
+        Self::KeyboardEffectFilter,
+        Self::KeyboardEffectsAll,
+        Self::KeyboardLightSearch,
+        Self::KeyboardLightNotFound,
         Self::KeyboardLightKeysPicked,
         Self::KeyboardLightKeysBlend,
         Self::KeyboardLightAsleep,
@@ -394,6 +407,10 @@ impl SampleState {
             Self::KeyboardLightOff => "keyboard-light-off",
             Self::KeyboardLightKeys => "keyboard-light-keys",
             Self::KeyboardLightKeysNote => "keyboard-light-keys-note",
+            Self::KeyboardEffectFilter => "keyboard-effect-filter",
+            Self::KeyboardEffectsAll => "keyboard-effects-all",
+            Self::KeyboardLightSearch => "keyboard-light-search",
+            Self::KeyboardLightNotFound => "keyboard-light-not-found",
             Self::KeyboardLightKeysPicked => "keyboard-light-keys-picked",
             Self::KeyboardLightKeysBlend => "keyboard-light-keys-blend",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
@@ -523,6 +540,8 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardBlend
         | SampleState::KeyboardTakeColor
         | SampleState::KeyboardEffect
+        | SampleState::KeyboardEffectFilter
+        | SampleState::KeyboardEffectsAll
         | SampleState::KeyboardGlow
         | SampleState::KeyboardEffectHelp
         | SampleState::KeyboardMusic
@@ -538,19 +557,16 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardOneColor => return vec![keyboard_of_one_color()],
         SampleState::KeyboardLights => return vec![keyboard_with_lights()],
         SampleState::KeyboardWireless => return vec![wireless_keyboard()],
-        SampleState::KeyboardWirelessCharging => {
-            let mut keyboard = wireless_keyboard();
-            keyboard.connection = Some(Connection::Wired);
-            keyboard.last_connection = Connection::Wired;
-            keyboard.battery = Battery::new(64, true).ok();
-            return vec![keyboard];
-        }
+        SampleState::KeyboardWirelessCharging => return vec![charging_keyboard()],
         SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
             let mut keyboard = wireless_keyboard();
             keyboard.connection = None;
             return vec![keyboard];
         }
-        SampleState::KeyboardLight | SampleState::KeyboardLightKeysNote => {
+        SampleState::KeyboardLight
+        | SampleState::KeyboardLightKeysNote
+        | SampleState::KeyboardLightSearch
+        | SampleState::KeyboardLightNotFound => {
             return vec![keyboard_with_light("on wave 100 3 right rainbow")];
         }
         SampleState::KeyboardLightColor => {
@@ -601,6 +617,15 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardBackup(sample) => return vec![backups::keyboard(sample)],
     }
     vec![mouse]
+}
+
+/// Returns the wireless keyboard while it charges on its cable.
+fn charging_keyboard() -> DeviceView {
+    let mut keyboard = wireless_keyboard();
+    keyboard.connection = Some(Connection::Wired);
+    keyboard.last_connection = Connection::Wired;
+    keyboard.battery = Battery::new(64, true).ok();
+    keyboard
 }
 
 /// Returns the headset with a low battery and its microphone muted.
@@ -704,6 +729,14 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         | SampleState::KeyboardMacroReplay
         | SampleState::KeyboardMacroPress
         | SampleState::KeyboardMacroTimes => steps.extend(macro_steps(key, state)),
+        SampleState::KeyboardEffectFilter => {
+            steps.extend(ripple_steps(key, EffectsMsg::Show(Some(EffectGroup::Keys))));
+        }
+        SampleState::KeyboardEffectsAll => {
+            steps.extend(ripple_steps(key, EffectsMsg::ShowAll(true)));
+        }
+        SampleState::KeyboardLightSearch => return search_steps("st"),
+        SampleState::KeyboardLightNotFound => return search_steps("xyz"),
         SampleState::KeyboardLightKeysNote => {
             return vec![Msg::ShowLights(LightsView::Colors)];
         }
@@ -957,6 +990,19 @@ fn blend_steps(device: DeviceKey, state: SampleState) -> Vec<Msg> {
         steps.push(Msg::TakeColor(Some(ColorTarget { device, place })));
     }
     steps
+}
+
+/// Returns the steps that choose the ripple and then change which effects are in view.
+fn ripple_steps(key: DeviceKey, msg: EffectsMsg) -> [Msg; 2] {
+    [effect_step(key, EffectKind::Ripple), Msg::Effects(msg)]
+}
+
+/// Returns the steps that type `text` into the search of the effects.
+fn search_steps(text: &str) -> Vec<Msg> {
+    let typed = text.chars().map(Typing::Character);
+    typed
+        .map(|typing| Msg::Effects(EffectsMsg::Type(typing)))
+        .collect()
 }
 
 /// Returns the steps to a blend over all keys of a keyboard that stores their colors.

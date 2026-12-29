@@ -144,6 +144,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
     tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
+    `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
     `keys_page.rs` (what the keys do),
     `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
     `battery_page.rs` build them from the parts in `setting_rows.rs`.
@@ -164,6 +165,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
+    `keyboard-effect-filter`, `keyboard-effects-all`, `keyboard-light-search`, `keyboard-light-not-found`,
     `keyboard-light-keys-picked`, `keyboard-light-keys-blend`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
     `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-both`,
     `keyboard-snap-tap-example`,

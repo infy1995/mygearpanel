@@ -380,7 +380,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | DPI | the DPI card in `mouse_page.rs` |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
-| light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
+| light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation, in the `EffectsBox` of `effects_box.rs`: say what drives each effect (`EffectGroup`), the filter offers only the groups there are |
 | a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
 | colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. `KeysCard` in `blend_card.rs` is the card below the drawing: one color or a blend over the picked keys. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |

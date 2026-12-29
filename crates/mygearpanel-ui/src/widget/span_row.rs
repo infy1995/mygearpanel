@@ -9,6 +9,9 @@ use crate::theme::{Color, Space, TextRole, Theme};
 /// its text.
 const HELD: f32 = 10.0;
 
+/// The least width of the time that still says anything, in DIPs.
+const MIN_TIME_WIDTH: f32 = 60.0;
+
 /// Gap between rows and between two spans of a row, and the rounding of a span,
 /// in DIPs.
 const GAP: f32 = 2.0;
@@ -94,9 +97,8 @@ impl SpanRow {
 pub(super) fn measure(rows: &[SpanRow], text: &mut dyn TextMeasure, theme: &Theme) -> Size {
     let line = line_height(text, theme);
     let height = tops(rows, line, theme).last().map_or(0.0, |top| top + line);
-    // The time takes what there is; this much is the least that says anything.
-    let time = theme.metrics.tile_min_width / 2.0;
-    Size::new(names_width(rows, text, theme) + time, height)
+    // The time takes what there is.
+    Size::new(names_width(rows, text, theme) + MIN_TIME_WIDTH, height)
 }
 
 /// Paints `rows` into `rect`, from its top.

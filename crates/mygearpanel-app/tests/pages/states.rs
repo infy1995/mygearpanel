@@ -362,6 +362,22 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
             sample(SampleState::KeyboardLightKeysNote),
         ),
         (
+            "keyboard-effect-filter",
+            sample(SampleState::KeyboardEffectFilter),
+        ),
+        (
+            "keyboard-effects-all",
+            sample(SampleState::KeyboardEffectsAll),
+        ),
+        (
+            "keyboard-light-search",
+            sample(SampleState::KeyboardLightSearch),
+        ),
+        (
+            "keyboard-light-not-found",
+            sample(SampleState::KeyboardLightNotFound),
+        ),
+        (
             "keyboard-light-keys-picked",
             sample(SampleState::KeyboardLightKeysPicked),
         ),

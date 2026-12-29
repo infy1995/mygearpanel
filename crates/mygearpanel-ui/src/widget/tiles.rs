@@ -244,8 +244,8 @@ impl<Msg> Tiles<Msg> {
         self
     }
 
-    /// Returns the tiles with twice as many in a row where they stay wide enough
-    /// to be read ([`Metrics::tile_min_width`](crate::theme::Metrics::tile_min_width)).
+    /// Returns the tiles with half as many again in a row where they stay wide
+    /// enough to be read ([`Metrics::tile_min_width`](crate::theme::Metrics::tile_min_width)).
     #[must_use]
     pub const fn widens(mut self) -> Self {
         self.widens = true;
@@ -261,10 +261,14 @@ impl<Msg> Tiles<Msg> {
 }
 
 /// Returns how wide a place must be for [`Tiles`] with `columns` columns that
-/// [widen](Tiles::widens) to have twice as many.
+/// [widen](Tiles::widens) to have half as many again.
 #[must_use]
 pub fn wide_tiles_width(columns: usize, theme: &Theme) -> f32 {
-    theme.columns_width(2 * columns, theme.metrics.tile_min_width, GAP)
+    theme.columns_width(wide_columns(columns), theme.metrics.tile_min_width, GAP)
+}
+
+const fn wide_columns(columns: usize) -> usize {
+    columns + columns / 2
 }
 
 impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
@@ -318,7 +322,7 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
         });
         let grid = Self::grid(columns, GAP, faces.collect()).spacing(GAP);
         if widens {
-            grid.widens_to(2 * columns, |theme| theme.metrics.tile_min_width)
+            grid.widens_to(wide_columns(columns), |theme| theme.metrics.tile_min_width)
         } else {
             grid
         }
@@ -830,18 +834,18 @@ mod tests {
     }
 
     #[test]
-    fn tiles_stand_twice_as_many_in_a_row_where_they_can_be_read() {
+    fn half_as_many_tiles_again_stand_in_a_row_where_they_can_be_read() {
         let in_first_row = |width, tiles: Tiles<u8>| {
             let (element, _) = render(tiles, Size::new(width, 120.0), None);
             let first = element.children()[0].rect().y;
             let tiles = element.children().iter();
             tiles.filter(|tile| tile.rect().y <= first).count()
         };
-        // Four tiles of 120 and three gaps of 8.
-        assert_eq!(in_first_row(503.0, tiles(0).widens()), 2);
-        assert_eq!(in_first_row(504.0, tiles(0).widens()), 3);
-        assert_eq!(wide_tiles_width(2, &Theme::dark()), 504.0);
-        assert_eq!(in_first_row(504.0, tiles(0)), 2);
+        // Three tiles of 160 and two gaps of 8.
+        assert_eq!(in_first_row(495.0, tiles(0).widens()), 2);
+        assert_eq!(in_first_row(496.0, tiles(0).widens()), 3);
+        assert_eq!(wide_tiles_width(2, &Theme::dark()), 496.0);
+        assert_eq!(in_first_row(496.0, tiles(0)), 2);
     }
 
     #[test]

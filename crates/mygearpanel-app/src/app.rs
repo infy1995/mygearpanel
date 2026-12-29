@@ -39,6 +39,7 @@ use crate::devices::{
     PairChange, RestoreTask, SaveFailure, Shown, VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
+use crate::effects_box::{EffectFilter, EffectsMsg};
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::indicators::IndicatorStates;
@@ -307,6 +308,8 @@ pub struct Model {
     /// The pair of keys of the selected keyboard that is shown, or what is picked on the
     /// drawing for a new one.
     pub pair_pick: PairPick,
+    /// Which lighting effects are in view.
+    pub effect_filter: EffectFilter,
     /// The key whose macro is being recorded. Only the device worker knows
     /// when that ends, so this stays until it says so.
     pub recording: Option<(DeviceKey, PartId)>,
@@ -574,6 +577,8 @@ pub enum Msg {
     Keys(KeysMsg),
     /// The user picked something among the pairs of keys of the selected keyboard.
     Pairs(PairsMsg),
+    /// The user filters the lighting effects.
+    Effects(EffectsMsg),
     /// Asks a keyboard to change what one key does; `seen` is what the page showed.
     ChangeStoredKey(DeviceKey, KeyChange),
     /// The user asked a keyboard to do this with its pairs of keys.
@@ -818,6 +823,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChangeStoredKey(device, change) => change_stored_key(model, device, change),
         Msg::PairsSwitched(device) => pairs_switched(model, device),
         Msg::Pairs(msg) => pick_pair(model, &msg),
+        Msg::Effects(msg) => filter_effects(model, msg),
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::MacroTaskOver(device) => macro_task_over(model, device),
         Msg::Restore(device, task) => Effect::Restore(device, task),
@@ -837,10 +843,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         }
         Msg::SetLowBattery(device, percent) => set_low_battery(model, device, percent),
         Msg::SetChargeNotice(device, notice) => set_charge_notice(model, device, notice),
-        Msg::SetCloseToTray(on) => {
-            model.preferences.close_to_tray = on;
-            Effect::SavePreferences
-        }
+        Msg::SetCloseToTray(on) => set_close_to_tray(model, on),
         Msg::SetStartWithWindows(on) => {
             model.preferences.start_with_windows = on;
             Effect::SetStartWithWindows(on)
@@ -880,6 +883,11 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
 fn set_language(model: &mut Model, language: Language) -> Effect {
     model.language = language;
     Effect::None
+}
+
+const fn set_close_to_tray(model: &mut Model, on: bool) -> Effect {
+    model.preferences.close_to_tray = on;
+    Effect::SavePreferences
 }
 
 fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
@@ -932,6 +940,14 @@ fn look_at_battery(model: &mut Model, look: Look) -> Effect {
 /// Shows the controls of `shown` below the drawing of the lights.
 fn show_lights(model: &mut Model, shown: LightsView) -> Effect {
     model.lights_view = Some(shown);
+    model.effect_filter = EffectFilter::default();
+    close_help_of_lights(model);
+    Effect::None
+}
+
+/// Changes which lighting effects are in view. The help of one of them closes.
+fn filter_effects(model: &mut Model, msg: EffectsMsg) -> Effect {
+    model.effect_filter.update(msg);
     close_help_of_lights(model);
     Effect::None
 }
@@ -1122,8 +1138,9 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
 }
 
 /// Closes the explanation and the question that are open on the page, and drops the hint about
-/// the pair on it.
-const fn close_what_is_open(model: &mut Model) {
+/// the pair on it and the filter of the effects.
+fn close_what_is_open(model: &mut Model) {
+    model.effect_filter = EffectFilter::default();
     model.open_help = None;
     model.asks_delete_profile = None;
     model.asks_remove_macros = false;
@@ -1139,7 +1156,7 @@ fn forget_color(model: &mut Model) {
 }
 
 /// Shows `page` without what was open on the last one.
-const fn show_page(model: &mut Model, page: Page) -> Effect {
+fn show_page(model: &mut Model, page: Page) -> Effect {
     model.page = page;
     close_what_is_open(model);
     read_start_block(model)
@@ -1556,11 +1573,13 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
         if place.is_none() {
             model.open_help = None;
+            model.effect_filter = EffectFilter::default();
         }
         model.selected_tab = place.unwrap_or(0);
     } else if model.selected_tab >= selected_device_tab_count(model) {
         model.selected_tab = 0;
         model.open_help = None;
+        model.effect_filter = EffectFilter::default();
     }
     notification
 }
@@ -3252,6 +3271,7 @@ fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page:
         gradient: &model.preferences.gradient,
         blend: &model.blend,
         takes_color: model.takes_color.is_some(),
+        effect_filter: &model.effect_filter,
     }
 }
 

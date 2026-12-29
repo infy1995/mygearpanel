@@ -686,6 +686,7 @@ fn held_arrow_is_taken_back_at_once() {
 #[test]
 fn each_color_of_an_effect_is_chosen_on_the_same_card() {
     let mut app = Place::Effect("gradient").app();
+    app.worker(effects_box::show_all(true));
     let strings = app.strings();
     let of_the_effect = |app: &TestApp| {
         let key = app.model().device_views[0].key;
