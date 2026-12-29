@@ -7,13 +7,17 @@ use crate::element::{Adjust, Drag, Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::hsv::Hsv;
 use crate::theme::Theme;
-use crate::widget::color_field::{END, OnPick, Picking, STEP, dim, paint_ring, percent, scaled};
+use crate::widget::color_field::{END, OnPick, Picking, STEP, dim, paint_mark, percent, scaled};
 
 /// How many steps Page Up and Page Down move.
 const PAGE_STEPS: i32 = 5;
 
+/// How far the handle reaches over the strip at the left and at the right, in DIPs.
+const HANDLE_REACH: f32 = 4.0;
+
 /// A strip of the values (brightness) of one hue and saturation: the full
-/// color at the top, black at the bottom. A ring marks the value.
+/// color at the top, black at the bottom. A handle across the strip, a little
+/// wider than it, marks the value.
 ///
 /// Clicking or dragging picks the value under the mouse and keeps the hue and
 /// the saturation. Its messages are those of a
@@ -136,8 +140,17 @@ impl Draw for Face {
             dim(rect, theme.radii.medium, canvas, theme);
         }
         let up = f32::from(self.color.value()) / 100.0;
-        let center = Point::new(track.center().x, track.bottom() - track.height * up);
-        paint_ring(center, self.color.color(), self.enabled, canvas, theme);
+        let height = theme.metrics.slider_thumb;
+        let y = track.bottom() - track.height * up - height / 2.0;
+        let handle = Rect::new(rect.x, y, rect.width, height).inset(-HANDLE_REACH, 0.0);
+        paint_mark(
+            handle,
+            theme.radii.small,
+            self.color.color(),
+            self.enabled,
+            canvas,
+            theme,
+        );
     }
 
     fn track(&self, rect: Rect, _theme: &Theme) -> Rect {
@@ -245,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn color_strip_ring_is_filled_with_the_color() {
+    fn color_strip_handle_is_filled_with_the_color() {
         let color = Hsv::new(120, 80, 25);
         let strip: Element<()> = ColorStrip::new(color).into();
         let size = Size::new(24.0, height());
@@ -383,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn color_strip_paints_its_color_down_to_black_and_a_ring_at_the_value() {
+    fn color_strip_paints_its_color_down_to_black_and_a_handle_at_the_value() {
         let strip: Element<()> = ColorStrip::new(Hsv::new(120, 100, 25)).into();
         let size = Size::new(24.0, height());
         let canvas = crate::widget::test_support::render(strip, size, None).1;
@@ -394,15 +407,15 @@ mod tests {
             DrawCall::FillRect { fill: Fill::Gradient(gradient), .. }
                 if gradient.from == Color::from_hex(0x00_ff_00) && gradient.to == black
         )));
-        let ring = canvas.calls().iter().find_map(|call| match call {
-            DrawCall::StrokeRect { rect, .. } => Some(rect.center()),
+        let handle = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::StrokeRect { rect, .. } => Some((rect.center(), rect.width > rect.height)),
             _ => None,
         });
         assert_eq!(
-            ring,
-            Some(Point::new(
-                12.0,
-                height() - END - (height() - 2.0 * END) * 0.25
+            handle,
+            Some((
+                Point::new(12.0, height() - END - (height() - 2.0 * END) * 0.25),
+                true
             ))
         );
     }

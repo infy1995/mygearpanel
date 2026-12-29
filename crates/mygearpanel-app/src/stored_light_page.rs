@@ -31,9 +31,9 @@ use crate::effects::stored::StoredScene;
 use crate::gradient::Gradient;
 use crate::keyboard_page::{
     DEFAULT_STATIC_COLOR, LightsView, TabState, effect_grid, help_button, lights_map,
-    plain_drawing_card, settings_notice, ui_color,
+    plain_drawing_card, settings_notice,
 };
-use crate::light_preview::{stored_picture, stored_preview};
+use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map};
 use crate::part_colors::{PickingCard, views_head};
 use crate::selection::Selection;
 use crate::setting_rows::{
@@ -657,11 +657,12 @@ impl<'a> Page<'a> {
         let chosen = shown.and_then(|shown| shown.light.effect);
         let shown = shown.unwrap_or(ShownLight::new(NEVER_READ, self.effects));
         let effects = self.effects.effects;
+        let map = self.layout.map(|layout| (tile_map(layout), layout));
         let tiles = effects.iter().map(|options| {
             let light = shown.with_effect(options);
             let name = effect_name(options.effect, strings);
-            let tile = match self.layout {
-                Some(layout) => {
+            let tile = match map.clone() {
+                Some((map, layout)) => {
                     let light = StoredLight {
                         brightness: Brightness::FULL,
                         color: if shown.asks_for_color() {
@@ -671,8 +672,13 @@ impl<'a> Page<'a> {
                         },
                         ..light
                     };
-                    let sample = StoredScene { layout, light }.sample();
-                    Tile::colors(sample.into_iter().map(ui_color).collect(), name)
+                    let scene = StoredScene { layout, light };
+                    effect_tile(
+                        (map, layout),
+                        stored_preview(scene),
+                        scene.even_round(),
+                        name,
+                    )
                 }
                 None => Tile::new(Glyph::LIGHTING, name),
             };

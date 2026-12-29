@@ -27,7 +27,7 @@ use crate::devices::DeviceView;
 use crate::effects::{EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
-use crate::light_preview::{Presses, preview as moving_lights};
+use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
 use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, views_head};
@@ -640,7 +640,7 @@ impl PickingMap {
 }
 
 /// Returns `place` on a drawing of a keyboard.
-fn map_rect(place: Place) -> Rect {
+pub(crate) fn map_rect(place: Place) -> Rect {
     Rect::new(
         f32::from(place.x),
         f32::from(place.y),
@@ -1080,6 +1080,7 @@ fn effect_tiles(
     let enabled = view.connection.is_some();
     let change = move |effect| Msg::ChangeControl(key, ControlChange::Effect(effect));
     let own = control.frame(layout);
+    let map = tile_map(layout);
     let can = view.control.unwrap_or_default();
     let offered = EffectKind::ALL
         .into_iter()
@@ -1092,7 +1093,20 @@ fn effect_tiles(
             effect,
             edge: EdgeLight::Own,
         };
-        let colors = scene.sample(&own).into_iter().map(ui_color).collect();
+        let mut own = own.clone();
+        if kind.starts_from_own_colors() {
+            // So small, the effect must stand out from the user's colors.
+            for part in layout.parts() {
+                let color = own.color(part.id);
+                own.set(
+                    part.id,
+                    RgbColor::new(color.r / 2, color.g / 2, color.b / 2),
+                );
+            }
+        }
+        let lights = moving_lights(scene, own, |_| {}, true);
+        let (drawing, round) = ((map.clone(), layout), scene.even_round());
+        let tile = effect_tile(drawing, lights, round, effect_name(kind, strings));
         let sign = if kind.follows_keys() {
             Glyph::KEYBOARD
         } else if kind.follows_sound() {
@@ -1101,8 +1115,7 @@ fn effect_tiles(
             Glyph::INFO
         };
         let button = help_button(HelpTopic::Effect(kind), effect_help(kind, strings), help);
-        let tile = Tile::colors(colors, effect_name(kind, strings)).help(button.sign(sign));
-        (tile, change(effect))
+        (tile.help(button.sign(sign)), change(effect))
     });
     effect_grid(kinds, chosen, enabled, HeldKey::Repeats, strings)
 }
@@ -1213,16 +1226,16 @@ fn effect_rows(
         if shown.len() > 1 {
             let mut shown = shown.to_vec();
             shown[slot] = card.preview().unwrap_or(color);
-            colors.push(slot_tiles(effect.kind, &shown, slot, enabled, strings));
+            colors.push(slot_row(effect.kind, &shown, slot, enabled, strings));
         }
         colors.extend(card.rows(strings));
     }
     Element::column(vec![kinds, row_groups(vec![movement, colors])]).spacing(Space::M)
 }
 
-/// Returns the tiles that choose which of the `colors` of the effect `kind` the
+/// Returns the row that chooses which of the `colors` of the effect `kind` the
 /// card below them changes; `slot` is the chosen one.
-fn slot_tiles(
+fn slot_row(
     kind: EffectKind,
     colors: &[RgbColor],
     slot: usize,
@@ -1234,13 +1247,14 @@ fn slot_tiles(
         EffectKind::Music => [strings.color_of_bar_bottom, strings.color_of_bar_top],
         _ => [strings.effect_color, strings.effect_second_color],
     };
-    let tiles = names.into_iter().zip(colors).enumerate();
-    let tiles = tiles.map(|(at, (name, &color))| {
-        let tile = Tile::colors(vec![ui_color(color)], name);
-        (tile, Msg::ChooseColorSlot(at))
-    });
-    let tiles = Tiles::new(tiles, colors.len(), slot).enabled(enabled);
-    Element::from(tiles).key("color slot")
+    let names = names.into_iter().zip(0..colors.len());
+    let options = names.map(|(name, at)| (name.to_owned(), Msg::ChooseColorSlot(at)));
+    let samples = colors.iter().map(|&color| vec![vec![ui_color(color)]]);
+    let choices = Choices::new(options, slot)
+        .samples(samples)
+        .enabled(enabled);
+    let choices = Element::from(choices).width(Length::Fill).key("color slot");
+    named_row(strings.color_to_change, choices)
 }
 
 /// Returns the row that chooses what the lights show that are no keys.

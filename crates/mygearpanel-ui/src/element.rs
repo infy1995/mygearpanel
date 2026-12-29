@@ -414,6 +414,10 @@ impl Draft {
     }
 }
 
+/// The elements that the user points at: the one under the mouse and the one with the ring
+/// of the focus.
+pub(crate) type Pointed = [Option<WidgetId>; 2];
+
 /// What an editable element shows and takes, see [`Element::on_edit`].
 struct Editable<Msg> {
     value: u32,
@@ -494,6 +498,13 @@ pub trait Draw {
     /// these keys.
     fn show_held_keys(&mut self, keys: &[ScanCode]) {
         let _ = keys;
+    }
+
+    /// Tells the element whether the user points at the control that it is a part of: the
+    /// mouse is on it or the ring of the focus around it. Without animations in Windows
+    /// nobody does. A preview may move that long.
+    fn show_pointed(&mut self, is_pointed: bool) {
+        let _ = is_pointed;
     }
 
     /// Returns the part of `rect` along which the mouse picks a value, for
@@ -1309,6 +1320,27 @@ impl<Msg> Element<Msg> {
             Content::Stack(stack) => {
                 for child in &mut stack.children {
                     child.show_held_keys(keys);
+                }
+            }
+        }
+    }
+
+    /// Tells everything in the controls that are or have one of the elements `pointed` that
+    /// the user points at it, and the rest that not (see [`Draw::show_pointed`]).
+    pub(crate) fn show_pointed(&mut self, pointed: Pointed) {
+        self.show_pointed_in(pointed, false);
+    }
+
+    /// Does it inside an element that the user points at if `is_pointed`.
+    fn show_pointed_in(&mut self, pointed: Pointed, is_pointed: bool) {
+        let is_here =
+            |id: &WidgetId| *id == self.id || self.on_click.is_some() && self.find(*id).is_some();
+        let is_pointed = is_pointed || pointed.iter().flatten().any(is_here);
+        match &mut self.content {
+            Content::Leaf(draw) => draw.show_pointed(is_pointed),
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.show_pointed_in(pointed, is_pointed);
                 }
             }
         }

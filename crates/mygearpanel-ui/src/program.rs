@@ -24,7 +24,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{
     Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Picker,
-    Replay, WidgetId, Zoom,
+    Pointed, Replay, WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
@@ -378,6 +378,8 @@ pub struct Program<Model, Msg> {
     last_replay: Option<u64>,
     /// See [`Program::set_animations`].
     shows_animations: bool,
+    /// What the page was told that the user points at.
+    pointed: Pointed,
 }
 
 impl<Model, Msg: Clone> Program<Model, Msg> {
@@ -422,6 +424,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             replay: None,
             last_replay: None,
             shows_animations: true,
+            pointed: Pointed::default(),
         }
     }
 
@@ -467,6 +470,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     ///
     /// Returns whether the window must be painted again.
     pub fn handle(&mut self, event: InputEvent, text: &mut dyn TextMeasure) -> bool {
+        let is_changed = self.handle_event(event, text);
+        self.follow_pointed();
+        is_changed
+    }
+
+    /// Does the same without telling the page what the user points at.
+    fn handle_event(&mut self, event: InputEvent, text: &mut dyn TextMeasure) -> bool {
         if is_from_key(event) && self.takes_raw_keys() {
             return false;
         }
@@ -747,6 +757,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     pub fn dispatch(&mut self, msg: Msg, text: &mut dyn TextMeasure) {
         (self.update)(&mut self.model, msg);
         let focus = self.focused.and_then(|id| self.root.identity(id));
+        let hovered = self
+            .interaction
+            .hovered
+            .and_then(|id| self.root.identity(id));
         let pressed = self
             .interaction
             .pressed
@@ -767,10 +781,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(owner) = self.open_hint_owner() {
             self.root.set_hint(Some(owner));
         }
-        self.place(text);
-        // The numbers are new, so the focus looks for the same control.
+        self.arrange(text);
+        // The numbers are new, so the focus looks for the same control. So does what is under
+        // the mouse, until `settle` knows better, or its preview would start anew.
         let before = self.focused;
         self.focused = focus.and_then(|identity| self.root.find_identity(identity));
+        self.interaction.hovered = hovered.and_then(|identity| self.root.find_identity(identity));
+        self.show_picture();
         // So does a press, or a drag would end when something appears before
         // it. `settle` checks an element without a key by its place.
         if let Some(id) = pressed.and_then(|identity| self.root.find_identity(identity)) {
@@ -875,10 +892,28 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if !self.shows_animations {
             self.root.stop_moving();
         }
+        self.pointed = self.pointed_now();
+        self.root.show_pointed(self.pointed);
         // Last, because the others can make something move.
         let moving = self.root.advance(self.time, self.view());
         let next = moving.into_iter().chain(click).chain(replay).chain(held);
         self.next_picture = next.min();
+    }
+
+    /// Returns the elements that the user points at.
+    fn pointed_now(&self) -> Pointed {
+        if self.shows_animations {
+            [self.interaction.hovered, self.shown_focus()]
+        } else {
+            Pointed::default()
+        }
+    }
+
+    /// Tells the page when the user points at something else than before.
+    fn follow_pointed(&mut self) {
+        if self.pointed_now() != self.pointed {
+            self.show_picture();
+        }
     }
 
     /// Brings what moves on its own to its end, but for what never ends; returns whether
@@ -1680,8 +1715,15 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.settle(text);
     }
 
-    /// Lays the tree out for the viewport and scroll position.
+    /// Lays the tree out and shows what moves on it.
     fn place(&mut self, text: &mut dyn TextMeasure) {
+        self.arrange(text);
+        self.show_picture();
+    }
+
+    /// Lays the tree out for the viewport and scroll position, which gives the elements their
+    /// numbers.
+    fn arrange(&mut self, text: &mut dyn TextMeasure) {
         let regions = self.root.regions().len();
         self.scrolls.resize(regions.max(1), 0.0);
         if regions > 0 {
@@ -1696,7 +1738,6 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             let rect = Rect::new(0.0, -scroll, self.viewport.width, height);
             self.root.layout(rect, text, &self.theme);
         }
-        self.show_picture();
     }
 
     /// Drops the focus, typed digits and mouse press whose element is gone
@@ -1733,6 +1774,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             self.held_bar = bar.filter(|bar| bar.is_needed()).map(|_| held);
         }
         self.update_hover();
+        self.follow_pointed();
     }
 
     /// Lays the tree out when it has scrolling regions: the window stays put

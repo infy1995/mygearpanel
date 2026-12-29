@@ -1,10 +1,17 @@
 //! Tiles of which one is chosen, each with a picture over its name.
 
+use std::any::Any;
+use std::cell::OnceCell;
+use std::fmt;
+use std::rc::Rc;
+use std::time::Duration;
+
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
+use crate::widget::part_map::{MapLights, Movement};
 use crate::widget::span_row::{self, SpanRow};
 
 /// Narrower than a control: the tiles of a small window stand close together.
@@ -13,26 +20,120 @@ const PADDING: Space = Space::Xs;
 /// The gap between tiles.
 const GAP: Space = Space::S;
 
-/// Height of a strip of colors, in DIPs.
-const STRIP: f32 = 10.0;
+/// Height of a small drawing, in DIPs.
+const MAP_HEIGHT: f32 = 34.0;
 
-/// Gap between two colors of a strip and their rounding, in DIPs.
-const FIELD_GAP: f32 = 1.0;
+/// Gap between two parts of a small drawing and their rounding, in DIPs.
+const PART_GAP: f32 = 0.75;
+
+/// How far the case around a small drawing reaches over its parts, and its rounding, in
+/// DIPs.
+const CASE: f32 = 3.0;
+const CASE_RADIUS: f32 = 4.0;
 
 /// One of the [`Tiles`].
 #[derive(Debug, Clone)]
 pub struct Tile<Msg> {
     picture: Picture,
     name: String,
+    movement: Option<Movement>,
     help: Option<HelpButton<Msg>>,
 }
 
+/// Colors that are worked out when they are painted for the first time: tiles are also built
+/// only to be measured.
+#[derive(Clone)]
+struct StillColors {
+    known: OnceCell<Vec<Color>>,
+    work_out: Rc<dyn Fn() -> Vec<Color>>,
+}
+
+impl StillColors {
+    fn get(&self) -> &[Color] {
+        self.known.get_or_init(|| (self.work_out)())
+    }
+}
+
+impl fmt::Debug for StillColors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StillColors")
+    }
+}
+
+/// A drawing so small that only the colors of its parts can be told, e.g. a keyboard. All
+/// tiles may share it.
+#[derive(Debug, Clone)]
+pub struct TileMap {
+    size: Size,
+    /// `None` for a part that is not shown.
+    parts: Rc<[Option<Rect>]>,
+}
+
+impl TileMap {
+    /// Creates a drawing of `size` with `parts`, both in the same unit. A part that is `None`
+    /// has a color, but is not shown.
+    pub fn new(size: Size, parts: impl IntoIterator<Item = Option<Rect>>) -> Self {
+        Self {
+            size,
+            parts: parts.into_iter().collect(),
+        }
+    }
+
+    /// Returns the size of the drawing.
+    #[must_use]
+    pub const fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Returns where the parts are; `None` for one that is not shown.
+    #[must_use]
+    pub fn places(&self) -> &[Option<Rect>] {
+        &self.parts
+    }
+
+    /// Paints the parts in their `colors` on a case, as large as it fits into the middle
+    /// of `rect`.
+    fn paint(
+        &self,
+        colors: impl Iterator<Item = Color>,
+        rect: Rect,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        let room = rect.inset(CASE, CASE);
+        let scale = (room.width / self.size.width).min(room.height / self.size.height);
+        let left = rect.x + (rect.width - self.size.width * scale) / 2.0;
+        let top = rect.y + (rect.height - self.size.height * scale) / 2.0;
+        // After the last part there is a gap too.
+        let case = Rect::new(
+            left - CASE,
+            top - CASE,
+            self.size.width * scale - PART_GAP + 2.0 * CASE,
+            self.size.height * scale - PART_GAP + 2.0 * CASE,
+        );
+        canvas.fill_rect(case, CASE_RADIUS, Fill::Solid(theme.colors.surface));
+        let line = theme.metrics.border_width;
+        let edge = case.inset(line / 2.0, line / 2.0);
+        canvas.stroke_rect(edge, CASE_RADIUS, Stroke::solid(theme.colors.border, line));
+        for (part, color) in self.parts.iter().zip(colors) {
+            let Some(part) = part else { continue };
+            let place = Rect::new(
+                left + part.x * scale,
+                top + part.y * scale,
+                part.width * scale - PART_GAP,
+                part.height * scale - PART_GAP,
+            );
+            canvas.fill_rect(place, PART_GAP, Fill::Solid(color));
+        }
+    }
+}
+
 /// What a [`Tile`] shows over its name.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 enum Picture {
     Icon(Glyph),
-    /// Small fields side by side, like a row of lit keys.
-    Colors(Vec<Color>),
+    /// A small drawing and the colors of its parts while it stands still.
+    Map(TileMap, StillColors),
     /// Spans along one time, row by row.
     Spans(Vec<SpanRow>),
 }
@@ -43,15 +144,26 @@ impl<Msg> Tile<Msg> {
         Self {
             picture: Picture::Icon(icon),
             name: name.into(),
+            movement: None,
             help: None,
         }
     }
 
-    /// Creates a tile with a strip of `colors` over its `name`.
-    pub fn colors(colors: Vec<Color>, name: impl Into<String>) -> Self {
+    /// Creates a tile with the small drawing `map` over its `name`. `colors` works out the
+    /// colors of its parts, only when the tile is painted.
+    pub fn map(
+        map: TileMap,
+        colors: impl Fn() -> Vec<Color> + 'static,
+        name: impl Into<String>,
+    ) -> Self {
+        let colors = StillColors {
+            known: OnceCell::new(),
+            work_out: Rc::new(colors),
+        };
         Self {
-            picture: Picture::Colors(colors),
+            picture: Picture::Map(map, colors),
             name: name.into(),
+            movement: None,
             help: None,
         }
     }
@@ -63,8 +175,18 @@ impl<Msg> Tile<Msg> {
         Self {
             picture: Picture::Spans(rows),
             name: name.into(),
+            movement: None,
             help: None,
         }
+    }
+
+    /// Returns the tile with a small drawing that moves while the mouse is on the tile or
+    /// the ring of the focus around it: `lights` says what it shows after which time. Then
+    /// it stands still again in its own colors. A tile without a drawing stays as it is.
+    #[must_use]
+    pub fn moving(mut self, lights: impl Fn(Duration) -> MapLights + 'static) -> Self {
+        self.movement = Some(Movement::new(lights));
+        self
     }
 
     /// Returns the tile with the button `help` in its upper right corner, which
@@ -161,8 +283,12 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
             let picture = Self::leaf(PictureFace {
                 picture: tile.picture,
                 enabled,
+                movement: tile.movement,
+                shown: None,
+                since: None,
             });
-            let mut top = vec![picture.width(Length::Fill)];
+            let picture = picture.key("picture").width(Length::Fill);
+            let mut top = vec![picture];
             if let Some(help) = tile.help {
                 let help = Self::from(help);
                 // Without a tile to come from, Tab is the only way there.
@@ -241,34 +367,86 @@ impl Draw for Face {
 struct PictureFace {
     picture: Picture,
     enabled: bool,
+    movement: Option<Movement>,
+    /// The colors of the moving drawing now; `None` while it stands still.
+    shown: Option<Vec<Color>>,
+    /// When the user pointed at the tile, by the time of the page.
+    since: Option<Since>,
+}
+
+/// When something began.
+#[derive(Debug, Clone, Copy)]
+enum Since {
+    /// With the next picture.
+    Now,
+    At(Duration),
 }
 
 impl PictureFace {
-    /// Paints `colors` side by side over the width of `rect`.
-    fn paint_colors(&self, colors: &[Color], rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
-        let strip = rect.inset(theme.spacing.get(PADDING), (rect.height - STRIP) / 2.0);
-        #[expect(clippy::cast_precision_loss, reason = "a few colors")]
-        let width = strip.width / colors.len().max(1) as f32;
-        let mut x = strip.x;
-        for &color in colors {
-            let color = if self.enabled {
+    /// Paints `map` in its `still` colors or, while it moves, in those of the moment.
+    fn paint_map(
+        &self,
+        map: &TileMap,
+        still: &StillColors,
+        rect: Rect,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        let padding = theme.spacing.get(PADDING);
+        let colors = self.shown.as_deref().unwrap_or_else(|| still.get()).iter();
+        let colors = colors.map(|&color| {
+            if self.enabled {
                 color
             } else {
                 theme.colors.control.mix(color, 0.5)
-            };
-            let field = Rect::new(x, strip.y, width - FIELD_GAP, strip.height);
-            canvas.fill_rect(field, FIELD_GAP, Fill::Solid(color));
-            x += width;
-        }
+            }
+        });
+        map.paint(colors, rect.inset(padding, padding), canvas, theme);
     }
 }
 
 impl Draw for PictureFace {
+    fn show_pointed(&mut self, is_pointed: bool) {
+        if !is_pointed {
+            (self.since, self.shown) = (None, None);
+        } else if self.since.is_none() {
+            self.since = Some(Since::Now);
+        }
+    }
+
+    fn advance(&mut self, time: Duration) -> Option<Duration> {
+        let Picture::Map(..) = self.picture else {
+            return None;
+        };
+        let movement = self.movement.as_ref()?;
+        let since = match self.since? {
+            Since::Now => time,
+            Since::At(since) => since,
+        };
+        self.since = Some(Since::At(since));
+        let lights = movement.lights(time.saturating_sub(since));
+        self.shown = Some(lights.colors);
+        lights.next_in
+    }
+
+    fn movement(&self) -> Option<Box<dyn Any>> {
+        self.since.map(|since| Box::new(since) as Box<dyn Any>)
+    }
+
+    fn go_on(&mut self, movement: Box<dyn Any>) {
+        self.since = movement.downcast().ok().map(|since| *since);
+    }
+
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let padding = 2.0 * theme.spacing.get(PADDING);
         if let Picture::Spans(rows) = &self.picture {
             let rows = span_row::measure(rows, text, theme);
             return Size::new(rows.width + padding, rows.height + padding);
+        }
+        if let Picture::Map(map, _) = &self.picture {
+            let width = MAP_HEIGHT * map.size.width / map.size.height;
+            let around = padding + 2.0 * CASE;
+            return Size::new(width + around, MAP_HEIGHT + around);
         }
         let size = theme.metrics.icon_size;
         Size::new(size, size + padding)
@@ -280,7 +458,7 @@ impl Draw for PictureFace {
                 let color = text_color(self.enabled, theme);
                 canvas.icon(*icon, rect, theme.metrics.icon_size, color);
             }
-            Picture::Colors(colors) => self.paint_colors(colors, rect, canvas, theme),
+            Picture::Map(map, still) => self.paint_map(map, still, rect, canvas, theme),
             Picture::Spans(rows) => {
                 let padding = theme.spacing.get(PADDING);
                 let rect = rect.inset(padding, padding);
@@ -332,12 +510,17 @@ const fn text_color(enabled: bool, theme: &Theme) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::DrawCall;
+    use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::element::Interaction;
     use crate::geometry::Point;
-    use crate::widget::Span;
+    use crate::program::{InputEvent, Key, Program};
     use crate::widget::test_support::{message_at, render};
+    use crate::widget::{Button, Span};
 
     const SIZE: Size = Size::new(208.0, 120.0);
+    const RED: Color = Color::from_hex(0xFF_00_00);
+    const GREEN: Color = Color::from_hex(0x00_FF_00);
+    const BLUE: Color = Color::from_hex(0x00_00_FF);
 
     fn tiles(selected: usize) -> Tiles<u8> {
         let options = [
@@ -386,64 +569,224 @@ mod tests {
         assert!(strokes[0].0.x > SIZE.width / 2.0, "the second tile");
     }
 
+    /// Returns a tile with a drawing of three parts, of which the second is not shown.
+    fn drawn(name: &str) -> Tile<u8> {
+        let part = |x| Rect::new(x, 0.0, 10.0, 10.0);
+        let parts = [Some(part(0.0)), None, Some(part(20.0))];
+        Tile::map(
+            TileMap::new(Size::new(30.0, 10.0), parts),
+            || vec![RED, BLUE, GREEN],
+            name,
+        )
+    }
+
+    /// Returns where the parts of the drawings are, and their colors.
+    fn parts(canvas: &RecordingCanvas) -> Vec<(Rect, Color)> {
+        let fills = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect {
+                rect,
+                radius,
+                fill: Fill::Solid(color),
+            } => (*radius == PART_GAP).then_some((*rect, *color)),
+            _ => None,
+        });
+        fills.collect()
+    }
+
     #[test]
-    fn tiles_show_colors_side_by_side_over_the_name() {
-        let colors = [Color::from_hex(0xFF_00_00), Color::from_hex(0x00_FF_00)];
-        let tile = Tile::colors(colors.into(), "Wave");
+    fn tile_shows_a_small_drawing_over_the_name() {
+        let (_, canvas) = render(Tiles::new([(drawn("Wave"), 0)], 1, 9), SIZE, None);
 
-        let (_, canvas) = render(Tiles::new([(tile, 0)], 1, 9), SIZE, None);
-
-        let fields: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::FillRect { rect, fill, .. } => Some((*rect, *fill)),
-                _ => None,
-            })
-            .filter(|(_, fill)| colors.map(Fill::Solid).contains(fill))
-            .collect();
+        let parts = parts(&canvas);
         assert_eq!(canvas.texts(), ["Wave"]);
-        assert_eq!(fields.len(), 2);
-        assert!(fields[0].0.right() < fields[1].0.x);
-        assert!(fields[1].0.right() <= SIZE.width);
+        assert_eq!(
+            parts.iter().map(|part| part.1).collect::<Vec<_>>(),
+            [RED, GREEN]
+        );
+        let [first, last] = [parts[0].0, parts[1].0];
+        assert!(first.right() < last.x && last.right() <= SIZE.width);
+        let scale = MAP_HEIGHT / 10.0;
+        assert!((last.x - first.x - 20.0 * scale).abs() < 0.01);
+    }
+
+    #[test]
+    fn small_drawing_of_a_disabled_tile_is_dim() {
+        let tiles = Tiles::new([(drawn("Wave"), 0)], 1, 9).enabled(false);
+
+        let (_, canvas) = render(tiles, SIZE, None);
+
+        assert_eq!(
+            parts(&canvas)[0].1,
+            Theme::dark().colors.control.mix(RED, 0.5)
+        );
+    }
+
+    #[test]
+    fn small_drawing_moves_only_while_the_user_points_at_its_tile() {
+        const STEP: Duration = Duration::from_millis(100);
+        let view = |&(): &()| {
+            let lights = |shown: Duration| MapLights {
+                colors: vec![if shown < STEP { BLUE } else { GREEN }; 3],
+                next_in: Some(STEP),
+            };
+            let tiles = ["One", "Two"].map(|name| (drawn(name).moving(lights), 0_u8));
+            Tiles::new(tiles, 2, 9).into()
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((), |(), _| (), view, Theme::dark());
+        program.resize(SIZE, &mut text);
+        let colors = |program: &Program<(), u8>| {
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            let colors = parts(&canvas).into_iter().map(|part| part.1);
+            colors.collect::<Vec<_>>()
+        };
+        let still = [RED, GREEN, RED, GREEN];
+        assert_eq!(
+            (program.next_picture(), colors(&program)),
+            (None, still.into())
+        );
+
+        // The mouse on the first tile, also when the page is built again.
+        let on_first = InputEvent::PointerMoved(Point::new(20.0, 20.0));
+        assert!(program.handle(on_first, &mut text));
+        assert_eq!(program.next_picture(), Some(STEP));
+        assert_eq!(colors(&program), [BLUE, BLUE, RED, GREEN]);
+        program.advance(STEP);
+        program.dispatch(0, &mut text);
+        assert_eq!(colors(&program), [GREEN, GREEN, RED, GREEN], "it goes on");
+        assert!(program.handle(InputEvent::PointerLeft, &mut text));
+        assert_eq!(
+            (program.next_picture(), colors(&program)),
+            (None, still.into())
+        );
+
+        // The keyboard on the first tile, then on the second one.
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        assert_eq!(colors(&program), [BLUE, BLUE, RED, GREEN]);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        assert_eq!(colors(&program), [RED, GREEN, BLUE, BLUE]);
+
+        program.set_animations(false);
+        assert_eq!(
+            (program.next_picture(), colors(&program)),
+            (None, still.into())
+        );
+    }
+
+    #[test]
+    fn small_drawing_also_moves_while_the_user_points_at_the_help_of_its_tile() {
+        const STEP: Duration = Duration::from_millis(100);
+        let view = |&(): &()| {
+            let lights = |_| MapLights {
+                colors: vec![BLUE; 3],
+                next_in: Some(STEP),
+            };
+            let help = HelpButton::new("Why", false, 1);
+            let icon = Tile::new(Glyph::PLAY, "Play").moving(lights);
+            Tiles::new(
+                [(drawn("One").moving(lights).help(help), 0_u8), (icon, 2)],
+                2,
+                9,
+            )
+            .into()
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((), |(), _| (), view, Theme::dark());
+        program.resize(SIZE, &mut text);
+        let tiles = program.root().children();
+        let help = tiles[0].children()[0].children()[1].rect().center();
+        let icon = tiles[1].rect().center();
+
+        program.handle(InputEvent::PointerMoved(help), &mut text);
+        assert_eq!(program.next_picture(), Some(STEP));
+        program.handle(InputEvent::PointerMoved(icon), &mut text);
+        assert_eq!(program.next_picture(), None, "an icon does not move");
+    }
+
+    #[test]
+    fn small_drawing_goes_on_when_something_appears_before_its_tile() {
+        const STEP: Duration = Duration::from_millis(100);
+        let view = |has_more: &bool| {
+            let lights = |shown: Duration| MapLights {
+                colors: vec![if shown < STEP { BLUE } else { GREEN }; 3],
+                next_in: Some(STEP),
+            };
+            let tiles = Tiles::new([(drawn("One").moving(lights), 0_u8)], 1, 9);
+            let more = has_more.then(|| Element::from(Button::secondary("More").on_click(1)));
+            Element::column(more.into_iter().chain([tiles.into()]).collect())
+        };
+        let mut text = RecordingCanvas::new();
+        let update = |has_more: &mut bool, _| *has_more = true;
+        let mut program = Program::new(false, update, view, Theme::dark());
+        program.resize(SIZE, &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        program.advance(STEP);
+
+        program.dispatch(0, &mut text);
+
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        assert_eq!(canvas.texts(), ["More", "One"]);
+        assert!(parts(&canvas).iter().all(|part| part.1 == GREEN));
+    }
+
+    #[test]
+    fn colors_of_a_small_drawing_are_worked_out_once_and_only_to_be_painted() {
+        let count = Rc::new(std::cell::Cell::new(0));
+        let counted = count.clone();
+        let colors = move || {
+            counted.set(counted.get() + 1);
+            vec![RED; 3]
+        };
+        let map = TileMap::new(Size::new(10.0, 10.0), [None, None, None]);
+        let tiles = Tiles::new([(Tile::map(map, colors, "One"), 0_u8)], 1, 9);
+        let mut root = Element::from(tiles);
+        let (mut canvas, theme) = (RecordingCanvas::new(), Theme::dark());
+
+        root.layout(
+            Rect::from_origin_size(Point::default(), SIZE),
+            &mut canvas,
+            &theme,
+        );
+        assert_eq!(count.get(), 0);
+        for _ in 0..3 {
+            root.paint(&mut canvas, &theme, &Interaction::default());
+        }
+        assert_eq!(count.get(), 1);
     }
 
     /// Returns two tiles whose help sends 10 and 11.
     fn explained(selected: usize) -> Tiles<u8> {
-        let color = Color::from_hex(0xFF_00_00);
         let help = |msg| HelpButton::new("Why", false, msg);
-        let glow = Tile::colors(vec![color], "Glow").help(help(10).sign(Glyph::KEYBOARD));
-        let wave = Tile::colors(vec![color], "Wave").help(help(11));
+        let glow = drawn("Glow").help(help(10).sign(Glyph::KEYBOARD));
+        let wave = drawn("Wave").help(help(11));
         Tiles::new([(glow, 0), (wave, 1)], 2, selected)
     }
 
     #[test]
-    fn tile_shows_the_sign_of_its_help_right_of_the_colors() {
+    fn tile_shows_the_sign_of_its_help_right_of_the_drawing() {
         let theme = Theme::dark();
 
         let (_, canvas) = render(explained(9), SIZE, None);
 
-        let red = Fill::Solid(Color::from_hex(0xFF_00_00));
-        let strips = canvas.calls().iter().filter_map(|call| match call {
-            DrawCall::FillRect { rect, fill, .. } => (*fill == red).then_some(*rect),
-            _ => None,
-        });
+        let last = parts(&canvas).into_iter().skip(1).step_by(2);
         let signs = canvas.calls().iter().filter_map(|call| match call {
             DrawCall::Icon {
                 glyph, rect, color, ..
             } => Some((*glyph, *rect, *color)),
             _ => None,
         });
-        let (strips, signs): (Vec<_>, Vec<_>) = (strips.collect(), signs.collect());
+        let (last, signs): (Vec<_>, Vec<_>) = (last.collect(), signs.collect());
         assert_eq!(
             signs.iter().map(|sign| sign.0).collect::<Vec<_>>(),
             [Glyph::KEYBOARD, Glyph::INFO]
         );
-        for (strip, (_, sign, color)) in strips.iter().zip(&signs) {
-            assert!(strip.right() < sign.x);
+        for ((part, _), (_, sign, color)) in last.iter().zip(&signs) {
+            assert!(part.right() < sign.x);
             assert_eq!(*color, theme.colors.text_muted);
         }
-        assert!((strips[0].width - strips[1].width).abs() < 0.01);
+        assert_eq!(last.len(), 2);
     }
 
     #[test]

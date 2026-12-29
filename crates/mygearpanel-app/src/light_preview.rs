@@ -10,16 +10,21 @@
 //! A keyboard that computes its effects itself has pictures of its own
 //! ([`crate::effects::stored`]), always with sample presses.
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, StoredEffect};
-use mygearpanel_ui::widget::MapLights;
+use mygearpanel_core::{
+    KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, Place, StoredEffect,
+};
+use mygearpanel_ui::geometry::Size;
+use mygearpanel_ui::theme::Color;
+use mygearpanel_ui::widget::{MapLights, Tile, TileMap};
 
 use crate::effects::stored::StoredScene;
 use crate::effects::{
-    Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press, Scene,
+    Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press, Scene, middle_of,
 };
-use crate::keyboard_page::ui_color;
+use crate::keyboard_page::{map_rect, ui_color};
 
 /// The time of the first picture: at the start most effects show little.
 const PREVIEW_START: Duration = Duration::from_millis(1500);
@@ -46,6 +51,9 @@ const SAMPLE_PRESSES: u128 = 6;
 /// How many keys further each sample press is, so they lie all over the
 /// keyboard. It shares no divisor with the number of keys of a keyboard.
 const SAMPLE_STEP: usize = 37;
+
+/// How many moments of the time the still picture of an effect shows side by side.
+const STILL_COLUMNS: u32 = 16;
 
 /// The pressed keys, or the sound, that an effect on the drawing answers.
 #[derive(Debug, Clone, Copy)]
@@ -130,6 +138,79 @@ pub(crate) fn stored_picture(scene: StoredScene<'static>, shown: Duration) -> Pi
 /// keyboard computes itself, for the drawing.
 pub(crate) fn stored_preview(scene: StoredScene<'static>) -> impl Fn(Duration) -> MapLights {
     move |shown| map_lights(scene.layout, &stored_picture(scene, shown))
+}
+
+/// Returns the drawing of the keys of `layout` for the tiles of its effects. So small, the
+/// lights around the keys could not be told apart.
+pub(crate) fn tile_map(layout: &KeyboardLayout) -> TileMap {
+    let is_key = |part: &&KeyboardPart| {
+        let is_wheel = layout.wheel_button == Some(part.id);
+        matches!(part.kind, PartKind::Key | PartKind::Fixed) && !is_wheel
+    };
+    let places = || layout.parts().filter(is_key).map(|part| part.place);
+    let left = places().map(|place| place.x).min().unwrap_or(0);
+    let top = places().map(|place| place.y).min().unwrap_or(0);
+    let right = places().map(|place| place.x + place.width).max();
+    let bottom = places().map(|place| place.y + place.height).max();
+    let size = Size::new(
+        f32::from(right.unwrap_or(1) - left),
+        f32::from(bottom.unwrap_or(1) - top),
+    );
+    let parts = layout.parts().map(|part| {
+        let place = Place {
+            x: part.place.x.saturating_sub(left),
+            y: part.place.y.saturating_sub(top),
+            ..part.place
+        };
+        is_key(&part).then(|| map_rect(place))
+    });
+    TileMap::new(size, parts)
+}
+
+/// Returns the tile `name` of an effect that shows `lights` on `map`, the drawing of
+/// `layout`: it moves while the user points at it. Where all keys have the same color at a
+/// time, the still picture shows the way through `even_round` from left to right.
+pub(crate) fn effect_tile<Msg>(
+    (map, layout): (TileMap, &'static KeyboardLayout),
+    lights: impl Fn(Duration) -> MapLights + 'static,
+    even_round: Option<Duration>,
+    name: &str,
+) -> Tile<Msg> {
+    let lights = Rc::new(lights);
+    let moving = lights.clone();
+    let still = move || still_picture(layout, lights.as_ref(), even_round);
+    Tile::map(map, still, name).moving(move |shown| moving(shown))
+}
+
+/// Returns the colors of the still picture on an [`effect_tile`].
+fn still_picture(
+    layout: &KeyboardLayout,
+    lights: &impl Fn(Duration) -> MapLights,
+    even_round: Option<Duration>,
+) -> Vec<Color> {
+    match even_round {
+        Some(round) => colors_through(layout, lights, round),
+        None => lights(Duration::ZERO).colors,
+    }
+}
+
+/// Returns the colors of the parts of `layout` when each column shows `lights` a little
+/// later than the one before, all of them together for the time `round`.
+fn colors_through(
+    layout: &KeyboardLayout,
+    lights: &impl Fn(Duration) -> MapLights,
+    round: Duration,
+) -> Vec<Color> {
+    let columns: Vec<_> = (0..STILL_COLUMNS)
+        .map(|column| lights(round * column / STILL_COLUMNS).colors)
+        .collect();
+    let parts = layout.parts().enumerate();
+    let color = |(index, part): (usize, &KeyboardPart)| {
+        let (x, _) = middle_of(part);
+        let column = x * STILL_COLUMNS / u32::from(layout.size.0).max(1);
+        columns.get(column as usize)?.get(index).copied()
+    };
+    parts.filter_map(color).collect()
 }
 
 /// Returns `picture` as lights of the drawing of `layout`.
@@ -275,6 +356,69 @@ mod tests {
         StoredScene {
             layout: &ALU104_LAYOUT,
             light: light.parse().unwrap(),
+        }
+    }
+
+    /// Checks that no two `pictures` of effects are alike and that each has some light.
+    fn assert_differ<Kind: std::fmt::Debug>(pictures: &[(Kind, Vec<Color>)]) {
+        for (at, (kind, colors)) in pictures.iter().enumerate() {
+            assert!(
+                colors
+                    .iter()
+                    .any(|color| color.r.max(color.g).max(color.b) > 130),
+                "{kind:?}"
+            );
+            let same = pictures[..at].iter().find(|(_, other)| other == colors);
+            assert!(same.is_none(), "{kind:?} and {:?}", same.map(|one| &one.0));
+        }
+    }
+
+    #[test]
+    fn still_pictures_differ_between_the_effects_of_a_controlled_keyboard() {
+        let pictures = EffectKind::ALL.map(|kind| {
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            let scene = scene(effect, EdgeLight::Own);
+            let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+            let lights = preview(scene, own, |_| {}, true);
+            (
+                kind,
+                still_picture(scene.layout, &lights, scene.even_round()),
+            )
+        });
+        assert_differ(&pictures);
+    }
+
+    #[test]
+    fn still_pictures_differ_between_the_stored_effects() {
+        for color in ["00ccff", "rainbow"] {
+            let pictures = StoredEffect::ALL.map(|effect| {
+                let scene = stored(&format!("on {effect} 100 3 - {color}"));
+                let lights = stored_preview(scene);
+                (
+                    effect,
+                    still_picture(scene.layout, &lights, scene.even_round()),
+                )
+            });
+            assert_differ(&pictures);
+        }
+    }
+
+    #[test]
+    fn small_drawing_has_the_place_of_every_part_but_shows_only_the_keys() {
+        for layout in [&K100_LAYOUT, &ALU104_LAYOUT] {
+            let map = tile_map(layout);
+            assert_eq!(map.places().len(), layout.parts().count());
+            for (part, place) in layout.parts().zip(map.places()) {
+                let is_light = matches!(part.kind, PartKind::Light | PartKind::Edge);
+                let is_wheel = layout.wheel_button == Some(part.id);
+                assert_eq!(place.is_none(), is_light || is_wheel, "{:?}", part.id);
+                let Some(place) = place else { continue };
+                assert!(place.x >= 0.0 && place.right() <= map.size().width);
+                assert!(place.y >= 0.0 && place.bottom() <= map.size().height);
+            }
         }
     }
 

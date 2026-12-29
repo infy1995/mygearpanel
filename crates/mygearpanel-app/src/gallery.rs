@@ -13,8 +13,8 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip,
     ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps, Label,
     LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone, PixelScreen,
-    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, TimeBar,
-    TimeLine, Toggles,
+    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, TileMap, Tiles,
+    TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole,
@@ -760,12 +760,16 @@ fn part_map_signs() -> Element<Msg> {
 /// Returns tiles with the first one chosen, and disabled ones.
 fn tiles() -> Element<Msg> {
     let tiles = || {
-        let colors = SWATCH_COLORS.map(Color::from_hex).into();
+        let colors: Vec<_> = SWATCH_COLORS.map(Color::from_hex).into();
+        let parts = (0_u8..).take(colors.len());
+        let parts = parts.map(|at| Some(Rect::new(20.0 * f32::from(at), 0.0, 18.0, 40.0)));
+        let width = 20.0 * f32::from(u8::try_from(colors.len()).unwrap_or(1));
+        let map = TileMap::new(Size::new(width, 40.0), parts);
         let help = HelpButton::new("Why", false, gallery_msg(GalleryMsg::SelectTab(0)));
         [
             Tile::new(Glyph::KEYBOARD, "Keyboard"),
             Tile::new(Glyph::MUSIC, "Media"),
-            Tile::colors(colors, "Colors").help(help),
+            Tile::map(map, move || colors.clone(), "Colors").help(help),
         ]
         .map(|tile| (tile, gallery_msg(GalleryMsg::SelectTab(0))))
     };

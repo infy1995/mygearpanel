@@ -37,9 +37,6 @@ pub(crate) const WHOLE: u32 = 1 << 16;
 /// as a part of [`WHOLE`]. Never dark, so the keys stay readable.
 const DARKEST: u32 = WHOLE / 8;
 
-/// How far the bar of the music reaches in its small picture.
-const SAMPLE_OF_MUSIC: u32 = WHOLE * 3 / 4;
-
 /// How much of the user's colors is left where no bar of the music is: dim
 /// enough that a bar stands out, bright enough to read the keys.
 const RESTING: u32 = WHOLE / 4;
@@ -242,7 +239,7 @@ impl EffectKind {
 
     /// Tells whether the user's own colors show wherever the effect is not just
     /// now.
-    const fn starts_from_own_colors(self) -> bool {
+    pub(crate) const fn starts_from_own_colors(self) -> bool {
         matches!(
             self,
             Self::KeyGlow
@@ -1037,82 +1034,13 @@ impl Scene<'_> {
         is_moving
     }
 
-    /// Returns the colors of a small still picture of the effect: a row of
-    /// keys, or the way of the colors through the time when all keys have the
-    /// same one.
+    /// Returns how long the colors go on their way when all keys have the same one at a time;
+    /// `None` for an effect that a picture of one moment explains.
     #[must_use]
-    pub fn sample(&self, own: &LightFrame) -> Vec<RgbColor> {
-        // Only this row is worked out.
-        let layout = KeyboardLayout {
-            rows: widest_row(self.layout),
-            ..*self.layout
-        };
-        let keys = keys_across(layout.rows);
-        let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
-        let period = self.effect.period();
-        let scene = Scene {
-            layout: &layout,
-            ..*self
-        };
-        let at = |elapsed, part: PartId, presses: &[Press]| {
-            scene.picture(own, elapsed, presses).frame.color(part)
-        };
+    pub const fn even_round(&self) -> Option<Duration> {
         match self.effect.kind {
-            EffectKind::Breathing | EffectKind::ColorCycle => (0..count)
-                .zip(&keys)
-                .map(|(step, part)| at(period * step / count.max(1), part.id, &[]))
-                .collect(),
-            EffectKind::Music => {
-                // One bar that lies on its side, with a soft end.
-                let color = |(step, part): (u32, &&KeyboardPart)| {
-                    let along = fraction((2 * step + 1).into(), (2 * count).into());
-                    let left = SAMPLE_OF_MUSIC.saturating_sub(along);
-                    let share = (left * count / 2).min(WHOLE);
-                    let resting = blend(BLACK, own.color(part.id), RESTING);
-                    blend(resting, self.bar_color(along, along), share)
-                };
-                (0..count).zip(&keys).map(color).collect()
-            }
-            _ => {
-                // A quarter of the way the line is in the middle and a ring is
-                // still bright.
-                let time = period + period / 4;
-                let mut presses = Vec::new();
-                let mut press_at = |place: usize, age| {
-                    if let Some(part) = keys.get(place) {
-                        let at = time.saturating_sub(age);
-                        self.effect.press(&mut presses, part.id, at);
-                    }
-                };
-                let quarter = keys.len() / 4;
-                match self.effect.kind {
-                    EffectKind::KeyGlow => {
-                        // Three keys, one after the other.
-                        let ages = [period / 2, Duration::ZERO, period / 4];
-                        for (place, age) in (1..).zip(ages) {
-                            press_at(quarter * place, age);
-                        }
-                    }
-                    EffectKind::HeatMap => {
-                        // As often as somebody types who prefers some keys.
-                        for place in 0..keys.len() {
-                            for _ in 0..[0, 1, 6, 3, 0, 2, 1][place % 7] {
-                                press_at(place, Duration::ZERO);
-                            }
-                        }
-                    }
-                    _ => press_at(quarter * 2, period / 4),
-                }
-                let mut own = own.clone();
-                if self.effect.kind.starts_from_own_colors() {
-                    // So small, the effect must stand out from the user's colors.
-                    for part in &keys {
-                        own.set(part.id, blend(own.color(part.id), BLACK, WHOLE / 2));
-                    }
-                }
-                let frame = scene.picture(&own, time, &presses).frame;
-                keys.iter().map(|part| frame.color(part.id)).collect()
-            }
+            EffectKind::Breathing | EffectKind::ColorCycle => Some(self.effect.period()),
+            _ => None,
         }
     }
 
@@ -1383,21 +1311,6 @@ fn paint(frame: &mut LightFrame, part: &KeyboardPart, color: RgbColor) {
     for light in 0..part.lights {
         frame.set(PartId(part.id.0.saturating_add(light)), color);
     }
-}
-
-/// Returns the row of `layout` with the most keys; none if it has no rows.
-fn widest_row(layout: &KeyboardLayout) -> &'static [&'static [KeyboardPart]] {
-    let rows = layout.rows;
-    let widest = (0..rows.len()).max_by_key(|&row| keys_across(&rows[row..=row]).len());
-    widest.map_or(&[], |row| &rows[row..=row])
-}
-
-/// Returns the keys of `rows` from left to right.
-fn keys_across(rows: &[&'static [KeyboardPart]]) -> Vec<&'static KeyboardPart> {
-    let parts = rows.iter().copied().flatten();
-    let mut keys: Vec<_> = parts.filter(|part| part.kind == PartKind::Key).collect();
-    keys.sort_by_key(|part| part.place.x);
-    keys
 }
 
 /// Returns where the middle of `part` is, from the left and from the top.
@@ -2376,26 +2289,5 @@ mod tests {
     #[test]
     fn press_debug_does_not_name_the_key() {
         assert_eq!(format!("{:?}", press(A, 5)), "Press");
-    }
-
-    #[test]
-    fn scene_sample_differs_between_the_effects() {
-        let own = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
-        let samples = EffectKind::ALL.map(|kind| {
-            let scene = Scene {
-                layout: &LAYOUT,
-                effect: LightEffect {
-                    kind,
-                    ..LightEffect::default()
-                },
-                edge: EdgeLight::Own,
-            };
-            scene.sample(&own)
-        });
-
-        for (at, sample) in samples.iter().enumerate() {
-            assert!(sample.len() > 10);
-            assert!(!samples[..at].contains(sample), "{:?}", EffectKind::ALL[at]);
-        }
     }
 }

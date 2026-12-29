@@ -41,7 +41,9 @@ conflict, lightness wins or the owner decides.
   keys down), its replay on the page or the example of a pair of
   keys (at most 1.5 seconds each), a lighting effect that the
   user chose while it moves (at most 20 pictures a second), the same effect on the drawing
-  of the keyboard while that is in view in the active window, the sign of life for a
+  of the keyboard while that is in view in the active window, the preview of an effect on its
+  small tile there while the user points at it (the mouse, or the ring of the focus; at most 20
+  pictures a second), the sign of life for a
   keyboard that the user gave to MyGearPanel, if it needs one (the K100 RGB every 50
   seconds; without it the keyboard takes the control back), and a clicked or shortly
   pressed key of a drawing until it comes back or the ball beside a pair of keys until it

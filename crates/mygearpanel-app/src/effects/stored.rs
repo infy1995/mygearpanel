@@ -14,8 +14,8 @@ use mygearpanel_core::{
 };
 
 use super::{
-    BLACK, Picture, Press, ROUNDS, Round, WHOLE, angle_of, blend, fraction, keys_across, middle_of,
-    nearness, paint, part_of, rainbow, random, share_of, soften, swing, widest_row,
+    BLACK, Picture, Press, ROUNDS, Round, WHOLE, angle_of, blend, fraction, middle_of, nearness,
+    paint, part_of, rainbow, random, share_of, soften, swing,
 };
 
 /// How bright a key is where an effect dims it.
@@ -133,66 +133,15 @@ impl StoredScene<'_> {
         }
     }
 
-    /// Returns the colors of a small still picture of the effect: a row of
-    /// keys, or the way of the colors through the time when all keys of a row
-    /// have the same one.
+    /// Returns how long the colors go on their way when all keys have the same one at a time;
+    /// `None` for an effect that a picture of one moment explains.
     #[must_use]
-    pub fn sample(&self) -> Vec<RgbColor> {
-        let keys = keys_across(widest_row(self.layout));
-        if !self.light.is_on {
-            return vec![BLACK; keys.len()];
+    pub fn even_round(&self) -> Option<Duration> {
+        match self.effect() {
+            StoredEffect::Breathing => Some(self.period() / BREATHS * SAMPLE_BREATHS),
+            StoredEffect::ColorCycle => Some(self.period()),
+            _ => None,
         }
-        let period = self.period();
-        let whole = match self.effect() {
-            StoredEffect::Breathing => period / BREATHS * SAMPLE_BREATHS,
-            StoredEffect::ColorCycle | StoredEffect::Curtain => period,
-            _ => {
-                let (elapsed, presses) = self.still_moment(&keys);
-                let moment = Moment::new(self, elapsed, &presses);
-                return keys.iter().map(|part| moment.color(part)).collect();
-            }
-        };
-        let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
-        let color = |(step, part)| {
-            let elapsed = whole * step / count.max(1);
-            Moment::new(self, elapsed, &[]).color(part)
-        };
-        (0..count).zip(keys).map(color).collect()
-    }
-
-    /// Returns a time at which `keys`, a row, show what the effect does, and
-    /// the keys that are pressed for it.
-    fn still_moment(&self, keys: &[&KeyboardPart]) -> (Duration, Vec<Press>) {
-        let period = self.period();
-        let effect = self.effect();
-        if effect.follows_keys() {
-            let press = |quarter: usize, age| {
-                let part = keys.get(keys.len() * quarter / 4)?;
-                Some(Press::new(part.id, period.saturating_sub(age)))
-            };
-            let presses = match effect {
-                // Three keys, one after the other.
-                StoredEffect::KeyLight | StoredEffect::KeyDark => vec![
-                    press(1, period / 2),
-                    press(2, Duration::ZERO),
-                    press(3, period / 4),
-                ],
-                // A larger ring has lost much of its light.
-                StoredEffect::Rings => vec![press(2, period / 8)],
-                _ => vec![press(2, period / 4)],
-            };
-            return (period, presses.into_iter().flatten().collect());
-        }
-        let (passed, all) = if effect == StoredEffect::Flowing {
-            // The light is in the middle of this row.
-            let tops = tops_of(self.layout);
-            let line = keys.first().map_or(0, |part| line_of(&tops, part));
-            (2 * line + 1, 2 * count_of(&tops))
-        } else {
-            (3, 8)
-        };
-        let passed = if self.is_back() { all - passed } else { passed };
-        (period * passed / all, Vec::new())
     }
 
     /// Returns the effect, or the one that is drawn like something unknown.
@@ -872,7 +821,6 @@ mod tests {
 
             assert_eq!(picture.frame, LightFrame::filled(BLACK));
             assert_eq!(picture.next_in, None);
-            assert!(scene.sample().iter().all(|&color| color == BLACK));
         }
     }
 
@@ -1376,42 +1324,5 @@ mod tests {
         }
         // Colors that look random are alike now and then.
         assert!(4 * clear > 3 * pairs, "{clear} of {pairs}");
-    }
-
-    #[test]
-    fn samples_show_what_the_effect_does() {
-        for scene in all_scenes(3) {
-            let (name, sample) = (scene.light, scene.sample());
-            let light = |color: &RgbColor| color.r.max(color.g).max(color.b);
-            let lights: Vec<_> = sample.iter().map(light).collect();
-            let (least, most) = (lights.iter().min().unwrap(), lights.iter().max().unwrap());
-
-            assert!(sample.len() > 10, "{name}");
-            assert!(*most > 130, "{name}: {lights:?}");
-            let is_even = matches!(
-                scene.effect(),
-                StoredEffect::Static | StoredEffect::KeyColors
-            );
-            if scene.one_color().is_some() && !is_even {
-                assert!(*least < 110, "{name}: {lights:?}");
-            } else if scene.one_color().is_none() {
-                let colors = sample.iter().filter(|&color| *color != sample[0]);
-                assert!(colors.count() > 2, "{name}");
-            }
-        }
-    }
-
-    #[test]
-    fn samples_differ_between_the_effects() {
-        for color in [StoredColor::One(TURQUOISE), StoredColor::Rainbow] {
-            let samples = StoredEffect::ALL.map(|effect| {
-                let sample = scene(&format!("{effect} 100 3 -"), color).sample();
-                (effect, sample)
-            });
-            for (at, (effect, sample)) in samples.iter().enumerate() {
-                let same = samples[..at].iter().find(|(_, other)| other == sample);
-                assert!(same.is_none(), "{effect} and {:?}", same.map(|one| one.0));
-            }
-        }
     }
 }

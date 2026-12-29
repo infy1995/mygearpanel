@@ -40,7 +40,7 @@ pub(super) fn paint(
 }
 
 /// Paints `colors` over `rect` as one gradient from left to right.
-pub(super) fn paint_strip(colors: &[Color], rect: Rect, canvas: &mut dyn Canvas) {
+fn paint_strip(colors: &[Color], rect: Rect, canvas: &mut dyn Canvas) {
     canvas.fill_blend(rect, RADIUS, colors, BlendWay::Across);
 }
 

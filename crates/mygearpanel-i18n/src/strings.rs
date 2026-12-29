@@ -1498,6 +1498,8 @@ pub struct Strings {
     pub wave_rainbow: &'static str,
     /// A wave, a spiral, an aurora or the music in two colors that the user picks.
     pub wave_two_colors: &'static str,
+    /// Label before the choice between the two colors of an effect: "Color to change".
+    pub color_to_change: &'static str,
     /// The first color of an effect with two.
     pub effect_color: &'static str,
     /// The second color of an effect with two.

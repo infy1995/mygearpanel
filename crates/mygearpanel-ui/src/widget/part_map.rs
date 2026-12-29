@@ -341,7 +341,21 @@ pub struct MapLights {
 
 /// Says what the lights show at a time.
 #[derive(Clone)]
-struct Movement(Rc<dyn Fn(Duration) -> MapLights>);
+pub(super) struct Movement(Rc<dyn Fn(Duration) -> MapLights>);
+
+impl Movement {
+    /// Creates the movement that `lights` tells.
+    pub fn new(lights: impl Fn(Duration) -> MapLights + 'static) -> Self {
+        Self(Rc::new(lights))
+    }
+
+    /// Returns the lights at `time`, for at most 20 pictures a second.
+    pub fn lights(&self, time: Duration) -> MapLights {
+        let mut lights = (self.0)(time);
+        lights.next_in = lights.next_in.map(|stay| stay.max(LIGHTS_PICTURE));
+        lights
+    }
+}
 
 impl fmt::Debug for Movement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -372,7 +386,7 @@ impl PartMap {
     /// a time (see [`Draw::advance`]). Until it moves the map shows the start.
     #[must_use]
     pub fn moving(mut self, lights: impl Fn(Duration) -> MapLights + 'static) -> Self {
-        self.movement = Some(Movement(Rc::new(lights)));
+        self.movement = Some(Movement::new(lights));
         self.advance(Duration::ZERO);
         self
     }
@@ -747,11 +761,11 @@ impl MapPart {
 
 impl Draw for PartMap {
     fn advance(&mut self, time: Duration) -> Option<Duration> {
-        let lights = (self.movement.as_ref()?.0)(time);
+        let lights = self.movement.as_ref()?.lights(time);
         for (part, color) in self.parts.iter_mut().zip(lights.colors) {
             part.light = Some(color);
         }
-        lights.next_in.map(|stay| stay.max(LIGHTS_PICTURE))
+        lights.next_in
     }
 
     fn clicked_part(&self, pick: Pick) -> Option<usize> {

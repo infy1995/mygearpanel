@@ -76,7 +76,7 @@ pub use steps::Steps;
 pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
-pub use tiles::{Tile, Tiles, wide_tiles_width};
+pub use tiles::{Tile, TileMap, Tiles, wide_tiles_width};
 pub use time_line::{TimeBar, TimeLine};
 
 /// Helpers shared by the widget tests.

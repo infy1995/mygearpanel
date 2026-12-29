@@ -1392,6 +1392,9 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     assert_ne!(app.painted().fill_colors(), shown);
     app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::Own)));
     app.key(Key::Activate);
+    // The page has scrolled, so the mouse is on another tile, whose drawing moves.
+    assert!(app.program.next_picture().is_some());
+    app.event(InputEvent::PointerLeft);
     assert_eq!(app.program.next_picture(), None);
     // A heat map says which color is for which keys.
     app.click(strings.effect_heat_map);

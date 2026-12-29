@@ -480,6 +480,7 @@ mod tests {
                 strings.effect_colors,
                 strings.wave_rainbow,
                 strings.wave_two_colors,
+                strings.color_to_change,
                 strings.effect_color,
                 strings.effect_second_color,
                 strings.color_of_rare_keys,
