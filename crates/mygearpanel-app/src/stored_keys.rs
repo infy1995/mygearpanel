@@ -147,11 +147,19 @@ impl ShownKeys {
         frame
     }
 
-    /// Returns the colors with `color` on the parts of `picked`, or on all.
-    pub fn with(mut self, picked: &BTreeSet<PartId>, color: RgbColor) -> Self {
-        let painted: Vec<_> = self.parts(picked).map(|part| (part, color)).collect();
-        self.colors.extend(painted);
+    /// Returns the colors with these ones in their place.
+    pub fn with(mut self, colors: BTreeMap<PartId, RgbColor>) -> Self {
+        self.colors.extend(colors);
         self
+    }
+
+    /// Returns `color` for each of the parts of `picked`, or for all.
+    pub fn one_color(
+        &self,
+        picked: &BTreeSet<PartId>,
+        color: RgbColor,
+    ) -> BTreeMap<PartId, RgbColor> {
+        self.parts(picked).map(|part| (part, color)).collect()
     }
 
     /// Returns the one color that the parts of `picked` have, or all parts if there are
@@ -166,18 +174,18 @@ impl ShownKeys {
         colors.find(|&color| color != BLACK)
     }
 
-    /// Returns what gives `color` to the parts of `picked`, or to all; `None` if
-    /// each of them has it.
-    pub fn change(&self, picked: &BTreeSet<PartId>, color: RgbColor) -> Option<KeyChange> {
-        let parts = || self.parts(picked);
-        let before: BTreeMap<_, _> = parts()
-            .map(|part| (part, self.color_of(part)))
-            .filter(|&(_, before)| before != color)
+    /// Returns what gives these `colors` to their parts; `None` if each of them has its
+    /// color.
+    pub fn change(&self, colors: BTreeMap<PartId, RgbColor>) -> Option<KeyChange> {
+        let shown = colors.iter().map(|(&part, &color)| (part, color));
+        let before: BTreeMap<_, _> = shown
+            .filter(|&(part, color)| self.color_of(part) != color)
+            .map(|(part, _)| (part, self.color_of(part)))
             .collect();
         // All of them are sent: the page may not know yet what another program or
         // Fn did to the others.
         (!before.is_empty()).then(|| KeyChange {
-            colors: parts().map(|part| (part, color)).collect(),
+            colors: colors.into_iter().collect(),
             before,
         })
     }
@@ -239,13 +247,15 @@ mod tests {
     #[test]
     fn change_sends_every_asked_key_and_remembers_only_other_colors() {
         let keys = ShownKeys::new(&LAYOUT, &colors([(A, RED), (B, BLUE)]), None);
-        let picked = BTreeSet::from([A, B]);
+        let red = |picked: &[PartId]| keys.one_color(&picked.iter().copied().collect(), RED);
 
-        let change = keys.change(&picked, RED).unwrap();
+        let change = keys.change(red(&[A, B])).unwrap();
 
         assert_eq!(change.colors, colors([(A, RED), (B, RED)]));
         assert_eq!(change.before, BTreeMap::from([(B, BLUE)]));
-        assert_eq!(keys.change(&BTreeSet::from([A]), RED), None);
+        assert_eq!(keys.change(red(&[A])), None);
+        let own = BTreeMap::from([(A, RED), (B, RED)]);
+        assert_eq!(keys.change(own), Some(change));
     }
 
     #[test]
@@ -266,6 +276,6 @@ mod tests {
 
         assert!(!keys.has_light());
         assert_eq!(keys.common(&BTreeSet::new()), Some(BLACK));
-        assert!(keys.with(&BTreeSet::from([B]), RED).has_light());
+        assert!(keys.with(BTreeMap::from([(B, RED)])).has_light());
     }
 }

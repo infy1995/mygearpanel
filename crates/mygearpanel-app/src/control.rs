@@ -198,6 +198,8 @@ pub enum ControlChange {
     Color(RgbColor),
     /// A color for these parts only.
     Paint(BTreeSet<PartId>, RgbColor),
+    /// A color of its own for each of these parts.
+    PaintEach(BTreeMap<PartId, RgbColor>),
     /// What the lights do, with every option.
     Effect(LightEffect),
     /// What the edge, the logo and the wheel show.
@@ -221,6 +223,18 @@ pub enum ControlChange {
 }
 
 impl ControlConfig {
+    /// Gives parts colors of their own.
+    fn paint(&mut self, colors: impl IntoIterator<Item = (PartId, RgbColor)>) {
+        for (part, color) in colors {
+            // The color of the others is no color of its own.
+            if color == self.color {
+                self.colors.remove(&part);
+            } else {
+                self.colors.insert(part, color);
+            }
+        }
+    }
+
     /// Returns the choices with `change` made.
     #[must_use]
     pub fn with(mut self, change: ControlChange) -> Self {
@@ -231,15 +245,9 @@ impl ControlConfig {
                 self.colors.clear();
             }
             ControlChange::Paint(parts, color) => {
-                // The color of the others is no color of its own.
-                for part in parts {
-                    if color == self.color {
-                        self.colors.remove(&part);
-                    } else {
-                        self.colors.insert(part, color);
-                    }
-                }
+                self.paint(parts.into_iter().map(|part| (part, color)));
             }
+            ControlChange::PaintEach(colors) => self.paint(colors),
             ControlChange::Effect(effect) => self.effect = effect,
             ControlChange::Edge(edge) => self.edge = edge,
             ControlChange::Indicator(indicator, is_on) => {
@@ -469,6 +477,10 @@ mod tests {
         assert_eq!(frame.color(ring), red);
         assert_eq!(frame.color(PartId(189)), red);
         assert_eq!(frame.color(PartId(190)), DEFAULT_COLOR);
+
+        let each = ControlChange::PaintEach([(ring, DEFAULT_COLOR), (PartId(4), green)].into());
+        let each = painted.clone().with(each);
+        assert_eq!(each.colors, [(PartId(4), green)].into());
 
         let one_color = painted.with(ControlChange::Color(green));
         assert_eq!(one_color.frame(layout), LightFrame::filled(green));

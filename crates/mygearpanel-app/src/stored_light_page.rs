@@ -565,7 +565,10 @@ impl<'a> Page<'a> {
         let dragged = self.keys_color_card(keys, shown).preview();
         Some(dragged.map_or_else(
             || colors.frame(),
-            |color| colors.clone().with(self.picked(keys), color).frame(),
+            |color| {
+                let dragged = colors.one_color(self.picked(keys), color);
+                colors.clone().with(dragged).frame()
+            },
         ))
     }
 

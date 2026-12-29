@@ -906,6 +906,20 @@ mod tests {
     }
 
     #[test]
+    fn colors_of_every_key_round_trip() {
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        let colors = Gradient::default().colors(layout, &BTreeSet::new());
+        let change = crate::control::ControlChange::PaintEach(colors);
+        let config = ControlConfig::default().with(change);
+        assert_eq!(config.colors.len(), layout.parts().count());
+        let device = DeviceKey::new(0x1B1C, 0x1B7D);
+        let mut preferences = Preferences::default();
+        preferences.set_control_config(device, config);
+
+        assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
+    }
+
+    #[test]
     fn gradient_used_last_round_trips_and_a_bad_one_is_kept_as_a_line() {
         let mut preferences = Preferences::default();
         assert!(!preferences.to_text().contains("gradient"));

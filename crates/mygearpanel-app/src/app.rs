@@ -5,7 +5,7 @@
 //! thread). [`view`] describes the screen; it only composes widgets of
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
     Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
@@ -57,7 +57,7 @@ use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::programmed_keys::{ProgrammedKeys, press_with};
-use crate::selection::{DrawingMsg, Selection};
+use crate::selection::{DrawingMsg, Selection, StepsOf};
 use crate::setting_rows::warning;
 use crate::settings_store::DeviceKey;
 use crate::snap_tap_page::{self, SnapTapState};
@@ -1852,22 +1852,21 @@ fn choose_light(model: &mut Model, device: DeviceKey, light: StoredLight) -> Eff
     apply_setting(model, device, Setting::StoredLight(light))
 }
 
-/// Gives `color` to the keys of `picked` on a keyboard that stores their colors, or
-/// to all, and turns the colors on. Keys that have it already are not written again.
+/// Gives keys of a keyboard that stores their colors the `colors`, and turns the colors
+/// on. Nothing is written if the keys have them already.
 fn color_keys(
     model: &mut Model,
     device: DeviceKey,
-    picked: &BTreeSet<PartId>,
-    color: RgbColor,
-    how: Picking,
+    colors: BTreeMap<PartId, RgbColor>,
+    steps: Option<StepsOf>,
 ) -> Effect {
     let Some((keys, light)) = changeable_keys(model, device) else {
         return Effect::None;
     };
-    let colors = match keys.change(picked, color) {
+    let colors = match keys.change(colors) {
         Some(change) => {
             let colors = change.colors.clone();
-            model.selection.remember_stored(picked, change, how);
+            model.selection.remember_stored(change, steps);
             colors
         }
         // Turning dark keys on would only end the light that is shown.
@@ -1970,6 +1969,7 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
         return Effect::None;
     };
     let device = target.device;
+    let steps = (how == Picking::Stepped).then_some(StepsOf::Color);
     let effect = match &target.place {
         ColorPlace::Parts(_, parts) => {
             let change = if parts.is_empty() {
@@ -1977,14 +1977,14 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
             } else {
                 ControlChange::Paint(BTreeSet::clone(parts), color)
             };
-            change_control_by(model, device, &change, how)
+            change_control_by(model, device, &change, steps)
         }
         ColorPlace::Effect(_, slot) => {
             let mut effect = model.preferences.control_config(device).effect;
             if let Some(chosen) = effect.colors.get_mut(*slot) {
                 *chosen = Some(color);
             }
-            change_control_by(model, device, &ControlChange::Effect(effect), how)
+            change_control_by(model, device, &ControlChange::Effect(effect), steps)
         }
         ColorPlace::Static => {
             let lighting = Lighting::Static(color);
@@ -1999,7 +1999,12 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
                 choose_light(model, device, light)
             })
         }
-        ColorPlace::StoredKeys(picked) => color_keys(model, device, picked, color, how),
+        ColorPlace::StoredKeys(picked) => {
+            let keys = changeable_keys(model, device);
+            keys.map_or(Effect::None, |(keys, _)| {
+                color_keys(model, device, keys.one_color(picked, color), steps)
+            })
+        }
     };
     let is_sent = how == Picking::Released && effect != Effect::None;
     if !(is_sent && remember_color(&mut model.preferences.last_colors, color)) {
@@ -2286,15 +2291,15 @@ fn update_oled(
 /// Applies `change` to how `device` is controlled; saves and notifies the
 /// worker if that changed something.
 fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) -> Effect {
-    change_control_by(model, device, change, Picking::Released)
+    change_control_by(model, device, change, None)
 }
 
-/// Like [`change_control`]; `how` says whether it is a step with a key.
+/// Like [`change_control`]; with `steps` it is a step with a key.
 fn change_control_by(
     model: &mut Model,
     device: DeviceKey,
     change: &ControlChange,
-    how: Picking,
+    steps: Option<StepsOf>,
 ) -> Effect {
     if matches!(change, ControlChange::Key(..)) {
         // The next click on the drawing must not change the key again.
@@ -2316,7 +2321,7 @@ fn change_control_by(
         // It has the color from before; the worker sends the next one.
         model.lights_picture = None;
     }
-    model.selection.remember(&before, change, how);
+    model.selection.remember(&before, change, steps);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
 }
