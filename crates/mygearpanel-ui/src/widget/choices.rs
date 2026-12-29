@@ -5,6 +5,7 @@ use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
+use crate::widget::color_sample;
 
 /// Buttons side by side, each as wide as its label; at most one is chosen.
 ///
@@ -15,6 +16,7 @@ use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 pub struct Choices<Msg> {
     options: Vec<(String, Msg)>,
     icons: Vec<Option<Glyph>>,
+    samples: Vec<Vec<Vec<Color>>>,
     selected: usize,
     enabled: bool,
     once_per_press: bool,
@@ -29,6 +31,7 @@ impl<Msg> Choices<Msg> {
         Self {
             options: options.into_iter().collect(),
             icons: Vec::new(),
+            samples: Vec::new(),
             selected,
             enabled: true,
             once_per_press: false,
@@ -60,6 +63,15 @@ impl<Msg> Choices<Msg> {
         self
     }
 
+    /// Returns the choices with a small picture of colors before each label, one for each
+    /// option in its order: rows from top to bottom, whose colors pass into each other from
+    /// left to right. The buttons go on in a next line where the room ends.
+    #[must_use]
+    pub fn samples(mut self, samples: impl IntoIterator<Item = Vec<Vec<Color>>>) -> Self {
+        self.samples = samples.into_iter().collect();
+        self
+    }
+
     /// Returns the choices enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -75,6 +87,8 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let once_per_press = choices.once_per_press;
         let columns = choices.columns;
         let icons = choices.icons;
+        let mut samples = choices.samples;
+        let wraps = !samples.is_empty();
         let buttons = choices
             .options
             .into_iter()
@@ -84,6 +98,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 let button = Self::leaf(Choice {
                     label,
                     icon: icons.get(index).copied().flatten(),
+                    sample: samples.get_mut(index).map(std::mem::take),
                     selected: index == selected,
                     enabled,
                 })
@@ -104,6 +119,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 let buttons = buttons.map(|button| button.width(Length::Fill));
                 Self::grid(columns, Space::S, buttons.collect()).spacing(Space::S)
             }
+            None if wraps => Self::wrapping_row(buttons.collect()).spacing(Space::S),
             None => Self::row(buttons.collect()).spacing(Space::S),
         }
     }
@@ -134,6 +150,7 @@ impl<Msg> Toggles<Msg> {
         let face = Choice {
             label: label.into(),
             icon: Some(if is_on { Glyph::CHECK } else { Glyph::ADD }),
+            sample: None,
             selected: is_on,
             enabled: on_toggle.is_some(),
         };
@@ -167,6 +184,7 @@ impl<Msg: 'static> From<Toggles<Msg>> for Element<Msg> {
 struct Choice {
     label: String,
     icon: Option<Glyph>,
+    sample: Option<Vec<Vec<Color>>>,
     selected: bool,
     enabled: bool,
 }
@@ -189,8 +207,13 @@ impl Choice {
         }
     }
 
-    /// Returns the width of the icon and the gap after it.
+    /// Returns the width of the picture or the icon and the gap after it.
     fn icon_width(&self, theme: &Theme) -> f32 {
+        if self.sample.is_some() {
+            // The picture is as near to the edge as to the top.
+            return sample_gap(theme) + color_sample::SIZE.width + theme.spacing.s
+                - theme.metrics.control_padding;
+        }
         self.icon
             .map_or(0.0, |_| theme.metrics.icon_size + theme.spacing.s)
     }
@@ -209,6 +232,11 @@ impl Choice {
             (false, _) => colors.control,
         }
     }
+}
+
+/// Returns the room between the edge of a button and its small picture.
+fn sample_gap(theme: &Theme) -> f32 {
+    (theme.metrics.control_height - color_sample::SIZE.height) / 2.0
 }
 
 impl Draw for Choice {
@@ -233,6 +261,25 @@ impl Draw for Choice {
             let (icon, _) = icon.split_left(theme.metrics.icon_size);
             canvas.icon(glyph, icon, theme.metrics.icon_size, style.color);
         }
+        if let Some(sample) = &self.sample {
+            let size = color_sample::SIZE;
+            let x = rect.x + sample_gap(theme);
+            let place = Rect::new(
+                x,
+                rect.center().y - size.height / 2.0,
+                size.width,
+                size.height,
+            );
+            if self.enabled {
+                color_sample::paint(sample, place, background, canvas, theme);
+            } else {
+                let mut sample = sample.clone();
+                for color in sample.iter_mut().flatten() {
+                    *color = background.mix(*color, 0.5);
+                }
+                color_sample::paint(&sample, place, background, canvas, theme);
+            }
+        }
         let (_, label) = rect.split_left(icon_width);
         canvas.text(&self.label, label, &style);
     }
@@ -241,7 +288,7 @@ impl Draw for Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::canvas::{BlendWay, DrawCall, RecordingCanvas};
     use crate::widget::test_support::{message_at, render};
 
     const SIZE: Size = Size::new(400.0, 32.0);
@@ -323,6 +370,48 @@ mod tests {
 
         assert_eq!(message_at(&element, last), None);
         assert_eq!(canvas.fill_colors()[3], colors.accent_subtle);
+    }
+
+    #[test]
+    fn choices_with_samples_paint_them_before_the_labels_and_wrap() {
+        let [red, green] = [0xFF_00_00, 0x00_FF_00].map(Color::from_hex);
+        let across = vec![vec![red, green]; 3];
+        let down = vec![vec![red; 2], vec![green; 2]];
+        let options = [("Across".to_owned(), 0), ("Down".to_owned(), 1)];
+        let choices = Choices::new(options, 9).samples([across, down]);
+
+        let (element, canvas) = render(choices, Size::new(120.0, 100.0), None);
+
+        let buttons = [0, 1].map(|index| element.children()[index].rect());
+        assert!(buttons[1].y >= buttons[0].bottom(), "{buttons:?}");
+        let calls = canvas.calls().iter();
+        let pictures: Vec<_> = calls
+            .filter_map(|call| match call {
+                DrawCall::FillBlend {
+                    rect, colors, way, ..
+                } => Some((*rect, colors.clone(), *way)),
+                _ => None,
+            })
+            .collect();
+        // Colors that differ in one direction only are one shape.
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        for (at, way) in [(0, BlendWay::Across), (1, BlendWay::Down)] {
+            assert!(buttons[at].contains(pictures[at].0.center()));
+            assert_eq!(pictures[at].1, [red, green]);
+            assert_eq!(pictures[at].2, way);
+        }
+    }
+
+    #[test]
+    fn choices_that_are_disabled_have_dim_samples() {
+        let red = Color::from_hex(0xFF_00_00);
+        let choices = Choices::new([("Red".to_owned(), 0)], 9).samples([vec![vec![red]]]);
+
+        let (_, canvas) = render(choices.enabled(false), SIZE, None);
+
+        let dim = Theme::dark().colors.control.mix(red, 0.5);
+        let is_dim = |call: &DrawCall| matches!(call, DrawCall::FillBlend { colors, .. } if colors[..] == [dim]);
+        assert!(canvas.calls().iter().any(is_dim));
     }
 
     #[test]

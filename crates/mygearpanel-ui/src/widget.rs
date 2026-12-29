@@ -13,6 +13,7 @@ mod button;
 mod card;
 mod choices;
 mod color_field;
+mod color_sample;
 mod color_strip;
 mod color_swatch;
 mod equalizer;

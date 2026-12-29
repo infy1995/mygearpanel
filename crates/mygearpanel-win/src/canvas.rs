@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use mygearpanel_ui::canvas::{Fill, FontWeight, LinearGradient, Stroke, TextAlign, TextStyle};
+use mygearpanel_ui::canvas::{
+    BlendWay, Fill, FontWeight, LinearGradient, Stroke, TextAlign, TextStyle,
+};
 use mygearpanel_ui::theme::{Color, Glyph};
 use mygearpanel_ui::{Canvas, Point, Rect, Size, TextMeasure};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -141,16 +143,18 @@ impl<'a> D2dCanvas<'a> {
     }
 
     fn gradient(&self, gradient: &LinearGradient) -> Option<ID2D1LinearGradientBrush> {
-        let stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: color_f(gradient.from),
-            },
-            D2D1_GRADIENT_STOP {
-                position: 1.0,
-                color: color_f(gradient.to),
-            },
-        ];
+        let colors = [gradient.from, gradient.to];
+        self.gradient_through(&colors, gradient.start, gradient.end)
+    }
+
+    /// Returns a brush that goes through `colors` at equal distances from `start` to `end`.
+    fn gradient_through(
+        &self,
+        colors: &[Color],
+        start: Point,
+        end: Point,
+    ) -> Option<ID2D1LinearGradientBrush> {
+        let stops = gradient_stops(colors);
         // SAFETY: `stops` outlives the call.
         let collection = unsafe {
             self.target
@@ -158,8 +162,8 @@ impl<'a> D2dCanvas<'a> {
         }
         .ok()?;
         let properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: vector(gradient.start),
-            endPoint: vector(gradient.end),
+            startPoint: vector(start),
+            endPoint: vector(end),
         };
         // SAFETY: `properties` and `collection` outlive the call.
         unsafe {
@@ -264,6 +268,20 @@ impl TextMeasure for D2dCanvas<'_> {
 impl Canvas for D2dCanvas<'_> {
     fn fill_rect(&mut self, rect: Rect, radius: f32, fill: Fill) {
         let Some(brush) = self.brush(fill) else {
+            return;
+        };
+        let rounded = rounded_rect(rect, radius);
+        // SAFETY: `rounded` outlives the call; the brush is live.
+        unsafe { self.target.FillRoundedRectangle(&raw const rounded, &brush) };
+    }
+
+    fn fill_blend(&mut self, rect: Rect, radius: f32, colors: &[Color], way: BlendWay) {
+        let start = Point::new(rect.x, rect.y);
+        let end = match way {
+            BlendWay::Across => Point::new(rect.right(), rect.y),
+            BlendWay::Down => Point::new(rect.x, rect.bottom()),
+        };
+        let Some(brush) = self.gradient_through(colors, start, end) else {
             return;
         };
         let rounded = rounded_rect(rect, radius);
@@ -457,6 +475,19 @@ fn point_on_circle(center: Point, radius: f32, degrees: f32) -> Point {
     Point::new(center.x + radius * sin, center.y - radius * cos)
 }
 
+/// Returns `colors` at equal distances from 0 to 1.
+fn gradient_stops(colors: &[Color]) -> Vec<D2D1_GRADIENT_STOP> {
+    #[expect(clippy::cast_precision_loss, reason = "a few colors")]
+    let share = |at: usize| at as f32 / colors.len().saturating_sub(1).max(1) as f32;
+    let stops = colors.iter().enumerate();
+    stops
+        .map(|(at, &color)| D2D1_GRADIENT_STOP {
+            position: share(at),
+            color: color_f(color),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +508,20 @@ mod tests {
         let rounded = rounded_rect(Rect::new(0.0, 0.0, 100.0, 6.0), 1000.0);
 
         assert_eq!(rounded.radiusX, 3.0);
+    }
+
+    #[test]
+    fn gradient_stops_go_from_end_to_end() {
+        let places = |count: usize| -> Vec<f32> {
+            let colors = vec![Color::from_hex(0xFF_00_00); count];
+            let stops = gradient_stops(&colors);
+            stops.iter().map(|stop| stop.position).collect()
+        };
+
+        assert_eq!(places(0), [0.0; 0]);
+        assert_eq!(places(1), [0.0]);
+        assert_eq!(places(2), [0.0, 1.0]);
+        assert_eq!(places(5), [0.0, 0.25, 0.5, 0.75, 1.0]);
     }
 
     #[test]

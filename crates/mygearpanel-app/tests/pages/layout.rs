@@ -111,6 +111,7 @@ impl Ink {
                 view: None,
             }),
             DrawCall::FillRect { .. }
+            | DrawCall::FillBlend { .. }
             | DrawCall::StrokeRect { .. }
             | DrawCall::Line { .. }
             | DrawCall::Polyline { .. }

@@ -133,6 +133,15 @@ pub enum Fill {
     Gradient(LinearGradient),
 }
 
+/// Where the colors of [`Canvas::fill_blend`] go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendWay {
+    /// From left to right.
+    Across,
+    /// From top to bottom.
+    Down,
+}
+
 /// Measures text. Layout needs this before anything is drawn.
 pub trait TextMeasure {
     /// Returns the size of `text` in `style` when wrapped at `max_width`.
@@ -143,6 +152,10 @@ pub trait TextMeasure {
 pub trait Canvas: TextMeasure {
     /// Fills a rectangle with corners of radius `radius` (0 for sharp).
     fn fill_rect(&mut self, rect: Rect, radius: f32, fill: Fill);
+
+    /// Fills a rectangle with corners of radius `radius` (0 for sharp) with `colors` that
+    /// pass into each other, at equal distances from one edge to the other.
+    fn fill_blend(&mut self, rect: Rect, radius: f32, colors: &[Color], way: BlendWay);
 
     /// Draws the outline of a rectangle with corners of radius `radius`.
     ///
@@ -202,6 +215,17 @@ pub enum DrawCall {
         radius: f32,
         /// Paint.
         fill: Fill,
+    },
+    /// [`Canvas::fill_blend`].
+    FillBlend {
+        /// Rectangle.
+        rect: Rect,
+        /// Corner radius.
+        radius: f32,
+        /// Colors in their order.
+        colors: Vec<Color>,
+        /// Where they go.
+        way: BlendWay,
     },
     /// [`Canvas::stroke_rect`].
     StrokeRect {
@@ -348,6 +372,15 @@ impl TextMeasure for RecordingCanvas {
 impl Canvas for RecordingCanvas {
     fn fill_rect(&mut self, rect: Rect, radius: f32, fill: Fill) {
         self.calls.push(DrawCall::FillRect { rect, radius, fill });
+    }
+
+    fn fill_blend(&mut self, rect: Rect, radius: f32, colors: &[Color], way: BlendWay) {
+        self.calls.push(DrawCall::FillBlend {
+            rect,
+            radius,
+            colors: colors.to_vec(),
+            way,
+        });
     }
 
     fn stroke_rect(&mut self, rect: Rect, radius: f32, stroke: Stroke) {
