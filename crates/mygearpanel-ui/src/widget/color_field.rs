@@ -132,8 +132,8 @@ impl<Msg: Clone + 'static> From<ColorField<Msg>> for Element<Msg> {
             })
             .on_drag(
                 move |drag| match drag {
-                    Drag::At(point) => {
-                        let new = at(point);
+                    Drag::At(area) => {
+                        let new = at(area.to);
                         (new != color).then(|| preview(new, Picking::Preview))
                     }
                     Drag::Along(_) => None,
@@ -184,25 +184,39 @@ pub(super) fn paint_ring(
     canvas: &mut dyn Canvas,
     theme: &Theme,
 ) {
+    // As large as the thumb of a slider.
+    let side = theme.metrics.slider_thumb;
+    let place = Rect::new(center.x - side / 2.0, center.y - side / 2.0, side, side);
+    paint_mark(place, side / 2.0, fill, enabled, canvas, theme);
+}
+
+/// Paints such a mark over the whole of `place`, with corners of radius `radius`.
+pub(super) fn paint_mark(
+    place: Rect,
+    radius: f32,
+    fill: Color,
+    enabled: bool,
+    canvas: &mut dyn Canvas,
+    theme: &Theme,
+) {
     let metrics = &theme.metrics;
     let line = metrics.focus_width;
     let edged = line + 2.0 * metrics.border_width;
-    // The strokes are centred on the path, so the whole ring is as large as
-    // the thumb of a slider.
-    let side = metrics.slider_thumb - edged;
-    let path = Rect::new(center.x - side / 2.0, center.y - side / 2.0, side, side);
+    // The strokes are centred on the path.
+    let path = place.inset(edged / 2.0, edged / 2.0);
+    let radius = radius - edged / 2.0;
     let white = if enabled {
         Hsv::new(0, 0, 100).color()
     } else {
         theme.colors.text_muted
     };
     let black = Hsv::new(0, 0, 0).color();
-    canvas.fill_rect(path, side / 2.0, Fill::Solid(fill));
+    canvas.fill_rect(path, radius, Fill::Solid(fill));
     if !enabled {
-        dim(path, side / 2.0, canvas, theme);
+        dim(path, radius, canvas, theme);
     }
-    canvas.stroke_rect(path, side / 2.0, Stroke::solid(black, edged));
-    canvas.stroke_rect(path, side / 2.0, Stroke::solid(white, line));
+    canvas.stroke_rect(path, radius, Stroke::solid(black, edged));
+    canvas.stroke_rect(path, radius, Stroke::solid(white, line));
 }
 
 /// Dims what was painted in `rect` for a disabled field or strip.

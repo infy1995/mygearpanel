@@ -1203,7 +1203,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Tells the app where the drag is; returns whether there was a message.
     fn preview(&mut self, text: &mut dyn TextMeasure) -> bool {
         let along = |(id, fraction)| (id, Drag::Along(fraction));
-        let at = |(id, area): (WidgetId, Area)| (id, Drag::At(area.to));
+        let at = |(id, area): (WidgetId, Area)| (id, Drag::At(area));
         let msg = (self.interaction.area.map(at))
             .or_else(|| self.interaction.drag.map(along))
             .and_then(|(id, drag)| self.root.drag_preview(id, drag));
@@ -1530,11 +1530,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Returns whether the focused element takes only the first press of `key`,
-    /// which changes its value.
+    /// which changes its value. A part is never picked and dropped again by a held key.
     fn ignores_repeat(&self, key: Key) -> bool {
         let focused = self.focused.and_then(|id| self.root.find(id));
-        let changes_value = key.adjust().is_some() || matches!(key, Key::Activate | Key::Space);
-        changes_value && focused.is_some_and(Element::is_once_per_press)
+        let is_click = matches!(key, Key::Activate | Key::Space);
+        let changes_value = key.adjust().is_some() || is_click;
+        focused.is_some_and(|element| {
+            changes_value && element.is_once_per_press() || is_click && element.has_parts()
+        })
     }
 
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
@@ -3191,6 +3194,22 @@ mod tests {
         assert_eq!(next_focus(&[], None, false), None);
     }
 
+    /// A drag that is at `point`, without where it began.
+    fn spot(point: Point) -> crate::element::Drag {
+        crate::element::Drag::At(Area {
+            from: point,
+            to: point,
+        })
+    }
+
+    /// Returns `drag` without where it began.
+    fn only_end(drag: crate::element::Drag) -> crate::element::Drag {
+        match drag {
+            crate::element::Drag::At(area) => spot(area.to),
+            along @ crate::element::Drag::Along(_) => along,
+        }
+    }
+
     /// What a drag tells the app (see [`Element::on_drag`]).
     mod drags {
         use super::*;
@@ -3249,11 +3268,11 @@ mod tests {
                         Pick::Area(area) => area.to,
                         _ => Point::new(-1.0, -1.0),
                     };
-                    Some(Msg::Change(Drag::At(point)))
+                    Some(Msg::Change(spot(point)))
                 }),
             };
             if previews {
-                block.on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled)
+                block.on_drag(|drag| Some(Msg::Preview(only_end(drag))), Msg::Cancelled)
             } else {
                 block
             }
@@ -3296,7 +3315,7 @@ mod tests {
         fn at(kind: Kind, x: f32) -> Drag {
             match kind {
                 Kind::Slider => Drag::Along(x / 100.0),
-                Kind::Pick => Drag::At(Point::new(x / 100.0, 0.5)),
+                Kind::Pick => spot(Point::new(x / 100.0, 0.5)),
             }
         }
 
@@ -3509,7 +3528,7 @@ mod tests {
                     .width(Length::Fill)
                     .height(Length::Fixed(40.0))
                     .on_pick(|_| None)
-                    .on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled);
+                    .on_drag(|drag| Some(Msg::Preview(only_end(drag))), Msg::Cancelled);
                 Element::column(vec![part])
             };
             let mut program = Program::new(Vec::new(), update, view, Theme::dark());
@@ -3553,7 +3572,7 @@ mod tests {
             let y = 0.5 + 0.25 * WHEEL_STEP / 40.0;
             let expected = [
                 Msg::Preview(at(Kind::Pick, 25.0)),
-                Msg::Preview(Drag::At(Point::new(0.25, y.min(1.0)))),
+                Msg::Preview(spot(Point::new(0.25, y.min(1.0)))),
             ];
             assert_eq!(*program.model(), expected);
         }
@@ -3624,11 +3643,11 @@ mod tests {
                 })
             } else {
                 block.on_pick(|pick| match pick {
-                    Pick::Area(area) => Some(Msg::Change(Drag::At(area.to))),
+                    Pick::Area(area) => Some(Msg::Change(spot(area.to))),
                     _ => None,
                 })
             };
-            block.on_drag(|drag| Some(Msg::Preview(drag)), Msg::Cancelled)
+            block.on_drag(|drag| Some(Msg::Preview(only_end(drag))), Msg::Cancelled)
         }
 
         /// Types 5 into a field that is 40 high, presses at `press` and releases at
@@ -3798,7 +3817,7 @@ mod tests {
                     if is_slider {
                         Drag::Along(x)
                     } else {
-                        Drag::At(Point::new(x, 0.5))
+                        spot(Point::new(x, 0.5))
                     }
                 };
                 let expected = [

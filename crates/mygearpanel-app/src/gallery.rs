@@ -10,10 +10,11 @@ use std::rc::Rc;
 use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip, ColorSwatch,
-    Equalizer, HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart,
-    MapSign, NavItem, PartMap, PartTone, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
-    StatTile, Steps, Switch, Tabs, Tile, Tiles, TimeBar, TimeLine, Toggles,
+    Badge, Banner, BarChange, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip,
+    ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps, Label,
+    LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone, PixelScreen,
+    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, Tiles, TimeBar,
+    TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole,
@@ -81,6 +82,10 @@ pub struct Gallery {
     pub swatch: usize,
     /// Color of the sample color field and strip.
     pub picked: Hsv,
+    /// Where the colors of the sample gradient bar are, in percent.
+    pub places: [u8; 3],
+    /// Index of the chosen one of them.
+    pub chosen_place: usize,
     /// Color of the sample hex field, as `0xrrggbb`.
     pub code: u32,
     /// Gains of the sample equalizer, in tenths of a decibel.
@@ -100,6 +105,8 @@ impl Default for Gallery {
             help: false,
             swatch: 3,
             picked: Hsv::new(195, 85, 90),
+            places: [0, 40, 100],
+            chosen_place: 1,
             code: 0x00_cc_ff,
             gains: [60, 35, 0, -20, -45],
         }
@@ -129,6 +136,8 @@ pub enum GalleryMsg {
     SelectSwatch(usize),
     /// A color was chosen on the sample field or strip.
     PickColor(Hsv),
+    /// A color of the sample gradient bar was chosen or moved.
+    ChangeBar(BarChange),
     /// A color code was typed into the sample hex field.
     SetCode(u32),
     /// A band of the sample equalizer (its index) was set to a gain.
@@ -142,6 +151,17 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
     let (index, count, field) = match msg {
         GalleryMsg::PickColor(color) => {
             gallery.picked = color;
+            return;
+        }
+        GalleryMsg::ChangeBar(change) => {
+            if let BarChange::Choose(index) | BarChange::Move(index, _) = change {
+                gallery.chosen_place = index;
+            }
+            if let BarChange::Move(index, at) = change
+                && let Some(place) = gallery.places.get_mut(index)
+            {
+                *place = at;
+            }
             return;
         }
         GalleryMsg::SetCode(code) => {
@@ -220,6 +240,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("LevelChart", level_chart(strings)),
             section("ColorSwatch", color_swatches(gallery, strings)),
             section("ColorField, ColorStrip", color_fields(gallery)),
+            section("GradientBar", gradient_bars(gallery)),
             section("HexField", hex_fields(gallery)),
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
@@ -502,6 +523,21 @@ fn color_fields(gallery: &Gallery) -> Element<Msg> {
             .key(enabled)
     };
     equal_row(vec![pair(true), pair(false)])
+}
+
+/// Returns a bar with the colors of a gradient and its disabled look.
+fn gradient_bars(gallery: &Gallery) -> Element<Msg> {
+    let colors = [0x00ff_5e3a, 0x00ff_2a78, 0x006e_28c8].map(Color::from_hex);
+    let bar = |enabled: bool| {
+        let stops = gallery.places.into_iter().zip(colors);
+        let stops = stops.map(|(at, color)| GradientStop { at, color });
+        let bar = GradientBar::new(stops.collect(), gallery.chosen_place)
+            .enabled(enabled)
+            .on_change(|change, _| gallery_msg(GalleryMsg::ChangeBar(change)));
+        // Both bars are on one row, so they need keys of their own.
+        Element::column(vec![bar.into()]).key(enabled)
+    };
+    equal_row(vec![bar(true), bar(false)])
 }
 
 /// Returns a hex field and its disabled look.

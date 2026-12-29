@@ -240,9 +240,9 @@ pub enum Drag {
     /// On an adjustable element: the position along its track, as in
     /// [`Adjust::To`], from 0.0 (start) to 1.0 (end).
     Along(f32),
-    /// On an element whose parts are picked: where the mouse is, as in
-    /// [`Area::to`], from (0, 0), its top left corner, to (1, 1).
-    At(Point),
+    /// On an element whose parts are picked: where it began and where the mouse is,
+    /// each from (0, 0), the top left corner of the element, to (1, 1).
+    At(Area),
 }
 
 /// One request to come closer to a place on an element or to go away from it, see
@@ -1010,6 +1010,11 @@ impl<Msg> Element<Msg> {
             self.while_held = WhileHeld::ActsOnce;
         }
         self
+    }
+
+    /// Returns whether its parts can be picked, see [`Element::on_pick`].
+    pub(crate) const fn has_parts(&self) -> bool {
+        self.on_pick.is_some()
     }
 
     /// Returns whether a held key changes the element only once, see
