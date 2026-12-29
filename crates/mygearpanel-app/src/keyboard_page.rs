@@ -20,10 +20,12 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
+use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::{ControlChange, ControlConfig};
 use crate::devices::DeviceView;
 use crate::effects::{EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors};
+use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, preview as moving_lights};
 use crate::mouse_page::polling_rate_card;
@@ -71,6 +73,10 @@ pub(crate) struct TabState<'a> {
     pub pick: Option<&'a ColorPick>,
     /// The colors used last.
     pub last_colors: &'a [RgbColor],
+    /// The blend used last.
+    pub gradient: &'a Gradient,
+    /// Where the user is on it.
+    pub blend: &'a BlendEdit,
 }
 
 /// Color offered when the user first switches from onboard to static lighting.
@@ -737,7 +743,7 @@ fn drawing_card(
     } = lights;
     let enabled = view.connection.is_some();
     let picked = selection.parts();
-    let preview = drawn_choice(view, layout, lights, state.pick);
+    let preview = drawn_choice(view, layout, lights, state);
     let is_preview = preview.is_some();
     let drawn = preview.as_ref().unwrap_or(control);
     let indicators = control.indicators.clone();
@@ -784,19 +790,13 @@ fn drawn_choice(
     view: &DeviceView,
     layout: &KeyboardLayout,
     lights: ControlledLights<'_>,
-    pick: Option<&ColorPick>,
+    state: TabState<'_>,
 ) -> Option<ControlConfig> {
-    let (control, pick) = (lights.control, pick?);
-    let parts = lights.selection.parts();
-    let start = color_of_parts(layout, control, parts).start;
-    if let Some(color) = pick.preview(&lights.parts_target(view.key), start) {
-        let change = if parts.is_empty() {
-            ControlChange::Color(color)
-        } else {
-            ControlChange::Paint(parts.clone(), color)
-        };
-        return Some(control.clone().with(change));
+    let control = lights.control;
+    if let Some(colors) = keys_card(view, layout, lights, state).preview(layout) {
+        return Some(control.clone().with(ControlChange::PaintEach(colors)));
     }
+    let pick = state.pick?;
     let colors = control.effect.shown_colors().into_iter().enumerate();
     colors.into_iter().find_map(|(slot, start)| {
         let color = pick.preview(&lights.effect_target(view.key, slot), start)?;
@@ -840,7 +840,8 @@ fn lights_card(
     let end = match shown {
         LightsView::Colors => {
             let picked = selection.parts();
-            let is_mixed = color_of_parts(layout, control, picked).selected.is_none();
+            let card = keys_card(view, layout, lights, state);
+            let is_mixed = card.one_color.current.selected.is_none() && !card.shown.in_keys;
             picked_head_end(layout, picked, is_mixed, strings)
         }
         LightsView::Effect => {
@@ -937,7 +938,30 @@ fn key_sample(
     Element::from(sample.enabled(enabled)).width_from_theme(|theme| theme.metrics.key_sample_width)
 }
 
-/// Returns the rows that choose the color of what is picked, and the
+/// Returns the card for the colors of what is picked.
+fn keys_card<'a>(
+    view: &DeviceView,
+    layout: &KeyboardLayout,
+    lights: ControlledLights<'_>,
+    tab: TabState<'a>,
+) -> KeysCard<'a> {
+    let (control, picked) = (lights.control, lights.selection.parts());
+    KeysCard {
+        one_color: ColorCard {
+            target: lights.parts_target(view.key),
+            current: color_of_parts(layout, control, picked),
+            last_colors: tab.last_colors,
+            pick: tab.pick,
+            enabled: view.can_change(),
+            held: HeldKey::Repeats,
+        },
+        gradient: tab.gradient,
+        edit: tab.blend,
+        shown: BlendShown::of(tab.gradient, layout, picked, |part| control.color_of(part)),
+    }
+}
+
+/// Returns the rows that choose the colors of what is picked, and the
 /// brightness of all lights.
 fn picked_color_rows(
     view: &DeviceView,
@@ -947,17 +971,10 @@ fn picked_color_rows(
     tab: TabState<'_>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let card = ColorCard {
-        target: lights.parts_target(view.key),
-        current: color_of_parts(layout, lights.control, lights.selection.parts()),
-        last_colors: tab.last_colors,
-        pick: tab.pick,
-        enabled: view.can_change(),
-        held: HeldKey::Repeats,
-    };
+    let enabled = view.can_change();
     let brightness =
-        brightness(view).map(|_| brightness_control(view.key, shown, card.enabled, strings));
-    card.groups(brightness, strings)
+        brightness(view).map(|_| brightness_control(view.key, shown, enabled, strings));
+    keys_card(view, layout, lights, tab).view(brightness, strings)
 }
 
 /// Returns the RGB lighting and brightness card when the keyboard supports it.

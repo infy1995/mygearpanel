@@ -382,7 +382,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation |
 | a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
-| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
+| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. `KeysCard` in `blend_card.rs` is the card below the drawing: one color or a blend over the picked keys. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
 | light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
 | other work for keys, macros | `keys_tab` in `keys_page.rs`, which draws a `KeysView` and does not know who keeps the work of the keys; `controlled_keys.rs` makes it for a keyboard that MyGearPanel controls, from `KeyAction` and `Macro` |

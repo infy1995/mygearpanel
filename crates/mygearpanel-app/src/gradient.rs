@@ -250,6 +250,12 @@ impl Gradient {
         self.added(from.midpoint(to))
     }
 
+    /// Tells whether it can take one more color.
+    #[must_use]
+    pub const fn can_add(&self) -> bool {
+        self.stops.len() < MAX_COLORS
+    }
+
     /// Returns the blend without the color `index`; `None` if too few would be left.
     #[must_use]
     pub fn removed(&self, index: usize) -> Option<Self> {

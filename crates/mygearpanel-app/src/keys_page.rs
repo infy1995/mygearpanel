@@ -1061,7 +1061,9 @@ mod tests {
     use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Size};
 
     use super::*;
+    use crate::blend_card::BlendEdit;
     use crate::control::ControlChange;
+    use crate::gradient::Gradient;
     use crate::sample::{SampleState, devices_in};
 
     const A: PartId = PartId(4);
@@ -1086,6 +1088,8 @@ mod tests {
             }
             let show = move |(): &()| {
                 let state = TabState {
+                    gradient: &Gradient::default(),
+                    blend: &BlendEdit::default(),
                     app_runs: false,
                     shows_animations: true,
                     help: None,

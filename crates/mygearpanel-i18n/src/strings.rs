@@ -1437,6 +1437,30 @@ pub struct Strings {
     pub stored_light_unknown: &'static str,
     /// An effect in one color that the user picks, beside [`Self::wave_rainbow`].
     pub stored_one_color: &'static str,
+    /// A fill of several colors that pass into each other, beside [`Self::stored_one_color`]. Not "Gradient", which is an effect.
+    pub blend: &'static str,
+    /// Button that adds a color to a blend.
+    pub blend_add: &'static str,
+    /// Button that removes the chosen color of a blend.
+    pub blend_remove: &'static str,
+    /// A blend that goes from left to right.
+    pub blend_across: &'static str,
+    /// A blend that goes from top to bottom.
+    pub blend_down: &'static str,
+    /// A blend that goes from corner to corner.
+    pub blend_diagonal: &'static str,
+    /// A blend that goes from the middle to all sides.
+    pub blend_from_middle: &'static str,
+    /// Ready colors of a blend: orange, pink, violet.
+    pub theme_sunset: &'static str,
+    /// Ready colors of a blend: green, light and dark blue.
+    pub theme_ocean: &'static str,
+    /// Ready colors of a blend: greens.
+    pub theme_forest: &'static str,
+    /// Ready colors of a blend: yellow, orange, dark red.
+    pub theme_lava: &'static str,
+    /// Ready colors of a blend: pink, violet, light blue.
+    pub theme_neon: &'static str,
     /// Something turns against the hands of a clock.
     pub direction_counterclockwise: &'static str,
     /// Something turns like the hands of a clock.

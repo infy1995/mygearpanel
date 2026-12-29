@@ -68,7 +68,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `HexField`, `Icon`, `KeyCaps`,
+    `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
     `Label`, `LevelChart`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
@@ -154,7 +154,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `start-blocked`,
     `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
+    `keyboard-usual`, `keyboard-blend`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
     `keyboard-macro-times`,
@@ -162,7 +162,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
-    `keyboard-light-keys-picked`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
+    `keyboard-light-keys-picked`, `keyboard-light-keys-blend`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
     `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-both`,
     `keyboard-snap-tap-example`,
     `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,

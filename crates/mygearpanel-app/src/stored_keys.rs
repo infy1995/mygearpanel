@@ -123,7 +123,7 @@ impl ShownKeys {
     }
 
     /// Returns the color of `part`.
-    fn color_of(&self, part: PartId) -> RgbColor {
+    pub fn color_of(&self, part: PartId) -> RgbColor {
         self.colors.get(&part).copied().unwrap_or(BLACK)
     }
 

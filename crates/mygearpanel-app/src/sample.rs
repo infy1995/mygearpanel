@@ -8,6 +8,7 @@ mod stored_macros;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
@@ -20,15 +21,18 @@ use mygearpanel_core::{
     SpareBattery, StoredKeys, StoredWork, WheelFunction,
 };
 use mygearpanel_ui::ScanCode;
-use mygearpanel_ui::widget::MapPick;
+use mygearpanel_ui::widget::{MapPick, Picking};
 
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
+use crate::blend_card::{BlendChange, FillMsg};
+use crate::color_card::{ColorPlace, ColorTarget};
 use crate::control::ControlChange;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacrosState, MacrosView,
 };
 use crate::effects::{EffectKind, LightEffect, WaveColors};
+use crate::gradient::GradientTheme;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
 use crate::key_editor::KeysMsg;
@@ -138,6 +142,8 @@ pub enum SampleState {
     KeyboardControlled,
     /// The keyboard, controlled by MyGearPanel, with nothing chosen yet.
     KeyboardUsual,
+    /// The keyboard with a blend of colors over all keys.
+    KeyboardBlend,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
     /// The keyboard with keys that glow in one color when they are pressed.
@@ -183,6 +189,8 @@ pub enum SampleState {
     KeyboardLightKeysNote,
     /// The same keyboard with those colors on, and W, A, S and D picked.
     KeyboardLightKeysPicked,
+    /// The same keyboard with a blend of colors over all keys.
+    KeyboardLightKeysBlend,
     /// The same keyboard asleep, with a color that it did not tell.
     KeyboardLightAsleep,
     /// The same keyboard on Bluetooth, where its settings cannot be changed.
@@ -234,7 +242,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 98] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -252,6 +260,7 @@ impl SampleState {
         Self::Keyboard,
         Self::KeyboardControlled,
         Self::KeyboardUsual,
+        Self::KeyboardBlend,
         Self::KeyboardEffect,
         Self::KeyboardGlow,
         Self::KeyboardEffectHelp,
@@ -274,6 +283,7 @@ impl SampleState {
         Self::KeyboardLightKeys,
         Self::KeyboardLightKeysNote,
         Self::KeyboardLightKeysPicked,
+        Self::KeyboardLightKeysBlend,
         Self::KeyboardLightAsleep,
         Self::KeyboardLightBluetooth,
         Self::KeyboardSnapTap,
@@ -354,6 +364,7 @@ impl SampleState {
             Self::Keyboard => "keyboard",
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
+            Self::KeyboardBlend => "keyboard-blend",
             Self::KeyboardEffect => "keyboard-effect",
             Self::KeyboardGlow => "keyboard-glow",
             Self::KeyboardEffectHelp => "keyboard-effect-help",
@@ -376,6 +387,7 @@ impl SampleState {
             Self::KeyboardLightKeys => "keyboard-light-keys",
             Self::KeyboardLightKeysNote => "keyboard-light-keys-note",
             Self::KeyboardLightKeysPicked => "keyboard-light-keys-picked",
+            Self::KeyboardLightKeysBlend => "keyboard-light-keys-blend",
             Self::KeyboardLightAsleep => "keyboard-light-asleep",
             Self::KeyboardLightBluetooth => "keyboard-light-bluetooth",
             Self::KeyboardSnapTap => "keyboard-snap-tap",
@@ -500,6 +512,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::Keyboard
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
+        | SampleState::KeyboardBlend
         | SampleState::KeyboardEffect
         | SampleState::KeyboardGlow
         | SampleState::KeyboardEffectHelp
@@ -539,7 +552,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardLightOff => {
             return vec![keyboard_with_light("off wave 50 3 right rainbow")];
         }
-        SampleState::KeyboardLightKeys | SampleState::KeyboardLightKeysPicked => {
+        SampleState::KeyboardLightKeys
+        | SampleState::KeyboardLightKeysPicked
+        | SampleState::KeyboardLightKeysBlend => {
             return vec![keyboard_with_light("on key_colors 75 3 - unknown")];
         }
         SampleState::KeyboardLightAsleep => {
@@ -618,6 +633,9 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
         SampleState::KeyboardUsual => {}
+        SampleState::KeyboardBlend => {
+            steps.push(blend_over_all(key, ColorPlace::Parts(0, Arc::default())));
+        }
         SampleState::KeyboardEffect
         | SampleState::KeyboardEffectHelp
         | SampleState::KeyboardIndicators => {
@@ -642,20 +660,8 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
                 steps.push(Msg::ShowLights(LightsView::Indicators));
             }
         }
-        SampleState::KeyboardGlow => {
-            let glow = LightEffect {
-                kind: EffectKind::KeyGlow,
-                ..LightEffect::default()
-            };
-            steps.push(Msg::ChangeControl(key, ControlChange::Effect(glow)));
-        }
-        SampleState::KeyboardMusic => {
-            let music = LightEffect {
-                kind: EffectKind::Music,
-                ..LightEffect::default()
-            };
-            steps.push(Msg::ChangeControl(key, ControlChange::Effect(music)));
-        }
+        SampleState::KeyboardGlow => steps.push(effect_step(key, EffectKind::KeyGlow)),
+        SampleState::KeyboardMusic => steps.push(effect_step(key, EffectKind::Music)),
         SampleState::KeyboardMacro
         | SampleState::KeyboardMacroReplay
         | SampleState::KeyboardMacroPress
@@ -666,6 +672,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardLightKeysPicked => {
             return vec![Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd))];
         }
+        SampleState::KeyboardLightKeysBlend => return stored_blend_steps(),
         SampleState::KeyboardSnapTapNewPair => return new_pair_steps(),
         SampleState::KeyboardSnapTapBoth => {
             return vec![
@@ -891,6 +898,34 @@ fn pick_on(layout: &KeyboardLayout, part: PartId) -> Option<Msg> {
     key_parts(layout)
         .position(|key| key.id == part)
         .map(|index| Msg::Keys(KeysMsg::Pick(MapPick::Part(index))))
+}
+
+/// Returns the message that starts the effect `kind` on the keyboard `device`.
+fn effect_step(device: DeviceKey, kind: EffectKind) -> Msg {
+    let effect = LightEffect {
+        kind,
+        ..LightEffect::default()
+    };
+    Msg::ChangeControl(device, ControlChange::Effect(effect))
+}
+
+/// Returns the steps to a blend over all keys of a keyboard that stores their colors.
+fn stored_blend_steps() -> Vec<Msg> {
+    let device = devices_in(SampleState::KeyboardLightKeys).remove(0).key;
+    vec![blend_over_all(
+        device,
+        ColorPlace::StoredKeys(Arc::default()),
+    )]
+}
+
+/// Returns the message that gives all keys of `device`, which `place` stands for, the
+/// colors of a theme.
+fn blend_over_all(device: DeviceKey, place: ColorPlace) -> Msg {
+    Msg::Fill(FillMsg::Blend {
+        target: ColorTarget { device, place },
+        change: BlendChange::Theme(GradientTheme::Sunset),
+        how: Picking::Released,
+    })
 }
 
 /// Returns the steps to red W, A, S and D in a second profile, and Caps Lock

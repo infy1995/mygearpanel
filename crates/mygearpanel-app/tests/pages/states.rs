@@ -366,6 +366,11 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
             sample(SampleState::KeyboardLightKeysPicked),
         ),
         (
+            "keyboard-light-keys-blend",
+            sample(SampleState::KeyboardLightKeysBlend),
+        ),
+        ("keyboard-blend", sample(SampleState::KeyboardBlend)),
+        (
             "keyboard-light-asleep",
             sample(SampleState::KeyboardLightAsleep),
         ),

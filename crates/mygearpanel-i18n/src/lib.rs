@@ -238,6 +238,14 @@ mod tests {
     }
 
     #[test]
+    fn some_themes_are_called_the_same_in_every_language() {
+        for language in Language::ALL {
+            let strings = language.strings();
+            assert_eq!((strings.theme_ocean, strings.theme_neon), ("Ocean", "Neon"));
+        }
+    }
+
+    #[test]
     fn snap_tap_is_not_translated() {
         for language in Language::ALL {
             let strings = language.strings();
@@ -548,6 +556,16 @@ mod tests {
                 strings.turn_on,
                 strings.stored_light_unknown,
                 strings.stored_one_color,
+                strings.blend,
+                strings.blend_add,
+                strings.blend_remove,
+                strings.blend_across,
+                strings.blend_down,
+                strings.blend_diagonal,
+                strings.blend_from_middle,
+                strings.theme_sunset,
+                strings.theme_forest,
+                strings.theme_lava,
                 strings.direction_counterclockwise,
                 strings.direction_clockwise,
             ]

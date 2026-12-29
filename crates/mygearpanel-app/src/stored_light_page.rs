@@ -24,9 +24,11 @@ use mygearpanel_ui::widget::{Banner, Card, Choices, Label, PartMap, Steps, Tile}
 use mygearpanel_ui::{Element, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
+use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{BLACK, ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
+use crate::gradient::Gradient;
 use crate::keyboard_page::{
     DEFAULT_STATIC_COLOR, LightsView, TabState, effect_grid, help_button, lights_map,
     plain_drawing_card, settings_notice, ui_color,
@@ -308,6 +310,8 @@ pub(crate) fn stored_light_tab(
         help: tab.help,
         pick: tab.pick,
         last_colors: tab.last_colors,
+        gradient: tab.gradient,
+        blend: tab.blend,
         strings,
     };
     let notice = if page.can_change {
@@ -345,6 +349,10 @@ struct Page<'a> {
     pick: Option<&'a ColorPick>,
     /// The colors used last.
     last_colors: &'a [RgbColor],
+    /// The blend used last.
+    gradient: &'a Gradient,
+    /// Where the user is on it.
+    blend: &'a BlendEdit,
     strings: &'static Strings,
 }
 
@@ -424,15 +432,15 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns the card for the color of the picked `keys`.
-    fn keys_color_card(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> ColorCard<'a> {
+    /// Returns the card for the colors of the picked `keys`.
+    fn keys_card(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> KeysCard<'a> {
         let picked = self.picked(keys);
         let known = keys.colors.as_ref().zip(shown);
         let unknown = CurrentColor {
             selected: None,
             start: start_color(None, self.last_color),
         };
-        ColorCard {
+        let one_color = ColorCard {
             target: ColorTarget {
                 device: self.key,
                 place: ColorPlace::StoredKeys(Arc::new(picked.clone())),
@@ -444,6 +452,26 @@ impl<'a> Page<'a> {
             pick: self.pick,
             enabled: self.can_change && known.is_some(),
             held: HeldKey::MovesOnce,
+        };
+        let none = BlendShown {
+            in_keys: false,
+            everywhere: false,
+        };
+        let blend = keys.colors.as_ref().map_or(none, |colors| {
+            BlendShown::of(self.gradient, keys.layout, picked, |part| {
+                colors.color_of(part)
+            })
+        });
+        // The card is about the colors, but nothing is marked that is not seen.
+        let is_seen = shown.is_some_and(ShownLight::has_key_colors);
+        KeysCard {
+            one_color,
+            gradient: self.gradient,
+            edit: self.blend,
+            shown: BlendShown {
+                in_keys: blend.in_keys && is_seen,
+                ..blend
+            },
         }
     }
 
@@ -451,15 +479,16 @@ impl<'a> Page<'a> {
     /// the light that the keyboard shows.
     fn colors_card(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
-        let card = self.keys_color_card(keys, shown);
+        let card = self.keys_card(keys, shown);
         let picked = self.picked(keys);
         let colors = keys.colors.as_ref();
-        let has_several = colors.is_some_and(|colors| colors.common(picked).is_none());
+        let has_several =
+            colors.is_some_and(|colors| colors.common(picked).is_none()) && !card.shown.in_keys;
         let end = picked_head_end(keys.layout, picked, has_several, strings);
         let brightness = shown.map(|shown| self.brightness_row(shown));
         Card::new()
             .child(views_head(STORED_VIEWS, LightsView::Colors, end, strings))
-            .child(card.groups(brightness, strings))
+            .child(card.view(brightness, strings))
             .into()
     }
 
@@ -562,13 +591,10 @@ impl<'a> Page<'a> {
     /// that the user drags on the picked ones.
     fn keys_picture(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Option<LightFrame> {
         let colors = keys.colors.as_ref()?;
-        let dragged = self.keys_color_card(keys, shown).preview();
+        let dragged = self.keys_card(keys, shown).preview(keys.layout);
         Some(dragged.map_or_else(
             || colors.frame(),
-            |color| {
-                let dragged = colors.one_color(self.picked(keys), color);
-                colors.clone().with(dragged).frame()
-            },
+            |dragged| colors.clone().with(dragged).frame(),
         ))
     }
 

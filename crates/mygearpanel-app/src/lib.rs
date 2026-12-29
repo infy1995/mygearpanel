@@ -8,6 +8,7 @@
 //! - [`color_card`]: the card that chooses one color,
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
 //!   losing what a damaged one held,
+//! - [`blend_card`]: the card that fills keys with one color or a blend,
 //! - [`charged`]: the rule that reports a device once when it is charged,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`effects`]: the moving lighting effects of a keyboard,
@@ -56,6 +57,7 @@ pub mod battery_chart;
 pub mod battery_history;
 mod battery_page;
 pub mod battery_view;
+pub mod blend_card;
 mod calendar;
 pub mod charged;
 pub mod color_card;

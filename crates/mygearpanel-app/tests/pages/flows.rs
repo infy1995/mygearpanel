@@ -54,6 +54,7 @@ use crate::states::{
 
 mod backup;
 mod battery;
+mod blend;
 mod colors;
 mod debounce;
 mod held_keys;

@@ -26,6 +26,7 @@ use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_page::{self, BatteryState};
 use crate::battery_view::{BatteryView, Bounds, Look};
+use crate::blend_card::{self, BlendEdit, FillMsg};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
@@ -287,6 +288,8 @@ pub struct Model {
     /// Where the user is on the card for a color. It stays after the color was
     /// sent, because only it knows the hue of black.
     pub color_pick: Option<ColorPick>,
+    /// Where the user is on the blend of colors over the keys.
+    pub blend: BlendEdit,
     /// The keyboard and the effect in view whose samples ended, because the user
     /// pressed a key or something was played. It goes when something else is in view.
     pub pressed_effect: Option<(DeviceKey, EffectKind)>,
@@ -445,6 +448,8 @@ pub enum Msg {
         /// Whether the user drags, is done or gave up.
         how: Picking,
     },
+    /// The user changes what fills the keys: one color or a blend.
+    Fill(FillMsg),
     /// The user chose which color of an effect with two to change.
     ChooseColorSlot(usize),
     /// The user picked a DPI (from a slider or a preset) for some axes of
@@ -787,6 +792,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChooseLight(device, light) => choose_light(model, device, light),
         Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
         Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
+        Msg::Fill(msg) => blend_card::update(model, msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
@@ -1121,6 +1127,7 @@ const fn close_what_is_open(model: &mut Model) {
 fn forget_color(model: &mut Model) {
     model.color_slot = 0;
     model.color_pick = None;
+    model.blend = BlendEdit::default();
 }
 
 /// Shows `page` without what was open on the last one.
@@ -1854,7 +1861,7 @@ fn choose_light(model: &mut Model, device: DeviceKey, light: StoredLight) -> Eff
 
 /// Gives keys of a keyboard that stores their colors the `colors`, and turns the colors
 /// on. Nothing is written if the keys have them already.
-fn color_keys(
+pub(crate) fn color_keys(
     model: &mut Model,
     device: DeviceKey,
     colors: BTreeMap<PartId, RgbColor>,
@@ -1999,6 +2006,15 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
                 choose_light(model, device, light)
             })
         }
+        ColorPlace::Blend(keys, number) => {
+            let keys = ColorTarget {
+                device,
+                place: ColorPlace::clone(keys),
+            };
+            let gradient = model.preferences.gradient.clone();
+            let steps = steps.map(|_| StepsOf::BlendColor(*number));
+            blend_card::fill_keys(model, &keys, gradient.recolored(*number, color), steps)
+        }
         ColorPlace::StoredKeys(picked) => {
             let keys = changeable_keys(model, device);
             keys.map_or(Effect::None, |(keys, _)| {
@@ -2030,7 +2046,7 @@ fn pick_color(model: &mut Model, target: &ColorTarget, color: Picked, how: Picki
 
 /// Returns the color that `target` has now; `None` if it has none that can be
 /// changed.
-fn current_color(model: &Model, target: &ColorTarget) -> Option<CurrentColor> {
+pub(crate) fn current_color(model: &Model, target: &ColorTarget) -> Option<CurrentColor> {
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == target.device && view.can_change())?;
     let control = |profile| {
@@ -2054,6 +2070,20 @@ fn current_color(model: &Model, target: &ColorTarget) -> Option<CurrentColor> {
         ColorPlace::StoredLight => {
             let last = last_static_color(model, view.key);
             Some(shown_light(model, view)?.current_color(last))
+        }
+        ColorPlace::Blend(keys, number) => {
+            let keys = ColorTarget {
+                device: target.device,
+                place: ColorPlace::clone(keys),
+            };
+            current_color(model, &keys)?;
+            let stops = model.preferences.gradient.stops();
+            // The keys may show something else: also the color that it has gives them the
+            // blend then.
+            stops.get(*number).map(|&(_, start)| CurrentColor {
+                selected: None,
+                start,
+            })
         }
         ColorPlace::StoredKeys(picked) => {
             let (keys, light) = changeable_keys(model, view.key)?;
@@ -2295,7 +2325,7 @@ fn change_control(model: &mut Model, device: DeviceKey, change: &ControlChange) 
 }
 
 /// Like [`change_control`]; with `steps` it is a step with a key.
-fn change_control_by(
+pub(crate) fn change_control_by(
     model: &mut Model,
     device: DeviceKey,
     change: &ControlChange,
@@ -3182,6 +3212,20 @@ fn stored_keys_tab(
     ))
 }
 
+/// Returns what the tabs of the keyboard `view` need besides it.
+fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page::TabState<'a> {
+    keyboard_page::TabState {
+        // The banner about its application says what to do.
+        app_runs: has_running_app(model, view),
+        shows_animations: !model.without_animations,
+        help: model.open_help,
+        pick: model.color_pick.as_ref(),
+        last_colors: &model.preferences.last_colors,
+        gradient: &model.preferences.gradient,
+        blend: &model.blend,
+    }
+}
+
 /// Returns what the tab `active` of `view` shows.
 fn tab_content(
     model: &Model,
@@ -3190,15 +3234,8 @@ fn tab_content(
     active: DeviceTab,
 ) -> Element<Msg> {
     let strings = model.strings();
-    // The banner about its application says what to do.
-    let app_runs = has_running_app(model, view);
-    let keyboard = keyboard_page::TabState {
-        app_runs,
-        shows_animations: !model.without_animations,
-        help: model.open_help,
-        pick: model.color_pick.as_ref(),
-        last_colors: &model.preferences.last_colors,
-    };
+    let keyboard = keyboard_tab_state(model, view);
+    let app_runs = keyboard.app_runs;
     match active {
         DeviceTab::Sensor => {
             let separate = model.separate_xy.contains(&view.key);

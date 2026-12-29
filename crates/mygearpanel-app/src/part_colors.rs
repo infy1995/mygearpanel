@@ -108,6 +108,14 @@ pub(crate) fn common_color(
     CurrentColor { selected, start }
 }
 
+/// Returns how many different colors there are.
+pub(crate) fn color_spread(colors: impl Iterator<Item = RgbColor>) -> usize {
+    colors
+        .map(|color| [color.r, color.g, color.b])
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 /// Returns the first line of the card below the drawing: the choice between `views`,
 /// with `shown` chosen, and `end` at its right edge.
 pub(crate) fn views_head(

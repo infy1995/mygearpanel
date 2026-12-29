@@ -71,6 +71,21 @@ pub enum ColorPlace {
     /// These keys of a keyboard that stores their colors, or all of them if there are
     /// none. Shared like [`Self::Parts`].
     StoredKeys(Arc<BTreeSet<PartId>>),
+    /// The color with this number of the blend over these keys, which are
+    /// [`Self::Parts`] or [`Self::StoredKeys`].
+    Blend(Arc<Self>, usize),
+}
+
+impl ColorPlace {
+    /// Returns the keys that it is for, none for all; `None` if it is not about single
+    /// keys.
+    pub(crate) fn keys(&self) -> Option<&BTreeSet<PartId>> {
+        match self {
+            Self::Parts(_, parts) | Self::StoredKeys(parts) => Some(parts),
+            Self::Blend(keys, _) => keys.keys(),
+            Self::Effect(..) | Self::Static | Self::StoredLight => None,
+        }
+    }
 }
 
 /// A color that the user chose.
