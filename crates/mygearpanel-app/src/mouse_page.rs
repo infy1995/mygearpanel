@@ -136,17 +136,22 @@ pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
         .join(" · ")
 }
 
-/// Returns the text of a problem of the device worker.
-pub(crate) fn problem_text(problem: DeviceProblem, strings: &Strings) -> String {
+/// Returns the text of a problem of the device worker, with the device `view` if it is
+/// about one.
+pub(crate) fn problem_text(
+    problem: DeviceProblem,
+    view: Option<&DeviceView>,
+    strings: &Strings,
+) -> String {
     match problem {
-        DeviceProblem::Failed(failure) => failure_text(failure, strings),
+        DeviceProblem::Failed(failure) => failure_text(failure, view, strings),
         DeviceProblem::NotSaved(SaveFailure::NoLocation) => strings.save_no_location.to_owned(),
         DeviceProblem::NotSaved(SaveFailure::Io(_)) => strings.save_failed.to_owned(),
         DeviceProblem::WorkerNotStarted(_) => strings.worker_failed.to_owned(),
     }
 }
 
-fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
+fn failure_text(failure: DeviceFailure, view: Option<&DeviceView>, strings: &Strings) -> String {
     let setting = match failure.setting {
         Some(SettingKind::Dpi) => strings.setting_dpi,
         Some(SettingKind::DpiXy) => strings.setting_dpi_xy,
@@ -170,12 +175,18 @@ fn failure_text(failure: DeviceFailure, strings: &Strings) -> String {
         FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_snap_tap),
         FailedAction::ChangeStoredKey => strings.failure_change_key.to_owned(),
     };
-    format!("{action} {}", reason_text(failure.reason, strings))
+    format!("{action} {}", reason_text(failure.reason, view, strings))
 }
 
-/// Returns the sentence about `reason`.
-pub(crate) const fn reason_text(reason: FailureReason, strings: &Strings) -> &'static str {
+/// Returns the sentence about `reason`, why the device `view` did not do something.
+pub(crate) fn reason_text(
+    reason: FailureReason,
+    view: Option<&DeviceView>,
+    strings: &Strings,
+) -> &'static str {
+    let answers_one_computer = view.is_some_and(|view| view.answers_one_computer);
     match reason {
+        FailureReason::NotConnected if answers_one_computer => strings.headset_silent,
         FailureReason::NotConnected => strings.reason_not_connected,
         FailureReason::TimedOut => strings.reason_timed_out,
         FailureReason::InvalidValue => strings.reason_invalid_value,
@@ -393,7 +404,11 @@ mod tests {
             reason: FailureReason::TimedOut,
         };
 
-        let text = problem_text(DeviceProblem::Failed(failure), Language::English.strings());
+        let text = problem_text(
+            DeviceProblem::Failed(failure),
+            None,
+            Language::English.strings(),
+        );
 
         assert_eq!(
             text,
@@ -438,7 +453,7 @@ mod tests {
             };
 
             let text = |language: Language| {
-                problem_text(DeviceProblem::Failed(failure), language.strings())
+                problem_text(DeviceProblem::Failed(failure), None, language.strings())
             };
 
             let english = format!("Could not change the {english}.");
@@ -463,7 +478,7 @@ mod tests {
                 "Nie udało się zmienić działania klawisza.",
             ),
         ] {
-            let text = problem_text(DeviceProblem::Failed(failure), language.strings());
+            let text = problem_text(DeviceProblem::Failed(failure), None, language.strings());
             assert!(text.starts_with(sentence), "{text}");
         }
     }
@@ -477,7 +492,11 @@ mod tests {
             reason: FailureReason::NoBackup,
         };
 
-        let text = problem_text(DeviceProblem::Failed(failure), Language::English.strings());
+        let text = problem_text(
+            DeviceProblem::Failed(failure),
+            None,
+            Language::English.strings(),
+        );
 
         assert!(text.ends_with(
             "The settings of the device could not be saved first, so nothing was changed."
@@ -493,8 +512,9 @@ mod tests {
             reason: FailureReason::ChangedMeanwhile,
         };
 
-        let text =
-            |language: Language| problem_text(DeviceProblem::Failed(failure), language.strings());
+        let text = |language: Language| {
+            problem_text(DeviceProblem::Failed(failure), None, language.strings())
+        };
 
         assert_eq!(
             text(Language::English),
@@ -514,6 +534,7 @@ mod tests {
 
         let text = problem_text(
             DeviceProblem::NotSaved(SaveFailure::Io(std::io::ErrorKind::PermissionDenied)),
+            None,
             strings,
         );
 

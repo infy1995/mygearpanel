@@ -61,6 +61,8 @@ mod tests {
     struct Memory {
         values: BTreeMap<u16, i16>,
         has_no_hub: bool,
+        /// Whether it answers through the small transmitter.
+        is_small: bool,
         /// Reports waiting to be asked for.
         reports: VecDeque<Vec<u8>>,
         /// Every key and value written, oldest first.
@@ -99,8 +101,11 @@ mod tests {
                 "AQM" => range(KEY_MIC, 0x13C0),
                 "TX1" if self.has_no_hub => String::new(),
                 "TX1" => {
+                    let transmitter = if self.is_small { 0x2288 } else { 0x2287 };
                     let [first, second] = KEYS_HUB.map(|key| self.values[&key]);
-                    format!(r#""400":{{"info":[],"control":["0","{first}","{second}"]}}"#)
+                    format!(
+                        r#""400":{{"info":["2","17","0","100","1","","{transmitter:x}"],"control":["0","{first}","{second}"]}}"#
+                    )
                 }
                 _ => return None,
             };
@@ -313,7 +318,7 @@ mod tests {
             let settings = folder.join("settings.ini");
             fs::write(&settings, saved).unwrap();
             lock(&headset.0).file.clone_from(&settings);
-            let device = TurtleBeachHeadset::new(headset.clone(), &MODELS[0]);
+            let device = TurtleBeachHeadset::new(headset.clone(), &MODELS[0], 0x2287);
             let (sink, messages) = mpsc::channel();
             let send: Box<dyn FnMut(Msg) -> bool> = Box::new(move |msg| sink.send(msg).is_ok());
             let mut worker = Worker::new(
@@ -706,6 +711,46 @@ mod tests {
         assert_eq!(headset.take_writes(), [(KEY_MONITORING, 30)]);
         // The notes stay.
         assert!(run.view().restore.as_ref().unwrap().found.is_hub_missing);
+    }
+
+    #[test]
+    fn lights_of_the_hub_stay_after_a_move_to_the_small_transmitter() {
+        let headset = FakeHeadset::new();
+        let mut run = Run::with_backup("small", &headset);
+        lock(&headset.0).is_small = true;
+
+        let found = run.compare();
+
+        assert_eq!(found.left_out, [FIRST_LIGHT, SECOND_LIGHT]);
+        run.restore(RestoreTask::Restore);
+        assert_eq!(headset.take_writes(), [(KEY_MONITORING, 30)]);
+        let is_light =
+            |it: &Setting| matches!(it, Setting::Headset(HeadsetSetting::HubLight { .. }));
+        assert!(!run.view().settings.iter().any(is_light));
+    }
+
+    #[test]
+    fn backup_from_the_small_transmitter_lets_the_lights_be_changed_later() {
+        let headset = FakeHeadset::new();
+        lock(&headset.0).is_small = true;
+        let mut run = Run::with_backup("small-first", &headset);
+        assert!(!run.backup_file().unwrap().contains("\n401 "));
+        // It is switched off and on while the small transmitter is unplugged.
+        lock(&headset.0).is_off = true;
+        run.wait();
+        lock(&headset.0).is_small = false;
+        headset.switch_on();
+        run.wait();
+        run.apply(HeadsetSetting::HubLight {
+            light: HubLight::First,
+            level: Level::new(20).unwrap(),
+        });
+
+        assert_eq!(headset.take_writes(), [(KEYS_HUB[0], 20)]);
+        let found = run.compare();
+
+        assert_eq!(found.parts, [MONITORING]);
+        assert!(!found.is_hub_missing);
     }
 
     #[test]

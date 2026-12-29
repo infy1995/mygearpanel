@@ -1196,6 +1196,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         connection: Some(Connection::Wired),
         last_connection: Connection::Wired,
         keeps_settings: false,
+        answers_one_computer: false,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),

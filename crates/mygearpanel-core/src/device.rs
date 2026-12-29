@@ -253,6 +253,13 @@ pub trait Device {
         false
     }
 
+    /// Tells whether the device answers only the computer that it connected to first
+    /// after it was switched on, though it can be used with several. To the others it
+    /// seems to be switched off. The default is `false`.
+    fn answers_one_computer(&self) -> bool {
+        false
+    }
+
     /// Tells whether settings can be changed on the connection it has now. If not,
     /// the caller sends none, and [`Self::read`] fails with
     /// [`Error::Protocol`](crate::Error::Protocol): what was read on another

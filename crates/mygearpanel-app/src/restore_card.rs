@@ -152,7 +152,7 @@ fn saved(
     .widens_to(WIDE_COLUMNS, |theme| theme.metrics.row_label_width * 1.4);
     let exceptions = notes(restore, strings);
     let line = Element::row(vec![
-        outcome(restore, !exceptions.is_empty(), strings).width(Length::Fill),
+        outcome(view, restore, !exceptions.is_empty(), strings).width(Length::Fill),
         buttons(view, restore, strings),
     ])
     .spacing(Space::M)
@@ -298,7 +298,12 @@ fn note_row(note: &str) -> Element<Msg> {
 
 /// Returns the line that says how far the restore is. It `has_exceptions` if the notes tell
 /// of something that is not as in the backup.
-fn outcome(restore: &RestoreView, has_exceptions: bool, strings: &Strings) -> Element<Msg> {
+fn outcome(
+    view: &DeviceView,
+    restore: &RestoreView,
+    has_exceptions: bool,
+    strings: &Strings,
+) -> Element<Msg> {
     match &restore.state {
         RestoreState::Idle => muted(strings.backup_compare_hint),
         RestoreState::Comparing => muted(strings.backup_comparing),
@@ -324,7 +329,7 @@ fn outcome(restore: &RestoreView, has_exceptions: bool, strings: &Strings) -> El
                 strings.backup_not_restored
             };
             let reason = match failure.problem {
-                RestoreProblem::Device(reason) => reason_text(reason, strings),
+                RestoreProblem::Device(reason) => reason_text(reason, Some(view), strings),
                 RestoreProblem::UnfinishedMacros => strings.backup_unfinished_macros,
                 RestoreProblem::MacrosNotKnown => strings.backup_macros_not_known,
                 RestoreProblem::NotKept => strings.backup_not_kept,

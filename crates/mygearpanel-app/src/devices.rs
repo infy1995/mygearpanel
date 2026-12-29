@@ -418,6 +418,10 @@ pub struct WorkerTelemetrySample {
 
 /// How the UI shows one device the worker knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 pub struct DeviceView {
     /// The key of its saved settings.
     pub key: DeviceKey,
@@ -433,6 +437,9 @@ pub struct DeviceView {
     /// Whether its settings can be changed on `last_connection`
     /// ([`Device::takes_settings`]).
     pub takes_settings: bool,
+    /// Whether it may be away because it answers another computer
+    /// ([`Device::answers_one_computer`]).
+    pub answers_one_computer: bool,
     /// Whether it is away because of a change of its polling rate, and is
     /// expected back in a moment.
     pub restarts: bool,
@@ -1204,6 +1211,8 @@ struct Slot {
     kept: Option<Vec<Setting>>,
     /// Whether its settings can be changed on this connection.
     access: SettingsAccess,
+    /// Whether it answers only one of several computers.
+    answers_one_computer: bool,
     /// The next question for a device that must be asked, or for the level that a
     /// device does not report; `None`: it reports everything.
     ask: Option<NextQuestion>,
@@ -2776,6 +2785,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             macros: old.and_then(|old| old.macros.clone()),
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
+            answers_one_computer: device.answers_one_computer(),
             // The last values stay in case it cannot be read now.
             kept: device
                 .keeps_settings()
@@ -3322,6 +3332,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 last_connection: slot.connection,
                 keeps_settings: slot.kept.is_some(),
                 takes_settings: slot.access == SettingsAccess::Open,
+                answers_one_computer: slot.answers_one_computer,
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
                 layout: slot.layout,
@@ -8935,6 +8946,30 @@ mod tests {
         harness.turn_at(ASK_BATTERY_EVERY);
 
         assert_eq!(take_calls(&state), Vec::<String>::new());
+    }
+
+    #[test]
+    fn headset_that_moves_to_its_other_transmitter_stays_one_device() {
+        let dir = TempDir::new("headset-moves");
+        let (mut harness, state) = headset_harness(&dir);
+        let curve = "own".to_owned();
+        let store = &mut harness.worker.store;
+        store.set_custom_curve(HEADSET_KEY, Equalizer::Game, curve);
+        state.lock().unwrap().unplugged = true;
+        harness.turn_at(Duration::from_secs(1));
+        assert_eq!(harness.last_view_for(HEADSET_KEY).unwrap().connection, None);
+
+        // It is found behind the other one, where it has other values.
+        let (headset, state) = FakeHeadset::boxed();
+        state.lock().unwrap().monitoring = 40;
+        harness.will_find(vec![headset]);
+        harness.device_arrives_at(Duration::from_secs(2));
+
+        assert_eq!(harness.worker.slots.len(), 1);
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.connection, Some(Connection::Wireless));
+        assert_eq!(view.settings, [monitoring(40)]);
+        assert_eq!(view.custom_curves, [Equalizer::Game]);
     }
 
     #[test]

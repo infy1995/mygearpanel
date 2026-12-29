@@ -524,7 +524,7 @@ impl<'a> MacroRows<'a> {
     fn failure_text(&self, what: &str, reason: MacroFailureReason) -> String {
         let strings = self.strings;
         let reason = match reason {
-            MacroFailureReason::Device(reason) => reason_text(reason, strings),
+            MacroFailureReason::Device(reason) => reason_text(reason, None, strings),
             MacroFailureReason::NotStorable(NotStorable::Mode)
             | MacroFailureReason::Unsupported => strings.reason_unsupported,
             MacroFailureReason::NotStorable(_) => strings.macro_unknown_key,

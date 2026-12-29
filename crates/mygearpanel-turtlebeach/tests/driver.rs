@@ -73,7 +73,10 @@ mod tests {
                 ("Btn", r#""b20":"0""#),
                 ("AQG", r#""1210":"1","1220":"0","1230":"0","1240":"0""#),
                 ("AQM", r#""1310":"1","1320":"0","1330":"0""#),
-                ("TX1", r#""400":{"info":[],"control":["0","51","100"]}"#),
+                (
+                    "TX1",
+                    r#""400":{"info":["2","17","0","100","1","","2287"],"control":["0","51","100"]}"#,
+                ),
             ] {
                 link.set_record(name, values);
             }
@@ -88,7 +91,7 @@ mod tests {
         }
 
         fn driver(&self) -> TurtleBeachHeadset<Self> {
-            TurtleBeachHeadset::new(self.clone(), &MODELS[0])
+            TurtleBeachHeadset::new(self.clone(), &MODELS[0], 0x2287)
         }
 
         /// Queues a notification with `values` of the record `name`.
@@ -226,15 +229,38 @@ mod tests {
     }
 
     #[test]
-    fn find_headsets_leaves_out_unknown_skipped_and_failed() {
+    fn find_headsets_leaves_out_skipped_and_failed() {
         let mut notes = Vec::new();
         let open = || Ok(Link::new());
         let fail = || -> Result<Link> { Err(Error::Timeout) };
+        let skip = |id| id == 0x2287;
 
-        assert!(find_headsets_noting(0x0001, open, |_| false, |_| {}).is_empty());
-        assert!(find_headsets_noting(0x2287, open, |id| id == 0x2287, |_| {}).is_empty());
-        assert!(find_headsets_noting(0x2287, fail, |_| false, |note| notes.push(note)).is_empty());
-        assert_eq!(notes, ["probe of 2287: open failed: timed out"]);
+        for transmitter in [0x2287, 0x2288] {
+            let found = find_headsets_noting(transmitter, open, skip, |_| {});
+            assert!(found.is_empty());
+        }
+        let failed = find_headsets_noting(0x2288, fail, |_| false, |note| notes.push(note));
+        assert!(failed.is_empty());
+        assert_eq!(notes, ["probe of 2288: open failed: timed out"]);
+    }
+
+    #[test]
+    fn small_transmitter_gives_the_same_headset_without_lights() {
+        let link = whole_link(1, [0; 10]);
+        link.set_record(
+            "TX1",
+            r#""400":{"info":["2","33","0","0","1","","2288"],"control":["0","100","100"]}"#,
+        );
+        let model = &MODELS[0];
+        let mut headset = TurtleBeachHeadset::new(link.clone(), model, 0x2288);
+
+        assert_eq!(headset.info(), link.driver().info());
+        assert!(headset.answers_one_computer());
+        assert_eq!(headset.take_notes(), ["through transmitter 10F5:2288"]);
+        let backup = headset.backup().unwrap().unwrap();
+        assert!(!backup.contains("\n401 ") && !backup.contains("\n402 "));
+        let light = SettingKind::Headset(HeadsetSettingKind::HubLight(HubLight::First));
+        assert_eq!(headset.read(light).unwrap(), None);
     }
 
     #[test]

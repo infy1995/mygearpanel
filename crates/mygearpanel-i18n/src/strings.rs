@@ -68,6 +68,9 @@ pub struct Strings {
     /// Note above the settings of a headset that is switched off:
     /// "Turn on the headset to change its settings."
     pub turn_on_headset: &'static str,
+    /// Why a headset with several transmitters does not answer, and what helps. It cannot be
+    /// told whether it is off or answers another computer.
+    pub headset_silent: &'static str,
     /// Part of the line under the name of a headset: "settings stored in the
     /// headset".
     pub values_kept_by_headset: &'static str,

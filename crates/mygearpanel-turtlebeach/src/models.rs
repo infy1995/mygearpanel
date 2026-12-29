@@ -21,10 +21,15 @@ pub const VENDOR_APP_PROCESSES: &[&str] = &[
     "Turtle Beach Device Service.exe",
 ];
 
+/// USB product ID of the charging hub of the Stealth Pro II, which is a transmitter
+/// too. The small transmitter has no lights and no place for a battery.
+pub(crate) const HUB_PRODUCT_ID: u16 = 0x2287;
+
 /// Every known Turtle Beach model.
 pub const MODELS: &[Model] = &[Model {
     name: "Stealth Pro II",
-    product_id: 0x2287,
+    product_id: HUB_PRODUCT_ID,
+    transmitters: &[HUB_PRODUCT_ID, 0x2288],
     kind: DeviceKind::Headset,
     tested: true,
 }];
@@ -34,8 +39,10 @@ pub const MODELS: &[Model] = &[Model {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
-    /// USB product ID of its transmitter.
+    /// The product ID that stands for the headset in the app, whatever its transmitter.
     pub product_id: u16,
+    /// USB product IDs of its transmitters.
+    pub transmitters: &'static [u16],
     /// What sort of peripheral this is.
     pub kind: DeviceKind,
     /// Whether MyGearPanel was tried on this model.
@@ -48,11 +55,9 @@ pub fn is_control_collection(vendor_id: u16, usage_page: u16, usage: u16) -> boo
     vendor_id == VENDOR_ID && usage_page == CONTROL_USAGE_PAGE && usage == CONTROL_USAGE
 }
 
-/// Returns the known Turtle Beach model for `product_id`, or `None`.
+/// Returns the model that has the transmitter `product_id`, or `None`.
 #[must_use]
 pub fn model_for(product_id: u16) -> Option<Model> {
-    MODELS
-        .iter()
-        .copied()
-        .find(|model| model.product_id == product_id)
+    let mut models = MODELS.iter().copied();
+    models.find(|model| model.transmitters.contains(&product_id))
 }

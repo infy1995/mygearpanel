@@ -173,6 +173,26 @@ pub(crate) fn turtle_beach_devices(
     let Ok(collections) = hid_devices() else {
         return Vec::new();
     };
+    turtle_beach_headsets(
+        &collections,
+        |collection| {
+            HidTransport::open(&collection.path).map_err(|error| {
+                open_failure(TURTLE_BEACH_VENDOR_ID, collection.product_id, &error)
+            })
+        },
+        |product_id| skip(TURTLE_BEACH_VENDOR_ID, product_id, None),
+        note,
+    )
+}
+
+/// Returns the headsets for [`turtle_beach_devices`], each once: one can have several
+/// transmitters, and it answers through only one of them.
+fn turtle_beach_headsets<T: Transport + Send + 'static>(
+    collections: &[HidDeviceInfo],
+    open: impl Fn(&HidDeviceInfo) -> Result<T>,
+    skip: impl Fn(u16) -> bool,
+    note: &mut dyn FnMut(String),
+) -> Vec<Box<dyn Device + Send>> {
     let mut devices: Vec<Box<dyn Device + Send>> = Vec::new();
     for collection in collections.iter().filter(|collection| {
         is_control_collection(
@@ -181,15 +201,14 @@ pub(crate) fn turtle_beach_devices(
             collection.usage,
         )
     }) {
-        let open = || {
-            HidTransport::open(&collection.path).map_err(|error| {
-                open_failure(TURTLE_BEACH_VENDOR_ID, collection.product_id, &error)
-            })
+        let is_found = |product_id| {
+            let mut found = devices.iter().map(|device| device.info().product_id);
+            found.any(|found| found == product_id)
         };
         let headsets = find_headsets_noting(
             collection.product_id,
-            open,
-            |product_id| skip(TURTLE_BEACH_VENDOR_ID, product_id, None),
+            || open(collection),
+            |product_id| skip(product_id) || is_found(product_id),
             &mut *note,
         );
         for headset in headsets {
@@ -501,6 +520,53 @@ mod tests {
             usage_page,
             usage,
         }
+    }
+
+    /// Looks for Turtle Beach headsets behind transmitters with these product IDs, unless the
+    /// headset `held` is in use. Returns the product IDs of the headsets and those of the
+    /// opened transmitters.
+    fn look_for_headsets(transmitters: &[u16], held: Option<u16>) -> (Vec<u16>, Vec<u16>) {
+        let collections: Vec<HidDeviceInfo> = transmitters
+            .iter()
+            .map(|&product_id| HidDeviceInfo {
+                vendor_id: TURTLE_BEACH_VENDOR_ID,
+                ..collection("headset", product_id, 0xFF13, 1)
+            })
+            .collect();
+        let opened = RefCell::new(Vec::new());
+        let headsets = turtle_beach_headsets(
+            &collections,
+            |collection| {
+                opened.borrow_mut().push(collection.product_id);
+                Ok(MockTransport::new())
+            },
+            |product_id| held == Some(product_id),
+            &mut |note| panic!("{note}"),
+        );
+        let ids = headsets.iter().map(|headset| headset.info().product_id);
+        (ids.collect(), opened.into_inner())
+    }
+
+    #[test]
+    fn headset_with_two_transmitters_is_found_once() {
+        assert_eq!(
+            look_for_headsets(&[0x2288, 0x2287], None),
+            (vec![0x2287], vec![0x2288])
+        );
+    }
+
+    #[test]
+    fn transmitters_of_a_headset_in_use_stay_closed() {
+        assert_eq!(
+            look_for_headsets(&[0x2288, 0x2287], Some(0x2287)),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn other_devices_of_the_headset_vendor_stay_closed() {
+        // 0x2289 is the headset itself.
+        assert_eq!(look_for_headsets(&[0x2289, 0x3001], None), (vec![], vec![]));
     }
 
     /// Returns the collections of a keyboard on the cable.

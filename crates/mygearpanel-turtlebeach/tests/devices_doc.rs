@@ -35,9 +35,13 @@ fn render(models: &[Model]) -> String {
             DeviceKind::Headset => "headset",
         };
         let name = model.name;
-        let pid = model.product_id;
+        let ids = model
+            .transmitters
+            .iter()
+            .map(|id| format!("`10F5:{id:04X}`"));
+        let ids = ids.collect::<Vec<_>>().join(", ");
         rows.push(format!(
-            "| {name} | {kind} | USB transmitter (USB `10F5:{pid:04X}`) | {SETTINGS} |"
+            "| {name} | {kind} | USB transmitter (USB {ids}) | {SETTINGS} |"
         ));
     }
     rows.join("\n") + "\n"

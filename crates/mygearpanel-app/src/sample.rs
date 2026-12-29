@@ -424,6 +424,7 @@ pub fn sample_mouse() -> DeviceView {
         connection: Some(Connection::Wireless),
         last_connection: Connection::Wireless,
         keeps_settings: false,
+        answers_one_computer: false,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
@@ -1134,6 +1135,7 @@ fn headset_with_settings() -> DeviceView {
     const STEALTH_MAX_GAIN: i8 = 90;
     let mut view = headset();
     view.keeps_settings = true;
+    view.answers_one_computer = true;
     view.key = DeviceKey::new(0x10f5, 0x2287);
     view.info.vendor_id = 0x10f5;
     view.info.product_id = 0x2287;
@@ -1269,6 +1271,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         connection,
         last_connection: Connection::Wireless,
         keeps_settings: true,
+        answers_one_computer: false,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
@@ -1354,6 +1357,7 @@ fn other_device(
         connection: Some(connection),
         last_connection: connection,
         keeps_settings: false,
+        answers_one_computer: false,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),

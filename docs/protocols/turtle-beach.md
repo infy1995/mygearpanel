@@ -10,10 +10,38 @@ Every row below was seen in the USB traffic of one real headset.
 
 | Device | Connection | Vendor ID | Product ID | Interface / usage page |
 | ------ | ---------- | --------- | ---------- | ---------------------- |
-| Stealth Pro II | USB transmitter | `0x10F5` | `0x2287` | interface 3, usage page `0xFF13`, usage `0x0001` |
+| Stealth Pro II | charging hub, a transmitter too | `0x10F5` | `0x2287` | interface 3, usage page `0xFF13`, usage `0x0001` |
+| Stealth Pro II | small USB transmitter | `0x10F5` | `0x2288` | the same usage page and usage |
 
-A headset can be paired with a second transmitter, also in another computer.
-We have not seen one yet.
+Both transmitters speak the same protocol, and the USB product name of both is
+`Stealth Pro II PC`. `0x2289` is the headset itself (`Inf`, `110`). Source: [S8].
+
+### Several transmitters
+
+The headset can be paired with several transmitters, in one computer or in
+several.
+
+- **It answers through only one of them**, seen each time: the one that it
+  connected to first after it was switched on. Neither switching the sound to
+  the other nor unplugging the first changes that; switching the headset off
+  and on does.
+- The other transmitter takes the requests and stays silent, with flag `00`,
+  as with a headset that is switched off. So a program there cannot tell the
+  two apart.
+- `TX1` describes the transmitter that answers, `TX2` another one. `TX3` and
+  `TX4` were empty.
+
+Each of these records has one key: `400`, `420`, `440` or `460`. Its value is
+`{"info":[...],"control":[...]}`. What is known of `info`:
+
+| Value | What it is |
+| ----- | ---------- |
+| 1 | 0 for an empty place, 2 if the sound was switched to this transmitter, else 1 |
+| 4 | the spare battery of the hub; the small transmitter has 0 |
+| 7 | the product ID of the transmitter in hexadecimal digits |
+
+`control` has the lights of the hub as values 2 and 3. The small
+transmitter has them too, at 100, but no lights. Source: [S8].
 
 Vendor application process names observed on Windows (Swarm II):
 `Turtle Beach Swarm II.exe`, `Turtle Beach Device Service.exe`,
@@ -139,7 +167,7 @@ Source: [S1], the battery and charging also [S2].
 | `AQG` | `1220` to `1290`, `12a0`, `12b0` | game equalizer bands: 32, 63, 125, 250, 500 Hz, 1, 2, 4, 8, 16 kHz | tenths of a dB, -90 to 90 |
 | `AQM` | `1310` | microphone equalizer preset | 0 custom, 1 Signature, 2 Full, 3 Clarity, 4 Smooth |
 | `AQM` | `1320` to `1390`, `13a0`, `13b0` | microphone equalizer bands: 100, 160, 250, 400, 630 Hz, 1, 1.6, 2.5, 4, 6.3 kHz | tenths of a dB, -90 to 90 |
-| `TX1` | `401`, `402` | brightness of charging hub LED 1 and 2 | 0 to 100 |
+| `TX1` | `401`, `402` | brightness of charging hub LED 1 and 2, only if `TX1` is the hub | 0 to 100 |
 
 - Moving a band makes the preset 0 (custom) and clears its name (`12c0`,
   `13c0`); choosing a preset sets the bands. Everything that changed arrives
@@ -204,7 +232,7 @@ in `headset-10f5-2287.bak`: one block for each key, with the number as two bytes
 - Not in it: the microphone sensitivity (`610`), which follows Windows, the audio driver
   mode (`500`), whether the microphone is muted (`600`), the presets of the user's own in
   `CG1` to `CG5` and `CM1` to `CM5`, and the name and the addresses of the devices.
-- The lights of the charging hub are missing if the hub is, and so is a setting that the
+- The lights of the charging hub are missing if the headset is not connected through it, and so is a setting that the
   headset does not give although it gives the record. A refused record, no answer or a
   missing value of an equalizer means that there is no backup, and then the headset is not
   changed.
@@ -240,7 +268,7 @@ Observed but not understood. Never send these to a device.
 - The record `CEC`: `1600` and `1620` became 1 with the first preset of the user's own for
   the game and for the microphone.
 - Whether the computer can mute the microphone (`600`).
-- Whether a second transmitter speaks the same protocol.
+- How the lights of the hub are changed while it is `TX2`.
 
 ## Battery life
 
@@ -285,3 +313,7 @@ from it.
   switches off; 16 settings written one after another, about 0.1 s each, and read back;
   with Superhuman Hearing on, nine other settings written, all values read after each;
   and the headset switched off while the game equalizer was written.
+- [S8] Own test, 2026-12-29: both transmitters in one computer, read; the sound switched
+  between them, each unplugged, the headset switched off and on, the spare battery taken out
+  and put back, and Bluetooth of a phone switched off and on. Then only the small one, with
+  the monitoring of the microphone written five times and read back.

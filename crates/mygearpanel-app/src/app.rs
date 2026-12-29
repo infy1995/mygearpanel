@@ -2247,7 +2247,14 @@ fn failure_over(model: &mut Model, over: DeviceFailure) -> Effect {
 /// it shows on the pages of all devices.
 fn device_problem_text(model: &Model, problem: DeviceProblem) -> String {
     let strings = model.strings();
-    let text = mouse_page::problem_text(problem, strings);
+    let view = match problem {
+        DeviceProblem::Failed(failure) => {
+            let mut views = model.device_views.iter();
+            views.find(|view| view.key == failure.device)
+        }
+        _ => None,
+    };
+    let text = mouse_page::problem_text(problem, view, strings);
     match (&model.problem_device, problem) {
         (Some(name), DeviceProblem::Failed(_)) => (strings.failure_of_device)(name, &text),
         _ => text,
@@ -3261,18 +3268,21 @@ fn tab_content(
                 preferences: &model.preferences,
                 help: model.open_help,
             };
-            // This tab opens first, and only a keyboard is away so often that it
-            // needs an explanation there.
-            let is_keyboard = view.info.kind == DeviceKind::Keyboard;
-            let notice =
-                is_keyboard.then(|| keyboard_page::battery_notice(view, app_runs, strings));
-            battery_page::battery_tab(view, state, notice.flatten(), strings)
+            // This tab opens first. A keyboard is away often, and a headset may be on
+            // though it seems off; the others need no explanation there.
+            let notice = match view.info.kind {
+                DeviceKind::Keyboard => keyboard_page::battery_notice(view, app_runs, strings),
+                _ if view.answers_one_computer => {
+                    headset_page::away_text(view, app_runs, strings).map(Banner::note)
+                }
+                _ => None,
+            };
+            battery_page::battery_tab(view, state, notice, strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
             let asked = asked_of_headset(model, view.key);
             let settings = headset_page::shown_settings(view, &asked);
-            let notice =
-                (view.connection.is_none() && !app_runs).then_some(strings.turn_on_headset);
+            let notice = headset_page::away_text(view, app_runs, strings);
             headset_page::tab(active, view, settings, notice, model.open_help, strings)
         }
     }
@@ -3949,6 +3959,7 @@ mod tests {
             connection: None,
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4078,6 +4089,7 @@ mod tests {
             connection,
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4197,6 +4209,7 @@ mod tests {
             connection,
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4291,6 +4304,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4955,6 +4969,7 @@ mod tests {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
         assert!(messages(&model).iter().any(changes_a_setting));
         headset.connection = None;
+        headset.answers_one_computer = false;
         update(&mut model, Msg::DevicesChanged(vec![headset]));
 
         let texts = content_texts(&model);
@@ -4963,6 +4978,44 @@ mod tests {
         assert!(texts.contains(&strings.turn_on_headset.to_owned()));
         assert_eq!(texts[1], format!("{} · last 99%", strings.not_connected));
         assert!(!messages(&model).iter().any(changes_a_setting));
+    }
+
+    #[test]
+    fn view_silent_headset_with_several_transmitters_names_the_other_computer() {
+        for tab in [DeviceTab::Sound, DeviceTab::Battery] {
+            let (mut model, mut headset) = model_with_headset(tab);
+            headset.answers_one_computer = true;
+            let silent = model.strings().headset_silent.to_owned();
+            update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+            assert!(!content_texts(&model).contains(&silent), "{tab:?}");
+            headset.connection = None;
+            update(&mut model, Msg::DevicesChanged(vec![headset]));
+
+            let texts = content_texts(&model);
+
+            assert!(texts.contains(&silent), "{tab:?}");
+            let turn_on = model.strings().turn_on_headset.to_owned();
+            assert!(!texts.contains(&turn_on), "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn failure_of_a_silent_headset_names_the_other_computer() {
+        let (mut model, mut headset) = model_with_headset(DeviceTab::Sound);
+        let failed = DeviceFailure {
+            device: headset.key,
+            ..failure(FailedAction::Apply, FailureReason::NotConnected)
+        };
+        headset.answers_one_computer = false;
+        update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
+        let usual = device_problem_text(&model, DeviceProblem::Failed(failed));
+        assert!(usual.ends_with(model.strings().reason_not_connected));
+        headset.answers_one_computer = true;
+        update(&mut model, Msg::DevicesChanged(vec![headset]));
+
+        let text = device_problem_text(&model, DeviceProblem::Failed(failed));
+
+        assert!(text.ends_with(model.strings().headset_silent));
     }
 
     #[test]
@@ -5516,7 +5569,7 @@ mod tests {
             ..failure(FailedAction::Apply, FailureReason::Protocol)
         };
         update(&mut model, Msg::ApplyFailed(failed));
-        let text = mouse_page::problem_text(DeviceProblem::Failed(failed), model.strings());
+        let text = mouse_page::problem_text(DeviceProblem::Failed(failed), None, model.strings());
 
         let named = texts(&model);
         views.pop();
@@ -5919,6 +5972,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -5994,6 +6048,7 @@ mod tests {
             connection: Some(mygearpanel_core::Connection::Wired),
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
+            answers_one_computer: false,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),

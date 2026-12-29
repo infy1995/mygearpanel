@@ -686,6 +686,7 @@ mod tests {
         let texts = |strings: &Strings| {
             [
                 strings.turn_on_headset,
+                strings.headset_silent,
                 strings.values_kept_by_headset,
                 strings.sound,
                 strings.microphone,

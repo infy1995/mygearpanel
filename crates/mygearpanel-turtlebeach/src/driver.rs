@@ -53,6 +53,8 @@ const TOKEN_BASE: u64 = 0x4D47_5000_0000_0000;
 #[derive(Debug)]
 pub struct TurtleBeachHeadset<T: Transport> {
     transport: T,
+    /// For the log ([`Device::take_notes`]).
+    notes: Vec<String>,
     info: DeviceInfo,
     supported: Vec<SettingKind>,
     /// ID of the next request.
@@ -76,12 +78,16 @@ struct Request {
 }
 
 impl<T: Transport> TurtleBeachHeadset<T> {
-    /// Wraps an already opened transport for a known Turtle Beach `model`;
-    /// sends nothing.
+    /// Wraps an already opened transport for a known Turtle Beach `model` behind the
+    /// transmitter with the USB product ID `transmitter`; sends nothing.
     #[must_use]
-    pub fn new(transport: T, model: &Model) -> Self {
+    pub fn new(transport: T, model: &Model, transmitter: u16) -> Self {
         Self {
             transport,
+            notes: vec![format!(
+                "through transmitter {:04X}:{transmitter:04X}",
+                crate::VENDOR_ID
+            )],
             info: DeviceInfo {
                 vendor_id: crate::VENDOR_ID,
                 product_id: model.product_id,
@@ -414,6 +420,14 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
 
     fn keeps_settings(&self) -> bool {
         true
+    }
+
+    fn answers_one_computer(&self) -> bool {
+        true
+    }
+
+    fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
     }
 
     fn backup(&mut self) -> Result<Option<String>> {

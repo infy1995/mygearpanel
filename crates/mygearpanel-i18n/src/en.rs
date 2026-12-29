@@ -26,6 +26,9 @@ pub(crate) const EN: Strings = Strings {
     battery_not_connected,
     battery_last,
     turn_on_headset: "Turn on the headset to change its settings.",
+    headset_silent: "The headset does not answer: it is off, out of range or connected to the \
+                     transmitter of another computer. In that case switch it off, and on again \
+                     while that computer is off or its transmitter is unplugged.",
     values_kept_by_headset: "settings stored in the headset",
     connect_keyboard: "The keyboard is not connected.",
     keyboard_asleep: "The keyboard does not answer: it is asleep, off, out of range, unplugged \
@@ -129,7 +132,8 @@ pub(crate) const EN: Strings = Strings {
     backup_gets_last_color: "The backup does not have the color of the light. It gets the one that you chose last.",
     backup_unknown_effect: "The light is left out: MyGearPanel does not know its effect in the backup.",
     backup_lost_curve: "The equalizer curve of the backup takes the place of your own one.",
-    backup_hub_missing: "The charging hub is not connected, so its lights stay as they are.",
+    backup_hub_missing: "The headset is not connected through its charging hub, so the lights of \
+                         the hub stay as they are.",
     backup_unknown_value: "The backup has a value that MyGearPanel does not know, so that part stays as it is.",
     backup_follows_damaged: "The first backup is damaged. This one was made later, after other changes.",
     backup_saved_on,

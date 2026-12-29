@@ -27,6 +27,9 @@ pub(crate) const PL: Strings = Strings {
     battery_not_connected,
     battery_last,
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
+    headset_silent: "Słuchawki nie odpowiadają: są wyłączone, poza zasięgiem albo połączone \
+                     z odbiornikiem innego komputera. W tym ostatnim wypadku wyłącz je i włącz \
+                     ponownie, gdy tamten komputer jest wyłączony albo jego odbiornik odłączony.",
     values_kept_by_headset: "ustawienia zapisane w słuchawkach",
     connect_keyboard: "Klawiatura nie jest podłączona.",
     keyboard_asleep: "Klawiatura nie odpowiada: śpi, jest wyłączona, poza zasięgiem, odłączona \
@@ -133,7 +136,8 @@ pub(crate) const PL: Strings = Strings {
     backup_gets_last_color: "W kopii nie ma koloru podświetlenia. Dostanie ono kolor wybrany ostatnio.",
     backup_unknown_effect: "Podświetlenie zostanie pominięte, bo MyGearPanel nie zna jego efektu z kopii.",
     backup_lost_curve: "Krzywa korektora z kopii zastąpi Twoją własną.",
-    backup_hub_missing: "Stacja ładująca nie jest podłączona, więc jej światła zostaną bez zmian.",
+    backup_hub_missing: "Słuchawki nie są połączone przez stację ładującą, więc jej światła \
+                         zostaną bez zmian.",
     backup_unknown_value: "Kopia zawiera wartość, której MyGearPanel nie zna, więc ta część zostanie bez zmian.",
     backup_follows_damaged: "Pierwsza kopia jest uszkodzona. Ta powstała później, już po innych zmianach.",
     backup_saved_on,

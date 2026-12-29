@@ -55,8 +55,17 @@ colors of its own lighting, so the drawing is not lit while that is chosen.
 <!-- devices:turtle-beach:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| Stealth Pro II | headset | USB transmitter (USB `10F5:2287`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
+| Stealth Pro II | headset | USB transmitter (USB `10F5:2287`, `10F5:2288`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
 <!-- devices:turtle-beach:end -->
+
+The charging hub (`2287`) and the small USB transmitter (`2288`) both work, and your saved
+curves, the battery history and the backup are the same with either. The headset
+answers only the transmitter that it connected to first after you switched it on, so with one
+in a computer and one in a laptop, only one of them can change its settings. The other shows
+the headset as not connected. To change that, switch the headset off, and on again while the
+other computer is off or its transmitter is unplugged. With two transmitters in one computer
+MyGearPanel uses the one it finds first, so plug in only one. The lights of the hub can be changed
+only while the headset is connected through it.
 
 The Stealth Pro II stores its settings itself, so MyGearPanel reads them. Before it changes
 one for the first time, it saves them in
@@ -65,7 +74,8 @@ the tab "Device" compares them with the headset and puts back what differs. Afte
 reads the headset again to check that everything was kept. The microphone level, which
 follows Windows, and the presets that you saved in the headset are not in the backup. If your
 own equalizer curve was in use then, it takes the place of the one that "Custom" would bring
-back. Without the charging hub its lights stay as they are. If you used MyGearPanel before
+back. If the headset is not connected through the charging hub, the lights of the hub
+stay as they are, and a backup made then does not hold them. If you used MyGearPanel before
 it made backups, yours holds the settings from the first change after that update. A change made right
 before you close MyGearPanel is dropped if there is no backup yet.
 

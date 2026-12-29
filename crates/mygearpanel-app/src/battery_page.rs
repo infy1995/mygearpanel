@@ -39,7 +39,7 @@ pub(crate) struct BatteryState<'a> {
 
 /// Returns the Battery tab of `view`. Nothing on it needs the device, so it
 /// works the same while that is not connected; `notice` above the cards says why
-/// a keyboard is not. With a notice, a battery of which nothing is known yet has
+/// a keyboard or a headset is not. With a notice, a battery of which nothing is known yet has
 /// no card for its time.
 pub(crate) fn battery_tab(
     view: &DeviceView,

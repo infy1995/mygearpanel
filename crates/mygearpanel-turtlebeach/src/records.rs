@@ -10,11 +10,13 @@ use mygearpanel_core::{
 };
 use serde_json::Value;
 
+use crate::models::HUB_PRODUCT_ID;
+
 /// Key of the battery level in percent.
 pub(crate) const KEY_BATTERY: u16 = 0x240;
 /// Key that tells whether the charging cable is connected.
 pub(crate) const KEY_CHARGING: u16 = 0x250;
-/// Key of the charging hub, whose value is a list.
+/// Key of the transmitter that answers, whose value is a list.
 const KEY_HUB: &str = "400";
 /// Keys that write the brightness of the lights of the charging hub.
 const KEYS_HUB_LIGHT: [u16; 2] = [0x401, 0x402];
@@ -374,13 +376,24 @@ pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
         .filter_map(|(key, value)| Some((u16::from_str_radix(key, 16).ok()?, number_in(value)?)))
         .collect();
     // "400":{"info":[...],"control":["0","51","100"]}: the lights are the
-    // second and the third value.
-    if let Some(control) = pairs.get(KEY_HUB).and_then(|hub| hub.get("control")) {
+    // second and the third value. The small transmitter sends them too, but has none.
+    if let Some(place) = pairs.get(KEY_HUB)
+        && is_hub(place)
+        && let Some(control) = place.get("control")
+    {
         for (position, key) in (1..).zip(KEYS_HUB_LIGHT) {
             values.extend(control.get(position).and_then(number_in).map(|n| (key, n)));
         }
     }
     values
+}
+
+/// Tells whether a place in the list of transmitters holds the charging hub.
+// the seventh value of "info" is the product ID, as hexadecimal digits
+fn is_hub(place: &Value) -> bool {
+    let id = place.get("info").and_then(|info| info.get(6));
+    let id = id.and_then(Value::as_str);
+    id.and_then(|id| u16::from_str_radix(id, 16).ok()) == Some(HUB_PRODUCT_ID)
 }
 
 /// Returns the number in a text value.
@@ -468,7 +481,7 @@ mod tests {
     #[test]
     fn decode_values_reads_the_hub_lights_from_the_list() {
         // docs/protocols/turtle-beach.md, "Settings", with made-up `info`.
-        let content = br#"{"OR":"TX1","KVP":{"400":{"info":["7"],"control":["0","51","100"]}}}"#;
+        let content = br#"{"OR":"TX1","KVP":{"400":{"info":["2","17","0","255","1","","2287"],"control":["0","51","100"]}}}"#;
 
         assert_eq!(decode_values(content), [(0x401, 51), (0x402, 100)]);
     }
