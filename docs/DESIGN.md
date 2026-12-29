@@ -223,6 +223,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag |
 | several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there; the chosen one stands in the accent color, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
 | an exact color as its code, `#rrggbb` | `HexField` |
+| a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It works with every letter; Escape or its cross empties it |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
@@ -261,7 +262,8 @@ its page, with the controls disabled and a note why.
   Space activates. Arrow keys adjust sliders and move on a color field and
   strip (the strip also takes the Page keys), Up and Down step a number
   field; a held key goes on, except for a value whose every change costs the
-  device something (`once_per_press`). The focused element shows the `focus`
+  device something (`once_per_press`). In a text field Escape empties it first
+  and leaves it when it is empty. The focused element shows the `focus`
   ring; after a click on something to pick on (a drawing, a color field or strip) only
   once a key is pressed. It keeps the focus when the page changes around it; when the element
   itself goes away, no other element gets the focus. Choices and tabs take no arrow keys: each

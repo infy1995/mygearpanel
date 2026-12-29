@@ -86,7 +86,8 @@ impl Draw for Face {
             |draft| format!("#{}", draft.as_str()),
         );
         let area = rect.inset(theme.metrics.control_padding, 0.0);
-        paint_box(rect, canvas, theme, state, self.enabled);
+        let is_typed = state.draft.is_some();
+        paint_box(rect, canvas, theme, state, (self.enabled, is_typed));
         paint_typed(rect, area, &shown, canvas, theme, state, self.enabled);
     }
 }

@@ -24,7 +24,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{
     Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Picker,
-    Pointed, Replay, WidgetId, Zoom,
+    Pointed, Replay, Typing, WidgetId, Zoom,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
@@ -105,7 +105,7 @@ pub enum Key {
     BackTab,
     /// Enter: click the focused element, or use the number typed into it.
     Activate,
-    /// Space: click the focused element; a typed field ignores it.
+    /// Space: click the focused element; a field ignores it, a text gets it as a letter.
     Space,
     /// Escape: remove the keyboard focus.
     Escape,
@@ -127,7 +127,7 @@ pub enum Key {
     Home,
     /// End: the end of the focused slider.
     End,
-    /// Backspace: removes the last typed digit of the focused typed field.
+    /// Backspace: removes what was typed last into the focused field.
     Backspace,
 }
 
@@ -569,7 +569,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 !self.ignores_repeat(key) && self.handle_key(key, text) || shows_ring
             }
             InputEvent::Text(character) => {
-                self.zoom_by_character(character, text) || self.type_character(character)
+                self.zoom_by_character(character, text) || self.type_character(character, text)
             }
             InputEvent::Held(HeldKey::Together(keys)) => self.tell_together(keys, text),
             InputEvent::Held(change) => self.change_held_keys(change),
@@ -642,6 +642,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             self.interaction
                 .pressed
                 .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
+                .or_else(|| self.root.text_field_around(self.interaction.pressed?))
         });
         self.is_ring_hidden = self.focused.is_some_and(|id| self.root.is_pickable(id));
         self.pressed_at = self
@@ -1168,7 +1169,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     fn click_with_key(&mut self, id: WidgetId, text: &mut dyn TextMeasure) {
         let element = self.root.find(id);
         if !element.is_some_and(Element::does_leave_focus_near) {
+            let place = self.content_rect(id);
             self.click(id, text);
+            // What was clicked may stand elsewhere now, below more or fewer things.
+            let now = self.focused.and_then(|id| self.content_rect(id));
+            if now.is_some() && now != place {
+                self.reveal_focus(text);
+            }
             return;
         }
         let mut ids = self.root.clickable_ids();
@@ -1441,11 +1448,46 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused.filter(|&id| self.root.is_editable(id))
     }
 
-    /// Adds a typed digit to the focused field; returns whether it changed.
-    fn type_character(&mut self, character: char) -> bool {
+    /// Returns the focused element if it takes a typed text.
+    fn focused_text_field(&self) -> Option<WidgetId> {
+        self.focused
+            .filter(|&id| self.root.text_field_around(id) == Some(id))
+    }
+
+    /// Does what `key` does in the text field `id`; returns whether something changed.
+    fn handle_text_key(&mut self, id: WidgetId, key: Key, text: &mut dyn TextMeasure) -> bool {
+        match key {
+            Key::Tab | Key::BackTab => self.move_focus(key == Key::BackTab, text),
+            Key::Backspace => self.dispatch_some(self.root.typing(id, Typing::Backspace), text),
+            Key::Escape => {
+                if !self.dispatch_some(self.root.typing(id, Typing::Clear), text) {
+                    self.focused = None;
+                }
+                true
+            }
+            // The space comes as a character too, and letters only go to the end.
+            Key::Space
+            | Key::Activate
+            | Key::Left
+            | Key::Right
+            | Key::Down
+            | Key::Up
+            | Key::PageDown
+            | Key::PageUp
+            | Key::Home
+            | Key::End => false,
+        }
+    }
+
+    /// Adds a typed character to the focused field; returns whether it changed.
+    fn type_character(&mut self, character: char, text: &mut dyn TextMeasure) -> bool {
         // Tab may have gone to a field during a drag, which has the keyboard.
         if self.dragged().is_some() {
             return false;
+        }
+        if let Some(id) = self.focused_text_field() {
+            let typed = self.root.typing(id, Typing::Character(character));
+            return self.dispatch_some(typed, text);
         }
         let Some(id) = self.focused_field() else {
             return false;
@@ -1597,6 +1639,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(id) = self.focused_field() {
             return self.handle_field_key(id, key, text);
         }
+        if let Some(id) = self.focused_text_field() {
+            return self.handle_text_key(id, key, text);
+        }
         if let Some(id) = self.focused.filter(|&id| self.root.is_pickable(id))
             && let Some(handled) = self.handle_map_key(id, key, text)
         {
@@ -1630,7 +1675,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                     None => unfocused,
                 }
             }
-            // Backspace only edits a typed field (handled above). The
+            // Backspace only edits a field (handled above). The
             // others are unreachable: `Key::adjust` took them above. Listed
             // so a new key must be handled here or there.
             Key::Backspace

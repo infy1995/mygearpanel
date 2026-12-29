@@ -129,6 +129,8 @@ impl Glyph {
     pub const TARGET: Self = Self('\u{E81D}');
     /// A speaker, for volume.
     pub const VOLUME: Self = Self('\u{E767}');
+    /// A magnifying glass, for searching.
+    pub const SEARCH: Self = Self('\u{E721}');
     /// Two arrows in a circle, for refreshing.
     pub const REFRESH: Self = Self('\u{E72C}');
     /// A download arrow, for updates.

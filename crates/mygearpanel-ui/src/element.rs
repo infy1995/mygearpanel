@@ -234,6 +234,34 @@ pub enum Edit {
     Step(i32),
 }
 
+/// One change of the text of a field, see [`Element::on_type`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+    /// This character was typed.
+    Character(char),
+    /// The last character goes.
+    Backspace,
+    /// The whole text goes.
+    Clear,
+}
+
+impl Typing {
+    /// Changes `text`, which never gets longer than `max` characters.
+    pub fn apply(self, text: &mut String, max: usize) {
+        match self {
+            Self::Character(character) => {
+                if text.chars().count() < max {
+                    text.push(character);
+                }
+            }
+            Self::Backspace => {
+                text.pop();
+            }
+            Self::Clear => text.clear(),
+        }
+    }
+}
+
 /// Where a drag that is still going on is, see [`Element::on_drag`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Drag {
@@ -418,6 +446,12 @@ impl Draft {
 /// of the focus.
 pub(crate) type Pointed = [Option<WidgetId>; 2];
 
+/// What takes a typed text, see [`Element::on_type`].
+struct Typed<Msg> {
+    is_empty: bool,
+    on_type: Box<dyn Fn(Typing) -> Msg>,
+}
+
 /// What an editable element shows and takes, see [`Element::on_edit`].
 struct Editable<Msg> {
     value: u32,
@@ -553,6 +587,8 @@ pub struct Element<Msg> {
     on_drag: Option<DragPreview<Msg>>,
     on_zoom: Option<Rc<dyn Fn(Zoom) -> Option<Msg>>>,
     edit: Option<Editable<Msg>>,
+    /// See [`Element::on_type`].
+    typed: Option<Typed<Msg>>,
     while_held: WhileHeld,
     /// See [`Element::ignores_keys`].
     ignored_keys: Vec<ScanCode>,
@@ -1007,6 +1043,21 @@ impl<Msg> Element<Msg> {
             digits: Draft::HEX_DIGITS,
             base: Base::Hex,
             on_edit: Rc::new(on_edit),
+        });
+        self
+    }
+
+    /// Returns the element taking a typed text (a text field).
+    ///
+    /// The app keeps the text and gets each change at once as a [`Typing`] through
+    /// `on_type`. Say whether the text `is_empty`: Escape clears it, and an empty field
+    /// loses the focus instead; Backspace in an empty one does nothing. A press on the
+    /// element, or on a control inside it, gives it the focus.
+    #[must_use]
+    pub fn on_type(mut self, is_empty: bool, on_type: impl Fn(Typing) -> Msg + 'static) -> Self {
+        self.typed = Some(Typed {
+            is_empty,
+            on_type: Box::new(on_type),
         });
         self
     }
@@ -1807,6 +1858,24 @@ impl<Msg> Element<Msg> {
         self.find(id).is_some_and(|element| element.edit.is_some())
     }
 
+    /// Returns the element that takes a typed text and is, or is around, element `id`.
+    pub(crate) fn text_field_around(&self, id: WidgetId) -> Option<WidgetId> {
+        let mut children = self.children().iter();
+        let inside = children.find_map(|child| child.text_field_around(id));
+        inside.or_else(|| {
+            let is_field = self.typed.is_some() && self.find(id).is_some();
+            is_field.then_some(self.id)
+        })
+    }
+
+    /// Returns the message for `typing` in element `id`; `None` if it takes no text or
+    /// that would change nothing.
+    pub(crate) fn typing(&self, id: WidgetId, typing: Typing) -> Option<Msg> {
+        let typed = self.find(id)?.typed.as_ref()?;
+        let changes = !typed.is_empty || matches!(typing, Typing::Character(_));
+        changes.then(|| (typed.on_type)(typing))
+    }
+
     /// Returns whether arrow up and down step the value of editable element
     /// `id`; a color code has no steps.
     #[must_use]
@@ -1895,6 +1964,7 @@ impl<Msg> Element<Msg> {
             on_drag: None,
             on_zoom: None,
             edit: None,
+            typed: None,
             while_held: WhileHeld::Repeats,
             ignored_keys: Vec::new(),
             on_held_together: None,
@@ -2007,6 +2077,7 @@ impl<Msg> Element<Msg> {
             || self.on_adjust.is_some()
             || self.on_pick.is_some()
             || self.edit.is_some()
+            || self.typed.is_some()
     }
 
     fn take_scrolls(&mut self, offsets: &mut dyn Iterator<Item = f32>) {

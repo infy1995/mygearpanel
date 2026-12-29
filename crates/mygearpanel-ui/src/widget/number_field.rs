@@ -162,7 +162,8 @@ impl Draw for Face {
         let unit_width = self.unit_width(canvas, theme);
         let inner = rect.inset(theme.metrics.control_padding, 0.0);
         let (number_area, unit_area) = inner.split_left(inner.width - unit_width);
-        paint_box(rect, canvas, theme, state, self.enabled);
+        let is_typed = state.draft.is_some();
+        paint_box(rect, canvas, theme, state, (self.enabled, is_typed));
         paint_typed(
             rect,
             number_area,
@@ -195,13 +196,14 @@ pub(super) fn box_size(
     )
 }
 
-/// Paints the box of a field that is typed into: its background and border.
+/// Paints the box of a field that can be typed into: its background and border, which
+/// stands out while the field `is_typed` into.
 pub(super) fn paint_box(
     rect: Rect,
     canvas: &mut dyn Canvas,
     theme: &Theme,
     state: State,
-    enabled: bool,
+    (enabled, is_typed): (bool, bool),
 ) {
     let colors = &theme.colors;
     let radius = theme.radii.medium;
@@ -211,7 +213,7 @@ pub(super) fn paint_box(
         colors.control
     };
     canvas.fill_rect(rect, radius, Fill::Solid(background));
-    let border = if state.draft.is_some() {
+    let border = if is_typed {
         colors.accent
     } else {
         colors.border

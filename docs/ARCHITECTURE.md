@@ -71,7 +71,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
     `Label`, `LevelChart`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
+    `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
     with every move over it, and not otherwise. `Element::on_zoom` takes Ctrl and the
     wheel over an element; where nothing can be zoomed they scroll the page.

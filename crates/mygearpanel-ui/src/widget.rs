@@ -40,6 +40,7 @@ mod steps;
 mod surface;
 mod switch;
 mod tabs;
+mod text_field;
 mod tiles;
 mod time_line;
 
@@ -76,6 +77,7 @@ pub use steps::Steps;
 pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
+pub use text_field::TextField;
 pub use tiles::{Tile, TileMap, Tiles, wide_tiles_width};
 pub use time_line::{TimeBar, TimeLine};
 

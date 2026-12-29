@@ -13,11 +13,11 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip,
     ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps, Label,
     LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone, PixelScreen,
-    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, Tile, TileMap, Tiles,
-    TimeBar, TimeLine, Toggles,
+    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile,
+    TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
-    Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole,
+    Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
 };
 
 use crate::app::{Msg, page};
@@ -60,7 +60,7 @@ const DEVICES: [(Glyph, &str, Option<u8>); 4] = [
 ];
 
 /// What the user changed on the gallery page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gallery {
     /// Selected sample device.
     pub device: usize,
@@ -88,6 +88,8 @@ pub struct Gallery {
     pub chosen_place: usize,
     /// Color of the sample hex field, as `0xrrggbb`.
     pub code: u32,
+    /// Text of the sample text field.
+    pub text: String,
     /// Gains of the sample equalizer, in tenths of a decibel.
     pub gains: [i32; 5],
 }
@@ -108,6 +110,7 @@ impl Default for Gallery {
             places: [0, 40, 100],
             chosen_place: 1,
             code: 0x00_cc_ff,
+            text: String::new(),
             gains: [60, 35, 0, -20, -45],
         }
     }
@@ -140,6 +143,8 @@ pub enum GalleryMsg {
     ChangeBar(BarChange),
     /// A color code was typed into the sample hex field.
     SetCode(u32),
+    /// The text of the sample text field changes.
+    Type(Typing),
     /// A band of the sample equalizer (its index) was set to a gain.
     SetGain(usize, i32),
     /// The action of a sample banner was clicked; the banner stays.
@@ -166,6 +171,10 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
         }
         GalleryMsg::SetCode(code) => {
             gallery.code = code;
+            return;
+        }
+        GalleryMsg::Type(typing) => {
+            typing.apply(&mut gallery.text, 24);
             return;
         }
         GalleryMsg::SetSensitivity(value) => {
@@ -242,6 +251,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("ColorField, ColorStrip", color_fields(gallery)),
             section("GradientBar", gradient_bars(gallery)),
             section("HexField", hex_fields(gallery)),
+            section("TextField", text_field(gallery)),
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
             section("KeyCaps", key_caps()),
@@ -552,6 +562,13 @@ fn hex_fields(gallery: &Gallery) -> Element<Msg> {
             .into()
     };
     Element::row(vec![field(true), field(false)]).spacing(Space::L)
+}
+
+/// Returns a text field.
+fn text_field(gallery: &Gallery) -> Element<Msg> {
+    let on_type = |typing| gallery_msg(GalleryMsg::Type(typing));
+    let field = TextField::new(gallery.text.as_str(), "Search", on_type).sign(Glyph::SEARCH);
+    Element::row(vec![Element::from(field).width(Length::Fixed(200.0))])
 }
 
 /// Returns rising bars, their disabled look and bars of which none is chosen.
