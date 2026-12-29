@@ -373,6 +373,12 @@ pub struct Strings {
     pub hub_light_first: &'static str,
     /// Slider for the second light: "Light 2".
     pub hub_light_second: &'static str,
+    /// Card with the battery that charges in the charging hub: "Spare battery".
+    pub spare_battery: &'static str,
+    /// Name of the bar with its charge: "In the charging hub".
+    pub in_charging_hub: &'static str,
+    /// In that card while the hub is empty: "No battery in the charging hub."
+    pub no_spare_battery: &'static str,
     /// Switch that limits maximum output volume: "Volume limiter".
     pub volume_limiter: &'static str,
     /// Card with the brightness of the microphone mute light: "Mute light".

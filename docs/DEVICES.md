@@ -55,7 +55,7 @@ colors of its own lighting, so the drawing is not lit while that is chosen.
 <!-- devices:turtle-beach:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| Stealth Pro II | headset | USB transmitter (USB `10F5:2287`, `10F5:2288`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery |
+| Stealth Pro II | headset | USB transmitter (USB `10F5:2287`, `10F5:2288`) | microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery, spare battery |
 <!-- devices:turtle-beach:end -->
 
 The charging hub (`2287`) and the small USB transmitter (`2288`) both work, and your saved
@@ -66,6 +66,8 @@ the headset as not connected. To change that, switch the headset off, and on aga
 other computer is off or its transmitter is unplugged. With two transmitters in one computer
 MyGearPanel uses the one it finds first, so plug in only one. The lights of the hub can be changed
 only while the headset is connected through it.
+
+The tab "Battery" shows the charge of the spare battery in the hub.
 
 The Stealth Pro II stores its settings itself, so MyGearPanel reads them. Before it changes
 one for the first time, it saves them in

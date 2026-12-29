@@ -157,6 +157,7 @@ mod tests {
                 return;
             }
             if message[1] == 0x01 {
+                assert_eq!(message[12..15], [0x61, 0x00, 0x53], "not observed");
                 let name = String::from_utf8(message[15..18].to_vec()).unwrap();
                 if !self.is_off {
                     match self.record(&name) {

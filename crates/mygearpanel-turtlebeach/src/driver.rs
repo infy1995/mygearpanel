@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use mygearpanel_core::{
     Backup, BackupContents, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
     Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset, MicPreset, Result, Setting,
-    SettingKind, Transport, WaitHandle, backup_text,
+    SettingKind, SpareBattery, Transport, WaitHandle, backup_text,
 };
 
 use crate::backup::{blocks_of, decode_backup, is_of_equalizer, missing_in};
@@ -17,9 +17,10 @@ use crate::protocol::{
     is_just_switched_on, message_start,
 };
 use crate::records::{
-    BAND_COUNT, KEY_BATTERY, KEY_CHARGING, Record, address, band_keys, curve_text, decode_value,
-    decode_values, encode_value, equalizer_in, equalizer_record, is_key_of, is_own_preset,
-    parse_curve, preset_key, rounded_gain, setting_kinds,
+    BAND_COUNT, KEY_ANSWERING_PLACE, KEY_BATTERY, KEY_CHARGING, KEYS_HUB_LIGHT, Place, Record,
+    address, band_keys, curve_text, decode_places, decode_value, decode_values, encode_value,
+    equalizer_in, equalizer_record, is_key_of, is_own_preset, parse_curve, preset_key,
+    rounded_gain, setting_kinds,
 };
 
 /// The first preset of the headset, the same number for both equalizers.
@@ -51,6 +52,10 @@ const TOKEN_BASE: u64 = 0x4D47_5000_0000_0000;
 
 /// A Turtle Beach headset behind its USB transmitter.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 pub struct TurtleBeachHeadset<T: Transport> {
     transport: T,
     /// For the log ([`Device::take_notes`]).
@@ -63,6 +68,10 @@ pub struct TurtleBeachHeadset<T: Transport> {
     received: Vec<u8>,
     /// The last known numbers, by their key.
     values: BTreeMap<u16, i16>,
+    /// What is at the places for transmitters, by their key.
+    places: BTreeMap<u16, Place>,
+    /// Whether the places of the transmitters that do not answer were read too.
+    knows_other_places: bool,
     /// Whether every record was read, so a missing value does not exist.
     refreshed: bool,
     /// Whether the last request got no answer.
@@ -98,6 +107,8 @@ impl<T: Transport> TurtleBeachHeadset<T> {
             next_id: first_id(),
             received: Vec::new(),
             values: BTreeMap::new(),
+            places: BTreeMap::new(),
+            knows_other_places: false,
             refreshed: false,
             silent: false,
             outdated: false,
@@ -114,15 +125,23 @@ impl<T: Transport> TurtleBeachHeadset<T> {
                 let id = self.take_id();
                 // The same token every time, so reading again replaces the
                 // subscription to the changes instead of adding one.
-                let token =
-                    TOKEN_BASE | u64::from(u32::from_be_bytes([0, name[0], name[1], name[2]]));
+                let letters = name.iter().fold(0, |token, &it| token << 8 | u64::from(it));
                 Request {
                     id,
-                    report: encode_read(id, token, name),
+                    report: encode_read(id, TOKEN_BASE | letters, name),
                 }
             })
             .collect();
         self.exchange(&requests)
+    }
+
+    /// Reads the places of the transmitters that do not answer, where the charging hub is
+    /// if it does not answer itself. Their changes are told from then on.
+    fn fetch_other_places(&mut self) -> Result<()> {
+        let mut records = Record::OTHER_PLACES.chunks(READS_AT_ONCE);
+        records.try_for_each(|records| self.fetch(records).map(|_| ()))?;
+        self.knows_other_places = true;
+        Ok(())
     }
 
     /// Reads every record anew. A value that the headset does not give now is not known
@@ -130,12 +149,18 @@ impl<T: Transport> TurtleBeachHeadset<T> {
     fn fetch_all(&mut self) -> Result<()> {
         self.outdated = false;
         let old = std::mem::take(&mut self.values);
+        let old_places = std::mem::take(&mut self.places);
+        let knew_other_places = std::mem::take(&mut self.knows_other_places);
         let mut records = Record::ALL.chunks(READS_AT_ONCE);
         let result = records.try_for_each(|records| self.fetch(records).map(|_| ()));
         if result.is_err() {
             for (key, value) in old {
                 self.values.entry(key).or_insert(value);
             }
+            for (key, place) in old_places {
+                self.places.entry(key).or_insert(place);
+            }
+            self.knows_other_places = knew_other_places;
             return result;
         }
         self.refreshed = true;
@@ -284,6 +309,14 @@ impl<T: Transport> TurtleBeachHeadset<T> {
             .chain(message_start(&self.received))
             .any(|(first, token)| is_foreign_answer(first, token));
         for message in &messages {
+            for (key, place) in decode_places(&message.payload) {
+                self.places.insert(key, place);
+                if key == KEY_ANSWERING_PLACE && place == Place::Other {
+                    for light in KEYS_HUB_LIGHT {
+                        self.values.remove(&light);
+                    }
+                }
+            }
             self.values.extend(decode_values(&message.payload));
         }
         Ok(Some(messages))
@@ -328,6 +361,9 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
         let Some((record, key)) = address(setting.kind()) else {
             return Err(Error::UnsupportedSetting(kind));
         };
+        if record == Record::Hub && self.places.get(&KEY_ANSWERING_PLACE) == Some(&Place::Other) {
+            return Err(Error::UnsupportedSetting(kind));
+        }
         let Some(value) = encode_value(setting) else {
             return Err(Error::InvalidValue {
                 setting: kind,
@@ -512,6 +548,22 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
     fn take_changes(&mut self) -> Result<bool> {
         self.empty_transmitter()?;
         Ok(std::mem::take(&mut self.outdated))
+    }
+
+    fn spare_battery(&mut self) -> Result<Option<SpareBattery>> {
+        let is_hub = |place: Option<&Place>| matches!(place, Some(Place::Hub(_)));
+        if !self.knows_other_places && !is_hub(self.places.get(&KEY_ANSWERING_PLACE)) {
+            let was_silent = self.silent;
+            let result = self.fetch_other_places();
+            // The next question needs the whole time again: only it tells that the headset
+            // is off.
+            self.silent = was_silent;
+            result?;
+        }
+        Ok(self.places.values().find_map(|place| match place {
+            Place::Hub(battery) => *battery,
+            Place::Other => None,
+        }))
     }
 
     /// Never returns an event: the headset has to be asked. It only finds

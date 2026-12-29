@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 
 use mygearpanel_core::{
     AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
-    HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, WheelFunction,
+    HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, SpareBattery, WheelFunction,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::models::HUB_PRODUCT_ID;
 
@@ -16,10 +16,20 @@ use crate::models::HUB_PRODUCT_ID;
 pub(crate) const KEY_BATTERY: u16 = 0x240;
 /// Key that tells whether the charging cable is connected.
 pub(crate) const KEY_CHARGING: u16 = 0x250;
+
+/// Key of the transmitter that answers.
+pub(crate) const KEY_ANSWERING_PLACE: u16 = 0x400;
+
+/// Keys of the places for transmitters.
+const KEYS_PLACE: [u16; 4] = [KEY_ANSWERING_PLACE, 0x420, 0x440, 0x460];
+
+/// What the headset tells as the charge of the spare battery without one.
+const NO_SPARE_BATTERY: i16 = 255;
+
 /// Key of the transmitter that answers, whose value is a list.
 const KEY_HUB: &str = "400";
 /// Keys that write the brightness of the lights of the charging hub.
-const KEYS_HUB_LIGHT: [u16; 2] = [0x401, 0x402];
+pub(crate) const KEYS_HUB_LIGHT: [u16; 2] = [0x401, 0x402];
 /// Keys of the equalizer presets.
 pub(crate) const KEY_GAME_PRESET: u16 = 0x1210;
 pub(crate) const KEY_MIC_PRESET: u16 = 0x1310;
@@ -99,7 +109,12 @@ pub(crate) enum Record {
     Button,
     GameEqualizer,
     MicEqualizer,
+    /// The transmitter that answers.
     Hub,
+    /// The other transmitters that the headset knows.
+    Place2,
+    Place3,
+    Place4,
 }
 
 impl Record {
@@ -115,17 +130,23 @@ impl Record {
         Self::Hub,
     ];
 
+    /// The records of the transmitters that do not answer.
+    pub(crate) const OTHER_PLACES: [Self; 3] = [Self::Place2, Self::Place3, Self::Place4];
+
     /// Returns the name that a read request carries.
     pub(crate) const fn name(self) -> [u8; 3] {
-        *match self {
-            Self::Status => b"GSI",
-            Self::Mic => b"Mic",
-            Self::Sound => b"SAF",
-            Self::Wheel => b"Enc",
-            Self::Button => b"Btn",
-            Self::GameEqualizer => b"AQG",
-            Self::MicEqualizer => b"AQM",
-            Self::Hub => b"TX1",
+        match self {
+            Self::Status => *b"GSI",
+            Self::Mic => *b"Mic",
+            Self::Sound => *b"SAF",
+            Self::Wheel => *b"Enc",
+            Self::Button => *b"Btn",
+            Self::GameEqualizer => *b"AQG",
+            Self::MicEqualizer => *b"AQM",
+            Self::Hub => *b"TX1",
+            Self::Place2 => *b"TX2",
+            Self::Place3 => *b"TX3",
+            Self::Place4 => *b"TX4",
         }
     }
 }
@@ -365,12 +386,7 @@ fn value_of<V: Copy>(values: &[V], number: i16) -> Option<V> {
 /// Texts are left out: the headset uses them for names, also its own.
 // {"OR":"Mic","KVP":{"600":"0","610":"100"}}, or "UP" with changed keys only
 pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
-    let Ok(content) = serde_json::from_slice::<Value>(content) else {
-        return Vec::new();
-    };
-    let Some(pairs) = content.get("KVP").and_then(Value::as_object) else {
-        return Vec::new();
-    };
+    let pairs = pairs_in(content);
     let mut values: Vec<(u16, i16)> = pairs
         .iter()
         .filter_map(|(key, value)| Some((u16::from_str_radix(key, 16).ok()?, number_in(value)?)))
@@ -378,7 +394,7 @@ pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
     // "400":{"info":[...],"control":["0","51","100"]}: the lights are the
     // second and the third value. The small transmitter sends them too, but has none.
     if let Some(place) = pairs.get(KEY_HUB)
-        && is_hub(place)
+        && matches!(place_in(place), Some(Place::Hub(_)))
         && let Some(control) = place.get("control")
     {
         for (position, key) in (1..).zip(KEYS_HUB_LIGHT) {
@@ -388,12 +404,55 @@ pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
     values
 }
 
-/// Tells whether a place in the list of transmitters holds the charging hub.
-// the seventh value of "info" is the product ID, as hexadecimal digits
-fn is_hub(place: &Value) -> bool {
-    let id = place.get("info").and_then(|info| info.get(6));
-    let id = id.and_then(Value::as_str);
-    id.and_then(|id| u16::from_str_radix(id, 16).ok()) == Some(HUB_PRODUCT_ID)
+/// What is at one of the places for transmitters that the headset knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The charging hub, and its spare battery if that is known.
+    Hub(Option<SpareBattery>),
+    /// Another transmitter, or none.
+    Other,
+}
+
+/// Returns what the content of an answer or a notification tells of the transmitters, by the
+/// key of their place. Nothing else of them is taken: they have addresses.
+pub(crate) fn decode_places(content: &[u8]) -> Vec<(u16, Place)> {
+    let pairs = pairs_in(content);
+    let places = KEYS_PLACE.into_iter().filter_map(|key| {
+        let place = pairs.get(&format!("{key:x}"))?;
+        Some((key, place_in(place)?))
+    });
+    places.collect()
+}
+
+/// Returns the keys and their values in the content of a message.
+fn pairs_in(content: &[u8]) -> Map<String, Value> {
+    match serde_json::from_slice(content) {
+        Ok(Value::Object(mut content)) => match content.remove("KVP") {
+            Some(Value::Object(pairs)) => pairs,
+            _ => Map::new(),
+        },
+        _ => Map::new(),
+    }
+}
+
+/// Returns what is at a `place`, or `None` if it does not tell.
+// the first value of "info" is "0" for an empty place, the fourth the spare battery, the
+// seventh the product ID as hexadecimal digits
+fn place_in(place: &Value) -> Option<Place> {
+    let info = place.get("info")?.as_array()?;
+    let id = info.get(6).and_then(Value::as_str);
+    let is_empty = info.first().and_then(number_in) == Some(0);
+    if is_empty || id.and_then(|id| u16::from_str_radix(id, 16).ok()) != Some(HUB_PRODUCT_ID) {
+        return Some(Place::Other);
+    }
+    let battery = match info.get(3).and_then(number_in) {
+        Some(NO_SPARE_BATTERY) => Some(SpareBattery::Empty),
+        percent => {
+            let percent = percent.and_then(|percent| u8::try_from(percent).ok());
+            percent.and_then(Level::new).map(SpareBattery::Charge)
+        }
+    };
+    Some(Place::Hub(battery))
 }
 
 /// Returns the number in a text value.
@@ -484,6 +543,56 @@ mod tests {
         let content = br#"{"OR":"TX1","KVP":{"400":{"info":["2","17","0","255","1","","2287"],"control":["0","51","100"]}}}"#;
 
         assert_eq!(decode_values(content), [(0x401, 51), (0x402, 100)]);
+    }
+
+    #[test]
+    fn decode_places_tells_the_hub_and_its_spare_battery() {
+        // docs/protocols/turtle-beach.md, "Several transmitters", with a made-up address.
+        let place = |key: &str, battery: &str, id: &str| {
+            let info = format!(r#"["1","17","02:00:00:00:00:01","{battery}","1","","{id}"]"#);
+            format!(r#"{{"UP":"TX","KVP":{{"{key}":{{"info":{info},"control":["0","1","2"]}}}}}}"#)
+        };
+        let charge = |percent| Place::Hub(Level::new(percent).map(SpareBattery::Charge));
+
+        for (key, battery, id, expected) in [
+            ("400", "85", "2287", (0x400, charge(85))),
+            ("420", "0", "2287", (0x420, charge(0))),
+            (
+                "460",
+                "255",
+                "2287",
+                (0x460, Place::Hub(Some(SpareBattery::Empty))),
+            ),
+            ("440", "101", "2287", (0x440, Place::Hub(None))),
+            ("440", "", "2287", (0x440, Place::Hub(None))),
+            ("400", "0", "2288", (0x400, Place::Other)),
+            ("420", "0", "", (0x420, Place::Other)),
+        ] {
+            let content = place(key, battery, id);
+            assert_eq!(decode_places(content.as_bytes()), [expected], "{content}");
+        }
+        assert_eq!(
+            decode_places(br#"{"UP":"TX1","KVP":{"400":{"control":[]}}}"#),
+            []
+        );
+        let empty = br#"{"OR":"TX2","KVP":{"420":{"info":["0","17","","100","1","","2287"]}}}"#;
+        assert_eq!(decode_places(empty), [(0x420, Place::Other)]);
+        assert_eq!(decode_places(b"{"), []);
+    }
+
+    #[test]
+    fn lights_are_taken_only_from_the_hub_that_answers() {
+        let content = |key: &str, id: &str| {
+            format!(
+                r#"{{"OR":"TX1","KVP":{{"{key}":{{"info":["2","17","0","0","1","","{id}"],"control":["0","100","100"]}}}}}}"#
+            )
+        };
+
+        assert_eq!(decode_values(content("400", "2288").as_bytes()), []);
+        assert_eq!(decode_values(content("420", "2287").as_bytes()), []);
+        assert_eq!(decode_values(content("400", "2287").as_bytes()).len(), 2);
+        let short = br#"{"OR":"TX1","KVP":{"400":{"info":["2"],"control":["0","51","100"]}}}"#;
+        assert_eq!(decode_values(short), []);
     }
 
     #[test]

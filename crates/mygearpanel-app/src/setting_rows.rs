@@ -2,9 +2,10 @@
 //! keyboard and a headset look and work the same (docs/DESIGN.md, "Layout and
 //! spacing").
 
+use mygearpanel_core::Level;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Card, Choices, Icon, IconTone, Label, NumberField, Slider, Tiles,
+    Banner, Card, Choices, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -85,6 +86,20 @@ pub(crate) struct PercentSteps {
 pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<Banner<Msg>>) -> Element<Msg> {
     let notice = notice.map(Element::from);
     Element::column(notice.into_iter().chain(cards).collect()).spacing(Space::M)
+}
+
+/// Returns a `level` that can only be seen, after its `name`: a bar and the percent. Unlike
+/// [`percent_row`] it has nothing to drag.
+pub(crate) fn level_row(name: &str, level: Level) -> Element<Msg> {
+    let percent = level.get();
+    let bar = ProgressBar::new(f32::from(percent) / f32::from(Level::MAX));
+    let shown = Element::row(vec![
+        Element::from(bar).width(Length::Fill),
+        Label::new(format!("{percent}%")).into(),
+    ])
+    .spacing(Space::M)
+    .align(Align::Center);
+    named_row(name, shown.width(Length::Fill))
 }
 
 /// Returns `slider` after its name. All names are equally wide, so the

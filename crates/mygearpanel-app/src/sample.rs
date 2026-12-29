@@ -17,7 +17,7 @@ use mygearpanel_core::{
     KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting,
     LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule,
     PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
-    StoredKeys, StoredWork, WheelFunction,
+    SpareBattery, StoredKeys, StoredWork, WheelFunction,
 };
 use mygearpanel_ui::ScanCode;
 use mygearpanel_ui::widget::MapPick;
@@ -121,6 +121,10 @@ pub enum SampleState {
     Headset,
     /// The same headset with a muted microphone and a low battery.
     HeadsetAttention,
+    /// The same headset with a spare battery in its hub.
+    HeadsetSpareBattery,
+    /// The same headset with no battery in its hub.
+    HeadsetNoSpareBattery,
     /// The same headset, switched off.
     HeadsetOff,
     /// A headset with microphone, auto shut-off and battery settings.
@@ -230,7 +234,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 94] = [
+    pub const ALL: [Self; 96] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -240,6 +244,8 @@ impl SampleState {
         Self::StartBlocked,
         Self::Headset,
         Self::HeadsetAttention,
+        Self::HeadsetSpareBattery,
+        Self::HeadsetNoSpareBattery,
         Self::HeadsetOff,
         Self::HeadsetSimple,
         Self::HeadsetSimpleOff,
@@ -340,6 +346,8 @@ impl SampleState {
             Self::StartBlocked => "start-blocked",
             Self::Headset => "headset",
             Self::HeadsetAttention => "headset-attention",
+            Self::HeadsetSpareBattery => "headset-spare-battery",
+            Self::HeadsetNoSpareBattery => "headset-no-spare-battery",
             Self::HeadsetOff => "headset-off",
             Self::HeadsetSimple => "headset-simple",
             Self::HeadsetSimpleOff => "headset-simple-off",
@@ -425,6 +433,7 @@ pub fn sample_mouse() -> DeviceView {
         last_connection: Connection::Wireless,
         keeps_settings: false,
         answers_one_computer: false,
+        spare_battery: None,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
@@ -481,11 +490,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
         SampleState::HeadsetAttention => return vec![headset_that_needs_attention()],
-        SampleState::HeadsetOff => {
-            let mut headset = headset_with_settings();
-            headset.connection = None;
-            return vec![headset];
-        }
+        SampleState::HeadsetSpareBattery
+        | SampleState::HeadsetNoSpareBattery
+        | SampleState::HeadsetOff => return vec![headset_in(state)],
         SampleState::HeadsetSimple => {
             return vec![headset_simple(Some(Connection::Wireless))];
         }
@@ -1220,6 +1227,21 @@ fn headset_with_settings() -> DeviceView {
     view
 }
 
+/// The same headset switched off, or with the spare battery of `state`.
+fn headset_in(state: SampleState) -> DeviceView {
+    let mut view = headset_with_settings();
+    match state {
+        SampleState::HeadsetSpareBattery => {
+            view.spare_battery = Level::new(85).map(SpareBattery::Charge);
+        }
+        SampleState::HeadsetNoSpareBattery => {
+            view.spare_battery = Some(SpareBattery::Empty);
+        }
+        _ => view.connection = None,
+    }
+    view
+}
+
 /// A wireless headset with volume limiter, microphone, auto shut-off, mute
 /// light, Bluetooth and battery settings.
 fn headset_simple(connection: Option<Connection>) -> DeviceView {
@@ -1272,6 +1294,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         last_connection: Connection::Wireless,
         keeps_settings: true,
         answers_one_computer: false,
+        spare_battery: None,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
@@ -1358,6 +1381,7 @@ fn other_device(
         last_connection: connection,
         keeps_settings: false,
         answers_one_computer: false,
+        spare_battery: None,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),

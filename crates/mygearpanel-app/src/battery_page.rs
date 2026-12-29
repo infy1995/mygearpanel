@@ -1,7 +1,7 @@
 //! The Battery tab of a device: how long its battery lasts, its last days, and
 //! what the app does with it.
 
-use mygearpanel_core::{Battery, Connection};
+use mygearpanel_core::{Battery, Connection, SpareBattery};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::element::Adjust;
 use mygearpanel_ui::widget::{Banner, Button, Card, Choices, Label, ProgressBar, Switch};
@@ -18,7 +18,7 @@ use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::charged::{ChargeNotice, FULL};
 use crate::devices::{BatteryPast, DeviceView};
 use crate::preferences::Preferences;
-use crate::setting_rows::{device_page, with_help};
+use crate::setting_rows::{device_page, level_row, muted, with_help};
 
 /// The levels in percent offered as the low one.
 const LOW_LEVELS: [u8; 4] = [10, 15, 20, 30];
@@ -52,8 +52,20 @@ pub(crate) fn battery_tab(
     let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
     let options = options_card(view, state.preferences, state.help, strings);
     let cycles = state.past.and_then(|past| cycles_card(past, strings));
-    let cards = time.into_iter().chain(cycles).chain([options]);
+    let spare = view.spare_battery;
+    let spare = spare.map(|battery| spare_battery_card(battery, strings));
+    let cards = time.into_iter().chain(spare).chain(cycles).chain([options]);
     device_page(cards.collect(), notice)
+}
+
+/// Returns the card of the battery that charges in the charging hub.
+fn spare_battery_card(battery: SpareBattery, strings: &Strings) -> Element<Msg> {
+    let content = match battery {
+        SpareBattery::Charge(level) => level_row(strings.in_charging_hub, level),
+        SpareBattery::Empty => muted(strings.no_spare_battery),
+    };
+    let card = Card::new().title(strings.spare_battery);
+    card.child(content).into()
 }
 
 fn readings(past: Option<&BatteryPast>) -> &[Reading] {

@@ -59,7 +59,7 @@ pub use error::{Error, Result};
 pub use headset::{
     AutoShutOff, Band, BluetoothCallAttenuation, ButtonFunction, Equalizer, Gain, GamePreset,
     HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset,
-    MuteLedBrightness, WheelFunction,
+    MuteLedBrightness, SpareBattery, WheelFunction,
 };
 pub use key_colors::KeyColors;
 pub use key_macros::{

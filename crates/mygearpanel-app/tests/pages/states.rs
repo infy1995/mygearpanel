@@ -1034,23 +1034,16 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ];
         model(Page::Main, language, msgs)
     };
-    let mut muted = devices_in(SampleState::Headset);
-    for setting in muted.iter_mut().flat_map(|device| &mut device.settings) {
-        if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
-            *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+    let muted = |state| {
+        let mut devices = devices_in(state);
+        for setting in devices.iter_mut().flat_map(|device| &mut device.settings) {
+            if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
+                *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
+            }
         }
-    }
-    let muted = [Msg::DevicesChanged(muted), Msg::SelectTab(1)];
-    let mut simple_muted = devices_in(SampleState::HeadsetSimple);
-    for setting in simple_muted
-        .iter_mut()
-        .flat_map(|device| &mut device.settings)
-    {
-        if *setting == Setting::Headset(HeadsetSetting::MicMuted(false)) {
-            *setting = Setting::Headset(HeadsetSetting::MicMuted(true));
-        }
-    }
-    let simple_muted = [Msg::DevicesChanged(simple_muted), Msg::SelectTab(1)];
+        let msgs = [Msg::DevicesChanged(devices), Msg::SelectTab(1)];
+        model(Page::Main, language, msgs)
+    };
     // The widest row of presets.
     let mut custom = devices_in(SampleState::Headset);
     for setting in custom.iter_mut().flat_map(|device| &mut device.settings) {
@@ -1077,16 +1070,21 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ("headset-help-switch", help(0, HelpTopic::HearingBoost)),
         ("headset-help-title", help(1, HelpTopic::Microphone)),
         ("headset-sound-custom", model(Page::Main, language, custom)),
-        (
-            "headset-microphone-muted",
-            model(Page::Main, language, muted),
-        ),
+        ("headset-microphone-muted", muted(SampleState::Headset)),
         ("headset-sound", tab(SampleState::Headset, 0)),
         ("headset-microphone", tab(SampleState::Headset, 1)),
         ("headset-controls", tab(SampleState::Headset, 2)),
         ("headset-battery", tab(SampleState::Headset, 3)),
         ("headset-device", tab(SampleState::Headset, 4)),
         ("headset-attention", tab(SampleState::HeadsetAttention, 0)),
+        (
+            "headset-spare-battery",
+            tab(SampleState::HeadsetSpareBattery, 3),
+        ),
+        (
+            "headset-no-spare-battery",
+            tab(SampleState::HeadsetNoSpareBattery, 3),
+        ),
         ("headset-off-sound", tab(SampleState::HeadsetOff, 0)),
         ("headset-off-microphone", tab(SampleState::HeadsetOff, 1)),
         ("headset-off-controls", tab(SampleState::HeadsetOff, 2)),
@@ -1103,7 +1101,7 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         (
             "headset-simple-microphone-muted",
-            model(Page::Main, language, simple_muted),
+            muted(SampleState::HeadsetSimple),
         ),
         ("headset-simple-battery", tab(SampleState::HeadsetSimple, 2)),
         ("headset-simple-device", tab(SampleState::HeadsetSimple, 3)),
@@ -1197,6 +1195,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         last_connection: Connection::Wired,
         keeps_settings: false,
         answers_one_computer: false,
+        spare_battery: None,
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),

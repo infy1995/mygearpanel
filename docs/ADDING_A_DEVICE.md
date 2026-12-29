@@ -371,7 +371,7 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
 
 | The device has | Use |
 |----------------|-----|
-| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help` in `setting_rows.rs` |
+| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
 | a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |

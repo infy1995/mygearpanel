@@ -7,7 +7,8 @@
 //! only the battery is read, which also tells whether the device is on: the
 //! less of the app the user sees ([`Shown`]), the more rarely. While the
 //! window is shown, the changes the device reported are collected more often,
-//! without a question ([`Device::take_changes`]). While the
+//! without a question ([`Device::take_changes`]), and while its page is shown, the spare
+//! battery of a headset is read after its battery ([`Device::spare_battery`]). While the
 //! session is locked, the computer sleeps or the vendor application runs
 //! nothing is asked and nothing wakes the worker (CONTRIBUTING.md, "Stay
 //! light").
@@ -780,6 +781,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 });
                 let was_away = !mem::replace(&mut slot.connected, true);
                 slot.lost_since = None;
+                if was_away {
+                    slot.spare_battery = None;
+                }
                 let changed = slot.battery != battery;
                 slot.battery = battery;
                 self.batteries.note_level(slot.key);
@@ -791,6 +795,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.look_for_backup(index);
                 }
                 self.publish();
+                self.read_spare_battery(index);
             }
             // It answers, but not as expected: keep what is known.
             Err(Error::Protocol { .. }) => {
@@ -801,6 +806,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 });
             }
             Err(error) => self.lose_link(index, &error),
+        }
+    }
+
+    /// Reads the spare battery of the device in slot `index` if its page is
+    /// shown. An error only leaves it out: the next question tells whether the device is
+    /// still there.
+    fn read_spare_battery(&mut self, index: usize) {
+        let slot = &mut self.slots[index];
+        let Some(device) = slot.device.as_mut() else {
+            return;
+        };
+        if self.shown != Shown::Device(slot.key) {
+            return;
+        }
+        let spare = device.spare_battery().unwrap_or_default();
+        if mem::replace(&mut slot.spare_battery, spare) != spare {
+            self.publish();
         }
     }
 

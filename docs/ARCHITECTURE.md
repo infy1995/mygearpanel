@@ -152,7 +152,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     sample devices instead of the connected ones; states:
     `connected`, `low-battery`, `charging`, `not-connected`, `several`, `failure`,
     `start-blocked`,
-    `headset`, `headset-attention`, `headset-off`, `headset-simple`, `headset-simple-off`,
+    `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
@@ -584,6 +584,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   is on, every 3 seconds while its page is shown (`ASK_SHOWN_DEVICE_EVERY`),
   every minute on the other pages (`ASK_WHILE_WINDOW_SHOWN_EVERY`) and every
   5 minutes while the window is hidden or minimized (`ASK_BATTERY_EVERY`).
+  Only while its page is shown, its spare battery is read after the battery
+  (`Device::spare_battery`).
   Its transmitter keeps its changes until they are fetched. While the window
   is shown and it is on, the worker does so twice a second
   (`COLLECT_CHANGES_EVERY`, `Device::take_changes`), which sends nothing to it.

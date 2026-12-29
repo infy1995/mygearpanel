@@ -3960,6 +3960,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wireless,
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4090,6 +4091,7 @@ mod tests {
             last_connection: connection.unwrap_or(mygearpanel_core::Connection::Wireless),
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4210,6 +4212,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4305,6 +4308,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -4978,6 +4982,26 @@ mod tests {
         assert!(texts.contains(&strings.turn_on_headset.to_owned()));
         assert_eq!(texts[1], format!("{} · last 99%", strings.not_connected));
         assert!(!messages(&model).iter().any(changes_a_setting));
+    }
+
+    #[test]
+    fn view_headset_shows_the_spare_battery_it_tells() {
+        use crate::sample::{SampleState, devices_in};
+
+        let shown = |state, tab| {
+            let (mut model, _) = model_with_headset(tab);
+            update(&mut model, Msg::DevicesChanged(devices_in(state)));
+            content_texts(&model)
+        };
+        let strings = Language::English.strings();
+        let has = |texts: &[String], text: &str| texts.iter().any(|it| it == text);
+
+        let charged = shown(SampleState::HeadsetSpareBattery, DeviceTab::Battery);
+        assert!(has(&charged, strings.spare_battery) && has(&charged, "85%"));
+        let empty = shown(SampleState::HeadsetNoSpareBattery, DeviceTab::Battery);
+        assert!(has(&empty, strings.no_spare_battery));
+        let unknown = shown(SampleState::Headset, DeviceTab::Battery);
+        assert!(!has(&unknown, strings.spare_battery));
     }
 
     #[test]
@@ -5973,6 +5997,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
@@ -6049,6 +6074,7 @@ mod tests {
             last_connection: mygearpanel_core::Connection::Wired,
             keeps_settings: false,
             answers_one_computer: false,
+            spare_battery: None,
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),

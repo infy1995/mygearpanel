@@ -458,6 +458,15 @@ pub enum MicPreset {
     Balanced,
 }
 
+/// The place for a spare battery in the charging hub of a headset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpareBattery {
+    /// There is no battery in it.
+    Empty,
+    /// The charge of the battery in it.
+    Charge(Level),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

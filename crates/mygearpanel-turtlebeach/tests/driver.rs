@@ -10,7 +10,7 @@ mod tests {
     use mygearpanel_core::{
         Backup, BackupContents, Band, Battery, Device, Equalizer, Error, Gain, GamePreset,
         HeadsetSetting, HeadsetSettingKind, HubLight, Level, Result, Setting, SettingKind,
-        Transport, WaitHandle,
+        SpareBattery, Transport, WaitHandle,
     };
     use mygearpanel_turtlebeach::{MODELS, TurtleBeachHeadset, find_headsets_noting};
 
@@ -130,9 +130,9 @@ mod tests {
             let message = &report[9..5 + 2 + usize::from(report[5])];
             let ids = &message[2..12];
             if message[1] == 0x01 {
-                let name = String::from_utf8(message[15..18].to_vec()).unwrap();
+                let name = name_in(message);
                 self.requests.push(name.clone());
-                if self.state != State::Off {
+                if !matches!(self.state, State::Off | State::Unplugged) {
                     match self.records.get(&name).cloned() {
                         Some(content) => self.queue(0x68, 0x45, ids, &content),
                         None => self.queue(0x68, 0x84, ids, ""),
@@ -161,6 +161,19 @@ mod tests {
                 self.queue(0x58, 0x45, &[0, 9, 9], &content);
             }
         }
+    }
+
+    /// Returns the name of the record that a request reads and observes.
+    fn name_in(message: &[u8]) -> String {
+        assert_eq!(message[12..15], [0x61, 0x00, 0x53], "not observed");
+        String::from_utf8(message[15..18].to_vec()).unwrap()
+    }
+
+    /// Returns the value of a place for a transmitter with the product ID `id`.
+    fn place(key: &str, battery: &str, id: &str) -> String {
+        format!(
+            r#""{key}":{{"info":["1","17","02:00:00:00:00:01","{battery}","1","","{id}"],"control":["0","51","100"]}}"#
+        )
     }
 
     impl Transport for Link {
@@ -261,6 +274,142 @@ mod tests {
         assert!(!backup.contains("\n401 ") && !backup.contains("\n402 "));
         let light = SettingKind::Headset(HeadsetSettingKind::HubLight(HubLight::First));
         assert_eq!(headset.read(light).unwrap(), None);
+    }
+
+    #[test]
+    fn spare_battery_of_the_hub_that_answers_needs_no_other_record() {
+        let link = Link::new();
+        link.set_record("TX1", &place("400", "85", "2287"));
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.take_requests();
+
+        let spare = headset.spare_battery().unwrap();
+
+        assert_eq!(spare, Some(SpareBattery::Charge(level(85))));
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn spare_battery_is_that_of_the_hub_in_another_place() {
+        let link = Link::new();
+        link.set_record("TX1", &place("400", "0", "2288"));
+        link.set_record("TX2", &place("420", "100", "2287"));
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.take_requests();
+
+        let first = headset.spare_battery().unwrap();
+        assert_eq!(link.take_requests(), ["TX2", "TX3", "TX4"]);
+        link.notify("TX2", &place("420", "255", "2287"));
+        headset.take_changes().unwrap();
+        let taken_out = headset.spare_battery().unwrap();
+        // The headset has paired another transmitter in its place.
+        link.notify("TX2", &place("420", "0", "2288"));
+        headset.take_changes().unwrap();
+        let replaced = headset.spare_battery().unwrap();
+
+        assert_eq!(first, Some(SpareBattery::Charge(level(100))));
+        assert_eq!(taken_out, Some(SpareBattery::Empty));
+        assert_eq!(replaced, None);
+        // The places are read once, their changes are told.
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+        headset.refresh().unwrap();
+        link.take_requests();
+        headset.spare_battery().unwrap();
+        assert_eq!(link.take_requests(), ["TX2", "TX3", "TX4"]);
+    }
+
+    #[test]
+    fn spare_battery_that_the_headset_does_not_tell_is_none_or_an_error() {
+        let link = Link::new();
+        link.set_record("TX1", &place("400", "0", "2288"));
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.0.borrow_mut().state = State::Off;
+        assert!(matches!(headset.spare_battery(), Err(Error::Timeout)));
+        link.0.borrow_mut().state = State::Unplugged;
+        assert!(matches!(headset.spare_battery(), Err(Error::Disconnected)));
+        link.0.borrow_mut().state = State::Ready;
+        assert_eq!(headset.spare_battery().unwrap(), None);
+    }
+
+    #[test]
+    fn lights_go_when_the_hub_does_not_answer_any_more() {
+        let link = Link::new();
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        let kind = SettingKind::Headset(HeadsetSettingKind::HubLight(HubLight::First));
+        assert!(headset.read(kind).unwrap().is_some());
+
+        link.notify("TX1", &place("400", "0", "2288"));
+        headset.take_changes().unwrap();
+        link.take_requests();
+
+        assert_eq!(headset.read(kind).unwrap(), None);
+        let setting = Setting::Headset(HeadsetSetting::HubLight {
+            light: HubLight::First,
+            level: level(10),
+        });
+        let refused = headset.apply(setting);
+        assert!(matches!(refused, Err(Error::UnsupportedSetting(_))));
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+        assert_eq!(headset.read(kind).unwrap(), None);
+    }
+
+    #[test]
+    fn spare_battery_without_an_answer_leaves_the_next_question_its_time() {
+        let link = Link::new();
+        link.set_record("TX1", &place("400", "0", "2288"));
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        let asks_until_off = |headset: &mut TurtleBeachHeadset<Link>| {
+            let before = link.0.borrow().asks;
+            assert!(matches!(headset.battery(), Err(Error::Timeout)));
+            link.0.borrow().asks - before
+        };
+        link.0.borrow_mut().state = State::Off;
+
+        assert!(headset.spare_battery().is_err());
+
+        let first = asks_until_off(&mut headset);
+        let later = asks_until_off(&mut headset);
+        assert!(first > later, "{first} and {later}");
+    }
+
+    #[test]
+    fn failed_refresh_keeps_the_spare_battery() {
+        let link = Link::new();
+        link.set_record("TX1", &place("400", "85", "2287"));
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        link.0.borrow_mut().state = State::Off;
+        assert!(headset.refresh().is_err());
+        link.0.borrow_mut().state = State::Ready;
+        link.take_requests();
+
+        let spare = headset.spare_battery().unwrap();
+
+        assert_eq!(spare, Some(SpareBattery::Charge(level(85))));
+        assert_eq!(link.take_requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn errors_and_notes_hold_no_text_of_the_headset() {
+        let link = Link::new();
+        link.set_record("GSI", r#""220":"SECRET""#);
+        link.set_record(
+            "TX1",
+            r#""400":{"info":["2","SECRET","SECRET"],"control":"SECRET"}"#,
+        );
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+
+        let error = headset.battery().unwrap_err();
+        let backup = headset.backup();
+
+        let told = format!("{error} {error:?} {backup:?} {:?}", headset.take_notes());
+        assert!(!told.contains("SECRET"), "{told}");
     }
 
     #[test]

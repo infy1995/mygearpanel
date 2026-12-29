@@ -68,7 +68,7 @@ use std::{fmt, fs, io, mem};
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
     DeviceInfo, Equalizer, Error, KeyChange, KeyColors, KeyLayer, KeyPairs, KeyboardLayout,
-    Lighting, PartId, Setting, SettingKind, StoredKeys, StoredMacros, WaitHandle,
+    Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys, StoredMacros, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -461,6 +461,9 @@ pub struct DeviceView {
     pub unfinished_curves: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
+    /// The spare battery in its charging hub, as it was read last while its page was shown;
+    /// `None` while it is not connected.
+    pub spare_battery: Option<SpareBattery>,
     /// The colors of single keys that it stores, as they were read last or taken
     /// since then. A key that is missing is not known; `None`: none is.
     pub key_colors: Option<KeyColors>,
@@ -1193,6 +1196,8 @@ struct Slot {
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     battery: Option<Battery>,
+    /// Its spare battery, as it was read last while its page was shown.
+    spare_battery: Option<SpareBattery>,
     /// The colors of its keys that it stores, as they were read last or taken since
     /// then.
     key_colors: Option<KeyColors>,
@@ -2728,6 +2733,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.slots[index].connected && !has_moved
     }
 
+    /// Ends what the device in slot `index` was doing for the user, before its handle goes.
+    fn let_go(&mut self, index: usize) {
+        self.end_recording(index);
+        self.release_keys(index);
+    }
+
     /// Takes over a found device and brings it to its saved settings.
     fn attach(&mut self, mut device: Box<dyn Device + Send>) {
         let info = device.info().clone();
@@ -2738,13 +2749,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         let ask = NextQuestion::first(device.as_ref(), self.now);
         let waiting = device.is_waiting() || device.must_be_asked();
-        let may_be_awake = device.is_waiting() && device.reports_waking();
-        let look_at = may_be_awake.then(|| self.now + LOOK_AGAIN_AFTER);
+        let look_at =
+            (device.is_waiting() && device.reports_waking()).then(|| self.now + LOOK_AGAIN_AFTER);
         if waiting && let Some(index) = index {
             if self.slots[index].connected {
                 // It moved, and has not answered where it is now.
-                self.end_recording(index);
-                self.release_keys(index);
+                self.let_go(index);
                 self.mark_battery_oleds_dirty();
             }
             self.slots[index].take_silent(device, ask, look_at);
@@ -2779,6 +2789,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             capabilities,
             supported: device.supported_settings().to_vec(),
             battery: known_battery(battery.as_ref(), old.and_then(|old| old.battery)),
+            spare_battery: None,
             key_colors: old.and_then(|old| old.key_colors.clone()),
             key_pairs: old.and_then(|old| old.key_pairs.clone()),
             stored_keys: old.map_or_default(|old| old.stored_keys.clone()),
@@ -2813,8 +2824,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             device: closed_for.is_none().then_some(device),
         };
         let index = if let Some(index) = index {
-            self.end_recording(index);
-            self.release_keys(index);
+            self.let_go(index);
             self.slots[index] = slot;
             index
         } else {
@@ -3356,6 +3366,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .filter(|&it| self.store.is_curve_unfinished(slot.key, it))
                     .collect(),
                 battery: slot.battery,
+                spare_battery: slot.spare_battery.filter(|_| slot.connected),
                 key_colors: slot.key_colors.clone(),
                 key_pairs: slot.key_pairs.clone(),
                 pairs_on: self.store.pairs_on(slot.key),
@@ -3849,8 +3860,9 @@ mod tests {
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
-        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, StoredColor,
-        StoredEffect, StoredEffects, StoredKeysSpec, StoredLight, StoredWork, TableOutcome,
+        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, SpareBattery,
+        StoredColor, StoredEffect, StoredEffects, StoredKeysSpec, StoredLight, StoredWork,
+        TableOutcome,
     };
 
     use super::*;
@@ -8419,6 +8431,10 @@ mod tests {
         monitoring: u8,
         /// How often its changes were collected.
         collected: u32,
+        /// Its spare battery; `None`: it does not answer that.
+        spare_battery: Option<SpareBattery>,
+        /// How often it was asked for that.
+        spare_asked: u32,
         /// Whether it should be read again then.
         outdated: bool,
         /// Runs during every question.
@@ -8524,6 +8540,12 @@ mod tests {
 
         fn refresh(&mut self) -> mygearpanel_core::Result<()> {
             self.call("refresh").map(|_| ())
+        }
+
+        fn spare_battery(&mut self) -> mygearpanel_core::Result<Option<SpareBattery>> {
+            let mut state = self.state.lock().unwrap();
+            state.spare_asked += 1;
+            state.spare_battery.map(Some).ok_or(Error::Timeout)
         }
 
         fn take_changes(&mut self) -> mygearpanel_core::Result<bool> {
@@ -8793,6 +8815,89 @@ mod tests {
             harness.turn_at(at);
             assert_eq!(take_calls(&state), ["battery"], "{shown:?}");
         }
+    }
+
+    fn spare(percent: u8) -> Option<SpareBattery> {
+        Level::new(percent).map(SpareBattery::Charge)
+    }
+
+    #[test]
+    fn spare_battery_is_read_only_while_the_page_of_the_headset_is_shown() {
+        let dir = TempDir::new("headset-spare");
+        let (mut harness, state) = headset_harness(&dir);
+        state.lock().unwrap().spare_battery = spare(85);
+        let mut at = Duration::from_secs(1);
+        for shown in [Shown::Window, Shown::Device(KEY), Shown::Nothing] {
+            harness.show(shown);
+            harness.turn_at(at);
+            at += ASK_BATTERY_EVERY;
+            harness.turn_at(at);
+        }
+        assert_eq!(state.lock().unwrap().spare_asked, 0);
+
+        harness.show(Shown::Device(HEADSET_KEY));
+        harness.turn_at(at);
+        let first = harness.last_view_for(HEADSET_KEY).unwrap().spare_battery;
+        state.lock().unwrap().spare_battery = spare(86);
+        harness.turn_at(at + ASK_SHOWN_DEVICE_EVERY);
+
+        assert_eq!(first, spare(85));
+        let view = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(view.spare_battery, spare(86));
+        assert_eq!(state.lock().unwrap().spare_asked, 2);
+    }
+
+    #[test]
+    fn spare_battery_goes_without_an_answer_or_when_the_headset_is_away() {
+        let dir = TempDir::new("headset-spare-away");
+        let (mut harness, state) = headset_harness(&dir);
+        state.lock().unwrap().spare_battery = spare(85);
+        harness.show(Shown::Device(HEADSET_KEY));
+        let mut at = Duration::from_secs(1);
+        harness.turn_at(at);
+
+        state.lock().unwrap().spare_battery = None;
+        at += ASK_SHOWN_DEVICE_EVERY;
+        harness.turn_at(at);
+        let silent = harness.last_view_for(HEADSET_KEY).unwrap();
+        state.lock().unwrap().spare_battery = spare(85);
+        at += ASK_SHOWN_DEVICE_EVERY;
+        harness.turn_at(at);
+        let back = harness.last_view_for(HEADSET_KEY).unwrap();
+        state.lock().unwrap().off = true;
+        at += ASK_SHOWN_DEVICE_EVERY;
+        harness.turn_at(at);
+        let away = harness.last_view_for(HEADSET_KEY).unwrap();
+
+        // Only the battery tells whether it is there.
+        assert_eq!(silent.connection, Some(Connection::Wireless));
+        assert_eq!(silent.spare_battery, None);
+        assert_eq!(back.spare_battery, spare(85));
+        assert_eq!((away.connection, away.spare_battery), (None, None));
+        // Back while another page is shown, it was not asked again.
+        state.lock().unwrap().off = false;
+        harness.show(Shown::Window);
+        harness.turn_at(at + ASK_WHILE_WINDOW_SHOWN_EVERY);
+        let returned = harness.last_view_for(HEADSET_KEY).unwrap();
+        assert_eq!(returned.connection, Some(Connection::Wireless));
+        assert_eq!(returned.spare_battery, None);
+    }
+
+    #[test]
+    fn spare_battery_that_did_not_change_is_not_reported_again() {
+        let dir = TempDir::new("headset-spare-same");
+        let (mut harness, state) = headset_harness(&dir);
+        state.lock().unwrap().spare_battery = spare(85);
+        harness.show(Shown::Device(HEADSET_KEY));
+        let at = Duration::from_secs(1);
+        harness.turn_at(at);
+        let count = |harness: &Harness| harness.messages.lock().unwrap().len();
+        let before = count(&harness);
+
+        harness.turn_at(at + ASK_SHOWN_DEVICE_EVERY);
+
+        assert_eq!(state.lock().unwrap().spare_asked, 2);
+        assert_eq!(count(&harness), before);
     }
 
     #[test]

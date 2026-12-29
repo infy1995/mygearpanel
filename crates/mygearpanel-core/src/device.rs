@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::{
     Backup, BackupContents, Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent,
     KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyboardLayout,
-    MacroSlot, MacroWriteError, PartId, Result, Setting, SettingKind, StoredKeys, StoredMacros,
-    WaitHandle,
+    MacroSlot, MacroWriteError, PartId, Result, Setting, SettingKind, SpareBattery, StoredKeys,
+    StoredMacros, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -651,6 +651,18 @@ pub trait Device {
     /// Returns a transport error if the link of the device is gone.
     fn take_changes(&mut self) -> Result<bool> {
         Ok(false)
+    }
+
+    /// Reads the spare battery in the charging hub of a headset which
+    /// [must be asked](Self::must_be_asked), or `None` if the headset does not tell it. It
+    /// is asked for only while the page of the device is shown. The default is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport error if the link of the device is gone, and [`Error::Timeout`] if
+    /// the device does not answer in time.
+    fn spare_battery(&mut self) -> Result<Option<SpareBattery>> {
+        Ok(None)
     }
 
     /// Tells whether the device holds its link open but is not connected to

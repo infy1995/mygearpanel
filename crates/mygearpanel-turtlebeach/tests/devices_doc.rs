@@ -14,7 +14,7 @@ use mygearpanel_turtlebeach::{MODELS, Model};
 
 const START: &str = "<!-- devices:turtle-beach:start -->";
 const END: &str = "<!-- devices:turtle-beach:end -->";
-const SETTINGS: &str = "microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery";
+const SETTINGS: &str = "microphone, noise gate, noise cancellation, Superhuman Hearing, equalizers, wheel, button, auto shut-off, charging hub lights, battery, spare battery";
 
 fn devices_md() -> &'static Path {
     Path::new(concat!(

@@ -27,9 +27,11 @@ several.
   and on does.
 - The other transmitter takes the requests and stays silent, with flag `00`,
   as with a headset that is switched off. So a program there cannot tell the
-  two apart.
+  two apart. With both in one computer the vendor application did not find the
+  headset at all.
 - `TX1` describes the transmitter that answers, `TX2` another one. `TX3` and
-  `TX4` were empty.
+  `TX4` were empty, and so was `TX2` after the headset was switched off and on
+  without the hub.
 
 Each of these records has one key: `400`, `420`, `440` or `460`. Its value is
 `{"info":[...],"control":[...]}`. What is known of `info`:
@@ -37,7 +39,7 @@ Each of these records has one key: `400`, `420`, `440` or `460`. Its value is
 | Value | What it is |
 | ----- | ---------- |
 | 1 | 0 for an empty place, 2 if the sound was switched to this transmitter, else 1 |
-| 4 | the spare battery of the hub; the small transmitter has 0 |
+| 4 | the spare battery of the hub in %, 255 without one; the small transmitter has 0 |
 | 7 | the product ID of the transmitter in hexadecimal digits |
 
 `control` has the lights of the hub as values 2 and 3. The small
@@ -101,15 +103,18 @@ Standard CoAP (RFC 7252, observe: RFC 7641), version 1 with an 8-byte token.
 
 | Message | Bytes |
 | ------- | ----- |
-| read a record and observe it | `48 01 mm mm <token> 61 00 53 <name>`: GET, Observe 0, Uri-Path = the 3-letter name |
+| read a record and observe it | `48 01 mm mm <token> 61 00 53 <name>`: GET, Observe 0, Uri-Path = the name |
+| read a record once | `48 01 mm mm <token> B2 42 54` for `BT`: the same without Observe; the driver does not use it |
 | write | `48 03 mm mm <token> B7 73 65 74 5F 6B 76 70 FF <JSON>`: PUT, Uri-Path `set_kvp` |
 | reply to a read | `68 45 mm mm <token> <options> FF <JSON>`: message ID and token of the request |
 | reply to a write | `68 43 mm mm <token>`: no payload, after 0.10 to 0.24 s |
 | change notification | `58 45 mm mm <token> 61 <sequence> <options> FF <JSON>`: non-confirmable |
 | notification refused by the computer | `70 00 mm mm`: reset, sent for a token the program does not know |
 
-The path byte `53` stands for "option 11, 3 bytes"; it is not a letter of the
-name. Source: [S1]; the read request also [S2].
+The path byte is not a letter of the name: its lower half is the length of the name, and its
+upper half the distance to the option before it, as the path is option 11 and Observe
+option 6. So `53` is a name of 3 letters after Observe, and `B2` one of 2 letters without it.
+Source: [S1]; the read request also [S2], the one without Observe [S8].
 
 ## Commands
 
@@ -214,12 +219,19 @@ only read them.
 
 | Record | Key | What it is |
 | ------ | --- | ---------- |
-| `TX1` | `400`, fourth value of `info` | charge of the spare battery in the hub in %, 255 without one |
+| `TX1` to `TX4` | the place of the hub, fourth value of `info` | charge of the spare battery in the hub in %, 255 without one |
 | `3DT` | `510` | mix of the wheel: 0 only chat to 100 only game |
 | `GSI` | `2a0` | volume, the one of Windows |
-| `BT` | `340` | volume of the Bluetooth device, 0 to 100 |
+| `BT` | `340` | volume of the Bluetooth device, 0 to 100; the driver does not read it |
 | `BT` | `320` | strength of its signal in dBm, sent by itself every 10 s |
 
+- A changed spare battery is told by itself, also while the small transmitter answers: taken
+  out and put back, `UP` of `TX2` came with 255 and then with 100 [S8].
+- `BT` read without observe is answered once and nothing follows. With observe `320` comes
+  every 10 s, until the record is read with observe 1 [S8].
+- `340` followed the volume of a phone while the hub answered [S6]. Through the small
+  transmitter it was 47 with a phone connected [S8]. Without a phone it is 0. It
+  followed the phone only while music played there.
 - The wheel changed `510`, but the sound only while the vendor application ran with the
   audio driver mode 1 (Waves).
 - Source: [S6]
@@ -264,7 +276,8 @@ Observed but not understood. Never send these to a device.
 - What `500` does while the vendor application is not running. It was 0 then, and 1 in the
   capture. Opening the page of the headset in the application sets it to 1, and it stays 1
   when the application is closed [S6].
-- `290` goes from 3 to 5 while the charging cable is connected.
+- `290` goes from 3 to 5 while the charging cable is connected. It was 2 with the Bluetooth of
+  the phone off and 3 with it on [S8].
 - The record `CEC`: `1600` and `1620` became 1 with the first preset of the user's own for
   the game and for the microphone.
 - Whether the computer can mute the microphone (`600`).
