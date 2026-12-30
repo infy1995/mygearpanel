@@ -47,10 +47,7 @@ impl Slot {
     /// Tells whether the device is known to have made `change`, as it was read last.
     pub(super) fn has_already(&self, change: &Change) -> bool {
         match change {
-            Change::Setting(setting) => {
-                let mut kept = self.kept.iter().flatten();
-                kept.any(|kept| kept == setting)
-            }
+            Change::Setting(setting) => self.kept.contains(setting),
             Change::KeyColors(change) => self.key_colors.as_ref().is_some_and(|known| {
                 let mut colors = change.colors.iter();
                 colors.all(|(part, color)| known.color(part) == Some(color))

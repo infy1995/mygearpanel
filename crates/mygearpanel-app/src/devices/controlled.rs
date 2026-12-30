@@ -714,7 +714,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let slot = &self.slots[index];
         if !slot.connected
             || slot.device.is_none()
-            || slot.kept.is_some()
+            || slot.keeps_all
             || !slot.supported.contains(&SettingKind::Lighting)
         {
             return;
@@ -1681,8 +1681,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         }
         let slot = &self.slots[index];
-        let kept = slot.kept.iter().flatten();
-        let Some(current) = kept.into_iter().find_map(|setting| match setting {
+        let Some(current) = slot.kept.iter().find_map(|setting| match setting {
             Setting::Brightness(brightness) => Some(brightness.get()),
             _ => None,
         }) else {

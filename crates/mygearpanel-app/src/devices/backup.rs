@@ -162,7 +162,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// it keeps its settings and has a backup to make.
     pub(super) fn save_backup(&mut self, index: usize) -> Result<(), ChangeError> {
         let slot = &mut self.slots[index];
-        if slot.kept.is_none() {
+        if !slot.keeps_all {
             return Ok(());
         }
         let is_asked_twice = slot.must_be_asked();

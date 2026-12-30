@@ -774,7 +774,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let result = self.send_change(index, setting);
                 match &result {
                     Ok(()) => self.follow_taken_setting(index, setting, setting),
-                    Err(ChangeError::Device(error)) => self.follow_failed_setting(index, error),
+                    Err(ChangeError::Device(error)) => {
+                        self.follow_failed_setting(index, setting.kind(), error);
+                    }
                     Err(_) => {}
                 }
                 result
@@ -787,7 +789,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let result = self.send_curve(index, equalizer, curve);
                 match &result {
                     Ok(()) => self.follow_taken_setting(index, setting, setting),
-                    Err(ChangeError::Device(error)) => self.follow_failed_setting(index, error),
+                    Err(ChangeError::Device(error)) => {
+                        self.follow_failed_setting(index, setting.kind(), error);
+                    }
                     Err(_) => {}
                 }
                 result
