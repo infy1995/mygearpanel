@@ -118,7 +118,7 @@ crates/
                         `mygearpanel-turtlebeach`: Stealth Pro II headset)
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 assets/licenses/        license texts of crates that ship none, notices of Velopack
-assets/screenshots/     the screenshot in README.md
+assets/screenshots/     the pictures in README.md
 docs/
   README.md             the map: which doc to read for which task
   DEVICES.md            the supported devices (table generated from the code)
@@ -151,6 +151,7 @@ scripts/licenses.ps1    collects the license texts shipped with the app
 scripts/license-texts.ps1  what licenses.ps1 and velopack-licenses.ps1 share
 scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
+scripts/readme-screenshots.ps1  renders the pictures in README.md
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
 scripts/usage-check.ps1 measures memory and wakeups of the running app
 scripts/test-summary.ps1  writes the test results of a CI job as Markdown

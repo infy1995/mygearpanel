@@ -299,7 +299,9 @@ The keyboard stores its settings itself, so MyGearPanel reads them. It saves onl
 it has set last, for what the keyboard does not tell, and never sends it on its own. Before the
 first change it saves once what the keyboard had stored, except for the color of the light and
 the macros, in `%APPDATA%\MyGearPanel\backups\keyboard-0c45-80cc.bak`.
-There is one such file per model, so a second keyboard of the same model gets none.
+There is one such file per model, so a second keyboard of the same model gets none. The copy of
+the macros is also one per model: once you store or remove a macro in one of two such keyboards,
+MyGearPanel takes those in the other for macros of another program.
 The card "Backup of the settings" on the tab "Device" compares it with the keyboard and
 puts back what differs: the keys, the shortcuts with Fn, the key colors, the sleep time, the
 debounce level and the light. A key that plays a macro now keeps it, and one that played a

@@ -1,43 +1,58 @@
-<img src="assets/icon/mygearpanel-256.png" alt="MyGearPanel icon" width="96" align="left">
+<p align="center">
+  <img src="assets/icon/mygearpanel-256.png" alt="MyGearPanel icon" width="112">
+</p>
 
-# MyGearPanel
+<h1 align="center">MyGearPanel</h1>
 
-> For: users and newcomers to the project. Contains: what MyGearPanel is, where the supported devices are listed, how to install, update, build and contribute.
+<p align="center">
+  One lightweight Windows app for the settings of your mouse, keyboard and headset,<br>
+  whatever the brand.
+</p>
 
-One lightweight app for the settings of your mouse, keyboard and headset,
-whatever the brand.
-
-![The page of a Logitech PRO X SUPERLIGHT 2 mouse in MyGearPanel: sensitivity, polling rate and lift-off distance](assets/screenshots/mouse.png)
+![The lighting page of a Corsair K100 RGB keyboard in MyGearPanel: a drawing of the keyboard with colors going from orange to purple, and ready color themes below it](assets/screenshots/keyboard.png)
 
 Each vendor has its own app for this: SteelSeries GG, Logitech G HUB, Corsair
 iCUE, Turtle Beach Swarm II and more. With gear from different brands you need
-several of them. The goal of MyGearPanel is one small app for what they change:
-DPI, polling rate, lighting, EQ and other device settings, across brands.
+several of them. MyGearPanel is one small app for what they change: DPI, polling
+rate, lighting, macros, equalizers and more.
+
+|  |  |
+| --- | --- |
+| ![The page of a Logitech PRO X SUPERLIGHT 2 mouse: sensitivity, polling rate and lift-off distance](assets/screenshots/mouse.png) | ![The sound page of a Turtle Beach Stealth Pro II headset: noise cancellation, game sound boost and equalizer](assets/screenshots/headset.png) |
+| **Mouse**: sensitivity, polling rate, lift-off distance | **Headset**: noise cancellation, equalizer, microphone |
+| ![The keys page of a Corsair K100 RGB keyboard: a recorded macro on a time line](assets/screenshots/macro.png) | ![The battery page of a mouse: a chart of the last days and how long each charge lasted](assets/screenshots/battery.png) |
+| **Keys**: other keys, shortcuts and macros | **Battery**: its last days, and how long it will last |
+
+What a page offers depends on the device.
+
+## Features
 
 - **Small and fast**: a native Rust app, no web engine, no background
   services.
 - **Private**: no accounts, no telemetry, nothing sent anywhere except the
   optional update check against GitHub Releases, and an update is downloaded
   from there only when you click.
-- **Battery on the taskbar**: on Windows each device with a battery gets a small
-  widget (glyph and percent) next to the notification area. When it does not
-  fit, or is off, a tray icon takes over; on Windows 11 you may need to pin
-  that icon from the taskbar overflow ("^") to see it. Closing the window keeps
-  MyGearPanel running in the background (switchable in Settings).
-- **Starts with Windows**: quietly, without a window, so your mouse has its
-  saved settings after sign-in (switchable in Settings).
+- **Battery on the taskbar**: each device with a battery gets a small widget next
+  to the notification area. When it does not fit, or is off, a tray icon takes
+  over; you may need to pin that icon from the taskbar overflow ("^") to see it.
+- **Out of the way**: MyGearPanel starts with Windows without a window and keeps
+  running when you close its window, so your devices keep their settings. Both
+  can be switched off in Settings.
+- **In English and Polish**: adding a language is described in
+  [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 - **Open source**: GPL-3.0-or-later.
-
-Windows first; the core is OS-independent. In English and Polish; adding a
-language is described in [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 ## Supported devices
 
-The list of supported devices, with the settings MyGearPanel can change on each,
-is in [docs/DEVICES.md](docs/DEVICES.md). A device can be supported in part: of the
-Dark Project ALU104 Onionite keyboard the light with the colors of its keys, what the keys do,
-also with Fn, macros that the keyboard plays itself, Snap Tap (pairs of keys, also called SOCD),
-the debounce level, the sleep time and the battery work.
+| Kind | Models |
+| ---- | ------ |
+| Mice | Logitech PRO X SUPERLIGHT 2 |
+| Keyboards | Corsair K100 RGB, Dark Project ALU104 Onionite, SteelSeries Apex Pro |
+| Headsets | SteelSeries Arctis Nova 7 Wireless, Turtle Beach Stealth Pro II |
+
+What MyGearPanel can change on each, and which other models may work, is in
+[docs/DEVICES.md](docs/DEVICES.md). Your device is missing? See
+[docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md).
 
 For scripts there is also a command line tool, `mygearpanel-cli`, which you
 build yourself: [docs/CLI.md](docs/CLI.md).
@@ -50,22 +65,18 @@ build yourself: [docs/CLI.md](docs/CLI.md).
 2. The installer is not code-signed yet, so Windows SmartScreen may show
    "Windows protected your PC". Check that the file comes from the page
    above, then choose "More info" → "Run anyway".
-3. Quit the vendor's app (Logitech G HUB, SteelSeries GG, Corsair iCUE)
-   completely, not only its window: it keeps running in the background and may
-   overwrite your settings or the keyboard's display. Also stop it from starting
-   with Windows.
+3. Quit the vendor's app (Logitech G HUB, SteelSeries GG, Corsair iCUE, Turtle
+   Beach Swarm II) completely, not only its window: it keeps running in the
+   background and may overwrite your settings or the keyboard's display. Also
+   stop it from starting with Windows.
 
 To update, open Settings and click "Check for updates". When there is a newer
 version, click "Update and restart": MyGearPanel downloads it, installs it and
 starts again with your settings kept. Nothing is downloaded without that click.
 
-To uninstall, use "Installed apps" in the Windows settings. Your MyGearPanel
-settings, the log, a backup of what a keyboard had stored and a copy of the macros
-that MyGearPanel stored in it stay in `%APPDATA%\MyGearPanel`; delete that folder to
-remove them too. There is one
-backup and one copy of the macros per keyboard model. A second keyboard of the same
-model on the same computer gets no backup of its own, and once you store or remove a
-macro in one of them, MyGearPanel takes those in the other for macros of another program.
+To uninstall, use "Installed apps" in the Windows settings. Your settings, the
+log, and the backups and macros of your devices stay in `%APPDATA%\MyGearPanel`;
+delete that folder to remove them too.
 
 ## Building and checking
 
