@@ -77,7 +77,8 @@ jobs:
           "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
 
       # A run that failed leaves its draft behind, and vpk refuses to upload to
-      # a tag that has one. A published release is never touched.
+      # a tag that has one. The draft is also found by its name, in case it lost its
+      # tag. A published release is never touched.
       - name: Delete the draft of a failed run
         shell: pwsh
         env:
@@ -90,7 +91,9 @@ jobs:
             Write-Error "cannot list the releases (gh exit code $LASTEXITCODE)"
             exit 1
           }
-          $found = $releases | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object tag_name -eq $env:TAG
+          $name = "MyGearPanel $($env:TAG.Substring(1))"
+          $found = $releases | ConvertFrom-Json | ForEach-Object { $_ } |
+            Where-Object { $_.tag_name -eq $env:TAG -or ($_.draft -and $_.name -eq $name) }
           foreach ($release in $found) {
             if (-not $release.draft) {
               Write-Error "the release $env:TAG is already published"
@@ -240,6 +243,9 @@ jobs:
       # vpk always calls the installer MyGearPanel-win-Setup.exe, and people read
       # this name. Renaming it is safe: the app updates from the .nupkg
       # packages listed in releases.win.json and never downloads the installer.
+      #
+      # Every change of a draft names its tag again: GitHub otherwise replaces it
+      # with "untagged-...", and the published release would keep that for good.
       - name: Complete and publish the release
         shell: pwsh
         env:
@@ -271,12 +277,16 @@ jobs:
             exit 1
           }
           $release = "repos/$env:REPOSITORY/releases/$($draft[0].id)"
-          gh api --method PATCH $release --field "body=@$env:NOTES_FILE" --silent
+          $tag = gh api --method PATCH $release --raw-field "tag_name=$env:TAG" --field "body=@$env:NOTES_FILE" --jq .tag_name
           if ($LASTEXITCODE -ne 0) {
             Write-Error "cannot set the release notes (gh exit code $LASTEXITCODE)"
             exit 1
           }
-          gh api --method PATCH $release --field draft=false --silent
+          if ($tag -ne $env:TAG) {
+            Write-Error "the draft has the tag $tag instead of $env:TAG"
+            exit 1
+          }
+          gh api --method PATCH $release --raw-field "tag_name=$env:TAG" --field draft=false --silent
           if ($LASTEXITCODE -ne 0) {
             Write-Error "cannot publish the release $env:TAG (gh exit code $LASTEXITCODE)"
             exit 1
