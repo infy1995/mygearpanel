@@ -142,12 +142,7 @@ fn has_tab(view: &DeviceView, tab: DeviceTab) -> bool {
 
 /// Returns whether `view` supports a setting that `tab` shows.
 fn has_setting_on(view: &DeviceView, tab: DeviceTab) -> bool {
-    let is_of_a_mouse = view.info.kind == DeviceKind::Mouse;
-    let supported = view.supported.iter().copied();
-    supported
-        // The rate of a mouse stands beside its sensitivity.
-        .filter(|&kind| !(is_of_a_mouse && kind == SettingKind::PollingRate))
-        .any(|kind| tab_of(kind) == tab)
+    view.supported.iter().any(|&kind| tab_of(kind) == tab)
 }
 
 /// Returns whether `view` has lights that can be changed, by itself or by
@@ -172,7 +167,10 @@ mod tests {
         use DeviceTab as Tab;
 
         let cases = [
-            (SampleState::Connected, vec![Tab::Sensor, Tab::Battery]),
+            (
+                SampleState::Connected,
+                vec![Tab::Sensor, Tab::Battery, Tab::Device],
+            ),
             (
                 SampleState::Keyboard,
                 vec![Tab::Lighting, Tab::Keys, Tab::Device],

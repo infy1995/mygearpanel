@@ -98,7 +98,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   connection, the battery and, for a device that stores its settings itself,
   where they are; then the tabs, then the sections. The tab row
   appears only when the device has two or more tabs; a page with one tab has
-  no row. A tab with things that are rarely changed ("Device") comes last.
+  no row. A tab stands for the part of the device whose behaviour is changed there.
+  "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
+  controls it, then what belongs to no part of it, such as the polling rate and the
+  sleep time, then the backup. The order of the tabs and the tab of every setting are
+  in `device_tabs.rs` alone.
 - **Wide windows**: the content stops growing and stands in the middle of the
   panel (`Element::content_width`); room beside it stays empty. The settings
   and a page without a device stop at `content_max_width`. The pages of all devices

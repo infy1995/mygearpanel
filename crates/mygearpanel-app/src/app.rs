@@ -4191,9 +4191,17 @@ mod tests {
         )
     }
 
+    /// Opens the tab "Device" of the selected device.
+    fn click_the_tab_device(model: &mut Model) {
+        let tabs = tabs_of(&model.device_views[model.selected_device]);
+        let device = tabs.iter().position(|&tab| tab == DeviceTab::Device);
+        update(model, Msg::SelectTab(device.expect("the tab Device")));
+    }
+
     #[test]
     fn view_shows_only_reported_rates() {
-        let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+        let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+        click_the_tab_device(&mut model);
 
         let texts = texts(&model);
 
@@ -5450,7 +5458,7 @@ mod tests {
         let cards: Vec<mygearpanel_ui::Rect> =
             settings.children().iter().map(Element::rect).collect();
 
-        assert_eq!(cards.len(), 3, "{cards:?}");
+        assert_eq!(cards.len(), 2, "{cards:?}");
         assert!(
             cards.windows(2).all(|pair| pair[0].bottom() < pair[1].y),
             "{cards:?}"
@@ -5662,14 +5670,14 @@ mod tests {
         let mut model = model_with(mouse(None));
         let strings = model.strings();
         let shows = |model: &Model, text: &str| texts(model).iter().any(|t| t.contains(text));
-        assert!(!shows(&model, strings.rates_depend));
+        assert!(!shows(&model, strings.dpi_hint));
 
-        update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
-        assert!(shows(&model, strings.rates_depend));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::Sensitivity));
+        assert!(shows(&model, strings.dpi_hint));
 
         update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
         assert!(shows(&model, strings.lift_off_hint));
-        assert!(!shows(&model, strings.rates_depend));
+        assert!(!shows(&model, strings.dpi_hint));
 
         update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
         assert!(!shows(&model, strings.lift_off_hint));
@@ -5681,6 +5689,7 @@ mod tests {
             let mut view = mouse(Some(mygearpanel_core::Connection::Wired));
             view.capabilities.battery = battery;
             let mut model = model_with(view);
+            click_the_tab_device(&mut model);
             update(&mut model, Msg::ToggleHelp(HelpTopic::PollingRate));
             let hint = model.strings().polling_rate_battery_hint;
             texts(&model).iter().any(|text| text.contains(hint))
@@ -5922,7 +5931,7 @@ mod tests {
     fn update_select_tab_out_of_range_is_ignored() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
 
-        update(&mut model, Msg::SelectTab(2));
+        update(&mut model, Msg::SelectTab(3));
 
         assert_eq!(model.selected_tab, 0);
     }
@@ -5961,6 +5970,9 @@ mod tests {
     fn view_mouse_with_one_tab_hides_tab_bar() {
         let mut mouse = mouse(Some(mygearpanel_core::Connection::Wireless));
         mouse.capabilities.battery = false;
+        mouse
+            .supported
+            .retain(|&kind| kind != SettingKind::PollingRate);
         let model = model_with(mouse);
 
         assert!(
@@ -6567,7 +6579,8 @@ mod tests {
     #[test]
     fn device_page_shows_taskbar_switch_only_with_battery() {
         let mut with_battery = model_with(battery_mouse("Mouse", 1, Some(85)));
-        with_battery.selected_tab = tabs_of(&with_battery.device_views[0]).len() - 1;
+        let mut tabs = tabs_of(&with_battery.device_views[0]).into_iter();
+        with_battery.selected_tab = tabs.position(|tab| tab == DeviceTab::Battery).unwrap();
         let without = model_with(battery_mouse("Mouse", 1, None));
         let label = with_battery.strings().show_on_taskbar.to_owned();
 
