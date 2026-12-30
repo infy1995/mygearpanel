@@ -95,6 +95,8 @@ through one too. The tag comes after the merge.
    short paragraph that sums up the release, reword entries a user would
    not understand, merge duplicates and drop entries that do not matter to
    them. Breaking changes say what the user has to do.
+   Write each paragraph and each list entry on one line: a GitHub Release shows
+   every line break.
 5. Commit everything together: `chore: release 0.2.0`. Open a pull request
    and merge it when CI passes.
 6. Tag the release commit on `main`, not the one on the branch: the merge

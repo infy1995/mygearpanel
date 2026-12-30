@@ -6,18 +6,29 @@ All notable changes to MyGearPanel, newest first. Generated from commits with
 
 ## [Unreleased]
 
-## [0.1.0-rc.4] - 2026-12-30
+## [0.1.0] - 2026-12-30
 
-A second test version, for trying out the update: with 0.1.0-rc.3 installed, change
-a setting, then open Settings, click "Check for updates" and "Update and restart".
-New since 0.1.0-rc.3: the display of the Apex Pro shows the load of an NVIDIA graphics
-card next to its temperature, and the temperature of the processor when Windows
-knows it.
+The first release of MyGearPanel: one small Windows app for the settings of mice, keyboards and headsets of different brands. It supports six devices; what works on each is in the [list of supported devices](https://github.com/infy1995/mygearpanel/blob/main/docs/DEVICES.md).
 
-## [0.1.0-rc.3] - 2026-12-30
+### Devices
 
-A test version before 0.1.0, for trying out how MyGearPanel installs and
-updates. Please try the installer, the pages of your devices, the battery
-widgets on the taskbar and the start with Windows. In Settings, "Check for
-updates" offers newer test versions and later 0.1.0. Known limit: the installer
-is not code-signed yet, so Windows may warn about it.
+- **Logitech PRO X SUPERLIGHT 2** (mouse): sensitivity, also separate for X and Y, polling rate and lift-off distance.
+- **Corsair K100 RGB** (keyboard): a color for each key, moving effects, lights that follow music, other work for keys, macros, the wheel and profiles.
+- **SteelSeries Apex Pro** (keyboard): a color for each key, effects, profiles, and a display with the clock, batteries, system load and the track that is playing.
+- **Dark Project ALU104 Onionite** (keyboard): light effects, a color for each key, other work for keys, also with Fn, macros, Snap Tap, debounce and sleep time. The keyboard stores them, so they work without MyGearPanel too.
+- **Turtle Beach Stealth Pro II** (headset): noise cancellation, equalizers, microphone, wheel and button, lights of the charging hub, and both batteries.
+- **SteelSeries Arctis Nova 7 Wireless** (headset): equalizers, microphone, volume limiter, Bluetooth and auto shut-off.
+
+### Everywhere in the app
+
+- **Battery**: a small widget on the taskbar or a tray icon, a warning at a level of your choice, a chart of the last days and how long the battery will last.
+- **Backups**: before MyGearPanel changes the ALU104 Onionite or the Stealth Pro II for the first time, it saves most of the settings stored in them, and can put them back. Macros, for example, are not included.
+- **Starts with Windows** without a window and uses very little while it waits in the background. You can switch both off.
+- **Updates**: Settings looks for a new version when you click, installs it and keeps your settings.
+- **English and Polish.**
+
+### Good to know
+
+- The installer is not code-signed yet, so Windows may warn about it.
+- Keep MyGearPanel running for the PRO X SUPERLIGHT 2, the K100 RGB and the Apex Pro: it sends the mouse its settings each time it connects, and controls the lights, keys and display of the keyboards.
+- Quit the app of the vendor (G HUB, SteelSeries GG, iCUE, Swarm II) first: two apps that control the same device get in each other's way.
