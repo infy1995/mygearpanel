@@ -357,6 +357,9 @@ const fn kind_name(kind: SettingKind) -> &'static str {
         SettingKind::DpiXy => "dpi_xy",
         SettingKind::PollingRate => "polling_rate",
         SettingKind::LiftOff => "lift_off",
+        SettingKind::Surface => "surface",
+        SettingKind::Switches => "switches",
+        SettingKind::ScrollGuard => "scroll_guard",
         SettingKind::Lighting => "lighting",
         SettingKind::Brightness => "brightness",
         SettingKind::Sleep => "sleep",
@@ -410,6 +413,9 @@ fn value_text(setting: Setting) -> String {
         Setting::DpiXy { x, y } => format!("{},{}", x.get(), y.get()),
         Setting::PollingRate(rate) => rate.as_hz().to_string(),
         Setting::LiftOff(lift_off) => lift_off.to_string(),
+        Setting::Surface(mode) => mode.to_string(),
+        Setting::Switches(mode) => mode.to_string(),
+        Setting::ScrollGuard(guard) => guard.to_string(),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.get().to_string(),
         Setting::Sleep(time) => time
@@ -507,6 +513,9 @@ fn kind_from_name(name: &str) -> Option<SettingKind> {
         SettingKind::DpiXy,
         SettingKind::PollingRate,
         SettingKind::LiftOff,
+        SettingKind::Surface,
+        SettingKind::Switches,
+        SettingKind::ScrollGuard,
         SettingKind::Lighting,
         SettingKind::Brightness,
         SettingKind::Sleep,
@@ -543,6 +552,9 @@ fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
             .ok()
             .map(Setting::PollingRate),
         SettingKind::LiftOff => value.parse().ok().map(Setting::LiftOff),
+        SettingKind::Surface => value.parse().ok().map(Setting::Surface),
+        SettingKind::Switches => value.parse().ok().map(Setting::Switches),
+        SettingKind::ScrollGuard => value.parse().ok().map(Setting::ScrollGuard),
         SettingKind::Lighting => value.parse().ok().map(Setting::Lighting),
         SettingKind::Brightness => Brightness::new(value.parse().ok()?)
             .ok()
@@ -826,6 +838,48 @@ mod tests {
         store.save(&mut DataFile::new(dir.file())).unwrap();
 
         assert_eq!(SettingsStore::load(&dir.file()).content, store);
+    }
+
+    #[test]
+    fn every_new_setting_survives_a_round_trip() {
+        use mygearpanel_core::{ScrollGuard, SurfaceMode, SwitchMode};
+
+        let dir = TempDir::new("mouse-modes");
+        for (surface, switches, guard) in [
+            (SurfaceMode::Auto, SwitchMode::Hybrid, ScrollGuard::OFF),
+            (
+                SurfaceMode::Gaming,
+                SwitchMode::Optical,
+                ScrollGuard::DEFAULT,
+            ),
+            (
+                SurfaceMode::Standard,
+                SwitchMode::Hybrid,
+                ScrollGuard::after_ms(1000).unwrap(),
+            ),
+        ] {
+            let mut store = SettingsStore::default();
+            store.set(KEY, Setting::Surface(surface), None);
+            store.set(KEY, Setting::Switches(switches), None);
+            store.set(KEY, Setting::ScrollGuard(guard), None);
+            store.save(&mut DataFile::new(dir.file())).unwrap();
+
+            let loaded = SettingsStore::load(&dir.file()).content;
+
+            assert_eq!(loaded, store);
+            assert_eq!(
+                loaded.get(KEY, SettingKind::ScrollGuard, None),
+                Some(Setting::ScrollGuard(guard))
+            );
+        }
+        let text = fs::read_to_string(dir.file()).unwrap();
+        for line in [
+            "surface = standard",
+            "switches = hybrid",
+            "scroll_guard = 1000",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
     }
 
     #[test]

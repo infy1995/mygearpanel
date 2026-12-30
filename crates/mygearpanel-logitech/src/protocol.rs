@@ -5,6 +5,7 @@
 
 use mygearpanel_core::{
     Battery, Connection, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result,
+    ScrollGuard, SurfaceMode, SwitchMode,
 };
 
 /// Feature ID of the root feature, always at feature index 0.
@@ -21,6 +22,10 @@ pub const UNIFIED_BATTERY: u16 = 0x1004;
 pub const DEVICE_NAME: u16 = 0x0005;
 /// Feature ID of onboard profiles (MyGearPanel only reads and sets the mode).
 pub const ONBOARD_PROFILES: u16 = 0x8100;
+/// Feature ID of the mode status: surface mode and LIGHTFORCE.
+pub const MODE_STATUS: u16 = 0x8090;
+/// Feature ID of the filter for a single scroll step (BHOP).
+pub const BUNNY_HOPPING: u16 = 0x80E0;
 /// Feature ID of the wireless device status (its event asks to be
 /// configured again).
 pub const WIRELESS_DEVICE_STATUS: u16 = 0x1D4B;
@@ -529,6 +534,83 @@ pub fn decode_lift_off(params: &[u8]) -> Result<LiftOff> {
 // Same layout as `encode_set_dpi`; [5] is the lift-off distance. Never 0.
 pub fn encode_set_lift_off(sensor: u8, x: Dpi, y: Dpi, lift_off: LiftOff) -> Result<[u8; 6]> {
     encode_set_dpi(sensor, x, y, lift_off_to_wire(lift_off))
+}
+
+/// The two modes that share the byte of feature 0x8090.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeStatus {
+    /// How the sensor adapts to the surface.
+    pub surface: SurfaceMode,
+    /// How the main buttons notice a click.
+    pub switches: SwitchMode,
+}
+
+/// Bit of the mode status that is set while the switches are hybrid.
+const SWITCHES_HYBRID: u8 = 0x01;
+/// All bits of the mode status that MyGearPanel knows; sent as the mask of a change.
+const MODE_BITS: u8 = 0x07;
+/// The bits of the mode configuration of a mouse that has both modes.
+const MODE_CONFIG_BOTH: u8 = 0x0C;
+
+/// Reads both modes out of a getModeStatus reply.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short or the surface mode is an
+/// unknown one.
+// [1] bit 0 = switches (1 = hybrid, 0 = optical), bits 1-2 = surface (0 = auto,
+// 1 = gaming, 2 = standard)
+pub fn decode_mode_status(params: &[u8]) -> Result<ModeStatus> {
+    let status = require(params, 2, "getModeStatus reply")?[1];
+    let surface = match (status & MODE_BITS) >> 1 {
+        0 => SurfaceMode::Auto,
+        1 => SurfaceMode::Gaming,
+        2 => SurfaceMode::Standard,
+        other => return Err(protocol_error(format!("unknown surface mode {other}"))),
+    };
+    let switches = if status & SWITCHES_HYBRID == 0 {
+        SwitchMode::Optical
+    } else {
+        SwitchMode::Hybrid
+    };
+    Ok(ModeStatus { surface, switches })
+}
+
+/// Builds the parameters of the setModeStatus request.
+#[must_use]
+// [1] the status as in `decode_mode_status`, [3] the bits that change
+pub fn encode_set_mode_status(status: ModeStatus) -> [u8; 4] {
+    let surface = match status.surface {
+        SurfaceMode::Auto => 0,
+        SurfaceMode::Gaming => 1,
+        SurfaceMode::Standard => 2,
+    };
+    let switches = match status.switches {
+        SwitchMode::Hybrid => SWITCHES_HYBRID,
+        SwitchMode::Optical => 0,
+    };
+    [0, surface << 1 | switches, 0, MODE_BITS]
+}
+
+/// Tells from a reply to function 2 of feature 0x8090 whether the mouse has both
+/// modes, in the one combination that was recorded.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+// [1] bit 2 = LIGHTFORCE, bit 3 = surface mode
+pub fn decode_mode_config(params: &[u8]) -> Result<bool> {
+    let config = require(params, 2, "mode configuration reply")?[1];
+    Ok(config & MODE_CONFIG_BOTH == MODE_CONFIG_BOTH)
+}
+
+/// Builds the parameter that sets the filter for a single scroll step.
+#[must_use]
+// [0] time in units of 10 ms, 0 = off
+pub fn encode_scroll_guard(guard: ScrollGuard) -> [u8; 1] {
+    let units = guard.ms().unwrap_or(0) / ScrollGuard::STEP_MS;
+    // At most 100: `ScrollGuard` ends at 1000 ms.
+    [u8::try_from(units).unwrap_or(u8::MAX)]
 }
 
 /// Reads the rates the mouse takes out of a getRateList reply.
@@ -1838,5 +1920,55 @@ mod tests {
 
         assert!(is_register_reply_to(&encode_pairing_information(2), &error));
         assert!(is_register_reply_to(&encode_pairing_information(5), &error));
+    }
+
+    #[test]
+    fn mode_status_of_every_recorded_value() {
+        // capture: 0x8090 function 0 after each change (logitech.md, "Mode status").
+        for (byte, surface, switches) in [
+            (0x03, SurfaceMode::Gaming, SwitchMode::Hybrid),
+            (0x05, SurfaceMode::Standard, SwitchMode::Hybrid),
+            (0x01, SurfaceMode::Auto, SwitchMode::Hybrid),
+            (0x00, SurfaceMode::Auto, SwitchMode::Optical),
+            (0x04, SurfaceMode::Standard, SwitchMode::Optical),
+        ] {
+            let expected = ModeStatus { surface, switches };
+
+            assert_eq!(decode_mode_status(&[0x00, byte]).unwrap(), expected);
+            assert_eq!(encode_set_mode_status(expected), [0x00, byte, 0x00, 0x07]);
+        }
+    }
+
+    #[test]
+    fn mode_status_that_is_unknown_or_too_short_is_an_error() {
+        for params in [&[0x00, 0x07][..], &[0x00, 0x06], &[0x00], &[]] {
+            assert!(
+                matches!(decode_mode_status(params), Err(Error::Protocol { .. })),
+                "{params:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mode_config_needs_both_bits() {
+        // capture: 0x8090 function 2 answered `00 0c`; the others are built here.
+        for (byte, has_both) in [(0x0c, true), (0x04, false), (0x08, false), (0x00, false)] {
+            assert_eq!(decode_mode_config(&[0x00, byte]).unwrap(), has_both);
+        }
+        assert!(matches!(
+            decode_mode_config(&[0x00]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn scroll_guard_is_sent_in_units_of_10_ms() {
+        // capture: 0x80E0 function 2 for 100, 600 and 1000 ms and off.
+        for (ms, byte) in [(100, 0x0a), (600, 0x3c), (1000, 0x64)] {
+            let guard = ScrollGuard::after_ms(ms).unwrap();
+
+            assert_eq!(encode_scroll_guard(guard), [byte]);
+        }
+        assert_eq!(encode_scroll_guard(ScrollGuard::OFF), [0x00]);
     }
 }

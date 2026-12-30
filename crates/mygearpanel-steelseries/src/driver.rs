@@ -196,6 +196,9 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             | Setting::DpiXy { .. }
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
+            | Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
             | Setting::Sleep(_)
             | Setting::Debounce(_)
             | Setting::StoredLight(_)

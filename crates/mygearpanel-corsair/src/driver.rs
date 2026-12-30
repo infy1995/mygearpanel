@@ -447,6 +447,9 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
             Setting::Dpi(_)
             | Setting::DpiXy { .. }
             | Setting::LiftOff(_)
+            | Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
             | Setting::Lighting(_)
             | Setting::Sleep(_)
             | Setting::Debounce(_)

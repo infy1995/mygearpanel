@@ -66,6 +66,9 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
             Setting::Dpi(dpi) => plain = Some((dpi, dpi)),
             Setting::PollingRate(_)
             | Setting::LiftOff(_)
+            | Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
@@ -156,6 +159,9 @@ fn failure_text(failure: DeviceFailure, view: Option<&DeviceView>, strings: &Str
         Some(SettingKind::DpiXy) => strings.setting_dpi_xy,
         Some(SettingKind::PollingRate) => strings.setting_polling_rate,
         Some(SettingKind::LiftOff) => strings.setting_lift_off,
+        Some(SettingKind::Surface) => strings.setting_surface,
+        Some(SettingKind::Switches) => strings.setting_switches,
+        Some(SettingKind::ScrollGuard) => strings.setting_scroll_guard,
         Some(SettingKind::Lighting) => strings.setting_lighting,
         Some(SettingKind::Brightness) => strings.setting_brightness,
         Some(SettingKind::Sleep) => strings.setting_sleep,

@@ -2509,6 +2509,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Setting::DpiXy { x, .. } => Some(Setting::Dpi(x)),
             Setting::PollingRate(_)
             | Setting::LiftOff(_)
+            | Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
@@ -4106,6 +4109,9 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         SettingKind::Dpi
         | SettingKind::DpiXy
         | SettingKind::LiftOff
+        | SettingKind::Surface
+        | SettingKind::Switches
+        | SettingKind::ScrollGuard
         | SettingKind::Lighting
         | SettingKind::Brightness
         | SettingKind::Sleep
@@ -4177,7 +4183,12 @@ fn check(
             }
             return Ok(());
         }
-        Setting::LiftOff(_) | Setting::Sleep(_) | Setting::Headset(_) => return Ok(()),
+        Setting::LiftOff(_)
+        | Setting::Surface(_)
+        | Setting::Switches(_)
+        | Setting::ScrollGuard(_)
+        | Setting::Sleep(_)
+        | Setting::Headset(_) => return Ok(()),
         Setting::Lighting(lighting) => {
             let Some(caps) = capabilities.lighting else {
                 return Err(Error::UnsupportedSetting(kind));

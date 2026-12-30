@@ -530,6 +530,12 @@ pub struct Strings {
     pub setting_polling_rate: &'static str,
     /// A setting, as named in failure messages: "lift-off distance (LOD)".
     pub setting_lift_off: &'static str,
+    /// A setting, as named in failure messages: "surface mode".
+    pub setting_surface: &'static str,
+    /// A setting, as named in failure messages: "LIGHTFORCE switch mode".
+    pub setting_switches: &'static str,
+    /// A setting, as named in failure messages: "scroll step filter (BHOP)".
+    pub setting_scroll_guard: &'static str,
     /// A setting, as named in failure messages: "lighting".
     pub setting_lighting: &'static str,
     /// A setting, as named in failure messages: "brightness".
