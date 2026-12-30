@@ -28,6 +28,7 @@ $pages = [ordered]@{
     main = @()
     mouse = @('--sample-devices')
     'mouse-battery' = @('--sample-devices', 'connected', '--tab', '1')
+    'mouse-device' = @('--sample-devices', 'connected', '--tab', '2')
     'mouse-low-battery' = @('--sample-devices', 'low-battery')
     'mouse-charging' = @('--sample-devices', 'charging')
     'mouse-not-connected' = @('--sample-devices', 'not-connected')

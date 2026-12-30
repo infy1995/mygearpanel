@@ -493,7 +493,7 @@ fn click_help(app: &mut TestApp, topic: HelpTopic) {
 fn another_help_button_replaces_the_open_explanation() {
     let mut app = app_with_mouse();
 
-    click_help(&mut app, HelpTopic::PollingRate);
+    click_help(&mut app, HelpTopic::LiftOff);
     click_help(&mut app, HelpTopic::Sensitivity);
     assert_eq!(app.model().open_help, Some(HelpTopic::Sensitivity));
 
@@ -588,6 +588,7 @@ fn polling_rate_and_lift_off_are_sent() {
     let key = mouse().key;
     let strings = app.strings();
 
+    app.click(strings.device);
     app.click("1000");
     assert_eq!(
         app.effects(),
@@ -596,6 +597,7 @@ fn polling_rate_and_lift_off_are_sent() {
             Setting::PollingRate(PollingRate::Hz1000)
         )]
     );
+    app.click(strings.sensor);
     app.click(strings.lift_off_high);
     assert_eq!(
         app.effects(),
@@ -625,8 +627,34 @@ fn mouse_cards_follow_the_supported_settings() {
 }
 
 #[test]
+fn mouse_has_its_polling_rate_on_the_tab_device_alone() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    let rate = format!("{} ({})", strings.polling_rate, strings.unit_hz);
+    assert!(app.shows(strings.lift_off) && !app.shows(&rate));
+
+    app.click(strings.device);
+
+    assert!(app.shows(&rate) && !app.shows(strings.lift_off));
+}
+
+#[test]
+fn mouse_that_is_away_says_so_on_the_tab_device() {
+    let mut app = TestApp::new(devices_in(SampleState::NotConnected));
+    let strings = app.strings();
+
+    app.click(strings.device);
+
+    assert!(app.shows(strings.not_connected_hint));
+    let setting = Setting::PollingRate(PollingRate::Hz1000);
+    assert!(!app.can_send(&Msg::ApplySetting(mouse().key, setting)));
+}
+
+#[test]
 fn polling_rate_is_sent_by_keyboard() {
     let mut app = app_with_mouse();
+    app.worker(Msg::SelectTab(2));
+    app.effects();
     let setting = Setting::PollingRate(PollingRate::Hz1000);
 
     app.focus(|msg| *msg == Msg::ApplySetting(mouse().key, setting));

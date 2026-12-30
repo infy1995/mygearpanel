@@ -15,7 +15,6 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
-use crate::device_tab::polling_rate_card;
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
 use crate::setting_rows::{device_page, slider_row, with_help};
@@ -46,7 +45,6 @@ pub(crate) fn settings(
     let enabled = view.connection.is_some();
     let cards = [
         dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, help, strings)),
-        polling_rate_card(view, enabled, help, strings),
         lift_off_card(view, enabled, help, strings),
     ];
     device_page(cards.into_iter().flatten().collect(), notice(view, strings))

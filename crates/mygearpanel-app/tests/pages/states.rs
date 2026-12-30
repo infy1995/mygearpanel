@@ -132,15 +132,12 @@ pub fn states(language: Language) -> Vec<State> {
             "several",
             main(devices_in(SampleState::Several), Vec::new()),
         ),
-        (
-            "mouse-help",
-            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::PollingRate)]),
-        ),
         ("many-devices", main(many_mice(), Vec::new())),
         ("long-name", main(vec![mouse_with_long_name()], Vec::new())),
         ("gallery", model(Page::Gallery, language, [])),
     ]
     .into_iter()
+    .chain(mouse_states(language))
     .chain(keyboard_states(language))
     .chain(one_color_states(language))
     .chain(controlled_keyboard_states(language))
@@ -153,6 +150,35 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
     .collect()
+}
+
+/// Returns the tabs of a mouse, also with an open explanation.
+fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
+    let main = |devices: Vec<DeviceView>, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(devices)).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        (
+            "mouse-help",
+            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::LiftOff)]),
+        ),
+        ("mouse-device", main(vec![mouse()], vec![Msg::SelectTab(2)])),
+        (
+            "mouse-device-help",
+            main(
+                vec![mouse()],
+                vec![Msg::SelectTab(2), Msg::ToggleHelp(HelpTopic::PollingRate)],
+            ),
+        ),
+        (
+            "mouse-device-away",
+            main(
+                devices_in(SampleState::NotConnected),
+                vec![Msg::SelectTab(2)],
+            ),
+        ),
+    ]
 }
 
 /// Moves the chart of the battery in `model` back, and closer to a place on it.

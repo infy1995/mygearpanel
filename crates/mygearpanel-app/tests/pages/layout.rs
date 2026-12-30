@@ -643,8 +643,8 @@ fn mouse_page_fits_the_width_of_the_smallest_window_with_every_rate() {
     for language in Language::ALL {
         let state = states(language)
             .into_iter()
-            .find(|state| state.name == "separate-xy")
-            .expect("the state separate-xy");
+            .find(|state| state.name == "mouse-device")
+            .expect("the state mouse-device");
         let mut program = shown(&state.model, WINDOW_MIN_SIZE);
         let sidebar_width = program.theme().metrics.sidebar_width;
         for rate in PollingRate::ALL {

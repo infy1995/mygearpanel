@@ -18,8 +18,8 @@ rate, lighting, macros, equalizers and more.
 
 |  |  |
 | --- | --- |
-| ![The page of a Logitech PRO X SUPERLIGHT 2 mouse: sensitivity, polling rate and lift-off distance](assets/screenshots/mouse.png) | ![The sound page of a Turtle Beach Stealth Pro II headset: noise cancellation, game sound boost and equalizer](assets/screenshots/headset.png) |
-| **Mouse**: sensitivity, polling rate, lift-off distance | **Headset**: noise cancellation, equalizer, microphone |
+| ![The page of a Logitech PRO X SUPERLIGHT 2 mouse: sensitivity and lift-off distance](assets/screenshots/mouse.png) | ![The sound page of a Turtle Beach Stealth Pro II headset: noise cancellation, game sound boost and equalizer](assets/screenshots/headset.png) |
+| **Mouse**: sensitivity, lift-off distance, polling rate | **Headset**: noise cancellation, equalizer, microphone |
 | ![The keys page of a Corsair K100 RGB keyboard: a recorded macro on a time line](assets/screenshots/macro.png) | ![The battery page of a mouse: a chart of the last days and how long each charge lasted](assets/screenshots/battery.png) |
 | **Keys**: other keys, shortcuts and macros | **Battery**: its last days, and how long it will last |
 

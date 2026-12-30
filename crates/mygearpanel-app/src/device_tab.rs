@@ -112,7 +112,7 @@ fn control_card(
 /// Returns the polling rate card with the rates the device reported for the
 /// connection it uses, or used last. While a high rate is chosen, a warning
 /// says what it costs.
-pub(crate) fn polling_rate_card(
+fn polling_rate_card(
     view: &DeviceView,
     enabled: bool,
     help: Option<HelpTopic>,
