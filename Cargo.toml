@@ -31,63 +31,10 @@ thiserror = "2"
 # Reads the JSON answers of Turtle Beach headsets. The standard library has no
 # JSON parser; velopack brings this one into the app anyway.
 serde_json = "1.0.157"
-# Bindings to the Windows API, used only by mygearpanel-win (the one crate
-# with `unsafe`): Win32 windowing, Direct2D for drawing, DirectWrite for
-# text, DWM for the dark title bar and Mica, WIC for PNG screenshots,
-# Globalization for the user's language; HID, the Configuration Manager
-# (listing HID devices), file I/O, events and Security (CreateFileW and
-# CreateEventW need it) for talking to devices; ToolHelp for seeing which
-# programs run; Shell for the tray icon and its notifications; Controls
-# for the hover tooltips of the taskbar widgets; Media (with Variant, which
-# its functions name) for the sound that the computer plays; Performance (PDH)
-# for driverless ACPI thermal zone readings on keyboard OLED displays; WinRT
-# Media_Control (and Foundation for its event handlers) for the currently
-# playing track on keyboard OLED displays. Each
-# API area is a feature; only the ones we call are enabled, which keeps
-# build time and binary size down. The standard library has no GUI, so
-# there is no way around it; it is Microsoft's official crate.
-windows = { version = "0.101.0", features = [
-    "Foundation",
-    "Media_Control",
-    "Win32_Devices_Bluetooth",
-    "Win32_Devices_DeviceAndDriverInstallation",
-    "Win32_Devices_HumanInterfaceDevice",
-    "Win32_Devices_Properties",
-    "Win32_Foundation",
-    "Win32_Globalization",
-    "Win32_Graphics_Direct2D",
-    "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_Graphics_Gdi",
-    "Win32_Graphics_Imaging",
-    "Win32_Media_Audio",
-    "Win32_Media_KernelStreaming",
-    "Win32_Media_Multimedia",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_IO",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Performance",
-    "Win32_System_Registry",
-    "Win32_System_RemoteDesktop",
-    "Win32_System_StationsAndDesktops",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_System_Time",
-    "Win32_System_Variant",
-    "Win32_System_WindowsProgramming",
-    "Win32_UI_Accessibility",
-    "Win32_UI_Controls",
-    "Win32_UI_HiDpi",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
+# Bindings to the Windows API, used only by mygearpanel-win. Its Cargo.toml says
+# what for and lists the features; do not add any here: the build cache of CI is
+# renewed when Cargo.lock or the manifest of a crate changes, but not this file.
+windows = "0.101.0"
 # The 2D point type (`Vector2`) that the Direct2D functions of `windows`
 # take. `windows` uses it without re-exporting it; same version as `windows`.
 windows-numerics = "0.101.0"
