@@ -368,24 +368,17 @@ impl fmt::Debug for OledNowPlaying {
     }
 }
 
-/// Battery value displayed in the OLED battery slot.
+/// Battery value displayed in the OLED battery slot: rendered with the icon of
+/// the device, its number when several share a kind, and the percentage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OledBattery {
-    /// Only one battery device is known: rendered with the battery icon and
-    /// percentage.
-    Single(u8),
-    /// One of two or more known battery devices: rendered with a small device
-    /// icon (mouse, headset or keyboard), an optional 1-based index when
-    /// multiple known devices share `kind`, and the percentage.
-    Named {
-        /// Kind of device.
-        kind: DeviceKind,
-        /// 1-based index when two or more known battery devices share `kind`,
-        /// or `None` when `kind` is unique.
-        same_kind_index: Option<u8>,
-        /// Battery percentage (`0..=100`).
-        percent: u8,
-    },
+pub struct OledBattery {
+    /// Kind of device.
+    pub kind: DeviceKind,
+    /// 1-based index when two or more known battery devices share `kind`,
+    /// or `None` when `kind` is unique.
+    pub same_kind_index: Option<u8>,
+    /// Battery percentage (`0..=100`).
+    pub percent: u8,
 }
 
 /// Live values rendered onto the 128×40 OLED bitmap.
@@ -823,13 +816,16 @@ const GPU_ICON: OledIcon = OledIcon {
     ],
 };
 
-/// Default horizontal gap between an icon and its value text, in unscaled pixels.
+/// Width of the field every icon is centered in, in unscaled pixels, so that the
+/// values below each other start at the same place.
+const ICON_FIELD_WIDTH: usize = 9;
+
+/// Horizontal gap between the field of an icon and its value text, in unscaled pixels.
 const ICON_TEXT_GAP: usize = 3;
 
-/// One formatted OLED metric cell: an optional leading icon (with its gap to
-/// the text in unscaled pixels) and text.
+/// One formatted OLED metric cell: an optional leading icon and text.
 struct OledCell {
-    icon: Option<(OledIcon, usize)>,
+    icon: Option<OledIcon>,
     text: String,
 }
 
@@ -840,7 +836,7 @@ impl OledCell {
 
     fn with_icon(icon: OledIcon, text: String) -> Self {
         Self {
-            icon: Some((icon, ICON_TEXT_GAP)),
+            icon: Some(icon),
             text,
         }
     }
@@ -848,15 +844,16 @@ impl OledCell {
     fn width(&self, scale: usize) -> usize {
         let icon_width = self
             .icon
-            .map_or(0, |(icon, gap)| (icon.width + gap) * scale);
+            .map_or(0, |_| (ICON_FIELD_WIDTH + ICON_TEXT_GAP) * scale);
         icon_width + text_width(&self.text, scale)
     }
 
     fn draw(&self, canvas: &mut Bitmap, start_x: isize, start_y: isize, scale: usize) {
         let mut x = start_x;
-        if let Some((icon, gap)) = self.icon {
-            canvas.draw_icon(x, start_y, icon, scale);
-            x += isize::try_from((icon.width + gap) * scale).unwrap_or(0);
+        if let Some(icon) = self.icon {
+            let margin = ICON_FIELD_WIDTH.saturating_sub(icon.width) / 2 * scale;
+            canvas.draw_icon(shift(margin, x), start_y, icon, scale);
+            x = shift((ICON_FIELD_WIDTH + ICON_TEXT_GAP) * scale, x);
         }
         canvas.draw_text(x, start_y, &self.text, scale);
     }
@@ -871,31 +868,19 @@ const fn device_kind_icon(kind: DeviceKind) -> OledIcon {
     }
 }
 
-/// Formats the battery metric cell: the battery icon plus `--%` when none is
-/// connected or `85%` when only one battery device is known, or a device icon
-/// plus optional same-kind index and percentage when multiple battery devices
-/// are known.
+/// Formats the battery metric cell: the icon of the device plus optional
+/// same-kind index and percentage, or the battery icon and `--%` when no
+/// connected device reports a battery level.
 fn format_battery_cell(battery: Option<OledBattery>) -> OledCell {
-    match battery {
-        None => OledCell::with_icon(BATTERY_ICON, "--%".to_owned()),
-        Some(OledBattery::Single(percent)) => {
-            OledCell::with_icon(BATTERY_ICON, format!("{percent}%"))
-        }
-        Some(OledBattery::Named {
-            kind,
-            same_kind_index,
-            percent,
-        }) => {
-            let icon = device_kind_icon(kind);
-            match same_kind_index {
-                Some(index) => OledCell {
-                    icon: Some((icon, 1)),
-                    text: format!("{index} {percent}%"),
-                },
-                None => OledCell::with_icon(icon, format!("{percent}%")),
-            }
-        }
-    }
+    let Some(battery) = battery else {
+        return OledCell::with_icon(BATTERY_ICON, "--%".to_owned());
+    };
+    let percent = battery.percent;
+    let text = match battery.same_kind_index {
+        Some(index) => format!("{index} {percent}%"),
+        None => format!("{percent}%"),
+    };
+    OledCell::with_icon(device_kind_icon(battery.kind), text)
 }
 
 /// Formats one metric as its monochrome icon and compact value for a 62-pixel
@@ -1369,7 +1354,11 @@ mod tests {
             gpu_temp_c: Some(62),
             cpu_load_percent: Some(24),
             ram_percent: Some(48),
-            device_battery: Some(OledBattery::Single(85)),
+            device_battery: Some(OledBattery {
+                kind: DeviceKind::Mouse,
+                same_kind_index: None,
+                percent: 85,
+            }),
             clock: None,
             now_playing: None,
         };
@@ -1406,7 +1395,7 @@ mod tests {
     }
 
     #[test]
-    fn battery_cell_renders_single_and_distinct_device_kind_icons() {
+    fn battery_cell_renders_distinct_device_kind_icons() {
         let config = OledConfig::new(true, OledInterval::Ms2000, vec![OledMetric::DeviceBattery]);
         let render = |battery| {
             render_oled_frame_shifted(
@@ -1420,30 +1409,28 @@ mod tests {
         };
 
         let none = render(None);
-        let single = render(Some(OledBattery::Single(85)));
-        let mouse = render(Some(OledBattery::Named {
+        let mouse = render(Some(OledBattery {
             kind: DeviceKind::Mouse,
             same_kind_index: None,
             percent: 85,
         }));
-        let headset = render(Some(OledBattery::Named {
+        let headset = render(Some(OledBattery {
             kind: DeviceKind::Headset,
             same_kind_index: None,
             percent: 85,
         }));
-        let keyboard = render(Some(OledBattery::Named {
+        let keyboard = render(Some(OledBattery {
             kind: DeviceKind::Keyboard,
             same_kind_index: None,
             percent: 85,
         }));
-        let second_mouse = render(Some(OledBattery::Named {
+        let second_mouse = render(Some(OledBattery {
             kind: DeviceKind::Mouse,
             same_kind_index: Some(2),
             percent: 85,
         }));
 
-        assert_ne!(none, single);
-        assert_ne!(single, mouse);
+        assert_ne!(none, mouse);
         assert_ne!(mouse, headset);
         assert_ne!(mouse, keyboard);
         assert_ne!(headset, keyboard);
@@ -1456,7 +1443,7 @@ mod tests {
             gpu_temp_c: Some(105),
             cpu_load_percent: Some(100),
             ram_percent: Some(100),
-            device_battery: Some(OledBattery::Named {
+            device_battery: Some(OledBattery {
                 kind: DeviceKind::Keyboard,
                 same_kind_index: Some(2),
                 percent: 100,
@@ -1541,12 +1528,29 @@ mod tests {
     }
 
     #[test]
+    fn icons_of_all_widths_start_their_values_at_the_same_place() {
+        let text = || "24%".to_owned();
+        assert_ne!(CLOCK_ICON.width, CPU_ICON.width);
+        assert_eq!(
+            OledCell::with_icon(CLOCK_ICON, text()).width(1),
+            OledCell::with_icon(CPU_ICON, text()).width(1)
+        );
+
+        // A narrow icon has one free column on each side of its field.
+        let mut canvas = Bitmap::new();
+        OledCell::with_icon(CLOCK_ICON, String::new()).draw(&mut canvas, 0, 0, 1);
+        let mut expected = Bitmap::new();
+        expected.draw_icon(1, 0, CLOCK_ICON, 1);
+        assert_eq!(canvas.pixels, expected.pixels);
+    }
+
+    #[test]
     fn single_metric_scales_icon_and_value_without_clipping() {
         let snapshot = OledSnapshot {
             gpu_temp_c: Some(105),
             cpu_load_percent: Some(100),
             ram_percent: Some(100),
-            device_battery: Some(OledBattery::Named {
+            device_battery: Some(OledBattery {
                 kind: DeviceKind::Keyboard,
                 same_kind_index: Some(2),
                 percent: 100,

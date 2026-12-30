@@ -3435,11 +3435,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// devices (including sleeping or disconnected ones) so identities stay
     /// stable when one device falls asleep.
     fn oled_batteries(&self) -> Vec<OledBattery> {
-        let mut known_total = 0_usize;
         let mut known_counts = [0_u8; 3];
         for slot in &self.slots {
             if slot.capabilities.battery || slot.battery.is_some() {
-                known_total += 1;
                 let idx = device_kind_slot(slot.info.kind);
                 known_counts[idx] = known_counts[idx].saturating_add(1);
             }
@@ -3458,16 +3456,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let Some(battery) = slot.battery else {
                 continue;
             };
-            if known_total <= 1 {
-                batteries.push(OledBattery::Single(battery.percent));
-            } else {
-                let same_kind_index = (known_counts[idx] > 1).then_some(seen[idx]);
-                batteries.push(OledBattery::Named {
-                    kind: slot.info.kind,
-                    same_kind_index,
-                    percent: battery.percent,
-                });
-            }
+            batteries.push(OledBattery {
+                kind: slot.info.kind,
+                same_kind_index: (known_counts[idx] > 1).then_some(seen[idx]),
+                percent: battery.percent,
+            });
         }
         batteries
     }
@@ -9717,8 +9710,12 @@ mod tests {
         let (mut harness, _state) = headset_harness(&dir);
         assert_eq!(
             harness.worker.oled_batteries(),
-            vec![OledBattery::Single(90)],
-            "only one battery device known"
+            vec![OledBattery {
+                kind: mygearpanel_core::DeviceKind::Headset,
+                same_kind_index: None,
+                percent: 90,
+            }],
+            "the only battery device has its own icon too"
         );
 
         harness.will_find(vec![mouse]);
@@ -9726,24 +9723,23 @@ mod tests {
         assert_eq!(
             harness.worker.oled_batteries(),
             vec![
-                OledBattery::Named {
+                OledBattery {
                     kind: mygearpanel_core::DeviceKind::Headset,
                     same_kind_index: None,
                     percent: 90,
                 },
-                OledBattery::Named {
+                OledBattery {
                     kind: mygearpanel_core::DeviceKind::Mouse,
                     same_kind_index: None,
                     percent: 80,
                 },
             ]
         );
-        // When the mouse falls asleep, the headset keeps its device icon rather
-        // than reverting to unnamed `BAT`.
+        // When the mouse falls asleep, the headset keeps its device icon.
         harness.worker.mark_disconnected(1);
         assert_eq!(
             harness.worker.oled_batteries(),
-            vec![OledBattery::Named {
+            vec![OledBattery {
                 kind: mygearpanel_core::DeviceKind::Headset,
                 same_kind_index: None,
                 percent: 90,
@@ -9758,12 +9754,12 @@ mod tests {
         assert_eq!(
             harness.worker.oled_batteries(),
             vec![
-                OledBattery::Named {
+                OledBattery {
                     kind: mygearpanel_core::DeviceKind::Headset,
                     same_kind_index: None,
                     percent: 90,
                 },
-                OledBattery::Named {
+                OledBattery {
                     kind: mygearpanel_core::DeviceKind::Mouse,
                     same_kind_index: Some(2),
                     percent: 80,

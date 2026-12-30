@@ -49,11 +49,10 @@ them: [protocols/steelseries.md](protocols/steelseries.md).
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
 "Display" what MyGearPanel drew last on the small screen. Each value on the small screen
 is shown with a small icon (clock, battery or device kind, CPU chip, RAM stick,
-thermometer for GPU temperature). When more than one battery device is known and Battery
-is enabled on the display, each connected one is shown with its device icon (mouse,
-headset or keyboard, numbered if more than one shares a kind), cycling every few seconds
-when two or more are connected and skipping disconnected ones; when only one battery
-device is known, it shows the battery icon. Besides the clock, battery
+thermometer for GPU temperature). When Battery is enabled on the display, each
+connected battery device is shown with its device icon (mouse, headset or keyboard,
+numbered if more than one shares a kind), cycling every few seconds when two or more are
+connected; the battery icon means that none reports a level. Besides the clock, battery
 and system load, the display can show the active track ("Show currently playing track")
 from Windows media controls — title, artist and a play/pause sign while media is playing
 or paused (a long title or artist scrolls through once when the track starts and then

@@ -944,7 +944,11 @@ fn oled_steps() -> Vec<Msg> {
     let device = keyboard_of_one_color().key;
     let snapshot = OledSnapshot {
         clock: Some((21, 30)),
-        device_battery: Some(OledBattery::Single(85)),
+        device_battery: Some(OledBattery {
+            kind: DeviceKind::Mouse,
+            same_kind_index: None,
+            percent: 85,
+        }),
         cpu_load_percent: Some(24),
         ram_percent: Some(48),
         gpu_temp_c: Some(62),

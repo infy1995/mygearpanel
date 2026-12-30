@@ -687,8 +687,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   known battery devices share a kind), skipping disconnected devices, reusing
   the existing OLED poll wakeup when polled metrics are enabled, and keeping
   the icon and number stable even when another known battery device sleeps
-  (falling back to the generic battery icon when at most one battery device is
-  known).
+  (the generic battery icon is shown only when no connected device reports a level).
   Locking the desktop (`WM_WTSSESSION_CHANGE`) or sleeping (`WM_POWERBROADCAST`)
   clears the OLED to black, pauses all updates, releases telemetry and stops
   the media watcher until unlock/resume.

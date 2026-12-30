@@ -412,12 +412,12 @@ pub(crate) const EN: Strings = Strings {
     oled_metric_ram: "RAM",
     oled_metric_gpu_temp: "GPU",
     oled_metric_now_playing: "Show currently playing track",
-    oled_stay_light_hint: "The clock shows the time, the battery or device icon cycles through connected \
-                           devices with a battery (showing a device icon when more than one is known), \
-                           the chip shows CPU load, the memory stick RAM usage, and the thermometer the \
-                           temperature of an NVIDIA GPU. While media is playing or paused, the current \
-                           track replaces them.\nThe display is black while the computer is locked or \
-                           asleep, and when you switch this off.",
+    oled_stay_light_hint: "The clock shows the time. A mouse, headset or keyboard icon shows the battery of \
+                           that device; several devices take turns. A battery icon means that no battery \
+                           level is known. The chip shows CPU load, the memory stick RAM usage, and the \
+                           thermometer the temperature of an NVIDIA GPU. While media is playing or paused, \
+                           the current track replaces them.\nThe display is black while the computer is \
+                           locked or asleep, and when you switch this off.",
     keyboard_in_control: "The keyboard controls itself.",
     take_control: "Let MyGearPanel control it",
     controlled_by: "Controlled by",
