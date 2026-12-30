@@ -114,6 +114,8 @@ struct Script {
     /// The software ID of the last request, which the replies echo.
     last_id: Option<u8>,
     replies: VecDeque<Vec<u8>>,
+    /// How long each read was willing to wait.
+    timeouts: Vec<Duration>,
 }
 
 /// A transport that answers reads from a queue and times out when it is empty.
@@ -136,6 +138,11 @@ impl ScriptedTransport {
         self.0.borrow().written.clone()
     }
 
+    /// Returns how long the reads since the last call were willing to wait.
+    fn take_timeouts(&self) -> Vec<Duration> {
+        std::mem::take(&mut self.0.borrow_mut().timeouts)
+    }
+
     fn written_count(&self) -> usize {
         self.0.borrow().written.len()
     }
@@ -156,8 +163,9 @@ impl Transport for ScriptedTransport {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
         let mut script = self.0.borrow_mut();
+        script.timeouts.push(timeout);
         let report = script.replies.pop_front().ok_or(Error::Timeout)?;
         let id = script.last_id.unwrap_or(RECORDED_ID);
         let report = with_software_id(&report, RECORDED_ID, id);
@@ -788,6 +796,63 @@ fn request_without_answer_is_transport_timeout() {
     let result = mouse.battery();
 
     assert!(matches!(result, Err(Error::Timeout)));
+}
+
+// Tells whether every read waited for the whole `limit`, less the moment the test takes.
+fn all_wait_up_to(timeouts: &[Duration], limit: Duration) -> bool {
+    let moment = Duration::from_millis(400);
+    let mut waits = timeouts.iter();
+    !timeouts.is_empty() && waits.all(|&wait| wait <= limit && wait + moment > limit)
+}
+
+#[test]
+fn every_request_of_a_change_waits_up_to_2500_ms() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&GET_DPI_800);
+    // Built here: setDpi echoing its parameters.
+    transport.push(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+    transport.take_timeouts();
+
+    mouse.apply(Setting::Dpi(Dpi::new(800).unwrap())).unwrap();
+
+    let timeouts = transport.take_timeouts();
+    assert_eq!(timeouts.len(), 3);
+    assert!(
+        all_wait_up_to(&timeouts, Duration::from_millis(2500)),
+        "{timeouts:?}"
+    );
+}
+
+#[test]
+fn take_control_waits_up_to_2500_ms() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.take_timeouts();
+
+    mouse.take_control().unwrap();
+
+    let timeouts = transport.take_timeouts();
+    assert!(
+        all_wait_up_to(&timeouts, Duration::from_millis(2500)),
+        "{timeouts:?}"
+    );
+}
+
+#[test]
+fn connect_and_battery_give_up_after_one_second() {
+    let second = Duration::from_secs(1);
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let timeouts = transport.take_timeouts();
+    assert!(all_wait_up_to(&timeouts, second), "{timeouts:?}");
+    // Also after a change that failed.
+    mouse.take_control().unwrap_err();
+    transport.take_timeouts();
+
+    mouse.battery().unwrap_err();
+
+    let timeouts = transport.take_timeouts();
+    assert!(all_wait_up_to(&timeouts, second), "{timeouts:?}");
 }
 
 #[test]

@@ -8,7 +8,9 @@ use std::ops::RangeInclusive;
 
 use mygearpanel_core::{Connection, Error, Result, Transport};
 
-use crate::driver::{FEATURE_ROOT_INDEX, LogitechMouse, exchange, exchange_report, is_unsupported};
+use crate::driver::{
+    FEATURE_ROOT_INDEX, LogitechMouse, REQUEST_TIMEOUT, exchange, exchange_report, is_unsupported,
+};
 use crate::models::model_for;
 use crate::protocol::{
     PingReply, Request, decode_pairing_information, decode_ping, encode_pairing_information,
@@ -174,6 +176,7 @@ fn paired_wireless_pid<T: Transport>(transport: &mut T, slot: u8) -> Result<Opti
         let answer = exchange_report(
             transport,
             &request,
+            REQUEST_TIMEOUT,
             |answer| is_register_reply_to(&request, answer),
             |_| {},
         )?;
@@ -192,6 +195,6 @@ fn ping<T: Transport>(transport: &mut T, device_index: u8) -> Result<PingReply> 
         function: ROOT_PING,
         params: encode_ping(PING_ECHO).to_vec(),
     };
-    let answer = exchange(transport, &request, |_| {})?;
+    let answer = exchange(transport, &request, REQUEST_TIMEOUT, |_| {})?;
     decode_ping(&answer)
 }
