@@ -256,7 +256,7 @@ pub trait Device {
     /// Tells whether the device stores the setting `kind` itself. The caller then
     /// reads it on connect, sends it only when the user changes it and saves nothing.
     /// The default is the answer of [`keeps_settings`](Self::keeps_settings) for
-    /// every setting.
+    /// every setting. `Dpi` and `DpiXy` are one value, so both need the same answer.
     fn keeps_setting(&self, _kind: SettingKind) -> bool {
         self.keeps_settings()
     }
