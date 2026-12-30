@@ -13,19 +13,19 @@ The first release of MyGearPanel: one small Windows app for the settings of mice
 ### Devices
 
 - **Logitech PRO X SUPERLIGHT 2** (mouse): sensitivity, also separate for X and Y, polling rate and lift-off distance.
-- **Corsair K100 RGB** (keyboard): a color for each key, moving effects, lights that follow music, other work for keys, macros, the wheel and profiles.
-- **SteelSeries Apex Pro** (keyboard): a color for each key, effects, profiles, and a display with the clock, batteries, system load and the track that is playing.
-- **Dark Project ALU104 Onionite** (keyboard): light effects, a color for each key, other work for keys, also with Fn, macros, Snap Tap, debounce and sleep time. The keyboard stores them, so they work without MyGearPanel too.
-- **Turtle Beach Stealth Pro II** (headset): noise cancellation, equalizers, microphone, wheel and button, lights of the charging hub, and both batteries.
+- **Corsair K100 RGB** (keyboard): a color for each key, lighting effects, also ones that react to keys and music, key remapping, macros, wheel functions and profiles.
+- **SteelSeries Apex Pro** (keyboard): a color for each key, effects, profiles, and live information on its display: clock, batteries, system load and the current track.
+- **Dark Project ALU104 Onionite** (keyboard): lighting effects, a color for each key, key remapping, also with Fn, macros, Snap Tap (SOCD), debounce and sleep time. The keyboard stores them, so they work without MyGearPanel too.
+- **Turtle Beach Stealth Pro II** (headset): noise cancellation, equalizers, microphone, what the wheel and the button do, the lights of the charging hub, and the charge of both batteries.
 - **SteelSeries Arctis Nova 7 Wireless** (headset): equalizers, microphone, volume limiter, Bluetooth and auto shut-off.
 
 ### Everywhere in the app
 
-- **Battery**: a small widget on the taskbar or a tray icon, a warning at a level of your choice, a chart of the last days and how long the battery will last.
+- **Battery**: the level on the taskbar or in the tray, a warning at a level of your choice, a chart of the last days and an estimate of how long the battery will last.
 - **Backups**: before MyGearPanel changes the ALU104 Onionite or the Stealth Pro II for the first time, it saves most of the settings stored in them, and can put them back. Macros, for example, are not included.
-- **Starts with Windows** without a window and uses very little while it waits in the background. You can switch both off.
-- **Updates**: Settings looks for a new version when you click, installs it and keeps your settings.
-- **English and Polish.**
+- **Out of the way**: the installed app starts with Windows without a window and uses very little in the background. You can switch both off.
+- **Updates**: check for a new version and install it in Settings, with one click each. Your settings are kept.
+- **Languages**: English and Polish.
 
 ### Good to know
 
