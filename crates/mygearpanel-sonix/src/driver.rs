@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AskSchedule, Backup, BackupContents, Battery, BrightnessControl, Capabilities, Connection,
-    DebounceLevel, Device, DeviceEvent, DeviceInfo, Error, KeyChange, KeyColors, KeyLayer, KeyPair,
-    KeyPairs, KeyTable, KeyTableChanges, KeyWork, KeyboardLayout, LightingCapabilities, MacroId,
-    MacroSlot, MacroState, MacroWriteError, PartId, Result, Setting, SettingKind, StoredColor,
-    StoredKeys, StoredLight, StoredMacros, StoredWork, TableOutcome, Transport, WaitHandle,
-    backup_text,
+    DebounceLevel, Device, DeviceEvent, DeviceInfo, Error, FirmwarePart, FirmwareVersion,
+    KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyWork,
+    KeyboardLayout, LightingCapabilities, MacroId, MacroSlot, MacroState, MacroWriteError, PartId,
+    Result, Setting, SettingKind, StoredColor, StoredKeys, StoredLight, StoredMacros, StoredWork,
+    TableOutcome, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
@@ -24,8 +24,8 @@ use crate::lighting::{ONIONITE_LIGHT, decode_light, has_light, with_light};
 use crate::macros::{self, encode_macros, macro_ids, state_of_block, state_of_index};
 use crate::models::{Link, Model, VENDOR_ID, model_for};
 use crate::protocol::{
-    Block, MACROS_LEN, MAX_REPORT_LEN, MacroPart, Status, debounce_level, decode_info,
-    decode_reply, decode_status, encode_read, encode_read_macros, encode_write,
+    Block, MACROS_LEN, MAX_REPORT_LEN, MacroPart, Status, debounce_level, decode_firmware_version,
+    decode_info, decode_reply, decode_status, encode_read, encode_read_macros, encode_write,
     encode_write_macros, sleep_minutes, with_debounce_level, with_sleep_minutes,
 };
 use crate::records::{self, check_no_new_reset, first_difference, macro_records};
@@ -81,6 +81,8 @@ const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 pub struct SonixKeyboard<T: Transport> {
     channel: Channel<T>,
     info: DeviceInfo,
+    /// The firmware version that it told on connect; `None` for a waiting one.
+    firmware: Option<String>,
     is_waiting: bool,
 }
 
@@ -97,22 +99,23 @@ impl<T: Transport> SonixKeyboard<T> {
     /// model, and a transport error if talking to it fails.
     pub fn connect(transport: T, link: Link, expected: Option<Model>) -> Result<Self> {
         let mut channel = Channel::new(transport, link);
-        let (model, is_waiting) = match (channel.read_block(Block::Info, 1), expected) {
+        let (model, firmware) = match (channel.read_block(Block::Info, 1), expected) {
             (Ok(contents), _) => {
                 let product_id = decode_info(&contents)?.product_id;
                 let model = model_for(product_id).ok_or_else(|| Error::Protocol {
                     message: format!("{UNKNOWN_KEYBOARD} 0x{product_id:04x}"),
                 })?;
                 channel.is_online = true;
-                (model, false)
+                (model, Some(decode_firmware_version(&contents)?))
             }
-            (Err(Error::Timeout), Some(model)) if link == Link::Receiver => (model, true),
+            (Err(Error::Timeout), Some(model)) if link == Link::Receiver => (model, None),
             (Err(error), _) => return Err(error),
         };
         Ok(Self {
             channel,
             info: info_of(model),
-            is_waiting,
+            is_waiting: firmware.is_none(),
+            firmware,
         })
     }
 
@@ -272,6 +275,19 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     fn battery(&mut self) -> Result<Option<Battery>> {
         let contents = self.awake_channel()?.read_block(Block::Info, TRIES)?;
         known_level(decode_info(&contents)?.battery).map(Some)
+    }
+
+    fn tells_firmware(&self) -> bool {
+        true
+    }
+
+    /// Sends nothing: the version was in the answer to the connect.
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        let version = self.firmware.iter().map(|version| FirmwareVersion {
+            part: FirmwarePart::Device,
+            version: version.clone(),
+        });
+        Ok(version.collect())
     }
 
     /// It reports no level on the receiver or the cable (sonix.md, "Reports the
@@ -1064,6 +1080,7 @@ mod tests {
         SonixKeyboard {
             channel: Channel::new(transport, Link::Cable),
             info: info_of(MODELS[0]),
+            firmware: None,
             is_waiting: false,
         }
     }

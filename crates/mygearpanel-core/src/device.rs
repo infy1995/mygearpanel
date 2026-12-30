@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use crate::{
-    Backup, BackupContents, Battery, Capabilities, ComputerControl, Equalizer, Error, InputEvent,
-    KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyboardLayout,
-    MacroSlot, MacroWriteError, PartId, Result, Setting, SettingKind, SpareBattery, StoredKeys,
-    StoredMacros, WaitHandle,
+    Backup, BackupContents, Battery, Capabilities, ComputerControl, Equalizer, Error,
+    FirmwareVersion, InputEvent, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable,
+    KeyTableChanges, KeyboardLayout, MacroSlot, MacroWriteError, PartId, Result, Setting,
+    SettingKind, SpareBattery, StoredKeys, StoredMacros, WaitHandle,
 };
 
 /// What sort of peripheral a device is.
@@ -171,6 +171,25 @@ pub trait Device {
     ///
     /// Returns a transport/protocol error if talking to the device fails.
     fn battery(&mut self) -> Result<Option<Battery>>;
+
+    /// Tells, without asking the device, whether the driver can ask for a version on this
+    /// connection, also while the device [is waiting](Self::is_waiting). The list of
+    /// [`Self::firmware`] may still be empty or lack
+    /// [`FirmwarePart::Device`](crate::FirmwarePart::Device). The default is `false`.
+    fn tells_firmware(&self) -> bool {
+        false
+    }
+
+    /// Reads the versions of the firmware in the device and in its receiver. A part whose
+    /// version is not known is missing, and one that [is waiting](Self::is_waiting) is sent
+    /// nothing and returns none. The default has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        Ok(Vec::new())
+    }
 
     /// Makes the device take its settings from the computer, before saved
     /// settings are sent: when it is found and after a reconnect.

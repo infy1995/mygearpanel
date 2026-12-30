@@ -18,6 +18,8 @@ pub const ADJUSTABLE_DPI_EXT: u16 = 0x2202;
 pub const REPORT_RATE_EXT: u16 = 0x8061;
 /// Feature ID of unified battery.
 pub const UNIFIED_BATTERY: u16 = 0x1004;
+/// Feature ID of the device information (MyGearPanel only reads the firmware version).
+pub const DEVICE_INFORMATION: u16 = 0x0003;
 /// Feature ID of the device name and type.
 pub const DEVICE_NAME: u16 = 0x0005;
 /// Feature ID of onboard profiles (MyGearPanel only reads and sets the mode).
@@ -68,6 +70,8 @@ const LONG_LEN: usize = 20;
 const PARAMS_LEN: usize = 16;
 /// Feature index that marks a HID++ 2.0 error reply.
 const ERROR_2_0: u8 = 0xFF;
+/// HID++ 2.0 error code "invalid argument".
+const ERROR_2_0_INVALID_ARGUMENT: u8 = 0x02;
 /// Sub-ID that marks a HID++ 1.0 error reply.
 const ERROR_1_0: u8 = 0x8F;
 /// HID++ 1.0 error code "unknown device": the slot is empty or the mouse sleeps.
@@ -172,6 +176,12 @@ pub fn decode_response(report: &[u8]) -> Result<Response> {
         function: report[3] >> 4,
         params,
     })
+}
+
+/// Tells whether an answer is the HID++ 2.0 error "invalid argument".
+// [2] 0xFF (2.0 error)  [5] error code
+pub(crate) fn is_invalid_argument(answer: &[u8]) -> bool {
+    answer.get(2) == Some(&ERROR_2_0) && answer.get(5) == Some(&ERROR_2_0_INVALID_ARGUMENT)
 }
 
 /// Tells whether a report answers a request.
@@ -319,6 +329,14 @@ const LINK_NOT_ESTABLISHED: u8 = 0x40;
 const RECEIVER_INDEX: u8 = 0xFF;
 /// HID++ 1.0 sub-ID: read a long register.
 const READ_LONG_REGISTER: u8 = 0x83;
+/// HID++ 1.0 sub-ID: read a short register.
+const READ_SHORT_REGISTER: u8 = 0x81;
+/// Receiver register with the version of its firmware.
+const FIRMWARE_REGISTER: u8 = 0xF1;
+/// Type of the main program among the entities of 0x0003.
+const ENTITY_MAIN_PROGRAM: u8 = 0;
+/// Low nibble of the first byte of an entity: its type.
+const ENTITY_TYPE_MASK: u8 = 0x0F;
 /// Receiver register with the pairing information of every slot.
 const PAIRING_REGISTER: u8 = 0xB5;
 /// First pairing information sub-register (slot 1); slot n is 0x20 + n - 1.
@@ -856,6 +874,87 @@ pub fn decode_pairing_information(report: &[u8], slot: u8) -> Result<u16> {
         )));
     }
     Ok(u16::from_be_bytes([response.params[3], response.params[4]]))
+}
+
+/// Half of the receiver's firmware version; each is a sub-register of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverFirmware {
+    /// Major and minor version.
+    Version,
+    /// Build number.
+    Build,
+}
+
+/// Builds the receiver's HID++ 1.0 request for one half of its firmware version.
+///
+/// It is a whole short report, written to the receiver's short collection.
+#[must_use]
+// [0] 0x10  [1] 0xFF (the receiver)  [2] 0x81 short register read
+// [3] register 0xF1  [4] 1 = version, 2 = build  [5..7] 0
+pub fn encode_receiver_firmware(half: ReceiverFirmware) -> [u8; 7] {
+    let sub_register = match half {
+        ReceiverFirmware::Version => 1,
+        ReceiverFirmware::Build => 2,
+    };
+    [
+        REPORT_SHORT,
+        RECEIVER_INDEX,
+        READ_SHORT_REGISTER,
+        FIRMWARE_REGISTER,
+        sub_register,
+        0,
+        0,
+    ]
+}
+
+/// Reads the two bytes of one half of the receiver's firmware version, for
+/// [`firmware_text`].
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] for an error reply or a reply to another request, and
+/// [`Error::Disconnected`] for the HID++ 1.0 error "unknown device".
+// Reply: [0..5] as the request  [5] major, or build high byte  [6] minor, or build low byte
+pub fn decode_receiver_firmware(report: &[u8], half: ReceiverFirmware) -> Result<[u8; 2]> {
+    let response = decode_response(report)?;
+    if report.get(..5) != Some(&encode_receiver_firmware(half)[..5]) {
+        return Err(protocol_error(format!(
+            "not the firmware {half:?} of the receiver"
+        )));
+    }
+    Ok([response.params[1], response.params[2]])
+}
+
+/// Builds the parameter of the 0x0003 request for one entity: function 1, never function
+/// 0, whose reply holds the unit ID.
+#[must_use]
+// [0] entity
+pub fn encode_get_firmware(entity: u8) -> [u8; 1] {
+    [entity]
+}
+
+/// Reads the version out of a 0x0003 function 1 reply, or `None` if the entity is not the
+/// main program (but the bootloader, for example).
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+// [0] type (low nibble): 0 = main program, 1 = bootloader  [1..4] name (ASCII)
+// [4] major  [5] minor  [6..8] build (big endian)
+pub fn decode_firmware(params: &[u8]) -> Result<Option<String>> {
+    let params = require(params, 8, "firmware reply")?;
+    let is_main = params[0] & ENTITY_TYPE_MASK == ENTITY_MAIN_PROGRAM;
+    Ok(is_main.then(|| firmware_text([params[4], params[5]], [params[6], params[7]])))
+}
+
+/// Returns a firmware version as the vendor app writes it: the hexadecimal digits, without
+/// leading zeros.
+#[must_use]
+// version: [0] major  [1] minor; build: big endian
+pub fn firmware_text(version: [u8; 2], build: [u8; 2]) -> String {
+    let [major, minor] = version;
+    let build = u16::from_be_bytes(build);
+    format!("{major:x}.{minor:x}.{build:x}")
 }
 
 /// Reads the length of the device name out of a 0x0005 getCount reply.
@@ -1879,6 +1978,57 @@ mod tests {
         let pid = decode_pairing_information(&report, 2);
 
         assert!(matches!(pid, Err(Error::Protocol { .. })));
+    }
+
+    #[test]
+    fn decode_firmware_of_recorded_entities_is_the_main_program_alone() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Firmware versions
+        let bootloader = [0x01, 0x42, 0x4c, 0x31, 0x71, 0x00, 0x00, 0x12];
+        let main = [0x00, 0x4d, 0x50, 0x4d, 0x32, 0x05, 0x00, 0x29];
+        // Built here: the high nibble is not a part of the type.
+        let mut flagged = main;
+        flagged[0] = 0x10;
+
+        assert_eq!(decode_firmware(&bootloader).unwrap(), None);
+        for params in [main, flagged] {
+            assert_eq!(decode_firmware(&params).unwrap().unwrap(), "32.5.29");
+        }
+        assert!(matches!(
+            decode_firmware(&main[..7]),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn receiver_firmware_of_recorded_replies_is_7_2_11() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Firmware versions
+        let version = [0x10, 0xff, 0x81, 0xf1, 0x01, 0x07, 0x02];
+        let build = [0x10, 0xff, 0x81, 0xf1, 0x02, 0x00, 0x11];
+
+        let text = firmware_text(
+            decode_receiver_firmware(&version, ReceiverFirmware::Version).unwrap(),
+            decode_receiver_firmware(&build, ReceiverFirmware::Build).unwrap(),
+        );
+
+        assert_eq!(text, "7.2.11");
+        assert_eq!(
+            encode_receiver_firmware(ReceiverFirmware::Version),
+            [0x10, 0xff, 0x81, 0xf1, 0x01, 0x00, 0x00]
+        );
+        assert_eq!(
+            encode_receiver_firmware(ReceiverFirmware::Build),
+            [0x10, 0xff, 0x81, 0xf1, 0x02, 0x00, 0x00]
+        );
+        assert!(matches!(
+            decode_receiver_firmware(&build, ReceiverFirmware::Version),
+            Err(Error::Protocol { .. })
+        ));
+    }
+
+    #[test]
+    fn firmware_text_joins_both_bytes_of_the_build() {
+        // Built here.
+        assert_eq!(firmware_text([0x0a, 0x10], [0x01, 0x05]), "a.10.105");
     }
 
     #[test]

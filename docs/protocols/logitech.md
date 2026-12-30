@@ -413,6 +413,9 @@ follows within the set time (text of G HUB).
 - Never used: function 0. It gives the number of entities [S2], but its reply also holds
   the unit ID and the model IDs ([capture](captures/logitech-pro-x-superlight-2.md), "Sleep
   and wake") [S9].
+- MyGearPanel asks entity 0, 1, ... for the first main program. The error
+  `0x02` from the second entity on, or four entities without one, ends the search and no
+  version is shown. Every other error, such as "busy", fails the read.
 - Source: [S2]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Firmware
   versions" (entity 0 is the bootloader `BL1`, entity 1 the main program `MPM`).
 
@@ -466,8 +469,10 @@ itself: `10 ff 81 f1 0n 00 00`. The reply is short too and echoes the sub-regist
 | `2` | build, high byte | build, low byte |
 
 The digits are read as hexadecimal, as for the mouse: `07 02` and `00 11` are 7.2.11, the
-version that G HUB shows. On other receivers it may show another number, so this is known for
-`046D:C54D` only. Source: [S2]. Confirmed:
+version that G HUB shows. Not tried by us on other receivers, so MyGearPanel reads
+it only from `046D:C54D`, while the mouse uses it. An error does not name the sub-register, so
+after an error it is asked once more ("Decisions"). If the receiver answers with an error
+again, or not in time, only the version of the mouse is shown. Source: [S2]. Confirmed:
 [capture](captures/logitech-pro-x-superlight-2.md), "Firmware versions".
 
 ### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
@@ -590,7 +595,7 @@ known yet).
 | ----- | -- | ---- | ----- | --- | -------- |
 | `0x00` | `0x0000` | Root [S12] | | 2 | used |
 | `0x01` | `0x0001` | Feature set [S12] | | 2 | used |
-| `0x02` | `0x0003` | Device information [S12] | | 7 | internal |
+| `0x02` | `0x0003` | Device information [S12] | | 7 | used (firmware version) |
 | `0x03` | `0x0005` | Device name and type [S12] | | 5 | used (name) |
 | `0x04` | `0x1D4B` | Wireless device status [S12] | | 0 | used (reconnect event) |
 | `0x05` | `0x0020` | Config change [S12] | | 0 | internal |
@@ -685,10 +690,10 @@ the Battery tab shows only what it measured itself.
   without a row is shown as untested, with its own product ID and the
   name it gives itself through 0x0005; if that name cannot be read, it
   keeps the generic name and still works.
-- **Pairing reads next to other programs.** G HUB may read the same
-  register at the same time. A pairing reply counts only with our
-  sub-register; an error does not name it, so after an error the slot is
-  asked once more before it counts as empty.
+- **Receiver registers next to other programs.** G HUB may read the same
+  register at the same time. A reply counts only with our sub-register; an
+  error does not name it, so after an error the register is asked once more
+  before the slot counts as empty or the firmware version as not told.
 - **Discovery cost.** Every Logitech interface with an `FF00` usage
   `0x0002` collection that does not answer the ping costs one request
   timeout (1 s) during discovery.
@@ -696,8 +701,8 @@ the Battery tab shows only what it measured itself.
   request only after more than the request timeout of 1 s (1.3 s seen at an
   app start, up to 1.8 s for a change [S9], over the receiver; the next request is
   answered within about 10 ms). That connect fails
-  with a timeout; the app tries again. The requests of a change (and of the
-  switch to host mode) wait up to 2.5 s.
+  with a timeout; the app tries again. The requests of a change, of the
+  switch to host mode and for the firmware version of the mouse wait up to 2.5 s.
 - **Mouse asleep at discovery.** A paired mouse whose connect fails with
   the HID++ 1.0 error `0x08` "unknown device" (asleep, off, on the cable)
   is returned as a waiting device: it keeps the receiver open, sends

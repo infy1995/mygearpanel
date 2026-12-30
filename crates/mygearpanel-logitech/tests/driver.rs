@@ -12,8 +12,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Connection, Device, DeviceEvent, Dpi, Error, LiftOff, PollingRate, Result,
-    ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode, Transport, WaitHandle,
+    Battery, Connection, Device, DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, LiftOff,
+    PollingRate, Result, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode, Transport,
+    WaitHandle,
 };
 use mygearpanel_logitech::{
     LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
@@ -124,6 +125,8 @@ struct Script {
     replies: VecDeque<Vec<u8>>,
     /// How long each read was willing to wait.
     timeouts: Vec<Duration>,
+    /// What a read fails with when no reply is left; a time-out if it is not set.
+    end: Option<fn() -> Error>,
 }
 
 /// A transport that answers reads from a queue and times out when it is empty.
@@ -174,7 +177,8 @@ impl Transport for ScriptedTransport {
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
         let mut script = self.0.borrow_mut();
         script.timeouts.push(timeout);
-        let report = script.replies.pop_front().ok_or(Error::Timeout)?;
+        let end = script.end.unwrap_or(|| Error::Timeout);
+        let report = script.replies.pop_front().ok_or_else(end)?;
         let id = script.last_id.unwrap_or(RECORDED_ID);
         let report = with_software_id(&report, RECORDED_ID, id);
         buf[..report.len()].copy_from_slice(&report);
@@ -1566,6 +1570,309 @@ fn a_waiting_mouse_reports_connected_on_link_up() {
     let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
 
     assert_eq!(event, Some(DeviceEvent::Connected));
+}
+
+// Built here: getFeature 0x0003 answered with the index of the feature table (logitech.md,
+// "Features of the PRO X Superlight 2").
+const FEATURE_INFORMATION: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x02];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Firmware versions
+// The later bytes of the replies are not in the capture and are zero here.
+const BOOTLOADER: [u8; 12] = [
+    0x11, 0x01, 0x02, 0x1a, 0x01, 0x42, 0x4c, 0x31, 0x71, 0x00, 0x00, 0x12,
+];
+const MAIN_PROGRAM: [u8; 12] = [
+    0x11, 0x01, 0x02, 0x1a, 0x00, 0x4d, 0x50, 0x4d, 0x32, 0x05, 0x00, 0x29,
+];
+const RECEIVER_VERSION: [u8; 7] = [0x10, 0xff, 0x81, 0xf1, 0x01, 0x07, 0x02];
+const RECEIVER_BUILD: [u8; 7] = [0x10, 0xff, 0x81, 0xf1, 0x02, 0x00, 0x11];
+// Built here: the HID++ 2.0 error "invalid argument" for an entity that is not there.
+const NO_ENTITY: [u8; 6] = [0x11, 0x01, 0xff, 0x02, 0x1a, 0x02];
+
+// A mouse found behind the receiver `product_id`, and how many requests that took.
+fn found_behind(product_id: u16) -> (LogitechMouse<ScriptedTransport>, ScriptedTransport, usize) {
+    let transport = ScriptedTransport::default();
+    transport.push_short(&RECEIVER_PING_ERROR);
+    transport.push(&PAIRING_SLOT_1);
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
+    push_empty_slots(&transport, 2);
+    let mouse = find_mice(product_id, opener(&transport)).remove(0);
+    let sent = transport.written_count();
+    (mouse, transport, sent)
+}
+
+fn version(part: FirmwarePart, version: &str) -> FirmwareVersion {
+    FirmwareVersion {
+        part,
+        version: version.to_owned(),
+    }
+}
+
+// The requests for the version of the main program of `device`.
+fn firmware_requests(device: u8) -> Vec<Vec<u8>> {
+    vec![
+        long(&[0x11, device, 0x00, 0x0a, 0x00, 0x03]),
+        long(&[0x11, device, 0x02, 0x1a, 0x00]),
+        long(&[0x11, device, 0x02, 0x1a, 0x01]),
+    ]
+}
+
+#[test]
+fn firmware_of_the_mouse_and_its_receiver_are_the_recorded_versions() {
+    let (mut mouse, transport, sent) = found_behind(RECEIVER_PID);
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(reply);
+    }
+    transport.push_short(&RECEIVER_VERSION);
+    transport.push_short(&RECEIVER_BUILD);
+
+    let firmware = mouse.firmware().unwrap();
+
+    assert!(mouse.tells_firmware());
+    assert_eq!(
+        firmware,
+        [
+            version(FirmwarePart::Device, "32.5.29"),
+            version(FirmwarePart::Receiver, "7.2.11"),
+        ]
+    );
+    // Function 0 of 0x0003, which tells the unit ID, is not among them.
+    let mut requests = firmware_requests(RECEIVER_SLOT);
+    requests.push(vec![0x10, 0xff, 0x81, 0xf1, 0x01, 0x00, 0x00]);
+    requests.push(vec![0x10, 0xff, 0x81, 0xf1, 0x02, 0x00, 0x00]);
+    assert_eq!(transport.written()[sent..], requests);
+}
+
+#[test]
+fn firmware_over_the_cable_is_that_of_the_mouse_alone() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    let sent = transport.written_count();
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(&on(CABLE, reply));
+    }
+
+    let firmware = mouse.firmware().unwrap();
+
+    assert_eq!(firmware, [version(FirmwarePart::Device, "32.5.29")]);
+    assert_eq!(transport.written()[sent..], firmware_requests(CABLE));
+}
+
+#[test]
+fn firmware_of_an_unknown_receiver_is_not_asked_for() {
+    let (mut mouse, transport, sent) = found_behind(0xC547);
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(reply);
+    }
+
+    let firmware = mouse.firmware().unwrap();
+
+    assert_eq!(firmware, [version(FirmwarePart::Device, "32.5.29")]);
+    assert_eq!(
+        transport.written()[sent..],
+        firmware_requests(RECEIVER_SLOT)
+    );
+}
+
+// Queues the replies of the mouse up to its main program.
+fn push_mouse_firmware(transport: &ScriptedTransport) {
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(reply);
+    }
+}
+
+// Built here: the HID++ 1.0 error `code` for the firmware register of the receiver.
+fn register_error(code: u8) -> [u8; 7] {
+    [0x10, 0xff, 0x8f, 0x81, 0xf1, code, 0x00]
+}
+
+#[test]
+fn firmware_with_a_receiver_that_refuses_twice_is_that_of_the_mouse_alone() {
+    // Also "unknown device" (0x08), which means a missing mouse only when it answers for
+    // the mouse.
+    for code in [0x01, 0x02, 0x08] {
+        let (mut mouse, transport, sent) = found_behind(RECEIVER_PID);
+        push_mouse_firmware(&transport);
+        transport.push_short(&register_error(code));
+        transport.push_short(&register_error(code));
+
+        let firmware = mouse.firmware().unwrap();
+
+        assert_eq!(firmware, [version(FirmwarePart::Device, "32.5.29")]);
+        assert_eq!(transport.written_count(), sent + 5);
+    }
+}
+
+#[test]
+fn firmware_of_the_receiver_is_asked_again_after_an_error() {
+    let (mut mouse, transport, _) = found_behind(RECEIVER_PID);
+    push_mouse_firmware(&transport);
+    for reply in [
+        register_error(0x02),
+        RECEIVER_VERSION,
+        register_error(0x02),
+        RECEIVER_BUILD,
+    ] {
+        transport.push_short(&reply);
+    }
+
+    let firmware = mouse.firmware().unwrap();
+
+    assert_eq!(firmware[1..], [version(FirmwarePart::Receiver, "7.2.11")]);
+}
+
+#[test]
+fn firmware_with_a_silent_receiver_is_that_of_the_mouse_alone() {
+    for receiver in [&[][..], &[RECEIVER_VERSION]] {
+        let (mut mouse, transport, sent) = found_behind(RECEIVER_PID);
+        push_mouse_firmware(&transport);
+        for reply in receiver {
+            transport.push_short(reply);
+        }
+
+        let firmware = mouse.firmware().unwrap();
+
+        assert_eq!(firmware, [version(FirmwarePart::Device, "32.5.29")]);
+        // A silent receiver is not asked again.
+        assert_eq!(transport.written_count(), sent + 4 + receiver.len());
+    }
+}
+
+#[test]
+fn firmware_with_a_receiver_that_is_gone_or_broken_is_an_error() {
+    let ends: [fn() -> Error; 2] = [
+        || Error::Disconnected,
+        || Error::Transport {
+            message: "broken".to_owned(),
+        },
+    ];
+    for end in ends {
+        let (mut mouse, transport, _) = found_behind(RECEIVER_PID);
+        push_mouse_firmware(&transport);
+        transport.0.borrow_mut().end = Some(end);
+
+        let error = mouse.firmware().unwrap_err();
+
+        assert_eq!(error.to_string(), end().to_string());
+    }
+}
+
+#[test]
+fn firmware_of_a_silent_mouse_is_a_timeout() {
+    let (mut mouse, _transport, _) = found_behind(RECEIVER_PID);
+
+    let result = mouse.firmware();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+}
+
+#[test]
+fn firmware_search_that_fails_otherwise_than_by_a_refused_entity_is_an_error() {
+    // Built here: "busy", and the HID++ 1.0 error with the same code as "invalid argument".
+    for error in [
+        [0x11, 0x01, 0xff, 0x02, 0x1a, 0x08],
+        [0x11, 0x01, 0x8f, 0x02, 0x1a, 0x02],
+    ] {
+        let (mut mouse, transport) = connect_cable().unwrap();
+        for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &error] {
+            transport.push(&on(CABLE, reply));
+        }
+
+        let result = mouse.firmware();
+
+        assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+    }
+}
+
+#[test]
+fn firmware_of_a_mouse_that_tells_only_its_bootloader_is_not_known() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &NO_ENTITY] {
+        transport.push(&on(CABLE, reply));
+    }
+
+    assert_eq!(mouse.firmware().unwrap(), []);
+}
+
+#[test]
+fn firmware_search_ends_after_four_entities() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    let sent = transport.written_count();
+    transport.push(&on(CABLE, &FEATURE_INFORMATION));
+    for _ in 0..8 {
+        transport.push(&on(CABLE, &BOOTLOADER));
+    }
+
+    assert_eq!(mouse.firmware().unwrap(), []);
+    assert_eq!(transport.written_count(), sent + 5);
+}
+
+#[test]
+fn firmware_whose_first_entity_is_refused_is_a_protocol_error() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    transport.push(&on(CABLE, &FEATURE_INFORMATION));
+    transport.push(&on(CABLE, &NO_ENTITY));
+
+    let result = mouse.firmware();
+
+    assert!(matches!(result, Err(Error::Protocol { .. })));
+}
+
+#[test]
+fn firmware_of_a_mouse_without_the_feature_is_not_known() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    let sent = transport.written_count();
+    transport.push(&on(CABLE, &FEATURE_MISSING));
+
+    assert_eq!(mouse.firmware().unwrap(), []);
+    assert_eq!(transport.written_count(), sent + 1);
+}
+
+#[test]
+fn firmware_of_a_rested_mouse_waits_up_to_2500_ms_and_the_receiver_one_second() {
+    let (mut mouse, transport, _) = found_behind(RECEIVER_PID);
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(reply);
+    }
+    transport.push_short(&RECEIVER_VERSION);
+    transport.push_short(&RECEIVER_BUILD);
+    transport.take_timeouts();
+
+    mouse.firmware().unwrap();
+
+    let timeouts = transport.take_timeouts();
+    assert_eq!(timeouts.len(), 5);
+    assert!(
+        all_wait_up_to(&timeouts[..3], Duration::from_millis(2500))
+            && all_wait_up_to(&timeouts[3..], Duration::from_secs(1)),
+        "{timeouts:?}"
+    );
+}
+
+#[test]
+fn notification_during_the_read_of_the_receiver_is_kept() {
+    let (mut mouse, transport, _) = found_behind(RECEIVER_PID);
+    for reply in [&FEATURE_INFORMATION[..], &BOOTLOADER, &MAIN_PROGRAM] {
+        transport.push(reply);
+    }
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Sleep and wake, mouse fell asleep
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    transport.push_short(&RECEIVER_VERSION);
+    transport.push_short(&RECEIVER_BUILD);
+
+    let firmware = mouse.firmware().unwrap();
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    assert_eq!(firmware.len(), 2);
+    assert_eq!(event, Some(DeviceEvent::Disconnected));
+}
+
+#[test]
+fn a_waiting_mouse_tells_its_firmware_later_and_is_sent_nothing() {
+    let (mut mouse, transport) = waiting_mouse();
+
+    assert!(mouse.tells_firmware());
+    assert_eq!(mouse.firmware().unwrap(), []);
+    assert_eq!(transport.written_count(), 0);
 }
 
 #[test]

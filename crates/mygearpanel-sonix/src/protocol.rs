@@ -327,13 +327,22 @@ pub const fn decode_status(report: &[u8]) -> Option<Status> {
 /// battery level is above 100%.
 // [6..8] product ID (little endian)  [17] battery in percent  [18] 1 charging
 pub fn decode_info(contents: &[u8]) -> Result<Info> {
-    let contents = contents
-        .first_chunk::<INFO_START_LEN>()
-        .ok_or_else(|| protocol_error(format!("device info has only {} bytes", contents.len())))?;
+    let contents = info_start(contents)?;
     Ok(Info {
         product_id: u16::from_le_bytes([contents[6], contents[7]]),
         battery: Battery::new(contents[17], contents[18] == 1)?,
     })
+}
+
+/// Returns the firmware version in the contents of [`Block::Info`].
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if `contents` is shorter than a packet.
+// [8..10] version (little endian), its digits read as hexadecimal
+pub fn decode_firmware_version(contents: &[u8]) -> Result<String> {
+    let contents = info_start(contents)?;
+    Ok(format!("{:x}.{:02x}", contents[9], contents[8]))
 }
 
 /// Returns the sleep time in the contents of [`Block::Settings`].
@@ -442,6 +451,13 @@ fn check_offset(link: Link, block: Block, offset: usize) -> Result<()> {
             "no packet of block {block:?} starts at {offset}"
         )))
     }
+}
+
+/// Returns the start of the contents of [`Block::Info`].
+fn info_start(contents: &[u8]) -> Result<&[u8; INFO_START_LEN]> {
+    contents
+        .first_chunk()
+        .ok_or_else(|| protocol_error(format!("device info has only {} bytes", contents.len())))
 }
 
 /// Checks that `contents` is as long as the whole `block`.
@@ -985,6 +1001,21 @@ mod tests {
         assert_eq!(receiver.battery, Battery::new(35, false).unwrap());
         assert_eq!(cable.product_id, 0x80CC);
         assert_eq!(cable.battery, Battery::new(31, true).unwrap());
+    }
+
+    #[test]
+    fn decode_firmware_version_reads_hexadecimal_digits() {
+        for contents in [&RECEIVER_INFO, &CABLE_INFO] {
+            assert_eq!(decode_firmware_version(contents).unwrap(), "1.25");
+        }
+        // Built here: the second part keeps both of its digits.
+        let mut contents = RECEIVER_INFO;
+        contents[8..10].copy_from_slice(&[0x05, 0x1A]);
+        assert_eq!(decode_firmware_version(&contents).unwrap(), "1a.05");
+        assert!(matches!(
+            decode_firmware_version(&RECEIVER_INFO[..23]),
+            Err(Error::Protocol { .. })
+        ));
     }
 
     #[test]

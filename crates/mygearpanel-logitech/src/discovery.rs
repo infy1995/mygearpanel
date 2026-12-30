@@ -9,7 +9,8 @@ use std::ops::RangeInclusive;
 use mygearpanel_core::{Connection, Error, Result, Transport};
 
 use crate::driver::{
-    FEATURE_ROOT_INDEX, LogitechMouse, REQUEST_TIMEOUT, exchange, exchange_report, is_unsupported,
+    FEATURE_ROOT_INDEX, LogitechMouse, REGISTER_ATTEMPTS, REQUEST_TIMEOUT, exchange,
+    exchange_report, is_unsupported,
 };
 use crate::models::model_for;
 use crate::protocol::{
@@ -23,9 +24,6 @@ const RECEIVER_OR_CABLE: u8 = 0xFF;
 const RECEIVER_SLOTS: RangeInclusive<u8> = 1..=6;
 /// Root getProtocolVersion, the ping.
 const ROOT_PING: u8 = 1;
-/// Times a slot's pairing information is asked for before the slot is
-/// taken as empty (logitech.md, "Decisions").
-const PAIRING_ATTEMPTS: usize = 2;
 /// Byte the device echoes in its ping reply.
 const PING_ECHO: u8 = 0x5A;
 
@@ -146,6 +144,7 @@ pub fn find_mice_noting<T: Transport>(
                             Connection::Wireless,
                         )
                     })
+                    .map(|mouse| mouse.behind_receiver(product_id))
                     .inspect_err(|error| {
                         failed(
                             &format!("connect of slot {slot}"),
@@ -172,7 +171,7 @@ pub fn find_mice_noting<T: Transport>(
 /// empty.
 fn paired_wireless_pid<T: Transport>(transport: &mut T, slot: u8) -> Result<Option<u16>> {
     let request = encode_pairing_information(slot);
-    for _ in 0..PAIRING_ATTEMPTS {
+    for _ in 0..REGISTER_ATTEMPTS {
         let answer = exchange_report(
             transport,
             &request,

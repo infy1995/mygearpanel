@@ -90,14 +90,17 @@ a part of the lighting block, see below [C].
 | ------ | ------- | -------- |
 | `4..5` | vendor ID, little endian | `0x0C45` |
 | `6..7` | product ID of the keyboard, little endian | `0x80CC` on both connections |
-| `8..9` | not known; the configurator calls it the firmware version | `25 01` |
+| `8..9` | firmware version (**single source** [S1]), little endian, its digits read as hexadecimal: high byte, dot, low byte | `25 01` = 1.25 |
 | `16` | place of the switch | `0` cable, `2` receiver |
 | `17` | battery in percent; `0` for a few seconds after the switch moves from Bluetooth to 2.4 GHz [O] | `0x23` = 35 |
 | `18` | charging | `1` on the cable, `0` on the battery |
 | `33` | highest profile | `0`: no profiles in the keyboard |
 
-Source: meanings [S1], values [C]. On the receiver the bytes `40..47` repeat
-`16..23`; on the cable they are zero. The driver reads only the first packet, in one request.
+Source: meanings [S1], values [C]. That `8..9` is the firmware version is said
+only by the configurator [S1]; the export that names the version 1.25 of our keyboard comes
+from the same tool. On the receiver the bytes `40..47` repeat `16..23`; on the cable they
+are zero. The driver reads only the first packet, in one request, and keeps the version that
+it read on connect.
 
 ### Settings
 

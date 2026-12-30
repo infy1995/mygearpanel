@@ -11,6 +11,7 @@
 //! - [`KeyColors`]: the colors of single keys that a keyboard stores,
 //! - [`KeyPairs`]: the pairs of keys that cancel each other, which a keyboard stores,
 //! - [`StoredKeys`]: what single keys do, which a keyboard stores,
+//! - [`FirmwareVersion`]: the version of the firmware that a device tells,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
 //!   and its keys where it hands them over,
@@ -35,6 +36,7 @@ mod capabilities;
 mod control;
 mod device;
 mod error;
+mod firmware;
 mod headset;
 mod key_colors;
 mod key_macros;
@@ -56,6 +58,7 @@ pub use device::{
     AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, TableOutcome,
 };
 pub use error::{Error, Result};
+pub use firmware::{FirmwarePart, FirmwareVersion};
 pub use headset::{
     AutoShutOff, Band, BluetoothCallAttenuation, ButtonFunction, Equalizer, Gain, GamePreset,
     HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset,

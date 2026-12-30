@@ -195,6 +195,11 @@ it until it answers, and one without is looked for again.
 If the driver sees a reply after it gave up a request, it reports `DeviceEvent::Heard`: the
 device is awake.
 
+A device whose firmware version can be read (never written) returns `true` from
+`Device::tells_firmware`, also while it waits, and the version from `Device::firmware`, as the
+vendor's app writes it. A receiver has a version of its own (`FirmwarePart::Receiver`). A device
+whose answer is not understood tells none.
+
 If a change of the first kind can overwrite something that the user cannot easily
 set again, return it from `Device::backup` (and `true` from `Device::has_backup`): the
 app saves it to a file before the first change. Write into the protocol notes what is

@@ -10,7 +10,7 @@ Raw bytes recorded from one real ALU104 Onionite wireless. Meaning and sources:
 - Tool: `mygearpanel-cli hid send` and `mygearpanel-cli hid listen`
 - Connection: receiver (`0C45:FEFE`, `FF60:0061`) and cable (`0C45:80CC`,
   `FF68:0061`); status collection `FFFF:0001`
-- Firmware: not known; device info bytes 8 and 9 are `25 01`
+- Firmware: 1.25 (device info bytes 8 and 9 are `25 01`)
 - Software running alongside: none that talks to the keyboard, except where noted
 - Requests sent: reads, and the writes marked as such, each restored afterwards except the color of the light, which could not be read
 - Left out: serial numbers and Bluetooth addresses were not read; the macros that were stored are not shown here

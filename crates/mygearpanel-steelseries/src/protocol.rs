@@ -27,6 +27,13 @@ pub const DIRECT_LIGHTING_COMMAND: u8 = 0x3A;
 /// Command byte for clearing the direct RGB override and returning to onboard lighting.
 pub const ONBOARD_LIGHTING_COMMAND: u8 = 0x3B;
 
+/// Command byte for reading the firmware version of a keyboard.
+pub const FIRMWARE_VERSION_COMMAND: u8 = 0x90;
+
+/// Total length of a Windows HID input report, or output report for the firmware version,
+/// of a keyboard.
+pub const KEYBOARD_REPORT_LEN: usize = 65;
+
 /// Total length of the Windows HID feature report for direct RGB lighting.
 pub const DIRECT_LIGHTING_REPORT_LEN: usize = 643;
 
@@ -291,6 +298,29 @@ pub const fn encode_onboard_lighting() -> [u8; ONBOARD_LIGHTING_REPORT_LEN] {
     report[0] = OLED_REPORT_ID;
     report[1] = ONBOARD_LIGHTING_COMMAND;
     report
+}
+
+/// Builds the 65-byte HID output report that asks a keyboard for its firmware version.
+// [0] report id 0x00  [1] command 0x90  [2..65] 0x00
+#[must_use]
+pub const fn encode_firmware_version_request() -> [u8; KEYBOARD_REPORT_LEN] {
+    let mut report = [0_u8; KEYBOARD_REPORT_LEN];
+    report[0] = OLED_REPORT_ID;
+    report[1] = FIRMWARE_VERSION_COMMAND;
+    report
+}
+
+/// Returns the firmware version in a report of a keyboard, or `None` if it is another
+/// report: the reply does not name its command, so only its contents tell it.
+// [0] report id 0x00  [1..] ASCII numbers with dots between them, zero padded
+#[must_use]
+pub fn decode_firmware_version(report: &[u8]) -> Option<String> {
+    let (&OLED_REPORT_ID, text) = report.split_first()? else {
+        return None;
+    };
+    let text = std::str::from_utf8(text).ok()?.trim_end_matches('\0');
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (text.contains('.') && text.split('.').all(is_number)).then(|| text.to_owned())
 }
 
 /// Builds the 65-byte HID output report that queries the Arctis Nova 7 status (`0xB0`).
@@ -1015,6 +1045,38 @@ mod tests {
 
     use super::*;
     use crate::models::MODELS;
+
+    #[test]
+    fn decode_firmware_version_takes_only_numbers_with_dots_up_to_the_zeros() {
+        let report = |text: &[u8]| {
+            let mut report = [0_u8; KEYBOARD_REPORT_LEN];
+            report[1..=text.len()].copy_from_slice(text);
+            report
+        };
+
+        // capture: docs/protocols/captures/steelseries-apex-pro.md, Firmware version (0x90)
+        let version = decode_firmware_version(&report(b"4.16.8"));
+
+        assert_eq!(version.as_deref(), Some("4.16.8"));
+        // Built here.
+        for other in [
+            &b""[..],
+            b"4",
+            b"4.",
+            b".",
+            b"4..8",
+            b"4.16.8 ",
+            b"v4.16.8",
+            b"4.16\0.8",
+            b"4.16.\xff",
+        ] {
+            assert_eq!(decode_firmware_version(&report(other)), None, "{other:?}");
+        }
+        let mut other_id = report(b"4.16.8");
+        other_id[0] = 0x01;
+        assert_eq!(decode_firmware_version(&other_id), None);
+        assert_eq!(decode_firmware_version(&[]), None);
+    }
 
     #[test]
     fn encode_oled_frame_matches_captured_test_pattern() {

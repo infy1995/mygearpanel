@@ -33,7 +33,8 @@ pub use models::{
     model_for_bluetooth, model_for_receiver,
 };
 pub use protocol::{
-    Block, Info, Reply, Status, debounce_level, decode_info, decode_reply, decode_status,
-    encode_read, encode_write, sleep_minutes, with_debounce_level, with_sleep_minutes,
+    Block, Info, Reply, Status, debounce_level, decode_firmware_version, decode_info, decode_reply,
+    decode_status, encode_read, encode_write, sleep_minutes, with_debounce_level,
+    with_sleep_minutes,
 };
 pub use stored_keys::ONIONITE_KEYS;

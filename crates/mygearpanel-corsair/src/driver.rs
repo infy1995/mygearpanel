@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Battery, BrightnessControl, Capabilities, ComputerControl, Connection, ControlCapabilities,
-    Device, DeviceEvent, DeviceInfo, Error, InputEvent, KeyboardLayout, LightFrame,
-    LightingCapabilities, PartId, PartKind, PollingRate, Result, Setting, SettingKind, Shortcut,
-    Transport, WaitHandle,
+    Device, DeviceEvent, DeviceInfo, Error, FirmwarePart, FirmwareVersion, InputEvent,
+    KeyboardLayout, LightFrame, LightingCapabilities, PartId, PartKind, PollingRate, Result,
+    Setting, SettingKind, Shortcut, Transport, WaitHandle,
 };
 
 use crate::events::{BUTTONS, EVENT_LEN, KeyboardEvent, decode_event};
@@ -17,9 +17,10 @@ use crate::lighting::{encode_close_lighting, encode_frame, encode_open_lighting}
 use crate::models::Model;
 use crate::protocol::{
     Controller, Property, REPORT_LEN, decode_accepted, decode_brightness, decode_controller,
-    decode_polling_rate, decode_property, encode_keep_alive, encode_read_property,
-    encode_set_brightness, encode_set_controller, encode_set_locked_shortcuts,
-    encode_set_polling_rate, encode_set_shortcut_lock, is_reply_to, shortcut_bits,
+    decode_firmware_version, decode_polling_rate, decode_property, encode_keep_alive,
+    encode_read_property, encode_set_brightness, encode_set_controller,
+    encode_set_locked_shortcuts, encode_set_polling_rate, encode_set_shortcut_lock, is_reply_to,
+    shortcut_bits,
 };
 
 /// Longest wait for a reply. The recorded keyboard answered within 31 ms.
@@ -495,6 +496,18 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
 
     fn battery(&mut self) -> Result<Option<Battery>> {
         Ok(None)
+    }
+
+    fn tells_firmware(&self) -> bool {
+        true
+    }
+
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        let version = decode_firmware_version(self.property(Property::FirmwareVersion)?);
+        Ok(vec![FirmwareVersion {
+            part: FirmwarePart::Device,
+            version,
+        }])
     }
 
     /// The control collection only sends replies, also those to other
