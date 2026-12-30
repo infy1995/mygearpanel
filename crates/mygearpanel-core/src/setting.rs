@@ -167,6 +167,160 @@ impl FromStr for LiftOff {
     }
 }
 
+/// How a mouse adapts to the surface it moves on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SurfaceMode {
+    /// The mouse decides itself.
+    Auto,
+    /// For mouse pads made for games.
+    Gaming,
+    /// For every other surface.
+    Standard,
+}
+
+impl fmt::Display for SurfaceMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Auto => "auto",
+            Self::Gaming => "gaming",
+            Self::Standard => "standard",
+        };
+        f.write_str(name)
+    }
+}
+
+impl FromStr for SurfaceMode {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "auto" => Ok(Self::Auto),
+            "gaming" => Ok(Self::Gaming),
+            "standard" => Ok(Self::Standard),
+            other => Err(Error::InvalidValue {
+                setting: SettingKind::Surface,
+                reason: format!("{other:?} is not auto, gaming or standard"),
+            }),
+        }
+    }
+}
+
+/// How the main buttons of a mouse notice a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwitchMode {
+    /// With the mechanical and the optical part of the switch.
+    Hybrid,
+    /// With the optical part alone.
+    Optical,
+}
+
+impl fmt::Display for SwitchMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Hybrid => "hybrid",
+            Self::Optical => "optical",
+        };
+        f.write_str(name)
+    }
+}
+
+impl FromStr for SwitchMode {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "hybrid" => Ok(Self::Hybrid),
+            "optical" => Ok(Self::Optical),
+            other => Err(Error::InvalidValue {
+                setting: SettingKind::Switches,
+                reason: format!("{other:?} is not hybrid or optical"),
+            }),
+        }
+    }
+}
+
+/// The filter for a single scroll step: the first step of the wheel counts only if a
+/// second one follows within this time. Off, or [`ScrollGuard::MIN_MS`]..=
+/// [`ScrollGuard::MAX_MS`] milliseconds in steps of [`ScrollGuard::STEP_MS`].
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::ScrollGuard;
+///
+/// assert_eq!(ScrollGuard::after_ms(300)?.ms(), Some(300));
+/// assert_eq!(ScrollGuard::OFF.ms(), None);
+/// assert!(ScrollGuard::after_ms(305).is_err());
+/// # Ok::<(), mygearpanel_core::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScrollGuard(Option<u16>);
+
+impl ScrollGuard {
+    /// Every scroll step counts.
+    pub const OFF: Self = Self(None);
+    /// The shortest time accepted, in milliseconds.
+    pub const MIN_MS: u16 = 100;
+    /// The longest time accepted, in milliseconds.
+    pub const MAX_MS: u16 = 1000;
+    /// The distance between two times, in milliseconds.
+    pub const STEP_MS: u16 = 10;
+    /// The time to offer when no other one is known (100 ms).
+    pub const DEFAULT: Self = Self(Some(Self::MIN_MS));
+
+    /// Creates the filter that waits `ms` milliseconds for the second step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`] if `ms` is outside
+    /// [`ScrollGuard::MIN_MS`]..=[`ScrollGuard::MAX_MS`] or between two steps.
+    pub fn after_ms(ms: u16) -> Result<Self> {
+        if (Self::MIN_MS..=Self::MAX_MS).contains(&ms) && ms.is_multiple_of(Self::STEP_MS) {
+            Ok(Self(Some(ms)))
+        } else {
+            Err(Error::InvalidValue {
+                setting: SettingKind::ScrollGuard,
+                reason: format!(
+                    "{ms} is not in {}..={} in steps of {}",
+                    Self::MIN_MS,
+                    Self::MAX_MS,
+                    Self::STEP_MS
+                ),
+            })
+        }
+    }
+
+    /// Returns the time in milliseconds, or `None` for [`ScrollGuard::OFF`].
+    #[must_use]
+    pub const fn ms(self) -> Option<u16> {
+        self.0
+    }
+}
+
+impl fmt::Display for ScrollGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(ms) => ms.fmt(f),
+            None => f.write_str("off"),
+        }
+    }
+}
+
+impl FromStr for ScrollGuard {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        if text == "off" {
+            return Ok(Self::OFF);
+        }
+        let ms = text.parse().map_err(|_| Error::InvalidValue {
+            setting: SettingKind::ScrollGuard,
+            reason: format!("{text:?} is not off or a number of milliseconds"),
+        })?;
+        Self::after_ms(ms)
+    }
+}
+
 /// A 24-bit RGB color (red, green, blue).
 ///
 /// # Examples
@@ -526,6 +680,12 @@ pub enum Setting {
     PollingRate(PollingRate),
     /// Lift-off distance.
     LiftOff(LiftOff),
+    /// How a mouse adapts to the surface.
+    Surface(SurfaceMode),
+    /// How the main buttons of a mouse notice a click.
+    Switches(SwitchMode),
+    /// The filter for a single scroll step.
+    ScrollGuard(ScrollGuard),
     /// Lighting mode or static color.
     Lighting(Lighting),
     /// Lighting brightness.
@@ -549,6 +709,9 @@ impl Setting {
             Self::DpiXy { .. } => SettingKind::DpiXy,
             Self::PollingRate(_) => SettingKind::PollingRate,
             Self::LiftOff(_) => SettingKind::LiftOff,
+            Self::Surface(_) => SettingKind::Surface,
+            Self::Switches(_) => SettingKind::Switches,
+            Self::ScrollGuard(_) => SettingKind::ScrollGuard,
             Self::Lighting(_) => SettingKind::Lighting,
             Self::Brightness(_) => SettingKind::Brightness,
             Self::Sleep(_) => SettingKind::Sleep,
@@ -571,6 +734,12 @@ pub enum SettingKind {
     PollingRate,
     /// See [`Setting::LiftOff`].
     LiftOff,
+    /// See [`Setting::Surface`].
+    Surface,
+    /// See [`Setting::Switches`].
+    Switches,
+    /// See [`Setting::ScrollGuard`].
+    ScrollGuard,
     /// See [`Setting::Lighting`].
     Lighting,
     /// See [`Setting::Brightness`].
@@ -592,6 +761,9 @@ impl fmt::Display for SettingKind {
             Self::DpiXy => "DPI (X/Y)",
             Self::PollingRate => "polling rate",
             Self::LiftOff => "lift-off distance",
+            Self::Surface => "surface mode",
+            Self::Switches => "switch mode",
+            Self::ScrollGuard => "single scroll step filter",
             Self::Lighting => "lighting",
             Self::Brightness => "brightness",
             Self::Sleep => "sleep time",
@@ -683,6 +855,70 @@ mod tests {
     }
 
     #[test]
+    fn surface_and_switch_mode_are_read_as_they_are_written() {
+        for (text, expected) in [
+            ("auto", SurfaceMode::Auto),
+            ("gaming", SurfaceMode::Gaming),
+            ("standard", SurfaceMode::Standard),
+        ] {
+            assert_eq!(text.parse::<SurfaceMode>().unwrap(), expected);
+            assert_eq!(expected.to_string(), text);
+        }
+        for (text, expected) in [
+            ("hybrid", SwitchMode::Hybrid),
+            ("optical", SwitchMode::Optical),
+        ] {
+            assert_eq!(text.parse::<SwitchMode>().unwrap(), expected);
+            assert_eq!(expected.to_string(), text);
+        }
+        assert!(matches!(
+            "on".parse::<SurfaceMode>(),
+            Err(Error::InvalidValue {
+                setting: SettingKind::Surface,
+                ..
+            })
+        ));
+        assert!(matches!(
+            "mechanical".parse::<SwitchMode>(),
+            Err(Error::InvalidValue {
+                setting: SettingKind::Switches,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn scroll_guard_accepts_100_to_1000_in_steps_of_10() {
+        for ms in (100..=1000).step_by(10) {
+            let guard = ScrollGuard::after_ms(ms).unwrap();
+
+            assert_eq!(guard.ms(), Some(ms));
+            assert_eq!(guard.to_string().parse::<ScrollGuard>().unwrap(), guard);
+        }
+        for ms in [0, 99, 105, 1010, u16::MAX] {
+            assert!(
+                matches!(
+                    ScrollGuard::after_ms(ms),
+                    Err(Error::InvalidValue {
+                        setting: SettingKind::ScrollGuard,
+                        ..
+                    })
+                ),
+                "{ms}"
+            );
+        }
+    }
+
+    #[test]
+    fn scroll_guard_that_is_off_is_written_as_off() {
+        assert_eq!(ScrollGuard::OFF.to_string(), "off");
+        assert_eq!("off".parse::<ScrollGuard>().unwrap(), ScrollGuard::OFF);
+        for bad in ["", "on", "0", "300 ms", "-100"] {
+            assert!(bad.parse::<ScrollGuard>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn lift_off_parse_unknown_is_error() {
         let result = "tall".parse::<LiftOff>();
 
@@ -699,6 +935,12 @@ mod tests {
     fn setting_kind_display_names_dpi_xy_and_lift_off() {
         assert_eq!(SettingKind::DpiXy.to_string(), "DPI (X/Y)");
         assert_eq!(SettingKind::LiftOff.to_string(), "lift-off distance");
+        assert_eq!(SettingKind::Surface.to_string(), "surface mode");
+        assert_eq!(SettingKind::Switches.to_string(), "switch mode");
+        assert_eq!(
+            SettingKind::ScrollGuard.to_string(),
+            "single scroll step filter"
+        );
         assert_eq!(SettingKind::Lighting.to_string(), "lighting");
         assert_eq!(SettingKind::Brightness.to_string(), "brightness");
         assert_eq!(SettingKind::Sleep.to_string(), "sleep time");
@@ -711,6 +953,18 @@ mod tests {
         let setting = Setting::PollingRate(PollingRate::Hz1000);
 
         assert_eq!(setting.kind(), SettingKind::PollingRate);
+        assert_eq!(
+            Setting::Surface(SurfaceMode::Auto).kind(),
+            SettingKind::Surface
+        );
+        assert_eq!(
+            Setting::Switches(SwitchMode::Optical).kind(),
+            SettingKind::Switches
+        );
+        assert_eq!(
+            Setting::ScrollGuard(ScrollGuard::OFF).kind(),
+            SettingKind::ScrollGuard
+        );
         assert_eq!(
             Setting::Lighting(Lighting::Onboard).kind(),
             SettingKind::Lighting

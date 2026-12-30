@@ -1743,6 +1743,9 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
         Setting::DpiXy { x, y } => (x, y),
         Setting::PollingRate(_)
         | Setting::LiftOff(_)
+        | Setting::Surface(_)
+        | Setting::Switches(_)
+        | Setting::ScrollGuard(_)
         | Setting::Lighting(_)
         | Setting::Brightness(_)
         | Setting::Sleep(_)
@@ -1817,8 +1820,13 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 .retain(|&(key, pending)| key != device || pending.kind() != setting.kind());
             model.pending_headset.push((device, setting));
         }
-        Setting::Dpi(_) | Setting::DpiXy { .. } | Setting::PollingRate(_) | Setting::LiftOff(_) => {
-        }
+        Setting::Dpi(_)
+        | Setting::DpiXy { .. }
+        | Setting::PollingRate(_)
+        | Setting::LiftOff(_)
+        | Setting::Surface(_)
+        | Setting::Switches(_)
+        | Setting::ScrollGuard(_) => {}
     }
     Effect::ApplySetting(device, setting)
 }

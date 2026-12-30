@@ -635,6 +635,11 @@ fn format_setting(setting: Setting) -> String {
         Setting::DpiXy { x, y } => format!("X {x}, Y {y}"),
         Setting::PollingRate(rate) => rate.to_string(),
         Setting::LiftOff(lift_off) => lift_off.to_string(),
+        Setting::Surface(mode) => mode.to_string(),
+        Setting::Switches(mode) => mode.to_string(),
+        Setting::ScrollGuard(guard) => guard
+            .ms()
+            .map_or_else(|| guard.to_string(), |ms| format!("{ms} ms")),
         Setting::Lighting(lighting) => lighting.to_string(),
         Setting::Brightness(brightness) => brightness.to_string(),
         Setting::Sleep(time) => time.to_string(),

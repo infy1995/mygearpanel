@@ -537,7 +537,10 @@ impl<T: Transport> Device for LogitechMouse<T> {
                 self.ensure_host_mode()?;
                 self.set_lift_off(lift_off)
             }
-            Setting::Lighting(_)
+            Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
+            | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
             | Setting::Debounce(_)
@@ -579,7 +582,10 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::LiftOff => Ok(Some(Setting::LiftOff(decode_lift_off(
                 &self.read_dpi()?.params,
             )?))),
-            SettingKind::Lighting
+            SettingKind::Surface
+            | SettingKind::Switches
+            | SettingKind::ScrollGuard
+            | SettingKind::Lighting
             | SettingKind::Brightness
             | SettingKind::Sleep
             | SettingKind::Debounce

@@ -4,7 +4,7 @@
 //! It defines the shared vocabulary every other crate speaks:
 //!
 //! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
-//!   [`LiftOff`], [`Lighting`], [`RgbColor`], [`Brightness`], [`Direction`],
+//!   [`LiftOff`], [`SurfaceMode`], [`SwitchMode`], [`ScrollGuard`], [`Lighting`], [`RgbColor`], [`Brightness`], [`Direction`],
 //!   [`SleepTime`], [`DebounceLevel`]): *what* can be changed on a device,
 //! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
 //!   setting,
@@ -71,8 +71,8 @@ pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };
 pub use setting::{
-    Brightness, DebounceLevel, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor, Setting,
-    SettingKind, SleepTime,
+    Brightness, DebounceLevel, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor,
+    ScrollGuard, Setting, SettingKind, SleepTime, SurfaceMode, SwitchMode,
 };
 pub use stored_keys::{
     KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MediaKey, Modifiers,

@@ -71,6 +71,9 @@ impl<T: Transport> Device for ExampleMouse<T> {
             other @ (Setting::DpiXy { .. }
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
+            | Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
             | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)

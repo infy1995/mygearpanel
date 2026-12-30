@@ -74,7 +74,12 @@ pub(crate) const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str 
 /// Returns the tab that shows the setting `kind`.
 pub(crate) const fn tab_of(kind: SettingKind) -> DeviceTab {
     match kind {
-        SettingKind::Dpi | SettingKind::DpiXy | SettingKind::LiftOff => DeviceTab::Sensor,
+        SettingKind::Dpi
+        | SettingKind::DpiXy
+        | SettingKind::LiftOff
+        | SettingKind::Surface
+        | SettingKind::Switches
+        | SettingKind::ScrollGuard => DeviceTab::Sensor,
         SettingKind::Lighting | SettingKind::Brightness | SettingKind::StoredLight => {
             DeviceTab::Lighting
         }
