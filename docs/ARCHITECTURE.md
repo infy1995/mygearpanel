@@ -142,7 +142,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     its left edge; long names end with an ellipsis) with Settings pinned at
     the bottom. A device page has the name, a muted line with the connection
     and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
-    tabs on) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
+    tabs on; `device_tabs.rs` alone decides which there are, from what the device
+    declares) and one column of cards; `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
     `keys_page.rs` (what the keys do),

@@ -85,11 +85,6 @@ pub(crate) fn pairs_layout(view: &DeviceView) -> Option<&'static KeyboardLayout>
     view.capabilities.key_pairs.and(view.layout)
 }
 
-/// Returns whether the keyboard `view` has anything for the tab.
-pub(crate) fn has_snap_tap_tab(view: &DeviceView) -> bool {
-    pairs_layout(view).is_some()
-}
-
 /// Returns the tab of the keyboard `view`.
 pub(crate) fn snap_tap_tab(
     view: &DeviceView,
