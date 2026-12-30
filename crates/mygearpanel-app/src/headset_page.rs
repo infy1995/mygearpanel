@@ -16,7 +16,6 @@ use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::devices::DeviceView;
-use crate::restore_card::restore_card;
 use crate::setting_rows::{
     HeldKey, PercentSteps, device_page, named_row, percent_of_step, percent_row, step_of_percent,
     stepped_percent_row, with_help,
@@ -130,16 +129,7 @@ pub(crate) fn tab(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let page = Page {
-        key: view.key,
-        enabled: view.connection.is_some(),
-        is_mic_muted: is_mic_muted(view),
-        capabilities: &view.capabilities,
-        custom_curves: &view.custom_curves,
-        settings,
-        help,
-        strings,
-    };
+    let page = Page::new(view, settings, help, strings);
     let cards = match tab {
         DeviceTab::Sound => vec![
             page.noise_cancellation(),
@@ -153,24 +143,36 @@ pub(crate) fn tab(
             page.equalizer(Equalizer::Mic),
         ],
         DeviceTab::Controls => vec![page.wheel(), page.button()],
-        DeviceTab::Device => vec![
-            page.power(),
-            page.mute_led(),
-            page.bluetooth(),
-            page.hub_lights(),
-            restore_card(view, help, strings),
-        ],
         DeviceTab::Sensor
         | DeviceTab::Lighting
         | DeviceTab::Keys
         | DeviceTab::SnapTap
         | DeviceTab::Display
-        | DeviceTab::Battery => Vec::new(),
+        | DeviceTab::Battery
+        | DeviceTab::Device => Vec::new(),
     };
     device_page(
         cards.into_iter().flatten().collect(),
         notice.map(Banner::warning),
     )
+}
+
+/// Returns the cards of the headset `view` for the tab "Device", showing `settings`.
+/// A device of another kind has none.
+pub(crate) fn device_cards(
+    view: &DeviceView,
+    settings: Vec<HeadsetSetting>,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
+    let page = Page::new(view, settings, help, strings);
+    let cards = [
+        page.power(),
+        page.mute_led(),
+        page.bluetooth(),
+        page.hub_lights(),
+    ];
+    cards.into_iter().flatten().collect()
 }
 
 /// What the cards of a headset need.
@@ -186,7 +188,25 @@ struct Page<'a> {
     strings: &'a Strings,
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    fn new(
+        view: &'a DeviceView,
+        settings: Vec<HeadsetSetting>,
+        help: Option<HelpTopic>,
+        strings: &'a Strings,
+    ) -> Self {
+        Self {
+            key: view.key,
+            enabled: view.connection.is_some(),
+            is_mic_muted: is_mic_muted(view),
+            capabilities: &view.capabilities,
+            custom_curves: &view.custom_curves,
+            settings,
+            help,
+            strings,
+        }
+    }
+
     fn find<T>(&self, value: impl Fn(HeadsetSetting) -> Option<T>) -> Option<T> {
         self.settings.iter().copied().find_map(value)
     }

@@ -66,6 +66,7 @@ pub mod control;
 mod controlled_keys;
 pub mod crash_log;
 pub mod data_file;
+mod device_tab;
 pub mod device_tabs;
 pub mod devices;
 pub mod effects;

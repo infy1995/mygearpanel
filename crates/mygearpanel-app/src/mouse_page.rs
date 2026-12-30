@@ -15,18 +15,16 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
+use crate::device_tab::polling_rate_card;
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
-use crate::setting_rows::{device_page, slider_row, warning, with_help};
+use crate::setting_rows::{device_page, slider_row, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
 
 /// Digits the DPI field has room for (44 000).
 const DPI_DIGITS: usize = 5;
-
-/// From this polling rate on, the computer has noticeably more to do.
-const HIGH_RATE_HZ: u32 = 2000;
 
 /// The lift-off distances, in the order shown.
 const LIFT_OFFS: [LiftOff; 3] = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
@@ -51,10 +49,13 @@ pub(crate) fn settings(
         polling_rate_card(view, enabled, help, strings),
         lift_off_card(view, enabled, help, strings),
     ];
-    device_page(
-        cards.into_iter().flatten().collect(),
-        (!enabled).then(|| Banner::warning(strings.not_connected_hint)),
-    )
+    device_page(cards.into_iter().flatten().collect(), notice(view, strings))
+}
+
+/// Returns why the settings of the mouse `view` cannot be changed, if it is away.
+pub(crate) fn notice(view: &DeviceView, strings: &Strings) -> Option<Banner<Msg>> {
+    let is_away = view.connection.is_none();
+    is_away.then(|| Banner::warning(strings.not_connected_hint))
 }
 
 /// Returns the X and Y sensitivity of `view`: the saved X/Y values, or the
@@ -338,54 +339,6 @@ fn lift_off_card(
         .child(Choices::new(options, selected).enabled(enabled));
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
     Some(with_help(card, HelpTopic::LiftOff, text, help).into())
-}
-
-/// Returns the polling rate card with the rates the device reported for the
-/// connection it uses, or used last. While a high rate is chosen, a warning
-/// says what it costs.
-pub(crate) fn polling_rate_card(
-    view: &DeviceView,
-    enabled: bool,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Option<Element<Msg>> {
-    let rates = &view.capabilities.polling_rates;
-    if rates.is_empty() || !view.supported.contains(&SettingKind::PollingRate) {
-        return None;
-    }
-    let current = view.settings.iter().find_map(|setting| match setting {
-        Setting::PollingRate(rate) => Some(*rate),
-        _ => None,
-    });
-    let selected = rates
-        .iter()
-        .position(|&rate| Some(rate) == current)
-        .unwrap_or(rates.len());
-    let key = view.key;
-    let options = rates.iter().map(|&rate| {
-        (
-            rate.as_hz().to_string(),
-            Msg::ApplySetting(key, Setting::PollingRate(rate)),
-        )
-    });
-    let mut card = Card::new()
-        .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
-        .child(Choices::new(options, selected).enabled(enabled));
-    if current.is_some_and(|rate| rate.as_hz() >= HIGH_RATE_HZ) {
-        card = card.child(warning(strings.high_rate_hint));
-    }
-    let cost = if view.capabilities.battery {
-        strings.polling_rate_battery_hint
-    } else {
-        strings.polling_rate_hint
-    };
-    let more = if view.info.kind == DeviceKind::Keyboard {
-        strings.keyboard_rate_hint
-    } else {
-        strings.rates_depend
-    };
-    let text = format!("{cost} {more}");
-    Some(with_help(card, HelpTopic::PollingRate, text, help).into())
 }
 
 #[cfg(test)]
