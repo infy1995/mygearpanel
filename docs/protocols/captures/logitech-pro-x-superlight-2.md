@@ -780,3 +780,30 @@ reply and the event of the mouse:
 ```
 
 Three sets, each after a pause, were answered after 1.6, 0.7 and 1.8 s.
+
+## Firmware versions
+
+Recorded 2026-12-30 with a USB recorder, receiver slot 1, while G HUB started; the
+requests are its own (software ID A). G HUB shows 32.5.29 for the mouse and 7.2.11 for
+the receiver.
+
+Device information (0x0003, index `0x02`), function 1, entities 0 and 1. The later bytes
+of both replies are left out (`...`), because they are not decoded:
+
+```text
+> 10 01 02 1a 00 00 00
+< 11 01 02 1a 01 42 4c 31 71 00 00 12 ...
+> 10 01 02 1a 01 00 00
+< 11 01 02 1a 00 4d 50 4d 32 05 00 29 ...
+```
+
+Entity 2 and up were refused with the HID++ 2.0 error "invalid argument".
+
+Receiver register `0xF1`, sub-registers 1 and 2:
+
+```text
+> 10 ff 81 f1 01 00 00
+< 10 ff 81 f1 01 07 02
+> 10 ff 81 f1 02 00 00
+< 10 ff 81 f1 02 00 11
+```

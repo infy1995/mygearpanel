@@ -394,6 +394,28 @@ follows within the set time (text of G HUB).
 - Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "BHOP" (100, 600 and
   1000 ms and off).
 
+### Device information (0x0003): firmware version
+
+- **Version of one entity** (function 1): request `[0]` = entity, counted from 0; an entity that the
+  device does not have is refused with 2.0 error `0x02` (invalid argument) [S9]. Reply:
+
+  | Offset | Size | Meaning |
+  | ------ | ---- | ------- |
+  | 0 | 1 | low nibble: type, 0 = main program, 1 = bootloader |
+  | 1 | 3 | name, ASCII |
+  | 4 | 1 | major version |
+  | 5 | 1 | minor version |
+  | 6 | 2 | build, big endian |
+
+  The later bytes are not decoded.
+- **The digits are read as hexadecimal**: `32`, `05`, `00 29` is 32.5.29, the version that
+  G HUB shows [S2][S9].
+- Never used: function 0. It gives the number of entities [S2], but its reply also holds
+  the unit ID and the model IDs ([capture](captures/logitech-pro-x-superlight-2.md), "Sleep
+  and wake") [S9].
+- Source: [S2]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Firmware
+  versions" (entity 0 is the bootloader `BL1`, entity 1 the main program `MPM`).
+
 ### Device name and type (0x0005)
 
 - **getCount** (function 0): reply `[0]` = length of the name in bytes
@@ -432,6 +454,21 @@ empty slot answers with HID++ 1.0 error `0x09` [S9]. Sources: [S2]
 (`HIDPP_GET_LONG_REGISTER` `0x83`, `HIDPP_REG_PAIRING_INFORMATION`
 `0xB5`). Confirmed: [capture](captures/logitech-pro-x-superlight-2.md),
 "Device name and pairing information" (slot 1: `40 a9`, kind 2).
+
+### Receiver: firmware version (HID++ 1.0 register 0xF1)
+
+A short register read (sub-ID `0x81`) of register `0xF1`, a short report to the receiver
+itself: `10 ff 81 f1 0n 00 00`. The reply is short too and echoes the sub-register:
+
+| Sub-register | Reply `[5]` | Reply `[6]` |
+| ------------ | ----------- | ----------- |
+| `1` | major version | minor version |
+| `2` | build, high byte | build, low byte |
+
+The digits are read as hexadecimal, as for the mouse: `07 02` and `00 11` are 7.2.11, the
+version that G HUB shows. On other receivers it may show another number, so this is known for
+`046D:C54D` only. Source: [S2]. Confirmed:
+[capture](captures/logitech-pro-x-superlight-2.md), "Firmware versions".
 
 ### Receiver: device connection notification (HID++ 1.0, sub-ID 0x41)
 
@@ -730,7 +767,8 @@ from it.
   `lib/logitech_receiver/hidpp20.py`, `hidpp20_constants.py`,
   `settings_templates.py`, `base.py`, `notifications.py`, master read
   2026-12-19; `receiver.py`, `hidpp10_constants.py` (pairing register)
-  read 2026-12-20.
+  read 2026-12-20; `get_firmware` in `hidpp20.py` and `hidpp10.py` (0x0003,
+  register 0xF1) read 2026-12-31.
 - [S3] libratbag, <https://github.com/libratbag/libratbag>, `src/hidpp20.c`,
   `src/hidpp20.h`, master read 2026-12-19.
 - [S4] libratbag pull request 1676, "Support for Logitech G Pro X
@@ -753,7 +791,7 @@ from it.
   2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11: receiver,
   cable, connection notifications and events; 2026-12-20: setDpi,
   setOnboardMode and setRate with G HUB closed; 2026-12-29 and 2026-12-30: 0x8090 and
-  0x80E0 as G HUB uses them.
+  0x80E0 as G HUB uses them, and its reads of the firmware versions.
 - [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
   <https://github.com/pwr-Solaar/Solaar/issues/2631>.
 - [S11] Solaar issue 2823, "Optical/mechanical button switches support"
