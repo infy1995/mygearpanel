@@ -422,7 +422,8 @@ pub(crate) const PL: Strings = Strings {
     oled_stay_light_hint: "Zegar pokazuje godzinę. Ikona myszy, słuchawek lub klawiatury pokazuje stan \
                            baterii tego urządzenia, a kilka urządzeń wyświetla się na zmianę. Ikona \
                            baterii oznacza, że stan baterii nie jest znany. Ikona procesora pokazuje \
-                           obciążenie CPU, kość pamięci użycie RAM, a termometr temperaturę karty NVIDIA. \
+                           obciążenie CPU (i temperaturę, jeśli Windows ją udostępnia), kość pamięci \
+                           użycie RAM, a karta graficzna obciążenie i temperaturę karty NVIDIA. \
                            Gdy odtwarzacz gra lub jest wstrzymany, zastępuje je bieżący utwór.\nEkran \
                            jest czarny, gdy komputer jest zablokowany lub uśpiony oraz po wyłączeniu tej \
                            opcji.",

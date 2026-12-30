@@ -3,22 +3,31 @@
 //! Reads only the metrics requested in [`TelemetryRequest`], without any new
 //! dependency or background service:
 //! - CPU load (%) via `GetSystemTimes`
+//! - CPU temperature (°C) via Windows PDH `Thermal Zone Information` counters
+//!   when ACPI exposes a readable thermal zone (driverless, user-mode)
 //! - RAM usage (%) via `GlobalMemoryStatusEx`
 //! - Local clock (`HH:MM:SS`) via `GetLocalTime`
-//! - NVIDIA GPU temperature (°C) via dynamically loaded `nvml.dll`
+//! - NVIDIA GPU load (%) and temperature (°C) via dynamically loaded `nvml.dll`
 
 use std::ffi::c_void;
 use std::mem::{size_of, transmute_copy};
 
-use windows::Win32::Foundation::{ERROR_MOD_NOT_FOUND, FILETIME, FreeLibrary, HMODULE};
+use windows::Win32::Foundation::{
+    ERROR_MOD_NOT_FOUND, ERROR_SUCCESS, FILETIME, FreeLibrary, HMODULE,
+};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
+use windows::Win32::System::Performance::{
+    PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE,
+    PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows::Win32::System::SystemInformation::{
     GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use windows::Win32::System::Threading::GetSystemTimes;
-use windows::core::{PCSTR, s, w};
+use windows::core::{PCSTR, PCWSTR, s, w};
 
 use crate::window::size_of_u32;
 
@@ -27,6 +36,10 @@ const NVML_TEMPERATURE_GPU: u32 = 0;
 
 /// NVML success return code (`NVML_SUCCESS`).
 const NVML_SUCCESS: u32 = 0;
+
+/// Plausible range for a reported CPU / ACPI thermal zone temperature (°C).
+const MIN_VALID_CPU_TEMP_C: i16 = 1;
+const MAX_VALID_CPU_TEMP_C: i16 = 130;
 
 /// Which native metrics [`SystemTelemetry::sample`] should read.
 #[expect(
@@ -37,8 +50,16 @@ const NVML_SUCCESS: u32 = 0;
 pub struct TelemetryRequest {
     /// Read overall CPU load (%).
     pub cpu_load: bool,
+    /// Read CPU / ACPI thermal zone temperature (°C), if available.
+    pub cpu_temp: bool,
     /// Read RAM usage (%).
     pub ram_percent: bool,
+    /// Read NVIDIA GPU utilization (%).
+    ///
+    /// Note: on laptops with both an integrated GPU and a discrete NVIDIA GPU,
+    /// querying NVML may wake or keep the discrete GPU awake, increasing
+    /// battery usage.
+    pub gpu_load: bool,
     /// Read NVIDIA GPU temperature (°C).
     ///
     /// Note: on laptops with both an integrated GPU and a discrete NVIDIA GPU,
@@ -54,8 +75,12 @@ pub struct TelemetryRequest {
 pub struct TelemetrySample {
     /// NVIDIA GPU temperature in degrees Celsius, if available.
     pub gpu_temp_c: Option<i16>,
+    /// NVIDIA GPU utilization in percent (`0..=100`), if available.
+    pub gpu_load_percent: Option<u8>,
     /// Overall CPU utilization in percent (`0..=100`).
     pub cpu_load_percent: Option<u8>,
+    /// CPU / ACPI thermal zone temperature in degrees Celsius, if available.
+    pub cpu_temp_c: Option<i16>,
     /// Physical memory utilization in percent (`0..=100`).
     pub ram_percent: Option<u8>,
     /// Local wall-clock time as `(hour, minute, second)`.
@@ -66,11 +91,13 @@ pub struct TelemetrySample {
 #[derive(Debug, Default)]
 pub struct SystemTelemetry {
     last_cpu_ticks: Option<CpuTicks>,
+    cpu_thermal: CpuThermalState,
     nvml: NvmlState,
 }
 
 impl SystemTelemetry {
-    /// Creates a new telemetry reader; `nvml.dll` is loaded lazily on demand.
+    /// Creates a new telemetry reader; `nvml.dll` and PDH thermal queries are
+    /// opened lazily on demand.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -82,11 +109,17 @@ impl SystemTelemetry {
         if request.cpu_load {
             sample.cpu_load_percent = self.read_cpu_load();
         }
+        if request.cpu_temp {
+            sample.cpu_temp_c = self.cpu_thermal.read_cpu_temp();
+        }
         if request.ram_percent {
             sample.ram_percent = read_ram_percent();
         }
         if request.clock {
             sample.clock = read_clock();
+        }
+        if request.gpu_load {
+            sample.gpu_load_percent = self.nvml.read_gpu_load();
         }
         if request.gpu_temp {
             sample.gpu_temp_c = self.nvml.read_gpu_temp();
@@ -95,21 +128,25 @@ impl SystemTelemetry {
     }
 
     /// Releases unused lazy resources while preserving permanent
-    /// missing-library latches (`nvml.dll` not installed is not re-probed,
-    /// whereas a transient NVML init failure is cleared so re-enabling GPU
-    /// temperature or unlocking the session retries once).
-    pub fn release_unused(&mut self, keep_cpu_load: bool, keep_gpu_temp: bool) {
-        if !keep_cpu_load {
+    /// unavailability latches (`nvml.dll` not installed and absent ACPI
+    /// thermal zones are not re-probed, whereas a transient NVML init failure
+    /// is cleared so re-enabling GPU telemetry or unlocking the session
+    /// retries once).
+    pub fn release_unused(&mut self, keep_cpu: bool, keep_nvml: bool) {
+        if !keep_cpu {
             self.last_cpu_ticks = None;
+            if matches!(self.cpu_thermal, CpuThermalState::Ready(_)) {
+                self.cpu_thermal = CpuThermalState::Unloaded;
+            }
         }
-        if !keep_gpu_temp && matches!(self.nvml, NvmlState::Ready(_) | NvmlState::Failed) {
+        if !keep_nvml && matches!(self.nvml, NvmlState::Ready(_) | NvmlState::Failed) {
             self.nvml = NvmlState::Unloaded;
         }
     }
 
-    /// Releases all active telemetry resources (CPU tick baseline and loaded
-    /// `nvml.dll`) and resets transient NVML errors, while remembering if
-    /// `nvml.dll` is not installed on this machine.
+    /// Releases all active telemetry resources (CPU tick baseline, PDH thermal
+    /// query and loaded `nvml.dll`) and resets transient NVML errors, while
+    /// remembering permanent unavailability on this machine.
     pub fn pause(&mut self) {
         self.release_unused(false, false);
     }
@@ -128,6 +165,171 @@ struct CpuTicks {
     idle: u64,
     kernel: u64,
     user: u64,
+}
+
+/// Unit reported by a Windows `Thermal Zone Information` PDH counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThermalScale {
+    /// Tenths of a Kelvin (`High Precision Temperature`).
+    TenthsKelvin,
+    /// Whole Kelvin (`Temperature`).
+    Kelvin,
+}
+
+/// Lazy Windows PDH reader for ACPI thermal zone temperatures.
+#[derive(Debug, Default)]
+enum CpuThermalState {
+    #[default]
+    Unloaded,
+    Ready(CpuThermal),
+    /// No readable ACPI thermal zone is exposed on this machine: do not
+    /// re-open PDH queries on every poll.
+    Unavailable,
+}
+
+impl CpuThermalState {
+    fn read_cpu_temp(&mut self) -> Option<i16> {
+        if matches!(self, Self::Unloaded) {
+            return if let Some((thermal, first)) = CpuThermal::open() {
+                *self = Self::Ready(thermal);
+                Some(first)
+            } else {
+                *self = Self::Unavailable;
+                None
+            };
+        }
+        match self {
+            Self::Ready(thermal) => thermal.read_temp_c(),
+            Self::Unloaded | Self::Unavailable => None,
+        }
+    }
+}
+
+/// Open Windows PDH query for `\Thermal Zone Information(*)`.
+struct CpuThermal {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+    scale: ThermalScale,
+}
+
+impl CpuThermal {
+    /// Opens a PDH query for the first thermal zone counter that yields a valid
+    /// temperature reading, returning both the open query and that first reading.
+    fn open() -> Option<(Self, i16)> {
+        let candidates = [
+            (
+                w!("\\Thermal Zone Information(*)\\High Precision Temperature"),
+                ThermalScale::TenthsKelvin,
+            ),
+            (
+                w!("\\Thermal Zone Information(*)\\Temperature"),
+                ThermalScale::Kelvin,
+            ),
+        ];
+        for (path, scale) in candidates {
+            let mut query = PDH_HQUERY::default();
+            // SAFETY: `query` is a live out-pointer and `PCWSTR::null()` opens a
+            // real-time PDH query.
+            if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &raw mut query) } != ERROR_SUCCESS.0 {
+                return None;
+            }
+            let mut counter = PDH_HCOUNTER::default();
+            // SAFETY: `query` is an open PDH query, `path` is a static UTF-16
+            // counter path, and `counter` is a live out-pointer.
+            let status = unsafe { PdhAddEnglishCounterW(query, path, 0, &raw mut counter) };
+            let thermal = Self {
+                query,
+                counter,
+                scale,
+            };
+            if status == ERROR_SUCCESS.0
+                && let Some(first) = thermal.read_temp_c()
+            {
+                return Some((thermal, first));
+            }
+        }
+        None
+    }
+
+    fn read_temp_c(&self) -> Option<i16> {
+        // SAFETY: `self.query` is an open PDH query owned by `self`.
+        if unsafe { PdhCollectQueryData(self.query) } != ERROR_SUCCESS.0 {
+            return None;
+        }
+        let mut buffer_size = 0_u32;
+        let mut item_count = 0_u32;
+        // SAFETY: passing `None` queries the required buffer size for `self.counter`.
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_LARGE,
+                &raw mut buffer_size,
+                &raw mut item_count,
+                None,
+            )
+        };
+        if status != PDH_MORE_DATA || buffer_size == 0 {
+            return None;
+        }
+        let elem_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        let slots = usize::try_from(buffer_size).ok()?.div_ceil(elem_size);
+        let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); slots];
+        let mut capacity_bytes = u32::try_from(slots.checked_mul(elem_size)?).ok()?;
+        // SAFETY: `buffer` is properly aligned for `PDH_FMT_COUNTERVALUE_ITEM_W`
+        // and has `capacity_bytes` bytes available (at least `buffer_size`).
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_LARGE,
+                &raw mut capacity_bytes,
+                &raw mut item_count,
+                Some(buffer.as_mut_ptr()),
+            )
+        };
+        if status != ERROR_SUCCESS.0 {
+            return None;
+        }
+        let count = usize::try_from(item_count).ok()?.min(buffer.len());
+        let mut zones = Vec::with_capacity(count);
+        for item in &buffer[..count] {
+            let valid = item.FmtValue.CStatus == PDH_CSTATUS_VALID_DATA
+                || item.FmtValue.CStatus == PDH_CSTATUS_NEW_DATA;
+            if !valid {
+                continue;
+            }
+            // SAFETY: `PdhGetFormattedCounterArrayW` formatted `FmtValue` as
+            // `PDH_FMT_LARGE`, so `largeValue` is the active union field.
+            let raw = unsafe { item.FmtValue.Anonymous.largeValue };
+            let Some(temp_c) = thermal_raw_to_celsius(raw, self.scale) else {
+                continue;
+            };
+            // SAFETY: `szName` is a null-terminated UTF-16 string stored inside
+            // `buffer` by `PdhGetFormattedCounterArrayW`.
+            let name = unsafe { item.szName.to_string() }.unwrap_or_default();
+            zones.push((name, temp_c));
+        }
+        select_cpu_thermal_zone(&zones)
+    }
+}
+
+// SAFETY: `CpuThermal` owns its PDH query handle exclusively and is only
+// accessed through `&mut self` on the worker thread; closing it from that
+// thread is sound.
+unsafe impl Send for CpuThermal {}
+
+impl std::fmt::Debug for CpuThermal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CpuThermal")
+            .field("scale", &self.scale)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for CpuThermal {
+    fn drop(&mut self) {
+        // SAFETY: `self.query` was opened in `CpuThermal::open` and is closed once.
+        let _ = unsafe { PdhCloseQuery(self.query) };
+    }
 }
 
 /// Why loading or initializing `nvml.dll` failed.
@@ -153,7 +355,7 @@ enum NvmlState {
 }
 
 impl NvmlState {
-    fn read_gpu_temp(&mut self) -> Option<i16> {
+    fn ensure_loaded(&mut self) -> Option<&Nvml> {
         if matches!(self, Self::Unloaded) {
             *self = match Nvml::load() {
                 Ok(nvml) => Self::Ready(nvml),
@@ -162,22 +364,39 @@ impl NvmlState {
             };
         }
         match self {
-            Self::Ready(nvml) => nvml.gpu_temperature_c(),
+            Self::Ready(nvml) => Some(nvml),
             Self::Unloaded | Self::Failed | Self::MissingLibrary => None,
         }
     }
+
+    fn read_gpu_temp(&mut self) -> Option<i16> {
+        self.ensure_loaded()?.gpu_temperature_c()
+    }
+
+    fn read_gpu_load(&mut self) -> Option<u8> {
+        self.ensure_loaded()?.gpu_load_percent()
+    }
+}
+
+/// Utilization percentages returned by `nvmlDeviceGetUtilizationRates`.
+#[repr(C)]
+struct NvmlUtilization {
+    gpu: u32,
+    memory: u32,
 }
 
 type NvmlInitFn = unsafe extern "C" fn() -> u32;
 type NvmlShutdownFn = unsafe extern "C" fn() -> u32;
 type NvmlDeviceByIndexFn = unsafe extern "C" fn(u32, *mut *mut c_void) -> u32;
 type NvmlDeviceTempFn = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> u32;
+type NvmlDeviceUtilizationFn = unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> u32;
 
 /// Loaded `nvml.dll` handle and resolved function pointers.
 struct Nvml {
     module: HMODULE,
     shutdown: NvmlShutdownFn,
     device_temp: NvmlDeviceTempFn,
+    device_utilization: Option<NvmlDeviceUtilizationFn>,
     device: *mut c_void,
 }
 
@@ -228,6 +447,10 @@ impl Nvml {
             free_module(module);
             return Err(NvmlLoadError::Transient);
         };
+        // SAFETY: `nvmlDeviceGetUtilizationRates` matches `NvmlDeviceUtilizationFn`.
+        let device_utilization = unsafe {
+            load_symbol::<NvmlDeviceUtilizationFn>(module, s!("nvmlDeviceGetUtilizationRates"))
+        };
         // SAFETY: `init` was resolved from `nvml.dll` with the NVML C ABI.
         if unsafe { init() } != NVML_SUCCESS {
             free_module(module);
@@ -245,6 +468,7 @@ impl Nvml {
             module,
             shutdown,
             device_temp,
+            device_utilization,
             device,
         })
     }
@@ -262,6 +486,18 @@ impl Nvml {
             return None;
         }
         i16::try_from(temp_c).ok()
+    }
+
+    /// Reads the GPU core utilization in percent (`0..=100`) via NVML.
+    fn gpu_load_percent(&self) -> Option<u8> {
+        let device_utilization = self.device_utilization?;
+        let mut utilization = NvmlUtilization { gpu: 0, memory: 0 };
+        // SAFETY: NVML is initialized, `self.device` is valid, and `utilization` is a live local.
+        let status = unsafe { device_utilization(self.device, &raw mut utilization) };
+        if status != NVML_SUCCESS {
+            return None;
+        }
+        u8::try_from(utilization.gpu.min(100)).ok()
     }
 }
 
@@ -358,6 +594,38 @@ fn cpu_load_percent(previous: CpuTicks, current: CpuTicks) -> Option<u8> {
     u8::try_from(rounded.min(100)).ok()
 }
 
+/// Converts a raw Windows thermal zone counter value into degrees Celsius,
+/// returning `None` for out-of-range or placeholder values.
+fn thermal_raw_to_celsius(raw: i64, scale: ThermalScale) -> Option<i16> {
+    let celsius = match scale {
+        ThermalScale::TenthsKelvin => {
+            let scaled = raw.checked_mul(10)?.checked_sub(27_315)?;
+            scaled.checked_add(50)?.div_euclid(100)
+        }
+        ThermalScale::Kelvin => raw.checked_sub(273)?,
+    };
+    let celsius = i16::try_from(celsius).ok()?;
+    (MIN_VALID_CPU_TEMP_C..=MAX_VALID_CPU_TEMP_C)
+        .contains(&celsius)
+        .then_some(celsius)
+}
+
+/// Selects the best CPU temperature reading from valid ACPI thermal zones,
+/// preferring CPU-named zones when present and otherwise taking the hottest
+/// valid zone.
+fn select_cpu_thermal_zone(zones: &[(String, i16)]) -> Option<i16> {
+    let is_cpu_zone = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("cpu") || lower.contains("proc") || lower.contains("pkg")
+    };
+    let cpu_max = zones
+        .iter()
+        .filter(|(name, _)| is_cpu_zone(name))
+        .map(|&(_, temp)| temp)
+        .max();
+    cpu_max.or_else(|| zones.iter().map(|&(_, temp)| temp).max())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,16 +666,56 @@ mod tests {
     }
 
     #[test]
-    fn nvml_transient_failure_resets_on_pause_while_missing_library_stays_latched() {
+    fn thermal_raw_to_celsius_converts_kelvin_scales_and_rejects_bogus_values() {
+        assert_eq!(
+            thermal_raw_to_celsius(3200, ThermalScale::TenthsKelvin),
+            Some(47)
+        );
+        assert_eq!(thermal_raw_to_celsius(320, ThermalScale::Kelvin), Some(47));
+        assert_eq!(thermal_raw_to_celsius(0, ThermalScale::TenthsKelvin), None);
+        assert_eq!(
+            thermal_raw_to_celsius(2730, ThermalScale::TenthsKelvin),
+            None
+        );
+        assert_eq!(thermal_raw_to_celsius(273, ThermalScale::Kelvin), None);
+        assert_eq!(
+            thermal_raw_to_celsius(5000, ThermalScale::TenthsKelvin),
+            None
+        );
+    }
+
+    #[test]
+    fn select_cpu_thermal_zone_prefers_cpu_named_zones_and_takes_hottest() {
+        let zones = vec![
+            (r"\_TZ.THRM".to_owned(), 42),
+            (r"\_TZ.CPUZ".to_owned(), 58),
+            (r"\_TZ.PKG0".to_owned(), 61),
+            (r"\_TZ.BAT0".to_owned(), 70),
+        ];
+        assert_eq!(select_cpu_thermal_zone(&zones), Some(61));
+
+        let generic = vec![(r"\_TZ.TZ00".to_owned(), 45), (r"\_TZ.TZ01".to_owned(), 53)];
+        assert_eq!(select_cpu_thermal_zone(&generic), Some(53));
+        assert_eq!(select_cpu_thermal_zone(&[]), None);
+    }
+
+    #[test]
+    fn nvml_transient_failure_resets_on_pause_while_permanent_latches_stay() {
         let mut transient = SystemTelemetry {
             last_cpu_ticks: None,
+            cpu_thermal: CpuThermalState::Unavailable,
             nvml: NvmlState::Failed,
         };
         transient.pause();
         assert!(matches!(transient.nvml, NvmlState::Unloaded));
+        assert!(matches!(
+            transient.cpu_thermal,
+            CpuThermalState::Unavailable
+        ));
 
         let mut missing = SystemTelemetry {
             last_cpu_ticks: None,
+            cpu_thermal: CpuThermalState::Unloaded,
             nvml: NvmlState::MissingLibrary,
         };
         missing.pause();

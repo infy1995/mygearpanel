@@ -39,9 +39,10 @@ serde_json = "1.0.157"
 # CreateEventW need it) for talking to devices; ToolHelp for seeing which
 # programs run; Shell for the tray icon and its notifications; Controls
 # for the hover tooltips of the taskbar widgets; Media (with Variant, which
-# its functions name) for the sound that the computer plays; WinRT Media_Control
-# (and Foundation for its event handlers) for the currently playing track on
-# keyboard OLED displays. Each
+# its functions name) for the sound that the computer plays; Performance (PDH)
+# for driverless ACPI thermal zone readings on keyboard OLED displays; WinRT
+# Media_Control (and Foundation for its event handlers) for the currently
+# playing track on keyboard OLED displays. Each
 # API area is a feature; only the ones we call are enabled, which keeps
 # build time and binary size down. The standard library has no GUI, so
 # there is no way around it; it is Microsoft's official crate.
@@ -71,6 +72,7 @@ windows = { version = "0.101.0", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",

@@ -655,15 +655,20 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `oled.<vid:pid>.metrics` in `app.ini` (`preferences.rs`). The device worker
   renders 128×40 monochrome bitmaps in `oled.rs` (each value labelled with a
   built-in 7-pixel-tall icon — clock, battery or device kind, CPU chip, RAM
-  stick or thermometer — scaled 2× when shown alone) and sends them through
-  `Device::write_oled` only when the pixel buffer changes, shifting the image
-  by 1–2 pixels inside the free margins every 5 minutes (`OLED_SHIFT_INTERVAL`)
-  to protect against burn-in. Native OS telemetry lives in
-  `mygearpanel-win/src/telemetry.rs` with zero extra crates (`GetSystemTimes`
-  for CPU load, `GlobalMemoryStatusEx` for RAM usage, `GetLocalTime` for the
-  clock, and dynamically loaded `System32\nvml.dll` for NVIDIA GPU temperature;
-  on dual-GPU laptops, querying NVML may wake or keep the discrete NVIDIA GPU
-  awake). "Now playing" (`OledMetric::NowPlaying`) is purely event-driven:
+  stick or graphics card — scaled 2× when shown alone; CPU and GPU show both
+  load and temperature side by side when both are available, using compact `°`
+  in two-column layouts so even `100% 105°` fits in a 60-pixel column) and
+  sends them through `Device::write_oled` only when the pixel buffer changes,
+  shifting the image by 1–2 pixels inside the free margins every 5 minutes
+  (`OLED_SHIFT_INTERVAL`) to protect against burn-in. Native OS telemetry lives
+  in `mygearpanel-win/src/telemetry.rs` with zero extra crates (`GetSystemTimes`
+  for CPU load, Windows PDH `Thermal Zone Information` counters for CPU
+  temperature when ACPI exposes a readable thermal zone without a kernel driver,
+  `GlobalMemoryStatusEx` for RAM usage, `GetLocalTime` for the clock, and
+  dynamically loaded `System32\nvml.dll` for NVIDIA GPU load via
+  `nvmlDeviceGetUtilizationRates` and temperature via
+  `nvmlDeviceGetTemperature`; on dual-GPU laptops, querying NVML may wake or
+  keep the discrete NVIDIA GPU awake). "Now playing" (`OledMetric::NowPlaying`) is purely event-driven:
   `mygearpanel-win/src/media.rs` (`MediaWatcher`) subscribes to Windows
   Global System Media Transport Controls
   (`GlobalSystemMediaTransportControlsSessionManager`) on a dedicated thread

@@ -392,8 +392,12 @@ pub enum Command {
 pub struct WorkerTelemetryRequest {
     /// Read overall CPU load (%).
     pub cpu_load: bool,
+    /// Read CPU temperature (°C), if available.
+    pub cpu_temp: bool,
     /// Read RAM usage (%).
     pub ram_percent: bool,
+    /// Read NVIDIA GPU load (%).
+    pub gpu_load: bool,
     /// Read NVIDIA GPU temperature (°C).
     pub gpu_temp: bool,
     /// Read local system clock (`HH:MM:SS`).
@@ -402,7 +406,12 @@ pub struct WorkerTelemetryRequest {
 
 impl WorkerTelemetryRequest {
     const fn any(self) -> bool {
-        self.cpu_load || self.ram_percent || self.gpu_temp || self.clock
+        self.cpu_load
+            || self.cpu_temp
+            || self.ram_percent
+            || self.gpu_load
+            || self.gpu_temp
+            || self.clock
     }
 }
 
@@ -413,8 +422,12 @@ impl WorkerTelemetryRequest {
 pub struct WorkerTelemetrySample {
     /// NVIDIA GPU temperature in degrees Celsius.
     pub gpu_temp_c: Option<i16>,
+    /// NVIDIA GPU utilization in percent (`0..=100`).
+    pub gpu_load_percent: Option<u8>,
     /// Overall CPU utilization in percent (`0..=100`).
     pub cpu_load_percent: Option<u8>,
+    /// CPU temperature in degrees Celsius, if available.
+    pub cpu_temp_c: Option<i16>,
     /// Physical memory usage in percent (`0..=100`).
     pub ram_percent: Option<u8>,
     /// Local wall-clock time as `(hour, minute, second)`.
@@ -977,13 +990,17 @@ impl Environment for SystemEnvironment {
     fn sample_telemetry(&mut self, request: WorkerTelemetryRequest) -> WorkerTelemetrySample {
         let sample = self.telemetry.sample(mygearpanel_win::TelemetryRequest {
             cpu_load: request.cpu_load,
+            cpu_temp: request.cpu_temp,
             ram_percent: request.ram_percent,
+            gpu_load: request.gpu_load,
             gpu_temp: request.gpu_temp,
             clock: request.clock,
         });
         WorkerTelemetrySample {
             gpu_temp_c: sample.gpu_temp_c,
+            gpu_load_percent: sample.gpu_load_percent,
             cpu_load_percent: sample.cpu_load_percent,
+            cpu_temp_c: sample.cpu_temp_c,
             ram_percent: sample.ram_percent,
             clock: sample.clock,
         }
@@ -3361,8 +3378,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let has_active_media = self.sync_media_watcher(now);
         let current_battery = self.sync_oled_battery_cycle(now, has_active_media);
         let mut any_needs_os_telemetry = false;
-        let mut keep_cpu_load = false;
-        let mut keep_gpu_temp = false;
+        let mut keep_cpu = false;
+        let mut keep_nvml = false;
         let mut request = WorkerTelemetryRequest::default();
         let mut due_slots = Vec::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
@@ -3392,8 +3409,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 any_needs_os_telemetry = true;
             }
             if !showing_media {
-                keep_cpu_load |= config.contains(OledMetric::CpuLoad);
-                keep_gpu_temp |= config.contains(OledMetric::GpuTemp);
+                keep_cpu |= config.contains(OledMetric::CpuLoad);
+                keep_nvml |= config.contains(OledMetric::GpuTemp);
             }
             let timer_due = slot.oled_next_due.is_some_and(|due| now >= due);
             let shift_due = slot.oled_shift_due.is_some_and(|due| now >= due);
@@ -3408,14 +3425,16 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             due_slots.push((index, sample_due, cadence));
         }
         if any_needs_os_telemetry {
-            if !keep_cpu_load {
+            if !keep_cpu {
                 self.last_telemetry.cpu_load_percent = None;
+                self.last_telemetry.cpu_temp_c = None;
             }
-            if !keep_gpu_temp {
+            if !keep_nvml {
                 self.last_telemetry.gpu_temp_c = None;
+                self.last_telemetry.gpu_load_percent = None;
             }
             self.environment
-                .release_unused_telemetry(keep_cpu_load, keep_gpu_temp);
+                .release_unused_telemetry(keep_cpu, keep_nvml);
         } else {
             self.last_telemetry = WorkerTelemetrySample::default();
             self.environment.release_telemetry();
@@ -3523,7 +3542,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     ) {
         let snapshot = OledSnapshot {
             gpu_temp_c: self.last_telemetry.gpu_temp_c,
+            gpu_load_percent: self.last_telemetry.gpu_load_percent,
             cpu_load_percent: self.last_telemetry.cpu_load_percent,
+            cpu_temp_c: self.last_telemetry.cpu_temp_c,
             ram_percent: self.last_telemetry.ram_percent,
             device_battery,
             clock: self.last_telemetry.clock.map(|(h, m, _)| (h, m)),
@@ -3775,9 +3796,13 @@ const fn device_kind_slot(kind: mygearpanel_core::DeviceKind) -> usize {
 
 /// Marks the OS telemetry fields required by `config` in `request`.
 fn add_oled_metrics_to_request(config: &OledConfig, request: &mut WorkerTelemetryRequest) {
-    request.cpu_load |= config.contains(OledMetric::CpuLoad);
+    let want_cpu = config.contains(OledMetric::CpuLoad);
+    let want_nvml = config.contains(OledMetric::GpuTemp);
+    request.cpu_load |= want_cpu;
+    request.cpu_temp |= want_cpu;
     request.ram_percent |= config.contains(OledMetric::RamUsage);
-    request.gpu_temp |= config.contains(OledMetric::GpuTemp);
+    request.gpu_load |= want_nvml;
+    request.gpu_temp |= want_nvml;
     request.clock |= config.contains(OledMetric::Clock);
 }
 
@@ -3790,8 +3815,14 @@ fn merge_telemetry_sample(
     if request.cpu_load {
         cached.cpu_load_percent = sampled.cpu_load_percent;
     }
+    if request.cpu_temp {
+        cached.cpu_temp_c = sampled.cpu_temp_c;
+    }
     if request.ram_percent {
         cached.ram_percent = sampled.ram_percent;
+    }
+    if request.gpu_load {
+        cached.gpu_load_percent = sampled.gpu_load_percent;
     }
     if request.gpu_temp {
         cached.gpu_temp_c = sampled.gpu_temp_c;

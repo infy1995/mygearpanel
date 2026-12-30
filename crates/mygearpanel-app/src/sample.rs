@@ -950,7 +950,9 @@ fn oled_steps() -> Vec<Msg> {
             percent: 85,
         }),
         cpu_load_percent: Some(24),
+        cpu_temp_c: Some(58),
         ram_percent: Some(48),
+        gpu_load_percent: Some(71),
         gpu_temp_c: Some(62),
         now_playing: None,
     };

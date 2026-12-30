@@ -49,7 +49,10 @@ them: [protocols/steelseries.md](protocols/steelseries.md).
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
 "Display" what MyGearPanel drew last on the small screen. Each value on the small screen
 is shown with a small icon (clock, battery or device kind, CPU chip, RAM stick,
-thermometer for GPU temperature). When Battery is enabled on the display, each
+graphics card). CPU and NVIDIA GPU slots show both load and temperature side by side when
+both are available; on Windows machines whose firmware does not expose an ACPI thermal
+zone to user-mode programs (no kernel driver is installed or loaded), CPU shows load
+alone. When Battery is enabled on the display, each
 connected battery device is shown with its device icon (mouse, headset or keyboard,
 numbered if more than one shares a kind), cycling every few seconds when two or more are
 connected; the battery icon means that none reports a level. Besides the clock, battery

@@ -870,11 +870,11 @@ pub struct Strings {
     /// OLED metric label for the battery of a connected MyGearPanel device:
     /// "Battery".
     pub oled_metric_battery: &'static str,
-    /// OLED metric label for CPU utilization: "CPU".
+    /// OLED metric label for CPU utilization and temperature: "CPU".
     pub oled_metric_cpu_load: &'static str,
     /// OLED metric label for RAM utilization: "RAM".
     pub oled_metric_ram: &'static str,
-    /// OLED metric label for NVIDIA GPU temperature: "GPU".
+    /// OLED metric label for NVIDIA GPU utilization and temperature: "GPU".
     pub oled_metric_gpu_temp: &'static str,
     /// Switch that shows the currently playing media track on the OLED display
     /// instead of stats while media plays: "Show currently playing track".
