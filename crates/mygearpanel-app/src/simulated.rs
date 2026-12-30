@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, Setting,
-    SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, FirmwareVersion,
+    Setting, SettingKind, WaitHandle,
 };
 
 use crate::devices::{DeviceView, Environment, VendorApp, WaitOutcome};
@@ -262,6 +262,14 @@ impl Device for SimulatedDevice {
 
     fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
         Ok(self.mice.lock()[self.index].battery)
+    }
+
+    fn tells_firmware(&self) -> bool {
+        self.sample.tells_firmware
+    }
+
+    fn firmware(&mut self) -> mygearpanel_core::Result<Vec<FirmwareVersion>> {
+        Ok(self.sample.firmware.clone())
     }
 
     /// Never waits: the [`Wake`] tells the worker about events, so it only
@@ -678,6 +686,7 @@ mod tests {
     fn worker_lists_the_first_mouse_and_one_added_later() {
         let mut harness = started_after("");
         assert_eq!(harness.names(), ["Sample mouse 1"]);
+        assert!(harness.devices[0].tells_firmware);
 
         harness.type_lines("add\n");
 

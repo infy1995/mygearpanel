@@ -13,6 +13,13 @@ commit the file.
 The drawing of a keyboard shows the keys that Windows gets: a key with other work shows
 that work, and with two keyboards a press on one also shows on the page of the other.
 
+The tab "Device" of every device ends with how it is connected. With it stands the firmware
+version, if the device tells one: the PRO X SUPERLIGHT 2 (and its receiver, while the mouse uses
+that), the K100 RGB, the Apex Pro, and the ALU104 Onionite on its receiver and on the cable. It is
+read when the page of the device is opened, and never changed. For the Stealth Pro II and the
+Arctis Nova 7 Wireless no version is shown. The Onionite tells none on Bluetooth: the page keeps
+the one that was read on the receiver or the cable since MyGearPanel was started.
+
 ### Logitech
 
 <!-- devices:logitech:start -->

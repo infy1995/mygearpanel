@@ -613,3 +613,27 @@ fn backup_that_was_cut_off_is_told_also_when_there_is_a_second_one() {
     assert_eq!(run.differing(), [DEBOUNCE]);
     assert_eq!(fs::read(dir.backup()).unwrap(), cut);
 }
+
+#[test]
+fn change_that_waits_for_the_comparison_does_not_hold_back_the_firmware_version() {
+    let dir = TempDir::new("restore-firmware");
+    let keyboard = FakeKeyboard::new(WAVE);
+    changed(&dir, &keyboard).worker.finish();
+    let mut run = Run::start_hidden(&dir, &keyboard).unwrap();
+    let task = RestoreTask::Compare;
+    run.send(Command::Restore { device: KEY, task });
+    assert_eq!(run.restore_state(), RestoreState::Comparing);
+    assert_eq!(run.view().firmware, []);
+
+    let level = DebounceLevel::new(5).unwrap();
+    assert!(run.commands.send(debounce(level)).is_ok());
+    run.send(Command::SetShown(Shown::Device(KEY)));
+
+    assert_eq!(run.restore_state(), RestoreState::Comparing);
+    assert_eq!(keyboard.settings()[4], 4, "the change still waits");
+    assert_eq!(run.view().firmware.len(), 1);
+    for _ in 0..10 {
+        run.turn();
+    }
+    assert_eq!(keyboard.settings()[4], 5);
+}

@@ -58,6 +58,7 @@ mod blend;
 mod colors;
 mod debounce;
 mod effects_box;
+mod firmware;
 mod held_keys;
 mod key_recording;
 mod macro_correction;
@@ -3300,11 +3301,11 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
     let named = app.texts().into_iter().filter(|text| text == "OLED");
     assert_eq!(named.count(), 1);
     assert_eq!(app.clickables("W"), []);
-    // The two tabs, the device and Settings, two modes, the field and the strip of
+    // The three tabs, the device and Settings, two modes, the field and the strip of
     // the color, its code and parts, nine ready colors, the brightness with a field
     // and the explanation: the drawing is no stop.
     let stops = app.program.root().clickable_ids().len();
-    assert_eq!(stops, 4 + 2 + 2 + 4 + 9 + 2 + 1);
+    assert_eq!(stops, 5 + 2 + 2 + 4 + 9 + 2 + 1);
 
     // Only what this keyboard has.
     let absent = [strings.keys, strings.profile, strings.effect, "WASD"];

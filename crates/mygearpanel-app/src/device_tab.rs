@@ -1,11 +1,13 @@
-//! The tab "Device", which is the same for every kind of device: who controls it, and the
-//! settings that belong to no part of it.
+//! The tab "Device", which is the same for every kind of device: who controls it, the
+//! settings that belong to no part of it, its backup, and how it is connected with the
+//! version of its firmware.
 //!
-//! A card is there only when the device declares it. A new setting of the device itself
-//! gets its card here and its tab in [`device_tabs`](crate::device_tabs).
+//! Only the last card is always there, every other one when the device declares it. A new
+//! setting of the device itself gets its card here and its tab in
+//! [`device_tabs`](crate::device_tabs).
 
 use mygearpanel_core::{
-    DebounceLevel, DeviceKind, HeadsetSetting, Setting, SettingKind, SleepTime,
+    DebounceLevel, DeviceKind, FirmwarePart, HeadsetSetting, Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
@@ -19,7 +21,7 @@ use crate::keyboard_page::{control_hint, settings_notice};
 use crate::mouse_page;
 use crate::restore_card::restore_card;
 use crate::setting_rows::{
-    NumberSteps, device_page, muted, steps_row, titled_row, warning, with_help,
+    NumberSteps, device_page, muted, named_row, steps_row, titled_row, warning, with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -46,6 +48,8 @@ pub(crate) struct DeviceTabState {
     pub debounce: Option<DebounceLevel>,
     /// The settings of a headset.
     pub headset: Vec<HeadsetSetting>,
+    /// How it is connected, in the words of the page header.
+    pub connection: &'static str,
     /// Whether its vendor application runs.
     pub app_runs: bool,
     /// The explanation that is open.
@@ -73,7 +77,9 @@ pub(crate) fn device_tab(
     ];
     let headset = headset_page::device_cards(view, state.headset, help, strings);
     let backup = restore_card(view, help, strings);
+    let firmware = firmware_card(view, state.connection, strings);
     let cards = own.into_iter().flatten().chain(headset).chain(backup);
+    let cards = cards.chain([firmware]);
     device_page(cards.collect(), notice(view, state.app_runs, strings))
 }
 
@@ -228,4 +234,34 @@ fn debounce_card(
     ]);
     let card = Card::new().title(strings.debounce).child(row);
     with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
+}
+
+/// Returns the card with how `view` is connected and the versions of the firmware that are
+/// known, or with the connection alone where there can be none. It has nothing to change,
+/// so it looks the same while the device is away.
+fn firmware_card(view: &DeviceView, connection: &str, strings: &Strings) -> Element<Msg> {
+    // One that tells none on this connection may have told it on another one.
+    if !view.tells_firmware && view.firmware.is_empty() {
+        let card = Card::new().title(strings.connection);
+        return card.child(muted(connection)).into();
+    }
+    let own_name = match view.info.kind {
+        DeviceKind::Mouse => strings.key_mouse,
+        DeviceKind::Keyboard => strings.key_keyboard,
+        DeviceKind::Headset => strings.headset,
+    };
+    let parts = [
+        (FirmwarePart::Device, own_name),
+        (FirmwarePart::Receiver, strings.receiver),
+    ];
+    let mut card = Card::new()
+        .title(strings.firmware_and_connection)
+        .child(named_row(strings.connection, muted(connection)));
+    for (part, name) in parts {
+        let known = view.firmware.iter().find(|known| known.part == part);
+        if let Some(known) = known {
+            card = card.child(named_row(name, muted(&known.version)));
+        }
+    }
+    card.into()
 }

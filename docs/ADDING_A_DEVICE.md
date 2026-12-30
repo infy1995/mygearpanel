@@ -199,6 +199,10 @@ A device whose firmware version can be read (never written) returns `true` from
 `Device::tells_firmware`, also while it waits, and the version from `Device::firmware`, as the
 vendor's app writes it. A receiver has a version of its own (`FirmwarePart::Receiver`). A device
 whose answer is not understood tells none.
+The app reads it once after the device was found or connected, while its page is shown, after
+the changes that the user asked for. An error is only logged, and the next opening of the page
+tries again, also when a wireless device told its own version but none of a receiver. So do not
+repeat a request for long: other devices wait meanwhile.
 
 If a change of the first kind can overwrite something that the user cannot easily
 set again, return it from `Device::backup` (and `true` from `Device::has_backup`): the
@@ -410,6 +414,7 @@ to show a tab.
 | a macro to show and to replay on the page | `KeyRow::Macro` in `keys_page.rs`, filled with a `MacroLine` (`macro_line.rs`): give it every press with its time, and the name and the place on the drawing of each key. The time line, the "Play" button and the keys that sink come from it. For the corrections give it the press of `KeyEditor::press` with its times (`Macro::press_times`) and the `Pauses`; the page answers with `KeysMsg::ChangePress` and `KeysMsg::SetPauses`. List the ways to play that the keyboard has (`PlayMode`); the page answers with `KeysMsg::SetMode` |
 | macros that the keyboard stores itself | nothing to build: `macro_rows.rs` makes the rows from `StoredKeysSpec::macros` and the worker's `MacrosView`, among them `KeyRow::Stored` (the room and "Save in the keyboard") and `KeyRow::Problem` (what is wrong and the buttons that settle it), and `macro_drafts.rs` does what the user wants. Try every state with `--sample-devices keyboard-stored-macro-...` |
 | keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
+| a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`, and `device_tab.rs` shows it on the last card of the tab "Device". Only read the version, never a unit ID or a serial number |
 | a backup to put back | nothing to build: `restore_card.rs` shows it on the tab "Device" once `Device::can_restore` is true. A new kind of setting needs its sign and its name in `name_of` |
 | profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
 | a small screen | `oled_tab` in `keyboard_page.rs` |

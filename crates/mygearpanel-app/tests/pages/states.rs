@@ -207,6 +207,17 @@ fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
                 vec![Msg::SelectTab(3)],
             ),
         ),
+        (
+            "mouse-device-never-read",
+            main(
+                vec![DeviceView {
+                    connection: None,
+                    firmware: Vec::new(),
+                    ..mouse()
+                }],
+                vec![Msg::SelectTab(3)],
+            ),
+        ),
     ]
 }
 
@@ -328,6 +339,18 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         (
             "keyboard-device",
             keyboard(corsair_keyboard(), vec![Msg::SelectTab(2)]),
+        ),
+        (
+            "keyboard-device-alone",
+            keyboard(devices_in(SampleState::Several).remove(1), Vec::new()),
+        ),
+        (
+            "keyboard-device-no-version-yet",
+            keyboard(steelseries_keyboard(), vec![Msg::SelectTab(2)]),
+        ),
+        (
+            "keyboard-device-one-color",
+            keyboard(apex_pro(), vec![Msg::SelectTab(2)]),
         ),
         (
             "keyboard-help",
@@ -1369,6 +1392,9 @@ pub fn steelseries_keyboard() -> DeviceView {
         stored_keys: BTreeMap::new(),
         macros: None,
         restore: None,
+        // Its page was opened just now.
+        tells_firmware: true,
+        firmware: Vec::new(),
     }
 }
 
@@ -1390,6 +1416,7 @@ pub fn keyboard_never_read() -> DeviceView {
     let mut keyboard = devices_in(SampleState::KeyboardAsleep).remove(0);
     keyboard.settings = Vec::new();
     keyboard.battery = None;
+    keyboard.firmware = Vec::new();
     keyboard
 }
 

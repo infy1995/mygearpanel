@@ -104,23 +104,28 @@ pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
     }
 }
 
+/// Returns how a device is connected, or why it cannot be used now.
+pub(crate) const fn connection_text(view: &DeviceView, strings: &Strings) -> &'static str {
+    match view.connection {
+        None => absence(view, strings),
+        Some(Connection::Wired) => strings.connection_cable,
+        Some(Connection::Wireless) => strings.connection_wireless,
+        Some(Connection::Bluetooth) => strings.connection_bluetooth,
+    }
+}
+
 /// Returns the line under the name of a device: how it is connected and its
 /// battery ("Wireless receiver · 85%"), and where its settings are if it
 /// stores them itself; or that it is not connected and the last level of its
 /// battery.
 pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
-    let connection = match view.connection {
-        None => {
-            let state = absence(view, strings);
-            return view.battery.map_or_else(
-                || state.to_owned(),
-                |battery| format!("{state} · {}", (strings.battery_last)(battery.percent)),
-            );
-        }
-        Some(Connection::Wired) => strings.connection_cable,
-        Some(Connection::Wireless) => strings.connection_wireless,
-        Some(Connection::Bluetooth) => strings.connection_bluetooth,
-    };
+    let connection = connection_text(view, strings);
+    if view.connection.is_none() {
+        return view.battery.map_or_else(
+            || connection.to_owned(),
+            |battery| format!("{connection} · {}", (strings.battery_last)(battery.percent)),
+        );
+    }
     let battery = view
         .battery
         .map(|battery| (strings.battery_level)(battery.percent, battery.charging));

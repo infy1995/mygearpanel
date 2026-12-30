@@ -101,8 +101,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   no row. A tab stands for the part of the device whose behaviour is changed there.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
   controls it, then what belongs to no part of it, such as the polling rate and the
-  sleep time, then the backup. The order of the tabs and the tab of every setting are
-  in `device_tabs.rs` alone.
+  sleep time, then the backup. Every device has it, because its last card is always there:
+  "Firmware and connection", with a row for the connection in the words of the header, then
+  one for the version of the device and one for that of its receiver, as muted text. A
+  version that is not known has no row and no explanation. One that was read stays while the
+  device is away, and also on a connection that tells none (Bluetooth), with the same title.
+  A device whose driver tells no version, and of which none is known, has the card
+  "Connection": the title and the value alone, without the name of a row. The order of the
+  tabs and the tab of every setting are in `device_tabs.rs` alone.
 - **Wide windows**: the content stops growing and stands in the middle of the
   panel (`Element::content_width`); room beside it stays empty. The settings
   and a page without a device stop at `content_max_width`. The pages of all devices

@@ -1,0 +1,278 @@
+//! How a device is connected and the version of its firmware: the last card on the tab
+//! "Device".
+
+use mygearpanel_app::devices::VendorApp;
+use mygearpanel_app::sample::BackupSample;
+use mygearpanel_core::{Connection, FirmwarePart, FirmwareVersion};
+
+use super::*;
+
+/// Starts the app on the tab "Device" of `view`, in a window where nothing has to be
+/// scrolled.
+fn app_with(view: &DeviceView, language: Language) -> TestApp {
+    let mut app = app_in(LARGE_WINDOW, view, false);
+    app.worker(Msg::SetLanguage(language));
+    let last = (0..).take_while(|&tab| app.can_send(&Msg::SelectTab(tab)));
+    // A device with this tab alone has no row of tabs.
+    if let Some(tab) = last.last() {
+        app.worker(Msg::SelectTab(tab));
+    }
+    app.effects();
+    app
+}
+
+fn sample(state: SampleState) -> DeviceView {
+    devices_in(state).remove(0)
+}
+
+/// Returns every text on the page with its place and color, in the order of
+/// the page.
+fn painted_texts(app: &TestApp) -> Vec<(String, Rect, Color)> {
+    let canvas = app.painted();
+    let texts = canvas.calls().iter().filter_map(|call| match call {
+        DrawCall::Text {
+            text, rect, style, ..
+        } => Some((text.clone(), *rect, style.color)),
+        _ => None,
+    });
+    let sidebar = Theme::dark().metrics.sidebar_width;
+    texts.filter(|(_, rect, _)| rect.x > sidebar).collect()
+}
+
+/// Returns the title of the last card and its other texts, in the order of the
+/// page.
+fn last_card(app: &TestApp) -> (String, Vec<String>) {
+    let strings = app.strings();
+    let titles = [strings.firmware_and_connection, strings.connection];
+    let texts: Vec<_> = painted_texts(app).into_iter().map(|it| it.0).collect();
+    let title = texts
+        .iter()
+        .position(|text| titles.contains(&text.as_str()));
+    let title = title.expect("the card is there");
+    (texts[title].clone(), texts[title + 1..].to_vec())
+}
+
+fn row(name: &str, value: &str) -> [String; 2] {
+    [name.to_owned(), value.to_owned()]
+}
+
+#[test]
+fn last_card_has_the_connection_and_the_versions_the_device_tells() {
+    for language in Language::ALL {
+        let strings = language.strings();
+        let (cable, radio) = (strings.connection_cable, strings.connection_wireless);
+        let keyboard = strings.key_keyboard;
+        let receiver = Some((strings.receiver, "7.2.11"));
+        for (state, connection, own, receiver) in [
+            (
+                SampleState::Connected,
+                radio,
+                (strings.key_mouse, "32.5.29"),
+                receiver,
+            ),
+            (SampleState::Keyboard, cable, (keyboard, "0.32.262"), None),
+            (
+                SampleState::KeyboardOneColor,
+                cable,
+                (keyboard, "4.16.8"),
+                None,
+            ),
+            // Below the card with the backup.
+            (
+                SampleState::KeyboardBackup(BackupSample::Differs),
+                radio,
+                (keyboard, "1.25"),
+                None,
+            ),
+            (
+                SampleState::KeyboardLightBluetooth,
+                strings.connection_bluetooth,
+                (keyboard, "1.25"),
+                None,
+            ),
+        ] {
+            let app = app_with(&sample(state), language);
+            let mut rows = row(strings.connection, connection).to_vec();
+            for (name, value) in std::iter::once(own).chain(receiver) {
+                rows.extend(row(name, value));
+            }
+
+            let expected = (strings.firmware_and_connection.to_owned(), rows);
+            assert_eq!(last_card(&app), expected, "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn device_that_tells_no_version_has_the_connection_beside_the_title_alone() {
+    for language in Language::ALL {
+        let strings = language.strings();
+        for state in [SampleState::Headset, SampleState::HeadsetSimple] {
+            let app = app_with(&sample(state), language);
+            let value = vec![strings.connection_wireless.to_owned()];
+            let expected = (strings.connection.to_owned(), value);
+            assert_eq!(last_card(&app), expected, "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn version_not_read_yet_leaves_no_trace_and_does_not_change_the_title_when_it_comes() {
+    let strings = Language::English.strings();
+    let title = strings.firmware_and_connection.to_owned();
+    let connection = row(strings.connection, strings.connection_wireless);
+    let known = mouse();
+    let unread = DeviceView {
+        firmware: Vec::new(),
+        ..mouse()
+    };
+    let mut app = app_with(&unread, Language::English);
+
+    assert_eq!(last_card(&app), (title.clone(), connection.to_vec()));
+
+    // Of a mouse that told only the version of its receiver.
+    let only_receiver = known.firmware[1..].to_vec();
+    app.worker(Msg::DevicesChanged(vec![DeviceView {
+        firmware: only_receiver,
+        ..mouse()
+    }]));
+    let receiver = row(strings.receiver, "7.2.11");
+    let rows = [connection.clone(), receiver.clone()].concat();
+    assert_eq!(last_card(&app), (title.clone(), rows));
+
+    app.worker(Msg::DevicesChanged(vec![known]));
+    let rows = [connection, row(strings.key_mouse, "32.5.29"), receiver].concat();
+    assert_eq!(last_card(&app), (title, rows));
+}
+
+#[test]
+fn version_of_a_headset_stands_after_its_kind() {
+    let strings = Language::English.strings();
+    let headset = DeviceView {
+        tells_firmware: true,
+        firmware: vec![FirmwareVersion {
+            part: FirmwarePart::Device,
+            version: "2.31".to_owned(),
+        }],
+        ..sample(SampleState::Headset)
+    };
+
+    let (_, rows) = last_card(&app_with(&headset, Language::English));
+
+    assert_eq!(rows[2..], row(strings.headset, "2.31"));
+}
+
+#[test]
+fn connection_row_says_the_same_as_the_header_also_while_the_device_is_away() {
+    for language in Language::ALL {
+        let strings = language.strings();
+        let keyboard = sample(SampleState::Keyboard);
+        let away = |view: DeviceView| DeviceView {
+            connection: None,
+            ..view
+        };
+        let icue = Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]);
+        for (view, msg, words) in [
+            (away(mouse()), None, strings.not_connected),
+            (away(keyboard.clone()), None, strings.not_connected),
+            (
+                DeviceView {
+                    restarts: true,
+                    ..away(keyboard.clone())
+                },
+                None,
+                strings.restarting,
+            ),
+            (away(keyboard), Some(icue), strings.in_use),
+        ] {
+            let mut app = app_with(&view, language);
+            if let Some(msg) = msg {
+                app.worker(msg);
+            }
+
+            let (title, rows) = last_card(&app);
+
+            let texts = app.texts();
+            let name = texts.iter().rposition(|text| *text == view.info.name);
+            let header = &texts[name.unwrap() + 1];
+            assert!(header.starts_with(words), "{header}");
+            assert_eq!(title, strings.firmware_and_connection);
+            assert_eq!(rows[..2], row(strings.connection, words));
+            assert_eq!(rows[3], view.firmware[0].version);
+        }
+    }
+}
+
+#[test]
+fn versions_are_as_easy_to_read_while_the_device_is_away() {
+    let color = |connection| {
+        let view = DeviceView {
+            connection,
+            ..mouse()
+        };
+        text_color(&app_with(&view, Language::English), "32.5.29")
+    };
+
+    assert!(color(None).is_some());
+    assert_eq!(color(None), color(Some(Connection::Wireless)));
+}
+
+#[test]
+fn values_of_the_card_start_in_one_line() {
+    for language in Language::ALL {
+        let app = app_with(&mouse(), language);
+        let strings = app.strings();
+        let texts = painted_texts(&app);
+        let values = [strings.connection_wireless, "32.5.29", "7.2.11"];
+        let starts = texts.iter().filter(|it| values.contains(&it.0.as_str()));
+        let starts: Vec<f32> = starts.map(|it| it.1.x).collect();
+
+        assert_eq!(starts.len(), 3);
+        assert!(
+            starts.iter().all(|&x| (x - starts[0]).abs() < 0.5),
+            "{starts:?}"
+        );
+    }
+}
+
+#[test]
+fn page_with_the_tab_device_alone_shows_the_card_without_a_row_of_tabs() {
+    let keyboard = devices_in(SampleState::Several).remove(1);
+    let app = app_with(&keyboard, Language::English);
+    let strings = app.strings();
+
+    let expected = [
+        "K100 RGB",
+        strings.connection_cable,
+        strings.firmware_and_connection,
+        strings.connection,
+        strings.connection_cable,
+        strings.key_keyboard,
+        "0.32.262",
+    ];
+    let texts: Vec<_> = painted_texts(&app).into_iter().map(|it| it.0).collect();
+    assert_eq!(texts, expected);
+}
+
+#[test]
+fn connection_alone_stands_under_the_title_and_in_a_wide_window_beside_it() {
+    for language in Language::ALL {
+        let view = sample(SampleState::Headset);
+        let strings = language.strings();
+        for (size, is_beside) in [(Size::new(880.0, 1400.0), false), (LARGE_WINDOW, true)] {
+            let mut app = app_in(size, &view, false);
+            app.worker(Msg::SetLanguage(language));
+            app.worker(Msg::SelectTab(4));
+            let texts = painted_texts(&app);
+            let [.., (title, title_rect, _), (value, value_rect, color)] = texts.as_slice() else {
+                panic!("{texts:?}");
+            };
+
+            assert_eq!(title, strings.connection);
+            assert_eq!(value, strings.connection_wireless);
+            assert_eq!(*color, Theme::dark().colors.text_muted);
+            assert_eq!(value_rect.x > title_rect.right(), is_beside, "{size:?}");
+            assert_eq!(value_rect.y >= title_rect.bottom(), !is_beside, "{size:?}");
+        }
+    }
+}

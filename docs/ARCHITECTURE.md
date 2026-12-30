@@ -380,8 +380,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   bytes of the notifications of features MyGearPanel uses, once per connection
   the index of each other feature that sends some, device events, rescans,
   once per run why a device that answered is not supported, every value sent
-  or read; no reports of buttons or keys, though a DPI change made with a
-  button may show as a DPI event; no serial numbers), renamed to
+  or read, each new firmware version; no reports of buttons or keys, though a DPI
+  change made with a button may show as a DPI event; no serial numbers), renamed to
   `mygearpanel.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
   stays out of `%LOCALAPPDATA%\MyGearPanel`, the
   install folder: any file there makes the installer say that MyGearPanel is
@@ -389,6 +389,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `crash_log.rs` adds why the app cannot run and the place of a crash, also when
   the worker does not run; quoted text of a crash is left out, as the user may have
   typed it.
+  The versions of its firmware (`Device::firmware`) are read once after a device was found or
+  connected, only while its page is shown and late in the turn, because a rested mouse can
+  take seconds to answer (`devices/firmware.rs`). A failure is only logged. The next opening
+  of the page asks again for one that is missing, also of the receiver, and when the settings
+  are read again after another program was heard, so are the versions.
   Some devices are the other way round, wholly or for single settings. A setting that
   the device keeps while the app saves the others (`Device::keeps_setting`) is read on
   every connect and after a change, and never sent on its own. One that stores its settings itself
