@@ -2977,6 +2977,15 @@ fn is_in_use(model: &Model, view: &DeviceView) -> bool {
             .any(|app| app.leaves_device_alone() && app.vendor_id() == view.info.vendor_id)
 }
 
+/// Returns how `view` is connected, or why it is not, as its page says it.
+fn connection_text(model: &Model, view: &DeviceView) -> &'static str {
+    if is_in_use(model, view) {
+        model.strings().in_use
+    } else {
+        mouse_page::connection_text(view, model.strings())
+    }
+}
+
 /// Tells whether the battery of `view` is at the level the user chose as low, or below.
 /// While the device is not connected or charges, that needs no attention.
 fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
@@ -3324,6 +3333,7 @@ fn tab_content(
                 sleep: shown_sleep(model, view),
                 debounce: shown_debounce(model, view),
                 headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
+                connection: connection_text(model, view),
                 app_runs,
                 help: model.open_help,
             };
@@ -3383,7 +3393,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         || device.ids.clone(),
         |view| {
             if is_in_use(model, view) {
-                strings.in_use.to_owned()
+                connection_text(model, view).to_owned()
             } else {
                 mouse_page::header_line(view, strings)
             }
@@ -4063,6 +4073,8 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         };
         let mut model = Model::new(
             Page::Main,
@@ -4215,6 +4227,8 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         }
     }
 
@@ -4326,6 +4340,8 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         };
         let connected = model_with(make(Some(mygearpanel_core::Connection::Wired)));
         let disconnected = model_with(make(None));
@@ -4422,6 +4438,8 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         };
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(vec![logitech, steelseries]));
@@ -4463,7 +4481,7 @@ mod tests {
         )];
         assert_eq!(
             tabs_of(&headset),
-            [DeviceTab::Microphone, DeviceTab::Battery]
+            [DeviceTab::Microphone, DeviceTab::Battery, DeviceTab::Device]
         );
         let mut model = model_with(headset);
         update(
@@ -6029,13 +6047,13 @@ mod tests {
     }
 
     #[test]
-    fn view_mouse_with_one_tab_hides_tab_bar() {
-        let mut mouse = mouse(Some(mygearpanel_core::Connection::Wireless));
-        mouse.capabilities.battery = false;
-        mouse
-            .supported
-            .retain(|&kind| kind != SettingKind::PollingRate);
-        let model = model_with(mouse);
+    fn view_of_a_device_with_one_tab_hides_tab_bar() {
+        let mut headset = mouse(Some(mygearpanel_core::Connection::Wireless));
+        headset.info.kind = DeviceKind::Headset;
+        headset.capabilities.battery = false;
+        headset.supported.clear();
+        assert_eq!(tabs_of(&headset), [DeviceTab::Device]);
+        let model = model_with(headset);
 
         assert!(
             !messages(&model)
@@ -6059,7 +6077,7 @@ mod tests {
             ..lights_alone
         };
 
-        assert_eq!(tabs_with(None), []);
+        assert_eq!(tabs_with(None), [DeviceTab::Device]);
         assert_eq!(
             tabs_with(Some(lights_alone)),
             [DeviceTab::Lighting, DeviceTab::Device]
@@ -6120,22 +6138,10 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         };
 
-        assert_eq!(
-            tabs_of(&keyboard),
-            vec![DeviceTab::Lighting, DeviceTab::Display]
-        );
-
-        keyboard.supported.push(SettingKind::PollingRate);
-        assert_eq!(
-            tabs_of(&keyboard),
-            vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
-        );
-
-        // The sleep time alone is enough for the tab.
-        keyboard.supported.pop();
-        keyboard.supported.push(SettingKind::Sleep);
         assert_eq!(
             tabs_of(&keyboard),
             vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
@@ -6143,7 +6149,10 @@ mod tests {
 
         keyboard.supported.clear();
         keyboard.capabilities.lighting = None;
-        assert_eq!(tabs_of(&keyboard), vec![DeviceTab::Display]);
+        assert_eq!(
+            tabs_of(&keyboard),
+            vec![DeviceTab::Display, DeviceTab::Device]
+        );
     }
 
     #[test]
@@ -6188,6 +6197,8 @@ mod tests {
             stored_keys: BTreeMap::new(),
             macros: None,
             restore: None,
+            tells_firmware: false,
+            firmware: Vec::new(),
         };
         let model = model_with(keyboard);
         let strings = model.strings();

@@ -25,7 +25,8 @@
 //! `stored_light` module. The colors of single keys that it stores: see the `key_colors`
 //! module, the pairs of keys: see the `key_pairs` module, and what single keys do: see the
 //! `stored_keys` module. The macros that such keys play: see the `key_macros` module. When
-//! such a table is read: see the `stored_tables` module.
+//! such a table is read: see the `stored_tables` module. When the version of the firmware is
+//! read: see the `firmware` module.
 //!
 //! The settings file is written [`SAVE_DELAY`] after the last change and
 //! when the worker stops, so a dragged slider costs one write. A change is
@@ -69,8 +70,9 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
-    DeviceInfo, Equalizer, Error, KeyChange, KeyColors, KeyLayer, KeyPairs, KeyboardLayout,
-    Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys, StoredMacros, WaitHandle,
+    DeviceInfo, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors, KeyLayer, KeyPairs,
+    KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys, StoredMacros,
+    WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -104,6 +106,7 @@ mod backup;
 mod batteries;
 mod controlled;
 pub(crate) mod curve;
+mod firmware;
 mod key_colors;
 mod key_macros;
 mod key_pairs;
@@ -121,6 +124,7 @@ use backup::{Backups, ChangeError};
 use batteries::Batteries;
 pub use batteries::BatteryPast;
 use controlled::Controlled;
+use firmware::Firmware;
 use key_colors::Change;
 use key_macros::MacroRun;
 pub use key_macros::{
@@ -500,6 +504,12 @@ pub struct DeviceView {
     pub macros: Option<MacrosView>,
     /// Its backup; `None` if there is nothing to put back into such a device.
     pub restore: Option<RestoreView>,
+    /// Whether its driver tells versions of its firmware ([`Device::tells_firmware`]), also
+    /// while none was read.
+    pub tells_firmware: bool,
+    /// The versions of its firmware, as they were read last; a part whose version is not known
+    /// is missing.
+    pub firmware: Vec<FirmwareVersion>,
 }
 
 impl DeviceView {
@@ -1314,6 +1324,8 @@ struct Slot {
     /// How many reads of each table that it stores failed in a row. The report that the
     /// device connects, or the user, starts anew.
     table_misses: BTreeMap<Table, usize>,
+    /// What is known of its firmware.
+    firmware: Firmware,
     /// Whether it keeps all its settings itself ([`Device::keeps_settings`]).
     keeps_all: bool,
     /// The supported settings that it keeps itself ([`Device::keeps_setting`]). The
@@ -1453,6 +1465,7 @@ impl Slot {
                 ..battery
             });
         }
+        self.firmware = Firmware::of(device.as_ref(), Some(&self.firmware));
         self.device = Some(device);
         self.lost_since = None;
         self.ask = ask;
@@ -2054,6 +2067,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.call_for_macros();
         self.call_for_restores();
         self.read_due_tables();
+        self.read_due_firmware();
         self.follow_batteries();
         self.report_battery();
         self.refresh_oleds(now);
@@ -2314,11 +2328,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the macros of their keyboard stay.
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
         while !self.stopped {
-            let mut pending = self.pending.iter();
-            let next = pending.position(|(key, change)| {
-                !self.waits_for_macros(*key, change) && !self.waits_for_restore(*key)
-            });
-            let Some(next) = next else {
+            let Some(next) = self.next_pending() else {
                 break;
             };
             let (key, change) = self.pending.remove(next);
@@ -2335,6 +2345,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         }
         true
+    }
+
+    /// Returns the position of the first pending change that can be sent now: one that waits
+    /// for the macros of its keyboard or for a backup cannot.
+    fn next_pending(&self) -> Option<usize> {
+        let mut pending = self.pending.iter();
+        pending.position(|(key, change)| {
+            !self.waits_for_macros(*key, change) && !self.waits_for_restore(*key)
+        })
     }
 
     /// Sends one setting the user asked for and saves it if it was taken.
@@ -2604,6 +2623,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 slot.connected = true;
                 slot.lost_since = None;
                 if awake == DeviceEvent::Connected {
+                    slot.firmware.read_again();
                     slot.table_misses.clear();
                 }
                 if slept {
@@ -2967,6 +2987,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             stored_keys: old.map_or_default(|old| old.stored_keys.clone()),
             macros: old.and_then(|old| old.macros.clone()),
             table_misses: BTreeMap::new(),
+            firmware: Firmware::of(device.as_ref(), old.map(|old| &old.firmware)),
             access: SettingsAccess::of(device.as_ref()),
             answers_one_computer: device.answers_one_computer(),
             keeps_all: device.keeps_settings(),
@@ -3201,6 +3222,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let had_battery = slot.connected && slot.battery.is_some();
         slot.connected = false;
         slot.device_save_due = None;
+        slot.firmware.read_again();
         slot.stop_asking_for_level();
         slot.oled_shown = false;
         slot.oled_last_frame = None;
@@ -3767,6 +3789,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .restores
                     .get(&slot.key)
                     .map(|restore| restore.view.clone()),
+                tells_firmware: slot.firmware.is_told,
+                firmware: slot.firmware.versions.clone(),
             })
             .collect();
         if self.published.as_ref() == Some(&views) {
@@ -4277,10 +4301,10 @@ mod tests {
 
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
-        GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
-        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, ScrollGuard, Shortcut,
-        SpareBattery, StoredColor, StoredEffect, StoredEffects, StoredKeysSpec, StoredLight,
-        StoredWork, SurfaceMode, TableOutcome,
+        FirmwarePart, GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level,
+        LiftOff, LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, ScrollGuard,
+        Shortcut, SpareBattery, StoredColor, StoredEffect, StoredEffects, StoredKeysSpec,
+        StoredLight, StoredWork, SurfaceMode, TableOutcome,
     };
 
     use super::*;
@@ -4292,6 +4316,7 @@ mod tests {
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
 
+    mod firmware;
     mod key_colors;
     mod key_pairs;
     mod stored_keys;
@@ -4336,6 +4361,14 @@ mod tests {
         poll_timeouts: Vec<Duration>,
         /// Whether `battery` fails.
         battery_fails: bool,
+        /// Whether its driver tells versions of its firmware.
+        tells_firmware: bool,
+        /// Results of the next `firmware` calls; no version after them.
+        firmware: VecDeque<mygearpanel_core::Result<Vec<FirmwareVersion>>>,
+        /// For every `firmware` call, how many settings had been applied before it.
+        firmware_calls: Vec<usize>,
+        /// Runs during every `firmware`.
+        during_firmware: Option<Box<dyn FnMut() + Send>>,
     }
 
     type Shared = Arc<Mutex<Script>>;
@@ -4517,6 +4550,20 @@ mod tests {
                 return Err(Error::Timeout);
             }
             Ok(Some(Battery::new(80, false)?))
+        }
+
+        fn tells_firmware(&self) -> bool {
+            self.script.lock().unwrap().tells_firmware
+        }
+
+        fn firmware(&mut self) -> mygearpanel_core::Result<Vec<FirmwareVersion>> {
+            let mut script = self.script.lock().unwrap();
+            let applied = script.applied.len();
+            script.firmware_calls.push(applied);
+            if let Some(during_firmware) = script.during_firmware.as_mut() {
+                during_firmware();
+            }
+            script.firmware.pop_front().unwrap_or(Ok(Vec::new()))
         }
 
         fn take_control(&mut self) -> mygearpanel_core::Result<()> {
@@ -10240,6 +10287,10 @@ mod tests {
         reason = "independent faults, set by the tests"
     )]
     struct KeptState {
+        /// The version of its firmware, and how often that was read; `None`: its driver tells
+        /// none.
+        firmware: Option<&'static str>,
+        firmware_reads: usize,
         brightness: u8,
         rate: Option<PollingRate>,
         /// Whether it left the bus.
@@ -10418,6 +10469,20 @@ mod tests {
                 return Ok(Some(DeviceEvent::OtherProgram));
             }
             Ok(state.inputs.pop_front().map(DeviceEvent::Input))
+        }
+
+        fn tells_firmware(&self) -> bool {
+            self.state.lock().unwrap().firmware.is_some()
+        }
+
+        fn firmware(&mut self) -> mygearpanel_core::Result<Vec<FirmwareVersion>> {
+            let mut state = self.state.lock().unwrap();
+            state.firmware_reads += 1;
+            let version = state.firmware.map(|version| FirmwareVersion {
+                part: FirmwarePart::Device,
+                version: version.to_owned(),
+            });
+            Ok(version.into_iter().collect())
         }
 
         fn keeps_settings(&self) -> bool {

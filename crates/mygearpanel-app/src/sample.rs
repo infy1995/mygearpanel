@@ -13,12 +13,12 @@ use std::sync::Arc;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
-    DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, Gain, GamePreset, HeadsetSetting,
-    HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs,
-    KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting,
-    LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule,
-    PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, ScrollGuard, Setting,
-    SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork, SurfaceMode, SwitchMode,
+    DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, FirmwarePart, FirmwareVersion, Gain,
+    GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors,
+    KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level,
+    LiftOff, Lighting, LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness,
+    OledSpec, PairRule, PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, ScrollGuard,
+    Setting, SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork, SurfaceMode, SwitchMode,
     WheelFunction,
 };
 use mygearpanel_ui::widget::{MapPick, Picking};
@@ -520,7 +520,25 @@ pub fn sample_mouse() -> DeviceView {
         stored_keys: BTreeMap::new(),
         macros: None,
         restore: None,
+        tells_firmware: true,
+        firmware: vec![
+            firmware(FirmwarePart::Device, "32.5.29"),
+            firmware(FirmwarePart::Receiver, "7.2.11"),
+        ],
     }
+}
+
+fn firmware(part: FirmwarePart, version: &str) -> FirmwareVersion {
+    FirmwareVersion {
+        part,
+        version: version.to_owned(),
+    }
+}
+
+/// Makes `view` tell this `version` of its own firmware.
+fn tell_firmware(view: &mut DeviceView, version: &str) {
+    view.tells_firmware = true;
+    view.firmware = vec![firmware(FirmwarePart::Device, version)];
 }
 
 /// Returns the sample devices of `--sample-devices`: one connected mouse.
@@ -607,6 +625,8 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             keyboard.connection = Some(Connection::Bluetooth);
             keyboard.last_connection = Connection::Bluetooth;
             keyboard.takes_settings = false;
+            // There it tells none; this one was read on its receiver.
+            keyboard.tells_firmware = false;
             return vec![keyboard];
         }
         SampleState::KeyboardSnapTap
@@ -1107,13 +1127,15 @@ pub fn folder() -> PathBuf {
 
 /// A wired keyboard without a battery and without settings.
 fn keyboard() -> DeviceView {
-    other_device(
+    let mut view = other_device(
         0x1b7d,
         "K100 RGB",
         DeviceKind::Keyboard,
         Connection::Wired,
         false,
-    )
+    );
+    tell_firmware(&mut view, "0.32.262");
+    view
 }
 
 /// A keyboard that keeps its polling rate and brightness itself.
@@ -1147,6 +1169,7 @@ fn keyboard_of_one_color() -> DeviceView {
     view.info.vendor_id = 0x1038;
     view.info.product_id = 0x1610;
     "Apex Pro".clone_into(&mut view.info.name);
+    tell_firmware(&mut view, "4.16.8");
     view.layout = Some(&mygearpanel_devices::APEX_PRO_LAYOUT);
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: true,
@@ -1180,6 +1203,7 @@ fn keyboard_with_light(light: &str) -> DeviceView {
     view.info.vendor_id = 0x0c45;
     view.keeps_settings = true;
     view.battery = Battery::new(36, false).ok();
+    tell_firmware(&mut view, "1.25");
     view.layout = Some(&mygearpanel_devices::ALU104_LAYOUT);
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,
@@ -1514,6 +1538,8 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         stored_keys: BTreeMap::new(),
         macros: None,
         restore: None,
+        tells_firmware: false,
+        firmware: Vec::new(),
     }
 }
 
@@ -1594,6 +1620,8 @@ fn other_device(
         stored_keys: BTreeMap::new(),
         macros: None,
         restore: None,
+        tells_firmware: false,
+        firmware: Vec::new(),
     }
 }
 

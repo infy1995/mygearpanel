@@ -3,7 +3,8 @@
 //! This is the only place that decides it. A tab stands for the part of the device whose
 //! behaviour is changed there, and it is there when the device declares something for it.
 //! The kind of the device does not matter, so a new one gets its tabs from its driver;
-//! only a mouse always has its tab "Sensor", also before it told what it can do.
+//! only a mouse always has its tab "Sensor", also before it told what it can do. Every device
+//! has the tab "Device", from the start.
 
 use mygearpanel_core::{DeviceKind, Equalizer, HeadsetSettingKind, SettingKind};
 use mygearpanel_i18n::Strings;
@@ -37,7 +38,7 @@ pub enum DeviceTab {
     Controls,
     /// The battery and what the app does with its level.
     Battery,
-    /// Who controls the device, and what belongs to no part of it.
+    /// Who controls the device, what belongs to no part of it, and how it is connected.
     Device,
 }
 
@@ -140,12 +141,8 @@ fn has_tab(view: &DeviceView, tab: DeviceTab) -> bool {
             has_setting_on(view, tab)
         }
         DeviceTab::Battery => view.capabilities.battery,
-        DeviceTab::Device => {
-            view.control.is_some()
-                || view.capabilities.debounce_levels.is_some()
-                || view.restore.is_some()
-                || has_setting_on(view, tab)
-        }
+        // How it is connected is always known.
+        DeviceTab::Device => true,
     }
 }
 
@@ -190,7 +187,7 @@ mod tests {
             ),
             (
                 SampleState::KeyboardOneColor,
-                vec![Tab::Lighting, Tab::Display],
+                vec![Tab::Lighting, Tab::Display, Tab::Device],
             ),
             (
                 SampleState::KeyboardLights,
@@ -224,6 +221,27 @@ mod tests {
 
         for (state, tabs) in cases {
             assert_eq!(tabs_of(&devices_in(state)[0]), tabs, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn device_that_declares_nothing_has_the_tab_device_alone() {
+        for mut view in devices_in(SampleState::Several).split_off(1) {
+            view.capabilities.battery = false;
+            for connection in [view.connection, None] {
+                view.connection = connection;
+                assert_eq!(tabs_of(&view), [DeviceTab::Device], "{}", view.info.name);
+            }
+        }
+    }
+
+    #[test]
+    fn tabs_do_not_depend_on_a_version_that_was_read() {
+        for state in [SampleState::Connected, SampleState::KeyboardOneColor] {
+            let mut view = devices_in(state).remove(0);
+            let before = tabs_of(&view);
+            view.firmware.clear();
+            assert_eq!(tabs_of(&view), before, "{state:?}");
         }
     }
 

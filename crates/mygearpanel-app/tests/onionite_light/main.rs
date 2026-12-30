@@ -326,6 +326,13 @@ struct Run {
 impl Run {
     /// Starts the app with its files in `dir` and opens the page of `keyboard`.
     fn start(dir: &TempDir, keyboard: &FakeKeyboard) -> Result<Self> {
+        let mut run = Self::start_hidden(dir, keyboard)?;
+        run.send(Command::SetShown(Shown::Device(KEY)));
+        Ok(run)
+    }
+
+    /// Starts the app with its files in `dir`, without a window.
+    fn start_hidden(dir: &TempDir, keyboard: &FakeKeyboard) -> Result<Self> {
         let plugged = Plugged::default();
         plug_in(&plugged, keyboard)?;
         let (sink, messages) = mpsc::channel();
@@ -341,7 +348,7 @@ impl Run {
         worker.start(now);
         let (commands, receiver) = mpsc::channel();
         let preferences = Preferences::default();
-        let mut run = Self {
+        Ok(Self {
             model: Model::new(Page::Main, Language::English, Vec::new(), preferences),
             worker,
             commands,
@@ -349,9 +356,7 @@ impl Run {
             messages,
             plugged,
             now,
-        };
-        run.send(Command::SetShown(Shown::Device(KEY)));
-        Ok(run)
+        })
     }
 
     /// Lets the worker do `command` and tells the app what came of it.

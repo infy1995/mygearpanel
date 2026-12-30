@@ -713,6 +713,13 @@ pub struct Strings {
     /// Tabs of a sample device page: "Overview", "Performance", "Lighting",
     /// "Buttons".
     pub gallery_tabs: [&'static str; 4],
+    /// Title of the card with how a device is connected, and name of its row: "Connection".
+    pub connection: &'static str,
+    /// Title of the same card of a device that tells versions of its firmware: "Firmware and
+    /// connection".
+    pub firmware_and_connection: &'static str,
+    /// Name of the row with the firmware version of the receiver: "Receiver".
+    pub receiver: &'static str,
     /// Connection of a device through the wireless receiver, under its name:
     /// "Wireless receiver".
     pub connection_wireless: &'static str,
@@ -756,7 +763,7 @@ pub struct Strings {
     pub battery_time_left: fn(u32) -> String,
     /// A battery that is in use and not charging: "Discharging".
     pub discharging: &'static str,
-    /// The kind of device "headset": "Headset".
+    /// The kind of device "headset", also before its firmware version: "Headset".
     pub headset: &'static str,
     /// Title of the card about charging: "Charging".
     pub charging: &'static str,
@@ -992,9 +999,11 @@ pub struct Strings {
     pub key_or_shortcut: &'static str,
     /// Choice of what a key does: something with the sound or the music.
     pub key_media: &'static str,
-    /// Choice of what a key does: something with the keyboard itself.
+    /// Choice of what a key does: something with the keyboard itself. Also the kind
+    /// of device before its firmware version.
     pub key_keyboard: &'static str,
-    /// Choice that makes a key work as a button or the wheel of a mouse.
+    /// Choice that makes a key work as a button or the wheel of a mouse. Also
+    /// the kind of device before its firmware version.
     pub key_mouse: &'static str,
     /// The left button of a mouse.
     pub mouse_left: &'static str,

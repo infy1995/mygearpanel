@@ -273,6 +273,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         } else if let Shown::Device(key) = shown {
             self.look_for.push(key);
         }
+        for slot in &mut self.slots {
+            if shown == Shown::Device(slot.key) {
+                slot.firmware.page_opened();
+            }
+        }
         for index in 0..self.slots.len() {
             let slot = &self.slots[index];
             // It can be changed on the device, which does not tell.
@@ -601,11 +606,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// One that sleeps is only looked for, when that is planned.
     pub(super) fn read_due_settings(&mut self, vendor_apps_checked: bool) {
         for index in 0..self.slots.len() {
-            let company = &mut self.slots[index].company;
+            let slot = &mut self.slots[index];
+            let is_settled = slot.company.read_at.take_if(|at| self.now >= *at).is_some();
+            if is_settled {
+                slot.firmware.read_again();
+            }
             // Opening the page or an unlock reads them anyway.
-            if company.read_at.take_if(|at| self.now >= *at).is_some()
-                && self.shows_kept_values(index)
-            {
+            if is_settled && self.shows_kept_values(index) {
                 self.slots[index].company.read = Some(self.now);
                 self.kept_due.push(self.slots[index].key);
             }

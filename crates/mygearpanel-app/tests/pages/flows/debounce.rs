@@ -124,20 +124,16 @@ fn debounce_of_a_keyboard_that_takes_no_settings_is_only_shown() {
 }
 
 #[test]
-fn tab_of_the_device_is_there_for_the_levels_alone() {
+fn levels_have_their_card_only_when_the_keyboard_has_them() {
     let shown = |levels| {
         let mut view = keyboard();
         view.capabilities.debounce_levels = levels;
         view.supported.clear();
         let mut app = app_with(&view);
         let strings = app.strings();
-        let has_tab = !app.clickables(strings.device).is_empty();
-        if has_tab {
-            app.click(strings.device);
-        }
-        [strings.device, strings.debounce].map(|text| app.shows(text))
+        app.click(strings.device);
+        app.shows(strings.debounce)
     };
 
-    assert_eq!(shown(Some(5)), [true, true]);
-    assert_eq!(shown(None), [false, false]);
+    assert!(shown(Some(5)) && !shown(None));
 }
