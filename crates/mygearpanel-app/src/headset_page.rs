@@ -144,6 +144,7 @@ pub(crate) fn tab(
         ],
         DeviceTab::Controls => vec![page.wheel(), page.button()],
         DeviceTab::Sensor
+        | DeviceTab::Buttons
         | DeviceTab::Lighting
         | DeviceTab::Keys
         | DeviceTab::SnapTap

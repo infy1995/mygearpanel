@@ -490,9 +490,8 @@ pub struct Strings {
     /// Explanation of the lift-off distance: "How high the mouse can be lifted
     /// before it stops tracking."
     pub lift_off_hint: &'static str,
-    /// Second sentence of the explanation of the lift-off distance; MyGearPanel cannot change the
-    /// surface mode yet: "With the mouse's surface mode on automatic, the
-    /// mouse may pick this distance itself."
+    /// Second sentence of the explanation of the lift-off distance: "In automatic
+    /// surface mode the mouse uses this distance only on a surface that it recognises."
     pub lift_off_auto_hint: &'static str,
     /// The shortest lift-off distance: "Low".
     pub lift_off_low: &'static str,
@@ -500,6 +499,46 @@ pub struct Strings {
     pub lift_off_medium: &'static str,
     /// The longest lift-off distance: "High".
     pub lift_off_high: &'static str,
+    /// Title of the card with the surface modes of a mouse:
+    /// "Surface".
+    pub surface: &'static str,
+    /// A surface mode of a mouse: it decides itself:
+    /// "Automatic".
+    pub surface_auto: &'static str,
+    /// A surface mode of a mouse, for mouse pads made for games:
+    /// "Gaming".
+    pub surface_gaming: &'static str,
+    /// A surface mode of a mouse, for every other surface:
+    /// "Standard".
+    pub surface_standard: &'static str,
+    /// Explanation of the surface modes of a mouse:
+    /// "How the mouse reads the mouse pad.".
+    pub surface_help: &'static str,
+    /// Last sentence of the explanation of a setting that the mouse keeps itself:
+    /// "Stored in the mouse.".
+    pub stored_in_mouse: &'static str,
+    /// Title of the card with the switches of the main buttons (LIGHTFORCE is a product name):
+    /// "Main buttons (LIGHTFORCE)".
+    pub main_buttons: &'static str,
+    /// How the switches of the main buttons work: mechanical and optical:
+    /// "Hybrid".
+    pub switches_hybrid: &'static str,
+    /// How the switches of the main buttons work: without the mechanical part:
+    /// "Optical only".
+    pub switches_optical: &'static str,
+    /// Explanation of the switches of the main buttons:
+    /// "With "Optical only", the mechanical part of the switch is not used."
+    pub switches_help: &'static str,
+    /// Name of the switch of the filter for a single step of the wheel
+    /// (BHOP is the usual name, kept in every language):
+    /// "Ignore a single scroll step (BHOP)".
+    pub scroll_guard: &'static str,
+    /// Name of the slider with the time within which the second step of the wheel has to follow:
+    /// "Second step within (ms)".
+    pub scroll_guard_time: &'static str,
+    /// Explanation of that filter:
+    /// "The first step counts only if a second one follows within this time.".
+    pub scroll_guard_help: &'static str,
     /// Second sentence of the explanation of the polling rates of a mouse:
     /// "The available rates depend on the connection."
     pub rates_depend: &'static str,
@@ -724,7 +763,8 @@ pub struct Strings {
     /// A charging battery with the hours until full: "Charging, full in
     /// about 1 hour".
     pub charging_full_in: fn(u32) -> String,
-    /// Title of the card with sample buttons: "Buttons".
+    /// Name of the tab with the buttons and the wheel of a mouse, and title of the card
+    /// with sample buttons: "Buttons".
     pub buttons: &'static str,
     /// Button that saves changed settings: "Apply".
     pub apply: &'static str,

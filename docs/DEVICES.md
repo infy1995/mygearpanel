@@ -25,8 +25,9 @@ Change these settings in the app, or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).
 
-The mouse does not store these settings: MyGearPanel saves them and sends them
-again every time the mouse connects, so keep it running.
+The mouse stores the surface mode and the switch mode itself. It does not store the
+other settings: MyGearPanel saves them and sends them again every time the mouse
+connects, so keep it running.
 
 ### SteelSeries
 

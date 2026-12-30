@@ -27,7 +27,7 @@ use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
     DeviceInfo, DeviceKind, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer, KeyPair,
     KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId, PlayCount, RgbColor,
-    Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
+    ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -163,19 +163,48 @@ fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
             "mouse-help",
             main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::LiftOff)]),
         ),
-        ("mouse-device", main(vec![mouse()], vec![Msg::SelectTab(2)])),
+        (
+            "mouse-surface-help",
+            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::Surface)]),
+        ),
+        (
+            "mouse-buttons",
+            main(vec![mouse()], vec![Msg::SelectTab(1)]),
+        ),
+        (
+            "mouse-buttons-scroll-guard-off",
+            main(
+                vec![mouse_with_scroll_guard(None)],
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::ScrollGuard)],
+            ),
+        ),
+        (
+            "mouse-buttons-help",
+            main(
+                vec![mouse()],
+                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Switches)],
+            ),
+        ),
+        (
+            "mouse-buttons-away",
+            main(
+                devices_in(SampleState::NotConnected),
+                vec![Msg::SelectTab(1)],
+            ),
+        ),
+        ("mouse-device", main(vec![mouse()], vec![Msg::SelectTab(3)])),
         (
             "mouse-device-help",
             main(
                 vec![mouse()],
-                vec![Msg::SelectTab(2), Msg::ToggleHelp(HelpTopic::PollingRate)],
+                vec![Msg::SelectTab(3), Msg::ToggleHelp(HelpTopic::PollingRate)],
             ),
         ),
         (
             "mouse-device-away",
             main(
                 devices_in(SampleState::NotConnected),
-                vec![Msg::SelectTab(2)],
+                vec![Msg::SelectTab(3)],
             ),
         ),
     ]
@@ -206,31 +235,31 @@ fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
     vec![
         (
             "battery-mouse",
-            battery_tab(SampleState::Connected, 1, week),
+            battery_tab(SampleState::Connected, 2, week),
         ),
         (
             "battery-mouse-day",
-            battery_tab(SampleState::Connected, 1, day),
+            battery_tab(SampleState::Connected, 2, day),
         ),
         (
             "battery-mouse-month",
-            battery_tab(SampleState::Connected, 1, month),
+            battery_tab(SampleState::Connected, 2, month),
         ),
         (
             "battery-mouse-moved",
-            moved_battery(battery_tab(SampleState::Connected, 1, week)),
+            moved_battery(battery_tab(SampleState::Connected, 2, week)),
         ),
         (
             "battery-mouse-low",
-            battery_tab(SampleState::LowBattery, 1, week),
+            battery_tab(SampleState::LowBattery, 2, week),
         ),
         (
             "battery-mouse-charging",
-            battery_tab(SampleState::Charging, 1, week),
+            battery_tab(SampleState::Charging, 2, week),
         ),
         (
             "battery-mouse-off",
-            battery_tab(SampleState::NotConnected, 1, week),
+            battery_tab(SampleState::NotConnected, 2, week),
         ),
         (
             "battery-headset",
@@ -242,7 +271,7 @@ fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
             model(
                 Page::Main,
                 language,
-                [Msg::DevicesChanged(vec![mouse()]), Msg::SelectTab(1)],
+                [Msg::DevicesChanged(vec![mouse()]), Msg::SelectTab(2)],
             ),
         ),
     ]
@@ -257,7 +286,7 @@ fn first_days(language: Language) -> Model {
             past.readings.drain(..past.readings.len() - 10);
         }
     }
-    msgs.push(Msg::SelectTab(1));
+    msgs.push(Msg::SelectTab(2));
     model(Page::Main, language, msgs)
 }
 
@@ -1528,6 +1557,16 @@ fn mouse_without_battery() -> DeviceView {
     let mut view = mouse();
     view.capabilities.battery = false;
     view.battery = None;
+    view
+}
+
+/// Returns the sample mouse with this filter for a single scroll step, or without a
+/// known one.
+pub fn mouse_with_scroll_guard(guard: Option<ScrollGuard>) -> DeviceView {
+    let mut view = mouse();
+    view.settings
+        .retain(|setting| setting.kind() != SettingKind::ScrollGuard);
+    view.settings.extend(guard.map(Setting::ScrollGuard));
     view
 }
 

@@ -9,7 +9,10 @@
 
 use std::rc::Rc;
 
-use mygearpanel_core::{Connection, DeviceKind, Dpi, DpiRange, LiftOff, Setting, SettingKind};
+use mygearpanel_core::{
+    Connection, DeviceKind, Dpi, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode,
+    SwitchMode,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
@@ -17,16 +20,13 @@ use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch}
 use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
-use crate::setting_rows::{device_page, slider_row, with_help};
+use crate::setting_rows::{NumberSteps, device_page, slider_row, steps_row, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
 
 /// Digits the DPI field has room for (44 000).
 const DPI_DIGITS: usize = 5;
-
-/// The lift-off distances, in the order shown.
-const LIFT_OFFS: [LiftOff; 3] = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
 
 /// Returns the settings cards of the mouse `view`.
 ///
@@ -42,10 +42,10 @@ pub(crate) fn settings(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
-    let enabled = view.connection.is_some();
     let cards = [
         dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, help, strings)),
-        lift_off_card(view, enabled, help, strings),
+        surface_card(view, help, strings),
+        lift_off_card(view, help, strings),
     ];
     device_page(cards.into_iter().flatten().collect(), notice(view, strings))
 }
@@ -309,40 +309,156 @@ pub(crate) fn dpi_slider(
     })
 }
 
-fn lift_off_card(
+/// Returns the choices between `options`, the names and values of one setting of `view`,
+/// or `None` if it does not support it. Nothing is chosen while the value is unknown.
+fn setting_choices<const N: usize>(
     view: &DeviceView,
-    enabled: bool,
+    options: [(&str, Setting); N],
+) -> Option<Choices<Msg>> {
+    let kind = options.first()?.1.kind();
+    if !view.supported.contains(&kind) {
+        return None;
+    }
+    let mut settings = options.iter().map(|(_, setting)| setting);
+    let selected = settings.position(|setting| view.settings.contains(setting));
+    let options =
+        options.map(|(name, setting)| (name.to_owned(), Msg::ApplySetting(view.key, setting)));
+    let choices = Choices::new(options, selected.unwrap_or(N));
+    Some(choices.enabled(view.connection.is_some()))
+}
+
+fn surface_card(
+    view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    if !view.supported.contains(&SettingKind::LiftOff) {
-        return None;
-    }
-    let current = view.settings.iter().find_map(|setting| match setting {
-        Setting::LiftOff(lift_off) => Some(*lift_off),
-        _ => None,
-    });
-    let selected = LIFT_OFFS
-        .iter()
-        .position(|&lift_off| Some(lift_off) == current)
-        .unwrap_or(LIFT_OFFS.len());
-    let key = view.key;
-    let options = LIFT_OFFS.map(|lift_off| {
-        let name = match lift_off {
-            LiftOff::Low => strings.lift_off_low,
-            LiftOff::Medium => strings.lift_off_medium,
-            LiftOff::High => strings.lift_off_high,
-        };
+    let options = [
+        (strings.surface_auto, Setting::Surface(SurfaceMode::Auto)),
         (
-            name.to_owned(),
-            Msg::ApplySetting(key, Setting::LiftOff(lift_off)),
-        )
-    });
-    let card = Card::new()
-        .title(strings.lift_off)
-        .child(Choices::new(options, selected).enabled(enabled));
+            strings.surface_gaming,
+            Setting::Surface(SurfaceMode::Gaming),
+        ),
+        (
+            strings.surface_standard,
+            Setting::Surface(SurfaceMode::Standard),
+        ),
+    ];
+    // The mouse stores every change.
+    let choices = setting_choices(view, options)?.once_per_press();
+    let card = Card::new().title(strings.surface).child(choices);
+    let text = format!("{} {}", strings.surface_help, strings.stored_in_mouse);
+    Some(with_help(card, HelpTopic::Surface, text, help).into())
+}
+
+fn lift_off_card(
+    view: &DeviceView,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
+    let options = [
+        (strings.lift_off_low, Setting::LiftOff(LiftOff::Low)),
+        (strings.lift_off_medium, Setting::LiftOff(LiftOff::Medium)),
+        (strings.lift_off_high, Setting::LiftOff(LiftOff::High)),
+    ];
+    let choices = setting_choices(view, options)?;
+    let card = Card::new().title(strings.lift_off).child(choices);
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
     Some(with_help(card, HelpTopic::LiftOff, text, help).into())
+}
+
+/// The filter for a single scroll step, as displayed on the page of a mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScrollGuardState {
+    /// The filter now.
+    pub guard: ScrollGuard,
+    /// The last one with a time, for switching it on again.
+    pub last: ScrollGuard,
+}
+
+/// Returns the filter for a single scroll step that `view` reported.
+pub(crate) fn scroll_guard(view: &DeviceView) -> Option<ScrollGuard> {
+    view.settings.iter().find_map(|setting| match setting {
+        Setting::ScrollGuard(guard) => Some(*guard),
+        _ => None,
+    })
+}
+
+/// Returns the tab with what the buttons and the wheel of the mouse `view` do.
+pub(crate) fn buttons_tab(
+    view: &DeviceView,
+    guard: ScrollGuardState,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let cards = [
+        switches_card(view, help, strings),
+        scroll_guard_card(view, guard, help, strings),
+    ];
+    device_page(cards.into_iter().flatten().collect(), notice(view, strings))
+}
+
+fn switches_card(
+    view: &DeviceView,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
+    let options = [
+        (
+            strings.switches_hybrid,
+            Setting::Switches(SwitchMode::Hybrid),
+        ),
+        (
+            strings.switches_optical,
+            Setting::Switches(SwitchMode::Optical),
+        ),
+    ];
+    // The mouse stores every change.
+    let choices = setting_choices(view, options)?.once_per_press();
+    let card = Card::new().title(strings.main_buttons).child(choices);
+    let text = format!("{} {}", strings.switches_help, strings.stored_in_mouse);
+    Some(with_help(card, HelpTopic::Switches, text, help).into())
+}
+
+/// Returns the card with the filter for a single scroll step: a switch and the time,
+/// which can be changed while it is on. Its height is the same either way.
+fn scroll_guard_card(
+    view: &DeviceView,
+    state: ScrollGuardState,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
+    if !view.supported.contains(&SettingKind::ScrollGuard) {
+        return None;
+    }
+    let key = view.key;
+    let enabled = view.connection.is_some();
+    let is_on = state.guard.ms().is_some();
+    let other = if is_on { ScrollGuard::OFF } else { state.last };
+    let switch = Switch::new(strings.scroll_guard, is_on).once_per_press();
+    let switch = if enabled {
+        switch.on_toggle(Msg::ApplySetting(key, Setting::ScrollGuard(other)))
+    } else {
+        switch
+    };
+    let steps = NumberSteps {
+        min: u32::from(ScrollGuard::MIN_MS),
+        max: u32::from(ScrollGuard::MAX_MS),
+        step: u32::from(ScrollGuard::STEP_MS),
+    };
+    let ms = state.guard.ms().or(state.last.ms());
+    let ms = u32::from(ms.unwrap_or(ScrollGuard::MIN_MS));
+    let name = strings.scroll_guard_time;
+    let time = steps_row(name, ms, steps, enabled && is_on, move |ms| {
+        let ms = u16::try_from(ms).unwrap_or(ScrollGuard::MAX_MS);
+        let guard = ScrollGuard::after_ms(ms).unwrap_or(ScrollGuard::DEFAULT);
+        Msg::ApplySetting(key, Setting::ScrollGuard(guard))
+    });
+    let card = Card::new().switch(switch).child(time);
+    let text = format!(
+        "{} {}",
+        strings.scroll_guard_help, strings.values_kept_by_app
+    );
+    Some(with_help(card, HelpTopic::ScrollGuard, text, help).into())
 }
 
 #[cfg(test)]

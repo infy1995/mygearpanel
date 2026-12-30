@@ -386,13 +386,14 @@ to show a tab.
 
 | The device has | Use |
 |----------------|-----|
-| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
+| settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `steps_row` for a number in steps (a time, for example), `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate, a sleep time | nothing to build: `device_tab.rs` shows them on the tab "Device" once the driver supports the setting |
 | pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. Its header shows whether the pairs are switched on, from `DeviceEvent::PairsSwitched`. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |
 | a debounce level | nothing to build: `device_tab.rs`; set `Capabilities::debounce_levels` |
 | another setting that belongs to no part of the device | a card in `device_tab.rs`, one place for all kinds of devices |
 | DPI | the DPI card in `mouse_page.rs` |
+| one of a few values of a mouse, such as its surface mode | a card with `setting_choices` in `mouse_page.rs`: on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
 | light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation, in the `EffectsBox` of `effects_box.rs`: say what drives each effect (`EffectGroup`), the filter offers only the groups there are |

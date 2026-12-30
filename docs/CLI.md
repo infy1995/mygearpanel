@@ -62,8 +62,10 @@ Without a device it prints `No supported devices found.`
 
 ### `mygearpanel-cli get <SETTING> [--device <VID:PID>]`
 
-Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
-`brightness`, `sleep`, `debounce` or `battery`.
+Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `surface`, `switches`, `polling-rate`,
+`lighting`, `brightness`, `sleep`, `debounce` or `battery`. `scroll-guard` can only be
+set: no mouse tells it, so `get` exits with code 1 (`this device cannot report its
+single scroll step filter`).
 
 ```text
 > mygearpanel-cli get dpi
@@ -72,6 +74,10 @@ Reads one setting: `dpi`, `dpi-xy`, `lift-off`, `polling-rate`, `lighting`,
 X 800 DPI, Y 800 DPI
 > mygearpanel-cli get lift-off
 medium
+> mygearpanel-cli get surface
+auto
+> mygearpanel-cli get switches
+hybrid
 > mygearpanel-cli get polling-rate
 1000 Hz
 > mygearpanel-cli get battery
@@ -102,7 +108,9 @@ on wave 100 3 right rainbow
 Changes one setting and prints the name of the device it changed. The value is checked before anything is sent: DPI
 must be in the mouse's range and on its step, the polling rate must be one
 the connection in use offers, lift-off is `low`, `medium` or `high`
-(lower case; `Low` is refused), lighting is `onboard` or a 6-digit hex
+(lower case; `Low` is refused), surface is `auto`, `gaming` or `standard`,
+switches is `hybrid` or `optical`, scroll-guard is `off` or a time of `100` to
+`1000` ms in steps of 10, lighting is `onboard` or a 6-digit hex
 color like `00aaff` (a leading `#` also works when quoted in PowerShell,
 and a static color may be followed by a brightness percentage `0` to `100`),
 and brightness is `0` to `100` on devices with separate hardware brightness.
@@ -114,6 +122,12 @@ PRO X SUPERLIGHT 2: DPI set to 1600 DPI
 PRO X SUPERLIGHT 2: DPI (X/Y) set to X 1600 DPI, Y 800 DPI
 > mygearpanel-cli set lift-off low
 PRO X SUPERLIGHT 2: lift-off distance set to low
+> mygearpanel-cli set surface gaming
+PRO X SUPERLIGHT 2: surface mode set to gaming
+> mygearpanel-cli set switches optical
+PRO X SUPERLIGHT 2: switch mode set to optical
+> mygearpanel-cli set scroll-guard 300
+PRO X SUPERLIGHT 2: single scroll step filter set to 300 ms
 > mygearpanel-cli set polling-rate 2000
 PRO X SUPERLIGHT 2: polling rate set to 2000 Hz
 > mygearpanel-cli set lighting 00aaff
@@ -137,10 +151,11 @@ the app saves a backup of the stored settings before it changes them. For the sa
 reason `set lighting` leaves out a keyboard that stores its light (the ALU104
 Onionite); without another device it exits with code 1.
 
-`list` and `get` change nothing. `set` switches a mouse to host mode, because the
-mouse does not store these values
-(see [protocols/logitech.md](protocols/logitech.md), "Decisions"), so
-they last until it is switched off or another program changes them.
+`list` and `get` change nothing. `set` switches a mouse to host mode
+(see [protocols/logitech.md](protocols/logitech.md), "Decisions"). The mouse stores
+`surface` and `switches` for good. It does not store the other values: they last until
+it is switched off or another program changes them. The app does not learn a
+`scroll-guard` that was set here, because no mouse tells it.
 
 ## Protocol work
 
@@ -243,7 +258,7 @@ Errors go to stderr, starting with `error:`.
 | `no supported device ... found` | the device chosen with `--device` is not connected, or it is asleep or off | compare the IDs with `mygearpanel-cli list` |
 | `this device has no battery` | the device chosen with `--device` runs on its cable only | - |
 | `device not connected` | the device went to sleep or out of range during the command, or its cable was unplugged | wake the device and run the command again |
-| `timed out` | the device did not answer in time: at most one second, the ALU104 Onionite keyboard about five | run it again; check the connection |
+| `timed out` | the device did not answer in time: one second, 2.5 seconds for every request while a mouse is changed, the ALU104 Onionite keyboard about five | run it again; check the connection |
 | `invalid value for DPI: ...` | the value is outside the mouse's range or off its step | use a value the message names |
 | `invalid value for polling rate: ... is not offered on this connection` | the receiver and the cable offer different rates | pick a listed rate |
 | `setting not supported by this device: ...` | the device cannot change this setting, or only the app can (the light of the ALU104 Onionite) | - |

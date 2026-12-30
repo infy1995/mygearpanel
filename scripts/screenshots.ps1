@@ -27,8 +27,9 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 $pages = [ordered]@{
     main = @()
     mouse = @('--sample-devices')
-    'mouse-battery' = @('--sample-devices', 'connected', '--tab', '1')
-    'mouse-device' = @('--sample-devices', 'connected', '--tab', '2')
+    'mouse-buttons' = @('--sample-devices', 'connected', '--tab', '1')
+    'mouse-battery' = @('--sample-devices', 'connected', '--tab', '2')
+    'mouse-device' = @('--sample-devices', 'connected', '--tab', '3')
     'mouse-low-battery' = @('--sample-devices', 'low-battery')
     'mouse-charging' = @('--sample-devices', 'charging')
     'mouse-not-connected' = @('--sample-devices', 'not-connected')

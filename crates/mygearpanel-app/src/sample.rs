@@ -17,8 +17,9 @@ use mygearpanel_core::{
     HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs,
     KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting,
     LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule,
-    PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, Setting, SettingKind, SleepTime,
-    SpareBattery, StoredKeys, StoredWork, WheelFunction,
+    PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, ScrollGuard, Setting,
+    SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork, SurfaceMode, SwitchMode,
+    WheelFunction,
 };
 use mygearpanel_ui::widget::{MapPick, Picking};
 use mygearpanel_ui::{ScanCode, Typing};
@@ -464,6 +465,9 @@ pub fn sample_mouse() -> DeviceView {
         dpi.map(|dpi| Setting::DpiXy { x: dpi, y: dpi }),
         Some(Setting::PollingRate(PollingRate::Hz2000)),
         Some(Setting::LiftOff(LiftOff::Low)),
+        Some(Setting::Surface(SurfaceMode::Auto)),
+        Some(Setting::Switches(SwitchMode::Hybrid)),
+        ScrollGuard::after_ms(300).ok().map(Setting::ScrollGuard),
     ];
     DeviceView {
         key: DeviceKey::new(0x046d, 0x40a9),
@@ -504,6 +508,9 @@ pub fn sample_mouse() -> DeviceView {
             SettingKind::DpiXy,
             SettingKind::PollingRate,
             SettingKind::LiftOff,
+            SettingKind::Surface,
+            SettingKind::Switches,
+            SettingKind::ScrollGuard,
         ],
         settings: settings.into_iter().flatten().collect(),
         battery: Battery::new(85, false).ok(),
