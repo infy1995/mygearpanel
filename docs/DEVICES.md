@@ -18,7 +18,7 @@ that work, and with two keyboards a press on one also shows on the page of the o
 <!-- devices:logitech:start -->
 | Model | Kind | Connections | Settings |
 | ----- | ---- | ----------- | -------- |
-| PRO X SUPERLIGHT 2 | mouse | wireless through a receiver (wireless PID `0x40A9`); cable (USB `046D:C09B`) | DPI (X and Y), polling rate, lift-off distance, battery |
+| PRO X SUPERLIGHT 2 | mouse | wireless through a receiver (wireless PID `0x40A9`); cable (USB `046D:C09B`) | DPI (X and Y), polling rate, lift-off distance, surface mode, switch mode (LIGHTFORCE), single scroll step filter (BHOP), battery |
 <!-- devices:logitech:end -->
 
 Change these settings in the app, or with the `mygearpanel-cli` command

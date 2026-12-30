@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Connection, Device, DeviceEvent, Dpi, Error, LiftOff, PollingRate, Result, Setting,
-    SettingKind, Transport, WaitHandle,
+    Battery, Connection, Device, DeviceEvent, Dpi, Error, LiftOff, PollingRate, Result,
+    ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode, Transport, WaitHandle,
 };
 use mygearpanel_logitech::{
     LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
@@ -36,6 +36,14 @@ const FEATURE_ONBOARD: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x0d];
 // Built here: getFeature 0x1D4B answered with index 0x04, the index read
 // with getFeatureId (logitech.md, "Features of the PRO X Superlight 2").
 const FEATURE_WIRELESS_STATUS: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x04];
+// Built here: getFeature 0x8090 and 0x80E0 answered with the indexes of the feature
+// table (logitech.md, "Features of the PRO X Superlight 2").
+const FEATURE_MODE_STATUS: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x0a];
+const FEATURE_SCROLL_GUARD: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x0b];
+// Built here: getFeature answering index 0, "not present".
+const FEATURE_MISSING: [u8; 5] = [0x11, 0x01, 0x00, 0x0a, 0x00];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Mode status (0x8090, index 0x0A) Function 2 (configuration)
+const MODE_CONFIG: [u8; 6] = [0x11, 0x01, 0x0a, 0x2a, 0x00, 0x0c];
 // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles (0x8100, index 0x0D) Function 2 (onboard mode)
 const ONBOARD_MODE_HOST: [u8; 5] = [0x11, 0x01, 0x0d, 0x2a, 0x02];
 // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable DPI (0x2202, index 0x09) Function 1 (capabilities), sensor 0
@@ -258,6 +266,8 @@ fn push_connect_with(
         &FEATURE_BATTERY,
         &FEATURE_ONBOARD,
         &FEATURE_WIRELESS_STATUS,
+        &FEATURE_MODE_STATUS,
+        &FEATURE_SCROLL_GUARD,
     ] {
         transport.push(&on(device, reply));
     }
@@ -266,6 +276,42 @@ fn push_connect_with(
         transport.push(&on(device, page));
     }
     transport.push(rate_list);
+    transport.push(&on(device, &MODE_CONFIG));
+}
+
+// Connects a mouse that answers the lookups of 0x8090 and 0x80E0 with `features`, and
+// the request for the mode configuration with `mode_config`.
+fn connect_with_modes(
+    features: [&[u8]; 2],
+    mode_config: Option<&[u8]>,
+) -> Result<(LogitechMouse<ScriptedTransport>, ScriptedTransport)> {
+    let transport = ScriptedTransport::default();
+    for reply in [
+        &FEATURE_DPI[..],
+        &FEATURE_RATE,
+        &FEATURE_BATTERY,
+        &FEATURE_ONBOARD,
+        &FEATURE_WIRELESS_STATUS,
+        features[0],
+        features[1],
+        &SENSOR_CAPABILITIES,
+    ] {
+        transport.push(reply);
+    }
+    for page in &DPI_LIST_PAGES {
+        transport.push(page);
+    }
+    transport.push(&RATE_LIST_RECEIVER);
+    if let Some(reply) = mode_config {
+        transport.push(reply);
+    }
+    let mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )?;
+    Ok((mouse, transport))
 }
 
 // Queues the recorded 0x0005 name replies, read only for a mouse that is
@@ -315,12 +361,15 @@ fn connect_requests(device: u8) -> Vec<Vec<u8>> {
         long(&[0x11, device, 0x00, 0x0a, 0x10, 0x04]),
         long(&[0x11, device, 0x00, 0x0a, 0x81, 0x00]),
         long(&[0x11, device, 0x00, 0x0a, 0x1d, 0x4b]),
+        long(&[0x11, device, 0x00, 0x0a, 0x80, 0x90]),
+        long(&[0x11, device, 0x00, 0x0a, 0x80, 0xe0]),
         long(&[0x11, device, 0x09, 0x1a, 0x00]),
     ];
     for page in 0..4 {
         requests.push(long(&[0x11, device, 0x09, 0x2a, 0x00, 0x00, page]));
     }
     requests.push(long(&[0x11, device, 0x0c, 0x1a]));
+    requests.push(long(&[0x11, device, 0x0a, 0x2a]));
     requests
 }
 
@@ -352,7 +401,10 @@ fn connect_only_reads_and_leaves_the_onboard_mode_alone() {
             SettingKind::Dpi,
             SettingKind::DpiXy,
             SettingKind::PollingRate,
-            SettingKind::LiftOff
+            SettingKind::LiftOff,
+            SettingKind::Surface,
+            SettingKind::Switches,
+            SettingKind::ScrollGuard
         ]
     );
 }
@@ -669,6 +721,241 @@ fn apply_lift_off_keeps_current_dpi() {
         written.last().unwrap(),
         &long(&[0x11, 0x01, 0x09, 0x6a, 0x00, 0x03, 0x20, 0x03, 0x20, 0x03])
     );
+}
+
+// The request that reads the mode status.
+const GET_MODE_STATUS: [u8; 4] = [0x11, 0x01, 0x0a, 0x0a];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Mode status (0x8090, index 0x0A) Function 1 (set), the reply is all zeros
+const MODE_STATUS_SET: [u8; 4] = [0x11, 0x01, 0x0a, 0x1a];
+
+// The reply to `GET_MODE_STATUS` with this `status`.
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Mode status (0x8090, index 0x0A) Function 0 (get)
+fn mode_status(status: u8) -> [u8; 6] {
+    [0x11, 0x01, 0x0a, 0x0a, 0x00, status]
+}
+
+// Applies `setting` to a mouse in host mode whose mode status is `before` and then
+// `after`, and returns the result and what was written.
+fn apply_mode(setting: Setting, before: u8, after: u8) -> Result<(Result<()>, Vec<Vec<u8>>)> {
+    let (mut mouse, transport) = connect_receiver()?;
+    let count = transport.written_count();
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&mode_status(before));
+    transport.push(&MODE_STATUS_SET);
+    transport.push(&mode_status(after));
+
+    let result = mouse.apply(setting);
+
+    Ok((result, transport.written()[count..].to_vec()))
+}
+
+#[test]
+fn surface_change_keeps_the_switch_mode() {
+    let setting = Setting::Surface(SurfaceMode::Gaming);
+
+    let (result, written) = apply_mode(setting, 0x00, 0x02).unwrap();
+
+    result.unwrap();
+    assert_eq!(
+        written,
+        [
+            long(&[0x11, 0x01, 0x0d, 0x2a]),
+            long(&GET_MODE_STATUS),
+            long(&[0x11, 0x01, 0x0a, 0x1a, 0x00, 0x02, 0x00, 0x07]),
+            long(&GET_MODE_STATUS),
+        ]
+    );
+}
+
+#[test]
+fn switch_change_keeps_the_surface() {
+    let setting = Setting::Switches(SwitchMode::Hybrid);
+
+    let (result, written) = apply_mode(setting, 0x04, 0x05).unwrap();
+
+    result.unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Mode status (0x8090, index 0x0A) Function 1 (set)
+    let set = long(&[0x11, 0x01, 0x0a, 0x1a, 0x00, 0x05, 0x00, 0x07]);
+    assert_eq!(written[2], set);
+}
+
+#[test]
+fn same_value_is_not_written_again() {
+    for setting in [
+        Setting::Surface(SurfaceMode::Standard),
+        Setting::Switches(SwitchMode::Optical),
+    ] {
+        let (result, written) = apply_mode(setting, 0x04, 0x04).unwrap();
+
+        result.unwrap();
+        assert_eq!(written.len(), 2, "{written:02x?}");
+        assert_eq!(written[1], long(&GET_MODE_STATUS));
+    }
+}
+
+#[test]
+fn change_whose_reply_was_lost_is_not_written_twice() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let count = transport.written_count();
+    let setting = Setting::Surface(SurfaceMode::Gaming);
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&mode_status(0x01));
+
+    let first = mouse.apply(setting);
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&mode_status(0x03));
+    let second = mouse.apply(setting);
+
+    assert!(matches!(first, Err(Error::Timeout)), "{first:?}");
+    second.unwrap();
+    let written = transport.written()[count..].to_vec();
+    let sets = written
+        .iter()
+        .filter(|report| report[2] == 0x0a && report[3] >> 4 == 1);
+    assert_eq!(sets.count(), 1, "{written:02x?}");
+}
+
+#[test]
+fn mode_that_reads_back_differently_is_a_protocol_error() {
+    let (result, _) = apply_mode(Setting::Surface(SurfaceMode::Gaming), 0x01, 0x01).unwrap();
+
+    assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+}
+
+#[test]
+fn modes_are_read_from_the_status() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&mode_status(0x04));
+    transport.push(&mode_status(0x04));
+
+    let surface = mouse.read(SettingKind::Surface).unwrap();
+    let switches = mouse.read(SettingKind::Switches).unwrap();
+
+    assert_eq!(surface, Some(Setting::Surface(SurfaceMode::Standard)));
+    assert_eq!(switches, Some(Setting::Switches(SwitchMode::Optical)));
+}
+
+#[test]
+fn mouse_with_another_mode_configuration_does_not_offer_it() {
+    // Built here: a configuration nobody recorded.
+    let config = [0x11, 0x01, 0x0a, 0x2a, 0x00, 0x01];
+    let (mut mouse, transport) =
+        connect_with_modes([&FEATURE_MODE_STATUS, &FEATURE_SCROLL_GUARD], Some(&config)).unwrap();
+    let count = transport.written_count();
+
+    for setting in [
+        Setting::Surface(SurfaceMode::Gaming),
+        Setting::Switches(SwitchMode::Optical),
+    ] {
+        let kind = setting.kind();
+        assert!(!mouse.supported_settings().contains(&kind));
+        assert!(!mouse.keeps_setting(kind));
+        assert!(matches!(
+            mouse.apply(setting),
+            Err(Error::UnsupportedSetting(unsupported)) if unsupported == kind
+        ));
+    }
+    assert_eq!(transport.written_count(), count);
+    assert!(
+        mouse
+            .supported_settings()
+            .contains(&SettingKind::ScrollGuard)
+    );
+}
+
+#[test]
+fn mouse_without_the_features_connects_as_before() {
+    let (mouse, transport) =
+        connect_with_modes([&FEATURE_MISSING, &FEATURE_MISSING], None).unwrap();
+
+    assert_eq!(
+        mouse.supported_settings(),
+        [
+            SettingKind::Dpi,
+            SettingKind::DpiXy,
+            SettingKind::PollingRate,
+            SettingKind::LiftOff
+        ]
+    );
+    let asked_config = long(&[0x11, 0x01, 0x0a, 0x2a]);
+    assert!(!transport.written().contains(&asked_config));
+}
+
+#[test]
+fn mouse_that_refuses_the_mode_configuration_still_connects() {
+    // Built here: the HID++ 2.0 error "invalid function".
+    let error = [0x11, 0x01, 0xff, 0x0a, 0x2a, 0x07];
+    let (mouse, _) =
+        connect_with_modes([&FEATURE_MODE_STATUS, &FEATURE_SCROLL_GUARD], Some(&error)).unwrap();
+
+    assert!(!mouse.supported_settings().contains(&SettingKind::Surface));
+    assert!(mouse.supported_settings().contains(&SettingKind::LiftOff));
+}
+
+#[test]
+fn connect_whose_mode_configuration_gets_no_answer_fails() {
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
+    transport.0.borrow_mut().replies.pop_back();
+
+    let result = LogitechMouse::connect(transport, RECEIVER_SLOT, &MODELS[0], Connection::Wireless);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+}
+
+#[test]
+fn scroll_guard_is_sent_in_host_mode_and_its_echo_checked() {
+    let guard = |ms| Setting::ScrollGuard(ScrollGuard::after_ms(ms).unwrap());
+    for (setting, byte) in [
+        (guard(100), 0x0a),
+        (guard(1000), 0x64),
+        (Setting::ScrollGuard(ScrollGuard::OFF), 0x00),
+    ] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        let count = transport.written_count();
+        transport.push(&ONBOARD_MODE_HOST);
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, BHOP (0x80E0, index 0x0B) Function 2 (set)
+        transport.push(&[0x11, 0x01, 0x0b, 0x2a, byte]);
+
+        mouse.apply(setting).unwrap();
+
+        assert_eq!(
+            transport.written()[count..],
+            [
+                long(&[0x11, 0x01, 0x0d, 0x2a]),
+                long(&[0x11, 0x01, 0x0b, 0x2a, byte]),
+            ]
+        );
+    }
+
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
+    // Built here: another value than the one sent.
+    transport.push(&[0x11, 0x01, 0x0b, 0x2a, 0x00]);
+    let result = mouse.apply(guard(300));
+    assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+}
+
+#[test]
+fn scroll_guard_is_never_read() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let count = transport.written_count();
+
+    assert_eq!(mouse.read(SettingKind::ScrollGuard).unwrap(), None);
+
+    assert_eq!(transport.written_count(), count);
+}
+
+#[test]
+fn only_surface_and_switches_are_kept_by_the_mouse() {
+    let (mouse, _) = connect_receiver().unwrap();
+
+    let kinds = mouse.supported_settings().iter().copied();
+    let kept: Vec<_> = kinds.filter(|&kind| mouse.keeps_setting(kind)).collect();
+
+    assert_eq!(kept, [SettingKind::Surface, SettingKind::Switches]);
+    assert!(!mouse.keeps_settings());
 }
 
 #[test]
@@ -1699,6 +1986,7 @@ impl RestedMouse {
             (0x00, _, 0x10, 0x04) => long(&FEATURE_BATTERY),
             (0x00, _, 0x81, 0x00) => long(&FEATURE_ONBOARD),
             (0x00, _, 0x1d, 0x4b) => long(&FEATURE_WIRELESS_STATUS),
+            (0x00, _, 0x80, 0x90 | 0xe0) => long(&FEATURE_MISSING),
             (0x0d, 2, ..) => long(&ONBOARD_MODE_HOST),
             (0x09, 1, ..) => long(&SENSOR_CAPABILITIES),
             (0x09, 2, ..) => long(&DPI_LIST_PAGES[usize::from(request[6])]),

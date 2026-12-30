@@ -16,7 +16,7 @@ use mygearpanel_logitech::{MODELS, Model};
 const START: &str = "<!-- devices:logitech:start -->";
 const END: &str = "<!-- devices:logitech:end -->";
 /// What every Logitech mouse of this driver can do (the same for all rows).
-const SETTINGS: &str = "DPI (X and Y), polling rate, lift-off distance, battery";
+const SETTINGS: &str = "DPI (X and Y), polling rate, lift-off distance, surface mode, switch mode (LIGHTFORCE), single scroll step filter (BHOP), battery";
 
 fn devices_md() -> &'static Path {
     Path::new(concat!(

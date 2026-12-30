@@ -4,8 +4,8 @@
 //! It defines the shared vocabulary every other crate speaks:
 //!
 //! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
-//!   [`LiftOff`], [`SurfaceMode`], [`SwitchMode`], [`ScrollGuard`], [`Lighting`], [`RgbColor`], [`Brightness`], [`Direction`],
-//!   [`SleepTime`], [`DebounceLevel`]): *what* can be changed on a device,
+//!   [`LiftOff`], [`SurfaceMode`], [`SwitchMode`], [`ScrollGuard`], [`Lighting`],
+//!   [`RgbColor`], [`Brightness`], [`Direction`], [`SleepTime`], [`DebounceLevel`]): *what* can be changed on a device,
 //! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
 //!   setting,
 //! - [`KeyColors`]: the colors of single keys that a keyboard stores,
