@@ -19,6 +19,8 @@ pub enum DeviceTab {
     /// Sensitivity and lift-off distance of a mouse.
     #[default]
     Sensor,
+    /// The buttons and the wheel of a mouse.
+    Buttons,
     /// RGB lighting and brightness.
     Lighting,
     /// The G keys and the control wheel of a keyboard.
@@ -41,8 +43,9 @@ pub enum DeviceTab {
 
 impl DeviceTab {
     /// Every tab, in the order on the page.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Sensor,
+        Self::Buttons,
         Self::Lighting,
         Self::Keys,
         Self::SnapTap,
@@ -59,6 +62,7 @@ impl DeviceTab {
 pub(crate) const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
     match tab {
         DeviceTab::Sensor => strings.sensor,
+        DeviceTab::Buttons => strings.buttons,
         DeviceTab::Lighting => strings.lighting,
         DeviceTab::Keys => strings.keys,
         DeviceTab::SnapTap => strings.snap_tap,
@@ -74,12 +78,10 @@ pub(crate) const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str 
 /// Returns the tab that shows the setting `kind`.
 pub(crate) const fn tab_of(kind: SettingKind) -> DeviceTab {
     match kind {
-        SettingKind::Dpi
-        | SettingKind::DpiXy
-        | SettingKind::LiftOff
-        | SettingKind::Surface
-        | SettingKind::Switches
-        | SettingKind::ScrollGuard => DeviceTab::Sensor,
+        SettingKind::Dpi | SettingKind::DpiXy | SettingKind::LiftOff | SettingKind::Surface => {
+            DeviceTab::Sensor
+        }
+        SettingKind::Switches | SettingKind::ScrollGuard => DeviceTab::Buttons,
         SettingKind::Lighting | SettingKind::Brightness | SettingKind::StoredLight => {
             DeviceTab::Lighting
         }
@@ -134,7 +136,9 @@ fn has_tab(view: &DeviceView, tab: DeviceTab) -> bool {
         }
         DeviceTab::SnapTap => pairs_layout(view).is_some(),
         DeviceTab::Display => view.capabilities.oled.is_some(),
-        DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => has_setting_on(view, tab),
+        DeviceTab::Buttons | DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => {
+            has_setting_on(view, tab)
+        }
         DeviceTab::Battery => view.capabilities.battery,
         DeviceTab::Device => {
             view.control.is_some()
@@ -174,7 +178,7 @@ mod tests {
         let cases = [
             (
                 SampleState::Connected,
-                vec![Tab::Sensor, Tab::Battery, Tab::Device],
+                vec![Tab::Sensor, Tab::Buttons, Tab::Battery, Tab::Device],
             ),
             (
                 SampleState::Keyboard,
@@ -221,6 +225,19 @@ mod tests {
         for (state, tabs) in cases {
             assert_eq!(tabs_of(&devices_in(state)[0]), tabs, "{state:?}");
         }
+    }
+
+    #[test]
+    fn mouse_without_buttons_options_has_no_buttons_tab() {
+        let mut mouse = devices_in(SampleState::Connected).remove(0);
+        mouse
+            .supported
+            .retain(|&kind| tab_of(kind) != DeviceTab::Buttons);
+
+        assert_eq!(
+            tabs_of(&mouse),
+            [DeviceTab::Sensor, DeviceTab::Battery, DeviceTab::Device]
+        );
     }
 
     #[test]

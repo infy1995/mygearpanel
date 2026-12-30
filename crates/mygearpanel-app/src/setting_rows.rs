@@ -108,6 +108,73 @@ pub(crate) fn slider_row(name: &str, slider: Element<Msg>) -> Element<Msg> {
     named_row(name, slider.width(Length::Fill))
 }
 
+/// The numbers that [`steps_row`] offers: from `min` to `max`, each a `step` from the
+/// next one.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NumberSteps {
+    pub min: u32,
+    pub max: u32,
+    pub step: u32,
+}
+
+impl NumberSteps {
+    /// Returns the offered number nearest to `asked`.
+    const fn nearest(self, asked: u32) -> u32 {
+        let asked = if asked < self.min {
+            self.min
+        } else if asked > self.max {
+            self.max
+        } else {
+            asked
+        };
+        self.min + (asked - self.min + self.step / 2) / self.step * self.step
+    }
+
+    /// Returns the number at `position`; the first one is `min`.
+    fn at(self, position: usize) -> u32 {
+        let position = u32::try_from(position).unwrap_or(u32::MAX);
+        self.nearest(self.min.saturating_add(position.saturating_mul(self.step)))
+    }
+
+    const fn position(self, value: u32) -> usize {
+        ((self.nearest(value) - self.min) / self.step) as usize
+    }
+}
+
+/// Returns the labelled slider and number field for `value`, one of `steps`; `set` makes
+/// the message for another one. A held key changes it once, for a setting whose every
+/// change costs the device something.
+pub(crate) fn steps_row(
+    name: &str,
+    value: u32,
+    steps: NumberSteps,
+    enabled: bool,
+    set: impl Fn(u32) -> Msg + Copy + 'static,
+) -> Element<Msg> {
+    let change = move |asked: u32| {
+        let asked = steps.nearest(asked);
+        (asked != value).then(|| set(asked))
+    };
+    let digits = steps.max.to_string().len();
+    let field = NumberField::new(value)
+        .digits(digits)
+        .enabled(enabled)
+        .once_per_press()
+        .on_commit(change)
+        .on_step(move |by| {
+            let by = by.saturating_mul(steps.step.cast_signed());
+            change(value.saturating_add_signed(by))
+        });
+    let count = steps.position(steps.max) + 1;
+    let slider = Slider::new(steps.position(value), count, move |position| {
+        set(steps.at(position))
+    })
+    .enabled(enabled)
+    .once_per_press()
+    .with_field(field, move |position| steps.at(position));
+    slider_row(name, slider)
+}
+
 /// Returns `control` after its name. All names are equally wide, so the
 /// controls of a card start in one line.
 pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {

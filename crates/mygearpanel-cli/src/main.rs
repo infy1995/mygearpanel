@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Brightness, Connection, Device, DeviceKind, Dpi, LiftOff, Lighting, PollingRate,
-    RgbColor, Setting, SettingKind,
+    RgbColor, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
 };
 use mygearpanel_devices::connected_devices_except;
 
@@ -34,13 +34,16 @@ COMMANDS:
     get <SETTING> [--device <VID:PID>]
                     Read a setting of the first device that supports it, or
                     of the one with these IDs (list shows them):
-                    dpi, dpi-xy, lift-off, polling-rate, lighting, brightness,
-                    sleep, debounce (both can only be read, not set) or
+                    dpi, dpi-xy, lift-off, surface, switches, polling-rate,
+                    lighting, brightness, sleep, debounce (both can only be
+                    read, not set) or
                     battery (only of a mouse; list shows it for every device)
     set <SETTING> <VALUE> [--device <VID:PID>]
                     Change a setting of the first device that supports it, or
                     of the one with these IDs:
                     set dpi 1600, set dpi-xy 1600 800, set lift-off low,
+                    set surface gaming, set switches optical,
+                    set scroll-guard 300 (100 to 1000 ms, or off),
                     set polling-rate 2000, set lighting 00aaff [80],
                     set lighting onboard (lift-off takes low, medium or
                     high, in lower case)
@@ -62,8 +65,8 @@ OPTIONS:
     -V, --version   Print the version";
 
 /// The settings `get` and `set` know, as typed on the command line.
-const SETTING_NAMES: &str =
-    "dpi, dpi-xy, lift-off, polling-rate, lighting, brightness, sleep, debounce or battery";
+const SETTING_NAMES: &str = "dpi, dpi-xy, lift-off, surface, switches, scroll-guard, polling-rate, lighting, brightness, \
+     sleep, debounce or battery";
 
 /// Errors the CLI reports to the user.
 #[derive(Debug, PartialEq, Eq)]
@@ -346,6 +349,9 @@ fn parse_get(args: &[String]) -> Result<Query, CliError> {
         "dpi" => Ok(Query::Setting(SettingKind::Dpi)),
         "dpi-xy" => Ok(Query::Setting(SettingKind::DpiXy)),
         "lift-off" => Ok(Query::Setting(SettingKind::LiftOff)),
+        "surface" => Ok(Query::Setting(SettingKind::Surface)),
+        "switches" => Ok(Query::Setting(SettingKind::Switches)),
+        "scroll-guard" => Ok(Query::Setting(SettingKind::ScrollGuard)),
         "polling-rate" => Ok(Query::Setting(SettingKind::PollingRate)),
         "lighting" => Ok(Query::Setting(SettingKind::Lighting)),
         "brightness" => Ok(Query::Setting(SettingKind::Brightness)),
@@ -369,6 +375,11 @@ fn parse_set(args: &[String]) -> Result<SetRequest, CliError> {
             y: Dpi::new(parse_number("dpi-xy", y)?)?,
         }),
         ["lift-off", value] => SetRequest::One(Setting::LiftOff(value.parse::<LiftOff>()?)),
+        ["surface", value] => SetRequest::One(Setting::Surface(value.parse::<SurfaceMode>()?)),
+        ["switches", value] => SetRequest::One(Setting::Switches(value.parse::<SwitchMode>()?)),
+        ["scroll-guard", value] => {
+            SetRequest::One(Setting::ScrollGuard(value.parse::<ScrollGuard>()?))
+        }
         ["polling-rate", value] => SetRequest::One(Setting::PollingRate(PollingRate::from_hz(
             parse_number("polling-rate", value)?,
         )?)),
@@ -408,7 +419,8 @@ fn parse_set(args: &[String]) -> Result<SetRequest, CliError> {
             ));
         }
         [
-            name @ ("dpi" | "lift-off" | "polling-rate" | "brightness"),
+            name @ ("dpi" | "lift-off" | "surface" | "switches" | "scroll-guard" | "polling-rate"
+            | "brightness"),
             ..,
         ] => {
             return Err(CliError::Usage(format!("{name} needs exactly one value")));
@@ -987,6 +999,30 @@ mod tests {
     }
 
     #[test]
+    fn set_surface_switches_and_scroll_guard_parse_their_names() {
+        let guard = ScrollGuard::after_ms(300).unwrap();
+        for (text, setting) in [
+            ("surface gaming", Setting::Surface(SurfaceMode::Gaming)),
+            ("switches optical", Setting::Switches(SwitchMode::Optical)),
+            ("scroll-guard 300", Setting::ScrollGuard(guard)),
+            ("scroll-guard off", Setting::ScrollGuard(ScrollGuard::OFF)),
+        ] {
+            assert_eq!(parse_set(&words(text)), Ok(SetRequest::One(setting)));
+        }
+        for text in [
+            "surface soft",
+            "switches",
+            "scroll-guard 90",
+            "scroll-guard 305",
+            "scroll-guard on",
+        ] {
+            let result = parse_set(&words(text));
+
+            assert!(matches!(result, Err(CliError::Usage(_))), "{text:?}");
+        }
+    }
+
+    #[test]
     fn set_polling_rate_parses_hertz() {
         let rate = parse_set(&words("polling-rate 2000"));
         let unknown = parse_set(&words("polling-rate 300"));
@@ -1024,6 +1060,9 @@ mod tests {
             "dpi",
             "dpi-xy",
             "lift-off",
+            "surface",
+            "switches",
+            "scroll-guard",
             "polling-rate",
             "lighting",
             "brightness",
@@ -1040,6 +1079,9 @@ mod tests {
                 Query::Setting(SettingKind::Dpi),
                 Query::Setting(SettingKind::DpiXy),
                 Query::Setting(SettingKind::LiftOff),
+                Query::Setting(SettingKind::Surface),
+                Query::Setting(SettingKind::Switches),
+                Query::Setting(SettingKind::ScrollGuard),
                 Query::Setting(SettingKind::PollingRate),
                 Query::Setting(SettingKind::Lighting),
                 Query::Setting(SettingKind::Brightness),

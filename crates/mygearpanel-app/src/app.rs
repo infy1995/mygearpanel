@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
     Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
-    KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor, Setting, SettingKind,
-    SleepTime, StoredColor, StoredEffect, StoredLight,
+    KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor, ScrollGuard, Setting,
+    SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -57,7 +57,7 @@ use crate::low_battery::LowBatteryWatch;
 use crate::macro_drafts::{self, MacroDrafts, MacroRequest, can_change_keys};
 use crate::macro_rows::MacroRows;
 use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
-use crate::mouse_page;
+use crate::mouse_page::{self, ScrollGuardState};
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
@@ -231,6 +231,9 @@ pub struct Model {
     pub pending_brightness: Vec<(DeviceKey, Brightness)>,
     /// Sleep time asked of a device that the worker has not reported yet.
     pub pending_sleep: Vec<(DeviceKey, SleepTime)>,
+    /// Filters for a single scroll step the user asked for that a mouse has not
+    /// reported yet.
+    pub pending_scroll_guard: Vec<(DeviceKey, ScrollGuard)>,
     /// Debounce level asked of a keyboard that the worker has not reported yet.
     pub pending_debounce: Vec<(DeviceKey, DebounceLevel)>,
     /// What was asked of keyboards to do with the keys they store, in pairs and alone, and
@@ -250,6 +253,9 @@ pub struct Model {
     /// Last time in minutes that a device reported, recalled when it may sleep
     /// again.
     pub last_sleep: Vec<(DeviceKey, SleepTime)>,
+    /// Last filter with a time that a mouse reported, recalled when it is switched on
+    /// again.
+    pub scroll_guard_times: Vec<(DeviceKey, ScrollGuard)>,
     /// Index of the selected device in `devices`.
     pub selected_device: usize,
     /// Index of the selected tab for the selected device.
@@ -686,6 +692,12 @@ pub enum HelpTopic {
     PollingRate,
     /// The lift-off distance.
     LiftOff,
+    /// How a mouse adapts to the surface.
+    Surface,
+    /// How the main buttons of a mouse notice a click.
+    Switches,
+    /// The filter for a single scroll step.
+    ScrollGuard,
     /// The lighting of a keyboard.
     Lighting,
     /// When a keyboard sleeps.
@@ -1533,6 +1545,11 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         {
             remember_static_color(model, view.key, color);
         }
+        if let Some(guard) = mouse_page::scroll_guard(view).filter(|guard| guard.ms().is_some()) {
+            let times = &mut model.scroll_guard_times;
+            times.retain(|&(key, _)| key != view.key);
+            times.push((view.key, guard));
+        }
         // Only a reported time: one that was asked for can still be refused.
         if let Some(time) = keyboard_page::sleep(view).filter(|time| time.minutes().is_some()) {
             remember_sleep(model, view.key, time);
@@ -1624,6 +1641,13 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
             view.key == key
                 && view.connection.is_some()
                 && keyboard_page::sleep(view) != Some(expected)
+        })
+    });
+    model.pending_scroll_guard.retain(|&(key, expected)| {
+        views.iter().any(|view| {
+            view.key == key
+                && view.connection.is_some()
+                && mouse_page::scroll_guard(view) != Some(expected)
         })
     });
     model.pending_debounce.retain(|&(key, expected)| {
@@ -1790,6 +1814,10 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             model.pending_sleep.retain(|&(key, _)| key != device);
             model.pending_sleep.push((device, time));
         }
+        Setting::ScrollGuard(guard) => {
+            model.pending_scroll_guard.retain(|&(key, _)| key != device);
+            model.pending_scroll_guard.push((device, guard));
+        }
         Setting::Debounce(level) => {
             let mut views = model.device_views.iter();
             let view = views.find(|view| view.key == device);
@@ -1825,8 +1853,7 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         | Setting::PollingRate(_)
         | Setting::LiftOff(_)
         | Setting::Surface(_)
-        | Setting::Switches(_)
-        | Setting::ScrollGuard(_) => {}
+        | Setting::Switches(_) => {}
     }
     Effect::ApplySetting(device, setting)
 }
@@ -2196,6 +2223,21 @@ fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
     Some(SleepState { time, last })
 }
 
+/// Returns the filter for a single scroll step to display for `view`. The mouse cannot
+/// tell it, so without a saved one it is shown off, as in the profiles from the factory.
+fn shown_scroll_guard(model: &Model, view: &DeviceView) -> ScrollGuardState {
+    let find = |guards: &[(DeviceKey, ScrollGuard)]| {
+        let mut guards = guards.iter();
+        let found = guards.find(|(key, _)| *key == view.key);
+        found.map(|&(_, guard)| guard)
+    };
+    let guard = find(&model.pending_scroll_guard).or_else(|| mouse_page::scroll_guard(view));
+    ScrollGuardState {
+        guard: guard.unwrap_or(ScrollGuard::OFF),
+        last: find(&model.scroll_guard_times).unwrap_or(ScrollGuard::DEFAULT),
+    }
+}
+
 /// Returns the debounce level to display for `view`, once it is known.
 fn shown_debounce(model: &Model, view: &DeviceView) -> Option<DebounceLevel> {
     let mut asked = model.pending_debounce.iter();
@@ -2249,6 +2291,11 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
     if matches!(failure.setting, Some(SettingKind::Sleep) | None) {
         model
             .pending_sleep
+            .retain(|&(key, _)| key != failure.device);
+    }
+    if matches!(failure.setting, Some(SettingKind::ScrollGuard) | None) {
+        model
+            .pending_scroll_guard
             .retain(|&(key, _)| key != failure.device);
     }
     if matches!(failure.setting, Some(SettingKind::Debounce) | None) {
@@ -3200,6 +3247,13 @@ fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page:
     }
 }
 
+/// Returns the tab "Sensor" of the mouse `view`.
+fn sensor_tab(model: &Model, view: &DeviceView) -> Element<Msg> {
+    let separate = model.separate_xy.contains(&view.key);
+    let dpi = shown_dpi_xy(model, view);
+    mouse_page::settings(view, dpi, separate, model.open_help, model.strings())
+}
+
 /// Returns what the tab `active` of `view` shows.
 fn tab_content(
     model: &Model,
@@ -3211,10 +3265,10 @@ fn tab_content(
     let keyboard = keyboard_tab_state(model, view);
     let app_runs = keyboard.app_runs;
     match active {
-        DeviceTab::Sensor => {
-            let separate = model.separate_xy.contains(&view.key);
-            let dpi = shown_dpi_xy(model, view);
-            mouse_page::settings(view, dpi, separate, model.open_help, strings)
+        DeviceTab::Sensor => sensor_tab(model, view),
+        DeviceTab::Buttons => {
+            let guard = shown_scroll_guard(model, view);
+            mouse_page::buttons_tab(view, guard, model.open_help, strings)
         }
         DeviceTab::Lighting => {
             if let Some(effects) = stored_light_page::stored_effects(view) {
@@ -5939,7 +5993,7 @@ mod tests {
     fn update_select_tab_out_of_range_is_ignored() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
 
-        update(&mut model, Msg::SelectTab(3));
+        update(&mut model, Msg::SelectTab(9));
 
         assert_eq!(model.selected_tab, 0);
     }

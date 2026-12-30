@@ -22,7 +22,7 @@ $pictures = [ordered]@{
     mouse = @('--sample-devices', 'connected') + $small
     headset = @('--sample-devices', 'headset') + $small
     macro = @('--sample-devices', 'keyboard-macro', '--tab', '1') + $small
-    battery = @('--sample-devices', 'connected', '--tab', '1') + $small
+    battery = @('--sample-devices', 'connected', '--tab', '2') + $small
 }
 foreach ($name in $pictures.Keys) {
     $png = "assets/screenshots/$name.png"

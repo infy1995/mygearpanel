@@ -688,6 +688,34 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_texts_of_surface_and_buttons() {
+        let texts = |strings: &Strings| {
+            [
+                strings.surface,
+                strings.surface_auto,
+                strings.surface_gaming,
+                strings.surface_standard,
+                strings.surface_help,
+                strings.stored_in_mouse,
+                strings.main_buttons,
+                strings.switches_hybrid,
+                strings.switches_optical,
+                strings.switches_help,
+                strings.scroll_guard,
+                strings.scroll_guard_time,
+                strings.scroll_guard_help,
+            ]
+        };
+        let english = texts(Language::English.strings());
+        let polish = texts(Language::Polish.strings());
+
+        for (english, polish) in english.into_iter().zip(polish) {
+            assert!(!english.is_empty() && !polish.is_empty());
+            assert_ne!(english, polish);
+        }
+    }
+
+    #[test]
     fn strings_pl_and_en_have_oled_texts() {
         let texts = |strings: &Strings| {
             [

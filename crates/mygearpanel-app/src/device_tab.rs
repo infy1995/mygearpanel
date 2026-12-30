@@ -9,7 +9,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Steps, Switch};
+use mygearpanel_ui::widget::{Banner, Card, Choices, Steps, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
@@ -18,7 +18,9 @@ use crate::headset_page;
 use crate::keyboard_page::{control_hint, settings_notice};
 use crate::mouse_page;
 use crate::restore_card::restore_card;
-use crate::setting_rows::{device_page, muted, slider_row, titled_row, warning, with_help};
+use crate::setting_rows::{
+    NumberSteps, device_page, muted, steps_row, titled_row, warning, with_help,
+};
 use crate::settings_store::DeviceKey;
 
 /// From this polling rate on, the computer has noticeably more to do.
@@ -185,41 +187,19 @@ fn sleep_card(
 }
 
 /// Returns the labelled slider and number field for the `minutes` after which
-/// a keyboard sleeps. A held key changes them once: every change makes the
-/// keyboard blink and store.
+/// a keyboard sleeps. Every change makes the keyboard blink and store.
 fn sleep_control(key: DeviceKey, minutes: u8, enabled: bool, strings: &Strings) -> Element<Msg> {
-    let nearest = |asked: u32| {
-        let asked = u8::try_from(asked).unwrap_or(SleepTime::MAX);
-        asked.clamp(SleepTime::MIN, SleepTime::MAX)
+    let steps = NumberSteps {
+        min: u32::from(SleepTime::MIN),
+        max: u32::from(SleepTime::MAX),
+        step: 1,
     };
-    // The first position is the shortest time.
-    let at = move |position: usize| {
-        let position = u32::try_from(position).unwrap_or(u32::MAX);
-        nearest(position.saturating_add(u32::from(SleepTime::MIN)))
-    };
-    let set = move |minutes: u8| {
+    let name = strings.sleep_after;
+    steps_row(name, u32::from(minutes), steps, enabled, move |minutes| {
+        let minutes = u8::try_from(minutes).unwrap_or(SleepTime::MAX);
         let time = SleepTime::after_minutes(minutes).unwrap_or(SleepTime::DEFAULT);
         Msg::ApplySetting(key, Setting::Sleep(time))
-    };
-    let change = move |asked: u32| {
-        let asked = nearest(asked);
-        (asked != minutes).then(|| set(asked))
-    };
-    let field = NumberField::new(u32::from(minutes))
-        .digits(2)
-        .enabled(enabled)
-        .once_per_press()
-        .on_commit(change)
-        .on_step(move |steps| change(u32::from(minutes).saturating_add_signed(steps)));
-    let slider = Slider::new(
-        usize::from(minutes - SleepTime::MIN),
-        usize::from(SleepTime::MAX - SleepTime::MIN) + 1,
-        move |position| set(at(position)),
-    )
-    .enabled(enabled)
-    .once_per_press()
-    .with_field(field, move |position| u32::from(at(position)));
-    slider_row(strings.sleep_after, slider)
+    })
 }
 
 /// Returns the card with how strictly the keyboard `view` filters double presses, with

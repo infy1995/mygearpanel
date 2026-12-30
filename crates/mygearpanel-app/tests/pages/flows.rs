@@ -63,6 +63,7 @@ mod key_recording;
 mod macro_correction;
 mod macro_playback;
 mod macro_replay;
+mod mouse_buttons;
 mod programmed_keys;
 mod snap_tap;
 mod stored_keys;
@@ -653,7 +654,7 @@ fn mouse_that_is_away_says_so_on_the_tab_device() {
 #[test]
 fn polling_rate_is_sent_by_keyboard() {
     let mut app = app_with_mouse();
-    app.worker(Msg::SelectTab(2));
+    app.worker(Msg::SelectTab(3));
     app.effects();
     let setting = Setting::PollingRate(PollingRate::Hz1000);
 

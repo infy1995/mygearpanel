@@ -4278,9 +4278,9 @@ mod tests {
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level, LiftOff,
-        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, Shortcut, SpareBattery,
-        StoredColor, StoredEffect, StoredEffects, StoredKeysSpec, StoredLight, StoredWork,
-        TableOutcome,
+        LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, ScrollGuard, Shortcut,
+        SpareBattery, StoredColor, StoredEffect, StoredEffects, StoredKeysSpec, StoredLight,
+        StoredWork, SurfaceMode, TableOutcome,
     };
 
     use super::*;
@@ -4359,7 +4359,8 @@ mod tests {
             Self::boxed_with_id(KEY_PRODUCT_ID, connection, values)
         }
 
-        /// Returns a Superlight-like mouse with another product ID.
+        /// Returns a Superlight-like mouse with another product ID. It has the settings of
+        /// the first model, and any other that is among `values`.
         fn boxed_with_id(
             product_id: u16,
             connection: Connection,
@@ -4369,6 +4370,17 @@ mod tests {
                 values: values.to_vec(),
                 ..Script::default()
             }));
+            let mut supported = vec![
+                SettingKind::Dpi,
+                SettingKind::DpiXy,
+                SettingKind::PollingRate,
+                SettingKind::LiftOff,
+            ];
+            for kind in values.iter().map(Setting::kind) {
+                if !supported.contains(&kind) {
+                    supported.push(kind);
+                }
+            }
             let device = Self {
                 info: DeviceInfo {
                     vendor_id: 0x046D,
@@ -4377,12 +4389,7 @@ mod tests {
                     kind: DeviceKind::Mouse,
                 },
                 connection,
-                supported: vec![
-                    SettingKind::Dpi,
-                    SettingKind::DpiXy,
-                    SettingKind::PollingRate,
-                    SettingKind::LiftOff,
-                ],
+                supported,
                 script: Arc::clone(&script),
                 waiting: false,
             };
@@ -5471,6 +5478,68 @@ mod tests {
         mouse_reports(&mut harness, &script, DeviceEvent::Connected, 20);
 
         assert_eq!(lift_off_in(&harness), None);
+    }
+
+    /// Returns a mouse with a surface mode, which it keeps itself, and a filter for
+    /// scroll steps, which it cannot tell.
+    fn mouse_with_modes() -> (Box<dyn Device + Send>, Shared) {
+        let mut values = factory_values();
+        values.push(Setting::Surface(SurfaceMode::Auto));
+        values.push(Setting::ScrollGuard(ScrollGuard::OFF));
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &values);
+        {
+            let mut script = script.lock().unwrap();
+            script.kept = vec![SettingKind::Surface];
+            script.untold = vec![SettingKind::ScrollGuard];
+        }
+        (device, script)
+    }
+
+    fn sent_of_kind(script: &Shared, kind: SettingKind) -> Vec<Setting> {
+        let mut calls = script.lock().unwrap().apply_calls.clone();
+        calls.retain(|setting| setting.kind() == kind);
+        calls
+    }
+
+    #[test]
+    fn saved_scroll_guard_is_sent_after_every_connect() {
+        let dir = TempDir::new("scroll-guard");
+        let guard = Setting::ScrollGuard(ScrollGuard::after_ms(300).unwrap());
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = mouse_with_modes();
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        assert_eq!(sent_of_kind(&script, SettingKind::ScrollGuard), []);
+
+        harness.apply(guard);
+        harness.turn_at(Duration::from_millis(10));
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 20);
+        mouse_reports(&mut harness, &script, DeviceEvent::Connected, 30);
+
+        assert_eq!(
+            sent_of_kind(&script, SettingKind::ScrollGuard),
+            [guard, guard]
+        );
+        assert_eq!(harness.saved(SettingKind::ScrollGuard, None), Some(guard));
+        assert!(harness.last_view().unwrap().settings.contains(&guard));
+    }
+
+    #[test]
+    fn surface_is_never_sent_on_connect() {
+        let dir = TempDir::new("surface");
+        let mut store = saved_store();
+        store.set(KEY, Setting::Surface(SurfaceMode::Gaming), None);
+        let mut harness = Harness::new(&dir.file(), store);
+        let (device, script) = mouse_with_modes();
+        harness.will_find(vec![device]);
+
+        harness.worker.start(harness.start);
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+        mouse_reports(&mut harness, &script, DeviceEvent::Connected, 20);
+
+        assert_eq!(sent_of_kind(&script, SettingKind::Surface), []);
+        let shown = harness.last_view().unwrap().settings;
+        assert!(shown.contains(&Setting::Surface(SurfaceMode::Auto)));
     }
 
     #[test]
