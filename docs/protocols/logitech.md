@@ -81,8 +81,9 @@ nibbles comes from [S1][S2][S3][S7] and our capture: requests with
   a reply [S1]. Logitech's page gives the same purpose for the software
   ID: several programs share one device and each one recognises its own
   replies [S12]. MyGearPanel uses A, B and 1..7 in turn, a new one for every
-  request; 8, 9, C, D, E and F belong to other programs seen on the owner's
-  mouse. A reply does not say which request it answers, so with one fixed ID
+  request. Other programs were seen with 8, 9, A, C, D, E and F on the owner's
+  mouse; G HUB picks its ID anew at each start (E, then A), so another program may use
+  one of ours [S9]. A reply does not say which request it answers, so with one fixed ID
   the late reply to a request that timed out was taken for the reply to the
   same request sent again, and every later reply was one off.
 - **Multi-byte numbers are big-endian** (DPI, feature IDs, bit fields)
@@ -284,16 +285,17 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   The driver uses **1 = low, 2 = medium, 3 = high** and never sends 0,
   because the device's own rejection of 0 is the strongest evidence.
   Confirmed for 1 and 2: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (set 1,
-  getDpi `[9]` read 1; set 2, read 2). 3 is not yet tried.
+  getDpi `[9]` read 1; set 2, read 2). G HUB sends 3 for "high"; the mouse took it and its
+  event carried 3 ([capture](captures/logitech-pro-x-superlight-2.md), "Lift-off distance high") [S9].
   A mouse whose capabilities have no lift-off flag gets the byte back that getDpi
   gave, whatever it is; no such mouse was tried.
 - **Lift-off distance and surface mode**: G HUB (Polish UI) shows this
-  setting as "Odległość czujnika od powierzchni (LOD)" and says it applies
-  only when the surface mode is not Automatic. MyGearPanel's lift-off writes
+  setting as "Odległość czujnika od powierzchni (LOD)" and says that with the
+  surface mode on Automatic it applies only while the sensor recognises a suitable
+  surface. MyGearPanel's lift-off writes
   are confirmed in the register only (getDpi `[9]`); whether they change
   the physical lift-off distance while the surface mode is Automatic is
-  not verified. The feature behind the surface mode is unknown (see "Open
-  questions").
+  not verified. The surface mode itself is in 0x8090 ("Mode status").
 
 ### Extended adjustable report rate (0x8061)
 
@@ -350,6 +352,47 @@ index [S2][S4]:
   every later read gave 2.
 - Never used by MyGearPanel: functions 5..8 (profile memory read and write)
   and every other function of this feature.
+
+### Mode status (0x8090): surface mode and LIGHTFORCE
+
+One status byte holds both settings:
+
+| Bits | Meaning | Values |
+| ---- | ------- | ------ |
+| 0 | main button switches (LIGHTFORCE) | 1 hybrid (mechanical and optical), 0 optical only |
+| 1-2 | surface mode | 0 automatic, 1 on ("gaming"), 2 off ("standard") |
+
+- **getModeStatus** (function 0): reply `[1]` = the status byte [S14][S15][S9].
+- **setModeStatus** (function 1, long report): request `[1]` = the status byte,
+  `[3]` = the bits that change; the reply is all zeros and tells nothing, so read the
+  status after it [S14][S15][S9]. G HUB always sends the mask `07`, and so does
+  MyGearPanel, with the other setting as just read. A smaller mask was not tried.
+- **getDeviceConfig** (function 2): this mouse answers `00 0c` [S9]. Bit
+  `04` of `[1]` = the mouse has LIGHTFORCE: **single source** [S15]. That bit `08` = it has a surface
+  mode is a guess. MyGearPanel offers both settings only when both bits are set, the one
+  combination that was recorded.
+- **Stored in the mouse for good**: both values survived the change between onboard
+  and host mode and 14 s switched off, and G HUB does not send them when it starts [S9].
+  So MyGearPanel reads them on connect, sends them only when the user changes them and
+  never writes a value that the mouse has already. It switches to host mode before a
+  change, because a change in onboard mode was never recorded.
+- Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Mode status": every
+  value of both settings was set and read back.
+
+### BHOP (0x80E0): ignore a single scroll step
+
+With the filter on, the mouse ignores the first scroll step unless a second one
+follows within the set time (text of G HUB).
+
+- **Set** (function 2): request `[0]` = time in ms / 10, `00` = off; the reply echoes
+  it [S14][S9]. G HUB offers 100 to 1000 ms in steps of 10, and so does MyGearPanel.
+- No request that reads the time is known, so the app remembers it.
+- **Belongs to the mode**: with G HUB closed the mouse was in onboard mode and the filter
+  was off, as in the active profile; G HUB sends its saved value after each switch to
+  host mode [S9]. So MyGearPanel sends the saved value after every connect. Whether host mode
+  keeps it during sleep was not tried; the mouse woke in onboard mode.
+- Confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "BHOP" (100, 600 and
+  1000 ms and off).
 
 ### Device name and type (0x0005)
 
@@ -488,9 +531,7 @@ Observed once over the receiver with G HUB closed, all in the
   60 s while the mouse is awake and every 7 to 13 s
   while it sleeps, it reads receiver registers `0xB5` and `0x00` and
   writes receiver register `0x02`; while the mouse is awake it also reads
-  ping, device name, battery and DPI. G HUB uses 8 and MyGearPanel none
-  of these ("Software ID" above), so replies to the three programs never
-  collide.
+  ping, device name, battery and DPI. MyGearPanel uses none of these IDs.
   After each `0x02` write the receiver sends a 0x41 again (`0x22` or
   `0xA2` while awake, `0x62` while asleep); MyGearPanel's driver sees the
   same link state as before and treats it as a repeat, not a reconnect.
@@ -520,8 +561,8 @@ known yet).
 | `0x07` | `0x2250` | XY stats [S2] | | 1 | unknown |
 | `0x08` | `0x2251` | Wheel stats [S2] | | 0 | unknown |
 | `0x09` | `0x2202` | Extended adjustable DPI [S2] | | 0 | used |
-| `0x0A` | `0x8090` | Mode status [S12] | | 3 | unknown |
-| `0x0B` | `0x80E0` | Bunny hopping [S2] | | 0 | later (BHOP) |
+| `0x0A` | `0x8090` | Mode status [S12] | | 3 | used (surface mode, LIGHTFORCE) |
+| `0x0B` | `0x80E0` | Bunny hopping [S2] | | 0 | used (set only) |
 | `0x0C` | `0x8061` | Extended adjustable report rate [S2] | | 0 | used |
 | `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode only) |
 | `0x0E` | `0x8110` | Mouse button filter [S12] ("mouse button spy" [S2]) | | 0 | not planned (buttons) |
@@ -549,9 +590,9 @@ Notes:
 - The hidden and internal entries (`0x10`..`0x20` except `0x1E`) are
   marked "internal" because of their flags, not because we know what they
   do. MyGearPanel never sends anything to them.
-- LIGHTFORCE (optical / mechanical switches), surface tuning and sensor
-  calibration have no feature we can name in this list. Logitech's list
-  names surface tuning `0x2240` [S12]; this mouse does not have it.
+- Sensor calibration has no feature we can name in this list. Logitech's list
+  names surface tuning `0x2240` [S12]; this mouse does not have it: its surface mode
+  is in `0x8090`.
 - The list differs from Solaar's listing of the same model on older
   firmware: there `0x8061` was at `0x0B` and `0x80E0` was absent [S10].
 
@@ -574,8 +615,9 @@ the Battery tab shows only what it measured itself.
   6, then 7) [S4]. Switching to host mode (0x8100 function 1, value 2) is a
   single flag, which is how Solaar handles this mouse [S5]. MyGearPanel only
   switches to host mode and then uses the 0x2202 and 0x8061 functions; it
-  never writes profile memory. Cost: the values are not stored in the mouse,
-  so the app sends them again on every connect. Reading changes nothing: the
+  never writes profile memory. Cost: these values are not stored in the mouse,
+  so the app sends them again on every connect (0x8090 is different, see "Mode
+  status"). Reading changes nothing: the
   switch comes right before a value is sent, and the app also makes it when it
   finds the mouse or the mouse reconnects. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
@@ -615,7 +657,8 @@ the Battery tab shows only what it measured itself.
   timeout (1 s) during discovery.
 - **Slow first reply.** A mouse that rested a while may answer the first
   request only after more than the request timeout of 1 s (1.3 s seen at an
-  app start, up to 1.8 s for a change, over the receiver). That connect fails
+  app start, up to 1.8 s for a change [S9], over the receiver; the next request is
+  answered within about 10 ms). That connect fails
   with a timeout; the app tries again. The requests of a change (and of the
   switch to host mode) wait up to 2.5 s.
 - **Mouse asleep at discovery.** A paired mouse whose connect fails with
@@ -653,13 +696,9 @@ Never send these to a device.
 - **Response to a short request** comes as a long report: is this always
   so for this receiver, or only for some functions? Every reply in our
   capture was long.
-- **LIGHTFORCE** (optical / mechanical switch mode, [S11]): which feature
-  and functions; out of scope.
-- **BHOP** (added with profile type 7, [S4]): out of scope.
-- **Surface tuning / surface mode** in G HUB: which feature (`0x8090`
-  "Mode status" is a suspect), whether it is stored only in profiles;
-  unknown. It matters for the lift-off distance (see "Lift-off distance
-  and surface mode").
+- **0x8090 and 0x80E0 over the cable**: only recorded over the receiver.
+- **Events of 0x8090 and 0x80E0**: none was seen, so what they would tell is unknown;
+  the driver does not note them in its log.
 - **HERO sensor calibration**: unknown; never sent.
 - **Bit 7 of the 0x41 flags byte**: set in the receiver's own link-up
   notifications (`0xA2`), but also clear (`0x22`) in one that followed
@@ -713,7 +752,8 @@ from it.
   [captures/logitech-pro-x-superlight-2.md](captures/logitech-pro-x-superlight-2.md),
   2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11: receiver,
   cable, connection notifications and events; 2026-12-20: setDpi,
-  setOnboardMode and setRate with G HUB closed.
+  setOnboardMode and setRate with G HUB closed; 2026-12-29 and 2026-12-30: 0x8090 and
+  0x80E0 as G HUB uses them.
 - [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
   <https://github.com/pwr-Solaar/Solaar/issues/2631>.
 - [S11] Solaar issue 2823, "Optical/mechanical button switches support"
@@ -728,3 +768,7 @@ from it.
 - [S13] Tom's Hardware, review of the Logitech G Pro X Superlight 2,
   <https://www.tomshardware.com/uk/reviews/logitech-g-pro-x-superlight-2>,
   read 2026-12-26: battery life at 1000 and 2000 Hz.
+- [S14] OpenMouse, mouse-protocol, <https://github.com/OpenMouse-Project/mouse-protocol>,
+  read 2026-12-29: 0x8090 status byte, 0x80E0 function 2. AGPL: facts only.
+- [S15] LogiLite, <https://github.com/DarknessVN-1/logilite>, read 2026-12-29: 0x8090
+  functions 0 to 2, the LIGHTFORCE bit of the configuration.
