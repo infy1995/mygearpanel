@@ -5,9 +5,9 @@
 //! that was not read yet (the headset is off) is left out.
 
 use mygearpanel_core::{
-    AutoShutOff, BluetoothCallAttenuation, ButtonFunction, Capabilities, DeviceKind, Equalizer,
+    AutoShutOff, BluetoothCallAttenuation, ButtonFunction, Capabilities, Equalizer,
     EqualizerPresets, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode,
-    HubLight, Level, MicPreset, MuteLedBrightness, Setting, SettingKind, WheelFunction,
+    HubLight, Level, MicPreset, MuteLedBrightness, Setting, WheelFunction,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
@@ -75,55 +75,6 @@ const BLUETOOTH_CALL_ATTENUATIONS: [BluetoothCallAttenuation; 3] = [
     BluetoothCallAttenuation::Lower12Db,
     BluetoothCallAttenuation::MuteGame,
 ];
-
-/// Returns the tabs of the headset `view`: those with a setting it supports.
-pub(crate) fn tabs(view: &DeviceView) -> impl Iterator<Item = DeviceTab> {
-    let has_backup = view.info.kind == DeviceKind::Headset && view.restore.is_some();
-    [
-        DeviceTab::Sound,
-        DeviceTab::Microphone,
-        DeviceTab::Controls,
-        DeviceTab::Device,
-    ]
-    .into_iter()
-    .filter(move |&tab| {
-        let has_setting = view.supported.iter().any(|kind| match kind {
-            SettingKind::Headset(kind) => tab_of(*kind) == tab,
-            _ => false,
-        });
-        has_setting || (has_backup && tab == DeviceTab::Device)
-    })
-}
-
-/// Returns the tab that shows `kind`.
-pub(crate) const fn tab_of(kind: HeadsetSettingKind) -> DeviceTab {
-    use HeadsetSettingKind as Kind;
-
-    match kind {
-        Kind::NoiseCancellation
-        | Kind::NoiseCancellationBalance
-        | Kind::HearingBoost
-        | Kind::HearingBoostMode
-        | Kind::HearingBoostLevel
-        | Kind::VolumeLimiter
-        | Kind::GamePreset
-        | Kind::EqualizerBand(Equalizer::Game, _) => DeviceTab::Sound,
-        Kind::MicMuted
-        | Kind::MicSensitivity
-        | Kind::MicMonitoring
-        | Kind::NoiseGate
-        | Kind::NoiseGateLevel
-        | Kind::MicPreset
-        | Kind::EqualizerBand(Equalizer::Mic, _) => DeviceTab::Microphone,
-        Kind::Wheel | Kind::Button => DeviceTab::Controls,
-        Kind::AutoShutOff
-        | Kind::WakeOnMotion
-        | Kind::HubLight(_)
-        | Kind::MuteLedBrightness
-        | Kind::BluetoothOnPowerUp
-        | Kind::BluetoothCallAttenuation => DeviceTab::Device,
-    }
-}
 
 /// Returns the settings of `view` with those in `asked`, which the headset
 /// has not reported yet, in place of the reported ones.

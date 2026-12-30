@@ -91,6 +91,7 @@ crates/
                         choices of the app
     src/gallery.rs      the `--gallery` page: every widget with sample values
     src/devices.rs      the device worker: the thread that talks to devices
+    src/device_tabs.rs  which tabs a device has, and which one shows a setting
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/keyboard_page.rs  the settings of the selected keyboard (Lighting and
                         Display tabs, and the Device tab with the debounce level)

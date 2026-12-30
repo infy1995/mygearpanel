@@ -33,6 +33,8 @@ use crate::color_from_key;
 use crate::control::{ControlChange, ControlConfig};
 use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
+pub use crate::device_tabs::DeviceTab;
+use crate::device_tabs::{tab_name, tabs_of};
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacroTask, MacrosState,
@@ -91,32 +93,6 @@ pub enum Page {
     Settings,
     /// Every reusable widget with sample values (`--gallery`).
     Gallery,
-}
-
-/// A tab shown for the selected device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DeviceTab {
-    /// Sensitivity, polling rate and lift-off distance of a mouse.
-    #[default]
-    Sensor,
-    /// RGB lighting and brightness.
-    Lighting,
-    /// The G keys and the control wheel of a keyboard.
-    Keys,
-    /// The pairs of keys of a keyboard of which not both work.
-    SnapTap,
-    /// Monochrome OLED display.
-    Display,
-    /// What the wearer of a headset hears.
-    Sound,
-    /// The microphone of a headset.
-    Microphone,
-    /// The wheel and the button of a headset.
-    Controls,
-    /// The battery and what the app does with its level.
-    Battery,
-    /// Settings of a headset that are rarely changed.
-    Device,
 }
 
 /// How a connected device is shown.
@@ -1562,7 +1538,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         }
     }
     let notification = battery_notification(model, &views);
-    let tabs = views.get(model.selected_device).map(device_tabs);
+    let tabs = views.get(model.selected_device).map(tabs_of);
     let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
     name_problem_device(model);
@@ -2659,7 +2635,7 @@ const fn other_layer(layer: KeyLayer) -> KeyLayer {
 /// Opens `tab` of the selected device, if it has that.
 fn open_device_tab(model: &mut Model, tab: DeviceTab) -> Effect {
     let view = model.device_views.get(model.selected_device);
-    let tabs = view.map_or_default(device_tabs);
+    let tabs = view.map_or_default(tabs_of);
     match tabs.iter().position(|&it| it == tab) {
         Some(index) => select_tab(model, index),
         None => Effect::None,
@@ -2764,7 +2740,7 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     let example = example.filter(|example| shows(example.device, example.pair));
     let macros = view.macros.as_ref();
     let is_unfinished = macros.is_some_and(|macros| macros.state == MacrosState::Unfinished);
-    let mut tabs = device_tabs(view).into_iter();
+    let mut tabs = tabs_of(view).into_iter();
     let keys_tab = tabs.position(|tab| tab == DeviceTab::Keys);
     let both_arrive = model.both_arrive;
     let both_arrive = both_arrive.is_some_and(|(device, pair)| shows(device, pair));
@@ -2905,77 +2881,17 @@ fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effe
     }
 }
 
-fn has_general_settings(view: &DeviceView) -> bool {
-    match view.info.kind {
-        DeviceKind::Mouse => true,
-        // On its tab "Device".
-        DeviceKind::Keyboard => false,
-        DeviceKind::Headset => view.supported.iter().any(|kind| {
-            matches!(
-                kind,
-                SettingKind::Dpi
-                    | SettingKind::DpiXy
-                    | SettingKind::PollingRate
-                    | SettingKind::LiftOff
-            )
-        }),
-    }
-}
-
-const fn tab_name(tab: DeviceTab, strings: &Strings) -> &'static str {
-    match tab {
-        DeviceTab::Sensor => strings.sensor,
-        DeviceTab::Lighting => strings.lighting,
-        DeviceTab::Keys => strings.keys,
-        DeviceTab::SnapTap => strings.snap_tap,
-        DeviceTab::Display => strings.display,
-        DeviceTab::Sound => strings.sound,
-        DeviceTab::Microphone => strings.microphone,
-        DeviceTab::Controls => strings.controls,
-        DeviceTab::Battery => strings.battery,
-        DeviceTab::Device => strings.device,
-    }
-}
-
-fn device_tabs(view: &DeviceView) -> Vec<DeviceTab> {
-    let mut tabs = Vec::new();
-    if has_general_settings(view) {
-        tabs.push(DeviceTab::Sensor);
-    }
-    if keyboard_page::has_lighting(view) {
-        tabs.push(DeviceTab::Lighting);
-    }
-    if view.control.is_some_and(|can| can.keys) || stored_keys_of(view).is_some() {
-        tabs.push(DeviceTab::Keys);
-    }
-    if snap_tap_page::has_snap_tap_tab(view) {
-        tabs.push(DeviceTab::SnapTap);
-    }
-    if view.capabilities.oled.is_some() {
-        tabs.push(DeviceTab::Display);
-    }
-    if keyboard_page::has_device_tab(view) {
-        tabs.push(DeviceTab::Device);
-    }
-    tabs.extend(headset_page::tabs(view));
-    if view.capabilities.battery {
-        let device = tabs.iter().position(|&tab| tab == DeviceTab::Device);
-        tabs.insert(device.unwrap_or(tabs.len()), DeviceTab::Battery);
-    }
-    tabs
-}
-
 /// Returns the tab that is open on the page of the selected device.
 pub(crate) fn open_tab(model: &Model) -> Option<DeviceTab> {
     let view = model.device_views.get(model.selected_device)?;
-    device_tabs(view).get(model.selected_tab).copied()
+    tabs_of(view).get(model.selected_tab).copied()
 }
 
 fn selected_device_tab_count(model: &Model) -> usize {
     model
         .device_views
         .get(model.selected_device)
-        .map_or(0, |view| device_tabs(view).len())
+        .map_or(0, |view| tabs_of(view).len())
 }
 
 fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
@@ -3412,7 +3328,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     header.push(Element::row(state).spacing(Space::M).align(Align::Center));
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
     if let Some(view) = view {
-        let tabs = device_tabs(view);
+        let tabs = tabs_of(view);
         let tab_items: Vec<(String, Msg)> = tabs
             .iter()
             .enumerate()
@@ -4470,7 +4386,7 @@ mod tests {
             mygearpanel_core::HeadsetSettingKind::MicMonitoring,
         )];
         assert_eq!(
-            device_tabs(&headset),
+            tabs_of(&headset),
             [DeviceTab::Microphone, DeviceTab::Battery]
         );
         let mut model = model_with(headset);
@@ -4497,7 +4413,7 @@ mod tests {
     fn view_of_keyboard_that_keeps_its_settings_says_so() {
         let keyboard = crate::sample::devices_in(crate::sample::SampleState::Keyboard).remove(0);
         assert_eq!(
-            device_tabs(&keyboard),
+            tabs_of(&keyboard),
             [DeviceTab::Lighting, DeviceTab::Keys, DeviceTab::Device]
         );
         let mut model = model_with(keyboard);
@@ -4691,7 +4607,7 @@ mod tests {
     fn no_sample_has_a_tab_twice() {
         for state in crate::sample::SampleState::ALL {
             for view in crate::sample::devices_in(state) {
-                let tabs = device_tabs(&view);
+                let tabs = tabs_of(&view);
                 let is_twice = |(place, tab)| tabs[..place].contains(tab);
                 assert!(
                     !tabs.iter().enumerate().any(is_twice),
@@ -4706,7 +4622,7 @@ mod tests {
         let state = crate::sample::SampleState::KeyboardSnapTap;
         let keyboard = crate::sample::devices_in(state).remove(0);
         let key = keyboard.key;
-        let tabs = device_tabs(&keyboard);
+        let tabs = tabs_of(&keyboard);
         let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
         let mut model = model_with(keyboard.clone());
         model.selected_tab = tab(DeviceTab::SnapTap);
@@ -4734,7 +4650,7 @@ mod tests {
         let is_onionite = |view: &DeviceView| view.info.name == "ALU104 Onionite";
         let onionite = views.find(is_onionite).unwrap();
         let key = onionite.key;
-        let tabs = device_tabs(&onionite);
+        let tabs = tabs_of(&onionite);
         let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
         let mut model = model_with(onionite.clone());
         model.selected_tab = tab(DeviceTab::Lighting);
@@ -4760,7 +4676,7 @@ mod tests {
         let state = crate::sample::SampleState::KeyboardOneColor;
         let keyboard = crate::sample::devices_in(state).remove(0);
         let key = keyboard.key;
-        let tabs = device_tabs(&keyboard);
+        let tabs = tabs_of(&keyboard);
         let tab = |tab| tabs.iter().position(|&shown| shown == tab).unwrap();
         let mut model = model_with(keyboard.clone());
         model.selected_tab = tab(DeviceTab::Display);
@@ -4788,7 +4704,7 @@ mod tests {
     fn model_with_headset(tab: DeviceTab) -> (Model, DeviceView) {
         let headset = crate::sample::devices_in(crate::sample::SampleState::Headset).remove(0);
         let mut model = model_with(headset.clone());
-        let tabs = device_tabs(&headset);
+        let tabs = tabs_of(&headset);
         model.selected_tab = tabs.iter().position(|&shown| shown == tab).unwrap();
         (model, headset)
     }
@@ -5981,14 +5897,14 @@ mod tests {
         without_lighting[0].supported.clear();
         let mut model = Model::default();
         update(&mut model, Msg::DevicesChanged(without_lighting.clone()));
-        let oled = device_tabs(&without_lighting[0])
+        let oled = tabs_of(&without_lighting[0])
             .iter()
             .position(|&tab| tab == DeviceTab::Display);
         update(&mut model, Msg::SelectTab(oled.unwrap()));
 
         update(&mut model, Msg::DevicesChanged(with_all.clone()));
 
-        assert_ne!(device_tabs(&with_all[0])[0], DeviceTab::Display);
+        assert_ne!(tabs_of(&with_all[0])[0], DeviceTab::Display);
         assert_eq!(open_tab(&model), Some(DeviceTab::Display));
 
         update(&mut model, Msg::DevicesChanged(without_lighting));
@@ -6055,7 +5971,7 @@ mod tests {
         keyboard.capabilities.lighting = None;
         let mut tabs_with = |control| {
             keyboard.control = control;
-            device_tabs(&keyboard)
+            tabs_of(&keyboard)
         };
         let lights_alone = ControlCapabilities::default();
         let with_keys = ControlCapabilities {
@@ -6127,28 +6043,27 @@ mod tests {
         };
 
         assert_eq!(
-            device_tabs(&keyboard),
+            tabs_of(&keyboard),
             vec![DeviceTab::Lighting, DeviceTab::Display]
         );
 
         keyboard.supported.push(SettingKind::PollingRate);
         assert_eq!(
-            device_tabs(&keyboard),
+            tabs_of(&keyboard),
             vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
         );
 
         // The sleep time alone is enough for the tab.
         keyboard.supported.pop();
         keyboard.supported.push(SettingKind::Sleep);
-        assert!(keyboard_page::has_device_tab(&keyboard));
         assert_eq!(
-            device_tabs(&keyboard),
+            tabs_of(&keyboard),
             vec![DeviceTab::Lighting, DeviceTab::Display, DeviceTab::Device]
         );
 
         keyboard.supported.clear();
         keyboard.capabilities.lighting = None;
-        assert_eq!(device_tabs(&keyboard), vec![DeviceTab::Display]);
+        assert_eq!(tabs_of(&keyboard), vec![DeviceTab::Display]);
     }
 
     #[test]
@@ -6646,7 +6561,7 @@ mod tests {
     #[test]
     fn device_page_shows_taskbar_switch_only_with_battery() {
         let mut with_battery = model_with(battery_mouse("Mouse", 1, Some(85)));
-        with_battery.selected_tab = device_tabs(&with_battery.device_views[0]).len() - 1;
+        with_battery.selected_tab = tabs_of(&with_battery.device_views[0]).len() - 1;
         let without = model_with(battery_mouse("Mouse", 1, None));
         let label = with_battery.strings().show_on_taskbar.to_owned();
 

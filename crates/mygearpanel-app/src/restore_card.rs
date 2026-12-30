@@ -12,11 +12,11 @@ use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::calendar::Date;
+use crate::device_tabs::tab_of;
 use crate::devices::{
     BackupState, Comparison, DeviceView, LightNote, RestoreFailure, RestorePart, RestoreProblem,
     RestoreState, RestoreTask, RestoreView,
 };
-use crate::headset_page::tab_of;
 use crate::mouse_page::reason_text;
 use crate::setting_rows::{muted, titled_row, warning, with_help};
 
@@ -217,7 +217,7 @@ const fn name_of(part: RestorePart, strings: &Strings) -> (Glyph, &'static str) 
 }
 
 const fn name_of_headset(kind: HeadsetSettingKind, strings: &Strings) -> (Glyph, &'static str) {
-    match tab_of(kind) {
+    match tab_of(SettingKind::Headset(kind)) {
         DeviceTab::Sound => (Glyph::VOLUME, strings.sound),
         DeviceTab::Microphone => (Glyph::MIC, strings.microphone),
         DeviceTab::Controls => (Glyph::TURN, strings.controls),

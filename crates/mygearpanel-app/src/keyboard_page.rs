@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use mygearpanel_core::{
-    Brightness, BrightnessControl, Connection, DebounceLevel, DeviceKind, Direction,
-    KeyboardLayout, KeyboardPart, LightFrame, Lighting, PartId, PartKind, PartLabel, PartName,
-    Place, RgbColor, Setting, SettingKind, SleepTime,
+    Brightness, BrightnessControl, Connection, DebounceLevel, Direction, KeyboardLayout,
+    KeyboardPart, LightFrame, Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor,
+    Setting, SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -43,7 +43,6 @@ use crate::setting_rows::{
     warning, wide_groups_width, with_help,
 };
 use crate::settings_store::DeviceKey;
-use crate::stored_light_page::stored_effects;
 
 /// How much of its width the ring of a wheel is thick.
 const RING_PART: f32 = 1.0 / 7.0;
@@ -128,37 +127,12 @@ pub(crate) fn sleep(view: &DeviceView) -> Option<SleepTime> {
     })
 }
 
-/// Returns whether `view` supports keyboard lighting controls, its own or
-/// those of MyGearPanel.
-pub(crate) fn has_lighting(view: &DeviceView) -> bool {
-    view.control.is_some()
-        || stored_effects(view).is_some()
-        || view.capabilities.lighting.is_some_and(|caps| {
-            view.supported.contains(&SettingKind::Lighting)
-                || (caps.brightness.is_independent()
-                    && view.supported.contains(&SettingKind::Brightness))
-        })
-}
-
 /// Returns the debounce level that the keyboard `view` reported.
 pub(crate) fn debounce(view: &DeviceView) -> Option<DebounceLevel> {
     view.settings.iter().find_map(|setting| match setting {
         Setting::Debounce(level) => Some(*level),
         _ => None,
     })
-}
-
-/// Returns whether the keyboard `view` has settings of the device itself, or the
-/// choice who controls it, which stands beside them.
-pub(crate) fn has_device_tab(view: &DeviceView) -> bool {
-    let of_the_device = [SettingKind::PollingRate, SettingKind::Sleep];
-    view.info.kind == DeviceKind::Keyboard
-        && (view.control.is_some()
-            || view.capabilities.debounce_levels.is_some()
-            || view.restore.is_some()
-            || of_the_device
-                .iter()
-                .any(|kind| view.supported.contains(kind)))
 }
 
 /// Returns the explanation of computer control that fits what `view` hands over.

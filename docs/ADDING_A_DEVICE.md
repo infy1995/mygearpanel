@@ -380,6 +380,10 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
   "Custom" when active); never hardcode a preset list in the page. Code in the
   app is needed only for a function that no device had before.
 
+Which tabs a page has, and which one shows a setting, is decided in `device_tabs.rs`
+alone. A new setting gets its tab in `tab_of`; no page asks for the kind of a device
+to show a tab.
+
 | The device has | Use |
 |----------------|-----|
 | settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
