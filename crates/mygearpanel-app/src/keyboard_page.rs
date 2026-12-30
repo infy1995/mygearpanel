@@ -14,8 +14,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, NumberField, PartMap,
-    PixelScreen, Slider, Steps, Switch, Toggles, card_width_around, wide_tiles_width,
+    Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, PartMap, PixelScreen,
+    Switch, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -31,16 +31,14 @@ use crate::effects_box::{EFFECT_COLUMNS, EffectFilter, EffectGroup, EffectsBox, 
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
-use crate::mouse_page::polling_rate_card;
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, views_head};
 use crate::profiles::{ControlProfiles, ProfileMsg};
-use crate::restore_card::restore_card;
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, device_page, muted, named_row, percent_row, row_groups, slider_row, titled_row,
-    warning, wide_groups_width, with_help,
+    HeldKey, device_page, named_row, percent_row, row_groups, titled_row, wide_groups_width,
+    with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -94,15 +92,6 @@ pub(crate) struct LightingState {
     pub brightness: Brightness,
 }
 
-/// When a keyboard sleeps, as displayed on its page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SleepState {
-    /// The time chosen now.
-    pub time: SleepTime,
-    /// The time in minutes to go back to after [`SleepTime::NEVER`].
-    pub last: SleepTime,
-}
-
 /// Returns the saved lighting mode of `view`, if any.
 pub(crate) fn lighting(view: &DeviceView) -> Option<Lighting> {
     view.settings.iter().find_map(|setting| match setting {
@@ -136,35 +125,12 @@ pub(crate) fn debounce(view: &DeviceView) -> Option<DebounceLevel> {
 }
 
 /// Returns the explanation of computer control that fits what `view` hands over.
-fn control_hint(view: &DeviceView, strings: &Strings) -> &'static str {
+pub(crate) fn control_hint(view: &DeviceView, strings: &Strings) -> &'static str {
     if view.control.is_some_and(|can| can.keys) {
         strings.controlled_by_hint
     } else {
         strings.controlled_by_lights_hint
     }
-}
-
-/// Returns the card that says who controls the keyboard `view`.
-fn control_card(
-    view: &DeviceView,
-    is_controlled: bool,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let options = [
-        (strings.controlled_by_keyboard, false),
-        (strings.controlled_by_app, true),
-    ]
-    .map(|(name, enabled)| {
-        (
-            name.to_owned(),
-            Msg::ChangeControl(view.key, ControlChange::Enabled(enabled)),
-        )
-    });
-    let choices =
-        Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
-    let card = Card::new().title(strings.controlled_by).child(choices);
-    with_help(card, HelpTopic::Control, control_hint(view, strings), help).into()
 }
 
 /// Returns the card that stands in for what works only while MyGearPanel
@@ -367,57 +333,6 @@ pub(crate) fn lighting_tab(
     tab_section(view, cards, state, strings)
 }
 
-/// Returns the card with how strictly the keyboard `view` filters double presses, with
-/// one bar for each of its `levels`. No bar is filled while the `level` is unknown.
-fn debounce_card(
-    view: &DeviceView,
-    level: Option<DebounceLevel>,
-    levels: u8,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let key = view.key;
-    let position = level.map_or(0, |level| usize::from(level.get() - DebounceLevel::MIN));
-    let steps = Steps::new(position, usize::from(levels), move |position| {
-        let level = u8::try_from(position).unwrap_or(levels);
-        let level = DebounceLevel::new(level.saturating_add(DebounceLevel::MIN));
-        let level = level.unwrap_or(DebounceLevel::LOWEST);
-        Msg::ApplySetting(key, Setting::Debounce(level))
-    })
-    .chosen(level.is_some())
-    .enabled(view.can_change());
-    let row = titled_row(vec![
-        muted(strings.debounce_faster),
-        steps.into(),
-        muted(strings.debounce_safer),
-    ]);
-    let card = Card::new().title(strings.debounce).child(row);
-    with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
-}
-
-/// Returns the tab with the settings of the device itself. `is_controlled`
-/// says whether MyGearPanel controls the keyboard, if it can; `sleep` when it
-/// sleeps, and `debounce` how it filters double presses, if that is known.
-pub(crate) fn device_tab(
-    view: &DeviceView,
-    is_controlled: Option<bool>,
-    sleep: Option<SleepState>,
-    debounce: Option<DebounceLevel>,
-    state: TabState<'_>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let control = is_controlled.map(|is_on| control_card(view, is_on, state.help, strings));
-    let enabled = view.can_change();
-    let rate = polling_rate_card(view, enabled, state.help, strings);
-    let sleep = sleep.map(|sleep| sleep_card(view, sleep, enabled, state.help, strings));
-    let levels = view.capabilities.debounce_levels;
-    let debounce = levels.map(|levels| debounce_card(view, debounce, levels, state.help, strings));
-    let cards = control.into_iter().chain(rate).chain(sleep).chain(debounce);
-    let cards = cards.chain(restore_card(view, state.help, strings));
-    let notice = settings_notice(view, state.app_runs, strings);
-    device_page(cards.collect(), notice)
-}
-
 /// Returns the content of the tab "Display" of `view`, with the not-connected note when
 /// the keyboard is offline. A keyboard with a drawing also has one of the
 /// display with the `picture` that MyGearPanel drew last.
@@ -500,33 +415,6 @@ fn brightness_card(
     brightness(view)?;
     let control = brightness_control(view.key, shown, enabled, strings);
     Some(Card::new().title(strings.lighting).child(control).into())
-}
-
-/// Returns the card that says when the keyboard `view` sleeps: a switch and,
-/// while it is on, the minutes. Its height is the same either way.
-fn sleep_card(
-    view: &DeviceView,
-    state: SleepState,
-    enabled: bool,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let sleeps = state.time.minutes().is_some();
-    // What the switch changes to, and what stands below it then.
-    let other = if sleeps { SleepTime::NEVER } else { state.last };
-    let switch = Switch::new(strings.sleep, sleeps).once_per_press();
-    let switch = if enabled {
-        switch.on_toggle(Msg::ApplySetting(view.key, Setting::Sleep(other)))
-    } else {
-        switch
-    };
-    let options = |time: SleepTime| match time.minutes() {
-        Some(minutes) => sleep_control(view.key, minutes, enabled, strings),
-        None => warning(strings.sleep_never_hint),
-    };
-    let options = options(state.time).room_for(vec![options(other)]);
-    let card = Card::new().switch(switch).child(options);
-    with_help(card, HelpTopic::Sleep, strings.sleep_help, help).into()
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
@@ -1372,44 +1260,6 @@ fn brightness_control(
             Msg::ApplySetting(key, Setting::Brightness(brightness))
         },
     )
-}
-
-/// Returns the labelled slider and number field for the `minutes` after which
-/// a keyboard sleeps. A held key changes them once: every change makes the
-/// keyboard blink and store.
-fn sleep_control(key: DeviceKey, minutes: u8, enabled: bool, strings: &Strings) -> Element<Msg> {
-    let nearest = |asked: u32| {
-        let asked = u8::try_from(asked).unwrap_or(SleepTime::MAX);
-        asked.clamp(SleepTime::MIN, SleepTime::MAX)
-    };
-    // The first position is the shortest time.
-    let at = move |position: usize| {
-        let position = u32::try_from(position).unwrap_or(u32::MAX);
-        nearest(position.saturating_add(u32::from(SleepTime::MIN)))
-    };
-    let set = move |minutes: u8| {
-        let time = SleepTime::after_minutes(minutes).unwrap_or(SleepTime::DEFAULT);
-        Msg::ApplySetting(key, Setting::Sleep(time))
-    };
-    let change = move |asked: u32| {
-        let asked = nearest(asked);
-        (asked != minutes).then(|| set(asked))
-    };
-    let field = NumberField::new(u32::from(minutes))
-        .digits(2)
-        .enabled(enabled)
-        .once_per_press()
-        .on_commit(change)
-        .on_step(move |steps| change(u32::from(minutes).saturating_add_signed(steps)));
-    let slider = Slider::new(
-        usize::from(minutes - SleepTime::MIN),
-        usize::from(SleepTime::MAX - SleepTime::MIN) + 1,
-        move |position| set(at(position)),
-    )
-    .enabled(enabled)
-    .once_per_press()
-    .with_field(field, move |position| u32::from(at(position)));
-    slider_row(strings.sleep_after, slider)
 }
 
 /// Returns the OLED live display card: master on/off switch, metric toggles

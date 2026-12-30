@@ -33,6 +33,7 @@ use crate::color_from_key;
 use crate::control::{ControlChange, ControlConfig};
 use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
+use crate::device_tab::{self, DeviceTabState, SleepState};
 pub use crate::device_tabs::DeviceTab;
 use crate::device_tabs::{tab_name, tabs_of};
 use crate::devices::curve::equalizer_of_custom;
@@ -48,7 +49,7 @@ use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
-use crate::keyboard_page::{self, ControlledLights, LightsView, SleepState, device_page_width};
+use crate::keyboard_page::{self, ControlledLights, LightsView, device_page_width};
 use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
@@ -3255,11 +3256,16 @@ fn tab_content(
             let state = snap_tap_state(model, view);
             snap_tap_page::snap_tap_tab(view, &state, keyboard, strings)
         }
-        DeviceTab::Device if view.info.kind == DeviceKind::Keyboard => {
-            let is_controlled = control.map(|control| control.enabled);
-            let sleep = shown_sleep(model, view);
-            let debounce = shown_debounce(model, view);
-            keyboard_page::device_tab(view, is_controlled, sleep, debounce, keyboard, strings)
+        DeviceTab::Device => {
+            let state = DeviceTabState {
+                is_controlled: control.map(|control| control.enabled),
+                sleep: shown_sleep(model, view),
+                debounce: shown_debounce(model, view),
+                headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
+                app_runs,
+                help: model.open_help,
+            };
+            device_tab::device_tab(view, state, strings)
         }
         DeviceTab::Display => {
             let oled = model.preferences.oled_config(view.key);
@@ -3286,7 +3292,7 @@ fn tab_content(
             };
             battery_page::battery_tab(view, state, notice, strings)
         }
-        DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls | DeviceTab::Device => {
+        DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => {
             let asked = asked_of_headset(model, view.key);
             let settings = headset_page::shown_settings(view, &asked);
             let notice = headset_page::away_text(view, app_runs, strings);

@@ -388,10 +388,10 @@ to show a tab.
 |----------------|-----|
 | settings of any kind | `device_page`, `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
-| a polling rate | `polling_rate_card` in `mouse_page.rs`, for mice and keyboards |
-| a sleep time of a keyboard | `sleep_card` in `keyboard_page.rs` |
+| a polling rate, a sleep time | nothing to build: `device_tab.rs` shows them on the tab "Device" once the driver supports the setting |
 | pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. Its header shows whether the pairs are switched on, from `DeviceEvent::PairsSwitched`. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |
-| a debounce level | `debounce_card` in `keyboard_page.rs`, on the tab "Device"; set `Capabilities::debounce_levels` |
+| a debounce level | nothing to build: `device_tab.rs`; set `Capabilities::debounce_levels` |
+| another setting that belongs to no part of the device | a card in `device_tab.rs`, one place for all kinds of devices |
 | DPI | the DPI card in `mouse_page.rs` |
 | sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
 | a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
