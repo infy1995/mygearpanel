@@ -1313,10 +1313,14 @@ struct Slot {
     /// How many reads of each table that it stores failed in a row. The report that the
     /// device connects, or the user, starts anew.
     table_misses: BTreeMap<Table, usize>,
-    /// The current values of a device that keeps its settings itself;
-    /// `None`: its settings are saved here. Only a light that it stores is saved
-    /// too.
-    kept: Option<Vec<Setting>>,
+    /// Whether it keeps all its settings itself ([`Device::keeps_settings`]).
+    keeps_all: bool,
+    /// The supported settings that it keeps itself ([`Device::keeps_setting`]). The
+    /// others are saved here.
+    kept_kinds: Vec<SettingKind>,
+    /// The current values of the settings that it keeps itself. Of these only a light
+    /// that it stores is saved too.
+    kept: Vec<Setting>,
     /// Whether its settings can be changed on this connection.
     access: SettingsAccess,
     /// Whether it answers only one of several computers.
@@ -1363,7 +1367,33 @@ struct Slot {
     oled_dirty: OledDirty,
 }
 
+/// Returns the supported settings that `device` keeps itself.
+fn kept_kinds_of(device: &dyn Device) -> Vec<SettingKind> {
+    let supported = device.supported_settings().iter().copied();
+    supported
+        .filter(|&kind| device.keeps_setting(kind))
+        .collect()
+}
+
 impl Slot {
+    /// Tells whether the device keeps the setting `kind` itself.
+    fn keeps(&self, kind: SettingKind) -> bool {
+        self.keeps_all || self.kept_kinds.contains(&kind)
+    }
+
+    /// Returns the last known value of a setting `kind` that the device keeps itself.
+    fn kept_value(&self, kind: SettingKind) -> Option<Setting> {
+        let mut kept = self.kept.iter().copied();
+        kept.find(|setting| setting.kind() == kind)
+    }
+
+    /// Returns the known values that `device`, which takes this slot, keeps itself too.
+    fn still_kept_by(&self, device: &dyn Device) -> Vec<Setting> {
+        let mut kept = self.kept.clone();
+        kept.retain(|setting| device.keeps_setting(setting.kind()));
+        kept
+    }
+
     /// Tells whether opening the device again would bring nothing: it is
     /// connected, it is asked again and again until it answers, or it is closed
     /// for its vendor application.
@@ -1942,7 +1972,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     continue;
                 }
                 let slot = &self.slots[index];
-                if slot.kept.is_none() {
+                if !slot.keeps(setting.kind()) {
                     self.remember(index, setting, slot.connection);
                     self.schedule_save();
                 }
@@ -2169,7 +2199,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                         self.slots[index].oled_cpu_warmup = true;
                         self.slots[index].oled_dirty = OledDirty::Full;
                     }
-                    if self.slots[index].kept.is_some() {
+                    if self.slots[index].keeps_all {
                         // Its vendor application is looked for first.
                         self.kept_due.push(self.slots[index].key);
                     } else if self.slots[index].connected
@@ -2328,7 +2358,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.report_failed_change(failure(error.reason()), Change::Setting(setting));
                 // Otherwise it was not changed, and it answered.
                 if let ChangeError::Device(error) = error {
-                    self.follow_failed_setting(index, &error);
+                    self.follow_failed_setting(index, setting.kind(), &error);
                 }
             }
         }
@@ -2338,10 +2368,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// reports what the user `asked` for.
     fn follow_taken_setting(&mut self, index: usize, setting: Setting, asked: Setting) {
         let key = self.slots[index].key;
-        let keeps = self.slots[index].kept.is_some();
+        let keeps = self.slots[index].keeps(setting.kind());
         if keeps {
-            let kept = self.slots[index].kept.as_ref();
-            let is_new = kept.is_some_and(|kept| !kept.contains(&setting));
+            let is_new = !self.slots[index].kept.contains(&setting);
             if is_new && matches!(setting, Setting::PollingRate(_)) {
                 self.restart = Some(Restart {
                     key,
@@ -2372,14 +2401,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.note_success(key, FailedAction::Apply, Some(setting.kind()));
     }
 
-    /// Follows the `error` of a setting that the device in slot `index` did not take.
-    fn follow_failed_setting(&mut self, index: usize, error: &Error) {
+    /// Follows the `error` of a setting `kind` that the device in slot `index` did not
+    /// take.
+    fn follow_failed_setting(&mut self, index: usize, kind: SettingKind, error: &Error) {
         if !self.can_have_been_asked(index) {
             return;
         }
         if is_link_error(error) {
             self.lose_link(index, error);
-        } else if self.slots[index].kept.is_some() {
+        } else if self.slots[index].keeps(kind) {
             // It may have taken the value all the same.
             self.read_after_change(index);
             self.publish();
@@ -2439,7 +2469,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn check_connected(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
         // Its vendor application would lose its answers to us.
-        if slot.connected && (slot.ask.is_some() || slot.kept.is_some()) {
+        if slot.connected && (slot.ask.is_some() || slot.keeps_all) {
             self.check_vendor_apps(self.now);
         }
         let slot = &self.slots[index];
@@ -2616,7 +2646,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Ok(Some(DeviceEvent::PairsSwitched(are_on))) => self.take_pairs_on(index, are_on),
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
-                if self.slots[index].kept.is_some() {
+                if self.slots[index].keeps(setting.kind()) {
                     self.keep(index, setting);
                     self.publish();
                 }
@@ -2935,10 +2965,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             table_misses: BTreeMap::new(),
             access: SettingsAccess::of(device.as_ref()),
             answers_one_computer: device.answers_one_computer(),
+            keeps_all: device.keeps_settings(),
+            kept_kinds: kept_kinds_of(device.as_ref()),
             // The last values stay in case it cannot be read now.
-            kept: device
-                .keeps_settings()
-                .then(|| old.and_then(|old| old.kept.clone()).unwrap_or_default()),
+            kept: old.map_or_default(|old| old.still_kept_by(device.as_ref())),
             ask,
             closed_for,
             answered: self.now,
@@ -2977,7 +3007,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         } else if !waiting {
             self.plan_level(index);
             // One that keeps its settings has nothing to take from the computer.
-            if self.slots[index].kept.is_some() || self.take_control(index) {
+            if self.slots[index].keeps_all || self.take_control(index) {
                 self.sync(index);
             }
         }
@@ -3023,7 +3053,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Sends the saved settings to a device that just connected; a setting
     /// with no saved value is read from the device and saved instead.
     fn sync(&mut self, index: usize) {
-        if self.slots[index].kept.is_some() {
+        if self.slots[index].keeps_all {
             if let Err(error) = self.read_kept_settings(index) {
                 let name = &self.slots[index].info.name;
                 self.log.note(|| format!("read {name}: {error}"));
@@ -3668,6 +3698,23 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Returns the values of the device in `slot`, as far as they are known.
+    fn settings_of(&self, slot: &Slot) -> Vec<Setting> {
+        if slot.keeps_all {
+            return slot.kept.clone();
+        }
+        let kinds = slot.supported.iter().copied();
+        kinds
+            .filter_map(|kind| {
+                if slot.keeps(kind) {
+                    slot.kept_value(kind)
+                } else {
+                    self.store.get(slot.key, kind, scope(kind, slot.connection))
+                }
+            })
+            .collect()
+    }
+
     /// Reports every known device to the UI, unless the list is the same
     /// as the one sent last.
     fn publish(&mut self) {
@@ -3681,7 +3728,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 info: slot.info.clone(),
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
-                keeps_settings: slot.kept.is_some(),
+                keeps_settings: slot.keeps_all,
                 takes_settings: slot.access == SettingsAccess::Open,
                 answers_one_computer: slot.answers_one_computer,
                 restarts: !slot.connected
@@ -3690,14 +3737,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 control: slot.controlled.can,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
-                settings: slot.kept.clone().unwrap_or_else(|| {
-                    slot.supported
-                        .iter()
-                        .filter_map(|&kind| {
-                            self.store.get(slot.key, kind, scope(kind, slot.connection))
-                        })
-                        .collect()
-                }),
+                settings: self.settings_of(slot),
                 custom_curves: Equalizer::ALL
                     .into_iter()
                     .filter(|&it| self.store.custom_curve(slot.key, it).is_some())
@@ -15116,7 +15156,7 @@ mod tests {
         assert_eq!(device_lists(&harness.take_messages()), 1, "one change");
         let slot = &harness.worker.slots[0];
         assert!(slot.connected && slot.device.is_some());
-        assert_eq!(slot.kept, Some(vec![brightness(40)]));
+        assert_eq!(slot.kept, vec![brightness(40)]);
         assert_eq!(harness.scans.load(Ordering::SeqCst), 1);
     }
 
@@ -16604,7 +16644,7 @@ mod tests {
         assert_eq!(failures(&harness.take_messages()), [refused]);
         let slot = &harness.worker.slots[0];
         assert!(slot.connected && slot.device.is_some());
-        assert_eq!(slot.kept, Some(vec![brightness(92)]));
+        assert_eq!(slot.kept, vec![brightness(92)]);
         // The next change tries again.
         fs::remove_file(file.parent().unwrap()).unwrap();
         harness.apply_to_sleeper(brightness(50));

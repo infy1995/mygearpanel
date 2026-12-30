@@ -253,6 +253,14 @@ pub trait Device {
         false
     }
 
+    /// Tells whether the device stores the setting `kind` itself. The caller then
+    /// reads it on connect, sends it only when the user changes it and saves nothing.
+    /// The default is the answer of [`keeps_settings`](Self::keeps_settings) for
+    /// every setting.
+    fn keeps_setting(&self, _kind: SettingKind) -> bool {
+        self.keeps_settings()
+    }
+
     /// Tells whether the device answers only the computer that it connected to first
     /// after it was switched on, though it can be used with several. To the others it
     /// seems to be switched off. The default is `false`.

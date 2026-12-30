@@ -277,7 +277,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let slot = &self.slots[index];
             // It can be changed on the device, which does not tell.
             if !slot.must_be_asked()
-                && slot.kept.is_some()
+                && slot.keeps_all
                 && (before == Shown::Nothing || shown == Shown::Device(slot.key))
             {
                 self.kept_due.push(slot.key);
@@ -492,7 +492,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Takes the values a device that keeps its settings has now. A value
+    /// Takes the values that the device keeps itself as they are now. A value
     /// that cannot be read stays as it was. What the device does not tell of its
     /// light comes from the settings file.
     ///
@@ -504,10 +504,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let slot = &mut self.slots[index];
         let mut is_new_color = false;
         let mut result = Ok(());
-        if let Some(device) = slot.device.as_mut()
-            && let Some(kept) = slot.kept.as_mut()
-        {
-            for &kind in &slot.supported {
+        if let Some(device) = slot.device.as_mut() {
+            for &kind in &slot.kept_kinds {
                 let setting = match device.read(kind) {
                     Ok(setting) => setting,
                     Err(error) if super::is_link_error(&error) => {
@@ -518,8 +516,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 };
                 is_new_color |=
                     setting.is_some_and(|read| remember_color(&mut self.store, slot.key, read));
-                kept.retain(|old| old.kind() != kind);
-                kept.extend(
+                slot.kept.retain(|old| old.kind() != kind);
+                slot.kept.extend(
                     setting.map(|setting| complete_setting(&self.store, slot.key, setting)),
                 );
             }
@@ -530,8 +528,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         result
     }
 
-    /// Reads the values of a device that keeps its settings again after a change
-    /// that it answered. One that fell asleep since then is not connected any more;
+    /// Reads the values that the device keeps itself again after a change that it
+    /// answered. One that fell asleep since then is not connected any more;
     /// every other error shows at the next request.
     pub(super) fn read_after_change(&mut self, index: usize) {
         if let Err(error @ Error::Timeout) = self.read_kept_settings(index)
@@ -550,7 +548,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Returns the error if the device does not answer.
     pub(super) fn read_kept_battery(&mut self, index: usize) -> mygearpanel_core::Result<()> {
         let slot = &mut self.slots[index];
-        if slot.kept.is_none() || !slot.is_asked_for_level() {
+        if !slot.keeps_all || !slot.is_asked_for_level() {
             return Ok(());
         }
         let Some(device) = slot.device.as_mut() else {
@@ -565,12 +563,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         Ok(())
     }
 
-    /// Remembers a value that a device which keeps its settings has taken.
+    /// Remembers the value of a setting that the device in slot `index` keeps itself.
     pub(super) fn keep(&mut self, index: usize, setting: Setting) {
         let slot = &mut self.slots[index];
-        if let Some(kept) = slot.kept.as_mut() {
-            kept.retain(|old| old.kind() != setting.kind());
-            kept.push(complete_setting(&self.store, slot.key, setting));
+        if slot.keeps(setting.kind()) {
+            slot.kept.retain(|old| old.kind() != setting.kind());
+            let setting = complete_setting(&self.store, slot.key, setting);
+            slot.kept.push(setting);
         }
     }
 
@@ -591,7 +590,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// which it keeps itself.
     fn shows_kept_values(&self, index: usize) -> bool {
         let slot = &self.slots[index];
-        slot.kept.is_some()
+        slot.keeps_all
             && !slot.must_be_asked()
             && self.shown == Shown::Device(slot.key)
             && self.session_state.is_active()

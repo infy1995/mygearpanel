@@ -281,9 +281,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the app knows it anyway.
     fn load(&self, index: usize) -> Load {
         let slot = &self.slots[index];
-        let kept = |kind: SettingKind| match &slot.kept {
-            Some(kept) => kept.iter().copied().find(|setting| setting.kind() == kind),
-            None => self.saved(slot, kind),
+        let kept = |kind: SettingKind| {
+            if slot.keeps(kind) {
+                slot.kept_value(kind)
+            } else {
+                self.saved(slot, kind)
+            }
         };
         let rate = match kept(SettingKind::PollingRate) {
             Some(Setting::PollingRate(rate)) => Some(rate),

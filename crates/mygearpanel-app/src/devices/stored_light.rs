@@ -51,11 +51,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             || self
                 .follows_light_until
                 .is_none_or(|until| self.now > until)
-            || !slot.supported.contains(&SettingKind::StoredLight)
+            || !slot.kept_kinds.contains(&SettingKind::StoredLight)
         {
             return;
         }
-        let (Some(device), Some(kept)) = (slot.device.as_mut(), slot.kept.as_ref()) else {
+        let Some(device) = slot.device.as_mut() else {
             return;
         };
         let result = device.read(SettingKind::StoredLight);
@@ -68,7 +68,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         };
         let is_new_color = remember_color(&mut self.store, slot.key, read);
-        if !kept.contains(&complete_setting(&self.store, slot.key, read)) {
+        if !slot
+            .kept
+            .contains(&complete_setting(&self.store, slot.key, read))
+        {
             self.keep(index, read);
             self.follow_light_on();
             self.publish();
@@ -85,8 +88,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let Setting::StoredLight(wanted) = asked else {
             return asked;
         };
-        let kept = self.slots[index].kept.iter().flatten();
-        let shown = kept.copied().find_map(|setting| match setting {
+        let kept = self.slots[index].kept.iter().copied();
+        let shown = kept.into_iter().find_map(|setting| match setting {
             Setting::StoredLight(light) => Some(light),
             _ => None,
         });
@@ -117,9 +120,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// unknown, unless the new one is the same.
     pub(super) fn save_light(&mut self, index: usize, setting: Setting, was_taken: bool) {
         let slot = &mut self.slots[index];
-        let (Setting::StoredLight(sent), Some(kept)) = (setting, slot.kept.as_mut()) else {
+        let Setting::StoredLight(sent) = setting else {
             return;
         };
+        if !slot.keeps(SettingKind::StoredLight) {
+            return;
+        }
         let saved = saved_light(&self.store, slot.key);
         let light = if was_taken {
             complete(sent, saved)
@@ -127,7 +133,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let Some(saved) = saved.filter(|saved| is_other_color(sent.color, saved.color)) else {
                 return;
             };
-            for setting in kept {
+            for setting in &mut slot.kept {
                 if let Setting::StoredLight(light) = setting
                     && light.color == saved.color
                 {
