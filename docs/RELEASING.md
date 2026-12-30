@@ -40,22 +40,24 @@ Velopack package (the app does not show them yet). The workflow
 stops when CHANGELOG.md has no section for the tagged version, or an empty
 one.
 
-The text of a normal GitHub Release ends with a "New contributors" section:
-everyone whose first pull request was merged since the last normal release,
-except the owner of the repository and bots. The workflow gets it
-from GitHub with `scripts/new-contributors.ps1`; it is not in CHANGELOG.md.
-Without new people there is no section, and when GitHub does not answer, the
-release goes out without it. A preview, which changes nothing:
+Below that section, the text of a normal GitHub Release has "New contributors"
+(everyone whose first pull request was merged since the last normal release,
+except the owner of the repository and bots; left out when nobody is new),
+"Contributors" (the authors of all merged pull requests, without bots), these
+pull requests, folded up under "What's Changed", and a link to all commits. The workflow gets them from GitHub with
+`scripts/release-changes.ps1`; they are not in CHANGELOG.md. When GitHub does
+not answer, the release goes out without them. A preview, which changes nothing:
 
 ```powershell
-.\scripts\new-contributors.ps1 v0.2.0 infy1995/mygearpanel
+.\scripts\release-changes.ps1 v0.2.0 infy1995/mygearpanel
 ```
 
 The first normal release has no normal release before it, so GitHub counts from
 the start of the project, but only when there is no test release either. Before
-0.1.0, delete the releases and the tags of its test versions (switch the
-ruleset "Release tags" off meanwhile); this cannot be undone, and their tag
-names can never be used again.
+0.1.0, delete the releases of its test versions and every tag that is left, also
+one named `untagged-...` (switch the ruleset "Release tags" off meanwhile); this
+cannot be undone, and their tag names can never be used again. Then run the preview
+above for `v0.1.0`: its last link must end with `/commits/v0.1.0`.
 
 Install git-cliff once (it is a Rust program, like MyGearPanel):
 
@@ -113,7 +115,7 @@ through one too. The tag comes after the merge.
    Velopack (with that section as release notes) and signs an attestation for
    the files. It uploads them to a draft, renames the installer from
    `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
-   `MyGearPanel-Setup.exe`, sets the notes with the new contributors and, with
+   `MyGearPanel-Setup.exe`, sets the notes with the lists from GitHub and, with
    its last request, publishes the release.
 
 ## Checks by hand

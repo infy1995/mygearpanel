@@ -188,11 +188,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe mygearpanel.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
 
-      # Adds the "New contributors" section to the notes. It comes after "Pack", so
-      # only the GitHub Release has it, and before the upload, so GitHub does not
-      # take the new release for an earlier one. A test version gets none. A
-      # failure only costs the section, so it does not stop the release.
-      - name: List new contributors
+      # Adds the contributors, the merged pull requests and a link to all
+      # commits to the notes. It comes after "Pack", so only the GitHub Release has
+      # them, and before the upload, so GitHub does not take the new release for an
+      # earlier one. A test version gets none. A failure only costs these lists, so
+      # it does not stop the release.
+      - name: List the changes
         if: steps.version.outputs.prerelease == 'false'
         continue-on-error: true
         shell: pwsh
@@ -201,9 +202,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          $section = ./scripts/new-contributors.ps1 $env:TAG $env:REPOSITORY
+          $changes = ./scripts/release-changes.ps1 $env:TAG $env:REPOSITORY
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          if ($section) { Add-Content -Path $env:NOTES_FILE -Value (@('') + $section) -Encoding utf8NoBOM }
+          if ($changes) { Add-Content -Path $env:NOTES_FILE -Value (@('') + $changes) -Encoding utf8NoBOM }
 
       # Lets everyone check that a file was built by this workflow from this
       # repository: gh attestation verify <file> --repo infy1995/mygearpanel

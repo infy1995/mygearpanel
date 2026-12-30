@@ -158,7 +158,7 @@ scripts/test-summary.ps1  writes the test results of a CI job as Markdown
 scripts/usage-summary.ps1  writes memory and wakeups of a CI job as Markdown
 scripts/summaries-check.ps1  checks the scripts that write CI summaries
 scripts/changelog.ps1   adds a release's section to CHANGELOG.md
-scripts/new-contributors.ps1  lists a release's new contributors
+scripts/release-changes.ps1  lists a release's contributors and pull requests
 scripts/icon.ps1        renders the app icon (ICO, PNG) from its SVGs
 cliff.toml              how git-cliff turns commits into CHANGELOG.md
 deny.toml               cargo-deny: licenses, advisories, sources
