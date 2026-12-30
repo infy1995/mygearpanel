@@ -33,7 +33,10 @@ const SOFTWARE_IDS: [u8; 9] = [0x0A, 0x0B, 1, 2, 3, 4, 5, 6, 7];
 /// Start of the message for a mouse without a required feature.
 const MISSING_FEATURE: &str = "the device has no feature";
 /// How long one request waits for its reply.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long each request of a change waits: the first answer of a mouse that rested took
+/// up to 1.8 s (logitech.md, "Slow first reply"). A mouse that is asleep fails at once.
+const CHANGE_TIMEOUT: Duration = Duration::from_millis(2500);
 /// Largest report the driver reads (a long report has 20 bytes).
 const READ_BUFFER_LEN: usize = 64;
 /// Notifications kept while a request waits; the oldest is dropped beyond this.
@@ -88,13 +91,15 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(2);
 /// A HID++ 2.0 mouse, behind a receiver or on a cable.
 ///
 /// Created by [`LogitechMouse::connect`], which reads everything the driver
-/// needs from the mouse. Every request waits up to one second for its reply
-/// and skips reports that are not that reply; events seen meanwhile are kept
-/// for [`Device::poll_event`].
+/// needs from the mouse. Every request waits up to one second for its reply,
+/// 2.5 seconds within a change, and skips reports that are not that reply;
+/// events seen meanwhile are kept for [`Device::poll_event`].
 #[derive(Debug)]
 pub struct LogitechMouse<T: Transport> {
     transport: T,
     device_index: u8,
+    /// How long a request waits for its reply now.
+    timeout: Duration,
     connection: Connection,
     info: DeviceInfo,
     features: Features,
@@ -134,6 +139,7 @@ impl<T: Transport> LogitechMouse<T> {
         Self {
             transport,
             device_index,
+            timeout: REQUEST_TIMEOUT,
             connection,
             info: DeviceInfo {
                 vendor_id: VENDOR_ID,
@@ -412,6 +418,48 @@ impl<T: Transport> LogitechMouse<T> {
         Ok(())
     }
 
+    /// Sends one supported setting, in host mode where it belongs to that.
+    fn set(&mut self, setting: Setting) -> Result<()> {
+        let kind = setting.kind();
+        match setting {
+            Setting::Dpi(dpi) => {
+                self.check_dpi(kind, &[dpi])?;
+                self.ensure_host_mode()?;
+                self.set_dpi(dpi, dpi)
+            }
+            Setting::DpiXy { x, y } => {
+                self.check_dpi(kind, &[x, y])?;
+                self.ensure_host_mode()?;
+                self.set_dpi(x, y)
+            }
+            Setting::PollingRate(rate) => self.set_rate(rate),
+            Setting::LiftOff(lift_off) => {
+                self.ensure_host_mode()?;
+                self.set_lift_off(lift_off)
+            }
+            Setting::Surface(_)
+            | Setting::Switches(_)
+            | Setting::ScrollGuard(_)
+            | Setting::Lighting(_)
+            | Setting::Brightness(_)
+            | Setting::Sleep(_)
+            | Setting::Debounce(_)
+            | Setting::StoredLight(_)
+            | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
+        }
+    }
+
+    /// Runs `change`, whose requests wait up to [`CHANGE_TIMEOUT`].
+    fn with_time_for_a_change(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.timeout = CHANGE_TIMEOUT;
+        let result = change(self);
+        self.timeout = REQUEST_TIMEOUT;
+        result
+    }
+
     /// Sends one request and waits for its reply.
     ///
     /// Other programs' replies and anything else that is not the answer are
@@ -427,7 +475,7 @@ impl<T: Transport> LogitechMouse<T> {
         let features = self.features;
         let notifications = &mut self.notifications;
         let notes = &mut self.notes;
-        let answer = exchange(&mut self.transport, &request, |report| {
+        let answer = exchange(&mut self.transport, &request, self.timeout, |report| {
             if let Some(notification) = decode_notification(report, device_index) {
                 notes.record(features, &notification, report);
                 queue(notifications, notification);
@@ -521,32 +569,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
         if !self.supported.contains(&kind) {
             return Err(Error::UnsupportedSetting(kind));
         }
-        match setting {
-            Setting::Dpi(dpi) => {
-                self.check_dpi(kind, &[dpi])?;
-                self.ensure_host_mode()?;
-                self.set_dpi(dpi, dpi)
-            }
-            Setting::DpiXy { x, y } => {
-                self.check_dpi(kind, &[x, y])?;
-                self.ensure_host_mode()?;
-                self.set_dpi(x, y)
-            }
-            Setting::PollingRate(rate) => self.set_rate(rate),
-            Setting::LiftOff(lift_off) => {
-                self.ensure_host_mode()?;
-                self.set_lift_off(lift_off)
-            }
-            Setting::Surface(_)
-            | Setting::Switches(_)
-            | Setting::ScrollGuard(_)
-            | Setting::Lighting(_)
-            | Setting::Brightness(_)
-            | Setting::Sleep(_)
-            | Setting::Debounce(_)
-            | Setting::StoredLight(_)
-            | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
-        }
+        self.with_time_for_a_change(|mouse| mouse.set(setting))
     }
 
     fn connection(&self) -> Connection {
@@ -603,7 +626,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
     }
 
     fn take_control(&mut self) -> Result<()> {
-        self.ensure_host_mode()
+        self.with_time_for_a_change(Self::ensure_host_mode)
     }
 
     fn take_notes(&mut self) -> Vec<String> {
@@ -750,36 +773,39 @@ fn next_software_id() -> u8 {
     SOFTWARE_IDS[index]
 }
 
-/// Sends one request and waits for its answer, at most [`REQUEST_TIMEOUT`].
+/// Sends one request and waits for its answer, at most `timeout`.
 ///
 /// Returns the answer report (a reply or an error reply, still to be
 /// decoded). Every other report read meanwhile is handed to `skipped`.
 pub(crate) fn exchange<T: Transport>(
     transport: &mut T,
     request: &Request,
+    timeout: Duration,
     skipped: impl FnMut(&[u8]),
 ) -> Result<Vec<u8>> {
     let report = encode_request(request, next_software_id())?;
     exchange_report(
         transport,
         &report,
+        timeout,
         |answer| is_reply_to(&report, answer),
         skipped,
     )
 }
 
 /// Writes a whole report and waits for the report `is_answer` accepts, at
-/// most [`REQUEST_TIMEOUT`]; like [`exchange`], also for reports that are
+/// most `timeout`; like [`exchange`], also for reports that are
 /// not HID++ 2.0 requests (the receiver's HID++ 1.0 registers).
 pub(crate) fn exchange_report<T: Transport>(
     transport: &mut T,
     report: &[u8],
+    timeout: Duration,
     is_answer: impl Fn(&[u8]) -> bool,
     mut skipped: impl FnMut(&[u8]),
 ) -> Result<Vec<u8>> {
     transport.write(report)?;
 
-    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut buf = [0; READ_BUFFER_LEN];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());

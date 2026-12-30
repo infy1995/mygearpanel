@@ -615,8 +615,9 @@ the Battery tab shows only what it measured itself.
   timeout (1 s) during discovery.
 - **Slow first reply.** A mouse that rested a while may answer the first
   request only after more than the request timeout of 1 s (1.3 s seen at an
-  app start, over the receiver). That connect fails with a timeout; the app
-  tries again.
+  app start, up to 1.8 s for a change, over the receiver). That connect fails
+  with a timeout; the app tries again. The requests of a change (and of the
+  switch to host mode) wait up to 2.5 s.
 - **Mouse asleep at discovery.** A paired mouse whose connect fails with
   the HID++ 1.0 error `0x08` "unknown device" (asleep, off, on the cable)
   is returned as a waiting device: it keeps the receiver open, sends
