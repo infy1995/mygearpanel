@@ -1,10 +1,10 @@
 # Prints what comes below the changelog section in the text of a normal
 # release: the new contributors (everyone whose first pull request was merged
-# since the last normal release, without the owner of the repository), all
-# contributors, all merged pull requests with their authors, folded up, and a
-# link to all commits. Bots are named only next to their pull requests. GitHub finds them (it generates its own release notes); this script
+# since the last normal release, without the owner of the repository and bots),
+# all merged pull requests with their authors, folded up, and a link to all
+# commits. GitHub finds them (it generates its own release notes); this script
 # only arranges them. It leaves out a part that is empty, and changes nothing on
-# GitHub.
+# GitHub. A list of all contributors is not needed: GitHub shows them below.
 #
 # The release workflow adds the output to the text of the release. The tag
 # does not have to exist yet, so the same command shows a preview.
@@ -43,7 +43,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $people = [System.Collections.Generic.List[string]]::new()
-$authors = [System.Collections.Generic.List[string]]::new()
 $changes = [System.Collections.Generic.List[string]]::new()
 $commits = ''
 $section = ''
@@ -54,9 +53,6 @@ foreach ($line in $notes) {
         $commits = $line.Trim()
     } elseif ($section -eq "What's Changed" -and $line.StartsWith('* ')) {
         $changes.Add($line.Trim())
-        if ($line -match ' by @(\S+) in \S+$' -and -not $Matches[1].EndsWith('[bot]') -and -not $authors.Contains("@$($Matches[1])")) {
-            $authors.Add("@$($Matches[1])")
-        }
     } elseif ($section -eq 'New Contributors' -and $line -match '^\* @(\S+) ' -and $Matches[1] -ne $owner -and -not $Matches[1].EndsWith('[bot]')) {
         $people.Add('- ' + $line.Substring(2).Trim())
     }
@@ -65,12 +61,6 @@ if ($people.Count -gt 0) {
     '### New contributors'
     ''
     $people
-    ''
-}
-if ($authors.Count -gt 0) {
-    '### Contributors'
-    ''
-    $authors -join ', '
     ''
 }
 if ($changes.Count -gt 0) {
