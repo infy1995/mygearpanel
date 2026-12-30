@@ -699,3 +699,84 @@ Our reads about 45 s after the wake (onboard mode, rate, DPI):
 > 10 01 09 5a 00 00 00
 < 11 01 09 5a 00 03 20 03 20 03 20 03 20 02 00 00 00 00 00 00
 ```
+
+## Mode status (0x8090, index 0x0A)
+
+Recorded 2026-12-29 and 2026-12-30 with a USB recorder, receiver slot 1. The requests
+are those of G HUB (software ID E) while the owner's settings were changed in it.
+
+Function 2 (configuration), sent when onboard mode was switched on:
+
+```text
+< 11 01 0a 2e 00 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Function 1 (set), the reply is all zeros. LIGHTFORCE hybrid with surface "on", "off"
+and "automatic", then automatic with LIGHTFORCE optical:
+
+```text
+> 11 01 0a 1e 00 03 00 07 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0a 1e 00 05 00 07 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0a 1e 00 01 00 07 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 11 01 0a 1e 00 00 00 07 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Function 0 (get), read after the changes, in the same order:
+
+```text
+> 10 01 0a 0e 00 00 00
+< 11 01 0a 0e 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 0e 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 0e 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 0e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Time from a set to its reply: 0.9 to 1.4 s for the first request after a pause, 12 ms
+for one right after another. A get after a set was answered in 7 to 9 ms.
+
+G HUB was closed with surface "off", LIGHTFORCE optical and BHOP 1000 ms set. In
+onboard mode, and again after the mouse was switched off for 14 s, our get read both
+modes unchanged:
+
+```text
+> 11 01 0a 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0a 0a 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+On its next start G HUB switched to host mode and sent DPI, rate and BHOP (`64`), but no
+set of 0x8090.
+
+## BHOP (0x80E0, index 0x0B)
+
+Recorded like "Mode status" above. Function 2 (set): 100, 600 and 1000 ms, then off:
+
+```text
+> 10 01 0b 2e 0a 00 00
+< 11 01 0b 2e 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 0b 2e 3c 00 00
+< 11 01 0b 2e 3c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 0b 2e 64 00 00
+< 11 01 0b 2e 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 0b 2e 00 00 00
+< 11 01 0b 2e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Time from a set to its reply: 0.7 to 1.7 s. While G HUB was closed (onboard mode) every
+single scroll step counted again, though 1000 ms had been set before.
+
+## Lift-off distance high
+
+Recorded like "Mode status" above: setDpi of G HUB for the lift-off distance "high", its
+reply and the event of the mouse:
+
+```text
+> 11 01 09 6e 00 03 20 03 20 03 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 6e 00 03 20 03 20 03 00 00 00 00 00 00 00 00 00 00
+< 11 01 09 00 00 03 20 03 20 03 00 00 00 00 00 00 00 00 00 00
+```
+
+Three sets, each after a pause, were answered after 1.6, 0.7 and 1.8 s.
