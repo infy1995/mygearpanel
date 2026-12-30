@@ -26,9 +26,9 @@ pub use models::{
     model_for,
 };
 pub use protocol::{
-    Controller, FirmwareVersion, Property, REPORT_LEN, decode_accepted, decode_brightness,
-    decode_controller, decode_firmware_version, decode_polling_rate, decode_property,
-    encode_keep_alive, encode_read_property, encode_set_brightness, encode_set_controller,
+    Controller, Property, REPORT_LEN, decode_accepted, decode_brightness, decode_controller,
+    decode_firmware_version, decode_polling_rate, decode_property, encode_keep_alive,
+    encode_read_property, encode_set_brightness, encode_set_controller,
     encode_set_locked_shortcuts, encode_set_polling_rate, encode_set_shortcut_lock, is_reply_to,
     shortcut_bits,
 };

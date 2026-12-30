@@ -413,6 +413,7 @@ mod tests {
         assert!(keyboard.capabilities().unwrap().battery);
         assert!(keyboard.keeps_settings() && keyboard.reports_waking());
         assert!(!keyboard.takes_settings() && !keyboard.has_backup());
+        assert!(!keyboard.tells_firmware() && keyboard.firmware().unwrap().is_empty());
         let kinds = [
             SettingKind::Sleep,
             SettingKind::Debounce,

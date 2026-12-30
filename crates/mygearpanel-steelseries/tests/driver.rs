@@ -2,13 +2,14 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, Connection,
-    ControlCapabilities, Device, DeviceEvent, Dpi, Equalizer, Error, Gain, GamePreset,
-    HeadsetSetting, HeadsetSettingKind, Level, LightFrame, Lighting, MicPreset, MockTransport,
-    MuteLedBrightness, PartId, Result, RgbColor, Setting, SettingKind, Transport, WaitHandle,
+    ControlCapabilities, Device, DeviceEvent, Dpi, Equalizer, Error, FirmwarePart, FirmwareVersion,
+    Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, Level, LightFrame, Lighting, MicPreset,
+    MockTransport, MuteLedBrightness, PartId, Result, RgbColor, Setting, SettingKind, Transport,
+    WaitHandle,
 };
 use mygearpanel_steelseries::{
     DIRECT_LIGHTING_REPORT_LEN, HEADSET_REPORT_LEN, MODELS, OLED_PIXELS_LEN, OLED_REPORT_LEN,
@@ -112,6 +113,100 @@ fn write_oled_rejects_wrong_length_without_writing_to_transport() {
     assert!(matches!(result, Err(Error::Protocol { .. })));
     assert_eq!(transport.written_features().len(), 0);
     assert_eq!(transport.written_count(), 0);
+}
+
+/// Returns a whole input report of the keyboard that starts with `bytes`.
+fn keyboard_report(bytes: &[u8]) -> Vec<u8> {
+    let mut report = bytes.to_vec();
+    report.resize(65, 0x00);
+    report
+}
+
+// capture: docs/protocols/captures/steelseries-apex-pro.md, Firmware version (0x90)
+const FIRMWARE_REPLY: [u8; 7] = [0x00, 0x34, 0x2E, 0x31, 0x36, 0x2E, 0x38];
+
+#[test]
+fn keyboard_firmware_is_read_past_reports_that_are_no_version() {
+    let transport = SharedMock::default();
+    // Built here: a command echo, nothing, and digits with something behind the zeros.
+    for other in [
+        &[0x00, 0x90, 0x34, 0x2E, 0x31][..],
+        &[0x00],
+        &[0x00, 0x34, 0x2E, 0x31, 0x00, 0x07],
+        &FIRMWARE_REPLY,
+    ] {
+        transport
+            .0
+            .borrow_mut()
+            .push_response(keyboard_report(other));
+    }
+    let mut keyboard = SteelSeriesKeyboard::new(transport.clone(), &MODELS[0]);
+
+    let firmware = keyboard.firmware().unwrap();
+
+    assert!(keyboard.tells_firmware());
+    assert_eq!(
+        firmware,
+        [FirmwareVersion {
+            part: FirmwarePart::Device,
+            version: "4.16.8".to_owned(),
+        }]
+    );
+    assert_eq!(transport.written(), [keyboard_report(&[0x00, 0x90])]);
+    assert_eq!(transport.written_features().len(), 0);
+}
+
+#[test]
+fn keyboard_that_does_not_tell_its_firmware_keeps_its_light_and_picture() {
+    let transport = SharedMock::default();
+    let mut keyboard = SteelSeriesKeyboard::new(transport.clone(), &MODELS[0]);
+    let color = Lighting::Static(RgbColor::new(0x00, 0x80, 0xFF));
+    keyboard.apply(Setting::Lighting(color)).unwrap();
+    keyboard.write_oled(&[0xFF; OLED_PIXELS_LEN]).unwrap();
+    let before = transport.written_features();
+    transport.0.borrow_mut().push_timeout();
+
+    let result = keyboard.firmware();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(transport.written_features(), before);
+    assert_eq!(transport.written_count(), 1);
+    // The driver still knows the color.
+    keyboard
+        .apply(Setting::Brightness(Brightness::new(50).unwrap()))
+        .unwrap();
+    let features = transport.written_features();
+    assert_eq!(features.last().unwrap()[3..7], [0x04, 0x00, 0x40, 0x80]);
+}
+
+/// A keyboard that never stops sending reports that are no version.
+struct ChattyKeyboard {
+    reads: usize,
+}
+
+impl Transport for ChattyKeyboard {
+    fn write(&mut self, _report: &[u8]) -> Result<()> {
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> Result<usize> {
+        self.reads += 1;
+        assert!(self.reads <= 200, "the driver has no deadline");
+        std::thread::sleep(timeout.min(Duration::from_millis(10)));
+        buf[..2].copy_from_slice(&[0x00, 0x90]);
+        Ok(2)
+    }
+}
+
+#[test]
+fn keyboard_firmware_in_a_stream_of_other_reports_times_out_after_500_ms() {
+    let mut keyboard = SteelSeriesKeyboard::new(ChattyKeyboard { reads: 0 }, &MODELS[0]);
+    let start = Instant::now();
+
+    let result = keyboard.firmware();
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert!(start.elapsed() >= Duration::from_millis(500));
 }
 
 #[test]
@@ -535,6 +630,20 @@ fn headset_waiting_reports_connected_and_leaves_waiting_on_link_up_notification(
     );
     assert!(!headset.is_waiting());
     assert_eq!(headset.take_notes(), ["00 b9 03"]);
+}
+
+#[test]
+fn headset_tells_no_firmware_and_is_not_asked() {
+    let transport = SharedMock::default();
+    let mut status = keyboard_report(&[0x00, 0xB0, 0x03, 0x64, 0x03]);
+    status.truncate(HEADSET_REPORT_LEN);
+    transport.0.borrow_mut().push_response(status);
+    let mut headset = SteelSeriesHeadset::connect(transport.clone(), &MODELS[1]).unwrap();
+    let written = transport.written_count();
+
+    assert!(!headset.tells_firmware());
+    assert_eq!(headset.firmware().unwrap(), []);
+    assert_eq!(transport.written_count(), written);
 }
 
 #[test]

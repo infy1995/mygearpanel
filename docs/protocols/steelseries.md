@@ -125,6 +125,8 @@ Windows HID collection `MI_01` (`0xFFC0:0x0001`) declares unnumbered reports
 - Request (Output Report, 65 bytes): `00 90 00...`
 - Response (Input Report, 65 bytes): `00 <ASCII version string> 00...`
   (observed `4.16.8` on `1038:1610`).
+- The response does not name the command. The driver takes the first report within 500 ms
+  that holds only numbers with dots between them up to the zeros, and skips the others.
 - Source: [S2], [S3]
 
 #### Hardware brightness query and set (`0xA3` / `0x23`) — not supported on Gen 1 `1038:1610`

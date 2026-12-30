@@ -237,6 +237,7 @@ mod tests {
 
         assert_eq!(found.len(), 1);
         assert!(found[0].must_be_asked());
+        assert!(!found[0].tells_firmware());
         assert!(found[0].keeps_settings());
         assert_eq!(link.take_requests(), Vec::<String>::new());
     }

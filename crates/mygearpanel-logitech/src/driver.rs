@@ -11,21 +11,23 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Dpi, DpiRange, Error,
-    LiftOff, PollingRate, Result, ScrollGuard, Setting, SettingKind, Transport, WaitHandle,
+    FirmwarePart, FirmwareVersion, LiftOff, PollingRate, Result, ScrollGuard, Setting, SettingKind,
+    Transport, WaitHandle,
 };
 
-use crate::models::{MODELS, Model, VENDOR_ID};
+use crate::models::{LIGHTSPEED_RECEIVER, MODELS, Model, VENDOR_ID};
 use crate::protocol::{
-    ADJUSTABLE_DPI_EXT, BUNNY_HOPPING, DEVICE_NAME, INVALID_SUB_ID, MODE_STATUS, ModeStatus,
-    Notification, ONBOARD_PROFILES, OnboardMode, REPORT_RATE_EXT, Request, Response,
-    UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery, decode_dpi, decode_dpi_ranges,
-    decode_get_feature, decode_lift_off, decode_mode_config, decode_mode_status, decode_name,
-    decode_name_length, decode_notification, decode_onboard_mode, decode_rate, decode_rate_list,
-    decode_response, decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi,
-    encode_get_dpi_list, encode_get_feature, encode_get_rate, encode_get_sensor_capabilities,
-    encode_request, encode_scroll_guard, encode_set_dpi, encode_set_lift_off,
-    encode_set_mode_status, encode_set_onboard_mode, encode_set_rate, is_reply_to, name_part,
-    raw_lift_off,
+    ADJUSTABLE_DPI_EXT, BUNNY_HOPPING, DEVICE_INFORMATION, DEVICE_NAME, INVALID_SUB_ID,
+    MODE_STATUS, ModeStatus, Notification, ONBOARD_PROFILES, OnboardMode, REPORT_RATE_EXT,
+    ReceiverFirmware, Request, Response, UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery,
+    decode_dpi, decode_dpi_ranges, decode_firmware, decode_get_feature, decode_lift_off,
+    decode_mode_config, decode_mode_status, decode_name, decode_name_length, decode_notification,
+    decode_onboard_mode, decode_rate, decode_rate_list, decode_receiver_firmware, decode_response,
+    decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi, encode_get_dpi_list,
+    encode_get_feature, encode_get_firmware, encode_get_rate, encode_get_sensor_capabilities,
+    encode_receiver_firmware, encode_request, encode_scroll_guard, encode_set_dpi,
+    encode_set_lift_off, encode_set_mode_status, encode_set_onboard_mode, encode_set_rate,
+    firmware_text, is_invalid_argument, is_register_reply_to, is_reply_to, name_part, raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -36,9 +38,12 @@ const SOFTWARE_IDS: [u8; 9] = [0x0A, 0x0B, 1, 2, 3, 4, 5, 6, 7];
 const MISSING_FEATURE: &str = "the device has no feature";
 /// How long one request waits for its reply.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
-/// How long each request of a change waits: the first answer of a mouse that rested took
+/// How long each request waits that may be the first after a rest: the answer to it took
 /// up to 1.8 s (logitech.md, "Slow first reply"). A mouse that is asleep fails at once.
-const CHANGE_TIMEOUT: Duration = Duration::from_millis(2500);
+const RESTED_TIMEOUT: Duration = Duration::from_millis(2500);
+/// Times a register of the receiver is asked for before an error counts as its answer
+/// (logitech.md, "Decisions").
+pub(crate) const REGISTER_ATTEMPTS: usize = 2;
 /// Largest report the driver reads (a long report has 20 bytes).
 const READ_BUFFER_LEN: usize = 64;
 /// Notifications kept while a request waits; the oldest is dropped beyond this.
@@ -72,6 +77,10 @@ const RATE_SET: u8 = 3;
 const BATTERY_GET_STATUS: u8 = 1;
 /// Event number of the 0x1004 status event.
 const BATTERY_EVENT: u8 = 0;
+/// 0x0003 function 1: name and version of one entity.
+const FIRMWARE_GET: u8 = 1;
+/// Entities asked for the main program; the recorded mouse has it as the second of two.
+const MAX_FIRMWARE_ENTITIES: u8 = 4;
 /// 0x0005 getCount: the length of the name.
 const NAME_GET_COUNT: u8 = 0;
 /// 0x0005 getDeviceName: up to 16 name bytes from an offset.
@@ -102,8 +111,9 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(2);
 ///
 /// Created by [`LogitechMouse::connect`], which reads everything the driver
 /// needs from the mouse. Every request waits up to one second for its reply,
-/// 2.5 seconds within a change, and skips reports that are not that reply;
-/// events seen meanwhile are kept for [`Device::poll_event`].
+/// 2.5 seconds within a change and for the version of its firmware, and skips
+/// reports that are not that reply; events seen meanwhile are kept for
+/// [`Device::poll_event`].
 #[derive(Debug)]
 pub struct LogitechMouse<T: Transport> {
     transport: T,
@@ -111,13 +121,13 @@ pub struct LogitechMouse<T: Transport> {
     /// How long a request waits for its reply now.
     timeout: Duration,
     connection: Connection,
+    /// Whether the mouse is behind a receiver whose firmware version is known to be right.
+    has_known_receiver: bool,
     info: DeviceInfo,
     features: Features,
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
-    notifications: VecDeque<Notification>,
-    /// What [`Device::take_notes`] hands out.
-    notes: Notes,
+    inbox: Inbox,
     link_up: bool,
     /// When the last [`DeviceEvent::Connected`] was reported.
     last_connected: Option<Instant>,
@@ -151,6 +161,7 @@ impl<T: Transport> LogitechMouse<T> {
             device_index,
             timeout: REQUEST_TIMEOUT,
             connection,
+            has_known_receiver: false,
             info: DeviceInfo {
                 vendor_id: VENDOR_ID,
                 product_id: model.product_id(),
@@ -171,8 +182,7 @@ impl<T: Transport> LogitechMouse<T> {
                 equalizers: Vec::new(),
             },
             supported: Vec::new(),
-            notifications: VecDeque::new(),
-            notes: Notes::default(),
+            inbox: Inbox::default(),
             // A successful connect proves the link is up.
             link_up: connected,
             last_connected: None,
@@ -227,12 +237,18 @@ impl<T: Transport> LogitechMouse<T> {
         match mouse.set_up(model) {
             Ok(()) => Ok(mouse),
             Err(Error::Disconnected) => Ok(Self {
-                notifications: mouse.notifications,
-                notes: mouse.notes,
+                inbox: mouse.inbox,
                 ..Self::waiting(mouse.transport, device_index, model, connection)
             }),
             Err(error) => Err(error),
         }
+    }
+
+    /// Tells the driver the USB product ID of the receiver that the mouse is behind.
+    #[must_use]
+    pub(crate) fn behind_receiver(mut self, product_id: u16) -> Self {
+        self.has_known_receiver = product_id == LIGHTSPEED_RECEIVER;
+        self
     }
 
     /// Reads everything the driver needs from the mouse, and changes nothing.
@@ -403,6 +419,59 @@ impl<T: Transport> LogitechMouse<T> {
         }
     }
 
+    /// Reads the version of the mouse's main program, or `None` if it does not tell one.
+    fn mouse_firmware(&mut self) -> Result<Option<String>> {
+        let Some(index) = self.feature_index(DEVICE_INFORMATION)? else {
+            return Ok(None);
+        };
+        for entity in 0..MAX_FIRMWARE_ENTITIES {
+            let answer = self.ask(index, FIRMWARE_GET, &encode_get_firmware(entity))?;
+            // The mouse refuses the entity behind its last one.
+            if entity > 0 && is_invalid_argument(&answer) {
+                break;
+            }
+            let version = decode_firmware(&decode_response(&answer)?.params)?;
+            if version.is_some() {
+                return Ok(version);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Reads the version of the receiver's firmware, or `None` if it answers with an error
+    /// or with something else.
+    fn receiver_firmware(&mut self) -> Result<Option<String>> {
+        let version = self.receiver_firmware_half(ReceiverFirmware::Version)?;
+        let Some(version) = version else {
+            return Ok(None);
+        };
+        let build = self.receiver_firmware_half(ReceiverFirmware::Build)?;
+        Ok(build.map(|build| firmware_text(version, build)))
+    }
+
+    /// Reads one half of the version of the receiver's firmware.
+    ///
+    /// An error does not name the half it is for, so it may answer another program's
+    /// request; the half is asked once more before it counts as refused.
+    fn receiver_firmware_half(&mut self, half: ReceiverFirmware) -> Result<Option<[u8; 2]>> {
+        let request = encode_receiver_firmware(half);
+        for _ in 0..REGISTER_ATTEMPTS {
+            let answer = exchange_report(
+                &mut self.transport,
+                &request,
+                self.timeout,
+                |answer| is_register_reply_to(&request, answer),
+                |report| {
+                    self.inbox.keep(report, self.device_index, self.features);
+                },
+            )?;
+            if let Ok(bytes) = decode_receiver_firmware(&answer, half) {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+
     /// Reads the name the mouse gives itself, or `None` if it has no
     /// 0x0005 feature or an empty name.
     fn read_name(&mut self) -> Result<Option<String>> {
@@ -542,39 +611,35 @@ impl<T: Transport> LogitechMouse<T> {
         }
     }
 
-    /// Runs `change`, whose requests wait up to [`CHANGE_TIMEOUT`].
-    fn with_time_for_a_change(
-        &mut self,
-        change: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        self.timeout = CHANGE_TIMEOUT;
-        let result = change(self);
+    /// Runs `work`, whose requests wait up to [`RESTED_TIMEOUT`], because the mouse may
+    /// have rested.
+    fn with_time_to_wake<R>(&mut self, work: impl FnOnce(&mut Self) -> Result<R>) -> Result<R> {
+        self.timeout = RESTED_TIMEOUT;
+        let result = work(self);
         self.timeout = REQUEST_TIMEOUT;
         result
     }
 
     /// Sends one request and waits for its reply.
+    fn request(&mut self, feature_index: u8, function: u8, params: &[u8]) -> Result<Response> {
+        decode_response(&self.ask(feature_index, function, params)?)
+    }
+
+    /// Sends one request and waits for its answer, a reply or an error reply, still to be
+    /// decoded.
     ///
     /// Other programs' replies and anything else that is not the answer are
     /// skipped; notifications among them are kept for `poll_event`.
-    fn request(&mut self, feature_index: u8, function: u8, params: &[u8]) -> Result<Response> {
+    fn ask(&mut self, feature_index: u8, function: u8, params: &[u8]) -> Result<Vec<u8>> {
         let request = Request {
             device_index: self.device_index,
             feature_index,
             function,
             params: params.to_vec(),
         };
-        let device_index = self.device_index;
-        let features = self.features;
-        let notifications = &mut self.notifications;
-        let notes = &mut self.notes;
-        let answer = exchange(&mut self.transport, &request, self.timeout, |report| {
-            if let Some(notification) = decode_notification(report, device_index) {
-                notes.record(features, &notification, report);
-                queue(notifications, notification);
-            }
-        })?;
-        decode_response(&answer)
+        exchange(&mut self.transport, &request, self.timeout, |report| {
+            self.inbox.keep(report, self.device_index, self.features);
+        })
     }
 
     /// Turns a notification into an event, or `None` if it means nothing here.
@@ -669,7 +734,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
         if !self.supported.contains(&kind) {
             return Err(Error::UnsupportedSetting(kind));
         }
-        self.with_time_for_a_change(|mouse| mouse.set(setting))
+        self.with_time_to_wake(|mouse| mouse.set(setting))
     }
 
     fn connection(&self) -> Connection {
@@ -726,19 +791,49 @@ impl<T: Transport> Device for LogitechMouse<T> {
         decode_battery(&reply.params)
     }
 
+    fn tells_firmware(&self) -> bool {
+        true
+    }
+
+    /// Reads the receiver after the mouse, and only over the air: on the cable the mouse
+    /// does not use it. A receiver that does not answer in time only leaves its own version
+    /// out.
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        if self.waiting {
+            return Ok(Vec::new());
+        }
+        let mouse = self.with_time_to_wake(Self::mouse_firmware)?;
+        let receiver = if self.has_known_receiver {
+            match self.receiver_firmware() {
+                Err(Error::Timeout) => None,
+                version => version?,
+            }
+        } else {
+            None
+        };
+        let versions = [
+            (FirmwarePart::Device, mouse),
+            (FirmwarePart::Receiver, receiver),
+        ];
+        let known = versions
+            .into_iter()
+            .filter_map(|(part, version)| version.map(|version| FirmwareVersion { part, version }));
+        Ok(known.collect())
+    }
+
     fn take_control(&mut self) -> Result<()> {
-        self.with_time_for_a_change(Self::ensure_host_mode)
+        self.with_time_to_wake(Self::ensure_host_mode)
     }
 
     fn take_notes(&mut self) -> Vec<String> {
-        self.notes.lines.drain(..).collect()
+        self.inbox.notes.lines.drain(..).collect()
     }
 
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
         let deadline = Instant::now() + timeout;
         let mut buf = [0; READ_BUFFER_LEN];
         loop {
-            while let Some(notification) = self.notifications.pop_front() {
+            while let Some(notification) = self.inbox.notifications.pop_front() {
                 if let Some(event) = self.event_of(notification) {
                     return Ok(Some(event));
                 }
@@ -755,10 +850,7 @@ impl<T: Transport> Device for LogitechMouse<T> {
                 Err(error) => return Err(error),
             };
             let report = buf.get(..len).unwrap_or_default();
-            if let Some(notification) = decode_notification(report, self.device_index) {
-                self.notes.record(self.features, &notification, report);
-                queue(&mut self.notifications, notification);
-            }
+            self.inbox.keep(report, self.device_index, self.features);
         }
     }
 }
@@ -796,6 +888,29 @@ impl Features {
             self.wireless_status,
         ]
         .contains(&Some(feature_index))
+    }
+}
+
+/// What the mouse and its receiver sent on their own and nobody collected yet.
+#[derive(Debug, Default)]
+struct Inbox {
+    notifications: VecDeque<Notification>,
+    /// What [`Device::take_notes`] hands out.
+    notes: Notes,
+}
+
+impl Inbox {
+    /// Keeps `report` if it is a notification of the device at `device_index`, dropping
+    /// the oldest when full.
+    fn keep(&mut self, report: &[u8], device_index: u8, features: Features) {
+        let Some(notification) = decode_notification(report, device_index) else {
+            return;
+        };
+        self.notes.record(features, &notification, report);
+        if self.notifications.len() == MAX_QUEUED_NOTIFICATIONS {
+            self.notifications.pop_front();
+        }
+        self.notifications.push_back(notification);
     }
 }
 
@@ -926,12 +1041,4 @@ pub(crate) fn exchange_report<T: Transport>(
         }
         skipped(answer);
     }
-}
-
-/// Keeps a notification for `poll_event`, dropping the oldest when full.
-fn queue(notifications: &mut VecDeque<Notification>, notification: Notification) {
-    if notifications.len() == MAX_QUEUED_NOTIFICATIONS {
-        notifications.pop_front();
-    }
-    notifications.push_back(notification);
 }

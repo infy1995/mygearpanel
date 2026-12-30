@@ -7,18 +7,20 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Band, Battery, Brightness, Capabilities, ComputerControl, Connection, ControlCapabilities,
-    Device, DeviceEvent, DeviceInfo, Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset,
-    HeadsetSetting, HeadsetSettingKind, KeyboardLayout, LightFrame, Lighting, MicPreset, Result,
-    Setting, SettingKind, Transport, WaitHandle, backup_text,
+    Device, DeviceEvent, DeviceInfo, Equalizer, EqualizerPresets, EqualizerSpec, Error,
+    FirmwarePart, FirmwareVersion, GamePreset, HeadsetSetting, HeadsetSettingKind, KeyboardLayout,
+    LightFrame, Lighting, MicPreset, Result, Setting, SettingKind, Transport, WaitHandle,
+    backup_text,
 };
 
 use crate::models::{KeyIdRange, Model};
 use crate::protocol::{
     HEADSET_EQ_BAND_COUNT, HEADSET_EQ_FREQUENCIES, HEADSET_REPORT_LEN, HeadsetAudioSettings,
     HeadsetBluetoothSettings, HeadsetEqBand, HeadsetNotification, HeadsetPowerSettings,
-    HeadsetStatus, OLED_PIXELS_LEN, decode_headset_audio, decode_headset_bluetooth,
-    decode_headset_eq, decode_headset_mic_muted, decode_headset_notification, decode_headset_power,
-    decode_headset_status, encode_direct_frame, encode_direct_lighting, encode_headset_audio_read,
+    HeadsetStatus, KEYBOARD_REPORT_LEN, OLED_PIXELS_LEN, decode_firmware_version,
+    decode_headset_audio, decode_headset_bluetooth, decode_headset_eq, decode_headset_mic_muted,
+    decode_headset_notification, decode_headset_power, decode_headset_status, encode_direct_frame,
+    encode_direct_lighting, encode_firmware_version_request, encode_headset_audio_read,
     encode_headset_auto_shut_off, encode_headset_bluetooth_call_attenuation,
     encode_headset_bluetooth_on_power_up, encode_headset_eq_commit, encode_headset_eq_name_read,
     encode_headset_eq_name_write, encode_headset_eq_read, encode_headset_eq_write,
@@ -32,6 +34,9 @@ use crate::protocol::{
 
 /// How long to wait for a `0xB0`, `0x20`, `0x32`, or `0xA0` reply from the Arctis Nova 7 transmitter.
 const HEADSET_STATUS_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How long to wait for the firmware version of a keyboard.
+const FIRMWARE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Highest equalizer gain supported by the Arctis Nova 7, in tenths of a
 /// decibel (+12.0 dB).
@@ -127,6 +132,23 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
             brightness: Brightness::FULL,
             controlled: false,
             last_frame: None,
+        }
+    }
+
+    /// Asks for the firmware version and skips every report that is none.
+    fn firmware_version(&mut self) -> Result<String> {
+        self.transport.write(&encode_firmware_version_request())?;
+        let deadline = Instant::now() + FIRMWARE_TIMEOUT;
+        let mut buf = [0_u8; KEYBOARD_REPORT_LEN];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Timeout);
+            }
+            let len = self.transport.read(&mut buf, remaining)?;
+            if let Some(version) = decode_firmware_version(buf.get(..len).unwrap_or_default()) {
+                return Ok(version);
+            }
         }
     }
 }
@@ -227,8 +249,20 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
         Ok(None)
     }
 
+    fn tells_firmware(&self) -> bool {
+        true
+    }
+
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        let version = self.firmware_version()?;
+        Ok(vec![FirmwareVersion {
+            part: FirmwarePart::Device,
+            version,
+        }])
+    }
+
     fn poll_event(&mut self, timeout: Duration) -> Result<Option<DeviceEvent>> {
-        let mut buf = [0_u8; 65];
+        let mut buf = [0_u8; KEYBOARD_REPORT_LEN];
         match self.transport.read(&mut buf, timeout) {
             Ok(_) | Err(Error::Timeout) => Ok(None),
             Err(error) => Err(error),

@@ -21,6 +21,11 @@ pub const HIDPP_USAGE_PAGE: u16 = 0xFF00;
 /// Every HID++ 2.0 reply arrives on it, on a receiver and on a cable.
 pub const HIDPP_LONG_USAGE: u16 = 0x0002;
 
+/// USB product ID of the receiver of the PRO X SUPERLIGHT 2, the only one whose firmware
+/// version is known to be what the vendor app shows (logitech.md, "Receiver: firmware
+/// version").
+pub const LIGHTSPEED_RECEIVER: u16 = 0xC54D;
+
 /// Every known model.
 pub const MODELS: &[Model] = &[Model {
     name: "PRO X SUPERLIGHT 2",

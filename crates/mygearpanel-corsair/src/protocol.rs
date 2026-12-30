@@ -3,8 +3,6 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/corsair.md`.
 
-use std::fmt;
-
 use mygearpanel_core::{Brightness, Error, PollingRate, Result, SettingKind, Shortcut};
 
 /// Length of a report of the control collection, with the report ID.
@@ -60,23 +58,6 @@ impl Property {
             Self::ShortcutLock => 0x45,
             Self::LockedShortcuts => 0x4A,
         }
-    }
-}
-
-/// Version of the keyboard's firmware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FirmwareVersion {
-    /// First part.
-    pub major: u8,
-    /// Second part.
-    pub minor: u8,
-    /// Third part.
-    pub patch: u16,
-}
-
-impl fmt::Display for FirmwareVersion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 
@@ -320,13 +301,10 @@ pub fn decode_controller(value: [u8; 4]) -> Result<Controller> {
 /// Returns the version in the value of [`Property::FirmwareVersion`].
 // [0] major  [1] minor  [2..4] patch (little endian)
 #[must_use]
-pub const fn decode_firmware_version(value: [u8; 4]) -> FirmwareVersion {
+pub fn decode_firmware_version(value: [u8; 4]) -> String {
     let [major, minor, patch_low, patch_high] = value;
-    FirmwareVersion {
-        major,
-        minor,
-        patch: u16::from_le_bytes([patch_low, patch_high]),
-    }
+    let patch = u16::from_le_bytes([patch_low, patch_high]);
+    format!("{major}.{minor}.{patch}")
 }
 
 /// Returns a protocol error with `message`.
@@ -499,6 +477,6 @@ mod tests {
     fn decode_firmware_version_reads_three_parts() {
         let version = decode_firmware_version([0x00, 0x20, 0x06, 0x01]);
 
-        assert_eq!(version.to_string(), "0.32.262");
+        assert_eq!(version, "0.32.262");
     }
 }

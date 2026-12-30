@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Brightness, BrightnessControl, ComputerControl, Connection, ControlCapabilities, Device,
-    DeviceEvent, Dpi, Error, InputEvent, LightFrame, PartId, PollingRate, Result, RgbColor,
-    Setting, SettingKind, Shortcut, Transport,
+    DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, InputEvent, LightFrame, PartId,
+    PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut, Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -21,6 +21,7 @@ const WRITE: u8 = 0x01;
 const RATE: u8 = 0x01;
 const BRIGHTNESS: u8 = 0x02;
 const CONTROLLER: u8 = 0x03;
+const FIRMWARE: u8 = 0x13;
 const CLOSE: u8 = 0x05;
 const FRAME: u8 = 0x06;
 const OPEN: u8 = 0x0D;
@@ -155,6 +156,13 @@ fn reply(command: u8, status: u8, value: u16) -> Vec<u8> {
     report
 }
 
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Start and end of computer control
+fn firmware_reply() -> Vec<u8> {
+    let mut report = reply(READ, 0, 0);
+    report[4..8].copy_from_slice(&[0x00, 0x20, 0x06, 0x01]);
+    report
+}
+
 impl Transport for FakeKeyboard {
     fn write(&mut self, report: &[u8]) -> Result<()> {
         let mut keyboard = self.0.borrow_mut();
@@ -171,6 +179,7 @@ impl Transport for FakeKeyboard {
             | (Fault::IgnoresKeys, OPEN | FRAME, KEYS) => return Ok(()),
             (Fault::RefusesKeys, OPEN, KEYS) => reply(OPEN, 0x03, 0),
             (_, READ, RATE) => reply(READ, 0, keyboard.rate.into()),
+            (_, READ, FIRMWARE) => firmware_reply(),
             (_, READ, CONTROLLER) => reply(READ, 0, keyboard.controller.into()),
             (Fault::KeepsControlOnce, WRITE, CONTROLLER) if value == 1 => {
                 keyboard.fault = Fault::None;
@@ -320,6 +329,36 @@ fn read_returns_the_values_of_the_keyboard() {
 
     assert_eq!(rate, Some(hz(8000).unwrap()));
     assert_eq!(brightness, Some(percent(92).unwrap()));
+}
+
+#[test]
+fn firmware_is_read_with_one_request_and_without_the_control() {
+    let keyboard = FakeKeyboard::new(7, 920);
+    let mut driver = keyboard.driver();
+
+    let firmware = driver.firmware().unwrap();
+
+    assert!(driver.tells_firmware());
+    assert_eq!(
+        firmware,
+        [FirmwareVersion {
+            part: FirmwarePart::Device,
+            version: "0.32.262".to_owned(),
+        }]
+    );
+    let written = &keyboard.0.borrow().written;
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0][..4], [0x00, 0x08, READ, FIRMWARE]);
+}
+
+#[test]
+fn firmware_that_the_keyboard_refuses_is_a_protocol_error() {
+    let keyboard = FakeKeyboard::new(7, 920);
+    keyboard.set_fault(Fault::Status(0x05));
+
+    let result = keyboard.driver().firmware();
+
+    assert!(matches!(result, Err(Error::Protocol { .. })));
 }
 
 // capture: docs/protocols/captures/corsair-k100-rgb.md, Brightness

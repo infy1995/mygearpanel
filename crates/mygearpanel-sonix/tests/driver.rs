@@ -9,10 +9,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error, KeyChange,
-    KeyColors, KeyLayer, KeyPair, KeyUsage, KeyWork, KeyboardFunction, LightingCapabilities,
-    MediaKey, MockTransport, Modifiers, PairRule, PartId, Result, RgbColor, Setting, SettingKind,
-    SleepTime, StoredWork, TableOutcome, Transport, WaitHandle, is_whole_backup,
+    Battery, BrightnessControl, Connection, DebounceLevel, Device, DeviceEvent, Error,
+    FirmwarePart, FirmwareVersion, KeyChange, KeyColors, KeyLayer, KeyPair, KeyUsage, KeyWork,
+    KeyboardFunction, LightingCapabilities, MediaKey, MockTransport, Modifiers, PairRule, PartId,
+    Result, RgbColor, Setting, SettingKind, SleepTime, StoredWork, TableOutcome, Transport,
+    WaitHandle, is_whole_backup,
 };
 use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
 
@@ -652,6 +653,36 @@ fn battery_is_read_from_the_info_with_one_request() {
         assert_eq!(battery, Some(expected.unwrap()));
         assert_eq!(transport.requests(), [(READ_INFO, 0)]);
     }
+}
+
+#[test]
+fn firmware_is_kept_from_the_info_of_the_connect() {
+    for link in LINKS {
+        let (mut keyboard, transport) = connected(link).unwrap();
+        let requests = transport.requests();
+
+        let firmware = keyboard.firmware().unwrap();
+
+        assert!(keyboard.tells_firmware());
+        assert_eq!(
+            firmware,
+            [FirmwareVersion {
+                part: FirmwarePart::Device,
+                version: "1.25".to_owned(),
+            }]
+        );
+        assert_eq!(transport.requests(), requests);
+    }
+}
+
+#[test]
+fn waiting_keyboard_has_no_firmware_version_yet_and_is_sent_nothing() {
+    let (mut keyboard, transport) = waiting().unwrap();
+    let requests = transport.requests();
+
+    assert!(keyboard.tells_firmware());
+    assert_eq!(keyboard.firmware().unwrap(), []);
+    assert_eq!(transport.requests(), requests);
 }
 
 #[test]
