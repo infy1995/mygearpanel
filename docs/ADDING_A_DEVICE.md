@@ -169,7 +169,8 @@ structure" in CONTRIBUTING.md):
 Add the device to `models.rs`: vendor ID, product ID, name, kind, supported
 settings and limits. No per-model code elsewhere. Then regenerate the
 table in [DEVICES.md](DEVICES.md) (the way is written there); a test fails
-while it is out of date.
+while it is out of date. Add the name to the table in the main
+[README.md](../README.md#supported-devices) by hand.
 
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
@@ -418,4 +419,5 @@ something in the way is tied to the first, move it to the shared place in its ow
 - [ ] `discovery.rs` written and registered in `mygearpanel-devices`
 - [ ] Pages built from the shared elements (step 11); what is new is reusable too
 - [ ] [DEVICES.md](DEVICES.md) regenerated
+- [ ] Name added to the table in the main [README.md](../README.md#supported-devices)
 - [ ] `scripts/check.ps1` passes every step

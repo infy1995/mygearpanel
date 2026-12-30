@@ -35,16 +35,17 @@ only imports it); they point back here.
 ## Keeping the docs true
 
 - Every doc in the table starts with one line under its title: who it is
-  for and what it contains (only CHANGELOG.md, which is generated, has none).
+  for and what it contains. Only the main README, whose first lines are for
+  visitors, and CHANGELOG.md, which is generated, have none.
   Keep that form when you add a file.
 - Relative links and `#anchors` are checked by a test
   (`crates/mygearpanel-core/tests/markdown_links.rs`), run by
   `scripts/check.ps1`.
 - [DEVICES.md](DEVICES.md) is generated from the code and checked by a test;
   the way to regenerate it is written there.
-- The screenshot in the main README is `assets/screenshots/mouse.png`. When
-  the mouse page changes, build the app
-  (`cargo build --release --locked -p mygearpanel-app`), run
-  `scripts/screenshots.ps1` and copy `target/screenshots/mouse-en.png` over it.
+- The pictures in the main README are in `assets/screenshots/`. When a page in
+  them changes, build the app
+  (`cargo build --release --locked -p mygearpanel-app`) and run
+  `scripts/readme-screenshots.ps1`, which renders all of them again.
 - A change to a command updates [CLI.md](CLI.md); a change to a protocol fact
   updates the notes in `protocols/` in the same commit.
