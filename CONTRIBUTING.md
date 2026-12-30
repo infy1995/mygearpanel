@@ -742,12 +742,12 @@ problem instead.
 | fmt, clippy, test, doc, docs (links, DEVICES.md) | pre-commit hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | The summaries of CI (numbers of tests, memory and wakeups) are right | pre-commit hook; CI `windows` | `.\scripts\summaries-check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
-| Size of `mygearpanel.exe`, only printed | CI `windows` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
+| Size of `mygearpanel.exe`, only printed | CI `build` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
 | Memory and wakeups of the app with its window hidden, open and hidden again | CI `usage` (Windows), without a graphics card; with one only locally | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
-| Executables start without the Visual C++ runtime | CI `windows`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
-| License texts of every crate in the app | CI `windows`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
+| Executables start without the Visual C++ runtime | CI `build`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
+| License texts of every crate in the app | CI `build`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-commit hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
-| Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `windows`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
+| Screenshots (main page, every sample device state, settings and gallery, en and pl) | CI `build`, artifact `screenshots` | `.\scripts\screenshots.ps1` (PNGs in `target/screenshots`) |
 | MSRV (`rust-version` in `Cargo.toml`) | CI `msrv` (Windows) | `cargo +<rust-version> check --workspace --all-targets --locked` |
 | Licenses, RustSec advisories, duplicate crates, sources | CI `cargo-deny` (Linux); advisories also weekly (`security-audit.yml`) | `cargo install --locked cargo-deny`, then `cargo deny check` |
 | Workflow security and mistakes (zizmor, actionlint) | CI `Workflow lint` (every pull request) | in WSL: `uvx zizmor .github`, `uvx --from actionlint-py actionlint` |

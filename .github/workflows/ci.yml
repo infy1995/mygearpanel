@@ -4,9 +4,11 @@
 # `checks` runs the same steps as scripts/check.sh on Linux; there the
 # Windows backend (mygearpanel-win) compiles to an empty crate. `windows` lints,
 # tests and documents everything, including mygearpanel-win, on the platform we
-# ship for, builds the release executables, prints the size of the app and renders
-# screenshots. `usage` starts that build and fails when it needs too much while
-# its window is hidden. The other jobs are guardrails (CONTRIBUTING.md, "Guardrails").
+# ship for (it once built the release too; its name stays, because the rules of
+# `main` require it by name). `build` builds the release executables, prints the
+# size of the app and renders screenshots. `usage` starts that build and fails when
+# it needs too much while its window is hidden. The other jobs are guardrails
+# (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
 # GitHub's runners and `rustup toolchain install` without arguments installs
@@ -125,6 +127,24 @@ jobs:
         shell: pwsh
         run: ./scripts/summaries-check.ps1
 
+  # What we ship, built once: the other steps and `usage` need only the
+  # executables, so none of it waits for the tests.
+  build:
+    name: release build, size, screenshots (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: build release executables
         run: cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli
 
@@ -167,12 +187,15 @@ jobs:
             target/release/mygearpanel-cli.exe
           if-no-files-found: error
 
-  # Memory and wakeups of the build made by `windows`, with simulated mice. The
+  # Memory and wakeups of the build made by `build`, with simulated mice. The
   # machine has no graphics card, so this is the cost of our own code; what the
   # driver of a card adds is measured by hand (CONTRIBUTING.md, "Stay light").
   usage:
     name: memory and wakeups (Windows)
-    needs: windows
+    needs: build
+    # Without this a failed `build` would skip the job, and GitHub counts a skipped
+    # job as passed. The first step fails instead.
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -180,6 +203,10 @@ jobs:
       # To download the artifacts of this run and of the last one on main.
       actions: read
     steps:
+      - name: the build must have passed
+        if: ${{ needs.build.result != 'success' }}
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
