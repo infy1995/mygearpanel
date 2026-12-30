@@ -4,7 +4,7 @@
 //! dependency or background service:
 //! - CPU load (%) via `GetSystemTimes`
 //! - CPU temperature (°C) via Windows PDH `Thermal Zone Information` counters
-//!   when ACPI exposes a readable thermal zone (driverless, user-mode)
+//!   when ACPI exposes a thermal zone named after the CPU (driverless, user-mode)
 //! - RAM usage (%) via `GlobalMemoryStatusEx`
 //! - Local clock (`HH:MM:SS`) via `GetLocalTime`
 //! - NVIDIA GPU load (%) and temperature (°C) via dynamically loaded `nvml.dll`
@@ -127,17 +127,14 @@ impl SystemTelemetry {
         sample
     }
 
-    /// Releases unused lazy resources while preserving permanent
-    /// unavailability latches (`nvml.dll` not installed and absent ACPI
-    /// thermal zones are not re-probed, whereas a transient NVML init failure
-    /// is cleared so re-enabling GPU telemetry or unlocking the session
-    /// retries once).
+    /// Releases unused lazy resources. A failed CPU thermal zone or NVML start is
+    /// forgotten, so it is tried again once when the metric is shown again (switched
+    /// on, session unlocked, media ended); only a missing `nvml.dll` is remembered and
+    /// not probed again.
     pub fn release_unused(&mut self, keep_cpu: bool, keep_nvml: bool) {
         if !keep_cpu {
             self.last_cpu_ticks = None;
-            if matches!(self.cpu_thermal, CpuThermalState::Ready(_)) {
-                self.cpu_thermal = CpuThermalState::Unloaded;
-            }
+            self.cpu_thermal = CpuThermalState::Unloaded;
         }
         if !keep_nvml && matches!(self.nvml, NvmlState::Ready(_) | NvmlState::Failed) {
             self.nvml = NvmlState::Unloaded;
@@ -145,8 +142,8 @@ impl SystemTelemetry {
     }
 
     /// Releases all active telemetry resources (CPU tick baseline, PDH thermal
-    /// query and loaded `nvml.dll`) and resets transient NVML errors, while
-    /// remembering permanent unavailability on this machine.
+    /// query and loaded `nvml.dll`) and resets transient errors, while remembering
+    /// if `nvml.dll` is not installed on this machine.
     pub fn pause(&mut self) {
         self.release_unused(false, false);
     }
@@ -182,8 +179,9 @@ enum CpuThermalState {
     #[default]
     Unloaded,
     Ready(CpuThermal),
-    /// No readable ACPI thermal zone is exposed on this machine: do not
-    /// re-open PDH queries on every poll.
+    /// No readable thermal zone of the CPU was found: avoid re-opening PDH
+    /// queries on every poll, but retry when the metric is shown again after a
+    /// pause.
     Unavailable,
 }
 
@@ -610,20 +608,19 @@ fn thermal_raw_to_celsius(raw: i64, scale: ThermalScale) -> Option<i16> {
         .then_some(celsius)
 }
 
-/// Selects the best CPU temperature reading from valid ACPI thermal zones,
-/// preferring CPU-named zones when present and otherwise taking the hottest
-/// valid zone.
+/// Returns the temperature of the hottest ACPI thermal zone named after the CPU.
+/// Other zones are ignored: they can be the mainboard, the battery or a fixed
+/// value from the firmware.
 fn select_cpu_thermal_zone(zones: &[(String, i16)]) -> Option<i16> {
     let is_cpu_zone = |name: &str| {
         let lower = name.to_ascii_lowercase();
         lower.contains("cpu") || lower.contains("proc") || lower.contains("pkg")
     };
-    let cpu_max = zones
+    zones
         .iter()
         .filter(|(name, _)| is_cpu_zone(name))
         .map(|&(_, temp)| temp)
-        .max();
-    cpu_max.or_else(|| zones.iter().map(|&(_, temp)| temp).max())
+        .max()
 }
 
 #[cfg(test)]
@@ -685,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn select_cpu_thermal_zone_prefers_cpu_named_zones_and_takes_hottest() {
+    fn select_cpu_thermal_zone_takes_the_hottest_cpu_zone_and_no_other() {
         let zones = vec![
             (r"\_TZ.THRM".to_owned(), 42),
             (r"\_TZ.CPUZ".to_owned(), 58),
@@ -695,23 +692,28 @@ mod tests {
         assert_eq!(select_cpu_thermal_zone(&zones), Some(61));
 
         let generic = vec![(r"\_TZ.TZ00".to_owned(), 45), (r"\_TZ.TZ01".to_owned(), 53)];
-        assert_eq!(select_cpu_thermal_zone(&generic), Some(53));
+        assert_eq!(select_cpu_thermal_zone(&generic), None);
         assert_eq!(select_cpu_thermal_zone(&[]), None);
     }
 
     #[test]
-    fn nvml_transient_failure_resets_on_pause_while_permanent_latches_stay() {
+    fn failures_reset_on_pause_while_a_missing_nvml_library_stays() {
         let mut transient = SystemTelemetry {
             last_cpu_ticks: None,
             cpu_thermal: CpuThermalState::Unavailable,
             nvml: NvmlState::Failed,
         };
-        transient.pause();
-        assert!(matches!(transient.nvml, NvmlState::Unloaded));
+        // Polls while the metrics are shown do not try again.
+        transient.release_unused(true, true);
+        assert!(matches!(transient.nvml, NvmlState::Failed));
         assert!(matches!(
             transient.cpu_thermal,
             CpuThermalState::Unavailable
         ));
+
+        transient.pause();
+        assert!(matches!(transient.nvml, NvmlState::Unloaded));
+        assert!(matches!(transient.cpu_thermal, CpuThermalState::Unloaded));
 
         let mut missing = SystemTelemetry {
             last_cpu_ticks: None,

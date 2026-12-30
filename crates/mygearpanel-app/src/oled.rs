@@ -561,7 +561,9 @@ fn render_into_bitmap(
         .copied()
         .filter(|&metric| metric != OledMetric::NowPlaying)
         .collect();
-    let compact = stat_metrics.len() >= 3;
+    // Only two values below each other have room for "°C": a single one is drawn
+    // twice as large, and four share the width.
+    let compact = stat_metrics.len() != 2;
     let cells: Vec<OledCell> = stat_metrics
         .into_iter()
         .map(|metric| format_metric_cell(metric, snapshot, compact))
@@ -827,24 +829,20 @@ const GPU_ICON: OledIcon = OledIcon {
 const ICON_FIELD_WIDTH: usize = 9;
 
 /// Horizontal gap between the field of an icon and its value text, in unscaled pixels.
-const ICON_TEXT_GAP: usize = 3;
+const ICON_TEXT_GAP: usize = 2;
 
-/// Tighter horizontal gap between an icon field and two side-by-side values
-/// in a 60-pixel column, in unscaled pixels.
-const COMPACT_ICON_TEXT_GAP: usize = 2;
-
-/// Horizontal gap between two side-by-side values in full-width layouts, in
+/// Horizontal gap between two side-by-side values with room for `°C`, in
 /// unscaled pixels.
 const PAIR_VALUE_GAP: usize = 5;
 
-/// Horizontal gap between two side-by-side values in two-column layouts, in
+/// Horizontal gap between two side-by-side values in the compact form, in
 /// unscaled pixels.
 const COMPACT_PAIR_VALUE_GAP: usize = 3;
 
-/// One formatted OLED metric cell: an optional leading icon (with its gap to
-/// the text in unscaled pixels), primary text and optional secondary value.
+/// One formatted OLED metric cell: an optional leading icon, primary text and an
+/// optional second value (with the gap before it in unscaled pixels).
 struct OledCell {
-    icon: Option<(OledIcon, usize)>,
+    icon: Option<OledIcon>,
     text: String,
     extra: Option<(usize, String)>,
 }
@@ -860,7 +858,7 @@ impl OledCell {
 
     fn with_icon(icon: OledIcon, text: String) -> Self {
         Self {
-            icon: Some((icon, ICON_TEXT_GAP)),
+            icon: Some(icon),
             text,
             extra: None,
         }
@@ -869,7 +867,7 @@ impl OledCell {
     fn width(&self, scale: usize) -> usize {
         let icon_width = self
             .icon
-            .map_or(0, |(_, gap)| (ICON_FIELD_WIDTH + gap) * scale);
+            .map_or(0, |_| (ICON_FIELD_WIDTH + ICON_TEXT_GAP) * scale);
         let extra_width = self
             .extra
             .as_ref()
@@ -879,10 +877,10 @@ impl OledCell {
 
     fn draw(&self, canvas: &mut Bitmap, start_x: isize, start_y: isize, scale: usize) {
         let mut x = start_x;
-        if let Some((icon, gap)) = self.icon {
+        if let Some(icon) = self.icon {
             let margin = ICON_FIELD_WIDTH.saturating_sub(icon.width) / 2 * scale;
             canvas.draw_icon(shift(margin, x), start_y, icon, scale);
-            x = shift((ICON_FIELD_WIDTH + gap) * scale, x);
+            x = shift((ICON_FIELD_WIDTH + ICON_TEXT_GAP) * scale, x);
         }
         canvas.draw_text(x, start_y, &self.text, scale);
         if let Some((gap, extra)) = &self.extra {
@@ -919,10 +917,10 @@ fn format_battery_cell(battery: Option<OledBattery>) -> OledCell {
 /// Formats a combined load + temperature metric cell (CPU or GPU).
 ///
 /// When both readings are available, they are shown side by side next to
-/// `icon`: with `°C` in full-width layouts (`!compact`) and compact `°` in
-/// two-column layouts (`compact`) so even `100% 105°` fits inside a 60-pixel
-/// column without clipping. When only one reading is available, it is shown
-/// alone; when neither is available, `missing` is shown as a placeholder.
+/// `icon`: with `°` alone if `compact`, so that even `100% 105°` fits into a
+/// 60-pixel column and at 2× scale into the whole width, otherwise with `°C`.
+/// When only one reading is available, it is shown alone; when neither is
+/// available, `missing` is shown as a placeholder.
 fn format_load_temp_cell(
     icon: OledIcon,
     load: Option<u8>,
@@ -932,12 +930,12 @@ fn format_load_temp_cell(
 ) -> OledCell {
     match (load, temp_c) {
         (Some(load), Some(temp)) if compact => OledCell {
-            icon: Some((icon, COMPACT_ICON_TEXT_GAP)),
+            icon: Some(icon),
             text: format!("{load}%"),
             extra: Some((COMPACT_PAIR_VALUE_GAP, format!("{temp}°"))),
         },
         (Some(load), Some(temp)) => OledCell {
-            icon: Some((icon, ICON_TEXT_GAP)),
+            icon: Some(icon),
             text: format!("{load}%"),
             extra: Some((PAIR_VALUE_GAP, format!("{temp}°C"))),
         },
@@ -1615,9 +1613,9 @@ mod tests {
     fn single_metric_scales_icon_and_value_without_clipping() {
         let snapshot = OledSnapshot {
             gpu_temp_c: Some(105),
-            gpu_load_percent: None,
+            gpu_load_percent: Some(100),
             cpu_load_percent: Some(100),
-            cpu_temp_c: None,
+            cpu_temp_c: Some(105),
             ram_percent: Some(100),
             device_battery: Some(OledBattery {
                 kind: DeviceKind::Keyboard,
@@ -1635,7 +1633,7 @@ mod tests {
             OledMetric::GpuTemp,
         ] {
             let config = OledConfig::new(true, OledInterval::Ms2000, vec![metric]);
-            let cell = format_metric_cell(metric, &snapshot, false);
+            let cell = format_metric_cell(metric, &snapshot, true);
             assert!(
                 cell.width(2) + 4 <= OLED_WIDTH,
                 "single metric {metric:?} should fit at 2x scale"
@@ -1644,6 +1642,14 @@ mod tests {
                 let bitmap = render_into_bitmap(&config, &snapshot, dx, dy, None);
                 assert_eq!(bitmap.clipped, 0);
             }
+
+            // The layout itself draws it at 2x, also with the widest values.
+            let x = (OLED_WIDTH - cell.width(2)) / 2;
+            let y = (OLED_HEIGHT - GLYPH_HEIGHT * 2) / 2;
+            let mut large = Bitmap::new();
+            cell.draw(&mut large, shift(x, 0), shift(y, 0), 2);
+            let drawn = render_into_bitmap(&config, &snapshot, 0, 0, None);
+            assert_eq!(drawn.pixels, large.pixels, "{metric:?} at 2x scale");
         }
     }
 
@@ -1662,7 +1668,6 @@ mod tests {
             cpu_wide.extra.as_ref().map(|(_, s)| s.as_str()),
             Some("58°C")
         );
-        assert!(cpu_wide.width(2) + 4 <= OLED_WIDTH);
 
         let cpu_compact = format_metric_cell(OledMetric::CpuLoad, &both, true);
         assert_eq!(cpu_compact.text, "24%");

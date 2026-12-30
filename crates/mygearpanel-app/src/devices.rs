@@ -745,7 +745,7 @@ pub trait Environment {
 
     /// Releases individual OS telemetry resources no longer needed by any
     /// active OLED display.
-    fn release_unused_telemetry(&mut self, _keep_cpu_load: bool, _keep_gpu_temp: bool) {}
+    fn release_unused_telemetry(&mut self, _keep_cpu: bool, _keep_nvml: bool) {}
 
     /// Starts watching Windows media controls for the currently playing track.
     /// Returns whether watching started. The default cannot.
@@ -1012,8 +1012,8 @@ impl Environment for SystemEnvironment {
     }
 
     #[cfg(windows)]
-    fn release_unused_telemetry(&mut self, keep_cpu_load: bool, keep_gpu_temp: bool) {
-        self.telemetry.release_unused(keep_cpu_load, keep_gpu_temp);
+    fn release_unused_telemetry(&mut self, keep_cpu: bool, keep_nvml: bool) {
+        self.telemetry.release_unused(keep_cpu, keep_nvml);
     }
 
     #[cfg(windows)]

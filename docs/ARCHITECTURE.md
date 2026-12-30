@@ -656,14 +656,15 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   renders 128×40 monochrome bitmaps in `oled.rs` (each value labelled with a
   built-in 7-pixel-tall icon — clock, battery or device kind, CPU chip, RAM
   stick or graphics card — scaled 2× when shown alone; CPU and GPU show both
-  load and temperature side by side when both are available, using compact `°`
-  in two-column layouts so even `100% 105°` fits in a 60-pixel column) and
+  load and temperature side by side when both are available, with `°C` only when
+  two metrics are shown, so even `100% 105°` fits in a 60-pixel column and at 2×) and
   sends them through `Device::write_oled` only when the pixel buffer changes,
   shifting the image by 1–2 pixels inside the free margins every 5 minutes
   (`OLED_SHIFT_INTERVAL`) to protect against burn-in. Native OS telemetry lives
   in `mygearpanel-win/src/telemetry.rs` with zero extra crates (`GetSystemTimes`
   for CPU load, Windows PDH `Thermal Zone Information` counters for CPU
-  temperature when ACPI exposes a readable thermal zone without a kernel driver,
+  temperature when ACPI exposes a thermal zone named after the CPU (other zones can
+  be the mainboard or a fixed value and are ignored),
   `GlobalMemoryStatusEx` for RAM usage, `GetLocalTime` for the clock, and
   dynamically loaded `System32\nvml.dll` for NVIDIA GPU load via
   `nvmlDeviceGetUtilizationRates` and temperature via
