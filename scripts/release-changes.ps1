@@ -1,18 +1,20 @@
-# Prints the "New contributors" section of a normal release: everyone whose
-# first pull request was merged since the last normal release. GitHub finds
-# them (it generates its own release notes); this script takes only that
-# section and leaves out the owner of the repository and bots. It prints
-# nothing when nobody is new, and changes nothing on GitHub.
+# Prints what comes below the changelog section in the text of a normal
+# release: the new contributors (everyone whose first pull request was merged
+# since the last normal release, without the owner of the repository), all
+# contributors, all merged pull requests with their authors, folded up, and a
+# link to all commits. Bots are named only next to their pull requests. GitHub finds them (it generates its own release notes); this script
+# only arranges them. It leaves out a part that is empty, and changes nothing on
+# GitHub.
 #
 # The release workflow adds the output to the text of the release. The tag
 # does not have to exist yet, so the same command shows a preview.
 #
 # Usage (from PowerShell, needs gh with write access to the repository):
-#   .\scripts\new-contributors.ps1 v0.2.0 infy1995/mygearpanel
+#   .\scripts\release-changes.ps1 v0.2.0 infy1995/mygearpanel
 $ErrorActionPreference = 'Stop'
 
 if ($args.Count -ne 2 -or $args[0] -notmatch '^v\d+\.\d+\.\d+$' -or $args[1] -notmatch '^[\w.-]+/[\w.-]+$') {
-    [Console]::Error.WriteLine('Usage: .\scripts\new-contributors.ps1 <tag> <owner/repository>, e.g. v0.2.0 infy1995/mygearpanel (normal releases only).')
+    [Console]::Error.WriteLine('Usage: .\scripts\release-changes.ps1 <tag> <owner/repository>, e.g. v0.2.0 infy1995/mygearpanel (normal releases only).')
     exit 2
 }
 $tag, $repository = $args
@@ -41,13 +43,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $people = [System.Collections.Generic.List[string]]::new()
-$inside = $false
+$authors = [System.Collections.Generic.List[string]]::new()
+$changes = [System.Collections.Generic.List[string]]::new()
+$commits = ''
+$section = ''
 foreach ($line in $notes) {
     if ($line.StartsWith('## ')) {
-        $inside = $line.Trim() -eq '## New Contributors'
-        continue
-    }
-    if ($inside -and $line -match '^\* @(\S+) ' -and $Matches[1] -ne $owner -and -not $Matches[1].EndsWith('[bot]')) {
+        $section = $line.Substring(3).Trim()
+    } elseif ($line.StartsWith('**Full Changelog**')) {
+        $commits = $line.Trim()
+    } elseif ($section -eq "What's Changed" -and $line.StartsWith('* ')) {
+        $changes.Add($line.Trim())
+        if ($line -match ' by @(\S+) in \S+$' -and -not $Matches[1].EndsWith('[bot]') -and -not $authors.Contains("@$($Matches[1])")) {
+            $authors.Add("@$($Matches[1])")
+        }
+    } elseif ($section -eq 'New Contributors' -and $line -match '^\* @(\S+) ' -and $Matches[1] -ne $owner -and -not $Matches[1].EndsWith('[bot]')) {
         $people.Add('- ' + $line.Substring(2).Trim())
     }
 }
@@ -55,5 +65,24 @@ if ($people.Count -gt 0) {
     '### New contributors'
     ''
     $people
+    ''
+}
+if ($authors.Count -gt 0) {
+    '### Contributors'
+    ''
+    $authors -join ', '
+    ''
+}
+if ($changes.Count -gt 0) {
+    '<details>'
+    "<summary>What's Changed</summary>"
+    ''
+    $changes
+    ''
+    '</details>'
+    ''
+}
+if ($commits) {
+    $commits
 }
 exit 0
