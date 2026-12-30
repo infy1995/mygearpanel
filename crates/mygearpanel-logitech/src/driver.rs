@@ -11,19 +11,21 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Dpi, DpiRange, Error,
-    LiftOff, PollingRate, Result, Setting, SettingKind, Transport, WaitHandle,
+    LiftOff, PollingRate, Result, ScrollGuard, Setting, SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{MODELS, Model, VENDOR_ID};
 use crate::protocol::{
-    ADJUSTABLE_DPI_EXT, DEVICE_NAME, INVALID_SUB_ID, Notification, ONBOARD_PROFILES, OnboardMode,
-    REPORT_RATE_EXT, Request, Response, UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery,
-    decode_dpi, decode_dpi_ranges, decode_get_feature, decode_lift_off, decode_name,
+    ADJUSTABLE_DPI_EXT, BUNNY_HOPPING, DEVICE_NAME, INVALID_SUB_ID, MODE_STATUS, ModeStatus,
+    Notification, ONBOARD_PROFILES, OnboardMode, REPORT_RATE_EXT, Request, Response,
+    UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery, decode_dpi, decode_dpi_ranges,
+    decode_get_feature, decode_lift_off, decode_mode_config, decode_mode_status, decode_name,
     decode_name_length, decode_notification, decode_onboard_mode, decode_rate, decode_rate_list,
     decode_response, decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi,
     encode_get_dpi_list, encode_get_feature, encode_get_rate, encode_get_sensor_capabilities,
-    encode_request, encode_set_dpi, encode_set_lift_off, encode_set_onboard_mode, encode_set_rate,
-    is_reply_to, name_part, raw_lift_off,
+    encode_request, encode_scroll_guard, encode_set_dpi, encode_set_lift_off,
+    encode_set_mode_status, encode_set_onboard_mode, encode_set_rate, is_reply_to, name_part,
+    raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -78,6 +80,14 @@ const NAME_GET: u8 = 1;
 const ONBOARD_SET_MODE: u8 = 1;
 /// 0x8100 getOnboardMode.
 const ONBOARD_GET_MODE: u8 = 2;
+/// 0x8090 getModeStatus.
+const MODE_GET: u8 = 0;
+/// 0x8090 setModeStatus.
+const MODE_SET: u8 = 1;
+/// 0x8090 function 2: which modes the mouse has.
+const MODE_GET_CONFIG: u8 = 2;
+/// 0x80E0 function 2, which sets the filter; no request reads it.
+const SCROLL_GUARD_SET: u8 = 2;
 /// Event number of the 0x1D4B status event.
 const WIRELESS_STATUS_EVENT: u8 = 0;
 /// The 0x1D4B parameter that is 1 when the device asks to be configured
@@ -247,6 +257,8 @@ impl<T: Transport> LogitechMouse<T> {
             battery: self.feature_index(UNIFIED_BATTERY)?,
             onboard: self.feature_index(ONBOARD_PROFILES)?,
             wireless_status: self.feature_index(WIRELESS_DEVICE_STATUS)?,
+            mode_status: self.feature_index(MODE_STATUS)?,
+            scroll_guard: self.feature_index(BUNNY_HOPPING)?,
         })
     }
 
@@ -296,6 +308,7 @@ impl<T: Transport> LogitechMouse<T> {
         let range = self.read_dpi_range()?;
         let reply = self.request(self.features.rate, RATE_GET_LIST, &[])?;
         let polling_rates = decode_rate_list(&reply.params)?;
+        let has_modes = self.has_modes()?;
 
         self.capabilities = Capabilities {
             dpi: Some(range),
@@ -314,11 +327,80 @@ impl<T: Transport> LogitechMouse<T> {
             (SettingKind::DpiXy, sensor.dpi_xy),
             (SettingKind::PollingRate, true),
             (SettingKind::LiftOff, sensor.lift_off),
+            (SettingKind::Surface, has_modes),
+            (SettingKind::Switches, has_modes),
+            (
+                SettingKind::ScrollGuard,
+                self.features.scroll_guard.is_some(),
+            ),
         ]
         .into_iter()
         .filter_map(|(kind, supported)| supported.then_some(kind))
         .collect();
         Ok(())
+    }
+
+    /// Asks whether the mouse has the modes of 0x8090 as they are known. A mouse that
+    /// refuses the question works without them.
+    fn has_modes(&mut self) -> Result<bool> {
+        let Some(index) = self.features.mode_status else {
+            return Ok(false);
+        };
+        let config = self
+            .request(index, MODE_GET_CONFIG, &[])
+            .and_then(|reply| decode_mode_config(&reply.params));
+        match config {
+            Err(Error::Protocol { .. }) => Ok(false),
+            config => config,
+        }
+    }
+
+    /// Reads the surface mode and the switch mode.
+    fn read_modes(&mut self) -> Result<ModeStatus> {
+        let index = self.mode_status_index()?;
+        decode_mode_status(&self.request(index, MODE_GET, &[])?.params)
+    }
+
+    fn mode_status_index(&self) -> Result<u8> {
+        let index = self.features.mode_status;
+        index.ok_or(Error::UnsupportedSetting(SettingKind::Surface))
+    }
+
+    /// Changes one mode and keeps the other. The mouse stores both for good, so a value
+    /// that it has already is not written again.
+    fn change_modes(&mut self, change: impl FnOnce(&mut ModeStatus)) -> Result<()> {
+        let current = self.read_modes()?;
+        let mut wanted = current;
+        change(&mut wanted);
+        if wanted == current {
+            return Ok(());
+        }
+        let index = self.mode_status_index()?;
+        self.request(index, MODE_SET, &encode_set_mode_status(wanted))?;
+        // The reply to the change tells nothing.
+        let stored = self.read_modes()?;
+        if stored == wanted {
+            Ok(())
+        } else {
+            Err(Error::Protocol {
+                message: format!("the mouse has {stored:?} after it was set to {wanted:?}"),
+            })
+        }
+    }
+
+    fn set_scroll_guard(&mut self, guard: ScrollGuard) -> Result<()> {
+        let Some(index) = self.features.scroll_guard else {
+            return Err(Error::UnsupportedSetting(SettingKind::ScrollGuard));
+        };
+        let [sent] = encode_scroll_guard(guard);
+        let taken = self.request(index, SCROLL_GUARD_SET, &[sent])?.params[0];
+        if taken == sent {
+            Ok(())
+        } else {
+            Err(Error::Protocol {
+                message: format!("scroll filter 0x{sent:02x} answered with 0x{taken:02x}"),
+            })
+        }
     }
 
     /// Reads the name the mouse gives itself, or `None` if it has no
@@ -418,7 +500,9 @@ impl<T: Transport> LogitechMouse<T> {
         Ok(())
     }
 
-    /// Sends one supported setting, in host mode where it belongs to that.
+    /// Sends one supported setting, in host mode. The modes of the surface and of the
+    /// switches do not belong to host mode, but no change of them in onboard mode was
+    /// recorded.
     fn set(&mut self, setting: Setting) -> Result<()> {
         let kind = setting.kind();
         match setting {
@@ -437,10 +521,19 @@ impl<T: Transport> LogitechMouse<T> {
                 self.ensure_host_mode()?;
                 self.set_lift_off(lift_off)
             }
-            Setting::Surface(_)
-            | Setting::Switches(_)
-            | Setting::ScrollGuard(_)
-            | Setting::Lighting(_)
+            Setting::Surface(surface) => {
+                self.ensure_host_mode()?;
+                self.change_modes(|modes| modes.surface = surface)
+            }
+            Setting::Switches(switches) => {
+                self.ensure_host_mode()?;
+                self.change_modes(|modes| modes.switches = switches)
+            }
+            Setting::ScrollGuard(guard) => {
+                self.ensure_host_mode()?;
+                self.set_scroll_guard(guard)
+            }
+            Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
             | Setting::Debounce(_)
@@ -563,6 +656,13 @@ impl<T: Transport> Device for LogitechMouse<T> {
         &self.supported
     }
 
+    /// The modes of 0x8090 outlast the power switch and the onboard mode; everything
+    /// else belongs to host mode and is sent again.
+    fn keeps_setting(&self, kind: SettingKind) -> bool {
+        matches!(kind, SettingKind::Surface | SettingKind::Switches)
+            && self.supported.contains(&kind)
+    }
+
     /// Sends one setting, in host mode: in onboard mode it may have no effect.
     fn apply(&mut self, setting: Setting) -> Result<()> {
         let kind = setting.kind();
@@ -605,10 +705,11 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::LiftOff => Ok(Some(Setting::LiftOff(decode_lift_off(
                 &self.read_dpi()?.params,
             )?))),
-            SettingKind::Surface
-            | SettingKind::Switches
-            | SettingKind::ScrollGuard
-            | SettingKind::Lighting
+            SettingKind::Surface => Ok(Some(Setting::Surface(self.read_modes()?.surface))),
+            SettingKind::Switches => Ok(Some(Setting::Switches(self.read_modes()?.switches))),
+            // No request for it is known.
+            SettingKind::ScrollGuard => Ok(None),
+            SettingKind::Lighting
             | SettingKind::Brightness
             | SettingKind::Sleep
             | SettingKind::Debounce
@@ -670,6 +771,10 @@ struct Features {
     battery: Option<u8>,
     onboard: Option<u8>,
     wireless_status: Option<u8>,
+    /// Surface mode and LIGHTFORCE (0x8090).
+    mode_status: Option<u8>,
+    /// The filter for a single scroll step (0x80E0).
+    scroll_guard: Option<u8>,
 }
 
 impl Features {
@@ -679,8 +784,10 @@ impl Features {
         self.dpi != FEATURE_ROOT_INDEX
     }
 
-    /// Returns whether the driver uses the feature at `feature_index`.
-    fn uses(self, feature_index: u8) -> bool {
+    /// Returns whether the events of the feature at `feature_index` may be noted, because
+    /// the driver uses them. Those of 0x8090 and 0x80E0 are unknown and could tell what the
+    /// user does.
+    fn notes_events_of(self, feature_index: u8) -> bool {
         [
             Some(self.dpi),
             Some(self.rate),
@@ -715,7 +822,7 @@ impl Notes {
             if !features.are_known() {
                 return;
             }
-            if !features.uses(feature_index) {
+            if !features.notes_events_of(feature_index) {
                 let named = &mut self.named[usize::from(feature_index)];
                 if !std::mem::replace(named, true) {
                     self.push(format!(

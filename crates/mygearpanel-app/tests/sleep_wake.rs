@@ -131,6 +131,9 @@ fn push_connect(transport: &ScriptedTransport) {
     // read with getFeatureId (logitech.md, "Features of the PRO X
     // Superlight 2").
     transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x04]);
+    // Built here: getFeature 0x8090 and 0x80E0 answered with index 0, "not present".
+    transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x00]);
+    transport.push(&[0x11, 0x01, 0x00, 0x0a, 0x00]);
     // capture: Extended adjustable DPI Function 1 (capabilities), sensor 0.
     transport.push(&[0x11, 0x01, 0x09, 0x1a, 0x00, 0x05, 0x0f]);
     // capture: Extended adjustable DPI Function 2 (DPI list), pages 0 to 3.
