@@ -450,7 +450,7 @@ pub struct DeviceView {
     /// The connection it was last found on, also while it is not connected
     /// (the polling rates belong to it).
     pub last_connection: Connection,
-    /// Whether it stores its settings itself.
+    /// Whether it stores all its settings itself.
     pub keeps_settings: bool,
     /// Whether its settings can be changed on `last_connection`
     /// ([`Device::takes_settings`]).
@@ -470,7 +470,8 @@ pub struct DeviceView {
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
     pub supported: Vec<SettingKind>,
-    /// Its saved settings (the polling rate of its current connection).
+    /// Its settings, saved by the app or read from the device, whoever keeps them (the
+    /// polling rate of its current connection).
     pub settings: Vec<Setting>,
     /// The equalizers for which a curve of the user's own is saved.
     pub custom_curves: Vec<Equalizer>,
@@ -3051,7 +3052,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sends the saved settings to a device that just connected; a setting
-    /// with no saved value is read from the device and saved instead.
+    /// with no saved value is read from the device and saved instead. One that the
+    /// device keeps itself is only read.
     fn sync(&mut self, index: usize) {
         if self.slots[index].keeps_all {
             if let Err(error) = self.read_kept_settings(index) {
@@ -3068,7 +3070,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let mut changed = false;
         for kind in slot.supported.clone() {
             let scope = scope(kind, connection);
-            let (action, result) = match self.store.get(key, kind, scope) {
+            let keeps = self.slots[index].keeps(kind);
+            let saved = self.store.get(key, kind, scope).filter(|_| !keeps);
+            let (action, result) = match saved {
                 // A saved DPI X/Y sets the same sensor value; sending the
                 // plain DPI first would only repeat it.
                 Some(_) if kind == SettingKind::Dpi && self.has_saved_dpi_xy(index) => continue,
@@ -3085,11 +3089,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     self.log.note(|| format!("read {kind}: {result:?}"));
                     (
                         FailedAction::Read,
-                        result.map(|setting| {
-                            if let Some(setting) = setting {
+                        result.map(|setting| match setting {
+                            Some(setting) if keeps => self.keep(index, setting),
+                            Some(setting) => {
                                 self.store.set_read(key, setting, scope);
                                 changed = true;
                             }
+                            // As in `read_kept_settings`: an old value may be wrong.
+                            None => self.slots[index].kept.retain(|old| old.kind() != kind),
                         }),
                     )
                 }
@@ -4288,6 +4295,10 @@ mod tests {
     struct Script {
         /// The values the mouse has now.
         values: Vec<Setting>,
+        /// The settings it keeps itself, while the app saves the others.
+        kept: Vec<SettingKind>,
+        /// The settings of which it does not tell the value.
+        untold: Vec<SettingKind>,
         /// Every setting passed to `apply`, sent or failed.
         apply_calls: Vec<Setting>,
         /// Settings applied successfully.
@@ -4396,6 +4407,10 @@ mod tests {
             &self.supported
         }
 
+        fn keeps_setting(&self, kind: SettingKind) -> bool {
+            self.script.lock().unwrap().kept.contains(&kind)
+        }
+
         fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
             let mut script = self.script.lock().unwrap();
             script.apply_calls.push(setting);
@@ -4467,6 +4482,9 @@ mod tests {
 
         fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
             let script = self.script.lock().unwrap();
+            if script.untold.contains(&kind) {
+                return Ok(None);
+            }
             script
                 .values
                 .iter()
@@ -5296,6 +5314,164 @@ mod tests {
             harness.last_view().unwrap().connection,
             Some(Connection::Wireless)
         );
+    }
+
+    /// Starts with a mouse that keeps its lift-off distance itself, which is low, while
+    /// a high one is saved in the app.
+    fn started_mixed_mouse(dir: &TempDir) -> (Harness, Shared) {
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        script.lock().unwrap().kept = vec![SettingKind::LiftOff];
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        (harness, script)
+    }
+
+    fn lift_off_in(harness: &Harness) -> Option<Setting> {
+        let settings = harness.last_view()?.settings;
+        settings
+            .into_iter()
+            .find(|setting| setting.kind() == SettingKind::LiftOff)
+    }
+
+    /// Lets the mouse report `event` in a turn at `ms` after the start.
+    fn mouse_reports(harness: &mut Harness, script: &Shared, event: DeviceEvent, ms: u64) {
+        script.lock().unwrap().events.push_back(Ok(Some(event)));
+        harness.turn_at(Duration::from_millis(ms));
+    }
+
+    fn lift_offs_sent(script: &Shared) -> Vec<Setting> {
+        let calls = script.lock().unwrap().apply_calls.clone();
+        calls
+            .into_iter()
+            .filter(|setting| setting.kind() == SettingKind::LiftOff)
+            .collect()
+    }
+
+    #[test]
+    fn mixed_device_reads_a_kept_setting_on_connect_and_never_sends_it() {
+        let dir = TempDir::new("mixed-connect");
+
+        let (mut harness, script) = started_mixed_mouse(&dir);
+
+        assert_eq!(lift_offs_sent(&script), []);
+        assert!(applied(&script).contains(&Setting::PollingRate(PollingRate::Hz8000)));
+        assert_eq!(lift_off_in(&harness), Some(Setting::LiftOff(LiftOff::Low)));
+        assert_eq!(
+            harness.saved(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::High))
+        );
+    }
+
+    #[test]
+    fn mixed_device_sends_a_kept_setting_when_the_user_changes_it_and_saves_nothing() {
+        let dir = TempDir::new("mixed-change");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        let medium = Setting::LiftOff(LiftOff::Medium);
+
+        harness.apply(medium);
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(lift_offs_sent(&script), [medium]);
+        assert_eq!(lift_off_in(&harness), Some(medium));
+        assert_eq!(
+            harness.saved(SettingKind::LiftOff, None),
+            Some(Setting::LiftOff(LiftOff::High))
+        );
+    }
+
+    #[test]
+    fn mixed_device_saves_the_settings_that_it_does_not_keep() {
+        let dir = TempDir::new("mixed-saved");
+        let (mut harness, _script) = started_mixed_mouse(&dir);
+        let rate = Setting::PollingRate(PollingRate::Hz1000);
+
+        harness.apply(rate);
+        harness.turn_at(Duration::from_millis(10));
+
+        assert_eq!(
+            harness.saved(SettingKind::PollingRate, Some(Connection::Wireless)),
+            Some(rate)
+        );
+    }
+
+    #[test]
+    fn mixed_device_shows_what_another_program_changed_after_a_reconnect() {
+        let dir = TempDir::new("mixed-other-program");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        let medium = Setting::LiftOff(LiftOff::Medium);
+
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+        script.lock().unwrap().values = vec![medium];
+        mouse_reports(&mut harness, &script, DeviceEvent::Connected, 20);
+
+        assert_eq!(lift_off_in(&harness), Some(medium));
+        assert_eq!(lift_offs_sent(&script), []);
+    }
+
+    #[test]
+    fn mixed_device_that_missed_a_kept_change_does_not_get_it_later() {
+        let dir = TempDir::new("mixed-missed");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+        harness.take_messages();
+
+        harness.apply(Setting::LiftOff(LiftOff::Medium));
+        harness.turn_at(Duration::from_millis(20));
+
+        let failed = failures(&harness.take_messages());
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].setting, Some(SettingKind::LiftOff));
+        // The handle was dropped, so the mouse is found anew.
+        let (device, found) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        found.lock().unwrap().kept = vec![SettingKind::LiftOff];
+        harness.will_find(vec![device]);
+        harness.device_arrives_at(Duration::from_millis(30));
+        assert_eq!(lift_offs_sent(&script), []);
+        assert_eq!(lift_offs_sent(&found), []);
+        assert_eq!(lift_off_in(&harness), Some(Setting::LiftOff(LiftOff::Low)));
+    }
+
+    #[test]
+    fn mixed_device_whose_kept_setting_cannot_be_read_tells_so_and_shows_the_last_one() {
+        let dir = TempDir::new("mixed-unread");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+        harness.take_messages();
+        // The scripted mouse refuses to read a value that it does not have.
+        script.lock().unwrap().values.clear();
+
+        mouse_reports(&mut harness, &script, DeviceEvent::Connected, 20);
+
+        assert_eq!(lift_off_in(&harness), Some(Setting::LiftOff(LiftOff::Low)));
+        let failed = failures(&harness.take_messages());
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].action, FailedAction::Read);
+        assert_eq!(failed[0].setting, Some(SettingKind::LiftOff));
+    }
+
+    #[test]
+    fn mixed_device_that_tells_a_kept_setting_no_more_shows_no_old_value() {
+        let dir = TempDir::new("mixed-untold");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+        script.lock().unwrap().untold = vec![SettingKind::LiftOff];
+
+        mouse_reports(&mut harness, &script, DeviceEvent::Connected, 20);
+
+        assert_eq!(lift_off_in(&harness), None);
+    }
+
+    #[test]
+    fn mixed_device_is_not_treated_as_one_that_keeps_everything() {
+        let dir = TempDir::new("mixed-not-all");
+
+        let (harness, script) = started_mixed_mouse(&dir);
+
+        let view = harness.last_view().unwrap();
+        assert!(!view.keeps_settings);
+        assert!(view.battery.is_some());
+        assert_eq!(script.lock().unwrap().take_control_calls, [0]);
     }
 
     #[test]

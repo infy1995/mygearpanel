@@ -387,7 +387,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   `crash_log.rs` adds why the app cannot run and the place of a crash, also when
   the worker does not run; quoted text of a crash is left out, as the user may have
   typed it.
-  Some devices are the other way round. One that stores its settings itself
+  Some devices are the other way round, wholly or for single settings. A setting that
+  the device keeps while the app saves the others (`Device::keeps_setting`) is read on
+  every connect and after a change, and never sent on its own. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach and SteelSeries headsets and the
   Corsair keyboard)
   is read on connect, when the window is shown or its page opened, after a

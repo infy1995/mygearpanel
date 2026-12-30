@@ -303,6 +303,16 @@ In `driver.rs`: the `Device` impl, generic over `T: Transport`. It validates
 model limits, calls `encode_*`, writes, reads, calls `decode_*`. No byte
 layouts here.
 
+Decide for every setting who keeps it:
+
+- The app (default): it saves the value and sends it on every connect.
+- The device: `Device::keeps_setting` returns `true` for it (`keeps_settings` for
+  all of them). The app reads it on every connect, sends it only when the user
+  changes it and saves nothing. Choose this for a value that stays in the device
+  whatever controls it.
+- The app, for a value that the device cannot tell: `read` returns `Ok(None)`. The
+  app shows and sends only what the user chose.
+
 When one setter carries several settings, the driver reads the ones it
 does not change first and sends them back unchanged. Example: Logitech's
 setDpi also carries the lift-off distance, so setting the DPI reads the
