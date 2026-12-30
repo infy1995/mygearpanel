@@ -188,7 +188,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: vpk pack --packId "$env:PACK_ID" --packVersion "$env:VERSION" --packDir publish --mainExe mygearpanel.exe --packTitle MyGearPanel --icon assets/icon/mygearpanel.ico --releaseNotes "$env:NOTES_FILE"
 
-      # Adds the contributors, the merged pull requests and a link to all
+      # Adds the new contributors, the merged pull requests and a link to all
       # commits to the notes. It comes after "Pack", so only the GitHub Release has
       # them, and before the upload, so GitHub does not take the new release for an
       # earlier one. A test version gets none. A failure only costs these lists, so
@@ -245,6 +245,9 @@ jobs:
       # this name. Renaming it is safe: the app updates from the .nupkg
       # packages listed in releases.win.json and never downloads the installer.
       #
+      # The text starts with links to the files that people need, because the list
+      # of files on the page also has those of the updater.
+      #
       # Every change of a draft names its tag again: GitHub otherwise replaces it
       # with "untagged-...", and the published release would keep that for good.
       - name: Complete and publish the release
@@ -255,6 +258,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           OLD_NAME: MyGearPanel-win-Setup.exe
           NEW_NAME: MyGearPanel-Setup.exe
+          PORTABLE_NAME: MyGearPanel-win-Portable.zip
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           # A draft cannot be read by its tag, only found in the list.
           $releases = gh api --paginate --slurp "repos/$env:REPOSITORY/releases?per_page=100"
@@ -277,6 +282,11 @@ jobs:
             Write-Error "cannot rename $env:OLD_NAME to $env:NEW_NAME (gh exit code $LASTEXITCODE)"
             exit 1
           }
+          $files = "https://github.com/$env:REPOSITORY/releases/download/$env:TAG"
+          $download = "**Download for Windows:** [$env:NEW_NAME]($files/$env:NEW_NAME) (installer) or [$env:PORTABLE_NAME]($files/$env:PORTABLE_NAME) (runs without installing). You do not need the other files."
+          if ($env:PRERELEASE -ne 'true') { $download += ' Already installed? Open Settings and click "Check for updates".' }
+          $notes = Get-Content $env:NOTES_FILE -Raw -Encoding utf8
+          Set-Content -Path $env:NOTES_FILE -Value "$download`n`n$notes" -NoNewline -Encoding utf8NoBOM
           $release = "repos/$env:REPOSITORY/releases/$($draft[0].id)"
           $tag = gh api --method PATCH $release --raw-field "tag_name=$env:TAG" --field "body=@$env:NOTES_FILE" --jq .tag_name
           if ($LASTEXITCODE -ne 0) {

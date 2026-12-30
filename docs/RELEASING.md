@@ -40,24 +40,18 @@ Velopack package (the app does not show them yet). The workflow
 stops when CHANGELOG.md has no section for the tagged version, or an empty
 one.
 
-Below that section, the text of a normal GitHub Release has "New contributors"
+The workflow puts links to the downloads above that section, also for a test
+release. Below it, the text of a normal GitHub Release has "New contributors"
 (everyone whose first pull request was merged since the last normal release,
-except the owner of the repository and bots; left out when nobody is new),
-"Contributors" (the authors of all merged pull requests, without bots), these
-pull requests, folded up under "What's Changed", and a link to all commits. The workflow gets them from GitHub with
-`scripts/release-changes.ps1`; they are not in CHANGELOG.md. When GitHub does
-not answer, the release goes out without them. A preview, which changes nothing:
+except the owner of the repository and bots; left out when nobody is new), all
+merged pull requests, folded up under "What's Changed", and a link to all
+commits. The workflow gets them from GitHub with `scripts/release-changes.ps1`;
+they are not in CHANGELOG.md. When GitHub does not answer, the release goes out
+without them. A preview, which changes nothing:
 
 ```powershell
 .\scripts\release-changes.ps1 v0.2.0 infy1995/mygearpanel
 ```
-
-The first normal release has no normal release before it, so GitHub counts from
-the start of the project, but only when there is no test release either. Before
-0.1.0, delete the releases of its test versions and every tag that is left, also
-one named `untagged-...` (switch the ruleset "Release tags" off meanwhile); this
-cannot be undone, and their tag names can never be used again. Then run the preview
-above for `v0.1.0`: its last link must end with `/commits/v0.1.0`.
 
 Install git-cliff once (it is a Rust program, like MyGearPanel):
 
@@ -95,8 +89,18 @@ through one too. The tag comes after the merge.
    short paragraph that sums up the release, reword entries a user would
    not understand, merge duplicates and drop entries that do not matter to
    them. Breaking changes say what the user has to do.
-   Write each paragraph and each list entry on one line: a GitHub Release shows
-   every line break.
+   The people who read it decide whether to install or update, so:
+   - Say what they can do now, not what was changed in the code. Start an entry
+     with the feature or the device in bold.
+   - Use the words people search for: "key remapping", not "other work for keys".
+   - Put the most important entry first. Join small ones; about ten entries are
+     enough, because the full list is below the text.
+   - List only bugs that users of the last release could meet.
+   - Limits and steps that users must know go last, under `### Good to know`.
+   - Do not write how to download or who contributed: the workflow and GitHub add
+     that.
+   - Write each paragraph and each list entry on one line: a GitHub Release shows
+     every line break.
 5. Commit everything together: `chore: release 0.2.0`. Open a pull request
    and merge it when CI passes.
 6. Tag the release commit on `main`, not the one on the branch: the merge
@@ -117,8 +121,9 @@ through one too. The tag comes after the merge.
    Velopack (with that section as release notes) and signs an attestation for
    the files. It uploads them to a draft, renames the installer from
    `MyGearPanel-win-Setup.exe`, the name Velopack gives it, to
-   `MyGearPanel-Setup.exe`, sets the notes with the lists from GitHub and, with
-   its last request, publishes the release.
+   `MyGearPanel-Setup.exe`, sets the notes (links to the downloads, the changelog
+   section, the lists from GitHub) and, with its last request, publishes the
+   release.
 
 ## Checks by hand
 
