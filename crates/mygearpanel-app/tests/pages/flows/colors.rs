@@ -955,21 +955,23 @@ fn saves(app: &mut TestApp) -> bool {
 
 /// Tells whether a ready color or one used last can be clicked for `color`.
 fn offers_swatch(app: &TestApp, color: RgbColor) -> bool {
-    offered(app).iter().any(|msg| {
-        matches!(msg, Msg::PickColor { color: Picked::Exact(offered), .. } if *offered == color)
-    })
+    swatches(app, color).next().is_some()
+}
+
+/// Returns where the swatches are that choose `color`.
+fn swatches(app: &TestApp, color: RgbColor) -> impl Iterator<Item = Rect> {
+    let root = app.program.root();
+    let ids = root.clickable_ids().into_iter().filter(move |&id| {
+        matches!(root.message(id), Some(Msg::PickColor { color: Picked::Exact(offered), .. })
+            if *offered == color)
+    });
+    let places = ids.map(|id| root.find(id).unwrap().rect());
+    places.filter(is_swatch)
 }
 
 /// Returns where the swatch is that chooses `color`.
 fn swatch(app: &TestApp, color: RgbColor) -> Rect {
-    let root = app.program.root();
-    let mut ids = root.clickable_ids().into_iter();
-    let swatch = ids.find(|&id| {
-        matches!(root.message(id), Some(Msg::PickColor { color: Picked::Exact(offered), .. })
-            if *offered == color)
-    });
-    let swatch = swatch.expect("the swatch is there");
-    root.find(swatch).unwrap().rect()
+    swatches(app, color).next().expect("the swatch is there")
 }
 
 /// Returns where the slider of the brightness is, if the page has one beside the

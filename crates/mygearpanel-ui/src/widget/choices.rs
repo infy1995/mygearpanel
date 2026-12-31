@@ -7,6 +7,7 @@ use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::color_sample;
 use crate::widget::face::FramedFace;
+use crate::widget::help_button::popup_text;
 use crate::widget::ring::{paint_gap, paint_outer_ring};
 
 /// Values side by side, each as wide as its label; at most one is chosen.
@@ -23,6 +24,7 @@ use crate::widget::ring::{paint_gap, paint_outer_ring};
 pub struct Choices<Msg> {
     options: Vec<(String, Msg)>,
     samples: Vec<Vec<Vec<Color>>>,
+    are_samples_alone: bool,
     selected: usize,
     enabled: bool,
     once_per_press: bool,
@@ -36,6 +38,7 @@ impl<Msg> Choices<Msg> {
         Self {
             options: options.into_iter().collect(),
             samples: Vec::new(),
+            are_samples_alone: false,
             selected,
             enabled: true,
             once_per_press: false,
@@ -60,6 +63,14 @@ impl<Msg> Choices<Msg> {
         self
     }
 
+    /// Returns the choices with their [samples](Self::samples) alone: the label of one shows
+    /// above it while the mouse rests on it.
+    #[must_use]
+    pub const fn samples_alone(mut self) -> Self {
+        self.are_samples_alone = true;
+        self
+    }
+
     /// Returns the choices enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -75,6 +86,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let once_per_press = choices.once_per_press;
         let mut samples = choices.samples;
         let is_joined = samples.is_empty();
+        let are_samples_alone = choices.are_samples_alone;
         let buttons = choices
             .options
             .into_iter()
@@ -82,8 +94,13 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
             .map(|(index, (label, msg))| {
                 let joined = is_joined.then(Joined::default);
                 let key = label.clone();
+                let hint = are_samples_alone.then(|| label.clone());
                 let button = Self::leaf(Choice {
-                    label,
+                    label: if are_samples_alone {
+                        String::new()
+                    } else {
+                        label
+                    },
                     icon: None,
                     sample: samples.get_mut(index).map(std::mem::take),
                     selected: index == selected,
@@ -96,10 +113,14 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 } else {
                     button
                 };
-                if enabled {
+                let button = if enabled {
                     button.on_click(msg)
                 } else {
                     button
+                };
+                match hint {
+                    Some(hint) => button.popup_on_hover(move || popup_text(&hint), false),
+                    None => button,
                 }
             });
         if is_joined {
@@ -254,6 +275,7 @@ impl Joined {
 /// What one button of [`Choices`] or [`Toggles`], or a [`ChoiceButton`], looks like.
 #[derive(Debug, Clone)]
 struct Choice {
+    /// Empty for a picture alone.
     label: String,
     icon: Option<Glyph>,
     sample: Option<Vec<Vec<Color>>>,
@@ -279,6 +301,15 @@ impl Choice {
         TextStyle {
             color,
             ..theme.text_style(role).aligned(TextAlign::Center)
+        }
+    }
+
+    /// Returns the size of the picture of colors.
+    const fn sample_size(&self) -> Size {
+        if self.label.is_empty() {
+            color_sample::SIZE_ALONE
+        } else {
+            color_sample::SIZE
         }
     }
 
@@ -358,6 +389,10 @@ impl Draw for Choice {
     }
 
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        if self.sample.is_some() && self.label.is_empty() {
+            let width = color_sample::SIZE_ALONE.width + 2.0 * sample_gap(theme);
+            return Size::new(width, theme.metrics.control_height);
+        }
         // Measured bold, so the buttons do not move when another is chosen.
         let style = theme.text_style(TextRole::ControlSelected);
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
@@ -389,7 +424,7 @@ impl Draw for Choice {
             canvas.icon(glyph, icon, theme.metrics.icon_size, style.color);
         }
         if let Some(sample) = &self.sample {
-            let size = color_sample::SIZE;
+            let size = self.sample_size();
             let x = rect.x + sample_gap(theme);
             let place = Rect::new(
                 x,
@@ -407,8 +442,10 @@ impl Draw for Choice {
                 color_sample::paint(&sample, place, background, canvas, theme);
             }
         }
-        let (_, label) = rect.split_left(icon_width);
-        canvas.text(&self.label, label, &style);
+        if !self.label.is_empty() {
+            let (_, label) = rect.split_left(icon_width);
+            canvas.text(&self.label, label, &style);
+        }
     }
 
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
@@ -689,6 +726,32 @@ mod tests {
             assert_eq!(pictures[at].1, [red, green]);
             assert_eq!(pictures[at].2, way);
         }
+    }
+
+    #[test]
+    fn choices_with_samples_alone_are_small_and_say_their_labels_as_hints() {
+        let red = vec![vec![Color::from_hex(0xFF_00_00)]];
+        let options = [("Across".to_owned(), 0), ("Down".to_owned(), 1)];
+        let choices = Choices::new(options, 0).samples([red.clone(), red]);
+
+        let choices = choices.samples_alone();
+        let has_hints = |element: &Element<u32>| {
+            let mut buttons = element.children().iter();
+            buttons.all(|button| element.has_hint(button.id()))
+        };
+
+        let (off, _) = render(choices.clone().enabled(false), SIZE, None);
+        let (element, canvas) = render(choices, SIZE, None);
+
+        assert_eq!(off.clickable_ids(), []);
+        assert!(has_hints(&off), "also while they are disabled");
+
+        assert_eq!(canvas.texts(), [""; 0]);
+        let buttons = element.children();
+        assert_eq!(buttons[0].rect(), Rect::new(0.0, 0.0, 40.0, 32.0));
+        assert_eq!(buttons[1].rect(), Rect::new(48.0, 0.0, 40.0, 32.0));
+        assert_eq!(message_at(&element, Point::new(60.0, 16.0)), Some(1));
+        assert!(has_hints(&element));
     }
 
     #[test]

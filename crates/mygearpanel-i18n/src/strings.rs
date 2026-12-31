@@ -1588,16 +1588,10 @@ pub struct Strings {
     pub stored_light_unknown: &'static str,
     /// An effect in one color that the user picks, beside [`Self::wave_rainbow`].
     pub stored_one_color: &'static str,
-    /// Label before the choice between one color and a blend: "Fill".
-    pub fill: &'static str,
-    /// Label before the ready colors of a blend: "Themes".
-    pub themes: &'static str,
     /// Button that takes the color of a key which the user then clicks: "From a key".
     pub take_color: &'static str,
     /// What the user does after [`Self::take_color`]: "Click a key". It has to stay short.
     pub take_color_hint: &'static str,
-    /// A fill of several colors that pass into each other, beside [`Self::stored_one_color`]. Not "Gradient", which is an effect.
-    pub blend: &'static str,
     /// Button that adds a color to a blend.
     pub blend_add: &'static str,
     /// Button that removes the chosen color of a blend.

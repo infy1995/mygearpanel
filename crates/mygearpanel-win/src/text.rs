@@ -753,6 +753,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn names_of_what_fills_the_keys_fit_on_their_tiles() {
+        let mut theme = Theme::dark();
+        let spacing = theme.spacing;
+        let tile = theme.metrics.blend_tile_width;
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            // As the name of the chosen tile.
+            let style = TextStyle {
+                weight: FontWeight::Semibold,
+                ..theme.text_style(TextRole::Caption)
+            };
+            for language in Language::ALL {
+                let strings = language.strings();
+                for name in [
+                    strings.stored_one_color,
+                    strings.theme_sunset,
+                    strings.theme_ocean,
+                    strings.theme_forest,
+                    strings.theme_lava,
+                    strings.theme_neon,
+                ] {
+                    let width = system.measure_text(name, &style, f32::INFINITY).width;
+                    let needed = width + 2.0 * spacing.xs;
+                    assert!(needed <= tile, "{name}: {needed} in {tile}");
+                }
+            }
+        }
+        // Four in a row beside the drawing, also in the smallest window.
+        for room in [452.0, 512.0] {
+            assert!((room - 3.0 * spacing.s) / 4.0 >= tile, "{tile} in {room}");
+        }
+    }
+
     /// The room for the options of a keyboard in the smallest window, and the other widths
     /// inside them beside the drawing and below it.
     const OPTIONS_WIDTHS: [f32; 4] = [452.0, 512.0, 640.0, 744.0];

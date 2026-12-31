@@ -27,7 +27,7 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRol
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_view::{BatteryView, Bounds, Look};
-use crate::blend_picker::{self, BlendEdit, FillMsg};
+use crate::blend_picker::{self, BlendEdit, FillMsg, KeysFill};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_from_key;
 use crate::color_picker::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
@@ -461,7 +461,7 @@ pub enum Msg {
     },
     /// The next click on the drawing takes the color of a key for this; `None` ends that.
     TakeColor(Option<ColorTarget>),
-    /// The user changes what fills the keys: one color or a blend.
+    /// The user changes the blend that fills the keys.
     Fill(FillMsg),
     /// The user chose which color of an effect with two to change.
     ChooseColorSlot(usize),
@@ -819,7 +819,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
         Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
         Msg::TakeColor(target) => color_from_key::ask(model, target),
-        Msg::Fill(msg) => blend_picker::update(model, msg),
+        Msg::Fill(msg) => blend_picker::update(model, &msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
@@ -2075,6 +2075,12 @@ pub(crate) fn pick_color(
         model.color_pick = None;
         return Effect::None;
     };
+    if matches!(
+        target.place,
+        ColorPlace::Parts(..) | ColorPlace::StoredKeys(_)
+    ) {
+        model.blend.fill = Some(KeysFill::OneColor);
+    }
     let pick = model.color_pick.take().filter(|pick| pick.is_for(target));
     let mut pick = pick.unwrap_or_else(|| ColorPick::new(target.clone(), current.start));
     let done = pick.follow(current.start, color, how);

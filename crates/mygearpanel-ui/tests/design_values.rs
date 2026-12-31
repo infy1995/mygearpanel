@@ -84,6 +84,7 @@ fn color_values(colors: &Colors) -> BTreeMap<String, String> {
 }
 
 /// Returns the sizes of the look, each by its group and name.
+#[expect(clippy::too_many_lines, reason = "a list of tokens")]
 fn size_values(
     spacing: Spacing,
     radii: Radii,
@@ -175,6 +176,7 @@ fn size_values(
             head_slider_width,
             pick_button_width,
             kind_tile_width,
+            blend_tile_width,
             pair_tile_width,
         ],
         without [
