@@ -2,30 +2,39 @@
 //! several ([`Gradient`]).
 //!
 //! Every keyboard whose keys have colors of their own shows it, whoever keeps the
-//! colors. Looking at the blend changes nothing; a theme, a direction or a change of
-//! one of its colors gives the keys the colors of the blend.
+//! colors. A click on a picture fills the keys at once with what it shows; so does a
+//! direction or a change of one of the colors of the blend.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use mygearpanel_core::{KeyboardLayout, PartId, RgbColor};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{BarChange, Button, Choices, GradientBar, GradientStop, Picking};
-use mygearpanel_ui::{Color, Element, Length, Space};
+use mygearpanel_ui::theme::Glyph;
+use mygearpanel_ui::widget::{
+    BarChange, Button, Choices, GradientBar, GradientStop, Picking, Tile, Tiles,
+};
+use mygearpanel_ui::{Color, Element, Space};
 
 use crate::app::{self, Effect, Model, Msg};
-use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor};
+use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
+use crate::light_preview::tile_map;
 use crate::part_colors::color_spread;
 use crate::selection::StepsOf;
 use crate::setting_rows::{HeldKey, named_row, titled_row};
 use crate::stored_light_page::key_colors_layout;
 
-/// How many columns and rows of colors a small picture of a blend has. Both are odd, so one
-/// is in the middle, and twice as many columns, as it is twice as wide.
-const PICTURE: (u8, u8) = (21, 11);
+/// How many columns and rows of colors the small picture of a direction has. Both are odd, so
+/// one is in the middle, and their ratio is that of the picture.
+const PICTURE: (u8, u8) = (15, 11);
+
+/// How many pictures of what fills the keys stand in one row, and how many where each is as
+/// wide as `blend_tile_width`.
+const PICTURE_COLUMNS: usize = 3;
+const WIDE_PICTURE_COLUMNS: usize = 4;
 
 /// What the keys are filled with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,27 +60,22 @@ pub enum BlendChange {
     Remove,
 }
 
-/// What the user does on the picker.
+/// The user changes the blend over keys. The device gets it like in [`Msg::PickColor`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FillMsg {
-    /// Fill the keys with one color or a blend. That alone changes no color.
-    Show(KeysFill),
-    /// Change the blend. The device gets it like in [`Msg::PickColor`].
-    Blend {
-        /// The keys, [`ColorPlace::Parts`] or [`ColorPlace::StoredKeys`].
-        target: ColorTarget,
-        /// What changes.
-        change: BlendChange,
-        /// Whether the user is done with it.
-        how: Picking,
-    },
+pub struct FillMsg {
+    /// The keys, [`ColorPlace::Parts`] or [`ColorPlace::StoredKeys`].
+    pub target: ColorTarget,
+    /// What changes.
+    pub change: BlendChange,
+    /// Whether the user is done with it.
+    pub how: Picking,
 }
 
 /// Where the user is on the picker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlendEdit {
-    /// What the picker shows, once that is decided: it then stays, whatever happens to
-    /// the colors of the keys. Before, it is what the keyboard shows.
+    /// What the user filled keys with last. The picker is for that while the picked keys do not
+    /// show the blend used last; before the first fill it is for what the keyboard shows.
     pub fill: Option<KeysFill>,
     /// The number of the chosen color of the blend.
     chosen: usize,
@@ -101,30 +105,15 @@ fn changed(gradient: &Gradient, chosen: usize, change: BlendChange) -> Option<(G
     }
 }
 
-/// Changes `model` for `msg`.
-pub(crate) fn update(model: &mut Model, msg: FillMsg) -> Effect {
+/// Follows the user on the blend as `msg` says. While they drag, only the pictures follow;
+/// the keyboard gets the colors once.
+pub(crate) fn update(model: &mut Model, msg: &FillMsg) -> Effect {
+    let FillMsg {
+        ref target,
+        change,
+        how,
+    } = *msg;
     model.takes_color = None;
-    match msg {
-        FillMsg::Show(fill) => {
-            model.blend.fill = Some(fill);
-            Effect::None
-        }
-        FillMsg::Blend {
-            target,
-            change,
-            how,
-        } => change_blend(model, &target, change, how),
-    }
-}
-
-/// Follows the user on the blend over the keys of `target`. While they drag, only the
-/// pictures follow; the keyboard gets the colors once.
-fn change_blend(
-    model: &mut Model,
-    target: &ColorTarget,
-    change: BlendChange,
-    how: Picking,
-) -> Effect {
     // Also when the keyboard is gone: nothing is dragged any more.
     model.blend.dragged = None;
     if how == Picking::Cancelled || app::current_color(model, target).is_none() {
@@ -228,6 +217,8 @@ impl BlendShown {
 /// The picker for the colors of the picked keys.
 #[derive(Debug, Clone)]
 pub(crate) struct KeysPicker<'a> {
+    /// The keyboard.
+    pub layout: &'static KeyboardLayout,
     /// The picker for one color of these keys.
     pub one_color: ColorPicker<'a>,
     /// The blend used last.
@@ -239,8 +230,12 @@ pub(crate) struct KeysPicker<'a> {
 }
 
 impl<'a> KeysPicker<'a> {
-    /// Returns what the picker shows.
-    pub fn fill(&self) -> KeysFill {
+    /// Returns what the picker is for.
+    fn fill(&self) -> KeysFill {
+        if self.shown.in_keys {
+            // Its picture is marked, so its colors are there too.
+            return KeysFill::Blend;
+        }
         self.edit.fill.unwrap_or(if self.shown.everywhere {
             KeysFill::Blend
         } else {
@@ -274,9 +269,10 @@ impl<'a> KeysPicker<'a> {
         changed(self.gradient, chosen, change)
     }
 
-    /// Returns the colors to show on the picked keys of `layout` while the user drags.
-    /// They go only to the drawing.
-    pub fn preview(&self, layout: &KeyboardLayout) -> Option<BTreeMap<PartId, RgbColor>> {
+    /// Returns the colors to show on the picked keys while the user drags. They go only to
+    /// the drawing.
+    pub fn preview(&self) -> Option<BTreeMap<PartId, RgbColor>> {
+        let layout = self.layout;
         let picked = self.one_color.target.place.keys()?;
         if self.fill() == KeysFill::Blend {
             let (gradient, _) = self.dragged()?;
@@ -291,7 +287,7 @@ impl<'a> KeysPicker<'a> {
 
     /// Returns the message for `change`.
     fn msg(&self, change: BlendChange) -> Msg {
-        Msg::Fill(FillMsg::Blend {
+        Msg::Fill(FillMsg {
             target: self.one_color.target.clone(),
             change,
             how: Picking::Released,
@@ -300,22 +296,60 @@ impl<'a> KeysPicker<'a> {
 
     /// Returns the rows of the picker.
     pub fn view(&self, strings: &Strings) -> Element<Msg> {
-        let fill = self.fill();
-        let fills = [
-            (strings.stored_one_color, KeysFill::OneColor),
-            (strings.blend, KeysFill::Blend),
-        ];
-        let at = fills.iter().position(|&(_, one)| one == fill);
-        let fills = fills.map(|(name, fill)| (name.to_owned(), Msg::Fill(FillMsg::Show(fill))));
-        let fills = Choices::new(fills, at.unwrap_or_default());
-        let fills = named_row(strings.fill, fills.into());
-        if fill == KeysFill::OneColor {
-            let rows = self.one_color.groups(strings);
-            return Element::column(vec![fills, rows]).spacing(Space::M);
-        }
+        let mut rows = vec![self.pictures(strings)];
+        let picker = match self.fill() {
+            KeysFill::OneColor => self.one_color.groups(strings),
+            KeysFill::Blend => {
+                let directions = self.directions(strings);
+                rows.push(named_row(strings.effect_direction, directions));
+                rows.push(self.bar_row(strings));
+                self.chosen_picker().groups(strings)
+            }
+        };
+        rows.push(picker);
+        Element::column(rows).spacing(Space::M)
+    }
+
+    /// Returns the pictures of what fills the keys with a click: the whole keyboard in one
+    /// color, then in each theme. The one that the keys show is marked.
+    pub fn pictures(&self, strings: &Strings) -> Element<Msg> {
+        let (layout, map) = (self.layout, tile_map(self.layout));
+        let CurrentColor { selected, start } = self.one_color.current;
+        let one_color = Tile::map(
+            map.clone(),
+            move || layout.parts().map(|_| ui_color(start)).collect(),
+            strings.stored_one_color,
+        );
+        let paint = self.one_color.msg(Picked::Exact(start), Picking::Released);
+        let direction = self.gradient.direction();
+        let themes = GradientTheme::ALL.map(|theme| {
+            let colors = move || {
+                let colors = theme.gradient(direction).colors(layout, &BTreeSet::new());
+                let parts = layout.parts();
+                parts.map(|part| ui_color(colors[&part.id])).collect()
+            };
+            let tile = Tile::map(map.clone(), colors, theme_name(theme, strings));
+            (tile, self.msg(BlendChange::Theme(theme)))
+        });
+        let marked = if selected.is_some() {
+            Some(0)
+        } else {
+            let mut all = GradientTheme::ALL.into_iter();
+            let theme = all.position(|theme| theme.gradient(direction) == *self.gradient);
+            theme.filter(|_| self.shown.in_keys).map(|at| at + 1)
+        };
+        let tiles = std::iter::once((one_color, paint)).chain(themes);
+        let tiles = Tiles::new(tiles, PICTURE_COLUMNS, marked.unwrap_or(usize::MAX));
+        let tiles = self.one_color.held.tiles(tiles);
+        Element::from(tiles.enabled(self.one_color.enabled))
+            .widens_to(WIDE_PICTURE_COLUMNS, |theme| theme.metrics.blend_tile_width)
+    }
+
+    /// Returns the bar with the buttons that add and remove a color behind it.
+    fn bar_row(&self, strings: &Strings) -> Element<Msg> {
         let chosen = self.edit.chosen_of(self.gradient);
-        let button = |name: &str, change| {
-            let button = Button::secondary(name);
+        let button = |glyph, name: &str, change| {
+            let button = Button::square(glyph).hint(name);
             let can = self.one_color.enabled && changed(self.gradient, chosen, change).is_some();
             let button = if can {
                 button.on_click(self.msg(change))
@@ -323,27 +357,15 @@ impl<'a> KeysPicker<'a> {
                 button
             };
             // On every keyboard: a held key would add all colors there can be.
-            Element::from(button).once_per_press()
+            Element::from(button).key(name).once_per_press()
         };
-        let chosen_picker = self.chosen_picker();
-        let buttons = titled_row(vec![
-            button(strings.blend_add, BlendChange::Add),
+        titled_row(vec![
+            self.bar(),
+            button(Glyph::ADD, strings.blend_add, BlendChange::Add),
             // With two colors left it is off, and the one before it is not.
-            button(strings.blend_remove, BlendChange::Remove).leaves_focus_near(),
-        ]);
-        // The bar stands by the field that changes its chosen color, and is as long as it can
-        // be.
-        let bar = Element::column(vec![named_row(strings.effect_colors, buttons), self.bar()]);
-        let rows = vec![
-            fills,
-            named_row(strings.themes, self.themes(strings)),
-            named_row(strings.effect_direction, self.directions(strings)),
-            bar.spacing(Space::S),
-            chosen_picker.groups(strings),
-        ];
-        Element::column(rows)
-            .key(&self.one_color.target)
-            .spacing(Space::M)
+            button(Glyph::DELETE, strings.blend_remove, BlendChange::Remove).leaves_focus_near(),
+        ])
+        .key(&self.one_color.target)
     }
 
     /// Returns the bar with the colors.
@@ -363,7 +385,7 @@ impl<'a> KeysPicker<'a> {
             .can_add(self.gradient.can_add())
             .enabled(self.one_color.enabled)
             .on_change(move |change, how| {
-                Msg::Fill(FillMsg::Blend {
+                Msg::Fill(FillMsg {
                     target: target.clone(),
                     change: BlendChange::Bar(change),
                     how,
@@ -380,45 +402,22 @@ impl<'a> KeysPicker<'a> {
         .into()
     }
 
-    /// Returns the choice of a theme. One is marked while the keys show it.
-    fn themes(&self, strings: &Strings) -> Element<Msg> {
-        let direction = self.gradient.direction();
-        let themes = GradientTheme::ALL.map(|theme| {
-            let gradient = theme.gradient(direction);
-            let picture = gradient.directed(GradientDirection::Across);
-            let is_shown = theme.gradient(direction) == *self.gradient;
-            let name = theme_name(theme, strings);
-            (name, picture, BlendChange::Theme(theme), is_shown)
-        });
-        self.choice(themes)
-    }
-
     /// Returns the choice of the direction. One is marked while the keys show it.
     fn directions(&self, strings: &Strings) -> Element<Msg> {
-        let directions = GradientDirection::ALL.map(|direction| {
-            let picture = self.gradient.clone().directed(direction);
-            let is_shown = direction == self.gradient.direction();
-            let name = direction_name(direction, strings);
-            (name, picture, BlendChange::Direction(direction), is_shown)
+        let all = GradientDirection::ALL;
+        let samples = all.map(|direction| picture(&self.gradient.clone().directed(direction)));
+        let options = all.map(|direction| {
+            let name = direction_name(direction, strings).to_owned();
+            (name, self.msg(BlendChange::Direction(direction)))
         });
-        self.choice(directions)
-    }
-
-    /// Returns buttons with a name, a picture of a blend, what changes with a click, and
-    /// whether it is that of the blend now.
-    fn choice<const COUNT: usize>(
-        &self,
-        options: [(&str, Gradient, BlendChange, bool); COUNT],
-    ) -> Element<Msg> {
-        let chosen = options.iter().position(|(.., is_shown)| *is_shown);
+        let mut all = all.into_iter();
+        let chosen = all.position(|direction| direction == self.gradient.direction());
         let chosen = chosen.filter(|_| self.shown.in_keys);
-        let samples = options
-            .each_ref()
-            .map(|(_, gradient, ..)| picture(gradient));
-        let options = options.map(|(name, _, change, _)| (name.to_owned(), self.msg(change)));
-        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX));
-        let choices = choices.samples(samples).enabled(self.one_color.enabled);
-        Element::from(self.one_color.held.choices(choices)).width(Length::Fill)
+        let choices = Choices::new(options, chosen.unwrap_or(usize::MAX))
+            .samples(samples)
+            .samples_alone()
+            .enabled(self.one_color.enabled);
+        self.one_color.held.choices(choices).into()
     }
 }
 

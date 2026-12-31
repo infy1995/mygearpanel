@@ -238,7 +238,7 @@ impl ColorPicker<'_> {
     }
 
     /// Returns the message for `color`, chosen as `how` says.
-    fn msg(&self, color: Picked, how: Picking) -> Msg {
+    pub fn msg(&self, color: Picked, how: Picking) -> Msg {
         Msg::PickColor {
             target: self.target.clone(),
             color,

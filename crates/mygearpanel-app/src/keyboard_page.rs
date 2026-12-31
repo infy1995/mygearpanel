@@ -611,12 +611,12 @@ fn picking<'a>(
 /// drawing; `None` without a drag.
 fn drawn_choice(
     view: &DeviceView,
-    layout: &KeyboardLayout,
+    layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     state: TabState<'_>,
 ) -> Option<ControlConfig> {
     let control = lights.control;
-    if let Some(colors) = keys_picker(view, layout, lights, state).preview(layout) {
+    if let Some(colors) = keys_picker(view, layout, lights, state).preview() {
         return Some(control.clone().with(ControlChange::PaintEach(colors)));
     }
     let pick = state.pick?;
@@ -769,12 +769,13 @@ fn key_sample(
 /// Returns the group for the colors of what is picked.
 fn keys_picker<'a>(
     view: &DeviceView,
-    layout: &KeyboardLayout,
+    layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     tab: TabState<'a>,
 ) -> KeysPicker<'a> {
     let (control, picked) = (lights.control, lights.selection.parts());
     KeysPicker {
+        layout,
         one_color: ColorPicker {
             target: lights.parts_target(view.key),
             current: color_of_parts(layout, control, picked),

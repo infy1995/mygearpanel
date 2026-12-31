@@ -4,8 +4,9 @@ use crate::canvas::{BlendWay, Canvas, Stroke};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Theme};
 
-/// The size of the picture in DIPs.
+/// The size of the picture beside a text and of one alone, in DIPs.
 pub(super) const SIZE: Size = Size::new(44.0, 22.0);
+pub(super) const SIZE_ALONE: Size = Size::new(30.0, 22.0);
 
 /// The rounding of its corners in DIPs.
 const RADIUS: f32 = 4.0;

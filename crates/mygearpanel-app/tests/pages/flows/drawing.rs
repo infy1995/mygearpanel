@@ -218,7 +218,7 @@ fn colors_need_no_scrolling_in_client_areas_of_1720x960_and_2560x1400() {
                     options.and_then(Element::scroll_limit)
                 };
                 assert_eq!(limit(&app), Some(0.0), "{window:?}, {language:?}");
-                app.click(app.strings().blend);
+                app.click(app.strings().theme_sunset);
                 assert_eq!(limit(&app), Some(0.0), "blend, {window:?}, {language:?}");
             }
         }
@@ -300,8 +300,10 @@ fn groups_of_keys_keep_no_empty_line_below_them_in_the_smallest_window() {
         let strings = app.strings();
         let gap = app.program.theme().spacing.s;
         let is_next = |app: &TestApp| {
-            let fill = app.clickables(strings.blend)[0].1.y;
-            // Both are in the middle of rows as high as a button.
+            let root = app.program.root();
+            let mut ids = root.clickable_ids().into_iter();
+            let theme = ids.find(|&id| matches!(root.message(id), Some(Msg::Fill(_))));
+            let tile = root.find(theme.expect("a theme")).unwrap().rect();
             // What is picked stands in the last line of the groups.
             let end = [strings.whole_keyboard.to_owned(), app.picked_name()];
             let painted = app.painted();
@@ -309,7 +311,7 @@ fn groups_of_keys_keep_no_empty_line_below_them_in_the_smallest_window() {
                 DrawCall::Text { text, rect, .. } if end.contains(text) => Some(rect.center().y),
                 _ => None,
             });
-            (fill - last.expect("the end of the groups") - 32.0 - gap).abs() < 2.0
+            (tile.y - last.expect("the end of the groups") - 16.0 - gap).abs() < 2.0
         };
         assert!(is_next(&app), "{language:?}");
 

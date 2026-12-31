@@ -139,6 +139,7 @@ const METRICS: Metrics = Metrics {
     pick_button_width: 134.0,
     row_label_width_narrow: 96.0,
     kind_tile_width: 73.0,
+    blend_tile_width: 87.0,
     pair_tile_width: 128.0,
     key_sample_width: 52.0,
     sidebar_width: 88.0,
@@ -576,6 +577,9 @@ pub struct Metrics {
     pub row_label_width_narrow: f32,
     /// Least width of the tile of a kind of work, for all of them to stand in one row.
     pub kind_tile_width: f32,
+    /// Least width of the picture of what fills the keys of a keyboard, for four of them to
+    /// stand in one row: the longest name in it is whole.
+    pub blend_tile_width: f32,
     /// Width of a tile of what works while both keys of a pair are held: every bar of its
     /// picture has room for the name of a letter or an arrow.
     pub pair_tile_width: f32,

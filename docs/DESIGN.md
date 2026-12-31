@@ -402,7 +402,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   is marked, and drops them. At the right end of their row stand what is picked
   ("Selected: 4 ✕", which drops it) and a square "Undo", each at its own place also while
   it is not shown. With nothing picked, the place of the first says what a color is for, in
-  two words, and never holds another button.
+  two words, and never holds another button. Below them stand pictures of the keyboard in
+  one color and in each theme, four in a row where each gets `blend_tile_width`, else three;
+  their names are never cut. A click fills the picked keys, or all, at once. Of a blend
+  follow its direction, as four pictures without words, and the bar with its colors.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
@@ -629,6 +632,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.head_slider_width` | `160` |
 | `metrics.pick_button_width` | `134` |
 | `metrics.kind_tile_width` | `73` |
+| `metrics.blend_tile_width` | `87` |
 | `metrics.pair_tile_width` | `128` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |

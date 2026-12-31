@@ -1160,7 +1160,7 @@ fn stored_blend_steps() -> Vec<Msg> {
 /// Returns the message that gives all keys of `device`, which `place` stands for, the
 /// colors of a theme.
 fn blend_over_all(device: DeviceKey, place: ColorPlace) -> Msg {
-    Msg::Fill(FillMsg::Blend {
+    Msg::Fill(FillMsg {
         target: ColorTarget { device, place },
         change: BlendChange::Theme(GradientTheme::Sunset),
         how: Picking::Released,

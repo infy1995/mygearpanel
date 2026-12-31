@@ -596,7 +596,8 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     .spacing(Space::M)
 }
 
-/// Returns choices with pictures of colors, of which the first is chosen, and disabled ones.
+/// Returns choices with pictures of colors, of which the first is chosen, the same with the
+/// pictures alone, and disabled ones.
 fn sample_choices(strings: &Strings) -> Element<Msg> {
     let themes = [
         (
@@ -605,16 +606,26 @@ fn sample_choices(strings: &Strings) -> Element<Msg> {
         ),
         (strings.effect_second_color, [0x00ff_ffff; 3]),
     ];
-    let choices = |enabled: bool| {
+    let choices = |enabled: bool, alone: bool| {
         let options = themes.map(|(name, _)| {
             let msg = gallery_msg(GalleryMsg::DismissSample);
             (name.to_owned(), msg)
         });
         let samples = themes.map(|(_, colors)| vec![colors.map(Color::from_hex).to_vec()]);
         let choices = Choices::new(options, 0).samples(samples).enabled(enabled);
-        Card::new().child(choices).into()
+        if alone {
+            Element::from(choices.samples_alone()).key("alone")
+        } else {
+            choices.into()
+        }
     };
-    equal_row(vec![choices(true), choices(false)])
+    let card = |enabled| {
+        let both = [false, true].map(|alone| choices(enabled, alone));
+        Card::new()
+            .child(Element::column(both.into()).spacing(Space::S))
+            .into()
+    };
+    equal_row(vec![card(true), card(false)])
 }
 
 /// Returns buttons as a page puts them together by itself: at rest, chosen, with an icon

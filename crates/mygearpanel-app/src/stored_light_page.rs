@@ -500,6 +500,7 @@ impl<'a> Page<'a> {
         // The picker is about the colors, but nothing is marked that is not seen.
         let is_seen = shown.is_some_and(ShownLight::has_key_colors);
         KeysPicker {
+            layout: keys.layout,
             one_color,
             gradient: self.gradient,
             edit: self.blend,
@@ -639,7 +640,7 @@ impl<'a> Page<'a> {
     /// that the user drags on the picked ones.
     fn keys_picture(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Option<LightFrame> {
         let colors = keys.colors.as_ref()?;
-        let dragged = self.keys_picker(keys, shown).preview(keys.layout);
+        let dragged = self.keys_picker(keys, shown).preview();
         Some(dragged.map_or_else(
             || colors.frame(),
             |dragged| colors.clone().with(dragged).frame(),
