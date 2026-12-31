@@ -424,7 +424,7 @@ to show a tab.
 | keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`, and `device_tab.rs` shows it on the last card of the tab "Device". Only read the version, never a unit ID or a serial number |
 | a backup to put back | nothing to build: `restore_card.rs` shows it on the tab "Device" once `Device::can_restore` is true. A new kind of setting needs its sign and its name in `name_of` |
-| profiles | `profile_row` in `keyboard_page.rs`, `ControlProfiles` |
+| profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, and `profile_menu.rs` puts them in the head of the page, from their names alone |
 | a small screen | `oled_tab` in `keyboard_page.rs` |
 
 Some of these serve only one device so far. When yours is the second one and

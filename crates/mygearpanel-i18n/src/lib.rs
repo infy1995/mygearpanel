@@ -301,7 +301,8 @@ mod tests {
                 strings.controlled_by_keyboard,
                 strings.controlled_by_hint,
                 strings.profile,
-                strings.add,
+                strings.add_profile,
+                strings.keyboard_profiles_stay,
                 strings.delete,
                 strings.keys,
                 strings.wheel_key_brightness,
@@ -579,11 +580,17 @@ mod tests {
     }
 
     #[test]
-    fn strings_pl_and_en_ask_about_a_profile_by_its_number() {
-        let question = |language: Language| (language.strings().ask_delete_profile)(2);
+    fn strings_pl_and_en_ask_about_a_profile_by_its_name() {
+        let question = |language: Language| (language.strings().ask_delete_profile)("2");
 
-        assert_eq!(question(Language::English), "Delete profile 2?");
-        assert_eq!(question(Language::Polish), "Usunąć profil 2?");
+        assert_eq!(
+            question(Language::English),
+            "Delete profile 2? Its colors, keys and macros are gone for good."
+        );
+        assert_eq!(
+            question(Language::Polish),
+            "Usunąć profil 2? Jego kolory, klawisze i makra znikną na zawsze."
+        );
     }
 
     #[test]

@@ -337,11 +337,11 @@ fn text_alignment(align: TextAlign) -> DWRITE_TEXT_ALIGNMENT {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_i18n::Language;
-    use mygearpanel_ui::Element;
-    use mygearpanel_ui::Theme;
+    use mygearpanel_core::DeviceKind;
+    use mygearpanel_i18n::{Language, Strings};
     use mygearpanel_ui::theme::{Glyph, TextRole};
-    use mygearpanel_ui::widget::{Badge, PageHead};
+    use mygearpanel_ui::widget::{Badge, Button, Choices, Label, Menu, PageHead};
+    use mygearpanel_ui::{Element, Space, Theme};
 
     use super::*;
 
@@ -536,6 +536,8 @@ mod tests {
                         .badge(Badge::warning((strings.low_battery_badge)(100)))
                         .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted)),
                 );
+                // Heads without a control at the end; keyboards, which have their profiles
+                // there, have a test of their own below.
                 for head in heads {
                     let endless = Size::new(f32::INFINITY, f32::INFINITY);
                     let head = Element::from(head);
@@ -544,6 +546,73 @@ mod tests {
                         width > 0.0 && width <= page,
                         "{name}, {language:?}: {width}"
                     );
+                }
+            }
+        }
+    }
+
+    /// Returns the whole name of every model of a keyboard.
+    fn keyboard_names() -> Vec<&'static str> {
+        let corsair = mygearpanel_corsair::MODELS.iter();
+        let sonix = mygearpanel_sonix::MODELS.iter();
+        let steelseries = mygearpanel_steelseries::MODELS.iter();
+        corsair
+            .map(|it| (it.kind, it.name))
+            .chain(sonix.map(|it| (it.kind, it.name)))
+            .chain(steelseries.map(|it| (it.kind, it.name)))
+            .filter_map(|(kind, name)| (kind == DeviceKind::Keyboard).then_some(name))
+            .collect()
+    }
+
+    /// Returns what stands at the end of the head of a keyboard with `count` profiles, made
+    /// of the same widgets as `view` in `profile_menu.rs` of the app: up to three (its
+    /// `MOST_JOINED`) are joined beside "…", more are one button.
+    fn profiles_control(count: usize, strings: &Strings) -> Element<()> {
+        if count > 3 {
+            let name = (strings.profile_named)(&count.to_string());
+            let button = Button::secondary(name).chevron();
+            return Menu::new(button, false, ()).into();
+        }
+        let options = (1..=count).map(|number| (number.to_string(), ()));
+        let row = vec![
+            Label::new(strings.profile).role(TextRole::Muted).into(),
+            Choices::new(options, 0).into(),
+            Menu::new(Button::square(Glyph::MORE), false, ()).into(),
+        ];
+        Element::row(row).spacing(Space::S)
+    }
+
+    #[test]
+    fn head_of_a_keyboard_shows_its_name_and_state_whole_beside_its_profiles() {
+        const WINDOW: f32 = 880.0;
+
+        let mut theme = Theme::dark();
+        let page = WINDOW - theme.metrics.sidebar_width - 2.0 * theme.spacing.xxl;
+        for family in [theme.fonts.display, &["Segoe UI"]] {
+            theme.fonts.display = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            let pairs = |name| Language::ALL.map(|language| (name, language));
+            for (name, language) in keyboard_names().into_iter().flat_map(pairs) {
+                let strings = language.strings();
+                let head = || PageHead::<()>::new(name).number(2);
+                let last = (strings.battery_last)(100);
+                let low = Badge::warning((strings.low_battery_badge)(100));
+                for count in [3, 5] {
+                    let states = [strings.not_connected, strings.restarting];
+                    let mut heads: Vec<_> = states
+                        .into_iter()
+                        .map(|why| head().state(format!("{why} · {last}")))
+                        .collect();
+                    heads.push(head().badge(low.clone()));
+                    for head in heads {
+                        let endless = Size::new(f32::INFINITY, f32::INFINITY);
+                        let head = Element::from(head.end(profiles_control(count, strings)));
+                        let width = head.measure(endless, &mut system, &theme).width;
+                        assert!(
+                            width > 0.0 && width <= page,
+                            "{name}, {language:?}, {count} profiles: {width} in {page}"
+                        );
+                    }
                 }
             }
         }

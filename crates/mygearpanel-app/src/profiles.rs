@@ -15,11 +15,13 @@ pub enum ProfileMsg {
     Next,
     /// Added a copy of the profile in force.
     Add,
-    /// Wants to delete the profile in force (`true`) and is asked first, or
-    /// thought better of it.
+    /// Opened the menu of the profiles (`true`) or closed it, whatever it shows.
+    Open(bool),
+    /// Wants to delete the profile in force (`true`) and is asked first in the
+    /// menu, or thought better of it, which closes the menu.
     AskDelete(bool),
-    /// Deleted the profile in force.
-    Delete,
+    /// Answered the question by deleting the profile at this index, from 0.
+    Delete(usize),
 }
 
 /// The user's choices for one keyboard, in profiles.

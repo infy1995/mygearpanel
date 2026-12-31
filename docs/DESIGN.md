@@ -287,7 +287,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   nothing now is not shown, except as an item of a menu; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
-  own place: a double click must not answer the question.
+  own place: a double click must not answer the question. The exception is a
+  menu, where the question keeps a double click away (`Menu::question`).
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the one card below it belongs to the
   picked part: names in a column on the left, controls beside them. A part with

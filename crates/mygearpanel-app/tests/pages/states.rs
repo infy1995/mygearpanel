@@ -164,6 +164,7 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(keyboard_states(language))
     .chain(one_color_states(language))
     .chain(controlled_keyboard_states(language))
+    .chain(profile_states(language))
     .chain(key_states(language))
     .chain(effect_states(language))
     .chain(effect_help_states(language))
@@ -967,6 +968,52 @@ fn effect_help_states(language: Language) -> Vec<(&'static str, Model)> {
     ]
 }
 
+/// Returns the states of the profiles of a keyboard and of their menu, by name.
+fn profile_states(language: Language) -> Vec<(&'static str, Model)> {
+    let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
+        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        (
+            "keyboard-profiles-all",
+            keyboard(corsair_keyboard(), profile_steps(Vec::new())),
+        ),
+        (
+            "keyboard-profile-delete",
+            keyboard(
+                corsair_keyboard(),
+                profile_steps(vec![ProfileMsg::AskDelete(true)]),
+            ),
+        ),
+        (
+            "keyboard-profile-menu",
+            keyboard(
+                corsair_keyboard(),
+                profile_steps(vec![ProfileMsg::Open(true)]),
+            ),
+        ),
+        (
+            "keyboard-profile-menu-one",
+            keyboard(corsair_keyboard(), few_profiles(1, ProfileMsg::Open(true))),
+        ),
+        (
+            "keyboard-profile-menu-three",
+            keyboard(corsair_keyboard(), few_profiles(3, ProfileMsg::Open(true))),
+        ),
+        (
+            "keyboard-profiles-away",
+            keyboard(corsair_keyboard(), {
+                let mut away = corsair_keyboard();
+                away.connection = None;
+                let mut steps = profile_steps(Vec::new());
+                steps.push(Msg::DevicesChanged(vec![away]));
+                steps
+            }),
+        ),
+    ]
+}
+
 /// Returns the states of a keyboard that MyGearPanel can control, by name.
 fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
@@ -990,17 +1037,6 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
             keyboard(
                 corsair_keyboard(),
                 steps_in(SampleState::KeyboardControlled),
-            ),
-        ),
-        (
-            "keyboard-profiles-all",
-            keyboard(corsair_keyboard(), profile_steps(Vec::new())),
-        ),
-        (
-            "keyboard-profile-delete",
-            keyboard(
-                corsair_keyboard(),
-                profile_steps(vec![ProfileMsg::AskDelete(true)]),
             ),
         ),
         (
@@ -1344,6 +1380,16 @@ fn profile_steps(msgs: Vec<ProfileMsg>) -> Vec<Msg> {
     let key = corsair_keyboard().key;
     let add = std::iter::repeat_n(ProfileMsg::Add, MAX_PROFILES - 1);
     let msgs = add.chain(msgs).map(|msg| Msg::Profile(key, msg));
+    std::iter::once(Msg::ChangeControl(key, ControlChange::Enabled(true)))
+        .chain(msgs)
+        .collect()
+}
+
+/// Returns the steps to a keyboard with `count` profiles, and then `msg`.
+fn few_profiles(count: usize, msg: ProfileMsg) -> Vec<Msg> {
+    let key = corsair_keyboard().key;
+    let add = std::iter::repeat_n(ProfileMsg::Add, count - 1);
+    let msgs = add.chain([msg]).map(|msg| Msg::Profile(key, msg));
     std::iter::once(Msg::ChangeControl(key, ControlChange::Enabled(true)))
         .chain(msgs)
         .collect()

@@ -166,6 +166,15 @@ impl UpdateState {
     }
 }
 
+/// What the menu of the profiles of a keyboard shows while it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileMenu {
+    /// What can be done with the profiles.
+    List,
+    /// The question before the profile in force is deleted.
+    AskDelete,
+}
+
 /// Everything the app shows.
 #[expect(
     clippy::struct_excessive_bools,
@@ -327,8 +336,8 @@ pub struct Model {
     /// How often a keyboard has told whether its pairs are switched on. Keys that were down
     /// before the last time say nothing about it.
     pub pairs_switched: u64,
-    /// The keyboard whose page asks before the profile in force is deleted.
-    pub asks_delete_profile: Option<DeviceKey>,
+    /// The keyboard whose menu of the profiles is open, and what it shows.
+    pub profile_menu: Option<(DeviceKey, ProfileMenu)>,
     /// Checking for and installing an update.
     pub update: UpdateState,
     /// Sample state of the gallery page.
@@ -1144,6 +1153,8 @@ fn change_pending_key_colors(
 /// Opens the explanation of `topic`, or closes it.
 fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
     model.open_help = (model.open_help != Some(topic)).then_some(topic);
+    // Never two popups at once.
+    model.profile_menu = None;
     Effect::None
 }
 
@@ -1152,7 +1163,7 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
 fn close_what_is_open(model: &mut Model) {
     model.effect_filter = EffectFilter::default();
     model.open_help = None;
-    model.asks_delete_profile = None;
+    model.profile_menu = None;
     model.asks_remove_macros = false;
     model.both_arrive = None;
 }
@@ -1547,12 +1558,10 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         model.key_editor = KeyEditor::default();
         model.pair_pick = PairPick::default();
     }
-    // Without the keyboard nothing can be answered.
-    model.asks_delete_profile.take_if(|key| {
-        !views
-            .iter()
-            .any(|view| view.key == *key && view.connection.is_some())
-    });
+    // Without the keyboard or the control over it nothing can be answered.
+    model
+        .profile_menu
+        .take_if(|(key, _)| !can_use_profiles(&views, *key));
     forget_answered_requests(model, &views);
     for view in &views {
         if let Some(Lighting::Static(color)) = keyboard_page::lighting(view) {
@@ -2458,7 +2467,7 @@ pub(crate) fn change_control_by(
         model.key_editor.choose(false);
     }
     if matches!(change, ControlChange::Enabled(_)) {
-        model.asks_delete_profile = None;
+        model.profile_menu = None;
     }
     let before = model.preferences.control_config(device);
     let config = before.clone().with(change.clone());
@@ -2478,6 +2487,14 @@ pub(crate) fn change_control_by(
     Effect::UpdateControl(device, config)
 }
 
+/// Returns whether the profiles of `device` can be used: it is there, and MyGearPanel can
+/// control it, so its page shows them.
+fn can_use_profiles(views: &[DeviceView], device: DeviceKey) -> bool {
+    views
+        .iter()
+        .any(|view| view.key == device && view.connection.is_some() && view.control.is_some())
+}
+
 /// Does what the user wants with the profiles of `device`; saves and notifies
 /// the worker if another one is in force then.
 ///
@@ -2486,21 +2503,40 @@ pub(crate) fn change_control_by(
 fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effect {
     let mut profiles = model.preferences.control_profiles(device);
     let is_selected = is_selected(model, device);
-    if is_selected {
-        let asks =
-            msg == ProfileMsg::AskDelete(true) && profiles.is_enabled() && profiles.can_delete();
-        model.asks_delete_profile = asks.then_some(device);
+    let is_there = can_use_profiles(&model.device_views, device);
+    // Whatever is done with the profiles ends the menu. What it showed is read before.
+    let shown = model.profile_menu.take_if(|(key, _)| *key == device);
+    let opens = match msg {
+        ProfileMsg::Open(true) => Some(ProfileMenu::List),
+        ProfileMsg::AskDelete(true) if profiles.can_delete() => Some(ProfileMenu::AskDelete),
+        _ => None,
+    };
+    if let Some(menu) = opens
+        && is_selected
+        && is_there
+        && profiles.is_enabled()
+    {
+        model.profile_menu = Some((device, menu));
+        // Never two popups at once.
+        model.open_help = None;
+        return Effect::None;
     }
     let is_switched = profiles.is_enabled()
         && match msg {
             ProfileMsg::Choose(index) => profiles.choose(index),
             ProfileMsg::Next => profiles.go_to_next(),
             ProfileMsg::Add => profiles.add(),
-            ProfileMsg::AskDelete(_) => false,
-            // The lines kept for the profile go with it.
-            ProfileMsg::Delete => {
-                let is_deleted = model.preferences.delete_control_profile(device);
-                profiles = model.preferences.control_profiles(device);
+            ProfileMsg::Open(_) | ProfileMsg::AskDelete(_) => false,
+            // Only the answer to the question, about the profile that it named. The
+            // lines kept for the profile go with it.
+            ProfileMsg::Delete(index) => {
+                let is_answer = shown == Some((device, ProfileMenu::AskDelete))
+                    && is_there
+                    && index == profiles.active();
+                let is_deleted = is_answer && model.preferences.delete_control_profile(device);
+                if is_deleted {
+                    profiles = model.preferences.control_profiles(device);
+                }
                 is_deleted
             }
         };

@@ -30,6 +30,7 @@ use crate::keys_page;
 use crate::macro_drafts::can_change_keys;
 use crate::macro_rows::MacroRows;
 use crate::mouse_page;
+use crate::profile_menu::{self, ProfileList};
 use crate::profiles::ControlProfiles;
 use crate::programmed_keys::ProgrammedKeys;
 use crate::snap_tap_page::{self, SnapTapState};
@@ -94,8 +95,19 @@ pub(crate) fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         && let Some(profiles) = profiles_of(model, view)
         && profiles.is_enabled()
     {
-        let asks = model.asks_delete_profile == Some(view.key);
-        head = head.end(keyboard_page::profile_row(view, &profiles, asks, strings));
+        let numbers = 1..=profiles.all().len();
+        let list = ProfileList {
+            names: numbers.map(|number| number.to_string()).collect(),
+            active: profiles.active(),
+        };
+        let open = model.profile_menu.filter(|(key, _)| *key == view.key);
+        head = head.end(profile_menu::view(
+            view.key,
+            &list,
+            open.map(|(_, menu)| menu),
+            view.connection.is_some(),
+            strings,
+        ));
     }
     // The same control of another device is another control: the keyboard focus must not
     // move there.
