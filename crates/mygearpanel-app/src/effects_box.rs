@@ -1,6 +1,6 @@
 //! The lighting effects of a keyboard, at first in at most three rows of tiles, whatever
 //! their number. With more of them a filter and a search stand above, and a button below shows
-//! the rest. The page scrolls then, never the box.
+//! the rest. The page scrolls then, never the box, which would catch the wheel.
 
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Button, Choices, Icon, IconTone, TextField, Tile, TileMap, Tiles};
@@ -22,7 +22,7 @@ const SEARCH_WIDTH: f32 = 320.0;
 /// The longest text to search for, in characters.
 const MAX_TEXT: usize = 24;
 
-/// What drives an effect.
+/// What drives an effect. The filter offers only the groups that the effects have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EffectGroup {
     /// Nothing: it runs by itself or stands still.
@@ -54,7 +54,8 @@ impl EffectGroup {
     }
 }
 
-/// Which effects the box shows.
+/// Which effects the box shows. The app starts it anew when the page, the tab or
+/// the device changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct EffectFilter {
     /// The group they are of; `None` for all.
@@ -103,7 +104,8 @@ pub(crate) struct ShownEffect {
 
 /// The box with the effects of a keyboard.
 pub(crate) struct EffectsBox<'a> {
-    /// The drawing on the tiles; `None` if they have an icon.
+    /// The drawing on the tiles, the whole keyboard, which shows the colors of each
+    /// effect; `None` if they have an icon.
     pub map: Option<TileMap>,
     /// The name of the chosen effect.
     pub chosen: Option<&'static str>,

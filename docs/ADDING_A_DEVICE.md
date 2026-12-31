@@ -376,6 +376,10 @@ them. Check the result with `mygearpanel-cli list` and `mygearpanel-cli get`
 Every device, of any kind, is built like the ones before it. Somebody who knows
 the page of one mouse, headset or keyboard finds their way on the page of the next.
 
+How a page is put together, which element to take for what and the steps for a new
+tab or setting are in [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md). Read it and
+[DESIGN.md](DESIGN.md) before a change of the UI.
+
 - **Start from the finished pages, not from an empty one.** Look at them first:
   `cargo run -p mygearpanel-app -- --sample-devices keyboard --screenshot page.png`,
   other samples in `sample.rs`, all widgets with `--gallery`.
@@ -397,39 +401,10 @@ the page of one mouse, headset or keyboard finds their way on the page of the ne
   "Custom" when active); never hardcode a preset list in the page. Code in the
   app is needed only for a function that no device had before.
 
-Which tabs a page has, and which one shows a setting, is decided in `device_tabs.rs`
-alone. A new setting gets its tab in `tab_of`; no page asks for the kind of a device
-to show a tab.
-
-| The device has | Use |
-|----------------|-----|
-| settings of any kind | a tab that hands its cards over as `TabContent` (`device_page.rs` puts them below the head and the tabs, and says above them why nothing can be changed); `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `steps_row` for a number in steps (a time, for example), `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
-| a battery | the Battery tab, `battery_page.rs` |
-| a polling rate, a sleep time | nothing to build: `device_tab.rs` shows them on the tab "Device" once the driver supports the setting |
-| pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. Its header shows whether the pairs are switched on, from `DeviceEvent::PairsSwitched`. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |
-| a debounce level | nothing to build: `device_tab.rs`; set `Capabilities::debounce_levels` |
-| another setting that belongs to no part of the device | a card in `device_tab.rs`, one place for all kinds of devices |
-| DPI | the DPI card in `mouse_page.rs` |
-| one of a few values of a mouse, such as its surface mode | a card with `setting_choices` in `mouse_page.rs`: on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel |
-| sound, a microphone, an equalizer | the tabs in `headset_page.rs` |
-| a drawing of its keys | `KeyboardLayout` and `FullSizeKeys` in `mygearpanel-core`, shown by `keyboard_map` |
-| light, colors, effects | `lighting_tab` in `keyboard_page.rs`; effects as tiles, each with its explanation, in the `EffectsBox` of `effects_box.rs`: say what drives each effect (`EffectGroup`), the filter offers only the groups there are |
-| a color to choose | `ColorCard` in `color_card.rs`, with a `ColorPlace` for what has the color; say with `HeldKey` if the device may be asked again while a key is held |
-| colors of single keys | `PickingCard`, `views_head`, `picked_head_end` and `common_color` in `part_colors.rs`; they do not know who keeps the colors. `KeysCard` in `blend_card.rs` is the card below the drawing: one color or a blend over the picked keys. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for the view "Colors" of `stored_light_tab` |
-| light effects that the device computes and stores itself | `stored_light_tab` in `stored_light_page.rs`; list them in `StoredEffects` |
-| something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on |
-| other work for keys, macros | `keys_tab` in `keys_page.rs`, which draws a `KeysView` and does not know who keeps the work of the keys; `controlled_keys.rs` makes it for a keyboard that MyGearPanel controls, from `KeyAction` and `Macro` |
-| a macro to show and to replay on the page | `KeyRow::Macro` in `keys_page.rs`, filled with a `MacroLine` (`macro_line.rs`): give it every press with its time, and the name and the place on the drawing of each key. The time line, the "Play" button and the keys that sink come from it. For the corrections give it the press of `KeyEditor::press` with its times (`Macro::press_times`) and the `Pauses`; the page answers with `KeysMsg::ChangePress` and `KeysMsg::SetPauses`. List the ways to play that the keyboard has (`PlayMode`); the page answers with `KeysMsg::SetMode` |
-| macros that the keyboard stores itself | nothing to build: `macro_rows.rs` makes the rows from `StoredKeysSpec::macros` and the worker's `MacrosView`, among them `KeyRow::Stored` (the room and "Save in the keyboard") and `KeyRow::Problem` (what is wrong and the buttons that settle it), and `macro_drafts.rs` does what the user wants. Try every state with `--sample-devices keyboard-stored-macro-...` |
-| keys whose work the keyboard stores itself, also with Fn | the same `keys_tab`; `programmed_keys.rs` makes its `KeysView` for every such keyboard. Set `Capabilities::stored_keys` (`StoredKeysSpec`: the kinds of work, the functions, whether there is a layer with Fn, the fixed keys) and a layout whose parts have the numbers of their USB HID usages, and implement `Device::stored_keys` and `Device::change_key`. A new `KeyboardFunction` needs its name and sign in `work_names.rs` and its place in `shortcut_list.rs` |
-| a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`, and `device_tab.rs` shows it on the last card of the tab "Device". Only read the version, never a unit ID or a serial number |
-| a backup to put back | nothing to build: `restore_card.rs` shows it on the tab "Device" once `Device::can_restore` is true. A new kind of setting needs its sign and its name in `name_of` |
-| profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, and `profile_menu.rs` puts them in the head of the page, from their names alone |
-| a small screen | `oled_tab` in `keyboard_page.rs` |
-
-Some of these serve only one device so far. When yours is the second one and
-something in the way is tied to the first, move it to the shared place in its own
-`refactor:` commit first, then add your device.
+Some elements in [the table](BUILDING_A_PAGE.md#elements) serve only one device so
+far. When yours is the second one and something in the way is tied to the first,
+move it to the shared place in its own `refactor:` commit first, then add your
+device.
 
 ## 12. Check and commit
 
@@ -450,7 +425,8 @@ something in the way is tied to the first, move it to the shared place in its ow
 - [ ] Code follows "Code style (one voice)" in CONTRIBUTING.md
 - [ ] Tested on the real device; nothing firmware-related is sent
 - [ ] `discovery.rs` written and registered in `mygearpanel-devices`
-- [ ] Pages built from the shared elements (step 11); what is new is reusable too
+- [ ] Pages built from the shared elements (step 11,
+      [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md)); what is new is reusable too
 - [ ] [DEVICES.md](DEVICES.md) regenerated
 - [ ] Name added to the table in the main [README.md](../README.md#supported-devices)
 - [ ] `scripts/check.ps1` passes every step

@@ -171,7 +171,7 @@ impl<Msg> Tile<Msg> {
 
     /// Creates a tile with `rows` of spans over its `name`, for what happens one
     /// thing after another. It is as tall as its rows need, and so are the other
-    /// tiles of its row.
+    /// tiles of its row. It never moves.
     pub fn spans(rows: Vec<SpanRow>, name: impl Into<String>) -> Self {
         Self {
             picture: Picture::Spans(rows),

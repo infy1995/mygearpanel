@@ -167,7 +167,8 @@ pub trait Canvas: TextMeasure {
     fn fill_rect(&mut self, rect: Rect, radius: f32, fill: Fill);
 
     /// Fills a rectangle with corners of radius `radius` (0 for sharp) with `colors` that
-    /// pass into each other, at equal distances from one edge to the other.
+    /// pass into each other, at equal distances from one edge to the other. Such colors are
+    /// always one shape, never single squares.
     fn fill_blend(&mut self, rect: Rect, radius: f32, colors: &[Color], way: BlendWay);
 
     /// Draws the outline of a rectangle with corners of radius `radius`.

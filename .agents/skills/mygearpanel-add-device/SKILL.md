@@ -14,7 +14,8 @@ Argument: the name of the device, its `VID:PID`, or an issue number.
    and the driver crates. Tell the owner which step comes next and which steps
    do not apply (step 2 there says when most of them fall away).
 3. Follow the steps in order. Open the sections and example files that a step
-   links to when you reach it; do not work from memory.
+   links to when you reach it; do not work from memory. Before a change of the
+   UI read `docs/BUILDING_A_PAGE.md` and `docs/DESIGN.md`.
 4. At the end go through "Definition of done" and report every line: done, or
    what is missing. Name what was not tried on the real device.
 
