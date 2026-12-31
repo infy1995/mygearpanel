@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use mygearpanel_ui::canvas::{
     BlendWay, Fill, FontFamily, FontWeight, LinearGradient, Stroke, TextAlign, TextStyle,
 };
+use mygearpanel_ui::path::is_shape;
 use mygearpanel_ui::theme::{Color, Glyph};
-use mygearpanel_ui::{Canvas, Point, Rect, Size, TextMeasure};
+use mygearpanel_ui::{Canvas, Placing, Point, Rect, Size, Step, TextMeasure};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
-    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
+    D2D_RECT_F, D2D_SIZE_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
@@ -190,11 +191,11 @@ impl<'a> D2dCanvas<'a> {
         start: Point,
         build: impl FnOnce(&ID2D1GeometrySink),
     ) -> Option<ID2D1PathGeometry> {
-        self.path(start, PathKind::Line, build)
+        self.figure(start, PathKind::Line, build)
     }
 
-    /// Builds a path: starts at `start`, then `build` adds segments.
-    fn path(
+    /// Builds a path of one figure: starts at `start`, then `build` adds segments.
+    fn figure(
         &self,
         start: Point,
         kind: PathKind,
@@ -204,15 +205,22 @@ impl<'a> D2dCanvas<'a> {
             PathKind::Line => (D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN),
             PathKind::Area => (D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED),
         };
+        self.geometry(|sink| {
+            // SAFETY: the sink is open and receives its first figure.
+            unsafe { sink.BeginFigure(vector(start), begin) };
+            build(sink);
+            // SAFETY: closes the figure begun above.
+            unsafe { sink.EndFigure(end) };
+        })
+    }
+
+    /// Builds a path of the figures that `build` begins and ends.
+    fn geometry(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry> {
         // SAFETY: plain object creation.
         let geometry = unsafe { self.factory.CreatePathGeometry() }.ok()?;
         // SAFETY: the geometry is new and not yet opened.
         let sink = unsafe { geometry.Open() }.ok()?;
-        // SAFETY: the sink is open and receives its first figure.
-        unsafe { sink.BeginFigure(vector(start), begin) };
         build(&sink);
-        // SAFETY: closes the figure begun above.
-        unsafe { sink.EndFigure(end) };
         // SAFETY: the sink is open; closing it finishes the geometry.
         unsafe { sink.Close() }.ok()?;
         Some(geometry)
@@ -340,7 +348,7 @@ impl Canvas for D2dCanvas<'_> {
         let start = Point::new(first.x, baseline);
         let mut rest: Vec<Vector2> = points.iter().copied().map(vector).collect();
         rest.push(vector(Point::new(last.x, baseline)));
-        let geometry = self.path(start, PathKind::Area, |sink| {
+        let geometry = self.figure(start, PathKind::Area, |sink| {
             // SAFETY: the sink has an open figure; `rest` outlives the call.
             unsafe { sink.AddLines(&rest) };
         });
@@ -397,6 +405,60 @@ impl Canvas for D2dCanvas<'_> {
             unsafe { sink.AddArc(&raw const segment) };
         });
         if let Some(geometry) = geometry {
+            self.draw_geometry(&geometry, stroke);
+        }
+    }
+
+    fn path(
+        &mut self,
+        steps: &[Step],
+        placing: Placing,
+        fill: Option<Fill>,
+        stroke: Option<Stroke>,
+    ) {
+        if !is_shape(steps) {
+            return;
+        }
+        // The points are scaled and not the target, or the line would get wider too.
+        let place = |x, y| vector(placing.point(x, y));
+        let geometry = self.geometry(|sink| {
+            // Direct2D fills by the even-odd rule unless told otherwise.
+            for (index, step) in steps.iter().enumerate() {
+                match *step {
+                    Step::Move(x, y) => {
+                        if index > 0 {
+                            // SAFETY: the first step began a figure.
+                            unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
+                        }
+                        // SAFETY: the sink is open and the figure before has ended.
+                        unsafe { sink.BeginFigure(place(x, y), D2D1_FIGURE_BEGIN_FILLED) };
+                    }
+                    Step::Line(x, y) => {
+                        // SAFETY: the sink has an open figure.
+                        unsafe { sink.AddLine(place(x, y)) };
+                    }
+                    Step::Curve([x1, y1, x2, y2, x, y]) => {
+                        let segment = D2D1_BEZIER_SEGMENT {
+                            point1: place(x1, y1),
+                            point2: place(x2, y2),
+                            point3: place(x, y),
+                        };
+                        // SAFETY: the sink has an open figure; `segment` outlives the call.
+                        unsafe { sink.AddBezier(&raw const segment) };
+                    }
+                }
+            }
+            // SAFETY: closes the last figure; the first step began one.
+            unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
+        });
+        let Some(geometry) = geometry else {
+            return;
+        };
+        if let Some(brush) = fill.and_then(|fill| self.brush(fill)) {
+            // SAFETY: geometry and brush are live COM objects.
+            unsafe { self.target.FillGeometry(&geometry, &brush, None) };
+        }
+        if let Some(stroke) = stroke {
             self.draw_geometry(&geometry, stroke);
         }
     }
@@ -492,7 +554,126 @@ fn gradient_stops(colors: &[Color]) -> Vec<D2D1_GRADIENT_STOP> {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_ui::Theme;
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory,
+    };
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+        WICBitmapCacheOnLoad,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+
     use super::*;
+    use crate::screenshot::{ComApartment, bitmap_target};
+
+    /// Side of the picture that [`alphas`] draws, in pixels.
+    const SIDE: u16 = 64;
+
+    /// Returns how opaque each pixel is, row by row, of a picture on which `draw` drew.
+    fn alphas(draw: impl FnOnce(&mut D2dCanvas<'_>)) -> Vec<Vec<u8>> {
+        let _com = ComApartment::enter().unwrap();
+        let side = u32::from(SIDE);
+        // SAFETY: creates the in-process WIC factory; COM is initialised above.
+        let wic: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
+                .unwrap();
+        let format = &GUID_WICPixelFormat32bppPBGRA;
+        // SAFETY: the pixel format GUID outlives the call.
+        let bitmap = unsafe { wic.CreateBitmap(side, side, format, WICBitmapCacheOnLoad) }.unwrap();
+        // SAFETY: plain factory creation without options.
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.unwrap();
+        let target = bitmap_target(&factory, &bitmap, 96.0).unwrap();
+        let mut strokes = StrokeStyles::default();
+        let mut text = TextSystem::new(&Theme::dark().fonts).unwrap();
+        // SAFETY: starts drawing on our target; EndDraw below pairs with it.
+        unsafe { target.BeginDraw() };
+        draw(&mut D2dCanvas::new(&target, &factory, &mut strokes, &mut text).unwrap());
+        // SAFETY: pairs with BeginDraw above; no tags wanted.
+        unsafe { target.EndDraw(None, None) }.unwrap();
+        let mut pixels = vec![0; usize::from(SIDE) * usize::from(SIDE) * 4];
+        // SAFETY: the buffer holds the whole picture with this many bytes in a row.
+        unsafe { bitmap.CopyPixels(std::ptr::null(), side * 4, &mut pixels) }.unwrap();
+        let rows = pixels.chunks(usize::from(SIDE) * 4);
+        rows.map(|row| row.iter().skip(3).step_by(4).copied().collect())
+            .collect()
+    }
+
+    /// Returns where a drawing stands with (0, 0) at (`at`, `at`).
+    fn placing(at: f32, scale: f32) -> Placing {
+        Placing {
+            origin: Point::new(at, at),
+            scale,
+            mirrored: false,
+        }
+    }
+
+    /// A square with sides of 10 units.
+    const SQUARE: [Step; 4] = [
+        Step::Move(0.0, 0.0),
+        Step::Line(10.0, 0.0),
+        Step::Line(10.0, 10.0),
+        Step::Line(0.0, 10.0),
+    ];
+
+    #[test]
+    fn path_paints_its_fill_and_leaves_the_outside_alone() {
+        let fill = Some(Fill::Solid(Color::from_hex(0xFF_FF_FF)));
+        // A leaf between two corners of a square, with a square hole.
+        let leaf = [
+            Step::Move(0.0, 0.0),
+            Step::Curve([20.0, 0.0, 40.0, 20.0, 40.0, 40.0]),
+            Step::Curve([20.0, 40.0, 0.0, 20.0, 0.0, 0.0]),
+            Step::Move(15.0, 15.0),
+            Step::Line(25.0, 15.0),
+            Step::Line(25.0, 25.0),
+            Step::Line(15.0, 25.0),
+        ];
+
+        let rows = alphas(|canvas| {
+            canvas.path(&leaf, placing(10.0, 1.0), fill, None);
+            canvas.path(&[], placing(0.0, 1.0), fill, None);
+            canvas.path(&SQUARE[1..], placing(0.0, 1.0), fill, None);
+        });
+
+        assert_eq!(rows[20][20], 255, "inside");
+        assert_eq!(rows[30][30], 0, "in the hole");
+        assert_eq!(rows[15][45], 0, "in a corner of its bounds");
+        assert_eq!(rows[5][5], 0, "outside");
+    }
+
+    #[test]
+    fn path_filled_with_a_gradient_changes_from_end_to_end_and_stays_in_its_shape() {
+        let white = Color::from_hex(0xFF_FF_FF);
+        let fill = Fill::Gradient(LinearGradient {
+            start: Point::new(10.0, 0.0),
+            end: Point::new(50.0, 0.0),
+            from: white,
+            to: white.with_alpha(0),
+        });
+
+        let rows = alphas(|canvas| canvas.path(&SQUARE, placing(10.0, 4.0), Some(fill), None));
+
+        let shares = [12, 30, 47].map(|x| f32::from(rows[30][x]) / 255.0);
+        for (share, expected) in shares.into_iter().zip([0.94, 0.49, 0.06]) {
+            assert!((share - expected).abs() < 0.02, "{shares:?}");
+        }
+        assert_eq!((rows[30][5], rows[5][12]), (0, 0), "outside");
+    }
+
+    #[test]
+    fn outline_of_a_path_keeps_its_width_at_every_scale() {
+        let stroke = Some(Stroke::solid(Color::from_hex(0xFF_FF_FF), 4.0));
+
+        let across = [1.0, 3.0].map(|scale| {
+            let rows = alphas(|canvas| canvas.path(&SQUARE, placing(10.0, scale), None, stroke));
+            rows[15].iter().copied().map(u32::from).sum::<u32>() / 255
+        });
+
+        // The left and the right side, the last one closed by itself.
+        assert_eq!(across, [8, 8]);
+    }
 
     #[test]
     fn point_on_circle_starts_at_top_and_goes_clockwise() {

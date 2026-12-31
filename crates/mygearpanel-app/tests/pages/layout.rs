@@ -111,6 +111,7 @@ impl Ink {
             | DrawCall::Polyline { .. }
             | DrawCall::FillArea { .. }
             | DrawCall::Arc { .. }
+            | DrawCall::Path { .. }
             | DrawCall::PushClip { .. }
             | DrawCall::PopClip => None,
         }
