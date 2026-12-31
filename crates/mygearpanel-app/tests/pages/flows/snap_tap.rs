@@ -1518,6 +1518,34 @@ fn another_tab_gives_up_a_new_pair() {
 }
 
 #[test]
+fn settings_give_up_a_new_pair_and_a_key_that_is_being_chosen() {
+    let through_settings = |app: &mut TestApp| {
+        app.worker(Msg::ShowPage(Page::Settings));
+        app.worker(Msg::ShowPage(Page::Main));
+        app.effects();
+    };
+    let mut app = app_with(&keyboard());
+    app.click(app.strings().new_pair);
+    click_key(&mut app, "F");
+    through_settings(&mut app);
+    assert!(!takes_picks(&app) && app.shows(app.strings().separate_keys));
+
+    let mut app = app_in(
+        LARGE_WINDOW,
+        &devices_in(SampleState::KeyboardKeys)[0],
+        false,
+    );
+    app.worker(Msg::SelectTab(1));
+    app.effects();
+    click_key(&mut app, "Q");
+    app.worker(Msg::Keys(KeysMsg::Choose(true)));
+    through_settings(&mut app);
+    click_key(&mut app, "E");
+    assert!(!app.shows(app.strings().choose_key_hint));
+    assert_eq!(app.effects(), [], "E is picked, not given to Q");
+}
+
+#[test]
 fn pair_stored_in_part_keeps_no_room_for_a_scene() {
     let half = |key, partner| HalfPair { key, partner };
     let broken = keyboard_with(|stored| {
