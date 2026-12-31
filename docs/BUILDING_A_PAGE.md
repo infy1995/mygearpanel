@@ -91,8 +91,8 @@ every tab. Check that the text is true for the new one.
    ([ADDING_A_DEVICE.md](ADDING_A_DEVICE.md)). A setting of a headset is a
    `HeadsetSetting`, and its page is `headset_page.rs`.
 2. Give it its tab in `tab_of` (`device_tabs.rs`).
-3. Build its group. Models in `mouse_page.rs`: `scroll_guard_card` (a switch and
-   a slider), `surface_card` and `lift_off_card` (one of a few values,
+3. Build its group. Models in `mouse_page.rs`: `scroll_guard_group` (a switch and
+   a slider), `surface_group` and `lift_off_group` (one of a few values,
    `setting_choices`). Add it to the list of groups of its tab (`settings` or
    `buttons_tab`); what it needs beyond the `DeviceView` comes through
    `device_page::tab_content`.
@@ -106,12 +106,12 @@ every tab. Check that the text is true for the new one.
    is dropped on a failure (`drop_asked`) and once the device reports it
    (`forget_answered_requests`). A value that a switch turns off is remembered
    for the next time (`Model::scroll_guard_times`). Groups that show
-   `DeviceView::settings` as it is (`surface_card`, `lift_off_card`) have none; a
+   `DeviceView::settings` as it is (`surface_group`, `lift_off_group`) have none; a
    headset setting has it already.
 5. Add its explanation: a `HelpTopic` and `with_help`.
 6. Add its texts to `Strings`, also its name in the message of a failure
    (`failure_text` in `mouse_page.rs`; for a headset `failure_name` in
-   `headset_page.rs` and `name_of` in `restore_card.rs`).
+   `headset_page.rs` and `name_of` in `restore_group.rs`).
 7. A setting that the app saves: the compiler asks in `settings_store.rs` for its
    name (`setting_names`), `value_text` and `parse_value`. Add its case to
    `every_new_setting_survives_a_round_trip` there.
@@ -151,7 +151,7 @@ inside is in its doc comment.
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row`: a control that does not fit beside its name stands below it (`Element::named`) | `setting_rows.rs` |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough. It goes on in a next line only where even the whole width is too narrow, which a page must not come to: all labels must fit the smallest window in every language. `Choices::samples` puts a small smooth picture of colors before each label (ready colors, the direction of a blend, which color of an effect is changed); those wrap. | `mouse_page.rs`, `keys_page.rs`, `blend_card.rs` |
+| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough. It goes on in a next line only where even the whole width is too narrow, which a page must not come to: all labels must fit the smallest window in every language. `Choices::samples` puts a small smooth picture of colors before each label (ready colors, the direction of a blend, which color of an effect is changed); those wrap. | `mouse_page.rs`, `keys_page.rs`, `blend_picker.rs` |
 | a choice whose values need more than one line (the functions of a keyboard), or one in a row that a page puts together by itself (keys held with another one, pairs of keys) | separate `ChoiceButton`s, in an `Element::wrapping_row` where they need more lines: never several troughs, which would look like several settings, and never a `Button` that is primary while chosen | `keys_page.rs` |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label | `keyboard_page.rs` |
 | on or off | `Switch`, for a setting of its own | `mouse_page.rs` |
@@ -159,7 +159,7 @@ inside is in its doc comment.
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name | `keys_page.rs` |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `keys_page.rs` |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the title | `headset_page.rs` |
-| an action | `Button`: one filled primary per group at most, the others secondary | `restore_card.rs` |
+| an action | `Button`: one filled primary per group at most, the others secondary | `restore_group.rs` |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). A text that comes and goes stands last, with room for the longest one | `keyboard_page.rs`, `keys_page.rs` |
 | actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `Glyph::MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`). An item that asks has its question in the menu (`Menu::question`), the one place where the confirming button may lie where the item was | `profile_menu.rs` |
 | a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It takes every letter; Escape or its cross empties it. In an `Element::wrapping_row` with `Length::Fill` it takes the rest of its line, and goes to the next one where it would get narrower than 120 | `effects_box.rs` |
@@ -167,12 +167,12 @@ inside is in its doc comment.
 | what a choice costs, under its control | `warning`: one line with an icon, only while it applies | `setting_rows.rs`, `device_tab.rs` |
 | what kind of thing something is, where a picture helps to find it | `Tiles`: the glyph or a small drawing (`Tile::map`) over a short name; `Tile::spans` for choices that differ in what happens one thing after another. `Tile::help` explains a tile: an "i", or a sign that tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound); all tiles of a group have one or none. | `effects_box.rs`, `snap_tap_page.rs` |
 | more tiles than three rows | `EffectsBox`, made for lighting effects: give it each effect with its explanation, what drives it (`EffectGroup`) and the chosen one. It brings the filter, the search and the button that shows all | `effects_box.rs` |
-| a color of a device | `ColorCard`, with a `ColorPlace` for what has the color and `HeldKey` if the device may be asked again while a key is held. It has the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own, so nothing stands below that last row: a brightness goes between the numbers and the ready colors | `color_card.rs` |
-| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit beside their name | `color_card.rs` |
-| any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag | `color_card.rs` |
-| an exact color as its code, #rrggbb | `HexField` | `color_card.rs` |
-| several colors that pass into each other | `GradientBar`: the blend with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color, and the rows below change it. For keys: `KeysCard`, one color or a blend, with ready themes and directions; a theme or a direction is marked only while the keys show it | `blend_card.rs` |
-| colors of single keys | `Picking` (the drawing, the buttons and the groups of keys), `views_head`, `purpose_text`, `common_color`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for its view in `stored_light_tab`. `KeysCard` colors the picked keys: one color or a blend | `part_colors.rs`, `blend_card.rs`, `stored_light_page.rs`, `crates/mygearpanel-core/src/device.rs` |
+| a color of a device | `ColorPicker`, with a `ColorPlace` for what has the color and `HeldKey` if the device may be asked again while a key is held. It has the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own, so nothing stands below that last row: a brightness goes between the numbers and the ready colors | `color_picker.rs` |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit beside their name | `color_picker.rs` |
+| any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag | `color_picker.rs` |
+| an exact color as its code, #rrggbb | `HexField` | `color_picker.rs` |
+| several colors that pass into each other | `GradientBar`: the blend with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color, and the rows below change it. For keys: `KeysPicker`, one color or a blend, with ready themes and directions; a theme or a direction is marked only while the keys show it | `blend_picker.rs` |
+| colors of single keys | `Picking` (the drawing, the buttons and the groups of keys), `views_head`, `purpose_text`, `common_color`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for its view in `stored_light_tab`. `KeysPicker` colors the picked keys: one color or a blend | `part_colors.rs`, `blend_picker.rs`, `stored_light_page.rs`, `crates/mygearpanel-core/src/device.rs` |
 | light, colors and effects of a keyboard | `lighting_tab`; for effects that the device stores itself `stored_light_tab`, listed in `StoredEffects` | `keyboard_page.rs`, `stored_light_page.rs` |
 | picking parts of a drawing, such as keys | `PartMap`: a click, a dragged frame or the arrow keys pick. A part under the mouse shows it, and is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do. `PartMap::body` puts the parts on the dark body of the device; `MapPart::shorter` says what stands on a key that is too small for its label, `MapPart::titled` the name that shows under the mouse | `keyboard_page.rs`, `programmed_keys.rs` |
 | a drawing of the keys | `KeyboardLayout` and `FullSizeKeys`, shown by `keyboard_map` | `keyboard_page.rs`, `crates/mygearpanel-core/src/keyboard/full_size.rs` |
@@ -192,10 +192,10 @@ inside is in its doc comment.
 | a battery | the Battery tab: nothing to build once the driver declares `Capabilities::battery` | `battery_page.rs` |
 | a polling rate, a sleep time, another setting of no part of the device | the tab "Device", for all kinds. The first two need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates` | `device_tab.rs` |
 | a debounce level | the last group on the tab "Keys", nothing to build: offer the setting and set `Capabilities::debounce_levels`. A keyboard with nothing else about its keys gets the tab for it | `keys_page.rs`, `device_page.rs` |
-| DPI, or one of a few values of a mouse | `dpi_card`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
+| DPI, or one of a few values of a mouse | `dpi_group`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
 | sound, a microphone, an equalizer of a headset | the tabs of the headset. The equalizer offers only the presets of `EqualizerSpec::presets`, in their order, plus "Custom" while it is active | `headset_page.rs` |
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`. Read the version only, never a unit ID or a serial number | `device_tab.rs` |
-| a backup to put back | nothing to build once `Device::can_restore` is true; a new kind of setting needs its sign and name in `name_of` | `restore_card.rs`, `crates/mygearpanel-core/src/device.rs` |
+| a backup to put back | nothing to build once `Device::can_restore` is true; a new kind of setting needs its sign and name in `name_of` | `restore_group.rs`, `crates/mygearpanel-core/src/device.rs` |
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
 | pages of one device | `Tabs`, hidden below two, on top of the panel of `Element::workbench` | `device_page.rs` |
 | what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by the other pages | `device_page.rs`, `app.rs` |

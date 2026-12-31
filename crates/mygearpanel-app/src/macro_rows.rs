@@ -144,7 +144,7 @@ impl<'a> MacroRows<'a> {
         }
     }
 
-    /// Returns what the card shows in place of all else, for every key: a change broke off,
+    /// Returns what the group shows in place of all else, for every key: a change broke off,
     /// and no key can be changed until that is settled.
     pub fn problem_of_all(&self) -> Option<Problem> {
         let is_removing = self.request == Some(MacroRequest::RemoveAll);

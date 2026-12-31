@@ -1,4 +1,4 @@
-//! The card that chooses one color: a field with a strip, the color as numbers
+//! The picker that chooses one color: a field with a strip, the color as numbers
 //! and ready colors. Every page that asks for a color shows this one.
 //!
 //! While the user drags, only the pictures of the color follow ([`ColorPick`]). The
@@ -35,7 +35,7 @@ const PRESETS: [RgbColor; 8] = [
 /// The color of a light that is off.
 pub(crate) const BLACK: RgbColor = RgbColor::new(0, 0, 0);
 
-/// Tells whether the card offers `color` by itself: a ready color, or the one
+/// Tells whether the picker offers `color` by itself: a ready color, or the one
 /// for no light.
 pub(crate) fn is_ready_color(color: RgbColor) -> bool {
     color == BLACK || PRESETS.contains(&color)
@@ -44,7 +44,7 @@ pub(crate) fn is_ready_color(color: RgbColor) -> bool {
 /// The names of the parts of a color, the same in every language.
 const CHANNELS: [&str; 3] = ["R", "G", "B"];
 
-/// What a color is for. The card has it as its key, so a drag ends when the card
+/// What a color is for. The picker has it as its key, so a drag ends when the picker
 /// is for something else.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ColorTarget {
@@ -59,7 +59,7 @@ pub struct ColorTarget {
 pub enum ColorPlace {
     /// These parts of a keyboard that MyGearPanel controls, or all of them if
     /// there are none, in the profile with this number.
-    /// Every control of the card has a copy, so they are shared.
+    /// Every control of the picker has a copy, so they are shared.
     Parts(usize, Arc<BTreeSet<PartId>>),
     /// The first (0) or second color of the lighting effect of such a keyboard, in
     /// the profile with this number.
@@ -110,7 +110,7 @@ pub enum Picked {
 pub(crate) struct CurrentColor {
     /// The chosen color; `None` if there are several or nobody knows it.
     pub selected: Option<RgbColor>,
-    /// The color that the card starts from.
+    /// The color that the picker starts from.
     pub start: RgbColor,
 }
 
@@ -124,7 +124,7 @@ impl CurrentColor {
     }
 }
 
-/// Where the user is on the card for a color.
+/// Where the user is on the picker for a color.
 ///
 /// The hue of black and the like is only known here, so it stays after the color
 /// was sent.
@@ -153,7 +153,7 @@ impl ColorPick {
         self.target == *target
     }
 
-    /// Follows the user to `picked` on a card that starts from `start`. Returns the
+    /// Follows the user to `picked` on a picker that starts from `start`. Returns the
     /// color to send, if the user is done with it.
     pub(crate) fn follow(
         &mut self,
@@ -200,7 +200,7 @@ impl ColorPick {
     }
 }
 
-/// Returns the color at `hsv` for a card whose ring stands at `at` for the color
+/// Returns the color at `hsv` for a picker whose ring stands at `at` for the color
 /// `start`: many colors have their ring there, so `start` stays as it is.
 fn color_at(hsv: Hsv, at: Hsv, start: RgbColor) -> RgbColor {
     if hsv == at { start } else { rgb(hsv.color()) }
@@ -211,16 +211,16 @@ const fn rgb(color: Color) -> RgbColor {
     RgbColor::new(color.r, color.g, color.b)
 }
 
-/// The card for the color of one target.
+/// The picker for the color of one target.
 #[derive(Debug, Clone)]
-pub(crate) struct ColorCard<'a> {
+pub(crate) struct ColorPicker<'a> {
     /// What the color is for.
     pub target: ColorTarget,
     /// The color it has.
     pub current: CurrentColor,
     /// The colors used last, newest first, on all devices.
     pub last_colors: &'a [RgbColor],
-    /// Where the user is on a card, maybe on another one.
+    /// Where the user is on a picker, maybe on another one.
     pub pick: Option<&'a ColorPick>,
     /// Whether the color can be changed now.
     pub enabled: bool,
@@ -231,7 +231,7 @@ pub(crate) struct ColorCard<'a> {
     pub from_key: Option<bool>,
 }
 
-impl ColorCard<'_> {
+impl ColorPicker<'_> {
     /// Returns the color to show for the target while the user drags.
     pub fn preview(&self) -> Option<RgbColor> {
         self.pick?.preview(&self.target, self.current.start)
@@ -388,15 +388,15 @@ impl ColorCard<'_> {
         rows
     }
 
-    /// Returns all rows of the card.
+    /// Returns all rows of the picker.
     pub fn rows(&self, strings: &Strings) -> Vec<Element<Msg>> {
         let mut rows = vec![self.picker(strings)];
         rows.extend(self.swatches(strings));
         rows
     }
 
-    /// Returns all rows of the card, with the row for the `brightness` if there is one. It
-    /// stands above the ready colors, as the card grows with the
+    /// Returns all rows of the picker, with the row for the `brightness` if there is one. It
+    /// stands above the ready colors, as the picker grows with the
     /// first color used last.
     pub fn groups(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
         let mut rows = vec![self.picker(strings)];

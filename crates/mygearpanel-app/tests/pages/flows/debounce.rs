@@ -79,7 +79,7 @@ fn debounce_is_sent_once_and_goes_back_when_it_failed() {
         reason: FailureReason::TimedOut,
     }));
     assert_eq!(shown(&app), None);
-    // The message about it moved the card.
+    // The message about it moved the group.
     let (second, fourth) = (bar(&app, 2), bar(&app, 4));
     app.click_at(second);
     assert_eq!(app.effects(), [], "the old level is back");

@@ -70,19 +70,19 @@ pub(crate) struct KeysView {
     pub marked: BTreeSet<PartId>,
     /// What the drawing is for and how to use it.
     pub help: String,
-    /// What the card says while nothing is picked.
+    /// What the group says while nothing is picked.
     pub nothing_picked: NothingPicked,
     /// What is told of the picked part: that of [`KeyEditor::part`], which is
-    /// filled on the drawing. Both must be the same part, or the card would change
+    /// filled on the drawing. Both must be the same part, or the group would change
     /// another key than the one that looks picked.
     pub picked: Option<PickedKey>,
-    /// What the card shows in place of all that, for every key: nothing can be chosen
+    /// What the group shows in place of all that, for every key: nothing can be chosen
     /// before it is settled.
     pub problem: Option<Problem>,
 }
 
 impl KeysView {
-    /// Returns the macro of the picked part and the number of its replay, while the card
+    /// Returns the macro of the picked part and the number of its replay, while the group
     /// shows it.
     fn macro_line(&self) -> Option<(&MacroLine, Option<u64>)> {
         let picked = self.picked.iter().filter(|_| self.problem.is_none());
@@ -134,10 +134,10 @@ impl KeyFace {
     }
 }
 
-/// What the card shows while nothing is picked.
+/// What the group shows while nothing is picked.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NothingPicked {
-    /// What can be picked. While nothing can be, the card says so in its place.
+    /// What can be picked. While nothing can be, the group says so in its place.
     Hint(&'static str),
     /// Why there is nothing to pick.
     Line(&'static str),
@@ -352,11 +352,11 @@ pub(crate) fn keys_tab(
     TabContent {
         drawing: Some(page.drawing()),
         replay,
-        ..TabContent::new(layers.into_iter().chain([page.key_card()]))
+        ..TabContent::new(layers.into_iter().chain([page.key_group()]))
     }
 }
 
-/// Everything the cards of the tab are made from.
+/// Everything the groups of the tab are made from.
 #[derive(Clone, Copy)]
 struct KeysPage<'a> {
     layout: &'static KeyboardLayout,
@@ -429,16 +429,16 @@ impl KeysPage<'_> {
     }
 
     /// Returns the group with what the picked part does.
-    fn key_card(&self) -> Element<Msg> {
+    fn key_group(&self) -> Element<Msg> {
         let shown = match (&self.keys.problem, &self.keys.picked) {
             (Some(problem), _) => problem_lines(problem),
-            (None, Some(picked)) => self.card_body(self.title_row(picked), &picked.rows),
+            (None, Some(picked)) => self.group_body(self.title_row(picked), &picked.rows),
             (None, None) => return self.nothing_picked(),
         };
         Group::new().child(shown).into()
     }
 
-    fn card_body(&self, title: Element<Msg>, rows: &[KeyRow]) -> Element<Msg> {
+    fn group_body(&self, title: Element<Msg>, rows: &[KeyRow]) -> Element<Msg> {
         let mut all = vec![title];
         all.extend(rows.iter().flat_map(|row| self.elements_of(row)));
         Element::column(all).spacing(Space::M)
@@ -515,7 +515,7 @@ impl KeysPage<'_> {
             })
         });
         row.extend(sign.map(Element::from));
-        let work = Label::new(picked.work.as_str()).role(TextRole::CardTitle);
+        let work = Label::new(picked.work.as_str()).role(TextRole::Heading);
         row.push(Element::from(work).width(Length::Fill));
         if self.keys.layer.is_none() {
             row.push(self.help_button());
@@ -1001,7 +1001,7 @@ pub(crate) fn debounce_group(
 fn problem_lines(problem: &Problem) -> Element<Msg> {
     let title = titled_row(vec![
         Icon::new(Glyph::WARNING).tone(IconTone::Warning).into(),
-        Label::new(problem.title).role(TextRole::CardTitle).into(),
+        Label::new(problem.title).role(TextRole::Heading).into(),
     ]);
     // The text of the question is shorter, but its buttons stay on the same line.
     let texts = problem.texts.iter().map(|text| Label::new(*text).into());
@@ -1095,7 +1095,7 @@ mod tests {
     use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Rect, Size};
 
     use super::*;
-    use crate::blend_card::BlendEdit;
+    use crate::blend_picker::BlendEdit;
     use crate::control::ControlChange;
     use crate::gradient::Gradient;
     use crate::keyboard_macros::FUNCTIONS;

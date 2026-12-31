@@ -10,7 +10,7 @@ use mygearpanel_core::{
     KeyColors, KeyboardLayout, LightFrame, PartId, RgbColor, Setting, StoredLight,
 };
 
-use crate::color_card::BLACK;
+use crate::color_picker::BLACK;
 use crate::part_colors::common_color;
 use crate::stored_light_page::shows_key_colors;
 

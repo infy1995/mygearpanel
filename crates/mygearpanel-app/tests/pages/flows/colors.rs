@@ -1,7 +1,7 @@
 //! Choosing a color on every page that has one: the drawing follows a drag, and the
 //! device gets one change at its end.
 
-use mygearpanel_app::color_card::ColorTarget;
+use mygearpanel_app::color_picker::ColorTarget;
 use mygearpanel_app::selection::DrawingMsg;
 use mygearpanel_ui::canvas::Fill;
 use mygearpanel_ui::widget::{MapPick, Picking};
@@ -239,9 +239,9 @@ fn sent(app: &mut TestApp) -> Option<RgbColor> {
 /// Returns every message that a control which is no field or strip can send now.
 fn offered(app: &TestApp) -> Vec<Msg> {
     let root = app.program.root();
-    let of_the_card = [field(app), strip(app)];
+    let of_the_picker = [field(app), strip(app)];
     let ids = root.clickable_ids().into_iter();
-    let ids = ids.filter(|id| !of_the_card.contains(id));
+    let ids = ids.filter(|id| !of_the_picker.contains(id));
     let sent = ids.flat_map(|id| {
         let steps = [Adjust::Step(1), Adjust::Step(-1)].map(|step| root.adjustment(id, step));
         root.message(id)
@@ -490,7 +490,7 @@ fn color_of_the_first_of_several_keys_is_sent_for_all() {
     app.effects();
     assert!(app.shows("#1ec8fe") && !is_marked(&app));
 
-    // A click on the ring: the color there is the one the card starts from.
+    // A click on the ring: the color there is the one the picker starts from.
     let middle = ring_center(&app);
     app.click_at(middle);
 
@@ -691,7 +691,7 @@ fn held_arrow_is_taken_back_at_once() {
 }
 
 #[test]
-fn each_color_of_an_effect_is_chosen_on_the_same_card() {
+fn each_color_of_an_effect_is_chosen_in_the_same_picker() {
     let mut app = Place::Effect("gradient").app();
     app.worker(effects_box::show_all(true));
     let strings = app.strings();
@@ -768,10 +768,10 @@ fn rings_have_room_around_the_field_and_the_strip() {
                 .inset(-9.0, -9.0);
             let others = root.clickable_ids().into_iter().map(rect);
             for other in others.filter(|&other| other != field && other != strip) {
-                let is_card = other.height > field.height;
+                let is_picker = other.height > field.height;
                 let covered = around.intersection(other);
                 assert!(
-                    is_card || covered.is_none_or(|part| part.width <= 0.0 || part.height <= 0.0),
+                    is_picker || covered.is_none_or(|part| part.width <= 0.0 || part.height <= 0.0),
                     "{place:?}, {window:?}: {other:?} at {around:?}"
                 );
             }
@@ -1029,7 +1029,7 @@ fn color_used_last_is_offered_on_every_page_and_saved() {
 }
 
 #[test]
-fn color_card_ends_with_the_colors_used_last() {
+fn color_picker_ends_with_the_colors_used_last() {
     for place in PLACES {
         let mut app = place.app();
         app.click_at(hue(&app, 240.0));

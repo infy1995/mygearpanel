@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use mygearpanel_app::blend_card::KeysFill;
+use mygearpanel_app::blend_picker::KeysFill;
 use mygearpanel_app::gradient::{Gradient, GradientDirection, GradientTheme};
 use mygearpanel_app::selection::DrawingMsg;
 use mygearpanel_ui::widget::MapPick;
@@ -35,7 +35,7 @@ fn app(is_controlled: bool) -> TestApp {
     app
 }
 
-/// Starts it with the blend chosen on the card.
+/// Starts it with the blend chosen on the picker.
 fn app_with_blend(is_controlled: bool) -> TestApp {
     let mut app = app(is_controlled);
     let blend = app.strings().blend;
@@ -212,7 +212,7 @@ fn chosen_color_of_the_blend_is_changed_on_the_field() {
         let last = point_on(&app, bar(&app), 1.0, 0.5);
         app.click_at(last);
         assert_eq!(app.effects(), [], "choosing it changes nothing");
-        assert!(app.shows("#6e28c8"), "the card shows the chosen color");
+        assert!(app.shows("#6e28c8"), "the picker shows the chosen color");
 
         let blue = point_on(&app, field(&app), 240.0 / 359.0, 1.0);
         let before = drawn(&app);

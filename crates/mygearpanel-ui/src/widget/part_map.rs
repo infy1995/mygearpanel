@@ -985,7 +985,7 @@ impl PartMap {
             canvas.fill_rect(rect, radius, Fill::Solid(light));
         } else {
             // The label itself is the light, e.g. a logo.
-            // A map without a body stands on a card.
+            // A map without a body stands on the panel.
             let ground = if self.margin > 0.0 {
                 colors.drawing_ground
             } else {

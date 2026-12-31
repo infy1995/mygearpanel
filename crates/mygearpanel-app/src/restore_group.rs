@@ -1,4 +1,4 @@
-//! The card "Backup of the settings", the same for every device whose driver can put its
+//! The group "Backup of the settings", the same for every device whose driver can put its
 //! backup back.
 //!
 //! The parts of the backup keep their places from the first look until all are back; only
@@ -91,21 +91,21 @@ impl PartState {
     }
 }
 
-/// A place in the card, for a part or for those that belong together.
+/// A place in the group, for a part or for those that belong together.
 struct Place {
     glyph: Glyph,
     name: &'static str,
     state: PartState,
 }
 
-/// Returns the card about the backup of `view`; `None` if it has nothing to put back.
-pub(crate) fn restore_card(
+/// Returns the group about the backup of `view`; `None` if it has nothing to put back.
+pub(crate) fn restore_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
     let restore = view.restore.as_ref()?;
-    let card = Group::new()
+    let group = Group::new()
         .title(strings.backup)
         .child(match &restore.backup {
             BackupState::Missing => muted(strings.backup_none),
@@ -124,10 +124,10 @@ pub(crate) fn restore_card(
         text.push(' ');
         text.push_str(strings.backup_help_macros);
     }
-    Some(with_help(card, HelpTopic::Backup, text, help).into())
+    Some(with_help(group, HelpTopic::Backup, text, help).into())
 }
 
-/// Returns what the card shows of a backup with `parts` that was saved `at` that time, with
+/// Returns what the group shows of a backup with `parts` that was saved `at` that time, with
 /// a word about an earlier `damaged` one.
 fn saved(
     view: &DeviceView,

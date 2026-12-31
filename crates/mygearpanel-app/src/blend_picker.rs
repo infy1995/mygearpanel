@@ -1,4 +1,4 @@
-//! The card for the colors of the picked keys, or of all: one color, or a blend of
+//! The picker for the colors of the picked keys, or of all: one color, or a blend of
 //! several ([`Gradient`]).
 //!
 //! Every keyboard whose keys have colors of their own shows it, whoever keeps the
@@ -14,7 +14,7 @@ use mygearpanel_ui::widget::{BarChange, Button, Choices, GradientBar, GradientSt
 use mygearpanel_ui::{Color, Element, Length, Space};
 
 use crate::app::{self, Effect, Model, Msg};
-use crate::color_card::{ColorCard, ColorPlace, ColorTarget, CurrentColor};
+use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
@@ -51,7 +51,7 @@ pub enum BlendChange {
     Remove,
 }
 
-/// What the user does on the card.
+/// What the user does on the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FillMsg {
     /// Fill the keys with one color or a blend. That alone changes no color.
@@ -67,10 +67,10 @@ pub enum FillMsg {
     },
 }
 
-/// Where the user is on the card.
+/// Where the user is on the picker.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlendEdit {
-    /// What the card shows, once that is decided: it then stays, whatever happens to
+    /// What the picker shows, once that is decided: it then stays, whatever happens to
     /// the colors of the keys. Before, it is what the keyboard shows.
     pub fill: Option<KeysFill>,
     /// The number of the chosen color of the blend.
@@ -225,11 +225,11 @@ impl BlendShown {
     }
 }
 
-/// The card for the colors of the picked keys.
+/// The picker for the colors of the picked keys.
 #[derive(Debug, Clone)]
-pub(crate) struct KeysCard<'a> {
-    /// The card for one color of these keys.
-    pub one_color: ColorCard<'a>,
+pub(crate) struct KeysPicker<'a> {
+    /// The picker for one color of these keys.
+    pub one_color: ColorPicker<'a>,
     /// The blend used last.
     pub gradient: &'a Gradient,
     /// Where the user is on the blend.
@@ -238,8 +238,8 @@ pub(crate) struct KeysCard<'a> {
     pub shown: BlendShown,
 }
 
-impl<'a> KeysCard<'a> {
-    /// Returns what the card shows.
+impl<'a> KeysPicker<'a> {
+    /// Returns what the picker shows.
     pub fn fill(&self) -> KeysFill {
         self.edit.fill.unwrap_or(if self.shown.everywhere {
             KeysFill::Blend
@@ -248,12 +248,12 @@ impl<'a> KeysCard<'a> {
         })
     }
 
-    /// Returns the card for the chosen color of the blend.
-    fn chosen_card(&self) -> ColorCard<'a> {
+    /// Returns the picker for the chosen color of the blend.
+    fn chosen_picker(&self) -> ColorPicker<'a> {
         let chosen = self.edit.chosen_of(self.gradient);
         let color = self.gradient.stops()[chosen].1;
         let keys = Arc::new(self.one_color.target.place.clone());
-        ColorCard {
+        ColorPicker {
             target: ColorTarget {
                 device: self.one_color.target.device,
                 place: ColorPlace::Blend(keys, chosen),
@@ -267,7 +267,7 @@ impl<'a> KeysCard<'a> {
     /// chosen; `None` without a drag.
     fn dragged(&self) -> Option<(Gradient, usize)> {
         let chosen = self.edit.chosen_of(self.gradient);
-        if let Some(color) = self.chosen_card().preview() {
+        if let Some(color) = self.chosen_picker().preview() {
             return Some((self.gradient.clone().recolored(chosen, color), chosen));
         }
         let change = BlendChange::Bar(self.edit.dragged?);
@@ -314,7 +314,7 @@ impl<'a> KeysCard<'a> {
         })
     }
 
-    /// Returns the rows of the card, with the row for the `brightness` if there is one.
+    /// Returns the rows of the picker, with the row for the `brightness` if there is one.
     pub fn view(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
         let fill = self.fill();
         let fills = [
@@ -341,7 +341,7 @@ impl<'a> KeysCard<'a> {
             // On every keyboard: a held key would add all colors there can be.
             Element::from(button).once_per_press()
         };
-        let chosen_card = self.chosen_card();
+        let chosen_picker = self.chosen_picker();
         let buttons = titled_row(vec![
             button(strings.blend_add, BlendChange::Add),
             // With two colors left it is off, and the one before it is not.
@@ -355,7 +355,7 @@ impl<'a> KeysCard<'a> {
             named_row(strings.themes, self.themes(strings)),
             named_row(strings.effect_direction, self.directions(strings)),
             bar.spacing(Space::S),
-            chosen_card.groups(brightness, strings),
+            chosen_picker.groups(brightness, strings),
         ];
         Element::column(rows)
             .key(&self.one_color.target)

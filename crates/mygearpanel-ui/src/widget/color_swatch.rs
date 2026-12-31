@@ -14,12 +14,12 @@ const DISABLED_ALPHA: u8 = 0x55;
 /// drawn over the swatch color instead of a light one.
 const LIGHT_LUMA_THRESHOLD: u32 = 128_000;
 
-/// Contrast against a card below which a color needs an outline to be seen.
+/// Contrast against the panel below which a color needs an outline to be seen.
 const HIDDEN_CONTRAST: f32 = 1.5;
 
 /// A clickable square tile showing a [`Color`], e.g. a lighting preset.
 ///
-/// A color that a card would hide, such as black, has an outline that is seen.
+/// A color that the panel would hide, such as black, has an outline that is seen.
 /// A selected swatch draws a check mark and has a ring around it, for which it gets a
 /// little smaller: so a white one shows that too, no neighbor is covered, and the ring of
 /// the focus lies outside. A swatch without

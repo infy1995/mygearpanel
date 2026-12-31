@@ -11,7 +11,7 @@ use mygearpanel_app::app::{
 };
 use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::charged::ChargeNotice;
-use mygearpanel_app::color_card::{ColorPlace, Picked};
+use mygearpanel_app::color_picker::{ColorPlace, Picked};
 use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
@@ -172,7 +172,7 @@ impl TestApp {
             } if rect.contains(place.center()) => Some(*color),
             _ => None,
         });
-        fill.expect("a card at least")
+        fill.expect("a group at least")
     }
 
     /// Returns the elements under the centre of a painted `text`, each once,
@@ -198,7 +198,7 @@ impl TestApp {
         found
     }
 
-    /// Tells whether the card of the picked key says that `name` does `work`:
+    /// Tells whether the group of the picked key says that `name` does `work`:
     /// the two texts of its first line.
     fn says(&self, name: &str, work: &str) -> bool {
         let texts = self.texts();
@@ -840,7 +840,7 @@ fn polling_rate_and_lift_off_are_sent() {
 }
 
 #[test]
-fn mouse_cards_follow_the_supported_settings() {
+fn mouse_groups_follow_the_supported_settings() {
     let without = |kind: SettingKind| {
         let mut view = mouse();
         view.supported.retain(|&supported| supported != kind);
@@ -1102,7 +1102,7 @@ fn failure_shows_without_devices_too_but_not_in_the_settings() {
     app.worker(Msg::ShowPage(Page::Main));
     app.worker(Msg::DevicesChanged(Vec::new()));
 
-    // The device left, so each message has its own button above the card.
+    // The device left, so each message has its own button above the group.
     assert_eq!(app.clickables(dismiss).len(), 2);
 }
 
@@ -2470,7 +2470,7 @@ fn app_with_macro() -> (TestApp, DeviceKey) {
 #[test]
 fn keyboard_macro_is_recorded_and_plays_as_chosen() {
     let (mut app, key) = app_with_macro();
-    // The whole card is in view.
+    // The whole group is in view.
     app.program.resize(LARGE_WINDOW, &mut app.canvas);
     let strings = app.strings();
     let caps_lock = PartId(57);
@@ -3120,7 +3120,7 @@ fn keyboard_brightness_follows_a_held_arrow_key() {
 }
 
 #[test]
-fn keyboard_sleep_card_keeps_its_height_when_it_is_switched() {
+fn keyboard_sleep_group_keeps_its_height_when_it_is_switched() {
     for window in WINDOWS {
         for language in Language::ALL {
             let height = |time| {
@@ -4553,7 +4553,7 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
 
-    // Uncontrolled: take-over card plus onboard/static lighting below it.
+    // Uncontrolled: take-over group plus onboard/static lighting below it.
     assert!(app.shows(strings.keyboard_in_control));
     assert!(app.shows(strings.take_control));
     assert!(app.shows(strings.lighting_onboard));
@@ -4561,7 +4561,7 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     assert!(!app.shows(strings.keys));
     assert!(app.shows(strings.display));
     assert!(app.shows(strings.device));
-    // "The keyboard controls itself." appears only once (in the take-over card).
+    // "The keyboard controls itself." appears only once (in the take-over group).
     let in_control_count = app
         .texts()
         .into_iter()
@@ -4569,7 +4569,7 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
         .count();
     assert_eq!(in_control_count, 1);
 
-    // Control help on take-over card uses the lights-only text.
+    // Control help on take-over group uses the lights-only text.
     app.worker(Msg::ToggleHelp(HelpTopic::Control));
     assert!(app.shows(strings.controlled_by_lights_hint));
     assert!(!app.shows(strings.controlled_by_hint));
@@ -4631,7 +4631,7 @@ fn head_of_a_headset_with_a_low_battery_and_a_muted_microphone_shows_both_badges
         app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
         let strings = app.strings();
         let low = (strings.low_battery_badge)(percent);
-        // The one beside the name; the card of the microphone has one of its own.
+        // The one beside the name; the group of the microphone has one of its own.
         let place = |app: &TestApp, text: &str| {
             app.painted().calls().iter().find_map(|call| match call {
                 DrawCall::Text {

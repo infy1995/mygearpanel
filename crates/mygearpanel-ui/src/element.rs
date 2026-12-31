@@ -1193,7 +1193,7 @@ impl<Msg> Element<Msg> {
     /// again after a rebuild, wherever it moved.
     ///
     /// Keys only have to differ inside the nearest element around them that
-    /// has a key itself: two cards can hold a slider with the same key. When
+    /// has a key itself: two groups can hold a slider with the same key. When
     /// no element has the same keys any more, or the focused one had none,
     /// nothing has the focus. Widgets use their label; give a key where that
     /// is not enough, e.g. to the part of a page that shows one device. A

@@ -8,7 +8,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::hsv::Hsv;
 use crate::theme::{Color, Theme};
 
-/// Opacity of the card color over a disabled field or strip.
+/// Opacity of the surface color over a disabled field or strip.
 const DIMMING: u8 = 0xaa;
 
 /// How a color is being chosen, see [`ColorField::on_pick`].
@@ -59,7 +59,7 @@ pub(super) type OnPick<Msg> = Rc<dyn Fn(Hsv, Picking) -> Msg>;
 /// with a [`ColorStrip`](crate::widget::ColorStrip). A field without
 /// [`ColorField::on_pick`] only shows its color; a disabled one is dimmed too.
 ///
-/// Give the card around it a [key](Element::key) that names what it colors,
+/// Give the group around it a [key](Element::key) that names what it colors,
 /// so a drag ends when that changes.
 pub struct ColorField<Msg> {
     face: Face,
@@ -175,7 +175,7 @@ pub(super) fn percent(number: u16) -> u8 {
 }
 
 /// Paints the ring around the chosen color, filled with `fill`: white with a
-/// dark edge, so it is seen on every color. The fill keeps the card from
+/// dark edge, so it is seen on every color. The fill keeps the ground from
 /// showing through where the ring reaches over an edge.
 pub(super) fn paint_ring(
     center: Point,
@@ -402,7 +402,7 @@ mod tests {
     fn color_field_first_and_last_dip_are_the_ends_of_hue_and_saturation() {
         // The mouse tells whole pixels, the last one a pixel before the end.
         let bottom = height() - 1.0;
-        // As narrow as in a card, and wider.
+        // As narrow as in a group, and wider.
         for width in [260.0, 359.0, 900.0] {
             let right = width - 1.0;
 

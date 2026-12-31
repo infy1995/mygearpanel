@@ -9,7 +9,7 @@ use mygearpanel_core::{KeyboardLayout, PartId, RgbColor};
 use mygearpanel_ui::widget::{MapPick, Picking};
 
 use crate::app::{self, DeviceTab, Effect, Model, Page};
-use crate::color_card::{ColorPlace, ColorTarget, Picked};
+use crate::color_picker::{ColorPlace, ColorTarget, Picked};
 use crate::keyboard_page::LightsView;
 use crate::selection::DrawingMsg;
 use crate::stored_light_page::{has_colors_in_view, key_colors_layout};

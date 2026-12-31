@@ -2,8 +2,8 @@
 //! settings that belong to no part of it, its backup, and how it is connected, where its
 //! settings are kept and the version of its firmware.
 //!
-//! Only the last card is always there, every other one when the device declares it. A new
-//! setting of the device itself gets its card here and its tab in
+//! Only the last group is always there, every other one when the device declares it. A new
+//! setting of the device itself gets its group here and its tab in
 //! [`device_tabs`](crate::device_tabs).
 
 use mygearpanel_core::{DeviceKind, FirmwarePart, HeadsetSetting, Setting, SettingKind, SleepTime};
@@ -17,7 +17,7 @@ use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::headset_page;
 use crate::keyboard_page::control_hint;
-use crate::restore_card::restore_card;
+use crate::restore_group::restore_group;
 use crate::setting_rows::{NumberSteps, muted, named_row, steps_row, warning, with_help};
 use crate::settings_store::DeviceKey;
 
@@ -59,22 +59,22 @@ pub(crate) fn device_tab(
     let own = [
         state
             .is_controlled
-            .map(|is_on| control_card(view, is_on, help, strings)),
-        polling_rate_card(view, enabled, help, strings),
+            .map(|is_on| control_group(view, is_on, help, strings)),
+        polling_rate_group(view, enabled, help, strings),
         state
             .sleep
-            .map(|sleep| sleep_card(view, sleep, enabled, help, strings)),
+            .map(|sleep| sleep_group(view, sleep, enabled, help, strings)),
     ];
-    let headset = headset_page::device_cards(view, state.headset, help, strings);
-    let backup = restore_card(view, help, strings);
+    let headset = headset_page::device_groups(view, state.headset, help, strings);
+    let backup = restore_group(view, help, strings);
     let is_controlled = state.is_controlled == Some(true);
-    let firmware = firmware_card(view, state.connection, is_controlled, strings);
-    let cards = own.into_iter().flatten().chain(headset).chain(backup);
-    TabContent::new(cards.chain([firmware]))
+    let firmware = firmware_group(view, state.connection, is_controlled, strings);
+    let groups = own.into_iter().flatten().chain(headset).chain(backup);
+    TabContent::new(groups.chain([firmware]))
 }
 
-/// Returns the card that says who controls the keyboard `view`.
-fn control_card(
+/// Returns the group that says who controls the keyboard `view`.
+fn control_group(
     view: &DeviceView,
     is_controlled: bool,
     help: Option<HelpTopic>,
@@ -92,14 +92,14 @@ fn control_card(
     });
     let choices =
         Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
-    let card = Group::new().title(strings.controlled_by).child(choices);
-    with_help(card, HelpTopic::Control, control_hint(view, strings), help).into()
+    let group = Group::new().title(strings.controlled_by).child(choices);
+    with_help(group, HelpTopic::Control, control_hint(view, strings), help).into()
 }
 
-/// Returns the polling rate card with the rates the device reported for the
+/// Returns the polling rate group with the rates the device reported for the
 /// connection it uses, or used last. While a high rate is chosen, a warning
 /// says what it costs.
-fn polling_rate_card(
+fn polling_rate_group(
     view: &DeviceView,
     enabled: bool,
     help: Option<HelpTopic>,
@@ -124,11 +124,11 @@ fn polling_rate_card(
             Msg::ApplySetting(key, Setting::PollingRate(rate)),
         )
     });
-    let mut card = Group::new()
+    let mut group = Group::new()
         .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
         .child(Choices::new(options, selected).enabled(enabled));
     if current.is_some_and(|rate| rate.as_hz() >= HIGH_RATE_HZ) {
-        card = card.child(warning(strings.high_rate_hint));
+        group = group.child(warning(strings.high_rate_hint));
     }
     let cost = if view.capabilities.battery {
         strings.polling_rate_battery_hint
@@ -141,12 +141,12 @@ fn polling_rate_card(
         strings.rates_depend
     };
     let text = format!("{cost} {more}");
-    Some(with_help(card, HelpTopic::PollingRate, text, help).into())
+    Some(with_help(group, HelpTopic::PollingRate, text, help).into())
 }
 
-/// Returns the card that says when the keyboard `view` sleeps: a switch and,
+/// Returns the group that says when the keyboard `view` sleeps: a switch and,
 /// while it is on, the minutes. Its height is the same either way.
-fn sleep_card(
+fn sleep_group(
     view: &DeviceView,
     state: SleepState,
     enabled: bool,
@@ -168,8 +168,8 @@ fn sleep_card(
         None => Element::row(vec![warning(strings.sleep_never_hint)]),
     };
     let options = options(state.time).room_for(vec![options(other)]);
-    let card = Group::new().switch(switch).child(options);
-    with_help(card, HelpTopic::Sleep, strings.sleep_help, help).into()
+    let group = Group::new().switch(switch).child(options);
+    with_help(group, HelpTopic::Sleep, strings.sleep_help, help).into()
 }
 
 /// Returns the labelled slider and number field for the `minutes` after which
@@ -197,11 +197,11 @@ fn kept_by(view: &DeviceView, is_controlled: bool, strings: &Strings) -> Option<
     })
 }
 
-/// Returns the card with how `view` is connected, where its settings are kept if it keeps
+/// Returns the group with how `view` is connected, where its settings are kept if it keeps
 /// them itself and MyGearPanel does not control it (`is_controlled`), and the versions of the
 /// firmware that are known. With the connection alone it has no row. It has nothing to
 /// change, so it looks the same while the device is away.
-fn firmware_card(
+fn firmware_group(
     view: &DeviceView,
     connection: &str,
     is_controlled: bool,
@@ -211,8 +211,8 @@ fn firmware_card(
     // One that tells none on this connection may have told it on another one.
     let has_versions = view.tells_firmware || !view.firmware.is_empty();
     if !has_versions && kept.is_none() {
-        let card = Group::new().title(strings.connection);
-        return card.child(muted(connection)).into();
+        let group = Group::new().title(strings.connection);
+        return group.child(muted(connection)).into();
     }
     let own_name = match view.info.kind {
         DeviceKind::Mouse => strings.key_mouse,
@@ -228,17 +228,17 @@ fn firmware_card(
     } else {
         strings.connection_and_settings
     };
-    let mut card = Group::new()
+    let mut group = Group::new()
         .title(title)
         .child(named_row(strings.connection, muted(connection)));
     if let Some(kept) = kept {
-        card = card.child(named_row(strings.settings, muted(kept)));
+        group = group.child(named_row(strings.settings, muted(kept)));
     }
     for (part, name) in parts {
         let known = view.firmware.iter().find(|known| known.part == part);
         if let Some(known) = known {
-            card = card.child(named_row(name, muted(&known.version)));
+            group = group.child(named_row(name, muted(&known.version)));
         }
     }
-    card.into()
+    group.into()
 }

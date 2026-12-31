@@ -6,7 +6,7 @@ use crate::geometry::{Rect, Size};
 use crate::theme::{Glyph, Space, Theme};
 use crate::widget::{Label, Surface, SurfaceTone};
 
-/// An information icon beside the title of a card, with an explanation in a
+/// An information icon beside the title of a group, with an explanation in a
 /// popup ([`Element::popup`]). It sends its message when the popup should
 /// open or close.
 ///

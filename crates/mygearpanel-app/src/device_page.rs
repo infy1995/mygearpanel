@@ -183,7 +183,7 @@ fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
     can_control.then(|| model.preferences.control_profiles(view.key))
 }
 
-/// Returns the messages above the options of the selected device, or above the card that no
+/// Returns the messages above the options of the selected device, or above the group that no
 /// device was found, each as `place` puts it there.
 pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> Vec<Element<Msg>> {
     let strings = model.strings();
@@ -397,7 +397,7 @@ fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) ->
         };
         keys_page::keys_tab(layout, &keys.view(), editor, state, strings)
     } else {
-        TabContent::new([keyboard_page::take_over_card(
+        TabContent::new([keyboard_page::take_over_group(
             view,
             model.open_help,
             strings,

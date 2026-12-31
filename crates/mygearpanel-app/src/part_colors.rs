@@ -13,7 +13,7 @@ use mygearpanel_ui::widget::{Choices, MapPick, PartMap};
 use mygearpanel_ui::{Element, Space};
 
 use crate::app::Msg;
-use crate::color_card::CurrentColor;
+use crate::color_picker::CurrentColor;
 use crate::keyboard_page::{Drawing, LightsView, PickingMap, button_when, part_label};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
 use crate::setting_rows::{muted, titled_row};
@@ -110,7 +110,7 @@ fn group_buttons(layout: &KeyboardLayout, enabled: bool, strings: &Strings) -> V
 }
 
 /// Returns the color of the parts of `picked`, or of all parts of `layout` if there
-/// are none. `color_of` tells the color of one part. The card starts from the first
+/// are none. `color_of` tells the color of one part. The group starts from the first
 /// of several colors, for all parts from `base`.
 pub(crate) fn common_color(
     layout: &KeyboardLayout,
