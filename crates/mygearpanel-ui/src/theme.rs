@@ -109,6 +109,24 @@ const METRICS: Metrics = Metrics {
     control_padding: 14.0,
     head_height: 56.0,
     label_min_size: 11.0,
+    tab_height: 38.0,
+    panel_top: 20.0,
+    panel_end: 16.0,
+    head_end: 20.0,
+    options_width: 500.0,
+    options_width_narrow: 444.0,
+    options_width_wide: 560.0,
+    options_narrow_below: 1000.0,
+    options_wide_from: 1500.0,
+    options_max_width: 808.0,
+    drawing_width_beside: 900.0,
+    drawing_width_beside_low: 642.0,
+    drawing_low_window: 760.0,
+    drawing_min_width: 602.0,
+    drawing_max_width: 1160.0,
+    drawing_height_share: 0.36,
+    drawing_gap_beside: 28.0,
+    drawing_gap_below: 10.0,
     content_max_width: 760.0,
     drawing_page_max_width: 1240.0,
     drawing_page_ratio: 1.2,
@@ -484,6 +502,46 @@ pub struct Metrics {
     pub head_height: f32,
     /// Smallest text of a label on a drawing; a smaller one could not be read.
     pub label_min_size: f32,
+    /// Height of the row of the tabs of a device, down to the panel with the options.
+    pub tab_height: f32,
+    /// Room above the first group on the panel with the options.
+    pub panel_top: f32,
+    /// Room below the last group on that panel.
+    pub panel_end: f32,
+    /// Free space right of the head of a page with that panel.
+    pub head_end: f32,
+    /// Width of the options beside a drawing.
+    pub options_width: f32,
+    /// The same in a window narrower than `options_narrow_below`.
+    pub options_width_narrow: f32,
+    /// The same in a window at least `options_wide_from` wide, where the drawing still gets
+    /// `drawing_width_beside`.
+    pub options_width_wide: f32,
+    /// See `options_width_narrow`.
+    pub options_narrow_below: f32,
+    /// See `options_width_wide`.
+    pub options_wide_from: f32,
+    /// Largest width of the options without a drawing.
+    pub options_max_width: f32,
+    /// A wide drawing stands beside the options where they leave it this width.
+    pub drawing_width_beside: f32,
+    /// The same in a window lower than `drawing_low_window`, where there is little room below
+    /// a drawing.
+    pub drawing_width_beside_low: f32,
+    /// See `drawing_width_beside_low`.
+    pub drawing_low_window: f32,
+    /// Smallest width of a drawing above the options; with a smaller one its keys could not
+    /// be read.
+    pub drawing_min_width: f32,
+    /// Largest width of a wide drawing.
+    pub drawing_max_width: f32,
+    /// How much of the height of the window a drawing above the options takes, unless it gets
+    /// narrower than `drawing_min_width`.
+    pub drawing_height_share: f32,
+    /// Free space between a drawing and the options beside it.
+    pub drawing_gap_beside: f32,
+    /// Free space between a drawing and the tabs below it.
+    pub drawing_gap_below: f32,
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,

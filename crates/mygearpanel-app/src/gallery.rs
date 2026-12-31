@@ -22,6 +22,7 @@ use mygearpanel_ui::{
 };
 
 use crate::app::{Msg, page};
+use crate::keyboard_page::{keyboard_map, map_part};
 use crate::mouse_page;
 use crate::sample::sample_dpi;
 use crate::setting_rows::warning;
@@ -60,6 +61,11 @@ const DEVICES: [(PictureKind, &str, Option<usize>); 5] = [
 /// Heights in which the bar with these devices just fits, roomy and tight.
 const ROOMY_BAR: f32 = 492.0;
 const TIGHT_BAR: f32 = 390.0;
+
+/// Heights of the sample pages of a device: the options fit, as a region inside the page does
+/// not scroll on its own.
+const WORKBENCH: f32 = 560.0;
+const WORKBENCH_BARE: f32 = 290.0;
 
 /// Number of profiles in the sample menu.
 const PROFILES: usize = 3;
@@ -258,26 +264,11 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         vec![
             section("Sidebar, NavItem", devices(gallery, strings)),
             section("DevicePicture", device_pictures()),
-            section(
-                "Tabs",
-                Tabs::new(
-                    strings
-                        .gallery_tabs
-                        .iter()
-                        .enumerate()
-                        .map(|(index, name)| {
-                            (
-                                (*name).to_owned(),
-                                gallery_msg(GalleryMsg::SelectTab(index)),
-                            )
-                        }),
-                    gallery.tab,
-                )
-                .into(),
-            ),
+            section("Tabs", Tabs::new(sample_tabs(strings), gallery.tab).into()),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
             section("PageHead", page_heads(strings)),
+            section("Element::workbench", workbenches(gallery, strings)),
             section("Badge", state_badges(strings)),
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
@@ -423,6 +414,58 @@ fn state_badges(strings: &Strings) -> Element<Msg> {
     .spacing(Space::M)
 }
 
+/// Returns the names of the sample tabs, each with the message that opens it.
+fn sample_tabs(strings: &Strings) -> impl Iterator<Item = (String, Msg)> {
+    let names = strings.gallery_tabs.into_iter().enumerate();
+    names.map(|(index, name)| (name.to_owned(), gallery_msg(GalleryMsg::SelectTab(index))))
+}
+
+/// Returns the page of a device with a drawing, which stands beside the options in a wide
+/// window and above them in a narrow one, and one without a drawing.
+fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let page = |drawing: Option<PartMap>, name: &str, height| {
+        let head = PageHead::new(name).state(strings.connection_cable);
+        let tabs = Tabs::new(sample_tabs(strings), gallery.tab);
+        let drawing = drawing.map(|map| {
+            let proportion = map.proportion();
+            (map.into(), proportion)
+        });
+        let options = workbench_options(gallery, strings);
+        Element::workbench(head.into(), drawing, Some(tabs.into()), options)
+            .height(Length::Fixed(height))
+            // Both have the same tabs and options.
+            .key(name)
+    };
+    let layout = &mygearpanel_devices::K100_LAYOUT;
+    let keys = layout.parts().map(|part| {
+        // From red at the left to violet at the right.
+        let hue = 300 * u32::from(part.place.x) / u32::from(layout.size.0);
+        let light = Hsv::new(u16::try_from(hue).unwrap_or(0), 85, 95).color();
+        map_part(layout, part, strings).light(Some(light))
+    });
+    let keyboard = keyboard_map(layout, keys.collect());
+    Element::column(vec![
+        page(Some(keyboard), "K100 RGB", WORKBENCH),
+        page(None, "Superlight 2", WORKBENCH_BARE),
+    ])
+    .spacing(Space::L)
+}
+
+/// Returns two groups of options, few enough to fit without scrolling.
+fn workbench_options(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let group = |title: &str, control: Choices<Msg>| {
+        let name = Label::new(title).role(TextRole::SectionTitle);
+        Element::column(vec![name.into(), control.into()])
+            .spacing(Space::S)
+            .key(title)
+    };
+    Element::column(vec![
+        group(strings.sensitivity, dpi_choices(gallery)),
+        group(strings.polling_rate, rate_choices(gallery)),
+    ])
+    .spacing(Space::Xl)
+}
+
 /// Normal, low, charging and not connected sample badges, as shown on the taskbar.
 fn battery_badges() -> Element<Msg> {
     Element::row(vec![
@@ -434,15 +477,18 @@ fn battery_badges() -> Element<Msg> {
     .spacing(Space::M)
 }
 
-fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
-    let dpi = Choices::new(
+fn dpi_choices(gallery: &Gallery) -> Choices<Msg> {
+    Choices::new(
         DPI_STEPS
             .iter()
             .enumerate()
             .map(|(index, dpi)| (dpi.to_string(), gallery_msg(GalleryMsg::SelectDpi(index)))),
         gallery.dpi,
-    );
-    let rates = Choices::new(
+    )
+}
+
+fn rate_choices(gallery: &Gallery) -> Choices<Msg> {
+    Choices::new(
         PollingRate::ALL.iter().enumerate().map(|(index, rate)| {
             (
                 rate.as_hz().to_string(),
@@ -450,12 +496,15 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             )
         }),
         gallery.polling_rate,
-    );
+    )
+}
+
+fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Card::new()
             .title(strings.sensitivity)
             .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted))
-            .child(dpi)
+            .child(dpi_choices(gallery))
             .help(
                 strings.dpi_hint,
                 gallery.help,
@@ -464,7 +513,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             .into(),
         Card::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
-            .child(rates)
+            .child(rate_choices(gallery))
             .child(warning(strings.high_rate_hint))
             .into(),
     ])
@@ -1107,6 +1156,29 @@ mod tests {
             .collect();
         let width = theme.metrics.sidebar_width;
         assert_eq!(bars, [(width, 78.0, Some(0.0)), (width, 64.0, Some(0.0))]);
+    }
+
+    #[test]
+    fn gallery_shows_a_drawing_beside_and_above_options_that_fit() {
+        for language in Language::ALL {
+            for (width, is_beside) in [(816.0, false), (1216.0, true)] {
+                let mut sample = workbenches(&Gallery::default(), language.strings());
+
+                sample.layout(
+                    Rect::new(0.0, 0.0, width, 900.0),
+                    &mut RecordingCanvas::new(),
+                    &Theme::dark(),
+                );
+
+                let page = &sample.children()[0];
+                let (drawing, options) = (page.children()[1].rect(), page.children()[3].rect());
+                assert!(drawing.width >= 602.0, "{width}");
+                assert_eq!(options.x >= drawing.right(), is_beside, "{width}");
+                // A region inside the page of the gallery does not scroll on its own.
+                let limits = sample.regions().into_iter().map(Element::scroll_limit);
+                assert_eq!(limits.collect::<Vec<_>>(), [Some(0.0); 2], "{width}");
+            }
+        }
     }
 
     #[test]

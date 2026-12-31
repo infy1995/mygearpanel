@@ -1,0 +1,540 @@
+//! Where the parts of the page of a device stand: its head, the drawing of the device, its
+//! tabs and its options.
+//!
+//! [`arrange`] holds every rule for it and knows only the room and the shape of the drawing,
+//! never what the device is. [`Element::workbench`](crate::Element::workbench) puts its
+//! children there.
+
+use crate::geometry::{Point, Rect, Size};
+use crate::theme::Theme;
+
+/// A drawing at least this high for each DIP of its width is a tall one, which never stands
+/// above the options.
+const TALL: f32 = 0.5;
+
+/// The widest place of a tall drawing.
+const TALL_PLACE: f32 = 760.0;
+
+/// How much of the height below the head a tall drawing takes at most.
+const TALL_SHARE: f32 = 0.64;
+
+/// The same in a window lower than [`TALL_LOW_WINDOW`], where it would get too small.
+const TALL_SHARE_LOW: f32 = 0.78;
+
+/// See [`TALL_SHARE_LOW`].
+const TALL_LOW_WINDOW: f32 = 600.0;
+
+/// The largest height of a tall drawing.
+const TALL_MAX_HEIGHT: f32 = 520.0;
+
+/// Which part of the free height is above a drawing that stands beside the options.
+const FREE_ABOVE: f32 = 0.3;
+
+/// Where the four parts of the page of a device stand, from the top left corner of its room.
+/// What is not there has no size.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Arrangement {
+    /// The line with the name of the device.
+    pub head: Rect,
+    /// The drawing, with the proportion it has.
+    pub drawing: Rect,
+    /// The row of the tabs. Without tabs the options begin where it would.
+    pub tabs: Rect,
+    /// The part of the panel with the options that is in view, down to the end of the room.
+    pub options: Rect,
+}
+
+/// Returns where the parts stand in `room`, which is the window without the bar with the
+/// devices. `proportion` is the height of the drawing for each DIP of its width; without a
+/// drawing it is `None` or not above 0.
+#[must_use]
+pub fn arrange(room: Size, proportion: Option<f32>, has_tabs: bool, theme: &Theme) -> Arrangement {
+    let proportion = proportion.filter(|&proportion| proportion > 0.0);
+    let metrics = &theme.metrics;
+    let Some(proportion) = proportion else {
+        let width = room.width.min(metrics.options_max_width);
+        let column = Rect::new(middle(room.width, width), 0.0, width, room.height);
+        return Arrangement {
+            head: head_in(column, theme),
+            ..with_options(column, metrics.head_height, has_tabs, theme)
+        };
+    };
+    let options_width = options_width(room, theme);
+    let is_tall = proportion >= TALL;
+    let left = room.width - options_width;
+    let is_beside = is_tall
+        || left >= metrics.drawing_width_beside
+        || (left >= metrics.drawing_width_beside_low && room.height < metrics.drawing_low_window);
+    if is_beside {
+        beside(room, options_width, proportion, has_tabs, theme)
+    } else {
+        above(room, proportion, has_tabs, theme)
+    }
+}
+
+/// Returns how wide the options are beside a drawing.
+fn options_width(room: Size, theme: &Theme) -> f32 {
+    let metrics = &theme.metrics;
+    let window = room.width + metrics.sidebar_width;
+    let wide = metrics.options_width_wide;
+    let width = if window < metrics.options_narrow_below {
+        metrics.options_width_narrow
+    } else if window >= metrics.options_wide_from
+        && room.width - wide >= metrics.drawing_width_beside
+    {
+        wide
+    } else {
+        metrics.options_width
+    };
+    width.min(room.width)
+}
+
+/// Places the drawing on the left of the tabs and options.
+fn beside(
+    room: Size,
+    options_width: f32,
+    proportion: f32,
+    has_tabs: bool,
+    theme: &Theme,
+) -> Arrangement {
+    let metrics = &theme.metrics;
+    let (start, end) = (theme.spacing.m, metrics.drawing_gap_beside);
+    let free = (room.height - metrics.head_height).max(0.0);
+    let least_above = theme.spacing.s;
+    // It always ends inside the window.
+    let fitting = (free - 2.0 * least_above).max(0.0);
+    let (widest, highest) = if proportion >= TALL {
+        let share = if room.height < TALL_LOW_WINDOW {
+            TALL_SHARE_LOW
+        } else {
+            TALL_SHARE
+        };
+        let highest = (free * share).min(TALL_MAX_HEIGHT);
+        (TALL_PLACE - start - end, highest)
+    } else {
+        (metrics.drawing_max_width, fitting)
+    };
+    let place = (room.width - options_width).min(widest + start + end);
+    let left = middle(room.width, place + options_width);
+    let width = (place - start - end)
+        .max(0.0)
+        .min(highest.min(fitting) / proportion);
+    let height = width * proportion;
+    let top = ((free - height) * FREE_ABOVE).max(least_above).round();
+    let group = Rect::new(left, 0.0, place + options_width, room.height);
+    let column = Rect::new(left + place, 0.0, options_width, room.height);
+    Arrangement {
+        head: head_in(group, theme),
+        drawing: Rect::new(left + start, metrics.head_height + top, width, height),
+        ..with_options(column, metrics.head_height, has_tabs, theme)
+    }
+}
+
+/// Places the drawing above the tabs and options, which are as wide as the room.
+fn above(room: Size, proportion: f32, has_tabs: bool, theme: &Theme) -> Arrangement {
+    let metrics = &theme.metrics;
+    let group = Rect::from_origin_size(Point::default(), room);
+    let head = head_in(group, theme);
+    let width = (room.height * metrics.drawing_height_share / proportion)
+        .clamp(metrics.drawing_min_width, metrics.drawing_max_width)
+        .min(head.width);
+    let drawing = Rect::new(head.x, head.bottom(), width, width * proportion);
+    // On a whole DIP, or the edge of the panel would be blurred.
+    let below = (drawing.bottom() + metrics.drawing_gap_below).round();
+    Arrangement {
+        head,
+        drawing,
+        ..with_options(group, below, has_tabs, theme)
+    }
+}
+
+/// Returns the head above `group`: it begins in line with the drawing and the tabs.
+fn head_in(group: Rect, theme: &Theme) -> Rect {
+    let (start, end) = (theme.spacing.m, theme.metrics.head_end);
+    Rect::new(
+        group.x + start,
+        group.y,
+        (group.width - start - end).max(0.0),
+        theme.metrics.head_height,
+    )
+}
+
+/// Returns the tabs, if there are any, at `top` of `column` and the options below them, down
+/// to its end.
+fn with_options(column: Rect, top: f32, has_tabs: bool, theme: &Theme) -> Arrangement {
+    let start = theme.spacing.m;
+    let tabs = if has_tabs {
+        Rect::new(
+            column.x + start,
+            top,
+            (column.width - start).max(0.0),
+            theme.metrics.tab_height,
+        )
+    } else {
+        Rect::default()
+    };
+    let below = top + tabs.height;
+    Arrangement {
+        tabs,
+        options: Rect::new(
+            column.x,
+            below,
+            column.width,
+            (column.height - below).max(0.0),
+        ),
+        ..Arrangement::default()
+    }
+}
+
+/// Returns where something `width` wide begins in the middle of `room`, on a whole DIP, or
+/// the edges of the panel would be blurred.
+fn middle(room: f32, width: f32) -> f32 {
+    ((room - width) / 2.0).max(0.0).floor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drawings of the K100, the Onionite and the Apex Pro with their bodies.
+    const K100: f32 = 840.0 / 2505.0;
+    const ONIONITE: f32 = 715.0 / 2390.0;
+    const APEX: f32 = 735.0 / 2340.0;
+    const KEYBOARDS: [f32; 3] = [K100, ONIONITE, APEX];
+
+    /// Returns the arrangement in a window with this client area.
+    fn in_window(width: f32, height: f32, proportion: Option<f32>) -> Arrangement {
+        let theme = Theme::dark();
+        let room = Size::new(width - theme.metrics.sidebar_width, height);
+        arrange(room, proportion, true, &theme)
+    }
+
+    fn is_beside(arrangement: &Arrangement) -> bool {
+        arrangement.options.x >= arrangement.drawing.right()
+    }
+
+    /// Returns the sizes of the drawing and of the options in whole DIPs.
+    fn sizes(arrangement: &Arrangement) -> [f32; 4] {
+        let (drawing, options) = (arrangement.drawing, arrangement.options);
+        [drawing.width, drawing.height, options.width, options.height].map(f32::round)
+    }
+
+    #[test]
+    fn drawing_and_options_have_the_sizes_of_the_design_in_each_of_its_windows() {
+        for (width, height, beside, k100, onionite) in [
+            (
+                880.0,
+                520.0,
+                false,
+                [602.0, 202.0, 792.0, 214.0],
+                [626.0, 187.0, 792.0, 229.0],
+            ),
+            (
+                1092.0,
+                580.0,
+                false,
+                [623.0, 209.0, 1004.0, 267.0],
+                [698.0, 209.0, 1004.0, 267.0],
+            ),
+            (
+                1000.0,
+                860.0,
+                false,
+                [880.0, 295.0, 912.0, 461.0],
+                [880.0, 263.0, 912.0, 493.0],
+            ),
+            (
+                1280.0,
+                680.0,
+                true,
+                [652.0, 219.0, 500.0, 586.0],
+                [652.0, 195.0, 500.0, 586.0],
+            ),
+            (
+                1280.0,
+                759.0,
+                true,
+                [652.0, 219.0, 500.0, 665.0],
+                [652.0, 195.0, 500.0, 665.0],
+            ),
+            (
+                1280.0,
+                760.0,
+                false,
+                [816.0, 274.0, 1192.0, 382.0],
+                [915.0, 274.0, 1192.0, 382.0],
+            ),
+            (
+                1536.0,
+                784.0,
+                true,
+                [908.0, 304.0, 500.0, 690.0],
+                [908.0, 272.0, 500.0, 690.0],
+            ),
+            (
+                1720.0,
+                960.0,
+                true,
+                [1032.0, 346.0, 560.0, 866.0],
+                [1032.0, 309.0, 560.0, 866.0],
+            ),
+            // What the three large windows are laid out for.
+            (
+                2234.0,
+                1222.0,
+                true,
+                [1160.0, 389.0, 560.0, 1128.0],
+                [1160.0, 347.0, 560.0, 1128.0],
+            ),
+            (
+                3002.0,
+                1222.0,
+                true,
+                [1160.0, 389.0, 560.0, 1128.0],
+                [1160.0, 347.0, 560.0, 1128.0],
+            ),
+            (
+                2997.0,
+                1639.0,
+                true,
+                [1160.0, 389.0, 560.0, 1545.0],
+                [1160.0, 347.0, 560.0, 1545.0],
+            ),
+            (
+                1100.0,
+                760.0,
+                false,
+                [816.0, 274.0, 1012.0, 382.0],
+                [915.0, 274.0, 1012.0, 382.0],
+            ),
+        ] {
+            for (proportion, expected) in [(K100, k100), (ONIONITE, onionite)] {
+                let found = in_window(width, height, Some(proportion));
+
+                let window = format!("{width}x{height}, {proportion}");
+                assert_eq!(sizes(&found), expected, "{window}");
+                assert_eq!(is_beside(&found), beside, "{window}");
+            }
+        }
+
+        let apex = in_window(880.0, 520.0, Some(APEX));
+        assert_eq!(sizes(&apex), [602.0, 189.0, 792.0, 227.0]);
+    }
+
+    #[test]
+    fn group_stands_in_the_middle_of_a_wide_room() {
+        for (width, height, free) in [(2234.0, 1222.0, 193.0), (3002.0, 1222.0, 577.0)] {
+            let found = in_window(width, height, Some(K100));
+
+            let left = found.drawing.x - 12.0;
+            let right = width - 88.0 - found.options.right();
+            assert_eq!((left, right), (free, free));
+            assert_eq!(found.options.x - found.drawing.right(), 28.0);
+        }
+    }
+
+    #[test]
+    fn drawing_beside_the_options_has_most_of_the_free_height_below_it() {
+        for (width, height, proportion, top) in [
+            // 624 below the head, 218.6 of it for the drawing: 0.3 of the rest is above it.
+            (1280.0, 680.0, K100, 122.0),
+            // Below a head of 56 a drawing of 448 leaves 16: half of it, not 0.3.
+            (2234.0, 520.0, 0.49, 8.0),
+        ] {
+            let found = in_window(width, height, Some(proportion));
+
+            assert!(is_beside(&found));
+            assert_eq!(found.drawing.y, 56.0 + top, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn group_in_the_middle_begins_on_a_whole_dip() {
+        // 387 and 105 are free beside the group.
+        let beside = in_window(2235.0, 1222.0, Some(K100));
+        let alone = in_window(1001.0, 860.0, None);
+
+        assert_eq!(beside.head.x, 193.0 + 12.0);
+        assert_eq!(alone.options.x, 52.0);
+    }
+
+    #[test]
+    fn sides_and_widths_change_exactly_where_the_design_says() {
+        let look = |width, height| {
+            let found = in_window(width, height, Some(K100));
+            (is_beside(&found), found.options.width, found.drawing.width)
+        };
+
+        // Beside begins at 1230 in a low window and at 1488 in another one.
+        assert!(!look(1229.0, 759.0).0);
+        assert_eq!(look(1230.0, 759.0), (true, 500.0, 602.0));
+        assert!(!look(1487.0, 760.0).0);
+        assert_eq!(look(1488.0, 760.0), (true, 500.0, 860.0));
+        // Between the two it follows from the height.
+        assert_eq!(
+            [759.0, 760.0].map(|height| look(1300.0, height).0),
+            [true, false]
+        );
+        // The options get wider where 900 stay left: the drawing gets narrower once.
+        assert_eq!(look(1547.0, 760.0), (true, 500.0, 919.0));
+        assert_eq!(look(1548.0, 760.0), (true, 560.0, 860.0));
+        // The step at 1000 is for a tall drawing alone: above the options are as wide as the room.
+        assert_eq!(look(999.0, 760.0).1, 911.0);
+        assert_eq!(look(1000.0, 760.0).1, 912.0);
+        let tall = |width| in_window(width, 760.0, Some(1.4)).options.width;
+        assert_eq!(
+            [999.0, 1000.0, 1547.0, 1548.0].map(tall),
+            [444.0, 500.0, 500.0, 560.0]
+        );
+    }
+
+    #[test]
+    fn arrangement_changes_at_most_once_over_the_width_and_nothing_overlaps() {
+        for proportion in KEYBOARDS {
+            for height in 520..=1640_u16 {
+                let mut changes = 0;
+                let mut before = false;
+                for width in 880..=3100_u16 {
+                    let (width, height) = (f32::from(width), f32::from(height));
+                    let found = in_window(width, height, Some(proportion));
+                    let now = is_beside(&found);
+                    changes += u32::from(now != before);
+                    before = now;
+                    assert_sound(&found, Size::new(width - 88.0, height), proportion);
+                }
+                assert_eq!(
+                    changes, 1,
+                    "{height}: above in the narrowest, beside in the widest"
+                );
+            }
+        }
+    }
+
+    /// Checks what holds in every window.
+    fn assert_sound(found: &Arrangement, room: Size, proportion: f32) {
+        let Arrangement {
+            head,
+            drawing,
+            tabs,
+            options,
+        } = *found;
+        let is_beside = is_beside(found);
+        assert!(
+            (drawing.height - drawing.width * proportion).abs() < 0.01,
+            "{room:?}"
+        );
+        assert!(drawing.width >= 602.0, "{room:?}: {drawing:?}");
+        assert!(options.height >= 200.0, "{room:?}: {options:?}");
+        // One line at the left.
+        assert_eq!(head.x, drawing.x, "{room:?}");
+        assert_eq!(tabs.x, options.x + 12.0, "{room:?}");
+        assert!(is_beside || (tabs.x - head.x).abs() < 0.01, "{room:?}");
+        // One below the other or side by side.
+        assert_eq!((head.y, head.height), (0.0, 56.0));
+        assert!(
+            drawing.y >= head.bottom() && drawing.bottom() <= room.height,
+            "{room:?}"
+        );
+        assert!(is_beside || tabs.y >= drawing.bottom() + 9.5, "{room:?}");
+        assert!(tabs.y >= head.bottom(), "{room:?}");
+        assert_eq!(options.y, tabs.bottom(), "{room:?}");
+        assert_eq!(options.bottom(), room.height, "{room:?}");
+        for part in [head, drawing, tabs, options] {
+            assert!(
+                part.x >= 0.0 && part.right() <= room.width,
+                "{room:?}: {part:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn page_without_a_drawing_is_the_panel_alone_in_the_middle() {
+        for proportion in [None, Some(0.0), Some(f32::NAN)] {
+            for (width, height, panel) in [
+                (880.0, 520.0, Rect::new(0.0, 94.0, 792.0, 426.0)),
+                (1000.0, 860.0, Rect::new(52.0, 94.0, 808.0, 766.0)),
+                (1720.0, 960.0, Rect::new(412.0, 94.0, 808.0, 866.0)),
+            ] {
+                let found = in_window(width, height, proportion);
+
+                assert_eq!(found.options, panel);
+                assert_eq!(found.drawing.size(), Size::ZERO);
+                assert_eq!(found.head.x, panel.x + 12.0);
+                assert_eq!(found.head.right(), panel.right() - 20.0);
+                assert_eq!((found.tabs.x, found.tabs.y), (panel.x + 12.0, 56.0));
+            }
+        }
+    }
+
+    #[test]
+    fn page_without_tabs_has_its_panel_where_they_would_begin() {
+        let theme = Theme::dark();
+        for proportion in [None, Some(K100), Some(1.25)] {
+            // Above the options and beside them.
+            for room in [Size::new(792.0, 520.0), Size::new(1192.0, 680.0)] {
+                let with_tabs = arrange(room, proportion, true, &theme);
+
+                let found = arrange(room, proportion, false, &theme);
+
+                let panel = Rect {
+                    y: with_tabs.tabs.y,
+                    height: with_tabs.options.height + 38.0,
+                    ..with_tabs.options
+                };
+                let expected = Arrangement {
+                    tabs: Rect::default(),
+                    options: panel,
+                    ..with_tabs
+                };
+                assert_eq!(found, expected, "{proportion:?} in {room:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tall_drawing_is_always_beside_the_options() {
+        for (width, height, drawing_height) in [
+            // 78 % of the height below the head, 64 % of it, and never above 520.
+            (1280.0, 520.0, 361.92),
+            (1280.0, 599.0, 423.54),
+            (1280.0, 600.0, 348.16),
+            (1280.0, 680.0, 399.36),
+            (1720.0, 960.0, 520.0),
+            (2997.0, 1639.0, 520.0),
+        ] {
+            let found = in_window(width, height, Some(1.25));
+
+            assert!(is_beside(&found), "{width}x{height}");
+            assert!(
+                (found.drawing.height - drawing_height).abs() < 0.01,
+                "{found:?}"
+            );
+            assert!((found.drawing.height - found.drawing.width * 1.25).abs() < 0.01);
+            assert_eq!(found.drawing.x, found.head.x);
+        }
+        // Its place is at most 760 wide, so the group stays together.
+        let wide = in_window(2234.0, 1222.0, Some(1.25));
+        assert_eq!(wide.options.x + 12.0 - wide.head.x, 760.0);
+        // In the smallest window its width is what counts.
+        let small = in_window(880.0, 520.0, Some(0.5));
+        assert_eq!((small.drawing.width, small.options.width), (308.0, 444.0));
+    }
+
+    #[test]
+    fn tiny_room_gives_no_negative_sizes() {
+        for proportion in [None, Some(K100), Some(1.25)] {
+            for room in [Size::ZERO, Size::new(100.0, 40.0), Size::new(500.0, 90.0)] {
+                for has_tabs in [true, false] {
+                    let found = arrange(room, proportion, has_tabs, &Theme::dark());
+
+                    for part in [found.head, found.drawing, found.tabs, found.options] {
+                        assert!(
+                            part.width >= 0.0 && part.height >= 0.0,
+                            "{room:?}: {part:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

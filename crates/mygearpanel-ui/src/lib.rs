@@ -14,6 +14,7 @@
 //! - [`hsv`]: colors as hue, saturation and value,
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
+//! - [`arrange()`]: where the parts of the page of a device stand,
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
 //! - [`held_key`]: the keys that are down on the keyboard, for a drawing of it,
 //! - [`widget`]: the reusable widgets,
@@ -47,6 +48,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod arrange;
 pub mod canvas;
 pub mod element;
 pub mod geometry;
@@ -59,6 +61,7 @@ pub mod shell;
 pub mod theme;
 pub mod widget;
 
+pub use arrange::{Arrangement, arrange};
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
 pub use element::{Align, Drag, Element, Length, Pick, Replay, Typing, Zoom};
 pub use geometry::{Point, Rect, Size};

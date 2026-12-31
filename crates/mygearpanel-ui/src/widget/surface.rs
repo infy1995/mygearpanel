@@ -10,6 +10,8 @@ use crate::theme::Theme;
 pub enum SurfaceTone {
     /// A card on the window background.
     Card,
+    /// The panel with the options of a device, which reaches the lower edge of the window.
+    Panel,
     /// A popup above the page, outlined because it can lie on a card.
     Popup,
     /// A message across the page; only its icon is colored.
@@ -39,6 +41,7 @@ impl Draw for Surface {
         let (color, radius) = match (self.tone, state.hovered) {
             (SurfaceTone::Card, false) => (colors.surface, theme.radii.large),
             (SurfaceTone::Card, true) => (colors.surface_hover, theme.radii.large),
+            (SurfaceTone::Panel, _) => (colors.surface, 0.0),
             (SurfaceTone::Popup, _) => (colors.control, theme.radii.large),
             (SurfaceTone::Message, _) => (colors.control, theme.radii.medium),
             (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
