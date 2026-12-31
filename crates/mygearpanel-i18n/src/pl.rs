@@ -104,6 +104,10 @@ pub(crate) const PL: Strings = Strings {
     snap_tap_without_key: "Żaden klawisz z Fn go nie przełącza. Możesz nadać tę funkcję w zakładce „Klawisze”.",
     left_key,
     right_key,
+    up_arrow_key: "Strzałka w górę",
+    down_arrow_key: "Strzałka w dół",
+    left_arrow_key: "Strzałka w lewo",
+    right_arrow_key: "Strzałka w prawo",
     debounce: "Filtr drgań",
     debounce_help: "Zużyty przełącznik może zgłosić jedno naciśnięcie dwa razy. Wyższy poziom ma \
                     to odfiltrować, ale klawisze mogą reagować odrobinę później. Poziomy ustalił \
@@ -1058,7 +1062,7 @@ fn mouse_work(name: &str) -> String {
 }
 
 fn pair_with(key: &str) -> String {
-    format!("Para z {key}")
+    format!("Para z klawiszem: {key}")
 }
 
 fn reset_off_then(key: &str) -> String {

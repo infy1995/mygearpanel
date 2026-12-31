@@ -513,6 +513,22 @@ fn keys_with_the_same_label_are_told_apart() {
     assert_eq!(asked(&mut app).len(), 1);
 }
 
+#[test]
+fn key_of_the_number_pad_is_called_by_its_full_name() {
+    // Enter has another label on the number pad, "Ent".
+    let (enter, number_pad) = (PartId(40), PartId(88));
+    let keyboard = keyboard_with(|stored| {
+        stored.pairs = vec![pair(enter, number_pad, PairRule::Latest)];
+    });
+
+    let app = app_with(&keyboard);
+
+    let strings = app.strings();
+    let [first, second] = ["Enter", "Num Enter"];
+    assert!(app.shows(&(strings.pair_always)(first)));
+    assert!(app.shows(&(strings.pair_always)(second)));
+}
+
 /// Returns where the right Shift is on the drawing.
 fn shift_on_the_right(app: &TestApp) -> Point {
     let canvas = app.painted();
@@ -639,6 +655,10 @@ fn line_of_the_switch_names_the_key_that_has_its_function_now() {
     assert!(says(&app(None, &[(S, MUTE), (A, switch)]), "Fn+A"));
     let moved = app(None, &[(S, MUTE), (right_shift, switch)]);
     assert!(says(&moved, "Fn+right Shift"));
+    // An arrow in words would not fit the sentence in every language.
+    let up = PartId(82);
+    let moved = app(None, &[(S, MUTE), (up, switch)]);
+    assert!(says(&moved, "Fn+↑"));
     let without_fn = app(Some(&[(F, switch)]), &[(S, MUTE)]);
     assert!(says(&without_fn, "F"));
     for plain in [None, Some(&[][..])] {
@@ -1389,4 +1409,20 @@ fn keys_held_since_before_a_report_of_the_switch_are_no_hint() {
         hold_together(&mut app);
         assert!(app.shows(&hint(&app)), "{before:?}");
     }
+}
+
+#[test]
+fn sentences_about_a_pair_of_arrows_show_the_arrows() {
+    let mut app = app_with(&keyboard());
+    app.worker(Msg::SetLanguage(Language::Polish));
+    app.click(app.strings().new_pair);
+    click_key(&mut app, "←");
+    click_key(&mut app, "→");
+
+    // The name has the nominative, which the sentence does not take.
+    assert!(app.shows("Przytrzymaj ← lub →"));
+    assert!(app.shows("Strzałka w lewo i Strzałka w prawo"));
+    app.click(app.strings().pair_latest);
+    app.program.advance(Duration::from_millis(100));
+    assert!(app.shows("Gra dostaje ←"));
 }

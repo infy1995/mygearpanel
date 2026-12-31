@@ -98,6 +98,8 @@ pub struct MapPart {
     label: String,
     /// See [`MapPart::shorter`].
     shorter: &'static [&'static str],
+    /// See [`MapPart::titled`].
+    title: Option<String>,
     sign: Option<MapSign>,
     /// See [`MapPart::or_icon`].
     stand_in: Option<Glyph>,
@@ -116,6 +118,7 @@ impl MapPart {
             rect,
             label: label.into(),
             shorter: &[],
+            title: None,
             sign: None,
             stand_in: None,
             light: None,
@@ -160,6 +163,14 @@ impl MapPart {
     #[must_use]
     pub const fn shorter(mut self, forms: &'static [&'static str]) -> Self {
         self.shorter = forms;
+        self
+    }
+
+    /// Returns the part with its name in words, which shows while the mouse is on it on a
+    /// drawing whose parts are picked. A part without one has its label there.
+    #[must_use]
+    pub fn titled(mut self, name: impl Into<String>) -> Self {
+        self.title = Some(name.into());
         self
     }
 
@@ -367,7 +378,8 @@ pub enum MapPick {
 /// place. With [`PartMap::body`] they lie on the dark body of the device.
 ///
 /// With [`PartMap::on_pick`] a click picks a part and a frame drawn with the
-/// mouse picks all it touches. The map is one stop for the Tab key; the arrow
+/// mouse picks all it touches, and the part under the mouse shows its name
+/// ([`MapPart::titled`]). The map is one stop for the Tab key; the arrow
 /// keys move from part to part ([`PartMap::cursor`]). Lit parts
 /// ([`MapPart::light`]) show their colors, also ones that move
 /// ([`PartMap::moving`]). Without lights, [`PartTone`] and [`MapSign`] turn the
@@ -385,6 +397,8 @@ pub struct PartMap {
     screen: Option<MapPart>,
     cursor: Option<usize>,
     enabled: bool,
+    /// Whether its parts are picked, see [`PartMap::on_pick`].
+    picks: bool,
     movement: Option<Movement>,
     /// See [`PartMap::replayed`].
     replayed: Replayed,
@@ -453,6 +467,7 @@ impl PartMap {
             screen: None,
             cursor: None,
             enabled: true,
+            picks: false,
             movement: None,
             replayed: Replayed(Vec::new()),
             replay_at: None,
@@ -597,11 +612,12 @@ impl PartMap {
     /// Returns the map as an element that sends what `on_pick` makes of each
     /// pick; `None` sends nothing.
     pub fn on_pick<Msg: 'static>(
-        self,
+        mut self,
         on_pick: impl Fn(MapPick) -> Option<Msg> + 'static,
     ) -> Element<Msg> {
         let spots: Rc<[Spot]> = self.parts.iter().map(MapPart::spot).collect();
         let (size, cursor) = (self.size, self.cursor);
+        self.picks = true;
         Element::from(self).on_pick(move |pick| {
             let picked = match pick {
                 Pick::Area(area) => picked_by(area, size, &spots)?,
@@ -762,6 +778,55 @@ impl PartMap {
         let (radius, colors) = (part.radius(theme), &theme.colors);
         paint_gap(around, radius, colors.drawing_ground, canvas, theme);
         paint_outer_ring(around, radius, colors.focus, canvas, theme);
+    }
+
+    /// Paints the name of `part`, which has the cell `cell` and is `lifted` above the
+    /// others or not: above it, or below it where there is no room, and always on the
+    /// map at `map`. A name that already stands on the part is not shown.
+    fn paint_name(
+        part: &MapPart,
+        (cell, lifted): (Rect, bool),
+        (map, scale): (Rect, Scale),
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        let name = part.title.as_deref().unwrap_or(&part.label);
+        let on_part = if lifted {
+            face(cell).inset(-LIFT, -LIFT)
+        } else {
+            face(cell)
+        };
+        let size = Size::new(on_part.width, on_part.height);
+        let scale = if lifted { scale.lifted() } else { scale };
+        let shown = part.fitted((size, scale), canvas, theme);
+        if name.is_empty() || shown.is_some_and(|(text, _)| text == name) {
+            return;
+        }
+        let reach = if lifted { LIFT + LIFT_EDGE } else { 0.0 };
+        let face = face(cell).inset(-reach, -reach);
+        let (colors, gap) = (&theme.colors, theme.spacing.xs);
+        let style = TextStyle {
+            color: colors.text,
+            ..label_style(theme)
+        };
+        let text = canvas.measure_text(name, &style, ONE_LINE);
+        let width = text.width + 2.0 * theme.spacing.s;
+        let height = text.height + 2.0 * gap;
+        let right = map.right() - gap - width;
+        let x = (face.center().x - width / 2.0).min(right).max(map.x + gap);
+        let above = face.y - gap - height;
+        let y = if above < map.y + gap {
+            face.bottom() + gap
+        } else {
+            above
+        };
+        let place = Rect::new(x, y, width, height);
+        let radius = theme.radii.medium;
+        canvas.fill_rect(place, radius, Fill::Solid(colors.control));
+        let line = theme.metrics.border_width;
+        let edge = place.inset(line / 2.0, line / 2.0);
+        canvas.stroke_rect(edge, radius, Stroke::solid(colors.text_muted, line));
+        canvas.text_trimmed(name, place, &style);
     }
 
     /// Paints `part` at `rect`, the place of its face.
@@ -1156,6 +1221,14 @@ impl Draw for PartMap {
                 Stroke::solid(theme.colors.accent, theme.metrics.border_width),
             );
         }
+        // Last, over everything. A frame has no one part under the mouse.
+        let named = state
+            .part
+            .filter(|_| self.picks && self.enabled && drawn.is_none());
+        if let Some((index, part)) = named.and_then(|at| Some((at, self.parts.get(at)?))) {
+            let lifted = is_lifted(&part);
+            Self::paint_name(part, (cell(index), lifted), (rect, scale), canvas, theme);
+        }
     }
 }
 
@@ -1164,6 +1237,7 @@ mod tests {
     use super::super::test_support::{measure, render};
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::element::Interaction;
     use crate::program::{InputEvent, Program};
 
     /// Three keys in a row and one below the first.
@@ -1729,7 +1803,8 @@ mod tests {
             let mut program = hovering(parts, true);
             move_to(&mut program, x);
             let fills = picture(&program).fill_colors();
-            (fills[fills.len() - 2], fills[fills.len() - 1])
+            // After the window and before the name of the part.
+            (fills[1], fills[2])
         };
 
         let plain = two(|part| part);
@@ -1752,11 +1827,15 @@ mod tests {
         );
         // A lit key gets an outline.
         let mut lit = hovering(two(|part| part.light(Some(light))), true);
+        // Those of keys: the name of the part has an outline of its own.
+        let radius = Theme::dark().radii.small;
         let strokes = |program: &Program<(), ()>| {
             let picture = picture(program);
             let calls = picture.calls().iter();
             let colors = calls.filter_map(|call| match call {
-                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                DrawCall::StrokeRect {
+                    stroke, radius: of, ..
+                } if (of - radius).abs() < 0.01 => Some(stroke.color),
                 _ => None,
             });
             colors.collect::<Vec<Color>>()
@@ -2271,6 +2350,111 @@ mod tests {
         assert_eq!(key.shorter, [] as [&str; 0]);
     }
 
+    /// Returns what a map of `size` paints with the mouse on the part at `part`, pickable
+    /// (`picks`) or only shown.
+    fn under_mouse(map: PartMap, size: Size, part: usize, picks: bool) -> RecordingCanvas {
+        let mut element: Element<MapPick> = if picks { map.on_pick(Some) } else { map.into() };
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        element.layout(
+            Rect::from_origin_size(Point::default(), size),
+            &mut canvas,
+            &theme,
+        );
+        let ids = element.clickable_ids();
+        let interaction = Interaction {
+            part: ids.first().map(|&id| (id, part)),
+            ..Interaction::default()
+        };
+        element.paint(&mut canvas, &theme, &interaction);
+        canvas
+    }
+
+    /// Three keys by three with a name each, on a body; 100 DIPs a unit.
+    fn named_keys() -> PartMap {
+        let parts = (0_u8..9).map(|index| {
+            let (column, row) = (f32::from(index % 3), f32::from(index / 3));
+            MapPart::new(Rect::new(column, row, 1.0, 1.0), "K")
+                .titled(format!("Key number {index}"))
+        });
+        PartMap::new(Size::new(3.0, 3.0), parts.collect()).body(0.5)
+    }
+
+    const NAMED: Size = Size::new(400.0, 400.0);
+
+    /// Returns the face of the name on `canvas`, the last thing filled.
+    fn name_face(canvas: &RecordingCanvas) -> Rect {
+        let control = Theme::dark().colors.control;
+        match canvas.calls().iter().rev().find(|call| {
+            matches!(call, DrawCall::FillRect { fill: Fill::Solid(color), .. } if *color == control)
+        }) {
+            Some(DrawCall::FillRect { rect, .. }) => *rect,
+            _ => panic!("no face"),
+        }
+    }
+
+    #[test]
+    fn part_map_names_the_part_under_the_mouse_above_it() {
+        let theme = Theme::dark();
+
+        let canvas = under_mouse(named_keys(), NAMED, 4, true);
+
+        assert!(canvas.texts().contains(&"Key number 4"));
+        // The key in the middle has its face from 151 to 249.
+        let name = name_face(&canvas);
+        assert!(
+            (name.bottom() - (151.0 - theme.spacing.xs)).abs() < 0.01,
+            "{name:?}"
+        );
+        assert!((name.center().x - 200.0).abs() < 0.01, "{name:?}");
+        // Last of all, so it lies over the neighbours.
+        let calls = canvas.calls();
+        assert!(
+            matches!(&calls[calls.len() - 3], DrawCall::FillRect { rect, .. } if *rect == name)
+        );
+        assert!(
+            matches!(&calls[calls.len() - 1], DrawCall::Text { text, .. } if text == "Key number 4")
+        );
+    }
+
+    #[test]
+    fn part_map_names_a_part_of_the_top_row_below_it() {
+        let theme = Theme::dark();
+        let parts = vec![MapPart::new(Rect::new(1.0, 0.0, 1.0, 1.0), "Esc").titled("Escape")];
+        let map = PartMap::new(Size::new(3.0, 3.0), parts).body(0.1);
+
+        let canvas = under_mouse(map, Size::new(320.0, 320.0), 0, true);
+
+        // No room above: the face of the key ends at 109.
+        let name = name_face(&canvas);
+        assert!(
+            (name.y - (109.0 + theme.spacing.xs)).abs() < 0.01,
+            "{name:?}"
+        );
+        assert_eq!(canvas.texts(), ["Esc", "Escape"]);
+    }
+
+    #[test]
+    fn part_map_shows_no_name_that_stands_on_the_part_already() {
+        let shown = |part: MapPart| {
+            let map = PartMap::new(Size::new(3.0, 3.0), vec![part]).body(0.1);
+            let canvas = under_mouse(map, Size::new(320.0, 320.0), 0, true);
+            canvas
+                .texts()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        let key = |label: &str| MapPart::new(Rect::new(1.0, 1.0, 1.0, 1.0), label);
+
+        assert_eq!(shown(key("Esc")), ["Esc"]);
+        assert_eq!(shown(key("Esc").titled("Esc")), ["Esc"]);
+        // Another work stands on it.
+        let remapped = key("Esc").sign(MapSign::Text("F1".to_owned()));
+        assert_eq!(shown(remapped), ["F1", "Esc"]);
+        assert_eq!(shown(key("Esc").icon(Some(Glyph::TURN))), ["Esc"]);
+    }
+
     #[test]
     fn part_map_shows_the_sign_that_stands_in_where_no_word_fits() {
         let painted = |face: f32| {
@@ -2330,6 +2514,57 @@ mod tests {
                     "{at}: {outer:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn part_map_keeps_the_name_inside_its_body() {
+        for corner in [0, 2, 6, 8] {
+            let canvas = under_mouse(named_keys(), NAMED, corner, true);
+
+            let name = name_face(&canvas);
+            assert!(name.x >= 0.0 && name.y >= 0.0, "{corner}: {name:?}");
+            assert!(name.right() <= NAMED.width, "{corner}: {name:?}");
+            assert!(name.bottom() <= NAMED.height, "{corner}: {name:?}");
+        }
+        // Without a body too: it stays on the map.
+        let parts = vec![MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "K").titled("A long name")];
+        let map = PartMap::new(Size::new(4.0, 2.0), parts);
+        let name = name_face(&under_mouse(map, Size::new(400.0, 200.0), 0, true));
+        assert!(name.x >= 0.0, "{name:?}");
+    }
+
+    #[test]
+    fn part_map_shows_no_name_without_choices_while_a_frame_is_drawn_or_without_the_mouse() {
+        let named = |canvas: &RecordingCanvas| {
+            let mut texts = canvas.texts().into_iter();
+            texts.any(|text| text.starts_with("Key number"))
+        };
+
+        assert!(!named(&under_mouse(named_keys(), NAMED, 4, false)));
+        assert!(!named(&under_mouse(
+            named_keys().enabled(false),
+            NAMED,
+            4,
+            true
+        )));
+        let (_, canvas) = render::<()>(named_keys(), NAMED, None);
+        assert!(!named(&canvas));
+        let framed = |to| State {
+            part: Some(4),
+            area: Some(Area {
+                from: Point::new(0.4, 0.4),
+                to: Point::new(to, to),
+            }),
+            ..State::default()
+        };
+        let mut map = named_keys();
+        map.picks = true;
+        for (to, is_named) in [(0.8, false), (0.4, true)] {
+            let mut canvas = RecordingCanvas::new();
+            let place = Rect::from_origin_size(Point::default(), NAMED);
+            map.paint(place, &mut canvas, &Theme::dark(), framed(to));
+            assert_eq!(named(&canvas), is_named, "{to}");
         }
     }
 }
