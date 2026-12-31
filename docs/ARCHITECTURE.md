@@ -88,6 +88,14 @@ know nothing about devices, and the drivers know nothing about windows. Only
     run on, what glides is put in its place (`Draw::stop_moving`). A glide goes on when the
     page is built again: the element with the same key gets it (`Draw::movement`,
     `Draw::go_on`).
+    A part of the page can have two densities (`Element::tightens`): every layout
+    measures it roomy, with all that its regions hold, and passes down whether that is
+    too high for its place (`Element::when_tight` for stacks, `Draw::show_tight` for
+    leaves). It is one tree with the same numbers, keys and regions in both, so the focus,
+    an open popup and the scroll offsets outlive the change. `Program` scrolls to the
+    element with `Element::kept_in_view` at the first layout in a window with a size, when
+    that is another element than before and when the window gets lower, and on no other
+    rebuild; a picture without a `Program` (`render_to_png`) does not scroll to it.
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
     A press of the mouse button that is the second one of a double click does nothing

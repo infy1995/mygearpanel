@@ -336,6 +336,9 @@ pub struct Program<Model, Msg> {
     /// How far each scrolling region is scrolled up, in tree order. A page
     /// without regions scrolls as a whole and has one entry.
     scrolls: Vec<f32>,
+    /// The element kept in view (see [`Element::kept_in_view`]) and the height of the
+    /// window, both as of the last layout in a window with a size.
+    kept: (Option<Identity>, f32),
     pointer: Option<Point>,
     interaction: Interaction,
     focused: Option<WidgetId>,
@@ -402,6 +405,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             root,
             viewport: Size::ZERO,
             scrolls: Vec::new(),
+            kept: (None, 0.0),
             pointer: None,
             interaction: Interaction::default(),
             focused: None,
@@ -1762,9 +1766,50 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.show_picture();
     }
 
-    /// Lays the tree out for the viewport and scroll position, which gives the elements their
-    /// numbers.
+    /// Lays the tree out, which gives the elements their numbers, and scrolls to the one
+    /// that is kept in view when there is a cause.
     fn arrange(&mut self, text: &mut dyn TextMeasure) {
+        self.lay_out(text);
+        if let Some((region, scroll)) = self.scroll_to_kept()
+            && let Some(offset) = self.scrolls.get_mut(region)
+        {
+            *offset = scroll;
+            self.lay_out(text);
+            self.hold_bar_again();
+        }
+    }
+
+    /// Returns the region with the element that is kept in view (see
+    /// [`Element::kept_in_view`]) and the offset that shows it; `None` while it is in view
+    /// or the user may have scrolled away from it.
+    ///
+    /// The fade at the end of the region covers nothing of it. With less room it is in
+    /// the middle, and its top is in view in any case, so a second call moves nothing.
+    fn scroll_to_kept(&mut self) -> Option<(usize, f32)> {
+        if self.viewport.width <= 0.0 || self.viewport.height <= 0.0 {
+            return None;
+        }
+        let kept = self.root.kept_element();
+        let now = (kept.map(|(_, identity)| identity), self.viewport.height);
+        let before = mem::replace(&mut self.kept, now);
+        if now.0 == before.0 && now.1 >= before.1 {
+            return None;
+        }
+        let (id, _) = kept?;
+        let region = self.region_of(id)?;
+        let rect = self.root.find(id)?.rect();
+        let view = self.view_of(region);
+        let scroll = self.scroll_of(region);
+        let free = ((view.height - rect.height) / 2.0).max(0.0);
+        let margin = self.theme.spacing.xl.min(free);
+        let highest = scroll + rect.y - view.y - margin;
+        let lowest = scroll + rect.bottom() - view.bottom() + margin;
+        let shown = scroll.max(lowest).min(highest).max(0.0);
+        ((shown - scroll).abs() > SCROLL_NOISE).then_some((region, shown))
+    }
+
+    /// Lays the tree out for the viewport and scroll position.
+    fn lay_out(&mut self, text: &mut dyn TextMeasure) {
         let regions = self.root.regions().len();
         self.scrolls.resize(regions.max(1), 0.0);
         if regions > 0 {
@@ -4967,5 +5012,384 @@ mod tests {
 
         assert_eq!(replayed(&program), (0.0, false));
         assert_eq!(program.next_picture(), None);
+    }
+
+    /// A bar with devices beside a page: one tree with two densities, and the chosen
+    /// device kept in view.
+    mod bar_of_devices {
+        use super::*;
+
+        /// Something with two heights.
+        struct Part {
+            roomy: f32,
+            tight: f32,
+            is_tight: bool,
+        }
+
+        impl Draw for Part {
+            fn measure(&self, _: Size, _: &mut dyn TextMeasure, _: &Theme) -> Size {
+                let height = if self.is_tight {
+                    self.tight
+                } else {
+                    self.roomy
+                };
+                Size::new(80.0, height)
+            }
+
+            fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _: State) {
+                canvas.fill_rect(rect, 0.0, Fill::Solid(theme.colors.surface));
+            }
+
+            fn show_tight(&mut self, is_tight: bool) {
+                self.is_tight = is_tight;
+            }
+        }
+
+        #[derive(Debug, Clone)]
+        enum Msg {
+            Choose(usize),
+            /// The order of the devices from now on.
+            Order(Vec<usize>),
+            /// Chooses a device and brings up a region before the list.
+            ChooseBesideRegion(usize),
+            /// Something that changes nothing here.
+            Report,
+        }
+
+        struct Board {
+            devices: Vec<usize>,
+            chosen: Option<usize>,
+            /// Whether a region stands before the list.
+            has_region_before: bool,
+        }
+
+        fn part(roomy: f32, tight: f32) -> Element<Msg> {
+            Element::leaf(Part {
+                roomy,
+                tight,
+                is_tight: false,
+            })
+        }
+
+        /// Roomy it is 82 high and 82 for each device, tight 60 and 66 for each.
+        fn view(board: &Board) -> Element<Msg> {
+            let item = |&device: &usize| {
+                let item = part(78.0, 64.0)
+                    .key(device)
+                    .on_click(Msg::Choose(device))
+                    .popup_on_hover(|| part(20.0, 20.0), false)
+                    .popup_beside();
+                if board.chosen == Some(device) {
+                    item.kept_in_view()
+                } else {
+                    item
+                }
+            };
+            let list = Element::column(board.devices.iter().map(item).collect())
+                .spacing(Space::Xs)
+                .when_tight(|_| 2.0, |_| Size::ZERO)
+                .height(Length::Fill)
+                .scrollable()
+                .scroll_at_edge();
+            let bar = Element::column(vec![list, part(58.0, 48.0)])
+                .spacing(Space::Xs)
+                .padding(Space::None, Space::M)
+                .when_tight(|_| 2.0, |_| Size::new(0.0, 6.0))
+                .width(Length::Fixed(88.0))
+                .tightens();
+            let page = Element::column(vec![part(2000.0, 1.0)])
+                .width(Length::Fill)
+                .scrollable();
+            let mut row = vec![bar, page];
+            if board.has_region_before {
+                let region = Element::column(vec![part(2000.0, 1.0)])
+                    .width(Length::Fixed(50.0))
+                    .scrollable();
+                row.insert(0, region);
+            }
+            Element::row(row).align(Align::Stretch)
+        }
+
+        fn update(board: &mut Board, msg: Msg) {
+            match msg {
+                Msg::Choose(device) => board.chosen = Some(device),
+                Msg::Order(devices) => board.devices = devices,
+                Msg::ChooseBesideRegion(device) => {
+                    board.chosen = Some(device);
+                    board.has_region_before = true;
+                }
+                Msg::Report => {}
+            }
+        }
+
+        type Bar = Program<Board, Msg>;
+
+        /// Returns ten devices in a window that has no size yet.
+        fn new_bar(chosen: Option<usize>) -> (Bar, RecordingCanvas) {
+            let board = Board {
+                devices: (0..10).collect(),
+                chosen,
+                has_region_before: false,
+            };
+            let program = Program::new(board, update, view, Theme::dark());
+            (program, RecordingCanvas::new())
+        }
+
+        fn bar(chosen: Option<usize>, height: f32) -> (Bar, RecordingCanvas) {
+            let (mut program, mut text) = new_bar(chosen);
+            resize(&mut program, &mut text, height);
+            (program, text)
+        }
+
+        fn resize(program: &mut Bar, text: &mut RecordingCanvas, height: f32) {
+            program.resize(Size::new(400.0, height), text);
+        }
+
+        fn list(program: &Bar) -> &Element<Msg> {
+            program.root().regions()[0]
+        }
+
+        /// Returns how much is free in the list above and below the item in `place`.
+        fn free(program: &Bar, place: usize) -> (f32, f32) {
+            let list = list(program);
+            let (item, view) = (list.children()[place].rect(), list.scroll_view().unwrap());
+            (item.y - view.y, view.bottom() - item.bottom())
+        }
+
+        fn rects(root: &Element<Msg>) -> Vec<Rect> {
+            let children = root.children().iter().flat_map(rects);
+            [root.rect()].into_iter().chain(children).collect()
+        }
+
+        fn wheel(program: &mut Bar, text: &mut RecordingCanvas, x: f32, notches: f32) {
+            program.handle(InputEvent::PointerMoved(Point::new(x, 200.0)), text);
+            assert!(program.handle(InputEvent::Wheel { notches }, text));
+        }
+
+        #[test]
+        fn program_changes_the_density_with_the_height_of_the_window() {
+            let (mut program, mut text) = new_bar(None);
+            let mut at = |height| {
+                resize(&mut program, &mut text, height);
+                let list = list(&program);
+                let item = list.children()[0].rect().height;
+                (item, list.scroll_limit().unwrap())
+            };
+
+            assert_eq!(at(902.0), (78.0, 0.0));
+            assert_eq!(at(901.0), (64.0, 0.0));
+            assert_eq!(at(902.0), (78.0, 0.0));
+            assert_eq!(at(720.0), (64.0, 0.0));
+            assert_eq!(at(719.0), (64.0, 1.0));
+            assert_eq!(at(902.0), (78.0, 0.0));
+        }
+
+        #[test]
+        fn program_keeps_a_tight_bar_as_it_is_while_nothing_changes() {
+            for height in [902.0, 901.0, 520.0] {
+                let (mut program, mut text) = bar(Some(8), height);
+                let first = (rects(program.root()), program.scrolls().to_vec());
+
+                for _ in 0..3 {
+                    resize(&mut program, &mut text, height);
+                    assert_eq!(rects(program.root()), first.0);
+                    program.dispatch(Msg::Report, &mut text);
+                    assert_eq!(rects(program.root()), first.0);
+                }
+
+                assert_eq!(program.scrolls(), first.1);
+                assert_eq!(program.next_picture(), None);
+                let on_page = InputEvent::PointerMoved(Point::new(200.0, 100.0));
+                assert!(!program.handle(on_page, &mut text), "nothing to paint");
+            }
+        }
+
+        #[test]
+        fn program_keeps_focus_and_popup_when_the_density_changes() {
+            let (mut program, mut text) = bar(None, 902.0);
+            let on_first = InputEvent::PointerMoved(Point::new(40.0, 40.0));
+            program.handle(on_first, &mut text);
+            program.open_hint(&mut text);
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+            // Tab closes the popup; the mouse opens it again.
+            program.handle(InputEvent::PointerLeft, &mut text);
+            program.handle(on_first, &mut text);
+            program.open_hint(&mut text);
+            let focused = program.focused;
+            assert!(focused.is_some() && program.root().open_popup().is_some());
+
+            for height in [901.0, 902.0, 901.0] {
+                resize(&mut program, &mut text, height);
+                program.dispatch(Msg::Report, &mut text);
+
+                assert_eq!(program.focused, focused);
+                let owner = list(&program).children()[0].rect();
+                let popup = program.root().open_popup().expect("an open popup");
+                assert_eq!(
+                    popup.rect().origin(),
+                    Point::new(owner.right() + 4.0, owner.y)
+                );
+            }
+        }
+
+        #[test]
+        fn program_message_moves_neither_the_bar_nor_the_page() {
+            let (mut program, mut text) = bar(Some(2), 520.0);
+            wheel(&mut program, &mut text, 200.0, -3.0);
+            wheel(&mut program, &mut text, 40.0, -1.0);
+            let scrolls = [WHEEL_STEP, 3.0 * WHEEL_STEP];
+            assert_eq!(program.scrolls(), scrolls);
+
+            program.dispatch(Msg::Report, &mut text);
+            assert_eq!(program.scrolls(), scrolls);
+            // The page stays also when the bar follows its item.
+            program.dispatch(Msg::Choose(0), &mut text);
+            assert_eq!(program.scrolls(), [0.0, scrolls[1]]);
+        }
+
+        #[test]
+        fn program_shows_the_kept_element_in_the_first_window() {
+            let (mut program, mut text) = new_bar(Some(7));
+            // Neither is a window yet, nor is one that is minimized.
+            program.resize(Size::ZERO, &mut text);
+            program.dispatch(Msg::Report, &mut text);
+
+            resize(&mut program, &mut text, 520.0);
+
+            assert_eq!(free(&program, 7).1, 24.0);
+        }
+
+        #[test]
+        fn program_shows_another_kept_element_with_the_fade_beside_it() {
+            let (mut program, mut text) = bar(Some(0), 520.0);
+            assert_eq!(program.scrolls()[0], 0.0);
+
+            program.dispatch(Msg::Choose(7), &mut text);
+            assert_eq!(free(&program, 7).1, 24.0);
+            program.dispatch(Msg::Choose(1), &mut text);
+            assert_eq!(free(&program, 1).0, 24.0);
+            let before = program.scrolls().to_vec();
+            program.dispatch(Msg::Choose(4), &mut text);
+            assert_eq!(program.scrolls(), before, "it is in view");
+            // The list ends there.
+            program.dispatch(Msg::Choose(9), &mut text);
+            assert_eq!(free(&program, 9).1, 0.0);
+            program.dispatch(Msg::Choose(0), &mut text);
+            assert_eq!(free(&program, 0).0, 0.0);
+        }
+
+        #[test]
+        fn program_shows_the_kept_element_again_in_a_lower_window_only() {
+            let (mut program, mut text) = bar(Some(5), 520.0);
+            assert_eq!(program.scrolls()[0], 0.0);
+            resize(&mut program, &mut text, 400.0);
+            assert_eq!(free(&program, 5).1, 24.0);
+
+            wheel(&mut program, &mut text, 40.0, 10.0);
+            assert_eq!(program.scrolls()[0], 0.0);
+            program.dispatch(Msg::Report, &mut text);
+            program.dispatch(Msg::Order((0..9).collect()), &mut text);
+            resize(&mut program, &mut text, 400.0);
+            resize(&mut program, &mut text, 410.0);
+            // Minimized and back.
+            program.resize(Size::ZERO, &mut text);
+            resize(&mut program, &mut text, 410.0);
+            assert_eq!(program.scrolls()[0], 0.0, "the user scrolled away");
+
+            resize(&mut program, &mut text, 409.0);
+            assert_eq!(free(&program, 5).1, 24.0);
+        }
+
+        #[test]
+        fn program_does_not_follow_a_kept_element_that_moves() {
+            let (mut program, mut text) = bar(Some(0), 520.0);
+
+            program.dispatch(Msg::Order((0..10).rev().collect()), &mut text);
+
+            assert_eq!(program.scrolls()[0], 0.0);
+        }
+
+        #[test]
+        fn program_shows_the_kept_element_when_a_region_appears_before_its_list() {
+            let (mut program, mut text) = bar(Some(0), 520.0);
+
+            program.dispatch(Msg::ChooseBesideRegion(7), &mut text);
+
+            let list = program.root().regions()[1];
+            let (item, view) = (list.children()[7].rect(), list.scroll_view().unwrap());
+            assert_eq!(view.bottom() - item.bottom(), 24.0);
+        }
+
+        #[test]
+        fn program_shows_a_kept_element_again_that_went_away_and_came_back() {
+            let (mut program, mut text) = bar(Some(7), 520.0);
+            program.dispatch(Msg::Order((0..7).collect()), &mut text);
+            wheel(&mut program, &mut text, 40.0, 10.0);
+            assert_eq!(program.scrolls()[0], 0.0);
+
+            program.dispatch(Msg::Order((0..10).collect()), &mut text);
+
+            assert_eq!(free(&program, 7).1, 24.0);
+        }
+
+        #[test]
+        fn program_puts_a_kept_element_in_the_middle_where_little_room_is() {
+            let (mut program, mut text) = bar(Some(5), 163.0);
+            for height in [162.0, 161.0, 150.0] {
+                resize(&mut program, &mut text, height);
+                let (above, below) = free(&program, 5);
+                assert_eq!(above, below, "{height}");
+            }
+            // Lower than the element: its top is what counts.
+            for height in [110.0, 100.0] {
+                resize(&mut program, &mut text, height);
+                assert_eq!(free(&program, 5).0, 0.0, "{height}");
+            }
+        }
+
+        #[test]
+        fn program_holds_the_thumb_where_it_is_after_the_bar_followed_its_item() {
+            let (mut program, mut text) = bar(Some(0), 520.0);
+            let thumb = program.bars()[0].thumb(program.theme()).center();
+            program.handle(InputEvent::PointerPressed(thumb), &mut text);
+            program.dispatch(Msg::Choose(7), &mut text);
+            let shown = program.scrolls()[0];
+
+            program.handle(InputEvent::PointerMoved(thumb), &mut text);
+
+            assert!(shown > 0.0);
+            assert!((program.scrolls()[0] - shown).abs() < 0.01);
+        }
+
+        #[test]
+        fn program_scrolls_a_page_without_regions_to_its_kept_element() {
+            let view = |has_key: &bool| {
+                let kept = part(20.0, 20.0).kept_in_view();
+                let kept = if *has_key { kept.key("kept") } else { kept };
+                Element::<Msg>::column(vec![part(300.0, 300.0), kept, part(300.0, 300.0)])
+            };
+            let scrolled = |has_key| {
+                let mut program = Program::new(has_key, |_, _| {}, view, Theme::dark());
+                program.resize(Size::new(100.0, 100.0), &mut RecordingCanvas::new());
+                program.scrolls()[0]
+            };
+
+            assert_eq!(scrolled(true), 320.0 + 24.0 - 100.0);
+            assert_eq!(scrolled(false), 0.0, "without a key it is no one");
+        }
+
+        #[test]
+        fn program_scroll_bar_at_the_edge_takes_the_mouse_where_others_do() {
+            let (program, _) = bar(None, 520.0);
+            let theme = program.theme();
+            let [edge, usual] = program.bars()[..] else {
+                panic!("two regions");
+            };
+
+            assert!(edge.is_at_edge && !usual.is_at_edge);
+            assert_eq!(edge.backdrop, theme.colors.background);
+            let thumb = edge.thumb(theme);
+            assert_eq!((thumb.x, thumb.right()), (76.0, 88.0));
+        }
     }
 }
