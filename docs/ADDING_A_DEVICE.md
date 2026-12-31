@@ -218,7 +218,7 @@ app saves it to a file before the first change. Write into the protocol notes wh
 not in it. To let the user put it back, return `true` from `Device::can_restore` and
 implement `Device::decode_backup`; for a device with tables of keys also
 `Device::compare_keys` and `Device::restore_keys`. A curve of the user's own goes into
-`BackupContents::curves`, in the form of `Device::custom_curve`. The card and the worker need nothing
+`BackupContents::curves`, in the form of `Device::custom_curve`. The group and the worker need nothing
 more. Never write a block as it was read: what the user stored since then, such as macros,
 must stay, and a factory reset must never come back.
 
@@ -240,7 +240,7 @@ returned by `Device::keyboard_layout`:
   its `PartName` (`crates/mygearpanel-app/src/scan_codes.rs`). Add the layout to
   `LAYOUTS` in the tests there; a keyboard with other numbers needs an addition to the
   table. What Windows does not hear of, such as Fn, stays up.
-- That is all for a keyboard with one color: its lighting card and drawing show
+- That is all for a keyboard with one color: its lighting group and drawing show
   what `Capabilities::lighting` says. Without a layout the page has no drawing.
 - A keyboard that computes and stores its effects itself returns them as
   `LightingCapabilities::stored` (a `StoredEffects`: the effects in the order of the page,
@@ -385,11 +385,11 @@ tab or setting are in [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md). Read it and
 - **Start from the finished pages, not from an empty one.** Look at them first:
   `cargo run -p mygearpanel-app -- --sample-devices keyboard --screenshot page.png`,
   other samples in `sample.rs`, all widgets with `--gallery`.
-- **The same thing looks and works the same everywhere**: the same card, the same
+- **The same thing looks and works the same everywhere**: the same group, the same
   order, the same words. If an existing part nearly fits, extend it for all
   devices. Do not make a second one beside it.
 - **What devices share goes into shared code**: types and rules about devices into
-  `mygearpanel-core`, widgets into `mygearpanel-ui`, cards and texts into the shared
+  `mygearpanel-core`, widgets into `mygearpanel-ui`, groups and texts into the shared
   pages of `mygearpanel-app` and into `mygearpanel-i18n`. A driver crate has only the
   protocol and the facts about its models.
 - **What only one device has, only that device shows.** The driver says that the

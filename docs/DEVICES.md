@@ -100,7 +100,7 @@ The tab "Battery" shows the charge of the spare battery in the hub.
 
 The Stealth Pro II stores its settings itself, so MyGearPanel reads them. Before it changes
 one for the first time, it saves them in
-`%APPDATA%\MyGearPanel\backups\headset-10f5-2287.bak`. The card "Backup of the settings" on
+`%APPDATA%\MyGearPanel\backups\headset-10f5-2287.bak`. The group "Backup of the settings" on
 the tab "Device" compares them with the headset and puts back what differs. Afterwards it
 reads the headset again to check that everything was kept. The microphone level, which
 follows Windows, and the presets that you saved in the headset are not in the backup. If your
@@ -314,7 +314,7 @@ the macros, in `%APPDATA%\MyGearPanel\backups\keyboard-0c45-80cc.bak`.
 There is one such file per model, so a second keyboard of the same model gets none. The copy of
 the macros is also one per model: once you store or remove a macro in one of two such keyboards,
 MyGearPanel takes those in the other for macros of another program.
-The card "Backup of the settings" on the tab "Device" compares it with the keyboard and
+The group "Backup of the settings" on the tab "Device" compares it with the keyboard and
 puts back what differs: the keys, the shortcuts with Fn, the key colors, the sleep time, the
 debounce level and the light. A key that plays a macro now keeps it, and one that played a
 macro then works as usual, because the backup does not hold macros. The shortcut for the
@@ -322,7 +322,7 @@ factory reset is never put back. The backup has the color of the light
 only if it was chosen with Fn. Without it the light gets the color that was chosen last, and is left
 out if none is known. A light that was off is only switched off. A light
 with an effect, a sleep time or a debounce level that MyGearPanel does not know is left out too.
-The card says each of these. If a restore breaks off, "Try again" goes on
+The group says each of these. If a restore breaks off, "Try again" goes on
 with what is missing.
 
 ## Untested

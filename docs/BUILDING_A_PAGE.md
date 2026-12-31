@@ -13,10 +13,11 @@ name in a "Use" cell is in a model file of its row, outside comments.
 
 ## Frame of a page
 
-Order from the top: head, tabs, banners, notice, groups. A message never moves the
-head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
-`view` in `app.rs` picks the page by
-`Page`; `main_page` is the one of the devices.
+The page of a device has the head, the drawing, the tabs and one panel, in which the
+banners, the notice and the groups stand in this order. Only the panel scrolls, so a
+message never moves the head, the drawing or the tabs. Where the four stand, beside or
+above each other, and how it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
+`view` in `app.rs` picks the page by `Page`; `main_page` is the one of the devices.
 
 | Part | Built by |
 | ---- | -------- |
@@ -31,6 +32,14 @@ head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | groups | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
 
 A tab builds no head, no tabs and no page margins.
+
+Model pages, by what a tab has:
+
+| The tab has | Model |
+| ----------- | ----- |
+| a drawing to pick on, and options about what is picked | "Keys": `keys_tab` in `keys_page.rs` |
+| options alone | "Device": `device_tab` in `device_tab.rs` |
+| a chart | "Battery": `battery_tab` in `battery_page.rs` |
 
 ## Steps
 
@@ -68,7 +77,10 @@ setting of a part that has a tab goes on that tab: then follow
    `crates/mygearpanel-i18n/src/pl.rs`).
 3. Write the function that returns its `TabContent` in the module of its kind,
    like `mouse_page::buttons_tab`, and call it from `tab_content` in
-   `device_page.rs`. It hands over a `drawing` only when its options are about one.
+   `device_page.rs`.
+   It hands over a `drawing` in its `TabContent` only when its options are about one: a
+   `Drawing` in `keyboard_page.rs`, which `plain_drawing` makes where nothing can be picked.
+   Without one the page puts the still lights of a keyboard there.
    A group for what the device does not support is left out.
    Build its groups as in [New setting](#new-setting-on-a-tab).
 4. Update what counts or numbers the tabs:
@@ -155,7 +167,7 @@ inside is in its doc comment.
 | a choice whose values need more than one line (the functions of a keyboard), or one in a row that a page puts together by itself (keys held with another one, pairs of keys) | separate `ChoiceButton`s, in an `Element::wrapping_row` where they need more lines: never several troughs, which would look like several settings, and never a `Button` that is primary while chosen | `keys_page.rs` |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label | `keyboard_page.rs` |
 | on or off | `Switch`, for a setting of its own | `mouse_page.rs` |
-| a value from a range | `Slider` plus `NumberField` for the exact value; `percent_row`, `stepped_percent_row`, or `steps_row` for a number in steps (a time, for example). The thumb is a dot in a ring; between them the card is seen, because the track ends at the ring | `mouse_page.rs`, `setting_rows.rs` |
+| a value from a range | `Slider` plus `NumberField` for the exact value; `percent_row`, `stepped_percent_row`, or `steps_row` for a number in steps (a time, for example). The thumb is a dot in a ring; between them the ground is seen, because the track ends at the ring | `mouse_page.rs`, `setting_rows.rs` |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name | `keys_page.rs` |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `keys_page.rs` |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the title | `headset_page.rs` |
@@ -254,6 +266,7 @@ cargo run -p mygearpanel-app -- --screenshot target\screenshots\settings.png --s
 cargo run -p mygearpanel-app -- --screenshot target\screenshots\gallery.png --gallery
 cargo build --release --locked -p mygearpanel-app
 .\scripts\screenshots.ps1
+.\scripts\readme-screenshots.ps1
 ```
 
 `--tab` counts from 0. All states of `--sample-devices` are in `sample.rs`. The

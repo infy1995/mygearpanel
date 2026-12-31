@@ -41,7 +41,7 @@ conflict, lightness wins or the owner decides.
   keys down), its replay on the page or the example of a pair of
   keys (at most 1.5 seconds each), a lighting effect that the
   user chose while it moves (at most 20 pictures a second), the same effect on the drawing
-  of the keyboard while that is in view in the active window, the preview of an effect on its
+  of the keyboard while the tab Lighting has it in view in the active window, the preview of an effect on its
   small tile there while the user points at it (the mouse, or the ring of the focus; at most 20
   pictures a second), the sign of life for a
   keyboard that the user gave to MyGearPanel, if it needs one (the K100 RGB every 50
@@ -278,7 +278,7 @@ ad hoc in the app. Before a change of the UI read
   ...), radii, font sizes, stroke widths and icon glyphs live in
   `mygearpanel-ui/src/theme.rs`. Widgets take every look from the `Theme`;
   text looks are chosen by purpose (`TextRole::Caption`, `TextRole::Display`,
-  ...), e.g. `TextRole::SectionTitle` for the semibold title of a card. A
+  ...), e.g. `TextRole::SectionTitle` for the semibold title of a group. A
   literal color in a widget or in the app, or a literal size in the app, is a
   bug; the constants for the proportions of one widget stay in its file. A test
   (`mygearpanel-app/tests/literal_looks.rs`) reads the app's sources without
@@ -338,7 +338,7 @@ of every text and the fallback for any other language.
   check both languages with `--lang en` and `--lang pl` screenshots.
 - **The language** comes from `--lang <tag>`, otherwise from the Windows
   display language (`mygearpanel_win::user_language`), otherwise English. The
-  user can switch it live in the "Language" card of the Settings page.
+  user can switch it live in the "Language" group of the Settings page.
 
 Adding a language (e.g. German):
 
