@@ -28,7 +28,9 @@
 //! with [`Length::Fill`]. Across the main axis children are aligned by
 //! [`Align`]. A stack can be a scrolling region ([`Element::scrollable`]):
 //! its content keeps its natural height and only the part inside the region
-//! is painted and hit. Layout also numbers the elements in tree order; the number
+//! is painted and hit. A part of the page can have two densities
+//! ([`Element::tightens`]): layout first measures it roomy and makes it tight if it
+//! would be higher than its place. Layout also numbers the elements in tree order; the number
 //! ([`WidgetId`]) identifies an element for hover, press and keyboard focus
 //! until the next rebuild. The keyboard focus outlives a rebuild by the
 //! element's key ([`Element::key`]), which every control on a page has.
@@ -557,6 +559,13 @@ pub trait Draw {
         let _ = is_pointed;
     }
 
+    /// Tells the element whether what is around it needs its smaller size (see
+    /// [`Element::tightens`]). Every layout says it anew, before the
+    /// element gets its place. Only the size may differ.
+    fn show_tight(&mut self, is_tight: bool) {
+        let _ = is_tight;
+    }
+
     /// Returns the part of `rect` along which the mouse picks a value, for
     /// adjustable elements (see [`Element::on_adjust`]) and those
     /// whose parts are picked (see [`Element::on_pick`]).
@@ -590,6 +599,15 @@ enum WhileHeld {
     ActsOnce,
     /// See [`Element::leaves_focus_near`].
     ActsOnceAndLeavesFocus,
+}
+
+/// Who decides whether an element is roomy or tight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Density {
+    /// What is around it.
+    Followed,
+    /// The element, in every layout (see [`Element::tightens`]).
+    Chosen,
 }
 
 /// A node of the UI tree; see the module docs.
@@ -627,6 +645,9 @@ pub struct Element<Msg> {
     room: Vec<Self>,
     /// See [`Element::scrollable`].
     scroll: Option<Scroll>,
+    density: Density,
+    /// See [`Element::kept_in_view`].
+    is_kept_in_view: bool,
     /// See [`Element::replay`].
     replay: Option<Replay>,
     /// See [`Element::key`].
@@ -643,6 +664,8 @@ struct Popup<Msg> {
     is_open: bool,
     /// Builds the content for the mouse (see [`Element::popup_on_hover`]).
     on_hover: Option<Box<dyn Fn() -> Element<Msg>>>,
+    /// See [`Element::popup_beside`].
+    is_beside: bool,
     /// Whether the element it belongs to is in view as of the last layout.
     shown: bool,
 }
@@ -660,6 +683,8 @@ struct Scroll {
     content_width: Option<fn(&Theme, Size) -> f32>,
     /// See [`Element::scroll_beside`].
     beside: Option<Beside>,
+    /// See [`Element::scroll_at_edge`].
+    is_at_edge: bool,
 }
 
 /// What a region says about the scroll bar beside it.
@@ -837,6 +862,47 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the [scrolling region](Self::scrollable) with its scroll bar right at its
+    /// edge instead of in the middle of the place that takes the mouse, for a region whose
+    /// content comes close to the edge.
+    #[must_use]
+    pub fn scroll_at_edge(mut self) -> Self {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.is_at_edge = true;
+        }
+        self
+    }
+
+    /// Returns the element in two densities: roomy where all of it fits, with the whole
+    /// content of the regions in it, and tight where it would be higher than its place.
+    /// Stacks in it then take [`Element::when_tight`], and leaves get
+    /// [`Draw::show_tight`].
+    ///
+    /// Every layout decides that anew. The elements, their order and their keys stay the
+    /// same, so the keyboard focus, an open popup and the scroll offsets outlive the
+    /// change.
+    ///
+    /// To decide, the content of a region is measured as high as it likes, so a region
+    /// nested in one whose [`Element::content_width`] depends on the height is measured
+    /// without a height.
+    #[must_use]
+    pub const fn tightens(mut self) -> Self {
+        self.density = Density::Chosen;
+        self
+    }
+
+    /// Returns the element kept in view in the scrolling region around it: the
+    /// [`Program`](crate::Program) scrolls to it when the window is first laid out, when
+    /// another element is the one to keep in view, and when the window gets lower. On
+    /// every other rebuild the user stays where they scrolled to.
+    ///
+    /// It needs a [key](Self::key), which tells it from the others. A page has at most one.
+    #[must_use]
+    pub const fn kept_in_view(mut self) -> Self {
+        self.is_kept_in_view = true;
+        self
+    }
+
     /// Returns the element with width `width`.
     #[must_use]
     pub fn width(mut self, width: Length) -> Self {
@@ -875,6 +941,7 @@ impl<Msg> Element<Msg> {
             content: Some(Box::new(content)),
             is_open: true,
             on_hover: None,
+            is_beside: false,
             shown: false,
         });
         self
@@ -891,8 +958,20 @@ impl<Msg> Element<Msg> {
             content: is_open.then(|| Box::new(content())),
             is_open,
             on_hover: Some(Box::new(content)),
+            is_beside: false,
             shown: false,
         });
+        self
+    }
+
+    /// Returns the element with its popup on the right of it, their tops in line, instead
+    /// of above or below it. Has no effect before [`Element::popup`] or
+    /// [`Element::popup_on_hover`].
+    #[must_use]
+    pub const fn popup_beside(mut self) -> Self {
+        if let Some(popup) = &mut self.popup {
+            popup.is_beside = true;
+        }
         self
     }
 
@@ -1230,6 +1309,21 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the stack with another gap and another padding (left and right, top and
+    /// bottom) while the element around it is tight, see [`Element::tightens`]. They come
+    /// straight from the theme, as the steps of [`Space`] are too coarse for that.
+    #[must_use]
+    pub fn when_tight(mut self, spacing: fn(&Theme) -> f32, padding: fn(&Theme) -> Size) -> Self {
+        if let Content::Stack(stack) = &mut self.content {
+            stack.tight = Some(TightGaps {
+                spacing,
+                padding,
+                is_tight: false,
+            });
+        }
+        self
+    }
+
     /// Returns the stack with its children aligned by `align` across its
     /// main axis.
     #[must_use]
@@ -1424,6 +1518,47 @@ impl<Msg> Element<Msg> {
         }
     }
 
+    /// Tells everything in the element whether it is tight (see [`Draw::show_tight`]).
+    fn show_tight(&mut self, is_tight: bool) {
+        for other in &mut self.room {
+            other.show_tight(is_tight);
+        }
+        match &mut self.content {
+            Content::Leaf(draw) => draw.show_tight(is_tight),
+            Content::Stack(stack) => {
+                if let Some(tight) = &mut stack.tight {
+                    tight.is_tight = is_tight;
+                }
+                for child in &mut stack.children {
+                    child.show_tight(is_tight);
+                }
+            }
+        }
+    }
+
+    /// Makes what was tight in the last layout roomy: what is around it must not take the
+    /// smaller size for the one that it needs.
+    fn loosen(&mut self) {
+        if self.density == Density::Chosen {
+            self.show_tight(false);
+        } else if let Content::Stack(stack) = &mut self.content {
+            for child in &mut stack.children {
+                child.loosen();
+            }
+        }
+    }
+
+    /// Decides whether everything in the element is tight in a place of `size` (see
+    /// [`Element::tightens`]).
+    fn choose_density(&mut self, size: Size, text: &mut dyn TextMeasure, theme: &Theme) {
+        self.show_tight(false);
+        let room = Size::new(self.region_content_width(size, theme), f32::INFINITY);
+        let needed = self.measure_content(room, text, theme).height;
+        if needed > size.height + HEIGHT_NOISE {
+            self.show_tight(true);
+        }
+    }
+
     /// Returns the scrolling regions of the tree (see
     /// [`Element::scrollable`]), in tree order.
     #[must_use]
@@ -1460,6 +1595,7 @@ impl<Msg> Element<Msg> {
                 content: self.rect.height,
                 offset: viewport.y - self.rect.y,
                 backdrop: theme.colors.background,
+                is_at_edge: false,
             }];
         }
         let scrolls = regions.into_iter().filter_map(|region| region.scroll);
@@ -1477,6 +1613,7 @@ impl<Msg> Element<Msg> {
                 content: scroll.content,
                 offset: scroll.offset,
                 backdrop,
+                is_at_edge: scroll.is_at_edge,
             }
         };
         scrolls.map(bar).collect()
@@ -1544,6 +1681,7 @@ impl<Msg> Element<Msg> {
     /// Places the element and all its children inside `rect` and numbers
     /// them (see the module docs).
     pub fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme) {
+        self.loosen();
         let mut next_id = 0;
         self.layout_with_ids(rect, text, theme, &mut next_id);
         // A page that scrolls as a whole starts above the window.
@@ -1740,6 +1878,18 @@ impl<Msg> Element<Msg> {
         self.children()
             .iter()
             .find_map(|child| child.find_keyed(own.or(scope), wanted))
+    }
+
+    /// Returns the element to keep in view (see [`Element::kept_in_view`]) and its
+    /// identity; `None` without a key.
+    pub(crate) fn kept_element(&self) -> Option<(WidgetId, Identity)> {
+        let id = self.find_kept()?;
+        Some((id, self.identity(id)?))
+    }
+
+    fn find_kept(&self) -> Option<WidgetId> {
+        let own = self.is_kept_in_view.then_some(self.id);
+        own.or_else(|| self.children().iter().find_map(Self::find_kept))
     }
 
     /// Returns the message sent when element `id` is clicked.
@@ -2004,6 +2154,8 @@ impl<Msg> Element<Msg> {
             max_width: None,
             room: Vec::new(),
             scroll: None,
+            density: Density::Followed,
+            is_kept_in_view: false,
             replay: None,
             key: None,
             id: WidgetId::default(),
@@ -2017,6 +2169,7 @@ impl<Msg> Element<Msg> {
             align,
             spacing: Space::None,
             padding: (Space::None, Space::None),
+            tight: None,
             background: None,
             shares_drag: false,
             wraps: false,
@@ -2039,6 +2192,9 @@ impl<Msg> Element<Msg> {
             width: self.limited(rect.width, theme),
             ..rect
         };
+        if self.density == Density::Chosen {
+            self.choose_density(rect.size(), text, theme);
+        }
         if let Some(scroll) = self.scroll {
             // A scrolling region is as tall as its content, moved up by the
             // scroll offset; the part it was given stays visible. This works
@@ -2087,7 +2243,12 @@ impl<Msg> Element<Msg> {
             let room = window.inset(margin, margin);
             let width = theme.metrics.popup_max_width.min(room.width);
             let size = content.measure(Size::new(width, f32::INFINITY), text, theme);
-            let origin = popup_origin(owner, size, room, theme.spacing.xs);
+            let gap = theme.spacing.xs;
+            let origin = if popup.is_beside {
+                popup_origin_beside(owner, size, window, room, gap)
+            } else {
+                popup_origin(owner, size, room, gap)
+            };
             let rect = Rect::from_origin_size(origin, size);
             content.layout_with_ids(rect, text, theme, next_id);
         }
@@ -2152,6 +2313,8 @@ struct Stack<Msg> {
     align: Align,
     spacing: Space,
     padding: (Space, Space),
+    /// See [`Element::when_tight`].
+    tight: Option<TightGaps>,
     background: Option<Box<dyn Draw>>,
     /// See [`Element::share_drag`].
     shares_drag: bool,
@@ -2166,6 +2329,19 @@ struct Stack<Msg> {
 
 /// The gap between a title and the content beside it.
 const TITLE_GAP: Space = Space::Xxl;
+
+/// An element that is less than this higher than its place fits, in DIPs: only rounding
+/// tells them apart.
+const HEIGHT_NOISE: f32 = 0.01;
+
+/// The gap and the padding of a stack while it is tight (see [`Element::when_tight`]).
+#[derive(Debug, Clone, Copy)]
+struct TightGaps {
+    spacing: fn(&Theme) -> f32,
+    padding: fn(&Theme) -> Size,
+    /// Whether they count, as of the last layout.
+    is_tight: bool,
+}
 
 /// The columns of a stack that is a grid (see [`Element::grid`]).
 #[derive(Debug, Clone, Copy)]
@@ -2218,7 +2394,7 @@ impl<Msg> Stack<Msg> {
         if let Some(grid) = self.grid {
             let (columns, width) = grid.columns_in(inner.width, theme);
             let rows = self.row_heights(columns, width, text, theme);
-            let height = rows.iter().sum::<f32>() + gaps(rows.len(), self.spacing, theme);
+            let height = rows.iter().sum::<f32>() + gaps(rows.len(), self.spacing_size(theme));
             // Its columns share whatever width there is.
             return Size::new(available.width, height + 2.0 * padding.height);
         }
@@ -2228,7 +2404,7 @@ impl<Msg> Stack<Msg> {
             let height = lines.iter().map(|line| line.size.height).sum::<f32>();
             return Size::new(
                 width.fold(0.0, f32::max) + 2.0 * padding.width,
-                height + gaps(lines.len(), self.spacing, theme) + 2.0 * padding.height,
+                height + gaps(lines.len(), self.spacing_size(theme)) + 2.0 * padding.height,
             );
         }
         if let Some((title, content)) = self.beside(inner.width, text, theme) {
@@ -2253,7 +2429,7 @@ impl<Msg> Stack<Msg> {
         if let Some(grid) = self.grid {
             let (columns, width) = grid.columns_in(inner.width, theme);
             let rows = self.row_heights(columns, width, text, theme);
-            let (gap, spacing) = (theme.spacing.get(grid.gap), theme.spacing.get(self.spacing));
+            let (gap, spacing) = (theme.spacing.get(grid.gap), self.spacing_size(theme));
             let mut y = inner.y;
             for (row, height) in self.children.chunks_mut(columns).zip(rows) {
                 let mut x = inner.x;
@@ -2266,7 +2442,7 @@ impl<Msg> Stack<Msg> {
             return;
         }
         if self.wraps {
-            let spacing = theme.spacing.get(self.spacing);
+            let spacing = self.spacing_size(theme);
             let lines = self.lines(inner.width, text, theme);
             let mut children = self.children.iter_mut();
             let mut y = inner.y;
@@ -2300,7 +2476,7 @@ impl<Msg> Stack<Msg> {
         let mut position = start_main;
         let axis = self.axis;
         let align = self.align;
-        let spacing = theme.spacing.get(self.spacing);
+        let spacing = self.spacing_size(theme);
         for (child, size) in self.children.iter_mut().zip(sizes) {
             let (natural_main, natural_cross) = split(axis, size);
             let main_length = main_length(axis, child);
@@ -2331,7 +2507,7 @@ impl<Msg> Stack<Msg> {
     /// Returns the lines of a row that wraps in `width`, see
     /// [`Element::wrapping_row`].
     fn lines(&self, width: f32, text: &mut dyn TextMeasure, theme: &Theme) -> Vec<Line> {
-        let spacing = theme.spacing.get(self.spacing);
+        let spacing = self.spacing_size(theme);
         let mut lines: Vec<Line> = Vec::new();
         for child in &self.children {
             let size = child.measure(Size::new(width, f32::INFINITY), text, theme);
@@ -2447,7 +2623,22 @@ impl<Msg> Stack<Msg> {
         (sizes, fill_share)
     }
 
+    /// Returns the gap and the padding that count now, if they are the tight ones.
+    fn tight_gaps(&self) -> Option<TightGaps> {
+        self.tight.filter(|tight| tight.is_tight)
+    }
+
+    fn spacing_size(&self, theme: &Theme) -> f32 {
+        self.tight_gaps().map_or_else(
+            || theme.spacing.get(self.spacing),
+            |tight| (tight.spacing)(theme),
+        )
+    }
+
     fn padding_size(&self, theme: &Theme) -> Size {
+        if let Some(tight) = self.tight_gaps() {
+            return (tight.padding)(theme);
+        }
         Size::new(
             theme.spacing.get(self.padding.0),
             theme.spacing.get(self.padding.1),
@@ -2455,7 +2646,7 @@ impl<Msg> Stack<Msg> {
     }
 
     fn total_spacing(&self, theme: &Theme) -> f32 {
-        gaps(self.children.len(), self.spacing, theme)
+        gaps(self.children.len(), self.spacing_size(theme))
     }
 
     fn main_length(&self, child: &Element<Msg>) -> Length {
@@ -2477,9 +2668,9 @@ fn is_in_view(rect: Rect, view: Rect) -> bool {
 }
 
 /// Returns the sum of the gaps of `spacing` between `count` things.
-fn gaps(count: usize, spacing: Space, theme: &Theme) -> f32 {
+fn gaps(count: usize, spacing: f32) -> f32 {
     let gaps = u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX);
-    theme.spacing.get(spacing) * f32::from(gaps)
+    spacing * f32::from(gaps)
 }
 
 /// Returns where a popup of `size` goes in `room`, `gap` away from its
@@ -2494,6 +2685,20 @@ fn popup_origin(owner: Rect, size: Size, room: Rect, gap: f32) -> Point {
     };
     let x = owner.x.min(room.right() - size.width).max(room.x);
     Point::new(x, y)
+}
+
+/// Returns where a popup of `size` goes in `room`, `gap` away from its `owner` on the
+/// right, with their tops in line. An owner that is itself nearer to the top of the
+/// `window` than `room` keeps that.
+fn popup_origin_beside(owner: Rect, size: Size, window: Rect, room: Rect, gap: f32) -> Point {
+    let top = if owner.y < window.y {
+        room.y
+    } else {
+        room.y.min(owner.y)
+    };
+    let x = (owner.right() + gap).min(room.right() - size.width);
+    let y = owner.y.min(room.bottom() - size.height);
+    Point::new(x.max(room.x), y.max(top))
 }
 
 /// An invisible leaf, used by [`Element::spacer`].
@@ -2512,6 +2717,10 @@ impl<Msg> Draw for EmptyPlace<Msg> {
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn show_tight(&mut self, is_tight: bool) {
+        self.0.show_tight(is_tight);
+    }
 }
 
 /// Returns the fixed length, or `otherwise` for Hug and Fill.
@@ -3107,5 +3316,215 @@ mod tests {
         let root = laid_out(row, Size::new(100.0, 10.0));
 
         assert_eq!(root.children()[2].rect().x, 90.0);
+    }
+
+    /// Returns where a popup of 60 x 20 is beside an owner of 10 x 10 at (`x`, `y`), in a
+    /// window of 200 x 100.
+    fn popup_beside_at(x: f32, y: f32) -> Rect {
+        let owner = block(10.0, 10.0).on_click(1).popup(block(60.0, 20.0));
+        let row = Element::row(vec![
+            Element::spacer().width(Length::Fixed(x)),
+            owner.popup_beside(),
+        ])
+        .align(Align::Start);
+        let root = Element::column(vec![Element::spacer().height(Length::Fixed(y)), row]);
+        let root = laid_out(root, Size::new(200.0, 100.0));
+        root.open_popup().expect("an open popup").rect()
+    }
+
+    #[test]
+    fn popup_beside_its_owner_has_its_top_in_line() {
+        for y in [0.0, 2.0, 60.0] {
+            assert_eq!(popup_beside_at(50.0, y), Rect::new(64.0, y, 60.0, 20.0));
+        }
+    }
+
+    #[test]
+    fn popup_beside_its_owner_stays_inside_the_window() {
+        let gap = Theme::dark().spacing.s;
+
+        let low = popup_beside_at(50.0, 90.0);
+        assert_eq!((low.x, low.bottom()), (64.0, 100.0 - gap));
+        assert_eq!(popup_beside_at(180.0, 60.0).right(), 200.0 - gap);
+        // Of an owner that is scrolled out at the top in part.
+        assert_eq!(popup_beside_at(50.0, -5.0).y, gap);
+    }
+
+    #[test]
+    fn popup_for_the_mouse_can_be_beside_its_owner_too() {
+        let owner = block(10.0, 10.0).on_click(1).key("owner");
+        let owner = owner.popup_on_hover(|| block(60.0, 20.0), true);
+
+        let root = laid_out(
+            Element::row(vec![owner.popup_beside()]).align(Align::Start),
+            Size::new(200.0, 100.0),
+        );
+
+        let popup = root.open_popup().expect("an open popup");
+        assert_eq!(popup.rect(), Rect::new(14.0, 0.0, 60.0, 20.0));
+    }
+
+    /// A leaf 20 wide and `roomy` high, 12 while it is tight.
+    struct Dense {
+        roomy: f32,
+        is_tight: bool,
+    }
+
+    impl Draw for Dense {
+        fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, _theme: &Theme) -> Size {
+            Size::new(20.0, if self.is_tight { 12.0 } else { self.roomy })
+        }
+
+        fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+        fn show_tight(&mut self, is_tight: bool) {
+            self.is_tight = is_tight;
+        }
+    }
+
+    fn dense() -> Element<u8> {
+        dense_of(20.0)
+    }
+
+    fn dense_of(roomy: f32) -> Element<u8> {
+        Element::leaf(Dense {
+            roomy,
+            is_tight: false,
+        })
+    }
+
+    /// Three leaves, each in a stack of its own, in a region above a leaf that stays: 164
+    /// high, and 84 when tight.
+    fn dense_bar() -> Element<u8> {
+        let item = |key: u8| {
+            let item = Element::column(vec![dense()]).padding(Space::None, Space::S);
+            item.when_tight(|_| 0.0, |_| Size::new(0.0, 3.0))
+                .key(key)
+                .on_click(key)
+        };
+        let list = Element::column((0..3).map(item).collect())
+            .spacing(Space::Xs)
+            .when_tight(|_| 2.0, |_| Size::ZERO)
+            .height(Length::Fill)
+            .scrollable();
+        Element::column(vec![list, dense()])
+            .spacing(Space::Xs)
+            .padding(Space::None, Space::M)
+            .when_tight(|_| 2.0, |_| Size::new(1.0, 6.0))
+            .tightens()
+    }
+
+    /// Returns the top and the height of each leaf in a [`dense_bar`].
+    fn dense_places(bar: &Element<u8>) -> Vec<(f32, f32)> {
+        let [list, foot] = bar.children() else {
+            panic!("a list and a foot");
+        };
+        let items = list.children().iter().map(|item| &item.children()[0]);
+        let leaves = items.chain([foot]).map(Element::rect);
+        leaves.map(|rect| (rect.y, rect.height)).collect()
+    }
+
+    const ROOMY: [(f32, f32); 4] = [(20.0, 20.0), (60.0, 20.0), (100.0, 20.0), (132.0, 20.0)];
+
+    #[test]
+    fn element_is_roomy_at_exactly_its_height_and_tight_below() {
+        let mut bar = dense_bar();
+        let mut places = |height| {
+            let rect = Rect::new(0.0, 0.0, 50.0, height);
+            bar.layout(rect, &mut RecordingCanvas::new(), &Theme::dark());
+            dense_places(&bar)
+        };
+
+        assert_eq!(places(164.0), ROOMY);
+        let tight = [(9.0, 12.0), (29.0, 12.0), (49.0, 12.0), (145.0, 12.0)];
+        assert_eq!(places(163.0), tight);
+        assert_eq!(places(163.0), tight, "nothing changed");
+        assert_eq!(places(164.0), ROOMY);
+        // Lower than the tight one: the list scrolls and the foot stays.
+        assert_eq!(places(80.0)[3], (62.0, 12.0));
+        assert_eq!(bar.regions()[0].scroll_limit(), Some(4.0));
+        assert_eq!(bar.children()[0].rect().x, 1.0, "the padding at the side");
+    }
+
+    #[test]
+    fn element_that_is_as_high_as_it_needs_gets_roomy_again() {
+        // Its row gives it what it measures, which must not be the height of a tight one.
+        let mut row = Element::row(vec![dense_bar()]);
+        let mut first = |height| {
+            let rect = Rect::new(0.0, 0.0, 50.0, height);
+            row.layout(rect, &mut RecordingCanvas::new(), &Theme::dark());
+            dense_places(&row.children()[0])[0].1
+        };
+
+        assert_eq!([164.0, 163.0, 164.0].map(&mut first), [20.0, 12.0, 20.0]);
+    }
+
+    #[test]
+    fn rounding_of_fractional_heights_does_not_tighten_an_element() {
+        let lines = || {
+            let lines = (0..7).map(|_| dense_of(15.96)).collect();
+            Element::column(lines).spacing(Space::Xs).tightens()
+        };
+        let room = Size::new(50.0, f32::INFINITY);
+        let needed = lines()
+            .measure(room, &mut RecordingCanvas::new(), &Theme::dark())
+            .height;
+        let first = |height| {
+            let lines = laid_out(lines(), Size::new(50.0, height));
+            lines.children()[0].rect().height
+        };
+
+        // A place made of the same parts in another order can be this much lower.
+        assert!((first(needed.next_down()) - 15.96).abs() < 0.001);
+        assert!((first(needed - 0.1) - 12.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn element_that_is_a_region_itself_tightens_before_it_scrolls() {
+        let list = || Element::column(vec![dense(), dense()]).scrollable();
+        let limit = |height| {
+            let list = laid_out(list().tightens(), Size::new(50.0, height));
+            (list.children()[0].rect().height, list.scroll_limit())
+        };
+
+        assert_eq!(limit(40.0), (20.0, Some(0.0)));
+        assert_eq!(limit(39.0), (12.0, Some(0.0)));
+        assert_eq!(limit(20.0), (12.0, Some(4.0)));
+    }
+
+    #[test]
+    fn places_kept_for_something_else_are_tight_too() {
+        let gone = dense().only_place();
+        let room = block(1.0, 1.0).room_for(vec![dense()]);
+        let bar = Element::column(vec![gone, room]).tightens();
+
+        let bar = laid_out(bar, Size::new(50.0, 39.0));
+
+        let heights = bar.children().iter().map(|child| child.rect().height);
+        assert_eq!(heights.collect::<Vec<_>>(), [12.0, 12.0]);
+    }
+
+    #[test]
+    fn density_changes_no_number_and_no_key() {
+        let ids = |height| {
+            let bar = laid_out(dense_bar(), Size::new(50.0, height));
+            let ids = bar.clickable_ids();
+            let keys: Vec<_> = ids.iter().map(|&id| bar.identity(id)).collect();
+            (ids, keys, bar.regions().len())
+        };
+
+        assert_eq!(ids(164.0), ids(163.0));
+    }
+
+    #[test]
+    fn stack_outside_a_tightening_element_stays_roomy() {
+        let other = Element::column(vec![dense(), dense()]).spacing(Space::Xs);
+        let other = other.when_tight(|_| 0.0, |_| Size::ZERO);
+        let row = Element::row(vec![dense_bar(), other]).align(Align::Stretch);
+
+        let row = laid_out(row, Size::new(50.0, 100.0));
+
+        assert_eq!(dense_places(&row.children()[0])[0].1, 12.0);
+        assert_eq!(row.children()[1].children()[1].rect().y, 24.0);
     }
 }

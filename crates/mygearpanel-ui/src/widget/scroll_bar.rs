@@ -24,6 +24,9 @@ pub(crate) struct ScrollBar {
     pub offset: f32,
     /// The color behind the content.
     pub backdrop: Color,
+    /// Whether it is painted at the edge instead of in the middle of the place that takes
+    /// the mouse (see [`Element::scroll_at_edge`](crate::Element::scroll_at_edge)).
+    pub is_at_edge: bool,
 }
 
 impl ScrollBar {
@@ -76,7 +79,11 @@ impl ScrollBar {
         } else {
             (metrics.scroll_bar_width, colors.scroll_bar)
         };
-        let slim = |rect: Rect| rect.inset((rect.width - width) / 2.0, 0.0);
+        let slim = |rect: Rect| {
+            let free = rect.width - width;
+            let left = if self.is_at_edge { free } else { free / 2.0 };
+            Rect::new(rect.x + left, rect.y, width, rect.height)
+        };
         if is_active {
             let track = slim(self.track(theme));
             canvas.fill_rect(track, theme.radii.full, Fill::Solid(colors.track));
@@ -136,6 +143,7 @@ mod tests {
             content,
             offset,
             backdrop: Theme::dark().colors.background,
+            is_at_edge: false,
         }
     }
 
@@ -224,5 +232,36 @@ mod tests {
         assert_eq!(fade(0.0), Some((24.0, 258.0)));
         assert_eq!(fade(200.0), Some((8.0, 258.0)));
         assert_eq!(fade(208.0), None);
+    }
+
+    #[test]
+    fn scroll_bar_lies_in_the_middle_of_its_place_or_at_the_edge() {
+        let places = |is_at_edge, is_active| {
+            let bar = ScrollBar {
+                is_at_edge,
+                ..bar(416.0, 0.0)
+            };
+            let solid = |call: DrawCall| match call {
+                DrawCall::FillRect {
+                    rect,
+                    fill: Fill::Solid(_),
+                    ..
+                } => Some((rect.x, rect.right())),
+                _ => None,
+            };
+            let calls = painted(bar, is_active).into_iter();
+            calls.filter_map(solid).collect::<Vec<_>>()
+        };
+
+        // The mouse takes 388 to 400. Under it a track lies below the thumb.
+        assert_eq!(places(false, false), [(391.0, 397.0)]);
+        assert_eq!(places(false, true), [(390.0, 398.0); 2]);
+        assert_eq!(places(true, false), [(394.0, 400.0)]);
+        assert_eq!(places(true, true), [(392.0, 400.0); 2]);
+        let edge = ScrollBar {
+            is_at_edge: true,
+            ..bar(416.0, 0.0)
+        };
+        assert!(edge.contains(Point::new(388.0, 100.0), &Theme::dark()));
     }
 }

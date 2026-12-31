@@ -152,11 +152,24 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the content panel. The content panel and the device list in the sidebar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no sidebar.
+- **Two densities**: a part of the window whose height counts
+  (`Element::tightens`) is roomy where all of it fits, and tight where it would be
+  higher than its place; only below that it scrolls. Both have the same elements in
+  the same order. Other gaps and paddings come from the theme
+  (`Element::when_tight`).
+- **Kept in view**: the chosen item of a list that scrolls
+  (`Element::kept_in_view`) is in view, `spacing.xl` away from the ends, when the
+  window opens or gets lower and when another one is chosen. Otherwise the list
+  stays where the user scrolled it.
+- **Popup beside**: a popup is above its owner, or below it without room there. In
+  a narrow bar it is on the right with the tops in line (`Element::popup_beside`),
+  so it covers no other item. It moves left or up to stay inside the window.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
   shows that and where one is, and what goes on below ends in a soft fade.
   Every region gets both by itself. The bar is always seen then, not only under
   the mouse, and lies in the margin (`Element::scroll_beside` for a region
-  without one of its own), so nothing moves when it comes or goes. It can be
+  without one of its own, `Element::scroll_at_edge` where the content comes close
+  to the edge), so nothing moves when it comes or goes. It can be
   dragged, and a click beside the thumb scrolls by a page. It is no stop for
   the Tab key: the focus scrolls by itself.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
