@@ -962,8 +962,9 @@ impl<Msg> Element<Msg> {
     }
 
     /// Creates a row of a control after its `name`, which is
-    /// [`Metrics::row_label_width`](crate::theme::Metrics::row_label_width) wide, so the
-    /// controls of all rows begin in one line. Where the control is wider by itself than
+    /// [`Metrics::row_label_width`](crate::theme::Metrics::row_label_width) wide, or as wide
+    /// as its own [width from the theme](Self::width_from_theme), so the controls of all rows
+    /// begin in one line. Where the control is wider by itself than
     /// what is left beside the name, it stands below the name, `Space::Xs` apart, over the
     /// whole width, with `Space::Xs` free under it. A control that fills ([`Length::Fill`])
     /// takes what is left, however narrow, and stays beside the name. The children and their
@@ -3095,7 +3096,8 @@ impl<Msg> Stack<Msg> {
         let [name, control] = self.children.as_slice() else {
             return (Size::default(), Vec::new());
         };
-        let label = theme.metrics.row_label_width;
+        let own = name.width_from_theme;
+        let label = own.map_or(theme.metrics.row_label_width, |width| width(theme));
         let gap = self.spacing_size(theme);
         let mut natural = |child: &Element<Msg>, width| {
             child.measure(Size::new(width, f32::INFINITY), text, theme)
@@ -3624,6 +3626,17 @@ mod tests {
         assert_eq!((name.x, name.width), (0.0, label));
         assert_eq!((control.x, control.width), (label + theme.spacing.m, 200.0));
         assert_eq!(name.center().y, control.center().y);
+    }
+
+    #[test]
+    fn named_row_has_its_control_after_the_own_width_of_the_name() {
+        let name = block(50.0, 20.0).width_from_theme(|_| 60.0);
+        let row = Element::named(name, block(200.0, 32.0));
+
+        let row = laid_out(row, Size::new(row_limit(), 100.0));
+
+        let control = row.children()[1].rect();
+        assert_eq!(control.x, 60.0 + Theme::dark().spacing.m);
     }
 
     #[test]

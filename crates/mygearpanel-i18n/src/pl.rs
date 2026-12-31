@@ -597,6 +597,7 @@ pub(crate) const PL: Strings = Strings {
     macro_space: "Miejsce",
     save_macro: "Zapisz w klawiaturze",
     macro_not_saved: "Jeszcze niezapisane. Klawisz odtworzy to dopiero po zapisaniu w klawiaturze.",
+    macro_is_saved: "Zapisane w klawiaturze",
     macros_saving: "Trwa zapisywanie w klawiaturze. To zajmie kilka sekund.",
     macros_finishing: "Trwa kończenie zmiany. To zajmie kilka sekund.",
     macros_removing: "Trwa usuwanie wszystkich makr. To zajmie kilka sekund.",

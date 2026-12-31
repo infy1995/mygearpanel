@@ -346,8 +346,8 @@ mod tests {
     use mygearpanel_steelseries::APEX_PRO_LAYOUT;
     use mygearpanel_ui::theme::{Glyph, TextRole};
     use mygearpanel_ui::widget::{
-        Badge, Button, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label, MapPart, Menu,
-        PageHead, PartMap, Tabs,
+        Badge, Button, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label,
+        MapPart, Menu, PageHead, PartMap, Tabs,
     };
     use mygearpanel_ui::{Element, Rect, Space, Theme};
 
@@ -674,6 +674,96 @@ mod tests {
                     assert!(size.width <= room, "{names:?}: {} in {room}", size.width);
                     assert_eq!(size.height, theme.metrics.tab_height);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn names_of_the_kinds_of_work_fit_on_their_tiles() {
+        let mut theme = Theme::dark();
+        let spacing = theme.spacing;
+        // Four side by side in the narrowest panel, and eight from their least width on.
+        let narrowest = theme.metrics.options_width_narrow - 2.0 * spacing.xl;
+        let tile = ((narrowest - 3.0 * spacing.s) / 4.0).min(theme.metrics.kind_tile_width);
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            // As the name of the chosen tile.
+            let style = TextStyle {
+                weight: FontWeight::Semibold,
+                ..theme.text_style(TextRole::Caption)
+            };
+            for language in Language::ALL {
+                let strings = language.strings();
+                for name in [
+                    strings.key_default,
+                    strings.key_or_shortcut,
+                    strings.key_macro,
+                    strings.key_media,
+                    strings.key_mouse,
+                    strings.key_keyboard,
+                    strings.wheel_nothing,
+                ] {
+                    let width = system.measure_text(name, &style, f32::INFINITY).width;
+                    let needed = width + 2.0 * spacing.xs;
+                    assert!(needed <= tile, "{name}: {needed} in {tile}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hint_to_choose_a_key_fits_beside_its_button() {
+        let mut theme = Theme::dark();
+        // The narrowest options of a keyboard.
+        let room = theme.metrics.options_width - 2.0 * theme.spacing.xl;
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for language in Language::ALL {
+                let strings = language.strings();
+                for hint in [strings.choose_key_hint, strings.key_cannot_be_chosen] {
+                    let line = vec![
+                        Label::new(hint).into(),
+                        Button::<()>::secondary(strings.cancel).into(),
+                    ];
+                    let line = Element::row(line).spacing(Space::M);
+                    let endless = Size::new(f32::INFINITY, f32::INFINITY);
+
+                    let width = line.measure(endless, &mut system, &theme).width;
+
+                    assert!(width <= room, "{hint}: {width} in {room}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_wheel_can_do_fits_into_one_line_of_the_smallest_window() {
+        let mut theme = Theme::dark();
+        // The width of the smallest window without the bar and the sides of the panel.
+        let room = 880.0 - theme.metrics.sidebar_width - 2.0 * theme.spacing.xl;
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for language in Language::ALL {
+                let strings = language.strings();
+                let names = [
+                    strings.wheel_key_brightness,
+                    strings.wheel_volume,
+                    strings.wheel_tracks,
+                    strings.wheel_scroll,
+                    strings.wheel_scroll_sideways,
+                    strings.wheel_zoom,
+                    strings.wheel_nothing,
+                ];
+                let buttons = names.map(|name| ChoiceButton::<()>::new(name, false).into());
+                let row = Element::row(buttons.into()).spacing(Space::Xs);
+                let endless = Size::new(f32::INFINITY, f32::INFINITY);
+
+                let width = row.measure(endless, &mut system, &theme).width;
+
+                assert!(width <= room, "{language:?}: {width} in {room}");
             }
         }
     }

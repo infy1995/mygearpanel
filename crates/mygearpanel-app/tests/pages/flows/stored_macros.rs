@@ -41,7 +41,7 @@ fn app_in_state(state: StoredMacroState) -> TestApp {
     app_as(state, Language::English, LARGE_WINDOW)
 }
 
-fn app_as(state: StoredMacroState, language: Language, size: Size) -> TestApp {
+pub(super) fn app_as(state: StoredMacroState, language: Language, size: Size) -> TestApp {
     let state = SampleState::KeyboardStoredMacro(state);
     let mut app = TestApp::new(devices_in(state));
     app.program.resize(size, &mut app.canvas);
@@ -65,7 +65,7 @@ fn change_view(app: &mut TestApp, change: impl FnOnce(&mut DeviceView)) {
 }
 
 /// Lets the keyboard hold the macro that was asked `saved`, or fail, and ends the task.
-fn answer(app: &mut TestApp, saved: Option<&MacroSave>) {
+pub(super) fn answer(app: &mut TestApp, saved: Option<&MacroSave>) {
     change_view(app, |keyboard| {
         let macros = keyboard.macros.as_mut().unwrap();
         let Some(saved) = saved else {
@@ -95,7 +95,7 @@ fn asked(app: &mut TestApp) -> Vec<MacroTask> {
 }
 
 /// Returns the only macro that was asked to be saved since the last call.
-fn asked_save(app: &mut TestApp) -> MacroSave {
+pub(super) fn asked_save(app: &mut TestApp) -> MacroSave {
     let tasks = asked(app);
     let [MacroTask::Save(save)] = &tasks[..] else {
         panic!("{} tasks", tasks.len());
@@ -115,7 +115,7 @@ fn says(app: &TestApp, text: &str) -> bool {
 }
 
 /// Returns where `text` is painted first.
-fn place(app: &TestApp, text: &str) -> Rect {
+pub(super) fn place(app: &TestApp, text: &str) -> Rect {
     let painted = app.painted();
     let mut calls = painted.calls().iter();
     let found = calls.find_map(|call| match call {
@@ -820,27 +820,47 @@ fn nothing_moves_whatever_the_state_of_the_macro_is() {
                 ];
                 names.map(|name| place(&app, name))
             };
+            let height = |state| app_as(state, language, size).page_height();
             let expected = places(StoredMacroState::Empty);
+            let expected_height = height(StoredMacroState::Empty);
             for state in WITH_MACRO {
-                assert_eq!(places(state), expected, "{state:?}, {language:?}, {size:?}");
-            }
-            let height = app_as(StoredMacroState::Empty, language, size).page_height();
-            for state in SampleState::ALL {
-                let SampleState::KeyboardStoredMacro(state) = state else {
-                    continue;
-                };
-                if state == StoredMacroState::Away {
-                    // The page tells above everything that the keyboard is gone.
-                    continue;
-                }
-                let app = app_as(state, language, size);
-                assert_eq!(
-                    app.page_height(),
-                    height,
-                    "{state:?}, {language:?}, {size:?}"
+                let at = format!("{state:?}, {language:?}, {size:?}");
+                assert_eq!(places(state), expected, "{at}");
+                // What went wrong may need more lines, which nothing else has room for.
+                let is_wrong = matches!(
+                    state,
+                    StoredMacroState::Left
+                        | StoredMacroState::Full
+                        | StoredMacroState::TooLong
+                        | StoredMacroState::NoRoom
+                        | StoredMacroState::Failed
+                );
+                let more = height(state) - expected_height;
+                assert!(
+                    more.abs() < 0.01 || (is_wrong && more > 0.0),
+                    "{at}: {more}"
                 );
             }
         }
+    }
+}
+
+#[test]
+fn row_that_saves_says_when_the_macro_is_in_the_keyboard() {
+    for state in SampleState::ALL {
+        let SampleState::KeyboardStoredMacro(state) = state else {
+            continue;
+        };
+        let app = app_in_state(state);
+        let is_saved = matches!(
+            state,
+            StoredMacroState::Saved | StoredMacroState::Press | StoredMacroState::Help
+        );
+        assert_eq!(
+            app.shows(app.strings().macro_is_saved),
+            is_saved,
+            "{state:?}"
+        );
     }
 }
 

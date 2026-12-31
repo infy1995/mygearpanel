@@ -58,10 +58,7 @@ fn macro_modes_take_few_lines_that_never_move() {
             let (before, height) = (places(&app), app.page_height());
             let mut lines: Vec<f32> = before.iter().map(|rect| rect.y).collect();
             lines.dedup();
-            // Beside the drawing the column of the names leaves too little for two lines.
-            let options = app.program.root().regions().pop().expect("the options");
-            let most = if options.rect().width < 600.0 { 4 } else { 2 };
-            assert!(lines.len() <= most, "{lines:?}, {language:?}, {size:?}");
+            assert!(lines.len() <= 2, "{lines:?}, {language:?}, {size:?}");
 
             for mode in PlayMode::ALL {
                 app.worker(choose(mode));

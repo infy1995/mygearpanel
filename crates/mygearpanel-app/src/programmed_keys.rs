@@ -8,8 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
     KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, KeyboardLayout,
-    KeyboardPart, MediaKey, Modifiers, MouseAction, PartId, PartKind, StoredKeys, StoredKeysSpec,
-    StoredWork,
+    KeyboardPart, MediaKey, Modifiers, MouseAction, PartId, PartKind, StoredKeysSpec, StoredWork,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -27,18 +26,6 @@ use crate::stored_works::ShownWorks;
 use crate::work_names::{
     MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name,
 };
-
-/// How many media keys, whose signs need room, or functions with long names stand in one row.
-const WIDE_COLUMNS: usize = 3;
-/// How many of the other options stand in one row.
-const COLUMNS: usize = 4;
-
-/// The functions whose effect stays when no key has them any more.
-const SWITCHES: [KeyboardFunction; 3] = [
-    KeyboardFunction::LockWindowsKey,
-    KeyboardFunction::LockCommandKey,
-    KeyboardFunction::SwitchPairs,
-];
 
 /// The media keys in the order of the page.
 const MEDIA: [MediaKey; 7] = [
@@ -98,7 +85,6 @@ impl ProgrammedKeys<'_> {
                 .macros
                 .filter(|_| self.device.can_change())
                 .and_then(|macros| macros.problem_of_all()),
-            tallest: self.tallest(layer),
         }
     }
 
@@ -376,19 +362,18 @@ impl ProgrammedKeys<'_> {
                     let icon = Some(media_icon(key));
                     (KeyWork::Media(key), media_name(key, self.strings), icon)
                 });
-                vec![self.options(works, part, media, WIDE_COLUMNS)]
+                vec![self.options(works, part, media)]
             }
             Some(ActionKind::Mouse) => {
                 let mouse = MouseAction::ALL
                     .map(|it| (KeyWork::Mouse(it), mouse_name(it, self.strings), None));
-                vec![self.options(works, part, mouse, COLUMNS)]
+                vec![self.options(works, part, mouse)]
             }
             Some(ActionKind::Keyboard) => {
-                // Four names with signs have no room in the smallest window.
                 let functions = self.spec.functions.iter();
                 let functions = functions
                     .map(|&it| (KeyWork::Keyboard(it), function_name(it, self.strings), None));
-                vec![self.options(works, part, functions, WIDE_COLUMNS)]
+                vec![self.options(works, part, functions)]
             }
             Some(ActionKind::Usual | ActionKind::Nothing) | None => Vec::new(),
         };
@@ -407,7 +392,6 @@ impl ProgrammedKeys<'_> {
         works: &ShownWorks,
         part: PartId,
         options: impl IntoIterator<Item = (KeyWork, &'static str, Option<Glyph>)>,
-        columns: usize,
     ) -> KeyRow {
         let options = options.into_iter().map(|(work, name, icon)| KeyOption {
             name,
@@ -415,10 +399,7 @@ impl ProgrammedKeys<'_> {
             is_chosen: works.work(part) == Some(work),
             msg: self.change(works, part, Some(work)),
         });
-        KeyRow::Grid {
-            options: options.collect(),
-            columns,
-        }
+        KeyRow::Buttons(options.collect())
     }
 
     /// Returns the modifiers and the key that `part` presses.
@@ -470,49 +451,6 @@ impl ProgrammedKeys<'_> {
             KeyboardFunction::SwitchPairs => Some(self.strings.pairs_may_stay_off),
             _ => None,
         }
-    }
-
-    /// Returns the rows of the tallest cards: all functions, and choosing the key of a
-    /// shortcut, with each note, and the reset.
-    fn tallest(&self, layer: KeyLayer) -> Vec<Vec<KeyRow>> {
-        let empty = ShownWorks::new(self.layout, layer, &StoredKeys::default(), []);
-        let mut parts = key_parts(self.layout).map(|part| part.id);
-        // Only of a key that types something the modifiers can be chosen at once.
-        let part = parts.find(|&part| empty.press(part).is_some());
-        let part = part.unwrap_or(PartId(0));
-        let offered = [
-            (KeyWorkKind::Keyboard, ActionKind::Keyboard),
-            (KeyWorkKind::Media, ActionKind::Media),
-            (KeyWorkKind::Press, ActionKind::Press),
-        ];
-        let offered = offered.map(|(needs, kind)| self.spec.kinds.contains(&needs).then_some(kind));
-        let notes = SWITCHES.map(|function| self.switch_note(function));
-        let notes = notes.into_iter().flatten();
-        let notes = notes.chain([self.strings.unknown_work_is_lost]);
-        let mut cards = Vec::new();
-        for note in notes {
-            for kind in offered.into_iter().flatten() {
-                let mut rows = self.rows_of(&empty, part, Some(kind), Some(note));
-                // While choosing the row has its hint itself.
-                if kind == ActionKind::Press && !self.editor.is_choosing() {
-                    rows.push(KeyRow::Note(self.strings.choose_key_hint));
-                }
-                cards.push(rows);
-            }
-        }
-        if let Some(macros) = &self.macros {
-            let mut rows = self.rows_of(&empty, part, None, None);
-            rows.extend(macros.tallest());
-            cards.push(rows);
-        }
-        let nothing = Msg::Keys(KeysMsg::Choose(false));
-        for then in [
-            self.strings.usual_after_reset.to_owned(),
-            (self.strings.reset_off_then)(self.strings.key_as_usual),
-        ] {
-            cards.push(self.reset_rows(nothing.clone(), then));
-        }
-        cards
     }
 
     /// Returns the message that asks for the `wanted` work of `part`, in place of what the

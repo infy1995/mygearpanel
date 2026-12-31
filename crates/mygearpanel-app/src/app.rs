@@ -6,6 +6,7 @@
 //! `mygearpanel_ui::widget`. Neither touches the OS, so both are unit tested.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::Hash;
 
 use mygearpanel_core::{
     Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting,
@@ -3236,14 +3237,16 @@ fn beside_bar(model: &Model, page: Element<Msg>) -> Element<Msg> {
     Element::row(vec![sidebar(model), page.key(model.page)]).align(Align::Stretch)
 }
 
-/// Returns what the page shows: the page and, on that of a device, the device and its open
-/// tab. Something else opens at its top.
-pub(crate) fn shown_on_page(model: &Model) -> (Page, Option<DeviceKey>, Option<DeviceTab>) {
-    if model.page != Page::Main {
-        return (model.page, None, None);
-    }
+/// Returns what the page shows: the page and, on that of a device, the device, its open tab
+/// and there the picked key and its layer. Something else opens at its top.
+pub(crate) fn shown_on_page(model: &Model) -> impl Hash + use<> {
+    let is_device = model.page == Page::Main;
     let view = model.device_views.get(model.selected_device);
-    (model.page, view.map(|view| view.key), open_tab(model))
+    let device = view.filter(|_| is_device).map(|view| view.key);
+    let tab = open_tab(model).filter(|_| is_device);
+    let editor = &model.key_editor;
+    let key = (tab == Some(DeviceTab::Keys)).then(|| (editor.layer(), editor.part()));
+    (model.page, device, tab, key)
 }
 
 /// Returns the messages about the running applications of vendors that concern the selected

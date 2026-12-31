@@ -1,8 +1,7 @@
 //! The tab with what the keys and the control wheel of a keyboard do.
 //!
 //! It draws a [`KeysView`] and does not know who keeps what the keys do. The
-//! drawing is the menu: the card below it shows only what belongs to the part
-//! picked there. It is always as tall as its tallest content.
+//! drawing is the menu: the options show only what belongs to the part picked there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -30,7 +29,7 @@ use crate::keyboard_page::{
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
-use crate::setting_rows::{centered, muted, named_row, titled_row, warning};
+use crate::setting_rows::{muted, named_row, short_rows, titled_row, warning};
 use crate::shortcut_list::ShortcutLine;
 use crate::work_names::{sign_forms, work_glyph, work_sign};
 
@@ -39,6 +38,14 @@ const TIME_DIGITS: usize = 6;
 
 /// Digits of the largest number of times that a macro plays.
 const COUNT_DIGITS: usize = 3;
+
+/// How many kinds of work stand in one row, and how many where they have the room.
+const KIND_COLUMNS: usize = 4;
+const WIDE_KIND_COLUMNS: usize = 8;
+
+/// The key of the button that starts to choose a key and of the one that gives it up, so the
+/// keyboard focus goes from one to the other.
+const CHOOSE_KEY: &str = "choose key";
 
 /// How far an arrow key moves a time of a macro.
 const TIME_STEP: Duration = Duration::from_millis(10);
@@ -70,8 +77,6 @@ pub(crate) struct KeysView {
     /// What the card shows in place of all that, for every key: nothing can be chosen
     /// before it is settled.
     pub problem: Option<Problem>,
-    /// The rows of the tallest groups, which always have room.
-    pub tallest: Vec<Vec<KeyRow>>,
 }
 
 impl KeysView {
@@ -191,20 +196,8 @@ pub(crate) enum KeyRow {
         /// The one whose options are below; `None` if what the key does is none of them.
         chosen: Option<ActionKind>,
     },
-    /// Equally wide buttons of which one is chosen, in rows of `columns`.
-    Grid {
-        /// The buttons.
-        options: Vec<KeyOption>,
-        /// How many stand in one row.
-        columns: usize,
-    },
-    /// Buttons of which one is chosen, in rows of `columns`.
-    Buttons {
-        /// The buttons.
-        options: Vec<KeyOption>,
-        /// How many stand in one row.
-        columns: usize,
-    },
+    /// Buttons of which one is chosen.
+    Buttons(Vec<KeyOption>),
     /// The shortcut that is pressed.
     Press {
         /// What can be held with the key; empty while there is none to hold it
@@ -252,8 +245,6 @@ pub(crate) struct StoredMacro {
     pub room: usize,
     /// What there is to say about it.
     pub status: Option<Status>,
-    /// The texts that can stand there, which always have room.
-    pub texts: Vec<String>,
     /// The button that stores it.
     pub save: SaveButton,
 }
@@ -433,18 +424,14 @@ impl KeysPage<'_> {
         ])
     }
 
-    /// Returns the card with what the picked part does.
+    /// Returns the group with what the picked part does.
     fn key_card(&self) -> Element<Msg> {
         let shown = match (&self.keys.problem, &self.keys.picked) {
             (Some(problem), _) => problem_lines(problem),
             (None, Some(picked)) => self.card_body(self.title_row(picked), &picked.rows),
-            (None, None) => self.nothing_picked(),
+            (None, None) => return self.nothing_picked(),
         };
-        let tallest = self.keys.tallest.iter();
-        let title = || self.title_row(&PickedKey::default());
-        let others = tallest.map(|rows| self.card_body(title(), rows));
-        let others = others.chain([self.nothing_picked()]);
-        Group::new().child(shown.room_for(others.collect())).into()
+        Group::new().child(shown).into()
     }
 
     fn card_body(&self, title: Element<Msg>, rows: &[KeyRow]) -> Element<Msg> {
@@ -459,34 +446,26 @@ impl KeysPage<'_> {
             NothingPicked::Line(line) => *line,
             NothingPicked::Shortcuts(lines) => return self.shortcuts(lines),
         };
-        if self.keys.layer.is_some() {
-            return centered(vec![muted(line)]);
+        let mut row = vec![muted(line).width(Length::Fill)];
+        if self.keys.layer.is_none() {
+            row.push(self.help_button());
         }
-        titled_row(vec![
-            Element::spacer(),
-            muted(line),
-            self.help_button(),
-            Element::spacer(),
-        ])
+        Group::new().child(titled_row(row)).into()
     }
 
     /// Returns the list of what the keys do with Fn.
     fn shortcuts(&self, lines: &[ShortcutLine]) -> Element<Msg> {
         let strings = self.strings;
-        let title = titled_row(vec![
-            Label::new(strings.shortcuts_with_fn)
-                .role(TextRole::SectionTitle)
-                .into(),
-            muted(strings.pick_a_shortcut).width(Length::Fill),
-        ]);
         let list = if lines.is_empty() {
             muted(strings.no_shortcuts)
         } else {
-            Element::grid(2, Space::L, lines.iter().map(shortcut_line).collect())
-                .spacing(Space::S)
-                .widens_to(3, |theme| 2.4 * shortcut_keys_width(theme))
+            short_rows(lines.iter().map(shortcut_line).collect())
         };
-        Element::column(vec![title, list]).spacing(Space::M)
+        Group::new()
+            .title(strings.shortcuts_with_fn)
+            .note(strings.pick_a_shortcut)
+            .child(list)
+            .into()
     }
 
     fn help_button(&self) -> Element<Msg> {
@@ -548,19 +527,9 @@ impl KeysPage<'_> {
                 muted(then).width(Length::Fill),
             ])],
             KeyRow::Kinds { kinds, chosen } => vec![self.kind_tiles(kinds, *chosen)],
-            KeyRow::Grid { options, columns } => {
-                vec![self.choices(options).columns(*columns).into()]
-            }
-            KeyRow::Buttons { options, columns } => {
-                // Each line of joined choices would look like a setting of its own.
-                if options.len() <= *columns {
-                    return vec![self.choices(options).into()];
-                }
-                let rows = options.chunks(*columns).map(|options| {
-                    let buttons = options.iter().map(|option| self.button(option));
-                    Element::row(buttons.collect()).spacing(Space::S)
-                });
-                vec![Element::column(rows.collect()).spacing(Space::S)]
+            KeyRow::Buttons(options) => {
+                let buttons = options.iter().map(|option| self.button(option));
+                vec![Element::wrapping_row(buttons.collect()).spacing(Space::Xs)]
             }
             KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
             KeyRow::Macro {
@@ -604,40 +573,36 @@ impl KeysPage<'_> {
         } else {
             muted(strings.macros_read_when_back)
         };
-        let name = Element::from(Label::new(strings.macro_space));
-        let line = Element::row(vec![
-            name.width_from_theme(name_width),
-            line.width(Length::Fill),
-        ]);
-        line.align(Align::Center).spacing(Space::M)
+        macro_row(strings.macro_space, line.width(Length::Fill))
     }
 
     /// Returns the line that says whether the macro is in the keyboard, with the button that
-    /// stores it there. Its height is the same whatever it says.
+    /// stores it there. Only what went wrong may make it higher, and the button stays where it is then.
     fn save_line(&self, stored: &StoredMacro) -> Element<Msg> {
-        let line = |text: Element<Msg>, save: SaveButton| {
-            let button = Button::primary(self.strings.save_macro).icon(Glyph::SAVE);
-            let is_enabled = save == SaveButton::Enabled && self.is_enabled();
-            let button = Element::from(if is_enabled {
-                button.on_click(Msg::Keys(KeysMsg::SaveMacro))
-            } else {
-                button
-            });
-            let button = match save {
-                SaveButton::Hidden => button.only_place(),
-                _ => button.once_per_press().leaves_focus_near(),
-            };
-            let line = Element::row(vec![text.width(Length::Fill), button]);
-            line.align(Align::Center).spacing(Space::M)
+        let button = Button::primary(self.strings.save_macro).icon(Glyph::SAVE);
+        let is_enabled = stored.save == SaveButton::Enabled && self.is_enabled();
+        let button = Element::from(if is_enabled {
+            button.on_click(Msg::Keys(KeysMsg::SaveMacro))
+        } else {
+            button
+        });
+        let button = match stored.save {
+            SaveButton::Hidden => button.only_place(),
+            _ => button.once_per_press().leaves_focus_near(),
         };
         let text = match &stored.status {
             Some(status) if status.is_warning => warning(&status.text),
             Some(status) => muted(&status.text),
             None => Element::spacer().height(Length::Hug),
         };
-        let texts = stored.texts.iter();
-        let others = texts.map(|text| line(warning(text), SaveButton::Hidden));
-        line(text, stored.save).room_for(others.collect())
+        // In the middle of the button. Beside the drawing this text needs two lines.
+        let highest = vec![
+            Button::<Msg>::primary("").into(),
+            muted(self.strings.macro_not_saved),
+        ];
+        let text = titled_row(vec![text.width(Length::Fill)]).room_for(highest);
+        let line = Element::row(vec![text.width(Length::Fill), button]);
+        line.align(Align::Start).spacing(Space::M)
     }
 
     /// Returns the button of `option`, for a choice or one of several that are on.
@@ -653,18 +618,6 @@ impl KeysPage<'_> {
             button
         };
         Element::from(button).once_per_press()
-    }
-
-    /// Returns `options` side by side, of which one is chosen.
-    fn choices(&self, options: &[KeyOption]) -> Choices<Msg> {
-        let selected = options.iter().position(|option| option.is_chosen);
-        let names = options
-            .iter()
-            .map(|option| (option.name.to_owned(), option.msg.clone()));
-        Choices::new(names, selected.unwrap_or(usize::MAX))
-            .icons(options.iter().map(|option| option.icon))
-            .enabled(self.is_enabled())
-            .once_per_press()
     }
 
     fn switch(&self, option: &KeyOption) -> Switch<Msg> {
@@ -692,10 +645,10 @@ impl KeysPage<'_> {
             (Tile::new(icon, name), msg.clone())
         });
         let chosen = kinds.iter().position(|(kind, _)| Some(*kind) == chosen);
-        Tiles::new(tiles, kinds.len(), chosen.unwrap_or(usize::MAX))
+        let tiles = Tiles::new(tiles, KIND_COLUMNS, chosen.unwrap_or(usize::MAX))
             .enabled(self.is_enabled())
-            .once_per_press()
-            .into()
+            .once_per_press();
+        Element::from(tiles).widens_to(WIDE_KIND_COLUMNS, |theme| theme.metrics.kind_tile_width)
     }
 
     /// Returns the lines with the `modifiers` and the `key` of a shortcut, and
@@ -704,6 +657,22 @@ impl KeysPage<'_> {
         let strings = self.strings;
         let editor = self.editor;
         let mut lines = Vec::new();
+        if editor.is_choosing() {
+            // Above the rest, so it is in view in the smallest window.
+            let hint = if editor.has_missed() {
+                strings.key_cannot_be_chosen
+            } else {
+                strings.choose_key_hint
+            };
+            let cancel = button_when(true, strings.cancel, Msg::Keys(KeysMsg::Choose(false)));
+            lines.push(
+                titled_row(vec![
+                    Element::from(Label::new(hint)).width(Length::Fill),
+                    cancel.key(CHOOSE_KEY).once_per_press(),
+                ])
+                .spacing(Space::M),
+            );
+        }
         if !modifiers.is_empty() {
             let modifiers = modifiers.iter().map(|option| self.button(option));
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
@@ -711,22 +680,16 @@ impl KeysPage<'_> {
         }
         let name = key.map(|name| KeyCaps::new(vec![name.to_owned()]).into());
         let mut key: Vec<Element<Msg>> = name.into_iter().collect();
+        let choose = Msg::Keys(KeysMsg::Choose(true));
+        let choose = button_when(self.is_enabled(), strings.choose_key, choose);
         key.push(if editor.is_choosing() {
-            button_when(true, strings.cancel, Msg::Keys(KeysMsg::Choose(false)))
+            choose.only_place()
         } else {
-            let msg = Msg::Keys(KeysMsg::Choose(true));
-            button_when(self.is_enabled(), strings.choose_key, msg)
+            choose.key(CHOOSE_KEY).once_per_press()
         });
         let key = Element::row(key).spacing(Space::M);
-        lines.push(named_row(strings.press_key, key));
-        if editor.is_choosing() {
-            let hint = if editor.has_missed() {
-                strings.key_cannot_be_chosen
-            } else {
-                strings.choose_key_hint
-            };
-            lines.push(Label::new(hint).into());
-        }
+        // Without a key of its own, so the focus finds "Cancel" above.
+        lines.push(Element::named(Label::new(strings.press_key).into(), key));
         lines
     }
 
@@ -752,11 +715,8 @@ impl KeysPage<'_> {
         picked: Option<PickedPress>,
         pauses: Pauses,
     ) -> Element<Msg> {
-        let in_controls = |control| {
-            let name = Element::spacer().height(Length::Hug);
-            Element::row(vec![name.width_from_theme(name_width), control]).spacing(Space::M)
-        };
-        let hint = |text| in_controls(muted(text).width(Length::Fill));
+        // In a column it stands at the top of the kept room.
+        let hint = |text| Element::column(vec![macro_row("", muted(text).width(Length::Fill))]);
         let (correct, remove) = (self.strings.macro_pick_hint, self.strings.macro_remove_hint);
         let picked = picked.filter(|_| !self.keys.is_recording);
         let shown = match picked {
@@ -849,22 +809,16 @@ impl KeysPage<'_> {
             .into()
     }
 
-    /// Returns the line that chooses how a macro plays: one of `modes`, now `mode`. It
-    /// goes on in a second one where their names do not fit. `help` explains them.
+    /// Returns how a macro plays: one of `modes`, now `mode`. They have the whole width, or
+    /// they would take more than two lines beside the drawing. `help` explains them.
     fn playback_line(&self, mode: PlayMode, modes: &[PlayMode], help: &str) -> Element<Msg> {
         let strings = self.strings;
         let help = help_button(HelpTopic::Macro, help, self.help);
         let name = titled_row(vec![Label::new(strings.macro_playback).into(), help.into()]);
-        // It stands in the middle of the first line of the buttons.
-        let name = name.room_for(vec![self.mode_choice(mode, PlayMode::Once)]);
         let modes = modes.iter().map(|&offered| self.mode_choice(mode, offered));
         let modes = Element::wrapping_row(modes.collect()).spacing(Space::S);
-        let line = Element::row(vec![
-            name.width_from_theme(name_width),
-            modes.width(Length::Fill),
-        ]);
-        line.align(Align::Start)
-            .spacing(Space::M)
+        Element::column(vec![name, modes])
+            .spacing(Space::Xs)
             .key(strings.macro_playback)
     }
 
@@ -930,7 +884,7 @@ impl KeysPage<'_> {
                 KeysMsg::SetPauses(Pauses::Fixed(FixedPause::nearest(time)))
             })
         }));
-        named_row(strings.macro_pauses, Element::row(row).spacing(Space::S))
+        macro_row(strings.macro_pauses, Element::row(row).spacing(Space::S))
     }
 
     /// Returns the line with the keys of the macro `line` that replays it or records it
@@ -941,7 +895,7 @@ impl KeysPage<'_> {
             let mut row = vec![Element::from(text).width(Length::Fill)];
             row.extend(buttons);
             let row = Element::row(row).spacing(Space::S).width(Length::Fill);
-            named_row(strings.macro_recording, row)
+            macro_row(strings.macro_recording, row)
         };
         let stop = Button::primary(strings.stop_recording)
             .icon(Glyph::STOP)
@@ -1050,9 +1004,16 @@ fn nearest_count(count: u32) -> PlayCount {
     PlayCount::new(count).unwrap_or(PlayCount::MIN)
 }
 
-/// Returns how wide the names of a card are, so that what follows starts in one line.
+/// Returns how wide the names of the rows of a macro are, so that what follows starts in one
+/// line.
 const fn name_width(theme: &Theme) -> f32 {
-    theme.metrics.row_label_width
+    theme.metrics.row_label_width_narrow
+}
+
+/// Returns `control` after its name, as [`named_row`] with the narrow names of a macro.
+fn macro_row(name: &str, control: Element<Msg>) -> Element<Msg> {
+    let label = Element::from(Label::new(name)).width_from_theme(name_width);
+    Element::named(label, control).key(name)
 }
 
 /// Returns how wide the names of the times of a macro are, so that their fields stand in
@@ -1067,24 +1028,13 @@ fn bytes_width(theme: &Theme) -> f32 {
     0.8 * theme.metrics.row_label_width
 }
 
-/// Returns how wide the keys of a shortcut stand in the list, so that what they do starts
-/// in one line.
-fn shortcut_keys_width(theme: &Theme) -> f32 {
-    0.7 * theme.metrics.row_label_width
-}
-
 /// Returns one line of the list of shortcuts: the keys, and what they do.
 fn shortcut_line(line: &ShortcutLine) -> Element<Msg> {
     let sign = Icon::new(Glyph::WARNING).tone(IconTone::Warning);
-    let mut row = vec![
-        Element::from(Label::new(line.keys.as_str()).role(TextRole::SectionTitle))
-            .width_from_theme(shortcut_keys_width),
-        muted(&line.work).width(Length::Fill),
-    ];
-    if line.is_warning {
-        row.insert(1, sign.into());
-    }
-    titled_row(row)
+    let sign = line.is_warning.then(|| sign.into());
+    let work = muted(&line.work).width(Length::Fill);
+    let work = titled_row(sign.into_iter().chain([work]).collect());
+    named_row(&line.keys, work.width(Length::Fill))
 }
 
 #[cfg(test)]
@@ -1273,10 +1223,7 @@ mod tests {
                     .into(),
                 chosen: Some(ActionKind::Media),
             },
-            KeyRow::Buttons {
-                options: vec![option("one", A), option("two", G)],
-                columns: 1,
-            },
+            KeyRow::Buttons(vec![option("one", A), option("two", G)]),
         ];
         KeysView {
             can_pick: true,
@@ -1295,7 +1242,6 @@ mod tests {
                 is_pressing: None,
                 rows,
             }),
-            tallest: Vec::new(),
         }
     }
 

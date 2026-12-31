@@ -135,6 +135,8 @@ const METRICS: Metrics = Metrics {
     popup_max_width: 360.0,
     menu_min_width: 200.0,
     row_label_width: 152.0,
+    row_label_width_narrow: 96.0,
+    kind_tile_width: 73.0,
     key_sample_width: 52.0,
     sidebar_width: 88.0,
     nav_margin_tight: 6.0,
@@ -562,6 +564,10 @@ pub struct Metrics {
     pub menu_min_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
     pub row_label_width: f32,
+    /// Width of the names of the rows of a macro, whose controls need more room.
+    pub row_label_width_narrow: f32,
+    /// Least width of the tile of a kind of work, for all of them to stand in one row.
+    pub kind_tile_width: f32,
     /// Width of the sample of one key of a keyboard; it is as large as on the
     /// drawing of the keyboard.
     pub key_sample_width: f32,

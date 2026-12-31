@@ -586,6 +586,7 @@ pub(crate) const EN: Strings = Strings {
     macro_space: "Space",
     save_macro: "Save in the keyboard",
     macro_not_saved: "Not saved yet. The key plays it once it is in the keyboard.",
+    macro_is_saved: "Saved in the keyboard",
     macros_saving: "Saving in the keyboard. This takes a few seconds.",
     macros_finishing: "Finishing the change. This takes a few seconds.",
     macros_removing: "Removing all macros. This takes a few seconds.",

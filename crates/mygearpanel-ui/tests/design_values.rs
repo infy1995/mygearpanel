@@ -171,6 +171,8 @@ fn size_values(
             scroll_thumb_min,
             settings_width,
             settings_start_up_to,
+            row_label_width_narrow,
+            kind_tile_width,
         ],
         without [
             content_max_width,

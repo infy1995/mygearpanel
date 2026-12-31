@@ -300,7 +300,7 @@ impl Places {
     fn new(rect: Rect, row_height: f32, theme: &Theme) -> Self {
         let height = rows_height(row_height);
         // In a narrow place the time keeps at least half of the width.
-        let names = theme.metrics.row_label_width + theme.spacing.get(NAME_GAP);
+        let names = theme.metrics.row_label_width_narrow + theme.spacing.get(NAME_GAP);
         let names = names.min(rect.width / 2.0).max(0.0);
         let name_width = (names - theme.spacing.get(NAME_GAP)).max(0.0);
         Self {
@@ -479,8 +479,8 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::program::{InputEvent, Key, Program};
 
-    /// The names take 152 DIPs and their gap 12, the time the other 200.
-    const WIDTH: f32 = 364.0;
+    /// The names take 96 DIPs and their gap 12, the time the other 200.
+    const WIDTH: f32 = 308.0;
 
     /// Returns a time line with a row for each of `names` and a bar for each of
     /// `bars`, its row and its time.
@@ -514,7 +514,7 @@ mod tests {
     /// Returns the bars of one row as where they start and how wide they are.
     fn across(bars: &[(usize, f32, f32)]) -> Vec<(f32, f32)> {
         let bars = self::bars(line(&["A"], bars));
-        bars.iter().map(|bar| (bar.x - 164.0, bar.width)).collect()
+        bars.iter().map(|bar| (bar.x - 108.0, bar.width)).collect()
     }
 
     #[test]
@@ -524,8 +524,8 @@ mod tests {
 
         let bars = bars(line.clone());
 
-        assert_eq!((bars[0].x, bars[0].width), (164.0, 99.0));
-        assert_eq!((bars[1].x, bars[1].width), (214.0, 29.0));
+        assert_eq!((bars[0].x, bars[0].width), (108.0, 99.0));
+        assert_eq!((bars[1].x, bars[1].width), (158.0, 29.0));
         assert_eq!((bars[0].y, bars[1].y), (tracks[0].y, tracks[1].y));
         assert_eq!(painted(line).texts(), ["Ctrl", "C"]);
     }
@@ -609,9 +609,9 @@ mod tests {
         assert_eq!(x(line.clone()), None);
 
         line.show_replay(Some(0.0));
-        assert_eq!(x(line.clone()), Some(165.0));
+        assert_eq!(x(line.clone()), Some(109.0));
         line.show_replay(Some(1.0));
-        assert_eq!(x(line.clone()), Some(363.0));
+        assert_eq!(x(line.clone()), Some(307.0));
         line.show_replay(None);
 
         assert_eq!(x(line), None);
