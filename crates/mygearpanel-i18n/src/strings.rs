@@ -1592,6 +1592,12 @@ pub struct Strings {
     pub take_color: &'static str,
     /// What the user does after [`Self::take_color`]: "Click a key". It has to stay short.
     pub take_color_hint: &'static str,
+    /// Button that gives the keys with a color of their own the colors of the rest of the
+    /// keyboard: "Clear own keys".
+    pub clear_own_keys: &'static str,
+    /// Says that a click on a color changes every key, because they have nothing in common:
+    /// "Changes all keys".
+    pub changes_all_keys: &'static str,
     /// Button that adds a color to a blend.
     pub blend_add: &'static str,
     /// Button that removes the chosen color of a blend.

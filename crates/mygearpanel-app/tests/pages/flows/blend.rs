@@ -2,6 +2,7 @@
 //! each key, whoever keeps them.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use mygearpanel_app::blend_picker::{BlendChange, FillMsg, KeysFill};
 use mygearpanel_app::color_picker::ColorTarget;
@@ -11,6 +12,7 @@ use mygearpanel_ui::canvas::FontWeight;
 use mygearpanel_ui::widget::{BarChange, MapPick, Picking};
 
 use super::colors::{field, point_on, press, release};
+use super::drawing::{place_of, text_place};
 use super::*;
 
 /// The color of every key at first on the keyboard that stores them.
@@ -379,13 +381,22 @@ fn color_that_the_blend_has_gives_it_to_keys_that_show_something_else() {
         // One key gets another color, the blend stays.
         click_key(&mut app, 3);
         click_color(&mut app, RgbColor::new(0xFF, 0xFF, 0xFF));
-        app.deselect();
+        click_key(&mut app, 4);
         app.effects();
         assert_eq!(gradient(&app).stops()[0].1, red);
 
         click_color(&mut app, red);
-        let expected = colors_of(&app, gradient(&app), &[]);
-        assert_eq!(asked(&mut app), Some(expected), "{is_controlled}");
+        let picked: Vec<_> = app
+            .model()
+            .selection
+            .parts()
+            .iter()
+            .map(|part| part.0)
+            .collect();
+        assert_eq!(picked.len(), 2);
+        let expected = colors_of(&app, gradient(&app), &picked);
+        let asked = asked(&mut app).expect("the keys had other colors");
+        assert!(expected.iter().all(|(part, color)| asked[part] == *color));
     }
 }
 
@@ -869,4 +880,378 @@ fn frame_on_the_drawing_takes_no_color() {
 /// Clicks the key with this number on the drawing.
 fn click_key(app: &mut TestApp, index: usize) {
     app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(index))));
+}
+
+/// The parts of W, A, S and D.
+const WASD: [PartId; 4] = [PartId(26), PartId(4), PartId(22), PartId(7)];
+
+/// The colors of all keys.
+type Colors = BTreeMap<PartId, RgbColor>;
+
+/// Starts the app with the first theme over all keys but W, A, S and D, which are red.
+/// Returns the colors of the keys too.
+fn app_with_own_keys(is_controlled: bool) -> (TestApp, Colors) {
+    let mut app = app_with_blend(is_controlled);
+    let mut colors = colors_of(&app, gradient(&app), &[]);
+    paint_wasd(&mut app, is_controlled, RED);
+    colors.extend(WASD.map(|part| (part, RED)));
+    (app, colors)
+}
+
+/// Gives W, A, S and D `color` while nothing is picked.
+fn paint_wasd(app: &mut TestApp, is_controlled: bool, color: RgbColor) {
+    let parts = Arc::new(WASD.into());
+    let place = if is_controlled {
+        ColorPlace::Parts(0, parts)
+    } else {
+        ColorPlace::StoredKeys(parts)
+    };
+    let device = app.model().device_views[0].key;
+    app.worker(Msg::PickColor {
+        target: ColorTarget { device, place },
+        color: Picked::Exact(color),
+        how: Picking::Released,
+    });
+    app.effects();
+}
+
+/// Clicks the picture or button `name` and returns what the keyboard was asked for. The
+/// colors on a keyboard that MyGearPanel controls are those of all keys.
+fn asked_by(app: &mut TestApp, name: &str) -> Colors {
+    app.click(name);
+    asked(app).expect("the keys had other colors")
+}
+
+/// Returns the colors on the drawing of W, A, S and D.
+fn drawn_wasd(app: &TestApp) -> [Color; 4] {
+    ["W", "A", "S", "D"].map(|name| {
+        let painted = app.painted();
+        let color = painted.calls().iter().find_map(|call| match call {
+            DrawCall::Text { text, style, .. } if text == name => Some(style.color),
+            _ => None,
+        });
+        color.expect("the key is drawn")
+    })
+}
+
+#[test]
+fn theme_keeps_the_keys_with_an_own_color() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, _) = app_with_own_keys(is_controlled);
+        let strings = app.strings();
+        assert_eq!(marked(&app), [strings.theme_sunset], "{is_controlled}");
+
+        let asked = asked_by(&mut app, strings.theme_lava);
+
+        let lava = GradientTheme::Lava.gradient(GradientDirection::Across);
+        let mut expected = colors_of(&app, &lava, &[]);
+        if is_controlled {
+            expected.extend(WASD.map(|part| (part, RED)));
+        } else {
+            expected.retain(|part, _| !WASD.contains(part));
+        }
+        assert_eq!(asked, expected, "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_lava], "{is_controlled}");
+        assert_eq!(gradient(&app), &lava, "{is_controlled}");
+    }
+}
+
+#[test]
+fn one_color_keeps_them_too() {
+    let blue = RgbColor::new(0x00, 0x55, 0xFF);
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut expected) = app_with_own_keys(is_controlled);
+        app.click(app.strings().stored_one_color);
+        app.effects();
+
+        click_color(&mut app, blue);
+
+        let asked = asked(&mut app).expect("the keys had another color");
+        for (part, color) in &mut expected {
+            *color = if WASD.contains(part) { RED } else { blue };
+        }
+        if !is_controlled {
+            expected.retain(|part, _| !WASD.contains(part));
+        }
+        assert_eq!(asked, expected, "{is_controlled}");
+        assert_eq!(marked(&app), [app.strings().stored_one_color]);
+        click_color(&mut app, blue);
+        assert_eq!(app.effects(), [], "{is_controlled}: they have it");
+
+        if is_controlled {
+            let text = app.model().preferences.to_text();
+            let read = Preferences::parse(&text);
+            let config = read.control_config(app.model().device_views[0].key);
+            assert!(
+                expected
+                    .iter()
+                    .all(|(&part, &color)| config.color_of(part) == color)
+            );
+        }
+    }
+}
+
+#[test]
+fn clear_own_keys_gives_them_the_fill() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, with_own) = app_with_own_keys(is_controlled);
+        let clear = app.strings().clear_own_keys;
+        let before = drawn_wasd(&app);
+
+        let asked = asked_by(&mut app, clear);
+
+        let mut colors = with_own.clone();
+        colors.extend(asked.clone());
+        assert_eq!(colors, colors_of(&app, gradient(&app), &[]));
+        assert_eq!(asked.len(), if is_controlled { colors.len() } else { 4 });
+        assert!(!app.shows(clear), "{is_controlled}");
+
+        app.click_undo();
+        colors.extend(self::asked(&mut app).unwrap());
+        assert_eq!(colors, with_own, "{is_controlled}");
+        assert_eq!(drawn_wasd(&app), before, "{is_controlled}");
+        assert!(app.shows(clear), "{is_controlled}");
+    }
+}
+
+#[test]
+fn clear_own_keys_gives_them_the_one_color_of_the_rest() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app(is_controlled);
+        click_color(&mut app, STORED);
+        paint_wasd(&mut app, is_controlled, RED);
+        let clear = app.strings().clear_own_keys;
+
+        let asked = asked_by(&mut app, clear);
+
+        assert!(WASD.iter().all(|part| asked[part] == STORED));
+        assert!(!app.shows(clear), "{is_controlled}");
+    }
+}
+
+#[test]
+fn picked_keys_get_the_color_also_if_they_have_an_own_one() {
+    let blue = RgbColor::new(0x00, 0x55, 0xFF);
+    for is_controlled in KEYBOARDS {
+        let (mut app, _) = app_with_own_keys(is_controlled);
+        app.click("WASD");
+        assert!(!app.shows(app.strings().clear_own_keys), "{is_controlled}");
+        // The picture chosen last is a theme.
+        app.click(app.strings().stored_one_color);
+        app.effects();
+        click_color(&mut app, blue);
+        let asked = asked(&mut app).expect("they were red");
+        assert!(WASD.iter().all(|part| asked[part] == blue));
+
+        let theme = app.strings().theme_lava;
+        let asked = asked_by(&mut app, theme);
+        let lava = GradientTheme::Lava.gradient(GradientDirection::Across);
+        let expected = colors_of(&app, &lava, &WASD.map(|part| part.0));
+        assert!(expected.iter().all(|(part, color)| asked[part] == *color));
+    }
+}
+
+#[test]
+fn colors_without_a_common_fill_are_all_replaced() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        assert!(!app.shows(strings.changes_all_keys), "{is_controlled}");
+        give_different_colors(&mut app, is_controlled);
+        assert!(app.shows(strings.changes_all_keys), "{is_controlled}");
+        assert!(!app.shows(strings.clear_own_keys), "{is_controlled}");
+
+        let asked = asked_by(&mut app, strings.theme_lava);
+
+        let lava = GradientTheme::Lava.gradient(GradientDirection::Across);
+        assert_eq!(asked, colors_of(&app, &lava, &[]), "{is_controlled}");
+        assert!(!app.shows(strings.changes_all_keys), "{is_controlled}");
+    }
+}
+
+/// Gives every key another color, on a keyboard that shows the blend and stores the colors as
+/// if another program did it.
+fn give_different_colors(app: &mut TestApp, is_controlled: bool) {
+    let mut keyboard = app.model().device_views[0].clone();
+    let parts = keyboard.layout.unwrap().parts().zip(0..);
+    let colors = parts.map(|(part, level)| (part.id, RgbColor::new(level, 1, 2)));
+    if is_controlled {
+        let change = ControlChange::PaintEach(colors.collect());
+        app.worker(Msg::ChangeControl(keyboard.key, change));
+    } else {
+        keyboard.key_colors = Some(colors.collect());
+        let blend = colors_of(app, gradient(app), &[]).into_iter().collect();
+        app.worker(Msg::KeyColorsTaken(keyboard.key, blend));
+        app.worker(Msg::DevicesChanged(vec![keyboard]));
+    }
+    app.effects();
+}
+
+#[test]
+fn undo_after_painting_more_than_half_brings_back_the_exact_map() {
+    let blue = RgbColor::new(0x00, 0x55, 0xFF);
+    for is_controlled in KEYBOARDS {
+        let mut app = app(is_controlled);
+        click_color(&mut app, blue);
+        app.effects();
+        let layout = app.model().device_views[0].layout.unwrap();
+        let count = layout.parts().count();
+        for index in 0..=count / 2 {
+            click_key(&mut app, index);
+        }
+        click_color(&mut app, RED);
+        app.deselect();
+        app.effects();
+        let parts = layout.parts().map(|part| part.id).enumerate();
+        let color = |index| if index <= count / 2 { RED } else { blue };
+        let before: Colors = parts.map(|(index, part)| (part, color(index))).collect();
+
+        let mut colors = before.clone();
+        let lava = app.strings().theme_lava;
+        colors.extend(asked_by(&mut app, lava));
+        let kept = colors.values().filter(|&&color| color == blue).count();
+        assert_eq!(kept, count - count / 2 - 1, "red is the fill");
+        app.click_undo();
+
+        colors.extend(asked(&mut app).unwrap());
+        assert_eq!(colors, before, "{is_controlled}");
+    }
+}
+
+#[test]
+fn line_for_own_keys_keeps_its_room() {
+    for is_controlled in KEYBOARDS {
+        for window in WINDOWS {
+            for language in Language::ALL {
+                let start = || {
+                    let mut app = app_with_blend(is_controlled);
+                    app.worker(Msg::SetLanguage(language));
+                    app.program.resize(window, &mut app.canvas);
+                    app
+                };
+                let what = format!("{is_controlled}, {window:?}, {language:?}");
+                let app = start();
+                let nothing = fill_places(&app);
+
+                let mut app = start();
+                paint_wasd(&mut app, is_controlled, RED);
+                assert_eq!(fill_places(&app), nothing, "{what}: own keys");
+
+                let mut app = start();
+                give_different_colors(&mut app, is_controlled);
+                assert_eq!(app.model().blend.fill, Some(KeysFill::Blend));
+                assert_eq!(fill_places(&app), nothing, "{what}: no common fill");
+            }
+        }
+    }
+}
+
+/// Returns where the pictures, the directions, the buttons beside the bar and the field are.
+fn fill_places(app: &TestApp) -> Vec<Rect> {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids();
+    ids.retain(|&id| match root.message(id) {
+        Some(Msg::Fill(fill)) => fill.change != BlendChange::ClearOwnKeys,
+        _ => false,
+    });
+    ids.push(field(app));
+    let place = |id| root.find(id).unwrap().rect();
+    ids.into_iter().map(place).collect()
+}
+
+#[test]
+fn line_for_own_keys_stands_below_the_pictures_at_the_left() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let below = pictures(&app)[4].1.bottom();
+        paint_wasd(&mut app, is_controlled, RED);
+        let button = place_of(&app, app.strings().clear_own_keys);
+        assert!(button.y > below, "{is_controlled}");
+        assert!(button.width < 240.0, "{is_controlled}: {button:?}");
+        let direction = text_place(&app, app.strings().effect_direction);
+        assert!(button.bottom() < direction.y, "{is_controlled}");
+
+        let mut app = app_with_blend(is_controlled);
+        give_different_colors(&mut app, is_controlled);
+        let text = text_place(&app, app.strings().changes_all_keys);
+        assert!((text.x - button.x).abs() < 1.0, "{is_controlled}: {text:?}");
+        let off = text.center().y - button.center().y;
+        assert!(off.abs() <= 1.0, "{is_controlled}: {off}");
+    }
+}
+
+#[test]
+fn preview_leaves_own_keys_alone() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, _) = app_with_own_keys(is_controlled);
+        let one_color = app.strings().stored_one_color;
+        for picture in [None, Some(one_color)] {
+            if let Some(picture) = picture {
+                app.click(picture);
+                app.effects();
+            }
+            let (own, all) = (drawn_wasd(&app), drawn(&app));
+            let green = point_on(&app, field(&app), 120.0 / 359.0, 1.0);
+
+            press(&mut app, green);
+
+            assert_ne!(drawn(&app), all, "{is_controlled}: the others follow");
+            assert_eq!(drawn_wasd(&app), own, "{is_controlled}, {picture:?}");
+            app.key(Key::Escape);
+            release(&mut app, green);
+            app.effects();
+        }
+    }
+}
+
+#[test]
+fn held_enter_clears_own_keys_and_clicks_nothing_else() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, _) = app_with_own_keys(is_controlled);
+        let clear = app.strings().clear_own_keys;
+        let button = app.clickables(clear)[0].0;
+        app.focus_element(button);
+        app.key(Key::Activate);
+        assert!(asked(&mut app).is_some(), "{is_controlled}");
+        app.event(InputEvent::KeyRepeat(Key::Activate));
+        assert_eq!(app.effects(), [], "{is_controlled}");
+        assert!(!app.shows(clear), "{is_controlled}");
+    }
+}
+
+#[test]
+fn theme_of_the_keyboard_is_the_blend_that_changes() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        // The blend used last is another one than the keyboard shows.
+        app.click("WASD");
+        app.click(app.strings().theme_lava);
+        app.deselect();
+        app.effects();
+        assert_eq!(marked(&app), [app.strings().theme_sunset]);
+
+        click_change(&mut app, BlendChange::Direction(GradientDirection::Down));
+
+        let sunset = GradientTheme::Sunset.gradient(GradientDirection::Down);
+        assert_eq!(gradient(&app), &sunset, "{is_controlled}");
+        assert_eq!(marked(&app), [app.strings().theme_sunset]);
+    }
+}
+
+#[test]
+fn theme_stays_marked_when_the_keyboard_refuses_to_take_it_back() {
+    let mut app = app_with_blend(false);
+    let key = app.model().device_views[0].key;
+    let ocean = app.strings().theme_ocean;
+    let taken = asked_by(&mut app, ocean).into_iter().collect();
+    let mut keyboard = app.model().device_views[0].clone();
+    keyboard.key_colors = Some(taken);
+    app.worker(Msg::DevicesChanged(vec![keyboard.clone()]));
+    app.worker(Msg::KeyColorsTaken(key, keyboard.key_colors.unwrap()));
+    app.click_undo();
+    let refused = asked(&mut app).unwrap().into_iter().collect();
+
+    app.worker(Msg::KeyColorsRefused(key, refused));
+
+    assert_eq!(marked(&app), [ocean]);
 }

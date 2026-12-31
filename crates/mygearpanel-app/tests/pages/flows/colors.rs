@@ -873,12 +873,12 @@ fn color_of_all_keys_is_the_one_they_have() {
     assert_eq!(sent(&mut app), Some(base));
     assert!(app.shows("#00ccff"));
 
-    // With several colors it starts from the one for all.
+    // One key with a color of its own changes nothing about the others.
     app.worker(Msg::ChangeControl(
         key,
         ControlChange::Paint([PartId(4)].into(), RED),
     ));
-    assert!(app.shows("#00ccff") && !is_marked(&app));
+    assert!(app.shows("#00ccff") && is_marked(&app));
 }
 
 #[test]

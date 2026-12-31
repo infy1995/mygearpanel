@@ -132,18 +132,29 @@ fn group_buttons(
     PartGroup::of(layout).map(button).collect()
 }
 
-/// Returns the color of the parts of `picked`, or of all parts of `layout` if there
-/// are none. `color_of` tells the color of one part. The group starts from the first
-/// of several colors, for all parts from `base`.
+/// Tells whether a color for the parts of `picked` goes to `part`. With nothing picked it is
+/// for all but the `own` keys, which have a color of their own.
+pub(crate) fn gets_color(part: PartId, picked: &BTreeSet<PartId>, own: &BTreeSet<PartId>) -> bool {
+    if picked.is_empty() {
+        !own.contains(&part)
+    } else {
+        picked.contains(&part)
+    }
+}
+
+/// Returns the color of the parts of `layout` that a color for `picked` goes to
+/// ([`gets_color`]). `color_of` tells the color of one part. The group starts from the first
+/// of several colors, for the whole keyboard from `base`.
 pub(crate) fn common_color(
     layout: &KeyboardLayout,
     picked: &BTreeSet<PartId>,
+    own: &BTreeSet<PartId>,
     base: RgbColor,
     color_of: impl Fn(PartId) -> RgbColor,
 ) -> CurrentColor {
     let mut colors = layout
         .parts()
-        .filter(|part| picked.is_empty() || picked.contains(&part.id))
+        .filter(|part| gets_color(part.id, picked, own))
         .map(|part| color_of(part.id));
     let first = colors.next();
     let selected = first.filter(|first| colors.all(|color| color == *first));
@@ -214,7 +225,7 @@ mod tests {
         let color_of = |part| if part == PartId(4) { RED } else { BLUE };
         let color = |picked: &[u8]| {
             let picked = picked.iter().copied().map(PartId).collect();
-            common_color(&LAYOUT, &picked, BASE, color_of)
+            common_color(&LAYOUT, &picked, &BTreeSet::new(), BASE, color_of)
         };
         let several = |start| CurrentColor {
             selected: None,
@@ -225,6 +236,9 @@ mod tests {
         assert_eq!(color(&[7, 22]), CurrentColor::one(BLUE));
         assert_eq!(color(&[4, 7]), several(RED), "from the first part");
         assert_eq!(color(&[]), several(BASE), "from the base");
+        let (all, own) = (BTreeSet::new(), [PartId(4)].into());
+        let without_own = common_color(&LAYOUT, &all, &own, BASE, color_of);
+        assert_eq!(without_own, CurrentColor::one(BLUE));
     }
 
     #[test]

@@ -94,6 +94,7 @@ pub mod macros;
 pub mod mouse_page;
 pub mod oled;
 pub mod options;
+mod own_keys;
 pub mod pair_pick;
 mod part_colors;
 pub mod preferences;

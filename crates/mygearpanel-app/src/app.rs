@@ -58,6 +58,7 @@ use crate::macro_drafts::{self, MacroDrafts, MacroRequest, can_change_keys};
 use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
 use crate::mouse_page::{self, ScrollGuardState};
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
+use crate::own_keys::{blend_of, layout_of, own_keys_of};
 use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::ProfileMsg;
@@ -2118,7 +2119,8 @@ pub(crate) fn with_preferences(effect: Effect) -> Effect {
     }
 }
 
-/// Gives `target` the `color`. With `steps` it is a step with a key.
+/// Gives `target` the `color`; the whole keyboard but the keys with a color of their own.
+/// With `steps` it is a step with a key.
 pub(crate) fn give_color(
     model: &mut Model,
     target: &ColorTarget,
@@ -2128,10 +2130,16 @@ pub(crate) fn give_color(
     let device = target.device;
     match &target.place {
         ColorPlace::Parts(_, parts) => {
-            let change = if parts.is_empty() {
+            let own = own_keys_of(model, target);
+            let change = if !parts.is_empty() {
+                ControlChange::Paint(BTreeSet::clone(parts), color)
+            } else if own.is_empty() {
                 ControlChange::Color(color)
             } else {
-                ControlChange::Paint(BTreeSet::clone(parts), color)
+                let layout = layout_of(model, target).into_iter();
+                let all = layout.flat_map(KeyboardLayout::parts).map(|part| part.id);
+                let others = all.filter(|part| !own.contains(part)).collect();
+                ControlChange::Paint(others, color)
             };
             change_control_by(model, device, &change, steps)
         }
@@ -2160,14 +2168,15 @@ pub(crate) fn give_color(
                 device,
                 place: ColorPlace::clone(keys),
             };
-            let gradient = model.preferences.gradient.clone();
+            let gradient = blend_of(model, &keys);
             let steps = steps.map(|_| StepsOf::BlendColor(*number));
             blend_picker::fill_keys(model, &keys, gradient.recolored(*number, color), steps)
         }
         ColorPlace::StoredKeys(picked) => {
+            let own = own_keys_of(model, target);
             let keys = changeable_keys(model, device);
             keys.map_or(Effect::None, |(keys, _)| {
-                color_keys(model, device, keys.one_color(picked, color), steps)
+                color_keys(model, device, keys.one_color(picked, &own, color), steps)
             })
         }
     }
@@ -2186,7 +2195,8 @@ pub(crate) fn current_color(model: &Model, target: &ColorTarget) -> Option<Curre
         ColorPlace::Parts(profile, parts) => {
             let layout = view.controlled_layout()?;
             let control = control(*profile)?;
-            Some(keyboard_page::color_of_parts(layout, &control, parts))
+            let own = own_keys_of(model, target);
+            Some(keyboard_page::color_of_parts(layout, &control, parts, &own))
         }
         ColorPlace::Effect(profile, slot) => {
             let colors = control(*profile)?.effect.shown_colors();
@@ -2206,18 +2216,22 @@ pub(crate) fn current_color(model: &Model, target: &ColorTarget) -> Option<Curre
                 place: ColorPlace::clone(keys),
             };
             current_color(model, &keys)?;
-            let stops = model.preferences.gradient.stops();
+            let gradient = blend_of(model, &keys);
             // The keys may show something else: also the color that it has gives them the
             // blend then.
-            stops.get(*number).map(|&(_, start)| CurrentColor {
-                selected: None,
-                start,
-            })
+            gradient
+                .stops()
+                .get(*number)
+                .map(|&(_, start)| CurrentColor {
+                    selected: None,
+                    start,
+                })
         }
         ColorPlace::StoredKeys(picked) => {
             let (keys, light) = changeable_keys(model, view.key)?;
             let last = last_static_color(model, view.key);
-            Some(light.color_of_keys(&keys, picked, last))
+            let own = own_keys_of(model, target);
+            Some(light.color_of_keys(&keys, picked, &own, last))
         }
     }
 }

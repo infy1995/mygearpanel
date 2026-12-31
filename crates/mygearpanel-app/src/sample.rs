@@ -155,7 +155,9 @@ pub enum SampleState {
     KeyboardUsual,
     /// The keyboard with a blend of colors over all keys.
     KeyboardBlend,
-    /// The same keyboard while a click takes the color of a key for that blend.
+    /// The keyboard with a blend of cold colors and W, A, S and D red.
+    KeyboardOwnKeys,
+    /// The keyboard with a blend while a click takes the color of a key for it.
     KeyboardTakeColor,
     /// The keyboard with a wave in two colors.
     KeyboardEffect,
@@ -277,7 +279,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 114] = [
+    pub const ALL: [Self; 115] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -297,6 +299,7 @@ impl SampleState {
         Self::KeyboardControlled,
         Self::KeyboardUsual,
         Self::KeyboardBlend,
+        Self::KeyboardOwnKeys,
         Self::KeyboardTakeColor,
         Self::KeyboardEffect,
         Self::KeyboardGlow,
@@ -417,6 +420,7 @@ impl SampleState {
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardBlend => "keyboard-blend",
+            Self::KeyboardOwnKeys => "keyboard-own-keys",
             Self::KeyboardTakeColor => "keyboard-take-color",
             Self::KeyboardEffect => "keyboard-effect",
             Self::KeyboardGlow => "keyboard-glow",
@@ -601,6 +605,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
         | SampleState::KeyboardBlend
+        | SampleState::KeyboardOwnKeys
         | SampleState::KeyboardTakeColor
         | SampleState::KeyboardEffect
         | SampleState::KeyboardEffectFilter
@@ -805,7 +810,9 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardUsual
         | SampleState::KeyboardAway
         | SampleState::KeyboardRestarting => {}
-        SampleState::KeyboardBlend | SampleState::KeyboardTakeColor => {
+        SampleState::KeyboardBlend
+        | SampleState::KeyboardOwnKeys
+        | SampleState::KeyboardTakeColor => {
             steps.extend(blend_steps(key, state));
         }
         SampleState::KeyboardEffect
@@ -1127,7 +1134,11 @@ fn effect_step(device: DeviceKey, kind: EffectKind) -> Msg {
 /// controls.
 fn blend_steps(device: DeviceKey, state: SampleState) -> Vec<Msg> {
     let keys = ColorPlace::Parts(0, Arc::default());
-    let mut steps = vec![blend_over_all(device, keys.clone())];
+    if state == SampleState::KeyboardOwnKeys {
+        let ocean = blend_over_all(device, keys, GradientTheme::Ocean);
+        return vec![ocean, red_wasd(device)];
+    }
+    let mut steps = vec![blend_over_all(device, keys.clone(), GradientTheme::Sunset)];
     if state == SampleState::KeyboardTakeColor {
         let place = ColorPlace::Blend(Arc::new(keys), 0);
         steps.push(Msg::TakeColor(Some(ColorTarget { device, place })));
@@ -1154,32 +1165,38 @@ fn stored_blend_steps() -> Vec<Msg> {
     vec![blend_over_all(
         device,
         ColorPlace::StoredKeys(Arc::default()),
+        GradientTheme::Sunset,
     )]
 }
 
 /// Returns the message that gives all keys of `device`, which `place` stands for, the
-/// colors of a theme.
-fn blend_over_all(device: DeviceKey, place: ColorPlace) -> Msg {
+/// colors of `theme`.
+fn blend_over_all(device: DeviceKey, place: ColorPlace, theme: GradientTheme) -> Msg {
     Msg::Fill(FillMsg {
         target: ColorTarget { device, place },
-        change: BlendChange::Theme(GradientTheme::Sunset),
+        change: BlendChange::Theme(theme),
         how: Picking::Released,
     })
+}
+
+/// Returns the message that makes W, A, S and D of the keyboard `key` red.
+fn red_wasd(key: DeviceKey) -> Msg {
+    let wasd = PartGroup::Wasd.parts(&mygearpanel_devices::K100_LAYOUT);
+    let red = ControlChange::Paint(wasd, RgbColor::new(0xE8, 0x3B, 0x3B));
+    Msg::ChangeControl(key, red)
 }
 
 /// Returns the steps to red W, A, S and D in a second profile, and Caps Lock
 /// as Ctrl + C.
 fn colors_and_shortcut(key: DeviceKey) -> Vec<Msg> {
     let group = PartGroup::Wasd;
-    let layout = &mygearpanel_devices::K100_LAYOUT;
     let caps_lock = PartId(57);
     // Ctrl + C.
     let copy = KeyAction::Press(KeyPress::new(0x43).toggled(Modifier::Ctrl));
-    let red = ControlChange::Paint(group.parts(layout), RgbColor::new(0xE8, 0x3B, 0x3B));
     let mut steps = vec![
         Msg::Profile(key, ProfileMsg::Add),
         Msg::Drawing(DrawingMsg::PickGroup(group)),
-        Msg::ChangeControl(key, red),
+        red_wasd(key),
         Msg::ChangeControl(key, ControlChange::Key(caps_lock, Some(copy))),
     ];
     steps.extend(pick(caps_lock));

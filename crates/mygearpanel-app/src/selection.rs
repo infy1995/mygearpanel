@@ -252,8 +252,9 @@ impl Selection {
         }
     }
 
-    /// Remembers `change` of the colors that a keyboard stores, and the `blend` before it. The `steps` of a key are
-    /// taken back together, like in [`Self::remember`].
+    /// Remembers `change` of the colors that a keyboard stores, and the `blend` before it.
+    ///
+    /// The `steps` of a key are taken back together, like in [`Self::remember`].
     pub(crate) fn remember_stored(
         &mut self,
         change: KeyChange,

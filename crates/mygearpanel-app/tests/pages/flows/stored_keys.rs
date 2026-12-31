@@ -393,10 +393,9 @@ fn undo_goes_back_over_several_changes_and_switches_nothing() {
     app.click_undo();
     let (colors, turns_on) = asked(&mut app).unwrap();
     assert!(!turns_on);
-    let is_right = |(part, color): (PartId, RgbColor)| {
-        color == if WASD.contains(&part.0) { GREEN } else { BLUE }
-    };
-    assert!(colors.iter().count() == 108 && colors.iter().all(is_right));
+    // The green keys had a color of their own and kept it.
+    let is_right = |(part, color): (PartId, RgbColor)| color == BLUE && !WASD.contains(&part.0);
+    assert!(colors.iter().count() == 104 && colors.iter().all(is_right));
     assert!(app.shows(strings.turn_on), "the effect stays");
     take(&mut app, (colors, false));
 
@@ -763,7 +762,13 @@ fn field_never_starts_from_dark_keys() {
         assert!(!app.shows("#000000"), "{name}");
         click_blue_on_the_field(&mut app);
         let blue = RgbColor::new(0, 0, 0xFF);
-        assert_eq!(asked(&mut app), Some((whole(blue), true)), "{name}");
+        let (colors, turns_on) = asked(&mut app).unwrap();
+        // A dark key among red ones has a color of its own.
+        let has_own = name != "all dark";
+        let blue = whole(blue);
+        let expected = blue.iter().filter(|(part, _)| !(has_own && is_esc(part.0)));
+        assert_eq!(colors, expected.collect(), "{name}");
+        assert!(turns_on, "{name}");
 
         for key in [Key::Left, Key::Right, Key::Up, Key::Down] {
             let mut app = start();
