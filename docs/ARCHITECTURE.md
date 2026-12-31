@@ -68,7 +68,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
+    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `Group`, `Groups`, `HexField`, `Icon`, `KeyCaps`,
     `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the

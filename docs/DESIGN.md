@@ -280,6 +280,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
   and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
   sides and `panel_end`.
+- **Groups on the panel** (`Group` in `Groups`, so far only in the gallery): the panel has no
+  cards. A group is its title in `SectionTitle`, `spacing.s` above its controls at every
+  width, the help button after the title and, at the right end of that line, a note in
+  `Muted` and a badge; `spacing.s` between its controls. A `Switch` may take the place of
+  the title. Groups are `group_gap` apart, but two that are only a switch `spacing.s`,
+  because they belong together. A group is at most `content_max_width` wide.
+- **A banner in the panel** (`Banner::in_panel`) has the fill of its tone and
+  `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
+  is at most `content_max_width` wide. Its action stands beside the text; where the text
+  would get narrower than 180, below it, `spacing.s` apart.
 - **Wide windows**: the content stops growing and stands in the middle of the
   panel (`Element::content_width`); room beside it stays empty. The settings
   and a page without a device stop at `content_max_width`. The pages of all devices
@@ -546,6 +556,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.tab_padding` | `12` |
 | `metrics.panel_top` | `20` |
 | `metrics.panel_end` | `16` |
+| `metrics.group_gap` | `28` |
 | `metrics.head_end` | `20` |
 | `metrics.options_width` | `500` |
 | `metrics.options_width_narrow` | `444` |

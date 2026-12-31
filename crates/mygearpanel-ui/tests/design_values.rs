@@ -125,6 +125,7 @@ fn size_values(
             tab_padding,
             panel_top,
             panel_end,
+            group_gap,
             head_end,
             options_width,
             options_width_narrow,

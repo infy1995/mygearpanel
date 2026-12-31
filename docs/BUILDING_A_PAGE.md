@@ -144,6 +144,7 @@ inside is in its doc comment.
 | Need | Use | Model file |
 | ---- | --- | ---------- |
 | a group of related controls | `Card` with a title; its explanation with `Card::help`, a switch as its title with `Card::switch` | `mouse_page.rs` |
+| a group of controls on the panel with the options (so far only in the gallery) | `Group`, which has what `Card` has under the same names, and `Group::note` for a text at the right end; it has no surface and no padding. Put them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `gallery.rs` |
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row` | `setting_rows.rs` |

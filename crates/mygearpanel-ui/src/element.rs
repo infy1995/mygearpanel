@@ -950,6 +950,20 @@ impl<Msg> Element<Msg> {
         Self::column(vec![head, self]).width(Length::Fill)
     }
 
+    /// Creates a line with `children` — a sign, a text and, if there is one, an action — `gap`
+    /// inside its top and bottom and `Space::M` inside its sides. The text takes what the
+    /// others leave; where that is under `least_text`, the action goes below the text,
+    /// `Space::S` apart. The children stay the same ones, so the keyboard focus outlives
+    /// the change.
+    #[must_use]
+    pub(crate) fn strip(children: Vec<Self>, gap: f32, least_text: f32) -> Self {
+        let mut strip = Self::row(children).spacing(Space::M);
+        if let Content::Stack(stack) = &mut strip.content {
+            stack.role = Role::Strip(Strip { gap, least_text });
+        }
+        strip
+    }
+
     /// Creates the page of a device: its `head`, its `drawing`, its `tabs` and the panel with
     /// its `options`, in this order for the keyboard. The drawing comes with its height for
     /// each DIP of its width, and stands beside or above the options by the room there is
@@ -2638,6 +2652,17 @@ enum Role {
     Panel,
     /// See [`Element::workbench`].
     Workbench(Workbench),
+    /// See [`Element::strip`].
+    Strip(Strip),
+}
+
+/// The measures of a [strip](Element::strip).
+#[derive(Debug, Clone, Copy)]
+struct Strip {
+    /// The room inside its top and bottom.
+    gap: f32,
+    /// The least width of its text beside an action.
+    least_text: f32,
 }
 
 /// What a stack knows of its parts when it is the page of a device (see
@@ -2727,6 +2752,13 @@ impl<Msg> Stack<Msg> {
             (available.width - 2.0 * padding.width).max(0.0),
             (available.height - 2.0 * padding.height).max(0.0),
         );
+        if let Role::Strip(strip) = self.role {
+            let (size, _) = self.strip_places(strip, inner.width, text, theme);
+            return Size::new(
+                size.width + 2.0 * padding.width,
+                size.height + 2.0 * padding.height,
+            );
+        }
         if let Some(grid) = self.grid {
             let (columns, width) = grid.columns_in(inner.width, theme);
             let rows = self.row_heights(columns, width, text, theme);
@@ -2776,6 +2808,11 @@ impl<Msg> Stack<Msg> {
         };
         if let Role::Workbench(workbench) = self.role {
             self.layout_workbench(workbench, inner, text, theme, next_id);
+            return;
+        }
+        if let Role::Strip(strip) = self.role {
+            let (_, places) = self.strip_places(strip, inner.width, text, theme);
+            self.layout_at(inner.origin(), places, text, theme, next_id);
             return;
         }
         if let Some(grid) = self.grid {
@@ -2858,6 +2895,78 @@ impl<Msg> Stack<Msg> {
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
         }
+    }
+
+    /// Places the children at `places`, which are counted from `origin`.
+    fn layout_at(
+        &mut self,
+        origin: Point,
+        places: Vec<Rect>,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+        next_id: &mut u32,
+    ) {
+        for (child, place) in self.children.iter_mut().zip(places) {
+            let place = Rect {
+                x: origin.x + place.x,
+                y: origin.y + place.y,
+                ..place
+            };
+            child.layout_with_ids(place, text, theme, next_id);
+        }
+    }
+
+    /// Returns the size of a [strip](Element::strip) without its padding, and where its
+    /// children stand in it, in `width`.
+    fn strip_places(
+        &self,
+        strip: Strip,
+        width: f32,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> (Size, Vec<Rect>) {
+        let [sign, words, action @ ..] = self.children.as_slice() else {
+            return (Size::default(), Vec::new());
+        };
+        let (gap, below) = (self.spacing_size(theme), theme.spacing.s);
+        let mut natural = |child: &Element<Msg>, width| {
+            child.measure(Size::new(width, f32::INFINITY), text, theme)
+        };
+        let sign = natural(sign, f32::INFINITY);
+        let action = action.first().map(|action| natural(action, f32::INFINITY));
+        let taken = action.map_or(0.0, |action| action.width + gap);
+        let width = if width.is_finite() {
+            width
+        } else {
+            sign.width + gap + natural(words, width).width + taken
+        };
+        let left = sign.width + gap;
+        let beside = width - left - taken;
+        let is_below = action.is_some() && beside < strip.least_text;
+        let words_width = if is_below { width - left } else { beside }.max(0.0);
+        let words = natural(words, words_width).height;
+        let first = action
+            .filter(|_| !is_below)
+            .map_or(0.0, |action| action.height)
+            .max(sign.height)
+            .max(words);
+        let middle = |height: f32| (first - height) / 2.0;
+        let mut places = vec![
+            // A sign is as high as a line, so here it is on the first one.
+            Rect::new(0.0, middle(words), sign.width, sign.height),
+            Rect::new(left, middle(words), words_width, words),
+        ];
+        let mut height = first;
+        if let Some(action) = action {
+            let (x, y) = if is_below {
+                height += below + action.height;
+                (left, first + below)
+            } else {
+                (width - action.width, middle(action.height))
+            };
+            places.push(Rect::new(x, y, action.width, action.height));
+        }
+        (Size::new(width, height), places)
     }
 
     /// Returns whether this is a head and the region below it, see [`Element::under_head`].
@@ -3057,6 +3166,9 @@ impl<Msg> Stack<Msg> {
         if matches!(self.role, Role::Panel) {
             let both = metrics.panel_top + metrics.panel_end;
             return Size::new(theme.spacing.xl, both / 2.0);
+        }
+        if let Role::Strip(strip) = self.role {
+            return Size::new(theme.spacing.m, strip.gap);
         }
         if let Some(tight) = self.tight_gaps() {
             return (tight.padding)(theme);

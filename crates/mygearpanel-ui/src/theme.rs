@@ -114,6 +114,7 @@ const METRICS: Metrics = Metrics {
     tab_padding: 12.0,
     panel_top: 20.0,
     panel_end: 16.0,
+    group_gap: 28.0,
     head_end: 20.0,
     options_width: 500.0,
     options_width_narrow: 444.0,
@@ -515,6 +516,8 @@ pub struct Metrics {
     pub panel_top: f32,
     /// Room below the last group on that panel.
     pub panel_end: f32,
+    /// Gap between two groups on that panel.
+    pub group_gap: f32,
     /// Free space right of the head of a page with that panel.
     pub head_end: f32,
     /// Width of the options beside a drawing.
