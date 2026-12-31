@@ -350,23 +350,42 @@ impl SettingsStore {
     }
 }
 
-/// The name of a setting in the file.
-const fn kind_name(kind: SettingKind) -> &'static str {
-    match kind {
-        SettingKind::Dpi => "dpi",
-        SettingKind::DpiXy => "dpi_xy",
-        SettingKind::PollingRate => "polling_rate",
-        SettingKind::LiftOff => "lift_off",
-        SettingKind::Surface => "surface",
-        SettingKind::Switches => "switches",
-        SettingKind::ScrollGuard => "scroll_guard",
-        SettingKind::Lighting => "lighting",
-        SettingKind::Brightness => "brightness",
-        SettingKind::Sleep => "sleep",
-        SettingKind::Debounce => "debounce",
-        SettingKind::StoredLight => "stored_light",
-        SettingKind::Headset(_) => "headset",
-    }
+/// Declares the name of every setting in the file, once for writing and reading: a new kind
+/// does not compile without a name here, and with one it is read back.
+macro_rules! setting_names {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        /// The name of a setting in the file.
+        const fn kind_name(kind: SettingKind) -> &'static str {
+            match kind {
+                $(SettingKind::$kind => $name,)+
+                SettingKind::Headset(_) => "headset",
+            }
+        }
+
+        /// Returns the kind of setting that has `name` in the file; no setting of a
+        /// headset is read from it.
+        fn kind_from_name(name: &str) -> Option<SettingKind> {
+            match name {
+                $($name => Some(SettingKind::$kind),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+setting_names! {
+    Dpi => "dpi",
+    DpiXy => "dpi_xy",
+    PollingRate => "polling_rate",
+    LiftOff => "lift_off",
+    Surface => "surface",
+    Switches => "switches",
+    ScrollGuard => "scroll_guard",
+    Lighting => "lighting",
+    Brightness => "brightness",
+    Sleep => "sleep",
+    Debounce => "debounce",
+    StoredLight => "stored_light",
 }
 
 /// The name of a connection in the file.
@@ -505,25 +524,6 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         store.unknown_values.insert(key, value.to_owned());
     }
     Ok(())
-}
-
-fn kind_from_name(name: &str) -> Option<SettingKind> {
-    [
-        SettingKind::Dpi,
-        SettingKind::DpiXy,
-        SettingKind::PollingRate,
-        SettingKind::LiftOff,
-        SettingKind::Surface,
-        SettingKind::Switches,
-        SettingKind::ScrollGuard,
-        SettingKind::Lighting,
-        SettingKind::Brightness,
-        SettingKind::Sleep,
-        SettingKind::Debounce,
-        SettingKind::StoredLight,
-    ]
-    .into_iter()
-    .find(|kind| kind_name(*kind) == name)
 }
 
 fn connection_from_name(name: &str) -> Option<Connection> {
