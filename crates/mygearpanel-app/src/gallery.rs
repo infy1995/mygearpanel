@@ -276,8 +276,8 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Element::workbench", workbenches(gallery, strings)),
             section("Group, Groups, Banner", panels(gallery, strings)),
             section("Badge", state_badges(strings)),
-            section("Card, Choices", settings(gallery, strings)),
-            section("Choices with samples", sample_choices(strings)),
+            section("Choices", settings(gallery, strings)),
+            section("Card, Choices with samples", sample_choices(strings)),
             section("ChoiceButton", choice_buttons(gallery, strings)),
             section("Menu, MenuItem", menus(gallery, strings)),
             section("Banner", banners(strings)),
@@ -583,11 +583,11 @@ fn rate_choices(gallery: &Gallery) -> Choices<Msg> {
 
 fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![
-        Card::new()
+        Group::new()
             .title(strings.sensitivity)
             .child(dpi_choices(gallery))
             .into(),
-        Card::new()
+        Group::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
             .child(rate_choices(gallery))
             .child(warning(strings.high_rate_hint))
@@ -744,7 +744,7 @@ fn level_chart(strings: &Strings) -> Element<Msg> {
     let chart = days.fold(chart, |chart, (day, name)| {
         chart.time(f32::from(day) / 7.0, name)
     });
-    Card::new().title(strings.battery).child(chart).into()
+    Group::new().title(strings.battery).child(chart).into()
 }
 
 /// Returns an equalizer and its disabled look.
@@ -760,11 +760,11 @@ fn equalizers(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         )
     };
     equal_row(vec![
-        Card::new()
+        Group::new()
             .title(strings.equalizer)
             .child(equalizer(true))
             .into(),
-        Card::new()
+        Group::new()
             .title(strings.disabled)
             .child(equalizer(false))
             .into(),
@@ -795,7 +795,7 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     });
     let [first_disabled, second_disabled] = switches();
     equal_row(vec![
-        Card::new()
+        Group::new()
             .title(strings.sensitivity)
             .child(slider(true))
             .child(first)
@@ -812,7 +812,7 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                 }),
             )
             .into(),
-        Card::new()
+        Group::new()
             .title(strings.disabled)
             .child(slider(false))
             .child(first_disabled)
@@ -1186,9 +1186,9 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
     .spacing(Space::M)
     .align(Align::Start);
     equal_row(vec![
-        Card::new().title(strings.battery).child(battery).into(),
-        Card::new().title(strings.charging).child(headset).into(),
-        Card::new().title(strings.buttons).child(buttons).into(),
+        Group::new().title(strings.battery).child(battery).into(),
+        Group::new().title(strings.charging).child(headset).into(),
+        Group::new().title(strings.buttons).child(buttons).into(),
     ])
 }
 
