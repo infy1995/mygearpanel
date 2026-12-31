@@ -121,6 +121,8 @@ fn size_values(
             head_height,
             label_min_size,
             tab_height,
+            tab_gap,
+            tab_padding,
             panel_top,
             panel_end,
             head_end,

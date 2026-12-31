@@ -18,7 +18,8 @@ look comes from the layout and the palette, not from decoration:
 - a narrow bar with the devices on the left, Settings pinned at its bottom;
 - one column of borderless cards on a slightly lighter surface, each with its
   semibold title inside;
-- the values of a choice joined into one control, capsules for tabs;
+- the values of a choice joined into one control; tabs glued to the panel whose content
+  they switch (capsules on a page without such a panel);
 - neutral surfaces and controls, with a nearly white accent for what is chosen.
   Strong color belongs to the devices and to success, warning and failure.
 
@@ -26,7 +27,7 @@ What we avoid, so the app does not look like other tools:
 
 - device pills along the top of the window;
 - a header with a ring gauge and a big name with the percentage on the right;
-- tabs underlined with a line;
+- tabs underlined with a line: a tab is a piece of its panel, not a word with a mark;
 - cards with a thin border, and two columns of cards side by side.
 
 Show less, not more: one idea per card, no ornament, no second accent color.
@@ -74,6 +75,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Separate choice (`ChoiceButton`, `Toggles`, `Choices` with icons or in columns) | `control`, `text` | `control_hover` | `control_pressed` | as in joined | `control`, `text_muted` | as in joined |
 | Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
 | Tab | no fill, `text_muted` | `surface_hover`, `text` | `surface`, `text` | `control`, `text`, semibold | - | - |
+| Tab glued to a panel (`Tabs::glued`) | no fill, `text_muted` | no fill, `text` | `surface`, `text` | `surface`, `text`, semibold, no gap to the panel | - | - |
 | Item of the bar with the devices | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, also under the mouse and pressed; regular weight, no stripe | - | - |
 | Item of a menu | no fill, `text` | `control_hover` | `control_pressed` | semibold | `text_muted` | `text_muted`, semibold |
 | Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
@@ -105,7 +107,9 @@ shows what is behind; in joined choices the gap is `control_pressed`, so the
 ring does not melt into the chosen value beside it; on a drawing it is
 `drawing_ground`, and the ring lies outside every outline of the part; on a link it
 lies around the face that the link has under the mouse; on an item of a menu it
-lies inside the edge, because the items touch each other and nearly the outline.
+lies inside the edge, because the items touch each other and nearly the outline. On a tab
+that is glued to a panel it lies inside the edge too: outside it would cover the tab beside
+it and cross the joint with the panel.
 
 Also: the rows of a `TimeLine` have bars in `text_muted`, `text` under the
 mouse and `focus` when picked; the fill of a `ProgressBar` is flat,
@@ -114,13 +118,16 @@ the mouse.
 
 ## Shapes and sizes
 
-- `radii.medium`: controls, tiles, banners and focus rings. `radii.large`:
-  cards, items of the bar with the devices, popups and the badge on the taskbar.
-  `radii.drawing`: the body of a drawing.
-  `radii.small`: values inside a trough, keys and other small parts.
-  `radii.full`: round ends (tabs, progress bars, switches, tracks).
+- `radii.medium`: controls, tiles, banners and focus rings (but that of a tab glued to a
+  panel, which has the shape of the tab). `radii.large`: cards, items of the bar with
+  the devices, popups and the badge on the taskbar. `radii.drawing`: the body of a
+  drawing. `radii.small`: values inside a trough, keys and other small parts. A tab glued
+  to a panel is round with `radii.large` at the top and straight down to the panel.
+  `radii.full`: round ends (capsule tabs, progress bars, switches, tracks).
 - Buttons, choices, tabs, fields and swatches are `control_height` high, with
-  `control_padding` left and right of their text.
+  `control_padding` left and right of their text. Tabs glued to a panel are `tab_height`
+  high with `tab_padding`, `tab_gap` apart. So the text of the first tab stands over the
+  content of the panel.
 - Constants for the proportions of one widget stay in its file; a size that two
   widgets share is a token.
 
@@ -534,6 +541,8 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.head_height` | `56` |
 | `metrics.label_min_size` | `11` |
 | `metrics.tab_height` | `38` |
+| `metrics.tab_gap` | `2` |
+| `metrics.tab_padding` | `12` |
 | `metrics.panel_top` | `20` |
 | `metrics.panel_end` | `16` |
 | `metrics.head_end` | `20` |
