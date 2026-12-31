@@ -32,7 +32,6 @@
 //!
 //! fn view(count: &u32) -> Element<Msg> {
 //!     Card::new()
-//!         .title("Counter")
 //!         .child(Label::new(count.to_string()))
 //!         .child(Button::primary("Add one").on_click(Msg::Increment))
 //!         .into()
