@@ -10,14 +10,14 @@ use std::ops::Range;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName, PlayCount,
+    KeyLayer, KeyWork, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName, PlayCount,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, ChoiceButton, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField,
-    PartTone, ProgressBar, Switch, Tile, Tiles,
+    Button, Card, ChoiceButton, Choices, Icon, IconTone, KeyCaps, Label, MapPart, MapSign,
+    NumberField, PartTone, ProgressBar, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -32,6 +32,7 @@ use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
 use crate::setting_rows::{centered, muted, named_row, short_row, titled_row, warning};
 use crate::shortcut_list::ShortcutLine;
+use crate::work_names::{sign_forms, work_glyph, work_sign};
 
 /// Digits of the longest time of a macro: a key can be held around many others.
 const TIME_DIGITS: usize = 6;
@@ -91,8 +92,39 @@ impl KeysView {
 pub(crate) struct KeyFace {
     /// What stands on it in place of its label.
     pub sign: Option<MapSign>,
+    /// The sign for a key too small for the words of `sign`.
+    pub stand_in: Option<Glyph>,
     /// How much it stands out.
     pub tone: PartTone,
+}
+
+impl KeyFace {
+    /// Returns the look of a key of `layout` that does `work`.
+    pub(crate) fn of_work(
+        work: KeyWork,
+        layout: &KeyboardLayout,
+        strings: &Strings,
+        tone: PartTone,
+    ) -> Self {
+        Self {
+            sign: Some(work_sign(work, layout, strings)),
+            stand_in: Some(work_glyph(work)),
+            tone,
+        }
+    }
+
+    /// Returns `part`, a key of a drawing of `layout`, with this look.
+    fn on(&self, part: MapPart, layout: &KeyboardLayout) -> MapPart {
+        let mut part = part.tone(self.tone);
+        if let Some(icon) = self.stand_in {
+            part = part.or_icon(icon);
+        }
+        match &self.sign {
+            // A sign that is the label of another key has its shorter forms.
+            Some(sign) => part.sign(sign.clone()).shorter(sign_forms(layout, sign)),
+            None => part,
+        }
+    }
 }
 
 /// What the card shows while nothing is picked.
@@ -362,11 +394,7 @@ impl KeysPage<'_> {
                 let Some(face) = self.keys.faces.get(&part.id) else {
                     return shown;
                 };
-                let shown = shown.tone(face.tone);
-                match &face.sign {
-                    Some(sign) => shown.sign(sign.clone()),
-                    None => shown,
-                }
+                face.on(shown, self.layout)
             })
             .collect();
         let map = PickingMap {
@@ -1063,17 +1091,77 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
+    use mygearpanel_core::{KeyUsage, KeyWork, MediaKey, Modifiers, MouseAction};
+    use mygearpanel_devices::{ALU104_LAYOUT as LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::canvas::DrawCall;
+    use mygearpanel_ui::element::Interaction;
     use mygearpanel_ui::widget::MapPick;
-    use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Size};
+    use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Rect, Size};
 
     use super::*;
     use crate::blend_card::BlendEdit;
     use crate::control::ControlChange;
     use crate::gradient::Gradient;
+    use crate::keyboard_macros::FUNCTIONS;
     use crate::sample::{SampleState, devices_in};
+
+    /// Returns what a key as wide as a letter shows with `work` on it, on the narrowest
+    /// drawing of `layout`: its words, and how many signs.
+    fn shown_work(layout: &'static KeyboardLayout, work: KeyWork) -> (Vec<String>, usize) {
+        let strings = Language::English.strings();
+        let face = KeyFace::of_work(work, layout, strings, PartTone::Tinted);
+        let rect = Rect::new(500.0, 500.0, 100.0, 100.0);
+        let part = face.on(MapPart::new(rect, "Q"), layout);
+        let mut element = Element::<()>::from(keyboard_map(layout, vec![part]));
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+        let place = Rect::new(0.0, 0.0, 602.0, 602.0);
+        element.layout(place, &mut canvas, &theme);
+        element.paint(&mut canvas, &theme, &Interaction::default());
+        let icons = canvas.calls().iter();
+        let icons = icons.filter(|call| matches!(call, DrawCall::Icon { .. }));
+        let texts = canvas.texts().into_iter().map(str::to_owned);
+        // What the screen of a keyboard says is not on a key.
+        let texts = texts.filter(|text| text != "OLED");
+        (texts.collect(), icons.count())
+    }
+
+    #[test]
+    fn keys_tab_shows_a_word_or_a_sign_for_every_work_a_key_can_get() {
+        for layout in [&LAYOUT, &APEX_PRO_LAYOUT, &K100_LAYOUT] {
+            let presses = key_parts(layout).flat_map(|part| {
+                let key = KeyUsage(part.id.0);
+                [Modifiers::NONE, Modifiers::CTRL]
+                    .map(|modifiers| KeyWork::Press { modifiers, key })
+            });
+            let works = presses
+                .chain(MediaKey::ALL.map(KeyWork::Media))
+                .chain(MouseAction::ALL.map(KeyWork::Mouse))
+                .chain(FUNCTIONS.map(|(function, _)| KeyWork::Keyboard(function)))
+                .chain([KeyWork::Nothing]);
+            for work in works {
+                let (texts, icons) = shown_work(layout, work);
+
+                assert_eq!(texts.len() + icons, 1, "{work:?}: {texts:?}");
+                assert!(texts.iter().all(|text| !text.is_empty()), "{work:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn keys_tab_writes_the_short_form_of_the_key_that_another_one_types() {
+        for (key, short) in [(0x2C, "Spc"), (0x28, "Ent"), (0xE1, "Shf")] {
+            let work = KeyWork::Press {
+                modifiers: Modifiers::NONE,
+                key: KeyUsage(key),
+            };
+
+            let shown = shown_work(&LAYOUT, work);
+
+            assert_eq!(shown, (vec![short.to_owned()], 0));
+        }
+    }
 
     const A: PartId = PartId(4);
     const G: PartId = PartId(10);

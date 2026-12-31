@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
+use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{SINK, ScanCode};
@@ -15,6 +15,9 @@ use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
+
+/// The room that a whole word with a shorter form keeps at each side of the face of its key.
+const WORD_ROOM: f32 = 2.0;
 
 /// The shortest time between two pictures of the lights: they may move for as long as the
 /// page is open, and no eye needs more of them.
@@ -39,8 +42,8 @@ const TOUCHING: f32 = 0.01;
 /// Width no label reaches, so it is measured on one line, in DIPs.
 const ONE_LINE: f32 = 1000.0;
 
-/// Smallest text of a label that does not fit its part, in DIPs.
-const SMALLEST_LABEL: f32 = 7.0;
+/// How much of the size that just fits a label takes, so rounding does not cut it.
+const SNUG: f32 = 0.99;
 
 /// How much of the height of its place an icon takes at most.
 const ICON_PART: f32 = 0.7;
@@ -54,8 +57,16 @@ const LIFT_EDGE: f32 = 2.0;
 /// How much larger what is on a picked key is.
 const LIFT_SIGN: f32 = 1.2;
 
-/// How much of the face of a key a dim one keeps; the rest is the card.
-const DIM_FACE: f32 = 0.4;
+/// How much of the face of a key a dim or lit one keeps; the rest is the ground.
+const QUIET_FACE: f32 = 0.62;
+
+/// How far the body of a drawing of keys reaches beyond the keys, in the unit of the
+/// layout ([`PartMap::body`]).
+pub const KEYS_BODY_MARGIN: f32 = 45.0;
+
+/// How far it reaches beyond the lights on the edge of a keyboard that has them, which
+/// lie nearer to the edge of the body than keys do.
+pub const EDGE_LIGHTS_BODY_MARGIN: f32 = 20.0;
 
 /// What stands on a [`MapPart`] in place of its label.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +96,11 @@ pub enum PartTone {
 pub struct MapPart {
     rect: Rect,
     label: String,
+    /// See [`MapPart::shorter`].
+    shorter: &'static [&'static str],
     sign: Option<MapSign>,
+    /// See [`MapPart::or_icon`].
+    stand_in: Option<Glyph>,
     light: Option<Color>,
     tone: PartTone,
     selected: bool,
@@ -100,7 +115,9 @@ impl MapPart {
         Self {
             rect,
             label: label.into(),
+            shorter: &[],
             sign: None,
+            stand_in: None,
             light: None,
             tone: PartTone::Plain,
             selected: false,
@@ -137,6 +154,15 @@ impl MapPart {
         self
     }
 
+    /// Returns the part with shorter forms of what is written on it, the longest first. One
+    /// takes its place where it would be too small to read; where none fits either, the
+    /// part has its light and face alone.
+    #[must_use]
+    pub const fn shorter(mut self, forms: &'static [&'static str]) -> Self {
+        self.shorter = forms;
+        self
+    }
+
     /// Returns the part as a circle, e.g. a wheel seen from above.
     #[must_use]
     pub const fn round(mut self) -> Self {
@@ -153,10 +179,20 @@ impl MapPart {
     }
 
     /// Returns the part showing `sign` in place of its label, or of the icon it
-    /// has.
+    /// has. The shorter forms of the label go ([`MapPart::shorter`]); give those of the
+    /// sign after it.
     #[must_use]
     pub fn sign(mut self, sign: MapSign) -> Self {
         self.sign = Some(sign);
+        self.shorter = &[];
+        self
+    }
+
+    /// Returns the part showing `icon` where neither its text nor a shorter form of it
+    /// fits.
+    #[must_use]
+    pub const fn or_icon(mut self, icon: Glyph) -> Self {
+        self.stand_in = Some(icon);
         self
     }
 
@@ -281,6 +317,31 @@ impl Scale {
             sign: growth.sqrt(),
         }
     }
+
+    /// Returns the scale of what is on a picked key that is lifted.
+    fn lifted(self) -> Self {
+        Self {
+            sign: self.sign * LIFT_SIGN,
+            ..self
+        }
+    }
+}
+
+/// Returns `face` with some of `light` in it. No channel gets darker: a key whose light
+/// is off would otherwise be hard to see on the ground.
+fn tinted(face: Color, light: Color) -> Color {
+    let mixed = face.mix(light, TINT);
+    Color::rgba(
+        mixed.r.max(face.r),
+        mixed.g.max(face.g),
+        mixed.b.max(face.b),
+        mixed.a,
+    )
+}
+
+/// Returns where the face of a part lies in its `cell`: a little in from each side.
+fn face(cell: Rect) -> Rect {
+    cell.inset(GAP, GAP)
 }
 
 /// What the user picked on a [`PartMap`], with indexes of its parts.
@@ -303,7 +364,7 @@ pub enum MapPick {
 }
 
 /// A drawing made of parts, e.g. the keys of a keyboard, as wide as its
-/// place.
+/// place. With [`PartMap::body`] they lie on the dark body of the device.
 ///
 /// With [`PartMap::on_pick`] a click picks a part and a frame drawn with the
 /// mouse picks all it touches. The map is one stop for the Tab key; the arrow
@@ -317,6 +378,8 @@ pub enum MapPick {
 #[derive(Debug, Clone)]
 pub struct PartMap {
     size: Size,
+    /// How far the body reaches beyond the parts on every side; 0 without a body.
+    margin: f32,
     parts: Vec<MapPart>,
     scenery: Vec<Rect>,
     screen: Option<MapPart>,
@@ -384,6 +447,7 @@ impl PartMap {
     pub const fn new(size: Size, parts: Vec<MapPart>) -> Self {
         Self {
             size,
+            margin: 0.0,
             parts,
             scenery: Vec::new(),
             screen: None,
@@ -395,6 +459,62 @@ impl PartMap {
             clicked: None,
             held: Vec::new(),
         }
+    }
+
+    /// Returns the map on a dark body that reaches `margin`, in the unit of the map,
+    /// beyond its size on every side. The map is that much larger then.
+    #[must_use]
+    pub fn body(mut self, margin: f32) -> Self {
+        let inside = |part: &mut Rect| {
+            part.x += margin;
+            part.y += margin;
+        };
+        self.parts
+            .iter_mut()
+            .for_each(|part| inside(&mut part.rect));
+        self.scenery.iter_mut().for_each(inside);
+        if let Some(screen) = &mut self.screen {
+            inside(&mut screen.rect);
+        }
+        self.margin += margin;
+        self.size.width += 2.0 * margin;
+        self.size.height += 2.0 * margin;
+        self
+    }
+
+    /// Returns how high the map is for each DIP of its width.
+    #[must_use]
+    pub fn proportion(&self) -> f32 {
+        if self.size.width > 0.0 {
+            self.size.height / self.size.width
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns what is written on each part of a map `width` wide, in the order of the
+    /// parts: the label, one of its shorter forms or the text of its sign, and `None`
+    /// where the part has no text or none fits ([`MapPart::shorter`]).
+    #[must_use]
+    pub fn labels(
+        &self,
+        width: f32,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> Vec<Option<&str>> {
+        let scale = Scale::new(width, self.size.width, theme);
+        let labels = self.parts.iter().map(|part| {
+            if matches!(part.shape, Shape::Ring(_)) {
+                return None;
+            }
+            let (across, down) = (part.rect.width, part.rect.height);
+            let cell = Rect::new(0.0, 0.0, across * scale.unit, down * scale.unit);
+            let face = face(cell);
+            let size = Size::new(face.width, face.height);
+            let (label, _) = part.fitted((size, scale), text, theme)?;
+            Some(label)
+        });
+        labels.collect()
     }
 
     /// Returns the map with lights that move: `lights` says what they show at
@@ -409,7 +529,11 @@ impl PartMap {
     /// Returns the map with quiet shapes at `scenery`, in the unit of the map:
     /// they help to find the parts and cannot be picked.
     #[must_use]
-    pub fn scenery(mut self, scenery: Vec<Rect>) -> Self {
+    pub fn scenery(mut self, mut scenery: Vec<Rect>) -> Self {
+        for shape in &mut scenery {
+            shape.x += self.margin;
+            shape.y += self.margin;
+        }
         self.scenery = scenery;
         self
     }
@@ -417,7 +541,9 @@ impl PartMap {
     /// Returns the map with a small dark screen at `rect`, in the unit of the
     /// map, and `label` on it. Like the scenery it cannot be picked.
     #[must_use]
-    pub fn screen(mut self, rect: Rect, label: impl Into<String>) -> Self {
+    pub fn screen(mut self, mut rect: Rect, label: impl Into<String>) -> Self {
+        rect.x += self.margin;
+        rect.y += self.margin;
         self.screen = Some(MapPart::new(rect, label));
         self
     }
@@ -594,6 +720,50 @@ struct Touch {
 }
 
 impl PartMap {
+    /// Paints the body, on a map that has one.
+    fn paint_body(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        if self.margin <= 0.0 {
+            return;
+        }
+        let (colors, radius) = (&theme.colors, theme.radii.drawing);
+        canvas.fill_rect(rect, radius, Fill::Solid(colors.drawing_ground));
+        let width = theme.metrics.border_width;
+        let edge = rect.inset(width / 2.0, width / 2.0);
+        canvas.stroke_rect(edge, radius, Stroke::solid(colors.line, width));
+    }
+
+    /// Paints the focus ring round `part`, which has the cell `cell` and is `lifted`
+    /// above the others or not.
+    fn paint_cursor(
+        &self,
+        part: &MapPart,
+        (cell, lifted): (Rect, bool),
+        (map, touch): (Rect, Touch),
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        // Outside what the part has around it, or it would melt into that.
+        let reach = if lifted {
+            LIFT
+        } else if part.is_only_light() && self.outline(part, touch, theme).is_some() {
+            ring_reach(theme)
+        } else {
+            0.0
+        };
+        let mut around = cell.inset(GAP - reach, GAP - reach);
+        if self.margin > 0.0 {
+            // A light on the edge lies near to the edge of the body. On that side the ring
+            // may cover the one that says picked; the other three show both.
+            let outer = ring_reach(theme);
+            around = around
+                .intersection(map.inset(outer, outer))
+                .unwrap_or(around);
+        }
+        let (radius, colors) = (part.radius(theme), &theme.colors);
+        paint_gap(around, radius, colors.drawing_ground, canvas, theme);
+        paint_outer_ring(around, radius, colors.focus, canvas, theme);
+    }
+
     /// Paints `part` at `rect`, the place of its face.
     fn paint_part(
         &self,
@@ -643,7 +813,7 @@ impl PartMap {
         }
         if let Some(screen) = &self.screen {
             let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
-            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.background));
+            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.drawing_ground));
             let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
             canvas.stroke_rect(face, radius, stroke);
             screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
@@ -675,7 +845,7 @@ impl PartMap {
             is_pressed,
         } = touch;
         let quiet = if part.is_dim() {
-            colors.surface.mix(colors.control, DIM_FACE)
+            colors.drawing_ground.mix(colors.control, QUIET_FACE)
         } else {
             colors.control
         };
@@ -700,8 +870,13 @@ impl PartMap {
             None => (plain, colors.text),
             Some(light) if is_pressed => (quiet, light.readable_on(quiet, colors.text)),
             Some(light) => {
-                let dark = if is_hovered { plain } else { colors.background };
-                let face = dark.mix(light, TINT);
+                // A little above the ground, or a key whose light is off would be gone.
+                let dark = if is_hovered {
+                    plain
+                } else {
+                    colors.drawing_ground.mix(colors.control, QUIET_FACE)
+                };
+                let face = tinted(dark, light);
                 (face, light.readable_on(face, colors.text))
             }
         }
@@ -745,7 +920,13 @@ impl PartMap {
             canvas.fill_rect(rect, radius, Fill::Solid(light));
         } else {
             // The label itself is the light, e.g. a logo.
-            let text = light.readable_on(colors.surface, colors.text);
+            // A map without a body stands on a card.
+            let ground = if self.margin > 0.0 {
+                colors.drawing_ground
+            } else {
+                colors.surface
+            };
+            let text = light.readable_on(ground, colors.text);
             part.paint_sign((rect, scale), text, canvas, theme);
         }
     }
@@ -761,32 +942,72 @@ impl MapPart {
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
-        let label = match &self.sign {
-            Some(MapSign::Icon(icon)) => {
-                let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
-                canvas.icon(*icon, rect, size, color);
-                return;
-            }
-            Some(MapSign::Text(text)) => text,
+        let face = Size::new(rect.width, rect.height);
+        let icon = if let Some(MapSign::Icon(icon)) = &self.sign {
+            Some(*icon)
+        } else if let Some((label, size)) = self.fitted((face, scale), canvas, theme) {
+            let style = TextStyle {
+                size,
+                color,
+                ..label_style(theme)
+            };
+            canvas.text_trimmed(label, rect, &style);
+            None
+        } else {
+            self.stand_in
+        };
+        if let Some(icon) = icon {
+            let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
+            canvas.icon(icon, rect, size, color);
+        }
+    }
+
+    /// Returns the text of the part that can be read on a `face` of this size, and how
+    /// large it is: the longest form that fits at the smallest size or above it. A word
+    /// that has shorter forms keeps [`WORD_ROOM`] more at each side of the face. `None`
+    /// for an icon, a part without text and one too small for every form.
+    fn fitted(
+        &self,
+        (face, scale): (Size, Scale),
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> Option<(&str, f32)> {
+        let full = match &self.sign {
+            Some(MapSign::Icon(_)) => return None,
+            Some(MapSign::Text(sign)) => sign,
             None => &self.label,
         };
-        if label.is_empty() {
-            return;
+        let mut style = label_style(theme);
+        let (usual, smallest) = (style.size * scale.sign, theme.metrics.label_min_size);
+        let forms = std::iter::once(full.as_str()).chain(self.shorter.iter().copied());
+        for form in forms.filter(|form| !form.is_empty()) {
+            // "Num" has a shorter word too, but is short enough to stay. A sign is no word.
+            let has_word = self
+                .shorter
+                .iter()
+                .any(|short| short.chars().all(char::is_alphabetic));
+            let is_word = form == full && has_word && form.chars().count() > 3;
+            let width = face.width - if is_word { 2.0 * WORD_ROOM } else { 0.0 };
+            style.size = smallest;
+            let least = text.measure_text(form, &style, ONE_LINE);
+            if least.width > width || least.height > face.height {
+                continue;
+            }
+            style.size = usual;
+            let needed = text.measure_text(form, &style, ONE_LINE);
+            let fit = (width / needed.width).min(face.height / needed.height);
+            let size = if fit < 1.0 { usual * fit * SNUG } else { usual };
+            return Some((form, size.max(smallest)));
         }
-        let mut style = crate::canvas::TextStyle {
-            color,
-            ..theme
-                .text_style(TextRole::Caption)
-                .aligned(TextAlign::Center)
-        };
-        style.size *= scale.sign;
-        let needed = canvas.measure_text(label, &style, ONE_LINE);
-        let fit = (rect.width / needed.width.max(1.0)).min(rect.height / needed.height.max(1.0));
-        if fit < 1.0 {
-            style.size = (style.size * fit).max(SMALLEST_LABEL);
-        }
-        canvas.text_trimmed(label, rect, &style);
+        None
     }
+}
+
+/// Returns how a label of a part looks before it is fitted into it.
+fn label_style(theme: &Theme) -> TextStyle {
+    theme
+        .text_style(TextRole::Caption)
+        .aligned(TextAlign::Center)
 }
 
 impl Draw for PartMap {
@@ -834,6 +1055,7 @@ impl Draw for PartMap {
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let width = available.width.min(theme.metrics.drawing_page_max_width);
         let height = if self.size.width > 0.0 {
+            // In this order: whole numbers of the map stay exact DIPs.
             width * self.size.height / self.size.width
         } else {
             0.0
@@ -858,6 +1080,7 @@ impl Draw for PartMap {
             .area
             .filter(|area| area.from != area.to)
             .map(|area| frame(area, self.size));
+        self.paint_body(rect, canvas, theme);
         self.paint_scenery(&place, scale, canvas, theme);
         // Where the cell of a part is now.
         let cell = |index: usize| {
@@ -889,7 +1112,7 @@ impl Draw for PartMap {
             }
         };
         let paint_plain = |index: usize, canvas: &mut dyn Canvas| {
-            let face = cell(index).inset(GAP, GAP);
+            let face = face(cell(index));
             self.paint_part(&shown(index), (face, scale), touch(index), canvas, theme);
         };
         for (index, _) in plain(false) {
@@ -898,10 +1121,10 @@ impl Draw for PartMap {
         // A ring reaches over the neighbors, so all lights lie on top of all rings.
         let ringed = |(index, part): (usize, &MapPart)| {
             let color = self.outline(&shown(index), touch(index), theme)?;
-            Some((cell(index).inset(GAP, GAP), part.radius(theme), color))
+            Some((face(cell(index)), part.radius(theme), color))
         };
         for (face, radius, _) in plain(true).filter_map(ringed) {
-            paint_gap(face, radius, theme.colors.background, canvas, theme);
+            paint_gap(face, radius, theme.colors.drawing_ground, canvas, theme);
         }
         for (face, radius, color) in plain(true).filter_map(ringed) {
             paint_outer_ring(face, radius, color, canvas, theme);
@@ -911,33 +1134,20 @@ impl Draw for PartMap {
         }
         // Last, because it reaches over its neighbors.
         if let Some((index, part)) = parts().find(|(_, part)| is_lifted(part)) {
-            let face = cell(index).inset(GAP - LIFT, GAP - LIFT);
+            let face = face(cell(index)).inset(-LIFT, -LIFT);
             let edge = face.inset(-LIFT_EDGE, -LIFT_EDGE);
             let radius = match part.shape {
                 Shape::Round => theme.radii.full,
                 _ => theme.radii.medium,
             };
-            canvas.fill_rect(edge, radius, Fill::Solid(theme.colors.surface));
-            let scale = Scale {
-                sign: scale.sign * LIFT_SIGN,
-                ..scale
-            };
-            self.paint_part(part, (face, scale), touch(index), canvas, theme);
+            canvas.fill_rect(edge, radius, Fill::Solid(theme.colors.drawing_ground));
+            self.paint_part(part, (face, scale.lifted()), touch(index), canvas, theme);
         }
         let cursor = self.cursor.filter(|_| state.focused);
         if let Some((index, part)) = cursor.and_then(|at| Some((at, self.parts.get(at)?))) {
-            // Outside what the part has around it, or it would melt into that.
-            let reach = if is_lifted(&part) {
-                LIFT
-            } else if part.is_only_light() && self.outline(part, touch(index), theme).is_some() {
-                ring_reach(theme)
-            } else {
-                0.0
-            };
-            let around = cell(index).inset(GAP - reach, GAP - reach);
-            let (radius, colors) = (part.radius(theme), &theme.colors);
-            paint_gap(around, radius, colors.surface, canvas, theme);
-            paint_outer_ring(around, radius, colors.focus, canvas, theme);
+            let lifted = is_lifted(&part);
+            let on = (rect, touch(index));
+            self.paint_cursor(part, (cell(index), lifted), on, canvas, theme);
         }
         if let Some(drawn) = drawn {
             canvas.stroke_rect(
@@ -1235,7 +1445,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let (gap, ring) = (colors.background, colors.focus);
+        let (gap, ring) = (colors.drawing_ground, colors.focus);
         assert_eq!(painted, [gap, gap, ring, ring, light, light]);
     }
 
@@ -1664,7 +1874,7 @@ mod tests {
         for part in [tinted, key(), key().tone(PartTone::Dim)] {
             let canvas = painted(part.selected(true), true);
 
-            assert_eq!(canvas.fill_colors(), [colors.surface, colors.accent]);
+            assert_eq!(canvas.fill_colors(), [colors.drawing_ground, colors.accent]);
             assert_eq!(label_colors(&canvas), [colors.text_on_accent]);
             let calls = canvas.calls().iter();
             let mut outlines = calls.filter(|call| matches!(call, DrawCall::StrokeRect { .. }));
@@ -1734,12 +1944,17 @@ mod tests {
 
     #[test]
     fn part_map_shrinks_a_long_sign_like_a_label() {
-        let text = "Bluetooth";
+        // On a face 98 wide the test canvas takes 102 for it at the usual size.
+        let text = "Bluetooth devices";
         let label = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), text);
+        let painted = |part| {
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![part]);
+            render::<()>(map, Size::new(100.0, 100.0), None).1
+        };
 
-        let sign = painted(key().sign(MapSign::Text(text.to_owned())), true);
+        let sign = painted(key().sign(MapSign::Text(text.to_owned())));
 
-        assert_eq!(sign.calls(), painted(label, true).calls());
+        assert_eq!(sign.calls(), painted(label).calls());
         let usual = Theme::dark().text_style(TextRole::Caption).size;
         assert!(sign.calls().iter().any(|call| matches!(
             call,
@@ -1802,5 +2017,319 @@ mod tests {
         assert_eq!(by[..3], [0.0; 3]);
         assert!(by.len() > 4, "{by:?}");
         assert_eq!(by[3..], vec![2.0; by.len() - 3]);
+    }
+
+    /// The keys of `map()` on a body half a key wide.
+    fn bodied() -> PartMap {
+        map().body(0.5)
+    }
+
+    #[test]
+    fn part_map_body_is_a_dark_ground_with_an_outline() {
+        let theme = Theme::dark();
+
+        let (_, canvas) = render::<()>(bodied(), Size::new(500.0, 300.0), None);
+
+        let whole = Rect::new(0.0, 0.0, 500.0, 300.0);
+        assert_eq!(
+            canvas.calls()[..2],
+            [
+                DrawCall::FillRect {
+                    rect: whole,
+                    radius: theme.radii.drawing,
+                    fill: Fill::Solid(theme.colors.drawing_ground),
+                },
+                DrawCall::StrokeRect {
+                    rect: whole.inset(0.5, 0.5),
+                    radius: theme.radii.drawing,
+                    stroke: Stroke::solid(theme.colors.line, theme.metrics.border_width),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn part_map_proportion_is_that_of_its_measured_size() {
+        for map in [map(), bodied()] {
+            let proportion = map.proportion();
+            let size = measure(&Element::<()>::from(map));
+
+            assert!(
+                (size.height - size.width * proportion).abs() < 0.01,
+                "{size:?}"
+            );
+        }
+        assert!((bodied().proportion() - 0.6).abs() < 0.001);
+    }
+
+    /// Returns the faces of the keys, without the body.
+    fn faces(canvas: &RecordingCanvas) -> Vec<Rect> {
+        let radius = Theme::dark().radii.small;
+        let calls = canvas.calls().iter();
+        calls
+            .filter_map(|call| match call {
+                DrawCall::FillRect {
+                    rect, radius: of, ..
+                } if (of - radius).abs() < 0.01 => Some(*rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn part_map_with_a_body_takes_clicks_where_the_keys_are_painted() {
+        // 100 DIPs a unit, the keys half a unit from the edge.
+        let element = bodied().on_pick(Some);
+        let id = element.clickable_ids()[0];
+        let click = |x: f32, y: f32| {
+            let at = Point::new(x / 500.0, y / 300.0);
+            element.pick(id, Pick::Area(Area { from: at, to: at }))
+        };
+        let (_, canvas) = render::<()>(bodied(), Size::new(500.0, 300.0), None);
+        let faces = faces(&canvas);
+
+        assert_eq!(faces[0], Rect::new(51.0, 51.0, 98.0, 98.0));
+        for (index, face) in faces.iter().enumerate() {
+            let center = face.center();
+            assert_eq!(click(center.x, center.y), Some(MapPick::Part(index)));
+        }
+        assert_eq!(click(25.0, 25.0), None);
+    }
+
+    #[test]
+    fn part_map_frame_of_the_mouse_is_where_it_was_drawn_on_the_body() {
+        let framed = State {
+            area: Some(Area {
+                from: Point::new(0.1, 0.1),
+                to: Point::new(0.5, 0.5),
+            }),
+            ..State::default()
+        };
+        let mut canvas = RecordingCanvas::new();
+        let place = Rect::new(0.0, 0.0, 500.0, 300.0);
+
+        bodied().paint(place, &mut canvas, &Theme::dark(), framed);
+
+        let accent = Theme::dark().colors.accent;
+        let drawn_frames: Vec<Rect> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } if stroke.color == accent => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let [frame] = drawn_frames[..] else {
+            panic!("one frame: {drawn_frames:?}");
+        };
+        let drawn = [frame.x, frame.y, frame.width, frame.height];
+        for (side, expected) in drawn.into_iter().zip([50.0, 30.0, 200.0, 120.0]) {
+            assert!((side - expected).abs() < 0.01, "{frame:?}");
+        }
+    }
+
+    #[test]
+    fn part_map_keys_can_be_read_and_seen_on_the_ground_of_its_body() {
+        let theme = Theme::dark();
+        let ground = theme.colors.drawing_ground;
+        for tone in [PartTone::Plain, PartTone::Dim, PartTone::Tinted] {
+            let part = MapPart::new(Rect::default(), "Q").tone(tone);
+            for is_hovered in [false, true] {
+                let touch = Touch {
+                    is_hovered,
+                    is_pressed: false,
+                };
+                let (face, sign) = map().key_colors(&part, touch, &theme);
+
+                assert!(sign.contrast(face) >= 4.5, "{tone:?} {face:?}");
+                assert!(face.contrast(ground) >= 1.31, "{tone:?} {face:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn part_map_dim_and_dark_keys_are_mixed_with_the_ground() {
+        let theme = Theme::dark();
+        let ground = theme.colors.drawing_ground;
+        let light = Color::rgba(255, 200, 0, 255);
+        let touch = Touch {
+            is_hovered: false,
+            is_pressed: false,
+        };
+        let face = |part: MapPart| map().key_colors(&part, touch, &theme).0;
+
+        let dim = MapPart::new(Rect::default(), "Q").tone(PartTone::Dim);
+        let plain = MapPart::new(Rect::default(), "Q");
+        assert!(face(plain).contrast(face(dim.clone())) >= 1.2);
+        assert_eq!(face(dim), ground.mix(theme.colors.control, QUIET_FACE));
+        let lit = MapPart::new(Rect::default(), "Q").light(Some(light));
+        let dark = ground.mix(theme.colors.control, QUIET_FACE);
+        // The light has no blue, and takes none away.
+        let tinted = dark.mix(light, TINT);
+        assert_eq!(face(lit), Color::rgba(tinted.r, tinted.g, dark.b, 255));
+    }
+
+    #[test]
+    fn part_map_sees_a_key_on_the_ground_of_its_body_also_without_light() {
+        let theme = Theme::dark();
+        let touch = Touch {
+            is_hovered: false,
+            is_pressed: false,
+        };
+
+        // Off, weak and pure: none makes the face darker than the ground allows.
+        for light in [0x00_00_00, 0x3c_00_00, 0x00_00_ff, 0x00_00_40] {
+            let part = MapPart::new(Rect::default(), "Q").light(Some(Color::from_hex(light)));
+
+            let (face, sign) = map().key_colors(&part, touch, &theme);
+
+            assert!(
+                face.contrast(theme.colors.drawing_ground) >= 1.31,
+                "{light:06x}: {face:?}"
+            );
+            assert!(sign.contrast(face) >= 4.5, "{light:06x}: {face:?}");
+        }
+    }
+
+    /// Returns each painted text with its size.
+    fn texts(canvas: &RecordingCanvas) -> Vec<(&str, f32)> {
+        let calls = canvas.calls().iter();
+        calls
+            .filter_map(|call| match call {
+                DrawCall::Text { text, style, .. } => Some((text.as_str(), style.size)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn part_map_takes_a_shorter_label_and_at_last_only_the_light() {
+        let smallest = Theme::dark().metrics.label_min_size;
+        let light = Some(Color::rgba(255, 200, 0, 255));
+        // The test canvas takes half of the size of the text for a letter: at 11 "Home" is
+        // 22 wide, "Hom" 16.5 and "Hm" 11, and a line is 13.75 high.
+        let shown = |face: f32| {
+            let key = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "Home")
+                .shorter(&["Hom", "Hm"])
+                .light(light);
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![key]);
+            let size = face + 2.0 * GAP;
+            let (_, canvas) = render::<()>(map, Size::new(size, size), None);
+            let texts = texts(&canvas);
+            for (_, text_size) in &texts {
+                assert!(*text_size >= smallest, "{face}: {text_size}");
+            }
+            texts.first().map(|(text, _)| (*text).to_owned())
+        };
+
+        for (face, label) in [
+            (40.0, Some("Home")),
+            // The whole word only with 3 free at each side of the key.
+            (26.1, Some("Home")),
+            (25.9, Some("Hom")),
+            (16.6, Some("Hom")),
+            (16.4, Some("Hm")),
+            (14.0, Some("Hm")),
+            // Too low for a line of text.
+            (13.5, None),
+            (10.0, None),
+        ] {
+            assert_eq!(shown(face).as_deref(), label, "{face}");
+        }
+    }
+
+    #[test]
+    fn part_map_keeps_a_word_of_three_letters_up_to_the_edge() {
+        let key = MapPart::new(Rect::new(0.0, 0.0, 95.0, 90.0), "Num").shorter(&["Nm"]);
+        let map = PartMap::new(Size::new(95.0, 90.0), vec![key]);
+        let mut text = RecordingCanvas::new();
+
+        // A face of 17 for the 16.5 of "Num".
+        let labels = map.labels(19.0, &mut text, &Theme::dark());
+
+        assert_eq!(labels, [Some("Num")]);
+    }
+
+    #[test]
+    fn part_map_tells_the_labels_it_shows_at_a_width() {
+        let mut map = map();
+        map.parts[0] = MapPart::new(rects()[0], "Home").shorter(&["Hm"]);
+        map.parts[1] = MapPart::new(rects()[1], "W").icon(Some(Glyph::TURN));
+        let mut text = RecordingCanvas::new();
+
+        let labels = map.labels(80.0, &mut text, &Theme::dark());
+
+        assert_eq!(labels, [Some("Hm"), None, Some("E"), Some("A")]);
+    }
+
+    #[test]
+    fn part_map_sign_has_no_shorter_forms_of_the_label_it_replaces() {
+        let key = MapPart::new(Rect::default(), "Home")
+            .shorter(&["Hm"])
+            .sign(MapSign::Text("Space".to_owned()));
+
+        assert_eq!(key.shorter, [] as [&str; 0]);
+    }
+
+    #[test]
+    fn part_map_shows_the_sign_that_stands_in_where_no_word_fits() {
+        let painted = |face: f32| {
+            let key = MapPart::new(Rect::new(0.0, 0.0, 1.0, 1.0), "Q")
+                .sign(MapSign::Text("Cmd".to_owned()))
+                .or_icon(Glyph::LOCK);
+            let map = PartMap::new(Size::new(1.0, 1.0), vec![key]);
+            let size = face + 2.0 * GAP;
+            let (_, canvas) = render::<()>(map, Size::new(size, size), None);
+            let icons = canvas.calls().iter().filter(
+                |call| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::LOCK),
+            );
+            (icons.count(), canvas.texts().len())
+        };
+
+        assert_eq!(painted(40.0), (0, 1));
+        assert_eq!(painted(14.0), (1, 0));
+    }
+
+    #[test]
+    fn part_map_keeps_the_focus_ring_of_an_edge_light_inside_its_body() {
+        // A strip on each side of a map 1000 by 500 units, 20 from the edge of the body,
+        // at 0.24 DIPs a unit as on the narrowest page.
+        let strips = [
+            Rect::new(400.0, 0.0, 100.0, 30.0),
+            Rect::new(0.0, 200.0, 30.0, 100.0),
+            Rect::new(970.0, 200.0, 30.0, 100.0),
+            Rect::new(400.0, 470.0, 100.0, 30.0),
+        ];
+        let theme = Theme::dark();
+        let place = Rect::new(0.0, 0.0, 249.6, 129.6);
+        for at in 0..strips.len() {
+            let parts = strips.map(|rect| MapPart::strip(rect).light(Some(theme.colors.focus)));
+            let mut parts = parts.to_vec();
+            parts[at] = parts[at].clone().selected(true);
+            let map = PartMap::new(Size::new(1000.0, 500.0), parts)
+                .body(20.0)
+                .cursor(Some(at));
+            let mut canvas = RecordingCanvas::new();
+            let focused = State {
+                focused: true,
+                ..State::default()
+            };
+
+            map.paint(place, &mut canvas, &theme, focused);
+
+            for call in canvas.calls() {
+                let DrawCall::StrokeRect { rect, stroke, .. } = call else {
+                    continue;
+                };
+                let outer = rect.inset(-stroke.width / 2.0, -stroke.width / 2.0);
+                assert!(
+                    outer.x >= -0.01
+                        && outer.y >= -0.01
+                        && outer.right() <= place.right() + 0.01
+                        && outer.bottom() <= place.bottom() + 0.01,
+                    "{at}: {outer:?}"
+                );
+            }
+        }
     }
 }

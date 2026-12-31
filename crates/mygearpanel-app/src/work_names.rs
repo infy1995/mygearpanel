@@ -1,7 +1,8 @@
 //! What the work of a stored key is called, and its sign on the drawing.
 
 use mygearpanel_core::{
-    KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, MediaKey, Modifiers, MouseAction, PartId,
+    KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers,
+    MouseAction, PartId, PartLabel,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -129,6 +130,16 @@ pub(crate) const fn work_glyph(work: KeyWork) -> Glyph {
         KeyWork::Macro { .. } => Glyph::RECORD,
         KeyWork::Nothing => Glyph::CROSS,
     }
+}
+
+/// Returns the shorter forms of `sign` if it is the label of a key of `layout`.
+pub(crate) fn sign_forms(layout: &KeyboardLayout, sign: &MapSign) -> &'static [&'static str] {
+    let MapSign::Text(text) = sign else {
+        return &[];
+    };
+    let is_text =
+        |part: &&KeyboardPart| matches!(part.label, PartLabel::Printed(label) if label == text);
+    layout.parts().find(is_text).map_or(&[], |part| part.short)
 }
 
 /// Returns the sign for a key that types another one: what stands on that. A shortcut

@@ -337,11 +337,19 @@ fn text_alignment(align: TextAlign) -> DWRITE_TEXT_ALIGNMENT {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::DeviceKind;
+    use mygearpanel_core::{
+        DeviceKind, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
+    };
+    use mygearpanel_corsair::K100_LAYOUT;
     use mygearpanel_i18n::{Language, Strings};
+    use mygearpanel_sonix::ALU104_LAYOUT;
+    use mygearpanel_steelseries::APEX_PRO_LAYOUT;
     use mygearpanel_ui::theme::{Glyph, TextRole};
-    use mygearpanel_ui::widget::{Badge, Button, Choices, Label, Menu, PageHead};
-    use mygearpanel_ui::{Element, Space, Theme};
+    use mygearpanel_ui::widget::{
+        Badge, Button, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label, MapPart, Menu,
+        PageHead, PartMap,
+    };
+    use mygearpanel_ui::{Element, Rect, Space, Theme};
 
     use super::*;
 
@@ -689,5 +697,160 @@ mod tests {
         });
 
         assert_ne!(widths[0], widths[1]);
+    }
+
+    fn rect_of(place: Place) -> Rect {
+        let (x, y) = (f32::from(place.x), f32::from(place.y));
+        Rect::new(x, y, f32::from(place.width), f32::from(place.height))
+    }
+
+    /// Returns `parts` as the app draws them for `layout`: on a body.
+    fn map_of(layout: &KeyboardLayout, parts: Vec<MapPart>) -> PartMap {
+        let has_edge_lights = layout.parts().any(|part| part.kind == PartKind::Edge);
+        let margin = if has_edge_lights {
+            EDGE_LIGHTS_BODY_MARGIN
+        } else {
+            KEYS_BODY_MARGIN
+        };
+        let size = Size::new(f32::from(layout.size.0), f32::from(layout.size.1));
+        PartMap::new(size, parts).body(margin)
+    }
+
+    /// Returns the labels of `layout` that are not the full ones on a drawing `width`
+    /// wide, with what stands on the key then.
+    fn changed_labels(
+        layout: &KeyboardLayout,
+        width: f32,
+        text: &mut TextSystem,
+    ) -> Vec<(&'static str, Option<String>)> {
+        let parts = layout.parts().map(|part| {
+            let rect = rect_of(part.place);
+            match part.label {
+                PartLabel::Printed(label) => MapPart::new(rect, label).shorter(part.short),
+                // The logo is the one named part that has its name on it.
+                PartLabel::Named(PartName::Logo) => MapPart::strip(rect).named("Logo"),
+                PartLabel::Named(_) => MapPart::strip(rect),
+            }
+        });
+        let map = map_of(layout, parts.collect());
+        let shown = map.labels(width, text, &Theme::dark());
+        layout
+            .parts()
+            .zip(shown)
+            .filter_map(|(part, shown)| {
+                let PartLabel::Printed(label) = part.label else {
+                    return None;
+                };
+                (!label.is_empty() && shown != Some(label))
+                    .then(|| (label, shown.map(str::to_owned)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keys_of_every_drawing_show_the_longest_label_that_fits() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let on = |label, shown: &str| (label, Some(shown.to_owned()));
+        let narrow = [
+            on("Home", "Hm"),
+            on("PgUp", "PgU"),
+            on("Num", "Nm"),
+            on("PgDn", "PgD"),
+        ];
+        let middle = [on("Home", "Hom"), on("PgUp", "PgU"), on("PgDn", "PgD")];
+        let cases: [(&KeyboardLayout, f32, Vec<_>); 9] = [
+            (&K100_LAYOUT, 602.0, narrow.to_vec()),
+            (
+                &K100_LAYOUT,
+                652.0,
+                vec![on("Home", "Hom"), on("PgUp", "PgU"), on("PgDn", "PgD")],
+            ),
+            (&K100_LAYOUT, 1160.0, Vec::new()),
+            (&ALU104_LAYOUT, 602.0, narrow.to_vec()),
+            (&ALU104_LAYOUT, 652.0, middle.to_vec()),
+            (&ALU104_LAYOUT, 1160.0, Vec::new()),
+            (&APEX_PRO_LAYOUT, 602.0, narrow.to_vec()),
+            (&APEX_PRO_LAYOUT, 652.0, middle.to_vec()),
+            (&APEX_PRO_LAYOUT, 1160.0, Vec::new()),
+        ];
+
+        for (index, (layout, width, expected)) in cases.into_iter().enumerate() {
+            let changed = changed_labels(layout, width, &mut text);
+
+            assert_eq!(changed, expected, "case {index} at {width}");
+        }
+    }
+
+    #[test]
+    fn logo_and_screen_of_a_drawing_are_written_in_full_on_the_narrowest_page() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let logo = K100_LAYOUT
+            .parts()
+            .find(|part| part.label == PartLabel::Named(PartName::Logo))
+            .unwrap();
+        let screen = APEX_PRO_LAYOUT.screen.unwrap();
+
+        for (layout, place, label) in [
+            (&K100_LAYOUT, logo.place, "Logo"),
+            (&APEX_PRO_LAYOUT, screen, "OLED"),
+        ] {
+            let part = MapPart::new(rect_of(place), label);
+            let map = map_of(layout, vec![part]);
+
+            assert_eq!(map.labels(602.0, &mut text, &theme), [Some(label)]);
+        }
+    }
+
+    /// A key can be remapped to any other one, and then has its label on it.
+    #[test]
+    fn every_key_that_can_be_typed_is_written_on_a_key_as_wide_as_a_letter() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+
+        for layout in [&K100_LAYOUT, &ALU104_LAYOUT, &APEX_PRO_LAYOUT] {
+            let labels = layout.parts().filter_map(|part| match part.label {
+                PartLabel::Printed(label) if !label.is_empty() => Some(label),
+                _ => None,
+            });
+            // The signs of the functions of a keyboard that are words; "Cmd" may have
+            // the sign of a lock in its place.
+            for label in labels.chain(["B1", "B2", "B3", "?"]) {
+                let is_labelled = |part: &&KeyboardPart| part.label == PartLabel::Printed(label);
+                let short = layout
+                    .parts()
+                    .find(is_labelled)
+                    .map_or(&[][..], |it| it.short);
+                let place = Place {
+                    x: 500,
+                    y: 500,
+                    width: 100,
+                    height: 100,
+                };
+                let part = MapPart::new(rect_of(place), label).shorter(short);
+                let map = map_of(layout, vec![part]);
+
+                let shown = map.labels(602.0, &mut text, &theme);
+
+                assert!(shown[0].is_some(), "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn shortest_labels_fit_the_narrowest_key() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let mut style = theme.text_style(TextRole::Caption);
+        style.size = theme.metrics.label_min_size;
+
+        for label in [
+            "Hm", "Nm", "PgU", "PgD", "Spc", "Ent", "Shf", "Ctl", "Bsp", "Cap",
+        ] {
+            let width = text.measure_text(label, &style, 1000.0).width;
+
+            assert!(width <= 22.0, "{label}: {width}");
+        }
     }
 }

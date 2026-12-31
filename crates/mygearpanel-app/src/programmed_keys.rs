@@ -25,7 +25,7 @@ use crate::macro_rows::MacroRows;
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
 use crate::work_names::{
-    MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name, work_sign,
+    MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name,
 };
 
 /// How many media keys stand in one row: their signs need room.
@@ -159,6 +159,7 @@ impl ProgrammedKeys<'_> {
         let missing = macros.flat_map(|macros| macros.missing_on(layer));
         let face = KeyFace {
             sign: Some(MapSign::Icon(Glyph::WARNING)),
+            stand_in: None,
             tone: PartTone::Plain,
         };
         missing.map(|part| (part, face.clone())).collect()
@@ -167,23 +168,29 @@ impl ProgrammedKeys<'_> {
     /// Returns the look of the keys with Fn: the sign of each shortcut, and all others dim.
     fn shortcut_faces(&self, works: &ShownWorks) -> BTreeMap<PartId, KeyFace> {
         let faces = key_parts(self.layout).map(|part| {
-            let sign = match works.stored(part.id) {
-                StoredWork::Reset => Some(MapSign::Icon(Glyph::WARNING)),
-                StoredWork::Other(_) => Some(MapSign::Text("?".to_owned())),
-                _ => {
-                    let work = works.work(part.id);
-                    work.map(|work| work_sign(work, self.layout, self.strings))
-                }
+            let signed = |sign| KeyFace {
+                sign: Some(sign),
+                stand_in: None,
+                tone: PartTone::Tinted,
             };
-            let tone = if sign.is_some() {
-                PartTone::Tinted
-            } else if part.kind == PartKind::Fixed {
+            let face = match works.stored(part.id) {
+                StoredWork::Reset => Some(signed(MapSign::Icon(Glyph::WARNING))),
+                StoredWork::Other(_) => Some(signed(MapSign::Text("?".to_owned()))),
+                _ => works.work(part.id).map(|work| {
+                    KeyFace::of_work(work, self.layout, self.strings, PartTone::Tinted)
+                }),
+            };
+            let face = face.unwrap_or_else(|| KeyFace {
+                sign: None,
+                stand_in: None,
                 // Fn itself is held.
-                PartTone::Plain
-            } else {
-                PartTone::Dim
-            };
-            (part.id, KeyFace { sign, tone })
+                tone: if part.kind == PartKind::Fixed {
+                    PartTone::Plain
+                } else {
+                    PartTone::Dim
+                },
+            });
+            (part.id, face)
         });
         faces.chain(self.missing_faces(works.layer())).collect()
     }

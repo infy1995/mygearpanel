@@ -108,6 +108,7 @@ const METRICS: Metrics = Metrics {
     control_height: 32.0,
     control_padding: 14.0,
     head_height: 56.0,
+    label_min_size: 11.0,
     content_max_width: 760.0,
     drawing_page_max_width: 1240.0,
     drawing_page_ratio: 1.2,
@@ -342,6 +343,8 @@ pub struct Colors {
     pub surface: Color,
     /// A card or row under the mouse.
     pub surface_hover: Color,
+    /// The body of a drawing of a device: the dark ground its keys lie on.
+    pub drawing_ground: Color,
     /// Controls on a surface: secondary buttons, choices, the selected tab.
     pub control: Color,
     /// A control under the mouse.
@@ -443,6 +446,8 @@ pub struct Radii {
     pub medium: f32,
     /// Cards, items of the bar with the devices, popups and the badge on the taskbar.
     pub large: f32,
+    /// The body of a drawing of a device.
+    pub drawing: f32,
     /// Fully round ends (pills, capsules, progress bars); larger than any element.
     pub full: f32,
 }
@@ -477,6 +482,8 @@ pub struct Metrics {
     pub control_padding: f32,
     /// Height of the head of a page, which stays in view.
     pub head_height: f32,
+    /// Smallest text of a label on a drawing; a smaller one could not be read.
+    pub label_min_size: f32,
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,
@@ -613,6 +620,7 @@ impl Theme {
                 background: Color::from_hex(0x18_1b_1f),
                 surface: Color::from_hex(0x25_29_2e),
                 surface_hover: Color::from_hex(0x2d_32_38),
+                drawing_ground: Color::from_hex(0x10_12_15),
                 control: Color::from_hex(0x34_3a_41),
                 control_hover: Color::from_hex(0x3e_45_4d),
                 control_pressed: Color::from_hex(0x2b_30_36),
@@ -651,6 +659,7 @@ impl Theme {
                 small: 4.0,
                 medium: 6.0,
                 large: 8.0,
+                drawing: 12.0,
                 full: 1000.0,
             },
             font_sizes: FontSizes {
@@ -812,6 +821,7 @@ mod tests {
     fn theme_surfaces_step_from_the_window_to_controls() {
         let colors = Theme::dark().colors;
         let steps = [
+            colors.drawing_ground,
             colors.background,
             colors.surface,
             colors.surface_hover,
@@ -838,6 +848,7 @@ mod tests {
             colors.background,
             colors.surface,
             colors.surface_hover,
+            colors.drawing_ground,
             colors.control,
             colors.control_hover,
             colors.control_pressed,
@@ -871,6 +882,7 @@ mod tests {
         let colors = Theme::dark().colors;
 
         for color in [
+            colors.drawing_ground,
             colors.control_outline,
             colors.line,
             colors.selected_disabled,
@@ -892,6 +904,7 @@ mod tests {
             colors.control,
             colors.control_hover,
             colors.control_pressed,
+            colors.drawing_ground,
         ];
         let filled = [
             colors.selected_disabled,
@@ -980,6 +993,13 @@ mod tests {
                 &[colors.accent, colors.accent_hover, colors.accent_pressed][..],
             ),
             ("focus", colors.focus, &faces[..]),
+            // The ring round a key of a drawing and the outline of the name over it.
+            ("focus", colors.focus, &[colors.drawing_ground][..]),
+            (
+                "text_muted",
+                colors.text_muted,
+                &[colors.drawing_ground][..],
+            ),
             (
                 "mark_quiet",
                 colors.mark_quiet,

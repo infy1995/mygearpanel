@@ -73,7 +73,10 @@ pub use nav_item::{BarState, BarTone, NavItem};
 pub use number_field::NumberField;
 pub use page_head::PageHead;
 pub use pair_scene::{PairExample, PairScene, PairTexts};
-pub use part_map::{MapLights, MapPart, MapPick, MapSign, PartMap, PartTone};
+pub use part_map::{
+    EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, MapLights, MapPart, MapPick, MapSign, PartMap,
+    PartTone,
+};
 pub use pixel_screen::PixelScreen;
 pub use progress_bar::ProgressBar;
 pub(crate) use ring::{paint_outer_ring, ring_reach};

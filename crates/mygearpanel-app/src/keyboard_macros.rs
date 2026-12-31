@@ -65,7 +65,7 @@ const MOUSE_ACTIONS: [(MouseAction, &str); 7] = [
 ];
 
 /// The names of the functions of the keyboard itself.
-const FUNCTIONS: [(KeyboardFunction, &str); 16] = [
+pub(crate) const FUNCTIONS: [(KeyboardFunction, &str); 16] = [
     (KeyboardFunction::Brighter, "brighter"),
     (KeyboardFunction::Dimmer, "dimmer"),
     (KeyboardFunction::NextEffect, "next_effect"),

@@ -54,6 +54,7 @@ fn color_values(colors: &Colors) -> BTreeMap<String, String> {
         background,
         surface,
         surface_hover,
+        drawing_ground,
         control,
         control_hover,
         control_pressed,
@@ -101,7 +102,7 @@ fn size_values(
         };
     }
     sizes!("spacing", Spacing, spacing, [xs, s, m, l, xl, xxl]);
-    sizes!("radii", Radii, radii, [small, medium, large, full]);
+    sizes!("radii", Radii, radii, [small, medium, large, drawing, full]);
     sizes!(
         "font_sizes",
         FontSizes,
@@ -118,6 +119,7 @@ fn size_values(
             focus_width,
             trough_room,
             head_height,
+            label_min_size,
             menu_min_width,
             control_height,
             control_padding,
