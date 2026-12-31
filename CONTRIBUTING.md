@@ -274,13 +274,11 @@ ad hoc in the app.
   ...), radii, font sizes, stroke widths and icon glyphs live in
   `mygearpanel-ui/src/theme.rs`. Widgets take every look from the `Theme`;
   text looks are chosen by purpose (`TextRole::Caption`, `TextRole::Display`,
-  ...), e.g. `TextRole::SectionTitle` for the muted semibold title above a
-  card. The palette is neutral grey; cards are borderless
-  surfaces, controls are capsules. A text that must stay on one line (a
-  device name in the sidebar) is drawn with `Canvas::text_trimmed`. A
-  literal color or size in a widget or in the app is a bug. The accent
-  (nearly white) marks what is chosen and has no other meaning; a color with a
-  meaning uses its own token (`success`, `warning`, `danger`).
+  ...), e.g. `TextRole::SectionTitle` for the semibold title of a card. A
+  literal color in a widget or in the app, or a literal size in the app, is a
+  bug; the constants for the proportions of one widget stay in its file. A text
+  that must stay on one line (a device name in the sidebar) is drawn with
+  `Canvas::text_trimmed`.
 - **A new element is a new widget file** with tests (at least one paint test
   with `RecordingCanvas` and one hit test, see the existing widgets) **and an
   entry in the `--gallery` page** (`mygearpanel-app/src/gallery.rs`), the living

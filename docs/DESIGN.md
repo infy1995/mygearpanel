@@ -1,13 +1,13 @@
 # Design system
 
-> For: people and agents who add or change UI. Contains: the look and layout rules, what each color, text role and widget is for, accessibility and wording.
+> For: people and agents who add or change UI. Contains: the look and layout rules, what each color, text role and widget is for, states, sizes, accessibility, wording and the values of the tokens.
 
-This file says *what to use when*. The values (colors, sizes, radii) live
-only in `crates/mygearpanel-ui/src/theme.rs`; this file names the tokens and
-never repeats their values. The visual reference is the gallery
+The tokens are defined in `crates/mygearpanel-ui/src/theme.rs`. The rules
+below name them; their values are in the table [Values](#values) alone. The
+visual reference is the gallery
 (`cargo run -p mygearpanel-app -- --gallery`) and the screenshots from
 `scripts/screenshots.ps1`. The code rules (widgets, theme tokens, no literal
-colors in the app) are in
+looks) are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements).
 
 ## Character
@@ -19,8 +19,8 @@ look comes from the layout and the palette, not from decoration:
 - one column of borderless cards on a slightly lighter surface, each with its
   semibold title inside;
 - the values of a choice joined into one control, capsules for tabs;
-- neutral greys, with a nearly white accent for what is chosen. Strong color belongs to
-  the lights of the devices and to states with a meaning.
+- neutral surfaces and controls, with a nearly white accent for what is chosen.
+  Strong color belongs to the devices and to success, warning and failure.
 
 What we avoid, so the app does not look like other tools:
 
@@ -33,39 +33,93 @@ Show less, not more: one idea per card, no ornament, no second accent color.
 
 ## Colors
 
-Colors are roles in `Colors`; pick by meaning, never by look.
+Colors are roles in `Colors`; pick by meaning, never by look. Which of them a
+control has in which state is in [States](#states).
 
-| Token | Use for |
-| ----- | ------- |
-| `sidebar`, `background`, `surface` | the sidebar rail and the window in one tone, with a `line` between them, and cards a step lighter. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
-| `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `control_pressed` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card. A separate button of a choice rests on `control`, and so does a primary button that is disabled. The values of joined `Choices` lie in a trough of `control_pressed`, have no fill until the mouse is on them (`control_hover`) and are `control` while pressed. A `Banner` has the same color, and only its icon tells a warning from a note. Tiles, and choices with a picture of colors, rest on `control_pressed` and are lighter (`control`) while chosen. Secondary buttons, fields, links and a switch that is off have no fill until the mouse is on them. `control` is also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
-| `track` | the unfilled part of sliders and gauges |
-| `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
-| `control_outline` | the thin outline of a control without a fill: secondary buttons, fields and a switch that is off; cards never use it. While such a control is disabled the outline is `line` |
-| `line` | thin lines that are no control: the grid of a chart, the edge of the sidebar, of a swatch, of a small screen, of a key cap and of the window; also the outline of a disabled control |
-| `accent` and its states | nearly white: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, a picked key without a light |
-| `selected_disabled` | the chosen value of a choice, or a switch that is on, that cannot be changed now |
-| `key_assigned`, `key_assigned_hover` | the face of a key of a drawing that has a function (`PartTone::Tinted`), a held key of a `PairScene` that does not arrive. They are close to `control`: a sign or bright `text` on them, or their shape, carries the meaning |
-| `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
-| `success`, `warning`, `danger` | states with a meaning: charging or applied; needs attention soon; failed or critical |
-| `warning_subtle` | the background of a `Badge`, nothing else |
-| `failure_surface` | the background of a banner about a failure, the only colored one |
-| `mark_quiet` | a mark that stays behind the others: the line of a `LevelChart` while the battery was not used, what is held in a `SpanRow` (`track` while its tile is disabled) |
-| `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging |
-| `focus` | the keyboard focus ring, and the outline of something picked that shows a color of a device: a lit key, a light, a swatch, a handle, and of the picked bar of a `TimeLine` |
+| Purpose | Token | Use for |
+| ------- | ----- | ------- |
+| Surfaces | `background`, `sidebar` | the window and the sidebar, in one tone, with a `line` between them |
+| | `surface`, `surface_hover` | a card, and a clickable card under the mouse. Content sits on a card; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| Controls | `control`, `control_hover`, `control_pressed` | what the user operates on a card. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
+| | `control_outline` | the outline of a control without a fill; cards never have one |
+| | `track` | the unfilled part of sliders, gauges and equalizer bands |
+| | `scroll_bar` | the scroll bar at rest |
+| Lines | `line` | thin lines that are no control: the grid of a chart, the edge of the sidebar, of a swatch, of a small screen, of a key cap and of the window; the outline of a disabled control |
+| Text | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
+| Chosen | `accent`, `accent_hover`, `accent_pressed` | the chosen value, a switch that is on, a filled primary button, the filled part of a slider, a picked key without a light |
+| | `selected_disabled` | a chosen value, or a switch that is on, that cannot be changed now |
+| In use | `key_assigned`, `key_assigned_hover` | a key of a drawing that has a function (`PartTone::Tinted`), a held key of a `PairScene` that does not arrive. Close to `control`: a sign, bright `text` or a shape carries the meaning |
+| | `mark_quiet` | a mark that stays behind the others: a `LevelChart` while the battery was not used, what is held in a `SpanRow`, the thumb and filled part of a disabled slider or equalizer |
+| Meaning | `success`, `warning`, `danger` | charging or applied; needs attention soon; failed or critical |
+| | `warning_subtle` | the background of a `Badge`, nothing else |
+| | `failure_surface` | the background of a banner about a failure, the only colored one |
+| | `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging; a neutral level would hide the percent |
+| Focus | `focus` | the ring of the keyboard focus, and the ring or outline of what is picked and shows a color of a device |
 
 Rules: the accent marks *chosen values and actions*, never decoration, and
-never a state such as "good" (that is `success`). Do not tint text with the accent.
-The selected tab is a place, not a value, so it is not in the accent color.
-A tile, or a choice with a picture of colors, is never filled with the accent when it is chosen: it
-stays dark, gets a ring of 2 DIPs in `accent` inside its edge (`text_muted` while it is disabled) and a
-semibold name.
-What shows a color of a device is never filled when it is picked either. It gets a ring of 2 DIPs in
-`focus`, `text_muted` while it is disabled: inside the edge of a lit key, otherwise outside with
-a gap of 2 DIPs in `background`, or the ring would melt into a white light. The ring of the
-keyboard focus has such a gap too and lies outside all of them. Its gap shows what is behind; a value of joined choices paints it in `control_pressed`, so the ring does not melt into the chosen value beside it.
-A state is never shown by color alone: add an icon or a word.
+never a state such as "good" (that is `success`). Do not tint text with the
+accent. The selected tab is a place, not a value, so it is not in the accent
+color. A state is never shown by color alone: add an icon or a word. Disabled
+is made with tokens, not with opacity. Where no token fits, two are mixed: the
+bars of a disabled `TimeLine`, and disabled `Steps` without a value. A color
+of a device is faded instead.
+
+## States
+
+A state changes the look like this; "-" means that there is no such state.
+
+| Element | Rest | Hover | Pressed | Chosen | Disabled | Disabled and chosen |
+| ------- | ---- | ----- | ------- | ------ | -------- | ------------------- |
+| Value of joined `Choices`, in a trough of `control_pressed` | no fill, `text` | `control_hover` | `control` | `accent`, `text_on_accent`, semibold; `accent_hover`, `accent_pressed` | no fill, `text_muted` | `selected_disabled`, `text`, semibold |
+| Separate choice (`ChoiceButton`, `Toggles`, `Choices` with icons or in columns) | `control`, `text` | `control_hover` | `control_pressed` | as in joined | `control`, `text_muted` | as in joined |
+| Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
+| Tab | no fill, `text_muted` | `surface_hover`, `text` | `surface`, `text` | `control`, `text`, semibold | - | - |
+| Item of the sidebar | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, semibold, no stripe | - | - |
+| Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
+| Switch on | `accent`, thumb `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `selected_disabled`, thumb `text_muted` |
+| Primary button | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | `control`, `text_muted` | - |
+| Secondary button, field | no fill, `control_outline` | `control_hover` | `control_pressed` | field being typed in: outline `accent` | outline `line`, `text_muted` | - |
+| Link | no fill, `text`, underlined | `control_hover` | `control_pressed` | - | `text_muted`, not underlined | - |
+| Help button | no fill, `text_muted` | `control_hover`, `text` | `control_pressed` | open: `control`, `text` | - | - |
+| Thumb and filled part of a slider or an equalizer | `accent` | thumb `accent_hover` | thumb `accent_pressed` | - | `mark_quiet` | - |
+| Filled bars of `Steps` | `accent` | `accent_hover` | `accent_pressed` | - | `text_muted` | - |
+| Key of a drawing (`PartTone::Plain`) | `control`, `text` | `control_hover` | `background` | picked key | `control`, `text_muted` | - |
+| Quiet key (`PartTone::Dim`) | `surface` mixed with `control` by 0.4, `text_muted` | `control_hover` | `background` | picked key | the face of rest, `text_muted` | - |
+| Key with a function | `key_assigned`, `text` | `key_assigned_hover` | `background` | picked key | `control`, `text_muted` | - |
+| Picked key without a light | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `control`, `text_muted` outline inside |
+| Key with a light | dark face tinted by the light | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
+| Light strip or ring of a drawing | its light | `text_muted` ring outside | - | `focus` ring outside | light faded | `text_muted` ring outside |
+| `ColorSwatch` | the color with a `line` edge (`text_muted` where the card would hide it) | `text_muted` outline inside | as hover | smaller, `focus` ring outside, check mark | color faded | smaller, color faded, `text_muted` ring outside |
+| Handle of a `GradientBar` | its color, white ring with a dark edge | and `text_muted` ring outside | - | and `focus` ring outside | faded, `text_muted` in place of the white | faded, and `text_muted` ring outside |
+
+Rings and outlines are `focus_width` wide. A ring outside has a gap of the same
+width: the gap of a swatch, handle or light strip is painted in `background`, or
+the ring would melt into a white light. On a drawing all gaps are painted
+first, then all rings, then all lights. A key with a light has its outline
+inside its edge, without a gap, because keys lie too close for one. A color
+field and its strip mark their color like a handle at rest.
+
+The **keyboard focus** is a `focus` ring outside the element, with a gap that
+shows what is behind; in joined choices the gap is `control_pressed`, so the
+ring does not melt into the chosen value beside it; on a drawing it is
+`surface`, and the ring lies outside every outline of the part; on a link it
+lies around the face that the link has under the mouse.
+
+Also: the rows of a `TimeLine` have bars in `text_muted`, `text` under the
+mouse and `focus` when picked; the fill of a `ProgressBar` is flat,
+`text_muted` or `warning`; the scroll bar is `text_muted` on a `track` under
+the mouse.
+
+## Shapes and sizes
+
+- `radii.medium`: controls, tiles, banners and focus rings. `radii.large`:
+  cards, items of the sidebar, popups and the badge on the taskbar.
+  `radii.small`: values inside a trough, keys and other small parts.
+  `radii.full`: round ends (tabs, progress bars, switches, tracks).
+- Buttons, choices, tabs, fields and swatches are `control_height` high, with
+  `control_padding` left and right of their text.
+- Constants for the proportions of one widget stay in its file; a size that two
+  widgets share is a token.
 
 ## Typography
 
@@ -82,7 +136,7 @@ Text is chosen by purpose with `TextRole`; sizes and weights are tokens.
 | `Caption` | the muted line under the device name, the second line of a sidebar item, group captions such as "Devices" |
 | `Display` | one large number, e.g. a DPI value in a tile |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
-| `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill |
+| `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill, `spacing.xs` wider than the text on each side |
 
 A text that must stay on one line (a device name in the sidebar) is drawn
 trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
@@ -103,8 +157,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
   (glyph, name, and a muted line with battery or state), Settings at the
   bottom. With more devices than fit, the list scrolls between the caption
-  and Settings, which stay in place. The selected item has the `control` fill and `text`, the
-  others `text_muted`.
+  and Settings, which stay in place.
   Without devices a clickable line in the device list (search or devices
   icon) leads back to the main page.
 - **Device page**: the device name (`PageTitle`), a muted line with the
@@ -168,7 +221,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
   word stands in the card below and is its accessible name. On a lit drawing
   what is on a key shines in the color of the key over a dark face, lightened
-  as far as it needs to be read; a picked part has an outline (see Colors), so its color
+  as far as it needs to be read; a picked part has an outline (see [States](#states)), so its color
   stays visible. The glow round a light stays inside the drawing.
 - **A map of what the keys do**: when only some keys of a drawing have a function,
   those are lighter (`PartTone::Tinted`) and show its sign in place of their label
@@ -248,13 +301,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are quiet, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |
 | a color of a device | the shared card `ColorCard` in `color_card.rs`: the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own. That last row comes with the first color, so nothing stands below it: a brightness goes between the numbers and the ready colors |
-| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A color that the card would hide gets a thin `text_muted` outline. A picked one gets a little smaller, so its ring stays in its place. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag |
-| several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there; the chosen one has a ring, the one under the mouse a `text_muted` one, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
+| several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
 | an exact color as its code, `#rrggbb` | `HexField` |
 | more tiles than three rows | the first three rows and a button below them that shows all, with a filter by the sign on the tiles and a search by the name in one row above, as for the effects of a keyboard (`EffectsBox` in `effects_box.rs`). Only the page scrolls, never a box inside it: such a box catches the wheel. The chosen tile is always among the first rows. While only they are shown the filter moves nothing below, and all of it starts anew when the page, tab or device changes |
 | a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It works with every letter; Escape or its cross empties it |
-| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. The part under the mouse is lighter, or has a `text_muted` outline when it shows a color of a device; it is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do |
+| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. A part under the mouse shows it; it is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value. Its thumb is a dot in a ring; between them the card is seen, because the track ends at the ring |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name |
@@ -283,10 +336,16 @@ its page, with the controls disabled and a note why.
 
 ## Accessibility
 
-- Text contrast is at least 4.5:1 (WCAG AA) on every surface it appears on:
-  `text_muted` on the sidebar, background, surfaces and controls, and
-  `text_on_accent` on the accent states. The theme tests enforce this; a new
-  color token or a text on a new surface is added to those tests.
+- Text contrast is at least 4.5:1 (WCAG AA) on every surface it appears on,
+  and the outline or mark that tells a control or its state is at least 3:1
+  against what is round it. The theme tests hold the pairs that they list to
+  these; a new token, or a token on a new surface, is added to their lists.
+  Below 3:1: what only a disabled control shows (`line`, and `mark_quiet` on
+  `track`, which the tests hold to 2.3:1); `control_outline` on
+  `control_hover`, where the face shows the state; `mark_quiet` on
+  `control_hover`, a tile under the mouse (2.8:1); and `key_assigned`, which
+  is close to `control` and whose sign carries the meaning. Never put `danger`
+  text on `control_hover`, or `text_muted` text on `track`.
 - Everything that can be clicked can be reached with the keyboard: Tab and
   Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
   Space activates. Arrow keys adjust sliders and move on a color field and
@@ -301,7 +360,7 @@ its page, with the controls disabled and a note why.
   except that of the chosen one: the right arrow key goes from a tile to its sign, the
   left one back. A `PartMap` to pick on is one stop: the arrow
   keys move inside it, Space picks and Escape drops the selection.
-- Meaning is never carried by color alone (see Colors).
+- Meaning is never carried by color alone (see [Colors](#colors)).
 
 ## Wording
 
@@ -322,13 +381,86 @@ its page, with the controls disabled and a note why.
 ## Battery badge
 
 `BatteryBadge` is the taskbar widget: 72 × 32 dip (wide enough for "100%"),
-8 dip corners (`large`, like cards). The badge itself is
+corners of `radii.large`. The badge itself is
 the battery: a see-through fill grows from the left edge with the level, under
 the device glyph on the left and the right-aligned percent. Nothing bright
 marks the end of the fill, because it would cross the text. It shows only the
 battery, no name; the name and level are in the widget's native tooltip on
 hover.
-States: normal, a teal fill (`taskbar_level`); low (not charging, percent at or below the level
+States: normal, a `taskbar_level` fill; low (not charging, percent at or below the level
 the user chose for the device, at first `LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
 bolt; not connected, no fill and no bolt, the glyph and the last percent muted,
 never red.
+
+## Values
+
+Every color token (`RRGGBB`, or `RRGGBBAA` with an opacity) and every size of
+the look, in DIPs. A change in `theme.rs` changes its row here.
+
+| Token | Value |
+| ----- | ----- |
+| `sidebar` | `181B1F` |
+| `background` | `181B1F` |
+| `surface` | `25292E` |
+| `surface_hover` | `2D3238` |
+| `control` | `343A41` |
+| `control_hover` | `3E454D` |
+| `control_pressed` | `2B3036` |
+| `control_outline` | `838D98` |
+| `line` | `4A525B` |
+| `text` | `F1F3F5` |
+| `text_muted` | `B4BCC5` |
+| `text_on_accent` | `1A1D21` |
+| `accent` | `E3E7EB` |
+| `accent_hover` | `F4F6F8` |
+| `accent_pressed` | `C3CAD1` |
+| `selected_disabled` | `4A525B` |
+| `key_assigned` | `4A525B` |
+| `key_assigned_hover` | `5C656F` |
+| `success` | `7CCB5C` |
+| `warning` | `F0B840` |
+| `danger` | `FF8078` |
+| `warning_subtle` | `F0B84024` |
+| `failure_surface` | `483639` |
+| `track` | `4A525B` |
+| `scroll_bar` | `7F8994` |
+| `focus` | `FFFFFF` |
+| `mark_quiet` | `838D98` |
+| `taskbar_level` | `2BC4C4` |
+| `spacing.xs` | `4` |
+| `spacing.s` | `8` |
+| `spacing.m` | `12` |
+| `spacing.l` | `16` |
+| `spacing.xl` | `24` |
+| `spacing.xxl` | `32` |
+| `radii.small` | `4` |
+| `radii.medium` | `6` |
+| `radii.large` | `8` |
+| `radii.full` | `1000` |
+| `font_sizes.caption` | `12` |
+| `font_sizes.body` | `14` |
+| `font_sizes.card_title` | `16` |
+| `font_sizes.page_title` | `20` |
+| `font_sizes.display` | `28` |
+| `metrics.border_width` | `1` |
+| `metrics.focus_width` | `2` |
+| `metrics.trough_room` | `2` |
+| `metrics.control_height` | `32` |
+| `metrics.control_padding` | `14` |
+| `metrics.nav_item_height` | `40` |
+| `metrics.progress_height` | `6` |
+| `metrics.slider_track` | `4` |
+| `metrics.slider_thumb` | `18` |
+| `metrics.slider_dot` | `10` |
+| `metrics.slider_gap` | `4` |
+| `metrics.slider_ring` | `1.5` |
+| `metrics.ring_width` | `6` |
+| `metrics.icon_size` | `16` |
+| `metrics.icon_size_large` | `20` |
+| `metrics.ring_diameter` | `64` |
+| `metrics.switch_width` | `40` |
+| `metrics.switch_height` | `20` |
+| `metrics.scroll_bar_width` | `6` |
+| `metrics.scroll_bar_width_active` | `8` |
+| `metrics.scroll_bar_area` | `12` |
+| `metrics.scroll_thumb_min` | `40` |
