@@ -22,7 +22,7 @@ head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | ---- | -------- |
 | bar with the devices | `sidebar` in `app.rs`: `device_item`, `bar_state`, `bar_hint` |
 | window of a device: the bar and the page | `main_page` in `app.rs`, `device_page::view`: `Element::workbench` |
-| window of another page: the bar, the head, the part that scrolls | `shell` in `app.rs` |
+| window of another page: the bar, the head, the part that scrolls | `scrolled`, `Element::under_head` and `beside_bar` in `app.rs` |
 | head | `device_page::head`: `PageHead`, `profile_menu::view` |
 | tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
@@ -127,7 +127,7 @@ it breaks the rule about explanations ([DESIGN.md](DESIGN.md#layout-and-spacing)
 
 1. Add a variant to `Page` and its arm in `view`.
 2. Head: `PageHead` with the name of the page. No tabs, no notice.
-3. Cards in one column with `Space::M` between them, given to `shell`.
+3. `Group`s in `Groups`, given to `scrolled`; then `Element::under_head` and `beside_bar`.
 4. Escape leads back: `Element::on_escape` with `Msg::ShowPage`.
 5. How the user gets there is the owner's decision: the bar has the devices and
    Settings.
@@ -144,7 +144,8 @@ inside is in its doc comment.
 | Need | Use | Model file |
 | ---- | --- | ---------- |
 | a group of related controls of a device | `Group` with a title, which lies on the panel without a surface; its explanation with `Group::help` (`with_help`), a switch as its title with `Group::switch`, a text at the right end with `Group::note`. `device_page.rs` puts them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `mouse_page.rs`, `setting_rows.rs`, `device_page.rs`, `gallery.rs` |
-| a group of related controls on a page without a device | `Card` with a title | `app.rs` |
+| a group of related controls on the settings | `Group` with a title, in `Groups` | `app.rs` |
+| what a page without a device says | `Card` | `empty_devices_card` in `app.rs` |
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row`: a control that does not fit beside its name stands below it (`Element::named`) | `setting_rows.rs` |
@@ -194,7 +195,7 @@ inside is in its doc comment.
 | a backup to put back | nothing to build once `Device::can_restore` is true; a new kind of setting needs its sign and name in `name_of` | `restore_card.rs`, `crates/mygearpanel-core/src/device.rs` |
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
 | pages of one device | `Tabs`, hidden below two, on top of the panel of `Element::workbench` | `device_page.rs` |
-| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by `shell` | `device_page.rs`, `app.rs` |
+| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by the other pages | `device_page.rs`, `app.rs` |
 | moving between devices and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices | `device_page.rs` |

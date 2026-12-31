@@ -169,6 +169,8 @@ fn size_values(
             scroll_bar_width_active,
             scroll_bar_area,
             scroll_thumb_min,
+            settings_width,
+            settings_start_up_to,
         ],
         without [
             content_max_width,

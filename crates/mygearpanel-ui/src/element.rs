@@ -727,6 +727,8 @@ struct Scroll {
     view: Rect,
     /// See [`Element::content_width`].
     content_width: Option<fn(&Theme) -> f32>,
+    /// See [`Element::content_at_start`].
+    start_up_to: Option<fn(&Theme) -> f32>,
     /// See [`Element::scroll_at_edge`].
     is_at_edge: bool,
     /// See [`Element::scroll_on_surface`].
@@ -870,6 +872,17 @@ impl<Msg> Element<Msg> {
     pub fn content_width(mut self, width: fn(&Theme) -> f32) -> Self {
         if let Some(scroll) = &mut self.scroll {
             scroll.content_width = Some(width);
+        }
+        self
+    }
+
+    /// Returns the [scrolling region](Self::scrollable) with its
+    /// [content](Self::content_width) at its left edge while the region is at most `room`
+    /// wide, and in the middle only of a wider one.
+    #[must_use]
+    pub fn content_at_start(mut self, room: fn(&Theme) -> f32) -> Self {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.start_up_to = Some(room);
         }
         self
     }
@@ -1886,7 +1899,14 @@ impl<Msg> Element<Msg> {
     /// edge, and [how wide](Self::region_content_width).
     fn region_span(&self, size: Size, theme: &Theme) -> (f32, f32) {
         let width = self.region_content_width(size, theme);
-        ((size.width - width) / 2.0, width)
+        let up_to = self.scroll.and_then(|scroll| scroll.start_up_to);
+        let is_at_start = up_to.is_some_and(|room| size.width <= room(theme));
+        let left = if is_at_start {
+            0.0
+        } else {
+            (size.width - width) / 2.0
+        };
+        (left, width)
     }
 
     /// Returns how wide a scrolling region of `size` lays out its content, with

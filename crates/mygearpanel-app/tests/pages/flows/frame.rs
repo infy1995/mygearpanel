@@ -133,3 +133,48 @@ fn has_drawing(group: &Element<Msg>, theme: &Theme) -> bool {
             if *fill == ground && rect.width > theme.metrics.drawing_min_width)
     })
 }
+
+/// Returns every state of the settings page.
+fn settings_pages() -> impl Iterator<Item = (String, Model)> {
+    let pages = sample_pages(Language::Polish).into_iter();
+    pages.filter(|(_, model)| model.page == Page::Settings)
+}
+
+#[test]
+fn settings_stand_at_the_left_up_to_a_room_of_1900_and_in_the_middle_beyond() {
+    let theme = Theme::dark();
+    let (bar, inset) = (theme.metrics.sidebar_width, theme.spacing.m);
+    // Groups 564 wide in a column of 600, 12 free before them and 24 after.
+    let (column, inside) = (600.0, 564.0);
+    let at_most = [1900.0, 1902.0].map(|room| Size::new(bar + room, 900.0));
+    for (name, model) in settings_pages() {
+        let mut program = shown_in(model, WINDOW_SIZE);
+        for window in WINDOWS.into_iter().chain(at_most) {
+            program.resize(window, &mut RecordingCanvas::new());
+            let room = window.width - bar;
+            let left = if room > 1900.0 {
+                bar + (room - column) / 2.0
+            } else {
+                bar
+            };
+            let page = program.root().children().last().expect("the page");
+            let [head, region] = page.children() else {
+                panic!("a head and what scrolls below it");
+            };
+            let groups = region.children()[0].rect();
+            let place = format!("{name} in {window:?}");
+
+            assert_eq!(head.rect().x, left + inset, "{place}");
+            assert_eq!((groups.x, groups.width), (left + inset, inside), "{place}");
+        }
+    }
+}
+
+#[test]
+fn settings_have_no_card() {
+    for (name, model) in settings_pages() {
+        let program = shown_in(model, WINDOW_SIZE);
+        let page = program.root().regions().pop().expect("the page scrolls");
+        assert_eq!(surfaces(page, program.theme()), 0, "{name}");
+    }
+}

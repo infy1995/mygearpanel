@@ -1423,8 +1423,8 @@ fn update_check_shows_progress_then_the_result() {
     let mut app = app_with_mouse();
     let strings = app.strings();
     go_to_settings(&mut app);
-    let surface = app.program.theme().colors.surface;
-    assert_eq!(app.fill_below(strings.check_for_updates), surface);
+    let ground = app.program.theme().colors.background;
+    assert_eq!(app.fill_below(strings.check_for_updates), ground);
 
     app.click(strings.check_for_updates);
 
@@ -1432,9 +1432,8 @@ fn update_check_shows_progress_then_the_result() {
     assert_eq!(app.model().update, UpdateState::Checking);
     assert!(app.shows(strings.checking_for_updates));
     assert!(app.shows(strings.asking_github));
-    let colors = Theme::dark().colors;
     let face = app.fill_below(strings.checking_for_updates);
-    assert_eq!(face, colors.surface, "not the main thing to do here");
+    assert_eq!(face, ground, "not the main thing to do here");
     // The button does not react while the check runs.
     assert_eq!(app.clickables(strings.checking_for_updates), Vec::new());
 
@@ -3588,27 +3587,6 @@ fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
         app.worker(Msg::ChangeControl(device.key, ControlChange::Enabled(true)));
     }
     app
-}
-
-#[test]
-fn settings_are_in_the_middle_of_the_window() {
-    let metrics = Theme::dark().metrics;
-    let mut app = app_with_mouse();
-    app.worker(Msg::ShowPage(Page::Settings));
-    let place = |app: &TestApp| {
-        let regions = app.program.root().regions();
-        let page = regions.last().expect("the page scrolls").children()[0].rect();
-        (page.x, page.width)
-    };
-    for window in [LARGE_WINDOW, WINDOW_SIZE] {
-        app.program.resize(window, &mut app.canvas);
-        let middle = f32::midpoint(metrics.sidebar_width, window.width);
-        let width = metrics.content_max_width;
-        assert_eq!(place(&app), (middle - width / 2.0, width), "{window:?}");
-    }
-    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
-    let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
-    assert_eq!(place(&app), (left, 728.0));
 }
 
 /// How far the controls of the lights may reach out of a client area of 2560x1400 while the

@@ -17,8 +17,9 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone, Label,
-    MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
+    BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Group, Groups, Icon,
+    IconTone, Label, MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar, Sidebar,
+    Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole};
 
@@ -3218,26 +3219,16 @@ fn sidebar(model: &Model) -> Element<Msg> {
     Sidebar::new(items, settings).into()
 }
 
-/// Returns the window: beside the bar with the devices the `head` of the page, which stays in
-/// view, and `sections`, which scroll below it. A device has a page of its own ([`device_page::view`]).
-fn shell(
-    model: &Model,
-    head: impl Into<Element<Msg>>,
-    sections: Vec<Element<Msg>>,
-) -> Element<Msg> {
-    let sections = Element::column(sections).spacing(Space::L);
+/// Returns `sections` as what scrolls below the head of a page beside the bar with the
+/// devices. A device has a page of its own ([`device_page::view`]).
+fn scrolled(model: &Model, sections: Element<Msg>) -> Element<Msg> {
     // The page begins right below the head; only its end has a margin.
-    let end = Element::column(Vec::new());
+    let end = Element::column(Vec::new()).padding(Space::None, Space::Xs);
     // The margin scrolls too, so the mouse wheel works all over the content.
-    let page = Element::column(vec![sections, end])
-        .spacing(Space::Xl)
-        .padding(Space::Xxl, Space::None)
+    Element::column(vec![sections, end])
         .width(Length::Fill)
         .scrollable()
-        .content_width(|theme| theme.metrics.content_max_width)
         .scroll_name(shown_on_page(model))
-        .under_head(head.into());
-    beside_bar(model, page)
 }
 
 /// Returns the window with `page` beside the bar with the devices.
@@ -3298,9 +3289,14 @@ fn main_page(model: &Model) -> Element<Msg> {
     } else {
         let mut cards = device_page::banners(model, Element::from);
         cards.push(empty_devices_card(model));
-        let sections = vec![Element::column(cards).spacing(Space::M)];
-        let head = PageHead::new(model.strings().devices);
-        shell(model, head, sections)
+        let sections = Element::column(cards).spacing(Space::M);
+        // 24 below the card.
+        let page = scrolled(model, sections)
+            .spacing(Space::L)
+            .padding(Space::Xxl, Space::None)
+            .content_width(|theme| theme.metrics.content_max_width)
+            .under_head(PageHead::new(model.strings().devices).into());
+        beside_bar(model, page)
     };
     let is_choosing = model.pair_pick.new_pair().is_some();
     if model.takes_color.is_some() {
@@ -3347,12 +3343,12 @@ pub(crate) fn controlled_lights<'a>(
 /// check, app information and the log folder.
 fn settings_page(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let language = Card::new()
+    let language = Group::new()
         .title(strings.language)
         .child(language_picker(model.language));
     let close_to_tray = model.preferences.close_to_tray;
     let start_with_windows = model.preferences.start_with_windows;
-    let mut background = Card::new().title(strings.background).child(
+    let mut background = Group::new().title(strings.background).child(
         Switch::new(strings.close_to_tray, close_to_tray)
             .on_toggle(Msg::SetCloseToTray(!close_to_tray)),
     );
@@ -3375,7 +3371,7 @@ fn settings_page(model: &Model) -> Element<Msg> {
                 ]));
         }
     }
-    let about = Card::new()
+    let about = Group::new()
         .title(strings.about)
         .child(Label::new(format!("{APP_NAME} {VERSION}")))
         .child(Label::new(strings.about_description).role(TextRole::Muted))
@@ -3385,18 +3381,24 @@ fn settings_page(model: &Model) -> Element<Msg> {
                 .on_click(Msg::OpenLogFolder)
                 .into(),
         ]));
-    let sections = vec![
-        Element::column(vec![
-            // Not by its title, which changes with the language just picked.
-            Element::from(language).key("language"),
-            background.into(),
-            updates_card(model),
-            about.into(),
-        ])
-        .spacing(Space::M),
-    ];
-    let head = PageHead::new(strings.settings);
-    shell(model, head, sections).on_escape(Msg::ShowPage(Page::Main))
+    let groups = Groups::new(vec![
+        // Not by its title, which changes with the language just picked.
+        Element::from(language).key("language"),
+        background.into(),
+        updates_group(model),
+        about.into(),
+    ]);
+    let sections = Element::from(groups).max_width_from_theme(|theme| {
+        theme.metrics.settings_width - theme.spacing.m - theme.spacing.xl
+    });
+    // 4 above the groups and 24 below them.
+    let page = scrolled(model, sections)
+        .spacing(Space::M)
+        .padding(Space::M, Space::Xs)
+        .content_width(|theme| theme.metrics.settings_width - 2.0 * theme.spacing.m)
+        .content_at_start(|theme| theme.metrics.settings_start_up_to)
+        .under_head(PageHead::new(strings.settings).into());
+    beside_bar(model, page).on_escape(Msg::ShowPage(Page::Main))
 }
 
 fn empty_devices_card(model: &Model) -> Element<Msg> {
@@ -3432,8 +3434,8 @@ fn empty_devices_card(model: &Model) -> Element<Msg> {
     Card::new().child(content).into()
 }
 
-/// Returns the card that checks for updates and installs them.
-fn updates_card(model: &Model) -> Element<Msg> {
+/// Returns the group that checks for updates and installs them.
+fn updates_group(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let (button, status) = match &model.update {
         UpdateState::Idle => (
@@ -3475,11 +3477,11 @@ fn updates_card(model: &Model) -> Element<Msg> {
         Element::from(Label::new(status).role(TextRole::Muted)).width(Length::Fill),
     ])
     .spacing(Space::M);
-    let mut card = Card::new().title(strings.updates).child(actions);
+    let mut group = Group::new().title(strings.updates).child(actions);
     if let UpdateState::Downloading { percent, .. } = model.update {
-        card = card.child(ProgressBar::new(f32::from(percent) / 100.0));
+        group = group.child(ProgressBar::new(f32::from(percent) / 100.0));
     }
-    card.into()
+    group.into()
 }
 
 /// Returns the language picker: one button per language.

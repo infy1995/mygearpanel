@@ -117,7 +117,10 @@ fn page_begins_right_below_the_head() {
         app.program.resize(LARGE_WINDOW, &mut app.canvas);
         assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
         app.worker(Msg::ShowPage(Page::Settings));
-        assert_eq!(first_card(&app).y, HEAD);
+        // The settings have no card; their groups begin 4 below the head.
+        let regions = app.program.root().regions();
+        let page = regions.last().expect("the settings scroll");
+        assert_eq!(page.children()[0].rect().y, HEAD + 4.0, "{state:?}");
     }
     // One tab has no row, and neither has a page without devices.
     let k100 = devices_in(SampleState::Several).remove(1);
@@ -152,9 +155,15 @@ fn head_and_cards_begin_and_end_in_line_on_a_page_without_a_device() {
             scrolling[usize::from(page.scroll_limit() > Some(0.0))] += 1;
             let sections = page.children()[0].rect();
             let head = head_element(&app).rect();
+            // The column of the settings has 12 more after its content than before it.
+            let after = if state.model.page == Page::Settings {
+                12.0
+            } else {
+                0.0
+            };
             assert_eq!(
                 (head.x, head.right(), head.y, head.height),
-                (sections.x, sections.right(), 0.0, HEAD),
+                (sections.x, sections.right() + after, 0.0, HEAD),
                 "{} in {window:?}",
                 state.name
             );
