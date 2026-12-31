@@ -48,16 +48,16 @@ pub struct Strings {
     pub no_devices_hint: &'static str,
     /// Button below it that opens the list of them in the browser: "Supported devices".
     pub supported_devices: &'static str,
-    /// Title of the card with app information: "About".
+    /// Title of the group with app information: "About".
     pub about: &'static str,
-    /// What the app is, in the "About" card: "One lightweight app for the
+    /// What the app is, in the "About" group: "One lightweight app for the
     /// settings of your mouse, keyboard and headset, whatever the brand. Open
     /// source under GPL-3.0-or-later."
     pub about_description: &'static str,
     /// "Open log folder": the button in Settings that opens the folder of the
     /// diagnostic log.
     pub open_log_folder: &'static str,
-    /// Title of the card with the language picker on the Settings page:
+    /// Title of the group with the language picker on the Settings page:
     /// "Language".
     pub language: &'static str,
     /// The page with the language, the update check and the app information,
@@ -152,7 +152,7 @@ pub struct Strings {
     /// Tab of a keyboard with its pairs of keys of which not both work: "Snap Tap" in
     /// every language, as players know it.
     pub snap_tap: &'static str,
-    /// Title of the card on it, with the other name: "Snap Tap (SOCD)" in every language.
+    /// Title of the group on it, with the other name: "Snap Tap (SOCD)" in every language.
     pub snap_tap_title: &'static str,
     /// Button that starts to choose two keys for one more pair: "New pair".
     pub new_pair: &'static str,
@@ -244,15 +244,15 @@ pub struct Strings {
     pub debounce_of_all_keys: &'static str,
     /// What the levels of the filter do.
     pub debounce_help: &'static str,
-    /// Title of the card about the backup of a device: "Backup of the settings".
+    /// Title of the group about the backup of a device: "Backup of the settings".
     pub backup: &'static str,
-    /// Explanation of that card: what the backup is and what is not in it.
+    /// Explanation of that group: what the backup is and what is not in it.
     pub backup_help: &'static str,
     /// More of it for a keyboard: it has no macros.
     pub backup_help_macros: &'static str,
-    /// In that card while there is no backup yet.
+    /// In that group while there is no backup yet.
     pub backup_none: &'static str,
-    /// In that card if the file is of no use.
+    /// In that group if the file is of no use.
     pub backup_unreadable: &'static str,
     /// The first line about a backup whose day is not known: "Saved".
     pub backup_saved: &'static str,
@@ -340,7 +340,7 @@ pub struct Strings {
     pub debounce_safer: &'static str,
     /// Tab of a headset with what the wearer hears: "Sound".
     pub sound: &'static str,
-    /// Tab and card with the settings of the microphone: "Microphone".
+    /// Tab and group with the settings of the microphone: "Microphone".
     pub microphone: &'static str,
     /// Tab with the wheel and the button of a headset: "Controls".
     pub controls: &'static str,
@@ -367,7 +367,7 @@ pub struct Strings {
     pub hearing_boost_legacy: &'static str,
     /// Slider for how much the game sounds are amplified: "Strength".
     pub hearing_boost_level: &'static str,
-    /// Beside the title of the microphone card, and beside the name of the headset, while
+    /// Beside the title of the microphone group, and beside the name of the headset, while
     /// the microphone is muted: "Muted".
     pub mic_muted: &'static str,
     /// Slider for the sensitivity of the microphone: "Sensitivity".
@@ -394,7 +394,7 @@ pub struct Strings {
     /// Explains the noise gate:
     /// "Cuts quiet sounds while you do not speak. A threshold that is too high also cuts quiet speech."
     pub noise_gate_hint: &'static str,
-    /// Card with what the wheel changes: "Wheel".
+    /// Group with what the wheel changes: "Wheel".
     pub wheel: &'static str,
     /// Function of the wheel: balance between game and chat: "Game / chat".
     pub wheel_game_chat: &'static str,
@@ -402,31 +402,31 @@ pub struct Strings {
     pub wheel_bass: &'static str,
     /// Function of the wheel: "Treble".
     pub wheel_treble: &'static str,
-    /// Card with what the button does: "Button".
+    /// Group with what the button does: "Button".
     pub button: &'static str,
     /// Function of the button: "Next equalizer preset".
     pub button_next_preset: &'static str,
-    /// Card with when the headset switches itself off: "Turn off when idle".
+    /// Group with when the headset switches itself off: "Turn off when idle".
     pub auto_shut_off: &'static str,
     /// The headset does not switch itself off: "Never".
     pub auto_shut_off_never: &'static str,
     /// Switch for waking up when the headset is moved: "Turn on when moved".
     pub wake_on_motion: &'static str,
-    /// Card with the brightness of the lights: "Charging hub lights".
+    /// Group with the brightness of the lights: "Charging hub lights".
     pub hub_lights: &'static str,
     /// Slider for the first light: "Light 1".
     pub hub_light_first: &'static str,
     /// Slider for the second light: "Light 2".
     pub hub_light_second: &'static str,
-    /// Card with the battery that charges in the charging hub: "Spare battery".
+    /// Group with the battery that charges in the charging hub: "Spare battery".
     pub spare_battery: &'static str,
     /// Name of the bar with its charge: "In the charging hub".
     pub in_charging_hub: &'static str,
-    /// In that card while the hub is empty: "No battery in the charging hub."
+    /// In that group while the hub is empty: "No battery in the charging hub."
     pub no_spare_battery: &'static str,
     /// Switch that limits maximum output volume: "Volume limiter".
     pub volume_limiter: &'static str,
-    /// Card with the brightness of the microphone mute light: "Mute light".
+    /// Group with the brightness of the microphone mute light: "Mute light".
     pub mute_led: &'static str,
     /// Choice for the mute light being off: "Off".
     pub mute_led_off: &'static str,
@@ -436,7 +436,7 @@ pub struct Strings {
     pub mute_led_medium: &'static str,
     /// Choice for high mute light brightness: "High".
     pub mute_led_high: &'static str,
-    /// Card with Bluetooth settings of a headset: "Bluetooth".
+    /// Group with Bluetooth settings of a headset: "Bluetooth".
     pub bluetooth: &'static str,
     /// Switch that enables Bluetooth automatically when the headset powers on:
     /// "Turn on Bluetooth with the headset".
@@ -450,7 +450,7 @@ pub struct Strings {
     pub bluetooth_call_lower_12db: &'static str,
     /// Choice during a Bluetooth call: "Mute game audio".
     pub bluetooth_call_mute_game: &'static str,
-    /// Card with an equalizer; its values are in decibels: "Equalizer (dB)".
+    /// Group with an equalizer; its values are in decibels: "Equalizer (dB)".
     pub equalizer: &'static str,
     /// Equalizer preset with the sound its maker tuned; a name, not translated.
     pub preset_signature: &'static str,
@@ -529,7 +529,7 @@ pub struct Strings {
     /// Switch that sets the sensitivity of each axis on its own: "Separate
     /// X and Y".
     pub dpi_separate_xy: &'static str,
-    /// Title of the card with the lift-off distance (LOD is the usual
+    /// Title of the group with the lift-off distance (LOD is the usual
     /// abbreviation, kept in every language): "Lift-off distance (LOD)".
     pub lift_off: &'static str,
     /// Explanation of the lift-off distance: "How high the mouse can be lifted
@@ -544,7 +544,7 @@ pub struct Strings {
     pub lift_off_medium: &'static str,
     /// The longest lift-off distance: "High".
     pub lift_off_high: &'static str,
-    /// Title of the card with the surface modes of a mouse:
+    /// Title of the group with the surface modes of a mouse:
     /// "Surface".
     pub surface: &'static str,
     /// A surface mode of a mouse: it decides itself:
@@ -562,7 +562,7 @@ pub struct Strings {
     /// Last sentence of the explanation of a setting that the mouse keeps itself:
     /// "Stored in the mouse.".
     pub stored_in_mouse: &'static str,
-    /// Title of the card with the switches of the main buttons (LIGHTFORCE is a product name):
+    /// Title of the group with the switches of the main buttons (LIGHTFORCE is a product name):
     /// "Main buttons (LIGHTFORCE)".
     pub main_buttons: &'static str,
     /// How the switches of the main buttons work: mechanical and optical:
@@ -757,12 +757,12 @@ pub struct Strings {
     /// Tabs of a sample device page: "Overview", "Performance", "Lighting",
     /// "Buttons".
     pub gallery_tabs: [&'static str; 4],
-    /// Title of the card with how a device is connected, and name of its row: "Connection".
+    /// Title of the group with how a device is connected, and name of its row: "Connection".
     pub connection: &'static str,
-    /// Title of the same card of a device that tells versions of its firmware: "Firmware and
+    /// Title of the same group of a device that tells versions of its firmware: "Firmware and
     /// connection".
     pub firmware_and_connection: &'static str,
-    /// Title of that card for a device that keeps its settings and tells no version:
+    /// Title of that group for a device that keeps its settings and tells no version:
     /// "Connection and settings".
     pub connection_and_settings: &'static str,
     /// Name of the row with the firmware version of the receiver: "Receiver".
@@ -779,7 +779,7 @@ pub struct Strings {
     /// on the tab "Device" and, for a device without a battery level, beside its name:
     /// "Cable".
     pub connection_cable: &'static str,
-    /// Mouse sensitivity, as a tile caption and a card title: "Sensitivity".
+    /// Mouse sensitivity, as a tile caption and a group title: "Sensitivity".
     pub sensitivity: &'static str,
     /// Name of a slider below buttons with common values: "Exact value".
     pub exact_value: &'static str,
@@ -793,7 +793,7 @@ pub struct Strings {
     /// Explanation of the sensitivity: "Lower values give finer aim, higher
     /// values faster turns."
     pub dpi_hint: &'static str,
-    /// How often the mouse reports, as a tile caption and a card title:
+    /// How often the mouse reports, as a tile caption and a group title:
     /// "Polling rate".
     pub polling_rate: &'static str,
     /// Unit of the polling rate: "Hz".
@@ -808,7 +808,7 @@ pub struct Strings {
     /// rates react sooner but give the processor more work and shorten the
     /// battery life."
     pub polling_rate_battery_hint: &'static str,
-    /// Battery, as a tile caption and a card title: "Battery".
+    /// Battery, as a tile caption and a group title: "Battery".
     pub battery: &'static str,
     /// How long the battery lasts, in hours: "About 70 hours left".
     pub battery_time_left: fn(u32) -> String,
@@ -817,12 +817,12 @@ pub struct Strings {
     /// The kind of device "headset", before its firmware version and in the bar at the left
     /// when its model has no short name (at most 76 DIP wide): "Headset".
     pub headset: &'static str,
-    /// Title of the card about charging: "Charging".
+    /// Title of the group about charging: "Charging".
     pub charging: &'static str,
     /// A charging battery with the hours until full: "Charging, full in
     /// about 1 hour".
     pub charging_full_in: fn(u32) -> String,
-    /// Name of the tab with the buttons and the wheel of a mouse, and title of the card
+    /// Name of the tab with the buttons and the wheel of a mouse, and title of the group
     /// with sample buttons: "Buttons".
     pub buttons: &'static str,
     /// Button that saves changed settings: "Apply".
@@ -847,7 +847,7 @@ pub struct Strings {
     pub low_battery_level_hint: &'static str,
     /// The line in the chart of a battery where it gets low: "Low".
     pub battery_low: &'static str,
-    /// Title of the card with how long a battery lasts: "Time left".
+    /// Title of the group with how long a battery lasts: "Time left".
     pub time_left: &'static str,
     /// How long a battery lasts, in hours: "About 66 h of use"; 0 is less than
     /// one.
@@ -911,7 +911,7 @@ pub struct Strings {
     pub now: &'static str,
     /// The days of the week below a chart, short, from Monday on: "Mon".
     pub weekdays: [&'static str; 7],
-    /// Title of the card about running in the background: "Background".
+    /// Title of the group about running in the background: "Background".
     pub background: &'static str,
     /// Switch that keeps the app running after its window is closed: "Keep
     /// running when the window is closed".
@@ -934,7 +934,7 @@ pub struct Strings {
     /// Last line of the tray icon's tooltip when it has no room for every
     /// device, with how many are left out: "+2 more".
     pub tray_more: fn(usize) -> String,
-    /// Title of the card with how long each charge lasted: "How long the battery
+    /// Title of the group with how long each charge lasted: "How long the battery
     /// lasted".
     pub charge_cycles: &'static str,
     /// Since when one of them lasts, with a day: "Since 24 Dec".
@@ -961,7 +961,7 @@ pub struct Strings {
     pub charged_line: fn(&str) -> String,
     /// Tab label for a device's display: "Display".
     pub display: &'static str,
-    /// Title of the OLED card on a keyboard page: "OLED display".
+    /// Title of the OLED group on a keyboard page: "OLED display".
     pub oled_display: &'static str,
     /// Switch that turns live stats on the keyboard's OLED display on or off:
     /// "Show clock, battery and load on the display".
@@ -991,17 +991,17 @@ pub struct Strings {
     pub keyboard_in_control: &'static str,
     /// Button that makes MyGearPanel control the keyboard.
     pub take_control: &'static str,
-    /// Title of the card that says who controls a keyboard: "Controlled by".
+    /// Title of the group that says who controls a keyboard: "Controlled by".
     pub controlled_by: &'static str,
     /// The keyboard controls itself: "The keyboard".
     pub controlled_by_keyboard: &'static str,
     /// MyGearPanel controls the keyboard: "MyGearPanel".
     pub controlled_by_app: &'static str,
-    /// Explanation of the card "Controlled by": what MyGearPanel does with the
+    /// Explanation of the group "Controlled by": what MyGearPanel does with the
     /// keyboard, what stops working meanwhile, what it hears, whose the profiles
     /// are and what the profile button does.
     pub controlled_by_hint: &'static str,
-    /// Explanation of the card "Controlled by" for a keyboard whose lights are
+    /// Explanation of the group "Controlled by" for a keyboard whose lights are
     /// all MyGearPanel controls (no G keys, wheel or key presses).
     pub controlled_by_lights_hint: &'static str,
     /// Name before the joined numbers of the profiles of a keyboard: "Profile".
@@ -1040,7 +1040,7 @@ pub struct Strings {
     pub wheel_zoom: &'static str,
     /// Wheel function: "Nothing".
     pub wheel_nothing: &'static str,
-    /// Title of the card about the extra keys of a keyboard: "G keys".
+    /// Title of the group about the extra keys of a keyboard: "G keys".
     pub g_keys: &'static str,
     /// Explanation of the drawing of the keys.
     pub keys_hint: &'static str,
@@ -1365,7 +1365,7 @@ pub struct Strings {
     pub dimmer_keys: &'static str,
     /// Key function: the next profile of the keyboard.
     pub next_profile: &'static str,
-    /// The lock of Windows shortcuts, a card and a key function.
+    /// The lock of Windows shortcuts, a group and a key function.
     pub shortcut_lock: &'static str,
     /// Name of the shortcuts that the lock is for: "What it locks".
     pub shortcut_lock_what: &'static str,
@@ -1556,7 +1556,7 @@ pub struct Strings {
     pub stored_runs_hint: &'static str,
     /// After that sentence, for effects that follow the keys: what the drawing shows.
     pub stored_example_hint: &'static str,
-    /// Explanation of the card with the effects that a keyboard runs itself.
+    /// Explanation of the group with the effects that a keyboard runs itself.
     pub stored_effects_hint: &'static str,
     /// Note on the page of a keyboard whose light has one color, but nobody knows
     /// which. Only the colors can be used then.
@@ -1698,7 +1698,7 @@ pub struct Strings {
     pub deselect: &'static str,
     /// Button that takes back the last color: "Undo".
     pub undo: &'static str,
-    /// Title of the lighting card on a keyboard page: "Lighting".
+    /// Title of the lighting group on a keyboard page: "Lighting".
     pub lighting: &'static str,
     /// Lighting mode that leaves the keyboard's own profile untouched:
     /// "Onboard".

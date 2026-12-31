@@ -20,8 +20,8 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
-use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
-use crate::color_card::{ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
+use crate::blend_picker::{BlendEdit, BlendShown, KeysPicker};
+use crate::color_picker::{ColorPick, ColorPicker, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::{ControlChange, ControlConfig};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
@@ -62,7 +62,7 @@ pub(crate) struct TabState<'a> {
     pub shows_animations: bool,
     /// The explanation that is open.
     pub help: Option<HelpTopic>,
-    /// Where the user is on the card for a color.
+    /// Where the user is on the picker for a color.
     pub pick: Option<&'a ColorPick>,
     /// The colors used last.
     pub last_colors: &'a [RgbColor],
@@ -131,9 +131,9 @@ pub(crate) fn control_hint(view: &DeviceView, strings: &Strings) -> &'static str
     }
 }
 
-/// Returns the card that stands in for what works only while MyGearPanel
+/// Returns the group that stands in for what works only while MyGearPanel
 /// controls the keyboard `view`, with the button that starts that.
-pub(crate) fn take_over_card(
+pub(crate) fn take_over_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
@@ -158,7 +158,7 @@ pub(crate) fn take_over_card(
     Group::new().child(row).into()
 }
 
-/// Which controls the card below the drawing of the lights shows.
+/// Which controls the group below the drawing of the lights shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightsView {
     /// The colors of the keys.
@@ -245,17 +245,17 @@ pub(crate) fn lighting_tab(
     {
         return TabContent {
             drawing: Some(lights_drawing(view, layout, lights, state, strings)),
-            ..TabContent::new([lights_card(
+            ..TabContent::new([lights_group(
                 view, layout, lights, brightness, state, strings,
             )])
         };
     }
     let take_over = controlled.and(view.layout);
-    let take_over = take_over.map(|_| take_over_card(view, state.help, strings));
+    let take_over = take_over.map(|_| take_over_group(view, state.help, strings));
     let own = if view.supported.contains(&SettingKind::Lighting) {
-        lighting_card(view, lighting_state, enabled, state, strings)
+        lighting_group(view, lighting_state, enabled, state, strings)
     } else {
-        brightness_card(view, brightness, enabled, strings)
+        brightness_group(view, brightness, enabled, strings)
     };
     let drawing = view.layout.map(|layout| {
         // While the user drags a color, it is the one that the keyboard gets then.
@@ -296,14 +296,14 @@ pub(crate) fn oled_tab(
         Element::row(vec![screen.into(), Element::spacer()])
     });
     let enabled = view.connection.is_some();
-    TabContent::new([oled_card(
+    TabContent::new([oled_group(
         view, config, screen, enabled, state.help, strings,
     )])
 }
 
-/// Returns the card of a keyboard whose lights only have a brightness, once
+/// Returns the group of a keyboard whose lights only have a brightness, once
 /// that is known.
-fn brightness_card(
+fn brightness_group(
     view: &DeviceView,
     shown: Brightness,
     enabled: bool,
@@ -613,7 +613,7 @@ fn drawn_choice(
     state: TabState<'_>,
 ) -> Option<ControlConfig> {
     let control = lights.control;
-    if let Some(colors) = keys_card(view, layout, lights, state).preview(layout) {
+    if let Some(colors) = keys_picker(view, layout, lights, state).preview(layout) {
         return Some(control.clone().with(ControlChange::PaintEach(colors)));
     }
     let pick = state.pick?;
@@ -637,9 +637,9 @@ pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
     .into()
 }
 
-/// Returns the card with the controls of the colors, of the effect or of the
+/// Returns the group with the controls of the colors, of the effect or of the
 /// indicators, each as tall as it needs.
-fn lights_card(
+fn lights_group(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
@@ -676,17 +676,18 @@ fn lights_card(
     };
     let end = picking.buttons(strings).into_iter().chain([help]);
     let head = views_head(views, shown, end.collect(), strings);
-    let card = Group::new().child(head);
+    let group = Group::new().child(head);
     match shown {
         LightsView::Colors => {
-            let keys = keys_card(view, layout, lights, state);
+            let keys = keys_picker(view, layout, lights, state);
             let is_mixed = keys.one_color.current.selected.is_none() && !keys.shown.in_keys;
-            card.child(picking.groups(&keys.purpose(layout, is_mixed, strings), strings))
+            group
+                .child(picking.groups(&keys.purpose(layout, is_mixed, strings), strings))
                 .child(picked_color_rows(
                     view, layout, lights, brightness, state, strings,
                 ))
         }
-        LightsView::Effect => card.child(effect_rows(
+        LightsView::Effect => group.child(effect_rows(
             view,
             layout,
             lights,
@@ -694,7 +695,7 @@ fn lights_card(
             state,
             strings,
         )),
-        LightsView::Indicators => card.child(indicator_rows(view, layout, control, strings)),
+        LightsView::Indicators => group.child(indicator_rows(view, layout, control, strings)),
     }
     .into()
 }
@@ -764,16 +765,16 @@ fn key_sample(
     Element::from(sample.enabled(enabled)).width_from_theme(|theme| theme.metrics.key_sample_width)
 }
 
-/// Returns the card for the colors of what is picked.
-fn keys_card<'a>(
+/// Returns the group for the colors of what is picked.
+fn keys_picker<'a>(
     view: &DeviceView,
     layout: &KeyboardLayout,
     lights: ControlledLights<'_>,
     tab: TabState<'a>,
-) -> KeysCard<'a> {
+) -> KeysPicker<'a> {
     let (control, picked) = (lights.control, lights.selection.parts());
-    KeysCard {
-        one_color: ColorCard {
+    KeysPicker {
+        one_color: ColorPicker {
             target: lights.parts_target(view.key),
             current: color_of_parts(layout, control, picked),
             last_colors: tab.last_colors,
@@ -806,11 +807,11 @@ fn picked_color_rows(
             .is_some_and(|caps| caps.brightness == BrightnessControl::StaticColorOnly)
             && view.supported.contains(&SettingKind::Brightness));
     let brightness = has_brightness.then(|| brightness_control(view.key, shown, enabled, strings));
-    keys_card(view, layout, lights, tab).view(brightness, strings)
+    keys_picker(view, layout, lights, tab).view(brightness, strings)
 }
 
-/// Returns the RGB lighting and brightness card when the keyboard supports it.
-fn lighting_card(
+/// Returns the RGB lighting and brightness group when the keyboard supports it.
+fn lighting_group(
     view: &DeviceView,
     state: LightingState,
     enabled: bool,
@@ -843,7 +844,7 @@ fn lighting_card(
         _ => 0,
     };
 
-    let colors = ColorCard {
+    let colors = ColorPicker {
         target: static_target(view),
         current: CurrentColor {
             selected: is_static.then_some(state.color),
@@ -864,7 +865,7 @@ fn lighting_card(
             let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
             head.push(text.into());
         }
-        // A take-over card above this one has a help button too.
+        // A take-over group above this one has a help button too.
         head.push(
             Element::from(help_button(
                 HelpTopic::Lighting,
@@ -873,21 +874,21 @@ fn lighting_card(
             ))
             .key("lighting help"),
         );
-        let mut card = Group::new().child(titled_row(head));
+        let mut group = Group::new().child(titled_row(head));
         if is_static {
             let brightness = has_brightness
                 .then(|| brightness_control(key, state.brightness, colors.enabled, strings));
-            card = card.child(colors.groups(brightness, strings));
+            group = group.child(colors.groups(brightness, strings));
         }
-        return Some(card.into());
+        return Some(group.into());
     }
 
-    let mut card = Group::new().title(strings.lighting).child(modes);
+    let mut group = Group::new().title(strings.lighting).child(modes);
     if caps.static_color {
-        card = card.child(colors.picker(strings));
+        group = group.child(colors.picker(strings));
     }
     if has_brightness {
-        card = card.child(brightness_control(
+        group = group.child(brightness_control(
             key,
             state.brightness,
             colors.enabled,
@@ -896,10 +897,10 @@ fn lighting_card(
     }
     if caps.static_color {
         for row in colors.swatches(strings) {
-            card = card.child(row);
+            group = group.child(row);
         }
     }
-    Some(with_help(card, HelpTopic::Lighting, strings.lighting_hint, help).into())
+    Some(with_help(group, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
 
 /// Returns the tiles of the effects that work on the keyboard `view`, with
@@ -1052,7 +1053,7 @@ fn effect_rows(
     // Another effect may have fewer colors.
     let slot = slot.min(shown.len().saturating_sub(1));
     if let Some(&color) = shown.get(slot) {
-        let card = ColorCard {
+        let picker = ColorPicker {
             target: lights.effect_target(key, slot),
             current: CurrentColor::one(color),
             last_colors: state.last_colors,
@@ -1063,10 +1064,10 @@ fn effect_rows(
         };
         if shown.len() > 1 {
             let mut shown = shown.to_vec();
-            shown[slot] = card.preview().unwrap_or(color);
+            shown[slot] = picker.preview().unwrap_or(color);
             colors.push(slot_row(effect.kind, &shown, slot, enabled, strings));
         }
-        colors.extend(card.rows(strings));
+        colors.extend(picker.rows(strings));
     }
     let options = movement.into_iter().chain(colors);
     let options = Element::column(options.collect()).spacing(Space::S);
@@ -1074,7 +1075,7 @@ fn effect_rows(
 }
 
 /// Returns the row that chooses which of the `colors` of the effect `kind` the
-/// card below them changes; `slot` is the chosen one.
+/// picker below them changes; `slot` is the chosen one.
 fn slot_row(
     kind: EffectKind,
     colors: &[RgbColor],
@@ -1192,9 +1193,9 @@ fn brightness_control(
     )
 }
 
-/// Returns the OLED live display card: master on/off switch, metric toggles
+/// Returns the OLED live display group: master on/off switch, metric toggles
 /// (up to [`MAX_ACTIVE_METRICS`]) and refresh interval picker.
-fn oled_card(
+fn oled_group(
     view: &DeviceView,
     config: &OledConfig,
     screen: Option<Element<Msg>>,
@@ -1251,16 +1252,16 @@ fn oled_card(
         Element::from(toggles).spacing(Space::Xs),
     ]);
     let interval = named_row(strings.oled_refresh_interval, interval_picker.into());
-    let mut card = Group::new().title(strings.oled_display);
+    let mut group = Group::new().title(strings.oled_display);
     if let Some(screen) = screen {
-        card = card.child(screen);
+        group = group.child(screen);
     }
-    let card = card
+    let group = group
         .child(master)
         .child(now_playing)
         .child(metrics.spacing(Space::S))
         .child(interval);
-    with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
+    with_help(group, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 
 /// Returns the translated label for `metric`.

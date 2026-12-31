@@ -1,5 +1,5 @@
 //! The surface mode of a mouse, how its main buttons work and the filter for a single
-//! scroll step: a card on the tab "Sensor" and the tab "Buttons".
+//! scroll step: a group on the tab "Sensor" and the tab "Buttons".
 
 use mygearpanel_core::{ScrollGuard, SurfaceMode, SwitchMode};
 
@@ -147,7 +147,7 @@ fn scroll_guard_that_failed_shows_the_old_value_again() {
 }
 
 #[test]
-fn scroll_guard_card_keeps_its_height_when_it_is_switched() {
+fn scroll_guard_group_keeps_its_height_when_it_is_switched() {
     for window in WINDOWS {
         for language in Language::ALL {
             let height = |guard| {

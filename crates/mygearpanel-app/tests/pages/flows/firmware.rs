@@ -1,4 +1,4 @@
-//! How a device is connected and the version of its firmware: the last card on the tab
+//! How a device is connected and the version of its firmware: the last group on the tab
 //! "Device".
 
 use mygearpanel_app::devices::VendorApp;
@@ -47,9 +47,9 @@ fn painted_texts(app: &TestApp) -> Vec<(String, Rect, Color)> {
     texts.filter(|(_, rect, _)| rect.x > bar).collect()
 }
 
-/// Returns the title of the last card and its other texts, in the order of the
+/// Returns the title of the last group and its other texts, in the order of the
 /// page.
-fn last_card(app: &TestApp) -> (String, Vec<String>) {
+fn last_group(app: &TestApp) -> (String, Vec<String>) {
     let strings = app.strings();
     let titles = [
         strings.firmware_and_connection,
@@ -60,7 +60,7 @@ fn last_card(app: &TestApp) -> (String, Vec<String>) {
     let title = texts
         .iter()
         .position(|text| titles.contains(&text.as_str()));
-    let title = title.expect("the card is there");
+    let title = title.expect("the group is there");
     (texts[title].clone(), texts[title + 1..].to_vec())
 }
 
@@ -69,7 +69,7 @@ fn row(name: &str, value: &str) -> [String; 2] {
 }
 
 #[test]
-fn last_card_has_the_connection_and_the_versions_the_device_tells() {
+fn last_group_has_the_connection_and_the_versions_the_device_tells() {
     for language in Language::ALL {
         let strings = language.strings();
         let (cable, radio) = (strings.connection_cable, strings.connection_wireless);
@@ -95,7 +95,7 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
                 (keyboard, "4.16.8"),
                 None,
             ),
-            // Below the card with the backup.
+            // Below the group with the backup.
             (
                 SampleState::KeyboardBackup(BackupSample::Differs),
                 radio,
@@ -126,7 +126,7 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
             }
 
             let expected = (strings.firmware_and_connection.to_owned(), rows);
-            assert_eq!(last_card(&app), expected, "{state:?}");
+            assert_eq!(last_group(&app), expected, "{state:?}");
         }
     }
 }
@@ -142,12 +142,12 @@ fn device_that_tells_no_version_has_rows_only_if_it_keeps_its_settings() {
             row(strings.settings, strings.values_kept_by_headset),
         ];
         let expected = (strings.connection_and_settings.to_owned(), rows.concat());
-        assert_eq!(last_card(&app), expected);
+        assert_eq!(last_group(&app), expected);
 
         let app = app_with(&keeps_nothing(), language);
         let value = vec![strings.connection_wireless.to_owned()];
         let expected = (strings.connection.to_owned(), value);
-        assert_eq!(last_card(&app), expected);
+        assert_eq!(last_group(&app), expected);
     }
 }
 
@@ -163,7 +163,7 @@ fn version_not_read_yet_leaves_no_trace_and_does_not_change_the_title_when_it_co
     };
     let mut app = app_with(&unread, Language::English);
 
-    assert_eq!(last_card(&app), (title.clone(), connection.to_vec()));
+    assert_eq!(last_group(&app), (title.clone(), connection.to_vec()));
 
     // Of a mouse that told only the version of its receiver.
     let only_receiver = known.firmware[1..].to_vec();
@@ -173,11 +173,11 @@ fn version_not_read_yet_leaves_no_trace_and_does_not_change_the_title_when_it_co
     }]));
     let receiver = row(strings.receiver, "7.2.11");
     let rows = [connection.clone(), receiver.clone()].concat();
-    assert_eq!(last_card(&app), (title.clone(), rows));
+    assert_eq!(last_group(&app), (title.clone(), rows));
 
     app.worker(Msg::DevicesChanged(vec![known]));
     let rows = [connection, row(strings.key_mouse, "32.5.29"), receiver].concat();
-    assert_eq!(last_card(&app), (title, rows));
+    assert_eq!(last_group(&app), (title, rows));
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn connection_row_says_the_same_as_the_header_also_while_the_device_is_away() {
                 app.worker(msg);
             }
 
-            let (title, rows) = last_card(&app);
+            let (title, rows) = last_group(&app);
 
             let texts = app.texts();
             let name = texts.iter().rposition(|text| *text == view.info.name);
@@ -253,7 +253,7 @@ fn row_of_the_settings_is_there_only_while_the_keyboard_controls_itself() {
                     app.worker(Msg::SelectTab(tab));
                 }
 
-                let (shown, rows) = last_card(&app);
+                let (shown, rows) = last_group(&app);
 
                 let has_row = rows
                     .iter()
@@ -280,7 +280,7 @@ fn versions_are_as_easy_to_read_while_the_device_is_away() {
 }
 
 #[test]
-fn values_of_the_card_start_in_one_line() {
+fn values_of_the_group_start_in_one_line() {
     for language in Language::ALL {
         // A mouse that would keep its settings, for the row of them.
         let view = DeviceView {
@@ -304,7 +304,7 @@ fn values_of_the_card_start_in_one_line() {
 }
 
 #[test]
-fn page_with_the_tab_device_alone_shows_the_card_without_a_row_of_tabs() {
+fn page_with_the_tab_device_alone_shows_the_group_without_a_row_of_tabs() {
     let keyboard = devices_in(SampleState::Several).remove(1);
     let app = app_with(&keyboard, Language::English);
     let strings = app.strings();

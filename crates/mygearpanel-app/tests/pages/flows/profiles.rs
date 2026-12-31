@@ -599,7 +599,7 @@ fn keyboard_profile_menu_and_question_fit_the_smallest_window_in_polish() {
 }
 
 #[test]
-fn keyboard_profile_menu_lies_over_the_cards_and_goes_when_the_page_is_scrolled() {
+fn keyboard_profile_menu_lies_over_the_groups_and_goes_when_the_page_is_scrolled() {
     let (mut app, key) = app_with_profiles(MAX_PROFILES);
     app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
     for scrolled in [false, true] {
@@ -617,7 +617,7 @@ fn keyboard_profile_menu_lies_over_the_cards_and_goes_when_the_page_is_scrolled(
             "{popup:?}"
         );
         assert!((popup.right() - button.right()).abs() < 0.01, "{popup:?}");
-        // The item under the mouse is clicked, not the card below it.
+        // The item under the mouse is clicked, not the group below it.
         let item = sender(&app, &Msg::Profile(key, ProfileMsg::Choose(2)));
         app.click_at(item.center());
         assert_eq!(profiles_of(&app, key).1, 2);

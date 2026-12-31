@@ -145,7 +145,7 @@ it keeps the family, and is measured and painted in it.
 | ---- | ----- |
 | `PageTitle` | the title in the head of a page: the device name, "Settings", "Devices" |
 | `SectionTitle` | the semibold title at the top of a card (body size) |
-| `CardTitle` | what the picked key does, at the top of its card |
+| `Heading` | what the picked key does, at the top of its card |
 | `Body` | normal text and values |
 | `Muted` | explanations and notes, the state of a device beside its name |
 | `Warning` | a short warning about the chosen value, next to a warning icon |
@@ -585,7 +585,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `radii.full` | `1000` |
 | `font_sizes.caption` | `12` |
 | `font_sizes.body` | `14` |
-| `font_sizes.card_title` | `16` |
+| `font_sizes.heading` | `16` |
 | `font_sizes.page_title` | `20` |
 | `font_sizes.display` | `28` |
 | `metrics.border_width` | `1` |

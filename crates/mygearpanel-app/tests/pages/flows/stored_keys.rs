@@ -788,7 +788,7 @@ fn field_starts_from_a_lit_color_after_a_dark_one_was_used_last() {
 }
 
 #[test]
-fn dark_keys_that_are_shown_keep_their_color_on_the_card() {
+fn dark_keys_that_are_shown_keep_their_color_in_the_picker() {
     let app = app_in(LARGE_WINDOW, &keyboard(SHOWN, |_| DARK), false);
     assert!(app.shows("#000000"));
 }

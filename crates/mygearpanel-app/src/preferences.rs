@@ -38,7 +38,7 @@ use mygearpanel_core::{PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
 use crate::charged::ChargeNotice;
-use crate::color_card::is_ready_color;
+use crate::color_picker::is_ready_color;
 use crate::control::ControlConfig;
 use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};

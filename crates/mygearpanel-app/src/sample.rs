@@ -27,8 +27,8 @@ use mygearpanel_ui::{ScanCode, Typing};
 
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
-use crate::blend_card::{BlendChange, FillMsg};
-use crate::color_card::{ColorPlace, ColorTarget};
+use crate::blend_picker::{BlendChange, FillMsg};
+use crate::color_picker::{ColorPlace, ColorTarget};
 use crate::control::ControlChange;
 use crate::data_file::FileProblem;
 use crate::devices::{

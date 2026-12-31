@@ -337,9 +337,9 @@ pub enum TextRole {
     Warning,
     /// Small muted text, e.g. above a value.
     Caption,
-    /// What the picked key does, at the top of its card.
-    CardTitle,
-    /// The title of a card with settings: as large as normal text, semibold.
+    /// What the picked key does, at the top of its group.
+    Heading,
+    /// The title of a group with settings: as large as normal text, semibold.
     SectionTitle,
     /// The title of a page or of the app.
     PageTitle,
@@ -358,7 +358,7 @@ pub enum TextRole {
 pub struct Colors {
     /// Background of the window, also behind the bar with the devices.
     pub background: Color,
-    /// Cards and other raised surfaces.
+    /// The panel, cards and other raised surfaces.
     pub surface: Color,
     /// A card or row under the mouse.
     pub surface_hover: Color,
@@ -478,8 +478,8 @@ pub struct FontSizes {
     pub caption: f32,
     /// Body text and controls.
     pub body: f32,
-    /// Card titles.
-    pub card_title: f32,
+    /// What the picked key does.
+    pub heading: f32,
     /// Page titles.
     pub page_title: f32,
     /// Big numbers.
@@ -728,7 +728,7 @@ impl Theme {
             font_sizes: FontSizes {
                 caption: 12.0,
                 body: 14.0,
-                card_title: 16.0,
+                heading: 16.0,
                 page_title: 20.0,
                 display: 28.0,
             },
@@ -756,7 +756,7 @@ impl Theme {
             TextRole::Muted => (sizes.body, FontWeight::Regular, colors.text_muted),
             TextRole::Warning => (sizes.body, FontWeight::Regular, colors.warning),
             TextRole::Caption => (sizes.caption, FontWeight::Regular, colors.text_muted),
-            TextRole::CardTitle => (sizes.card_title, FontWeight::Semibold, colors.text),
+            TextRole::Heading => (sizes.heading, FontWeight::Semibold, colors.text),
             TextRole::PageTitle => (sizes.page_title, FontWeight::Semibold, colors.text),
             TextRole::Display => (sizes.display, FontWeight::Semibold, colors.text),
             TextRole::SectionTitle | TextRole::ControlSelected => {
@@ -1175,7 +1175,7 @@ mod tests {
             TextRole::Muted,
             TextRole::Warning,
             TextRole::Caption,
-            TextRole::CardTitle,
+            TextRole::Heading,
             TextRole::SectionTitle,
             TextRole::Control,
             TextRole::ControlSelected,

@@ -45,27 +45,27 @@ pub(crate) fn battery_tab(
     state: BatteryState<'_>,
     strings: &Strings,
 ) -> TabContent {
-    let time = time_card(view, state, strings);
-    let options = options_card(view, state.preferences, state.help, strings);
-    let cycles = state.past.and_then(|past| cycles_card(past, strings));
+    let time = time_group(view, state, strings);
+    let options = options_group(view, state.preferences, state.help, strings);
+    let cycles = state.past.and_then(|past| cycles_group(past, strings));
     let spare = view.spare_battery;
-    let spare = spare.map(|battery| spare_battery_card(battery, strings));
-    let cards = [time]
+    let spare = spare.map(|battery| spare_battery_group(battery, strings));
+    let groups = [time]
         .into_iter()
         .chain(spare)
         .chain(cycles)
         .chain([options]);
-    TabContent::new(cards)
+    TabContent::new(groups)
 }
 
-/// Returns the card of the battery that charges in the charging hub.
-fn spare_battery_card(battery: SpareBattery, strings: &Strings) -> Element<Msg> {
+/// Returns the group of the battery that charges in the charging hub.
+fn spare_battery_group(battery: SpareBattery, strings: &Strings) -> Element<Msg> {
     let content = match battery {
         SpareBattery::Charge(level) => level_row(strings.in_charging_hub, level),
         SpareBattery::Empty => muted(strings.no_spare_battery),
     };
-    let card = Group::new().title(strings.spare_battery);
-    card.child(content).into()
+    let group = Group::new().title(strings.spare_battery);
+    group.child(content).into()
 }
 
 fn readings(past: Option<&BatteryPast>) -> &[Reading] {
@@ -202,8 +202,8 @@ fn whole(number: f64) -> u32 {
     number.round() as u32
 }
 
-/// Returns the card with the time left, the chart, and two facts below it.
-fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
+/// Returns the group with the time left, the chart, and two facts below it.
+fn time_group(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
     let readings = readings(state.past);
     let low_at = state.preferences.low_battery(view.key);
     let outlook = Outlook::of(view, state.past, low_at);
@@ -286,8 +286,8 @@ fn chart(state: BatteryState<'_>, low_at: u8, strings: &Strings) -> Element<Msg>
         .on_zoom(move |zoom| look(Look::Zoom(zoom)))
 }
 
-/// Returns the card with how long each of the last charges lasted, once one did.
-fn cycles_card(past: &BatteryPast, strings: &Strings) -> Option<Element<Msg>> {
+/// Returns the group with how long each of the last charges lasted, once one did.
+fn cycles_group(past: &BatteryPast, strings: &Strings) -> Option<Element<Msg>> {
     let cycles = cycles(&past.readings);
     if !cycles.iter().any(|cycle| cycle.is_over) {
         return None;
@@ -296,12 +296,12 @@ fn cycles_card(past: &BatteryPast, strings: &Strings) -> Option<Element<Msg>> {
     let longest = rows.iter().map(|row| row.seconds).max().unwrap_or_default();
     let rows = rows.iter().map(|row| cycle_row(row, longest, strings));
     let rows = Element::column(rows.collect()).spacing(Space::M);
-    let mut card = Group::new().title(strings.charge_cycles).child(rows);
+    let mut group = Group::new().title(strings.charge_cycles).child(rows);
     if let Some(days) = usual_days(&cycles) {
         let usual = (strings.usually_lasts)(whole(days));
-        card = card.child(Label::new(usual).role(TextRole::Muted));
+        group = group.child(Label::new(usual).role(TextRole::Muted));
     }
-    Some(card.into())
+    Some(group.into())
 }
 
 /// A cycle and how long it takes until now.
@@ -410,8 +410,8 @@ fn drain_text(readings: &[Reading], strings: &Strings) -> String {
     )
 }
 
-/// Returns the card with what the app does with the battery level.
-fn options_card(
+/// Returns the group with what the app does with the battery level.
+fn options_group(
     view: &DeviceView,
     preferences: &Preferences,
     help: Option<HelpTopic>,
@@ -441,14 +441,14 @@ fn options_card(
     let on = preferences.show_on_taskbar(key);
     let switch =
         Switch::new(strings.show_on_taskbar, on).on_toggle(Msg::SetShowOnTaskbar(key, !on));
-    let card = Group::new()
+    let group = Group::new()
         .title(format!("{} (%)", strings.low_battery_level))
         .child(levels)
         .child(Label::new(strings.charge_notice).role(TextRole::SectionTitle))
         .child(notices)
         .child(switch);
     let text = strings.low_battery_level_hint;
-    with_help(card, HelpTopic::LowBattery, text, help).into()
+    with_help(group, HelpTopic::LowBattery, text, help).into()
 }
 
 #[cfg(test)]
@@ -738,14 +738,14 @@ mod tests {
     }
 
     #[test]
-    fn cycles_card_is_only_there_after_a_cycle_that_is_over() {
+    fn cycles_group_is_only_there_after_a_cycle_that_is_over() {
         let mut past = sample_past(SampleState::Connected);
         let strings = Language::English.strings();
-        assert!(cycles_card(&past, strings).is_some());
+        assert!(cycles_group(&past, strings).is_some());
 
         past.readings.drain(..past.readings.len() - 10);
 
-        assert!(cycles_card(&past, strings).is_none());
+        assert!(cycles_group(&past, strings).is_none());
     }
 
     #[test]

@@ -27,10 +27,10 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRol
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_view::{BatteryView, Bounds, Look};
-use crate::blend_card::{self, BlendEdit, FillMsg};
+use crate::blend_picker::{self, BlendEdit, FillMsg};
 use crate::charged::{ChargeNotice, ChargedWatch};
-use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::color_from_key;
+use crate::color_picker::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::device_page;
@@ -283,7 +283,7 @@ pub struct Model {
     /// Which color of an effect with two the user changes: the first (0) or the
     /// second one. An effect with fewer shows its last one.
     pub color_slot: usize,
-    /// Where the user is on the card for a color. It stays after the color was
+    /// Where the user is on the picker for a color. It stays after the color was
     /// sent, because only it knows the hue of black.
     pub color_pick: Option<ColorPick>,
     /// What the color of the next key that the user clicks on the drawing is for.
@@ -436,7 +436,7 @@ pub enum Msg {
     SelectDevice(usize),
     /// The user picked the tab at this index for the selected device.
     SelectTab(usize),
-    /// The user clicked the help button of a card.
+    /// The user clicked the help button of a group.
     ToggleHelp(HelpTopic),
     /// The user picked a language.
     SetLanguage(Language),
@@ -514,7 +514,7 @@ pub enum Msg {
     /// ([`Command::ChangeMacros`](crate::devices::Command::ChangeMacros)) is over, whether it
     /// worked or not. [`DeviceView::macros`] was reported before.
     MacroTaskOver(DeviceKey),
-    /// Do something with the backup of this device: a button of its card.
+    /// Do something with the backup of this device: a button of its group.
     Restore(DeviceKey, RestoreTask),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
@@ -707,7 +707,7 @@ pub enum Effect {
     OpenLink(Link),
 }
 
-/// What an explanation behind the help button of a card is about.
+/// What an explanation behind the help button of a group is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpTopic {
     /// The sensitivity of a mouse.
@@ -819,7 +819,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
         Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
         Msg::TakeColor(target) => color_from_key::ask(model, target),
-        Msg::Fill(msg) => blend_card::update(model, msg),
+        Msg::Fill(msg) => blend_picker::update(model, msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
@@ -1180,7 +1180,7 @@ fn close_what_is_open(model: &mut Model) {
     model.both_arrive = None;
 }
 
-/// Forgets where the user was on the card for a color, for another device or profile.
+/// Forgets where the user was on the picker for a color, for another device or profile.
 fn forget_color(model: &mut Model) {
     model.color_slot = 0;
     model.color_pick = None;
@@ -2050,13 +2050,13 @@ fn pending_key_colors(model: &Model, device: DeviceKey) -> Option<&PendingKeyCol
         .map(|(_, pending)| pending)
 }
 
-/// Shows the color `slot` of the effect on the card.
+/// Shows the color `slot` of the effect on the picker.
 const fn choose_color_slot(model: &mut Model, slot: usize) -> Effect {
     model.color_slot = slot;
     Effect::None
 }
 
-/// Follows the user on the card for the color of `target`: `color` is only shown
+/// Follows the user on the picker for the color of `target`: `color` is only shown
 /// while the user drags and goes to the device once, unless it has that color.
 pub(crate) fn pick_color(
     model: &mut Model,
@@ -2115,7 +2115,7 @@ pub(crate) fn pick_color(
             };
             let gradient = model.preferences.gradient.clone();
             let steps = steps.map(|_| StepsOf::BlendColor(*number));
-            blend_card::fill_keys(model, &keys, gradient.recolored(*number, color), steps)
+            blend_picker::fill_keys(model, &keys, gradient.recolored(*number, color), steps)
         }
         ColorPlace::StoredKeys(picked) => {
             let keys = changeable_keys(model, device);
@@ -4968,7 +4968,7 @@ mod tests {
     fn view_headset_says_that_the_microphone_is_muted() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Microphone);
         let text = model.strings().mic_muted.to_owned();
-        // Beside the headset in the bar, beside its name and on the card of the microphone.
+        // Beside the headset in the bar, beside its name and on the group of the microphone.
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::MIC_OFF);
         let marks = |model: &Model| painted(model).calls().iter().filter(is_mark).count();
         assert_eq!(marks(&model), 0);
@@ -5739,7 +5739,7 @@ mod tests {
             // The sample, whether it is connected, and who keeps its settings.
             for (sample, connected, keeper) in [
                 (SampleState::Keyboard, true, Some("keyboard")),
-                // The card has nothing to change, so it is the same while it is away.
+                // The group has nothing to change, so it is the same while it is away.
                 (SampleState::Keyboard, false, Some("keyboard")),
                 (SampleState::Headset, true, Some("headset")),
                 // One that tells no version of its firmware.

@@ -107,7 +107,7 @@ fn size_values(
         "font_sizes",
         FontSizes,
         font_sizes,
-        [caption, body, card_title, page_title, display]
+        [caption, body, heading, page_title, display]
     );
     // The widths that only lay a page out are no part of the look.
     sizes!(

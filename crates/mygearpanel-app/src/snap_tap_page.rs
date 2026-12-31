@@ -1,9 +1,9 @@
 //! The tab "Snap Tap": the pairs of keys that a keyboard stores, of which not both work.
 //!
-//! One card shows one pair: a scene of its two keys, which follows the keyboard and plays
+//! One group shows one pair: a scene of its two keys, which follows the keyboard and plays
 //! an example of a choice, and the choices. The drawing of the keyboard shows
 //! which keys are in a pair, and the pair in view; a new one is picked on it. Only a choice on
-//! the card is sent to the keyboard.
+//! the group is sent to the keyboard.
 
 use std::time::Duration;
 
@@ -112,7 +112,7 @@ pub(crate) fn snap_tap_tab(
         help: tab.help,
         strings,
     });
-    let cards = page.iter().map(PairsPage::card).collect();
+    let groups = page.iter().map(PairsPage::group).collect();
     let notice = state.open_keys.clone().map(|open| {
         let notice = Banner::warning(strings.keys_wait_for_macros);
         notice.button(strings.open_keys, open)
@@ -124,7 +124,7 @@ pub(crate) fn snap_tap_tab(
     TabContent {
         notice,
         drawing: page.as_ref().map(PairsPage::drawing),
-        groups: cards,
+        groups,
         replay,
     }
 }
@@ -225,7 +225,7 @@ fn switching_key(works: &ShownWorks) -> Option<&'static KeyboardPart> {
     key.map(|(part, _)| part)
 }
 
-/// Everything the card is made from.
+/// Everything the group is made from.
 #[derive(Clone, Copy)]
 struct PairsPage<'a> {
     view: &'a DeviceView,
@@ -248,8 +248,8 @@ impl PairsPage<'_> {
         self.can_change && self.pairs.is_some()
     }
 
-    /// Returns the card.
-    fn card(&self) -> Element<Msg> {
+    /// Returns the group.
+    fn group(&self) -> Element<Msg> {
         // Not the title of the group: the sign of the switch stands at its end.
         let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
         let title = Label::new(self.strings.snap_tap_title).role(TextRole::SectionTitle);
@@ -260,22 +260,24 @@ impl PairsPage<'_> {
             self.switch_sign(),
         ]);
         let head = Element::column(vec![title, self.switch_line()]).spacing(Space::Xs);
-        let card = Group::new().child(head);
+        let group = Group::new().child(head);
         let Some(pairs) = self.pairs else {
-            return card.child(self.not_read()).into();
+            return group.child(self.not_read()).into();
         };
         if let Some(new) = self.pick.new_pair() {
             let line = self.choosing(pairs, new);
             let PickedKeys::Pair(keys) = new.keys else {
-                return card.child(line).into();
+                return group.child(line).into();
             };
             // The room of the rows to come, so the rules stay under the mouse.
             let line = Element::column(vec![line]).room_for(self.rows_after(pairs, keys));
             let above = vec![line, warning(self.strings.pair_warning)];
-            return card.child(above_rules(above, self.pair(keys, None))).into();
+            return group
+                .child(above_rules(above, self.pair(keys, None)))
+                .into();
         }
         let Some(shown) = self.pick.shown_in(pairs) else {
-            return card
+            return group
                 .child(muted(self.strings.no_key_pairs))
                 // In a row, so the button keeps the width of its label.
                 .child(Element::row(vec![self.new_pair_button()]))
@@ -292,7 +294,7 @@ impl PairsPage<'_> {
             above.push(warning(self.strings.pair_stored_in_part));
             Element::column(above).spacing(Space::S)
         };
-        card.child(shown).into()
+        group.child(shown).into()
     }
 
     /// Returns that the keyboard stores no more pairs than `pairs`, if so.

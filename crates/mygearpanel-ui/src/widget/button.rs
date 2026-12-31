@@ -10,7 +10,7 @@ use crate::widget::ring::paint_outer_ring;
 /// How prominent a [`Button`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
-    /// Filled with the accent color: the main action of a card.
+    /// Filled with the accent color: the main action of a group.
     Primary,
     /// Only outlined.
     Secondary,

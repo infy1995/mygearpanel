@@ -28,7 +28,7 @@ const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
 /// Digits the DPI field has room for (44 000).
 const DPI_DIGITS: usize = 5;
 
-/// Returns the settings cards of the mouse `view`.
+/// Returns the settings groups of the mouse `view`.
 ///
 /// `dpi` is the X and Y sensitivity to show: what the user asked for until
 /// the device worker reports it (see `Model::pending_dpi`), else the
@@ -42,12 +42,12 @@ pub(crate) fn settings(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
-    let cards = [
-        dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, help, strings)),
-        surface_card(view, help, strings),
-        lift_off_card(view, help, strings),
+    let groups = [
+        dpi.and_then(|dpi| dpi_group(view, dpi, separate_xy, help, strings)),
+        surface_group(view, help, strings),
+        lift_off_group(view, help, strings),
     ];
-    TabContent::new(cards.into_iter().flatten())
+    TabContent::new(groups.into_iter().flatten())
 }
 
 /// Returns the X and Y sensitivity of `view`: the saved X/Y values, or the
@@ -192,9 +192,9 @@ pub(crate) fn reason_text(
     }
 }
 
-/// Returns the sensitivity card: presets, one slider (two with separate X
+/// Returns the sensitivity group: presets, one slider (two with separate X
 /// and Y) and the X/Y switch, showing `x` and `y`.
-fn dpi_card(
+fn dpi_group(
     view: &DeviceView,
     (x, y): (Dpi, Dpi),
     separate_xy: bool,
@@ -232,26 +232,27 @@ fn dpi_card(
             }),
         )
     };
-    let mut card = Group::new()
+    let mut group = Group::new()
         .title(format!("{} ({})", strings.sensitivity, strings.unit_dpi))
         .child(presets);
     // Axis names are the same in every language.
-    card = if separate {
-        card.child(slider(DpiAxis::X, "X", x))
+    group = if separate {
+        group
+            .child(slider(DpiAxis::X, "X", x))
             .child(slider(DpiAxis::Y, "Y", y))
     } else {
-        card.child(slider(DpiAxis::Both, strings.exact_value, x))
+        group.child(slider(DpiAxis::Both, strings.exact_value, x))
     };
     if has_xy {
         let switch = Switch::new(strings.dpi_separate_xy, separate);
-        card = card.child(if enabled {
+        group = group.child(if enabled {
             switch.on_toggle(Msg::SetSeparateXy(key, !separate))
         } else {
             switch
         });
     }
     let text = format!("{} {}", strings.dpi_hint, strings.values_kept_by_app);
-    Some(with_help(card, HelpTopic::Sensitivity, text, help).into())
+    Some(with_help(group, HelpTopic::Sensitivity, text, help).into())
 }
 
 /// Returns a slider over the DPI values the device takes, one position per
@@ -316,7 +317,7 @@ fn setting_choices<const N: usize>(
     Some(choices.enabled(view.connection.is_some()))
 }
 
-fn surface_card(
+fn surface_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
@@ -334,12 +335,12 @@ fn surface_card(
     ];
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
-    let card = Group::new().title(strings.surface).child(choices);
+    let group = Group::new().title(strings.surface).child(choices);
     let text = format!("{} {}", strings.surface_help, strings.stored_in_mouse);
-    Some(with_help(card, HelpTopic::Surface, text, help).into())
+    Some(with_help(group, HelpTopic::Surface, text, help).into())
 }
 
-fn lift_off_card(
+fn lift_off_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
@@ -350,9 +351,9 @@ fn lift_off_card(
         (strings.lift_off_high, Setting::LiftOff(LiftOff::High)),
     ];
     let choices = setting_choices(view, options)?;
-    let card = Group::new().title(strings.lift_off).child(choices);
+    let group = Group::new().title(strings.lift_off).child(choices);
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
-    Some(with_help(card, HelpTopic::LiftOff, text, help).into())
+    Some(with_help(group, HelpTopic::LiftOff, text, help).into())
 }
 
 /// The filter for a single scroll step, as displayed on the page of a mouse.
@@ -379,14 +380,14 @@ pub(crate) fn buttons_tab(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
-    let cards = [
-        switches_card(view, help, strings),
-        scroll_guard_card(view, guard, help, strings),
+    let groups = [
+        switches_group(view, help, strings),
+        scroll_guard_group(view, guard, help, strings),
     ];
-    TabContent::new(cards.into_iter().flatten())
+    TabContent::new(groups.into_iter().flatten())
 }
 
-fn switches_card(
+fn switches_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
@@ -403,14 +404,14 @@ fn switches_card(
     ];
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
-    let card = Group::new().title(strings.main_buttons).child(choices);
+    let group = Group::new().title(strings.main_buttons).child(choices);
     let text = format!("{} {}", strings.switches_help, strings.stored_in_mouse);
-    Some(with_help(card, HelpTopic::Switches, text, help).into())
+    Some(with_help(group, HelpTopic::Switches, text, help).into())
 }
 
-/// Returns the card with the filter for a single scroll step: a switch and the time,
+/// Returns the group with the filter for a single scroll step: a switch and the time,
 /// which can be changed while it is on. Its height is the same either way.
-fn scroll_guard_card(
+fn scroll_guard_group(
     view: &DeviceView,
     state: ScrollGuardState,
     help: Option<HelpTopic>,
@@ -442,12 +443,12 @@ fn scroll_guard_card(
         let guard = ScrollGuard::after_ms(ms).unwrap_or(ScrollGuard::DEFAULT);
         Msg::ApplySetting(key, Setting::ScrollGuard(guard))
     });
-    let card = Group::new().switch(switch).child(time);
+    let group = Group::new().switch(switch).child(time);
     let text = format!(
         "{} {}",
         strings.scroll_guard_help, strings.values_kept_by_app
     );
-    Some(with_help(card, HelpTopic::ScrollGuard, text, help).into())
+    Some(with_help(group, HelpTopic::ScrollGuard, text, help).into())
 }
 
 #[cfg(test)]

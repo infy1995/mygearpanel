@@ -5,10 +5,10 @@
 //! - [`app`]: model, messages, `update` and the main page,
 //! - [`asked_keys`]: changes of stored keys that wait for an answer,
 //! - [`autostart`]: whether the app is installed, for starting at sign-in,
-//! - [`color_card`]: the card that chooses one color,
+//! - [`color_picker`]: the picker that chooses one color,
 //! - [`data_file`]: reading and writing the files in `%APPDATA%`, never
 //!   losing what a damaged one held,
-//! - [`blend_card`]: the card that fills keys with one color or a blend,
+//! - [`blend_picker`]: the picker that fills keys with one color or a blend,
 //! - [`charged`]: the rule that reports a device once when it is charged,
 //! - [`devices`]: the device worker that keeps saved settings applied,
 //! - [`effects`]: the moving lighting effects of a keyboard,
@@ -57,11 +57,11 @@ pub mod battery_chart;
 pub mod battery_history;
 mod battery_page;
 pub mod battery_view;
-pub mod blend_card;
+pub mod blend_picker;
 mod calendar;
 pub mod charged;
-pub mod color_card;
 mod color_from_key;
+pub mod color_picker;
 pub mod control;
 mod controlled_keys;
 pub mod crash_log;
@@ -100,7 +100,7 @@ pub mod preferences;
 mod profile_menu;
 pub mod profiles;
 mod programmed_keys;
-mod restore_card;
+mod restore_group;
 pub mod sample;
 mod scan_codes;
 mod search;

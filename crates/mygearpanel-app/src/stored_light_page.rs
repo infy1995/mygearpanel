@@ -24,8 +24,8 @@ use mygearpanel_ui::widget::{Banner, Choices, Group, Label, PartMap, Steps, Tile
 use mygearpanel_ui::{Element, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
-use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
-use crate::color_card::{BLACK, ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
+use crate::blend_picker::{BlendEdit, BlendShown, KeysPicker};
+use crate::color_picker::{BLACK, ColorPick, ColorPicker, ColorPlace, ColorTarget, CurrentColor};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
@@ -120,9 +120,9 @@ impl ShownLight {
         }
     }
 
-    /// Returns the color that the card for the parts of `picked` shows, or for all
+    /// Returns the color that the picker for the parts of `picked` shows, or for all
     /// `keys`. None is chosen while the keyboard shows something else: choosing any
-    /// color then turns them on. The card starts from a color with light then, `last`
+    /// color then turns them on. The picker starts from a color with light then, `last`
     /// if no key has any: on the field every hue of a dark one is black.
     pub fn color_of_keys(
         self,
@@ -193,7 +193,7 @@ impl ShownLight {
         StoredLight { color, ..light }
     }
 
-    /// Returns the color that the card for it shows; `last` stands for one that
+    /// Returns the color that the picker for it shows; `last` stands for one that
     /// the keyboard does not tell.
     pub const fn current_color(self, last: RgbColor) -> CurrentColor {
         match self.light.color {
@@ -234,7 +234,7 @@ impl ShownLight {
     }
 }
 
-/// Returns the color that a card without a chosen one starts from: `lit`, else `last`
+/// Returns the color that a picker without a chosen one starts from: `lit`, else `last`
 /// unless that is dark.
 fn start_color(lit: Option<RgbColor>, last: RgbColor) -> RgbColor {
     let last = Some(last).filter(|&last| last != BLACK);
@@ -322,14 +322,14 @@ pub(crate) fn stored_light_tab(
     let notice = shown
         .filter(|_| page.can_change)
         .and_then(|shown| page.note(shown));
-    let card = match page.colors_in_view(shown) {
-        Some(keys) => page.colors_card(keys, shown),
-        None => page.light_card(shown),
+    let group = match page.colors_in_view(shown) {
+        Some(keys) => page.colors_group(keys, shown),
+        None => page.light_group(shown),
     };
     TabContent {
         notice,
         drawing: view.layout.map(|layout| page.drawing(layout, shown)),
-        ..TabContent::new([card])
+        ..TabContent::new([group])
     }
 }
 
@@ -370,7 +370,7 @@ struct Page<'a> {
     /// The colors of single keys, if the keyboard stores them.
     keys: Option<&'a KeysState<'a>>,
     help: Option<HelpTopic>,
-    /// Where the user is on the card for the color.
+    /// Where the user is on the picker for the color.
     pick: Option<&'a ColorPick>,
     /// The colors used last.
     last_colors: &'a [RgbColor],
@@ -466,15 +466,15 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns the card for the colors of the picked `keys`.
-    fn keys_card(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> KeysCard<'a> {
+    /// Returns the picker for the colors of the picked `keys`.
+    fn keys_picker(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> KeysPicker<'a> {
         let picked = self.picked(keys);
         let known = keys.colors.as_ref().zip(shown);
         let unknown = CurrentColor {
             selected: None,
             start: start_color(None, self.last_color),
         };
-        let one_color = ColorCard {
+        let one_color = ColorPicker {
             target: ColorTarget {
                 device: self.key,
                 place: ColorPlace::StoredKeys(Arc::new(picked.clone())),
@@ -497,9 +497,9 @@ impl<'a> Page<'a> {
                 colors.color_of(part)
             })
         });
-        // The card is about the colors, but nothing is marked that is not seen.
+        // The picker is about the colors, but nothing is marked that is not seen.
         let is_seen = shown.is_some_and(ShownLight::has_key_colors);
-        KeysCard {
+        KeysPicker {
             one_color,
             gradient: self.gradient,
             edit: self.blend,
@@ -510,16 +510,16 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns the card with the color of the picked `keys` and the brightness of
+    /// Returns the picker with the color of the picked `keys` and the brightness of
     /// the light that the keyboard shows.
-    fn colors_card(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Element<Msg> {
+    fn colors_group(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
-        let card = self.keys_card(keys, shown);
+        let for_keys = self.keys_picker(keys, shown);
         let picked = self.picked(keys);
         let colors = keys.colors.as_ref();
         let has_several =
-            colors.is_some_and(|colors| colors.common(picked).is_none()) && !card.shown.in_keys;
-        let purpose = card.purpose(keys.layout, has_several, strings);
+            colors.is_some_and(|colors| colors.common(picked).is_none()) && !for_keys.shown.in_keys;
+        let purpose = for_keys.purpose(keys.layout, has_several, strings);
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
         let head = self.views_head(
             shown,
@@ -539,7 +539,7 @@ impl<'a> Page<'a> {
         Group::new()
             .child(head)
             .child(groups)
-            .child(card.view(brightness, strings))
+            .child(for_keys.view(brightness, strings))
             .into()
     }
 
@@ -549,10 +549,10 @@ impl<'a> Page<'a> {
         Msg::ChooseLight(self.key, light)
     }
 
-    /// Returns the card for the color of `shown`. One that the keyboard does not
+    /// Returns the picker for the color of `shown`. One that the keyboard does not
     /// tell starts from the last color, and choosing even that one sends it.
-    fn color_card(&self, shown: ShownLight) -> ColorCard<'_> {
-        ColorCard {
+    fn color_picker(&self, shown: ShownLight) -> ColorPicker<'_> {
+        ColorPicker {
             target: ColorTarget {
                 device: self.key,
                 place: ColorPlace::StoredLight,
@@ -578,7 +578,7 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns the first line of the card of a keyboard that stores a color for each key, with
+    /// Returns the first line of the group of a keyboard that stores a color for each key, with
     /// `view` chosen and its `help`, if it has one, at the end.
     fn views_head(
         self,
@@ -598,7 +598,7 @@ impl<'a> Page<'a> {
     /// While the user drags a color, it is the one that the keyboard gets then.
     /// The colors of single keys stand still and are always bright.
     fn drawing(self, layout: &'static KeyboardLayout, shown: Option<ShownLight>) -> Drawing {
-        let shown = shown.map(|shown| match self.color_card(shown).preview() {
+        let shown = shown.map(|shown| match self.color_picker(shown).preview() {
             Some(color) => ShownLight {
                 light: shown.with_color(StoredColor::One(color)),
                 ..shown
@@ -643,15 +643,15 @@ impl<'a> Page<'a> {
     /// that the user drags on the picked ones.
     fn keys_picture(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Option<LightFrame> {
         let colors = keys.colors.as_ref()?;
-        let dragged = self.keys_card(keys, shown).preview(keys.layout);
+        let dragged = self.keys_picker(keys, shown).preview(keys.layout);
         Some(dragged.map_or_else(
             || colors.frame(),
             |dragged| colors.clone().with(dragged).frame(),
         ))
     }
 
-    /// Returns the card with the effects and what the one of `shown` has to choose.
-    fn light_card(self, shown: Option<ShownLight>) -> Element<Msg> {
+    /// Returns the group with the effects and what the one of `shown` has to choose.
+    fn light_group(self, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
         let help = help_button(
             HelpTopic::StoredEffects,
@@ -828,7 +828,7 @@ impl<'a> Page<'a> {
         if color == StoredColor::Rainbow {
             return rows;
         }
-        rows.extend(self.color_card(shown).rows(strings));
+        rows.extend(self.color_picker(shown).rows(strings));
         rows
     }
 }

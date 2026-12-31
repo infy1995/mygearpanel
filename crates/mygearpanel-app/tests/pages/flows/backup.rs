@@ -1,4 +1,4 @@
-//! The backup of a device: a card on the tab "Device".
+//! The backup of a device: a group on the tab "Device".
 
 use mygearpanel_app::devices::RestoreTask;
 use mygearpanel_app::sample::BackupSample;
@@ -35,7 +35,7 @@ fn tasks(app: &TestApp) -> Vec<RestoreTask> {
 }
 
 #[test]
-fn card_offers_only_what_can_be_done_now() {
+fn backup_offers_only_what_can_be_done_now() {
     let decide = [RestoreTask::Restore, RestoreTask::Close].as_slice();
     let compare = [RestoreTask::Compare].as_slice();
     for (sample, expected) in [
@@ -63,7 +63,7 @@ fn says(sample: BackupSample, text: &str) -> bool {
 }
 
 #[test]
-fn card_never_calls_the_same_what_differs() {
+fn backup_never_calls_the_same_what_differs() {
     let en = Language::English.strings();
     for (sample, outcome) in [
         (BackupSample::Same, en.backup_is_same),
@@ -143,24 +143,24 @@ fn keyboard_that_cannot_be_changed_can_only_forget_a_comparison() {
 }
 
 #[test]
-fn headset_with_a_backup_gets_the_same_card() {
+fn headset_with_a_backup_gets_the_same_group() {
     let headset = devices_in(SampleState::Headset).remove(0);
     let tabs = 0..6;
-    let has_card = |view: &DeviceView| {
+    let has_backup_group = |view: &DeviceView| {
         tabs.clone()
             .any(|tab| !tasks(&app_with(view, tab)).is_empty())
     };
-    assert!(!has_card(&headset));
+    assert!(!has_backup_group(&headset));
 
     let headset = DeviceView {
         restore: keyboard(BackupSample::Saved).restore,
         ..headset
     };
-    assert!(has_card(&headset));
+    assert!(has_backup_group(&headset));
 }
 
 #[test]
-fn card_of_a_headset_tells_of_its_curve_and_its_hub_but_not_of_macros() {
+fn backup_of_a_headset_tells_of_its_curve_and_its_hub_but_not_of_macros() {
     let en = Language::English.strings();
     let with_help = |view: &DeviceView, tab| {
         let mut app = app_with(view, tab);

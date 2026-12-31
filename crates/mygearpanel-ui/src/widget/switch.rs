@@ -57,8 +57,8 @@ impl<Msg> Switch<Msg> {
         self
     }
 
-    /// Returns the switch with its label as the title of the card it is in,
-    /// for a card with one setting that can be off.
+    /// Returns the switch with its label as the title of the group it is in,
+    /// for a group with one setting that can be off.
     #[must_use]
     pub const fn as_title(mut self) -> Self {
         self.face.is_title = true;

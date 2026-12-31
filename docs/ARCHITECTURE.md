@@ -314,7 +314,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     "Try again" compares it anew first, so that nothing newer is replaced without a word.
     A curve of an equalizer (`BackupContents::curves`) goes back last, and first into
     `settings.ini`, marked as unfinished. When the app exits, no further part
-    begins. The file is only read. `restore_card.rs` shows it on the tab "Device", the same
+    begins. The file is only read. `restore_group.rs` shows it on the tab "Device", the same
     for all devices.
     The curve that a user made on a headset without room for one goes into `settings.ini`
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and

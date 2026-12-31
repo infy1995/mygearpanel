@@ -1,4 +1,4 @@
-//! What stands where on the page of a device, and what the notice above the cards says:
+//! What stands where on the page of a device, and what the notice above the groups says:
 //! every sample device, on each of its tabs, in every situation that it can be in.
 //!
 //! Everything is read from what the page paints, so a test does not depend on how the page
@@ -19,7 +19,7 @@ use mygearpanel_ui::{Glyph, RecordingCanvas, Rect, Size, TextRole, Theme};
 /// A window in which every page is in view whole.
 const WINDOW: Size = Size::new(1280.0, 6000.0);
 
-/// What stands above the cards, then where: the device, its situation and its tabs. Where a
+/// What stands above the groups, then where: the device, its situation and its tabs. Where a
 /// sample differs from the others its name follows.
 ///
 /// These are left out because they cannot be ([`Situation::of`]): the application of a
@@ -374,7 +374,7 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-/// Returns what the page says above its cards: usually one thing or nothing.
+/// Returns what the page says above its groups: usually one thing or nothing.
 fn notice(case: &Case) -> String {
     let parts = case.parts.iter().map(|(part, _)| part);
     let messages: Vec<&str> = parts

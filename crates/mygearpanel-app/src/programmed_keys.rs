@@ -190,7 +190,7 @@ impl ProgrammedKeys<'_> {
             KeyLayer::WithFn if part.kind != PartKind::Fixed => vec!["Fn".to_owned(), name],
             _ => vec![name],
         };
-        let card = |work: String, rows| PickedKey {
+        let picked = |work: String, rows| PickedKey {
             names,
             sign: self.sign_of(works, part.id).filter(|_| !work.is_empty()),
             work,
@@ -198,10 +198,10 @@ impl ProgrammedKeys<'_> {
             rows,
         };
         if part.kind == PartKind::Fixed {
-            return card(String::new(), vec![KeyRow::Note(strings.key_is_fixed)]);
+            return picked(String::new(), vec![KeyRow::Note(strings.key_is_fixed)]);
         }
         if self.spec.fixed.contains(&(layer, part.id)) {
-            return card(String::new(), vec![KeyRow::Note(strings.cannot_be_changed)]);
+            return picked(String::new(), vec![KeyRow::Note(strings.cannot_be_changed)]);
         }
         let work = self.work_text(works, part.id);
         let rows = match works.stored(part.id) {
@@ -223,7 +223,7 @@ impl ProgrammedKeys<'_> {
                 self.key_rows(works, part.id)
             }
         };
-        card(work, rows)
+        picked(work, rows)
     }
 
     /// Returns what `part` does now, in words.

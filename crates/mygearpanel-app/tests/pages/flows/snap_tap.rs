@@ -792,7 +792,7 @@ fn pair_can_be_made_and_separated_with_the_keyboard_alone() {
 }
 
 #[test]
-fn card_of_a_pair_keeps_its_height() {
+fn group_of_a_pair_keeps_its_height() {
     let half = |key, partner| HalfPair { key, partner };
     let broken = || {
         keyboard_with(|stored| {

@@ -35,7 +35,7 @@ fn small(state: SampleState) -> TestApp {
     app
 }
 
-/// Returns the head: what stands above the region with the cards.
+/// Returns the head: what stands above the region with the groups.
 fn head_element(app: &TestApp) -> &Element<Msg> {
     let page = app.program.root().children().last();
     &page.expect("a page").children()[0]
@@ -49,19 +49,19 @@ fn head(app: &TestApp) -> Vec<DrawCall> {
     canvas.calls().to_vec()
 }
 
-/// Returns the first card of the page, or the panel of a device.
-fn first_card(app: &TestApp) -> Rect {
+/// Returns the first surface of the page, or the panel of a device.
+fn first_surface(app: &TestApp) -> Rect {
     let surface = Fill::Solid(app.program.theme().colors.surface);
     let painted = app.painted();
     let mut calls = painted.calls().iter();
-    let card = calls.find_map(|call| match call {
+    let surface = calls.find_map(|call| match call {
         // The open tab has the same color.
         DrawCall::FillRect { rect, fill, .. } if *fill == surface && rect.width > 400.0 => {
             Some(*rect)
         }
         _ => None,
     });
-    card.expect("a card")
+    surface.expect("a surface")
 }
 
 /// Returns everything that the tabs paint.
@@ -132,9 +132,13 @@ fn page_begins_right_below_the_head() {
             HEAD
         };
         assert!((tabs(&app) - tabs_at).abs() < 1.0, "{state:?}");
-        assert_eq!(first_card(&app).y, tabs(&app) + 38.0, "{state:?}");
+        assert_eq!(first_surface(&app).y, tabs(&app) + 38.0, "{state:?}");
         app.program.resize(LARGE_WINDOW, &mut app.canvas);
-        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
+        assert_eq!(
+            (tabs(&app), first_surface(&app).y),
+            (HEAD, 94.0),
+            "{state:?}"
+        );
         app.worker(Msg::ShowPage(Page::Settings));
         // The settings have no card; their groups begin 4 below the head.
         let regions = app.program.root().regions();
@@ -145,12 +149,12 @@ fn page_begins_right_below_the_head() {
     let k100 = devices_in(SampleState::Several).remove(1);
     let one_tab = TestApp::new(vec![k100]);
     assert!(!one_tab.can_send(&Msg::SelectTab(0)));
-    assert_eq!(first_card(&one_tab).y, HEAD);
-    assert_eq!(first_card(&TestApp::new(Vec::new())).y, HEAD);
+    assert_eq!(first_surface(&one_tab).y, HEAD);
+    assert_eq!(first_surface(&TestApp::new(Vec::new())).y, HEAD);
 }
 
 #[test]
-fn head_and_cards_begin_and_end_in_line_on_a_page_without_a_device() {
+fn head_and_card_begin_and_end_in_line_on_a_page_without_a_device() {
     let mut scrolling = [0, 0];
     let has_device = |model: &Model| model.page == Page::Main && !model.devices.is_empty();
     for state in states(Language::Polish) {
@@ -223,7 +227,7 @@ fn controls_of_the_head_end_above_the_panel_and_come_before_the_drawing_and_the_
     });
     assert_eq!(
         ends.fold(0.0, f32::max),
-        first_card(&app).right() - HEAD_END
+        first_surface(&app).right() - HEAD_END
     );
 }
 
@@ -238,7 +242,7 @@ fn control_of_the_profiles_ends_at_one_place_however_many_and_with_the_question(
         let closed = sender(&app, &Msg::Profile(key, ProfileMsg::Open(true)));
         assert_eq!(
             closed.right(),
-            first_card(&app).right() - HEAD_END,
+            first_surface(&app).right() - HEAD_END,
             "{count}"
         );
         if count > 1 {
@@ -349,7 +353,7 @@ fn page_without_devices_has_a_head_and_the_messages_below_it() {
 
     assert_eq!(title(&app), [strings.devices]);
     let dismiss = sender(&app, &Msg::DismissProblem);
-    assert!(HEAD < dismiss.y && dismiss.bottom() < first_card(&app).y);
+    assert!(HEAD < dismiss.y && dismiss.bottom() < first_surface(&app).y);
 
     app.worker(Msg::ShowPage(Page::Settings));
     assert_eq!(title(&app), [strings.settings]);

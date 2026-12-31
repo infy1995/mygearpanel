@@ -68,7 +68,7 @@ impl fmt::Debug for TimeBar {
 /// [`Element::replay`]), a line moves through the time. With [`TimeLine::on_pick`] a
 /// bar can be picked.
 ///
-/// The names stand in the column of the names of a card, the time begins where its
+/// The names stand in the column of the names of a group, the time begins where its
 /// controls do. The bars of the last row for all others are quieter. The picked bar
 /// has the focus color and a ring, only above and below while another bar of its row
 /// is so near that the ring would hide it.
