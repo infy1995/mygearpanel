@@ -32,12 +32,16 @@ use crate::effects::stored::StoredScene;
 use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::keyboard_page::{
-    DEFAULT_STATIC_COLOR, LightsView, TabState, help_button, lights_map, plain_drawing_card,
+    DEFAULT_STATIC_COLOR, Drawing, LightsView, TabState, help_button, lights_map, plain_drawing,
 };
-use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map};
-use crate::part_colors::{PickingCard, views_head};
+use crate::light_preview::{
+    effect_tile, still_stored_lights, stored_picture, stored_preview, tile_map,
+};
+use crate::part_colors::{Picking, views_head};
 use crate::selection::Selection;
-use crate::setting_rows::{HeldKey, PercentSteps, named_row, stepped_percent_row, titled_row};
+use crate::setting_rows::{
+    HeldKey, PercentSteps, muted, named_row, stepped_percent_row, titled_row,
+};
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::ShownKeys;
 
@@ -318,18 +322,33 @@ pub(crate) fn stored_light_tab(
     let notice = shown
         .filter(|_| page.can_change)
         .and_then(|shown| page.note(shown));
-    let drawing = view.layout.map(|layout| page.drawing(layout, shown));
     let card = match page.colors_in_view(shown) {
         Some(keys) => page.colors_card(keys, shown),
-        // The card ends below its last row; the room it may need for others stays
-        // free under it, so the page keeps its height.
-        None => Element::column(vec![page.light_card(shown)])
-            .room_for(vec![page.light_card(Some(page.tallest()))]),
+        None => page.light_card(shown),
     };
     TabContent {
         notice,
-        ..TabContent::new(drawing.into_iter().chain([card]))
+        drawing: view.layout.map(|layout| page.drawing(layout, shown)),
+        ..TabContent::new([card])
     }
+}
+
+/// Returns the lights of `state` for a tab that is not about them, on the keyboard with
+/// `layout` that offers `effects`: always the same picture, on which no part is dark that has a
+/// color. `None` while the colors are not known.
+pub(crate) fn still_frame(
+    layout: &'static KeyboardLayout,
+    effects: StoredEffects,
+    state: &StoredState<'_>,
+) -> Option<LightFrame> {
+    let shown = ShownLight::new(state.light?, effects);
+    if shown.light.effect == Some(StoredEffect::KeyColors) {
+        let keys = state.keys.as_ref()?;
+        return keys.colors.as_ref().map(ShownKeys::frame);
+    }
+    shown.options()?;
+    let light = shown.light;
+    Some(still_stored_lights(StoredScene { layout, light }))
 }
 
 /// What every part of the tab needs.
@@ -500,10 +519,26 @@ impl<'a> Page<'a> {
         let colors = keys.colors.as_ref();
         let has_several =
             colors.is_some_and(|colors| colors.common(picked).is_none()) && !card.shown.in_keys;
-        let end = card.head_end(keys.layout, has_several, strings);
+        let purpose = card.purpose(keys.layout, has_several, strings);
+        let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
+        let head = self.views_head(
+            shown,
+            LightsView::Colors,
+            // It is about picking.
+            self.takes_settings
+                .then(|| Element::from(help).key("colors help")),
+        );
+        let picking = self.picking(keys, shown);
+        // Where nothing can ever be picked there is nothing to pick with.
+        let groups = if self.takes_settings {
+            picking.groups(&purpose, strings)
+        } else {
+            muted(&purpose)
+        };
         let brightness = shown.map(|shown| self.brightness_row(shown));
         Group::new()
-            .child(views_head(STORED_VIEWS, LightsView::Colors, end, strings))
+            .child(head)
+            .child(groups)
             .child(card.view(brightness, strings))
             .into()
     }
@@ -531,30 +566,38 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns the light whose card has the most rows.
-    fn tallest(self) -> ShownLight {
-        let options = self.effects.effects.iter().max_by_key(|options| {
-            let has_direction = !options.directions.is_empty();
-            [options.has_speed, has_direction, options.has_color]
-                .into_iter()
-                .filter(|&has| has)
-                .count()
-        });
-        let light = StoredLight {
-            color: StoredColor::One(self.last_color),
-            ..NEVER_READ
-        };
-        let light = ShownLight::new(light, self.effects);
-        let light = options.map_or(light.light, |options| light.with_effect(options));
-        ShownLight::new(light, self.effects)
+    /// Returns what is picked of `keys` on the drawing.
+    fn picking(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Picking<'a> {
+        let selection = keys.selection;
+        Picking {
+            layout: keys.layout,
+            selection,
+            shows_undo: self.colors_in_view(shown).is_some() && selection.can_undo(),
+            takes_color: self.takes_color,
+            enabled: self.can_change && keys.colors.is_some() && shown.is_some(),
+        }
     }
 
-    /// Returns the card with the drawing of the keyboard. It is not lit while the
+    /// Returns the first line of the card of a keyboard that stores a color for each key, with
+    /// `view` chosen and its `help`, if it has one, at the end.
+    fn views_head(
+        self,
+        shown: Option<ShownLight>,
+        view: LightsView,
+        help: Option<Element<Msg>>,
+    ) -> Element<Msg> {
+        let keys = self.keys.filter(|_| self.takes_settings);
+        let buttons = keys.map(|keys| self.picking(keys, shown).buttons(self.strings));
+        let end = buttons.into_iter().flatten().chain(help);
+        views_head(STORED_VIEWS, view, end.collect(), self.strings)
+    }
+
+    /// Returns the drawing of the keyboard. It is not lit while the
     /// keyboard shows colors that the app does not know, and moves only while the
     /// keyboard is there.
     /// While the user drags a color, it is the one that the keyboard gets then.
     /// The colors of single keys stand still and are always bright.
-    fn drawing(self, layout: &'static KeyboardLayout, shown: Option<ShownLight>) -> Element<Msg> {
+    fn drawing(self, layout: &'static KeyboardLayout, shown: Option<ShownLight>) -> Drawing {
         let shown = shown.map(|shown| match self.color_card(shown).preview() {
             Some(color) => ShownLight {
                 light: shown.with_color(StoredColor::One(color)),
@@ -570,7 +613,7 @@ impl<'a> Page<'a> {
         let still = scene.map(|scene| stored_picture(scene, Duration::ZERO).frame);
         let Some(keys) = self.keys else {
             let map = lights_map(layout, still.as_ref(), &BTreeSet::new(), self.strings);
-            return plain_drawing_card(self.moving(map, scene), self.is_connected);
+            return plain_drawing(self.moving(map, scene));
         };
         let in_view = self.colors_in_view(shown).is_some();
         let map = |frame| lights_map(layout, frame, self.picked(keys), self.strings);
@@ -580,18 +623,9 @@ impl<'a> Page<'a> {
             self.moving(map(still.as_ref()), scene)
         };
         if !self.takes_settings {
-            return plain_drawing_card(map, self.is_connected);
+            return plain_drawing(map);
         }
-        let card = PickingCard {
-            layout,
-            map,
-            selection: keys.selection,
-            shows_undo: in_view && keys.selection.can_undo(),
-            takes_color: self.takes_color,
-            enabled: self.can_change && keys.colors.is_some() && shown.is_some(),
-            help: self.help,
-        };
-        card.view(self.strings)
+        self.picking(keys, shown).drawing(map)
     }
 
     /// Returns `map` with the light of `scene` moving on it while the keyboard is
@@ -625,9 +659,11 @@ impl<'a> Page<'a> {
             self.help,
         );
         let head = if self.keys.is_some() {
-            // The card above has such a button too.
-            let end = vec![Element::from(help).key("effects help")];
-            views_head(STORED_VIEWS, LightsView::Effect, end, strings)
+            self.views_head(
+                shown,
+                LightsView::Effect,
+                Some(Element::from(help).key("effects help")),
+            )
         } else {
             titled_row(vec![
                 Label::new(strings.effect)

@@ -5,6 +5,8 @@
 //! is decided in [`device_tabs`](crate::device_tabs); what a tab shows comes from the module
 //! of the tab.
 
+use std::collections::BTreeSet;
+
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Badge, Banner, Groups, PageHead, Tabs};
@@ -25,7 +27,7 @@ use crate::device_tab::{self, DeviceTabState};
 use crate::device_tabs::{tab_name, tabs_of};
 use crate::devices::{DeviceView, MacrosState};
 use crate::headset_page;
-use crate::keyboard_page;
+use crate::keyboard_page::{self, Drawing, lights_map, plain_drawing};
 use crate::keys_page;
 use crate::macro_drafts::can_change_keys;
 use crate::macro_rows::MacroRows;
@@ -41,9 +43,9 @@ use crate::stored_works::stored_keys_of;
 /// What a tab hands over. The page puts it into its workbench ([`Element::workbench`]).
 #[derive(Debug)]
 pub(crate) struct TabContent {
-    /// The drawing of the device that its options are about, and how high it is when it is one
-    /// wide.
-    pub drawing: Option<(Element<Msg>, f32)>,
+    /// The drawing of the device that its options are about; `None` if they are about nothing on
+    /// it.
+    pub drawing: Option<Drawing>,
     /// What it alone has to say above its groups. A [`notice`] about the whole device takes its
     /// place.
     pub notice: Option<Banner<Msg>>,
@@ -95,7 +97,8 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let why = notice(view, active, has_running_app(model, view), strings);
             let mut content = tab_content(model, view, control, active, why.is_some());
             content.notice = why.or(content.notice);
-            drawing = content.drawing.take();
+            let own = content.drawing.take();
+            drawing = own.or_else(|| still_drawing(model, view, profiles.as_ref()));
             // The banners belong to no device.
             on_panel.push(content.options().key((&device.ids, "tab")));
         }
@@ -349,6 +352,40 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     }
 }
 
+/// Returns the light that the keyboard `view` stores, as its page shows it.
+fn stored_state<'a>(model: &'a Model, view: &DeviceView) -> StoredState<'a> {
+    let layout = stored_light_page::key_colors_layout(view);
+    StoredState {
+        light: shown_stored_light(model, view),
+        last_color: last_static_color(model, view.key),
+        keys: layout.map(|layout| KeysState {
+            layout,
+            colors: shown_keys(model, view),
+            selection: &model.selection,
+            shown: model.lights_view,
+        }),
+    }
+}
+
+/// Returns the drawing beside a tab of `view` that hands over none of its own: the lights of the
+/// device, standing still, on which nothing can be picked. `None` for a device whose layout is
+/// not known, on every tab.
+fn still_drawing(
+    model: &Model,
+    view: &DeviceView,
+    profiles: Option<&ControlProfiles>,
+) -> Option<Drawing> {
+    let layout = view.layout?;
+    let frame = if let Some(effects) = stored_light_page::stored_effects(view) {
+        stored_light_page::still_frame(layout, effects, &stored_state(model, view))
+    } else {
+        let control = profiles.map(ControlProfiles::current);
+        keyboard_page::still_frame(layout, shown_lighting(model, view), control.as_ref())
+    };
+    let map = lights_map(layout, frame.as_ref(), &BTreeSet::new(), model.strings());
+    Some(plain_drawing(map))
+}
+
 /// Returns what the tab `active` of `view` hands over. `has_notice` says whether something
 /// stands above its groups already.
 fn tab_content(
@@ -368,17 +405,7 @@ fn tab_content(
         }
         DeviceTab::Lighting => {
             if let Some(effects) = stored_light_page::stored_effects(view) {
-                let layout = stored_light_page::key_colors_layout(view);
-                let state = StoredState {
-                    light: shown_stored_light(model, view),
-                    last_color: last_static_color(model, view.key),
-                    keys: layout.map(|layout| KeysState {
-                        layout,
-                        colors: shown_keys(model, view),
-                        selection: &model.selection,
-                        shown: model.lights_view,
-                    }),
-                };
+                let state = stored_state(model, view);
                 return stored_light_page::stored_light_tab(
                     view, effects, &state, keyboard, strings,
                 );

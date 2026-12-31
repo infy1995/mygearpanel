@@ -27,6 +27,7 @@ head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
 | notice | `device_page::notice`, else the `notice` of the `TabContent` |
+| drawing | the `drawing` of the `TabContent`; without one, the still lights of a keyboard (`device_page::still_drawing`) |
 | groups | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
 
 A tab builds no head, no tabs and no page margins.
@@ -67,7 +68,8 @@ setting of a part that has a tab goes on that tab: then follow
    `crates/mygearpanel-i18n/src/pl.rs`).
 3. Write the function that returns its `TabContent` in the module of its kind,
    like `mouse_page::buttons_tab`, and call it from `tab_content` in
-   `device_page.rs`. A group for what the device does not support is left out.
+   `device_page.rs`. It hands over a `drawing` only when its options are about one.
+   A group for what the device does not support is left out.
    Build its groups as in [New setting](#new-setting-on-a-tab).
 4. Update what counts or numbers the tabs:
    - `TABS` in `crates/mygearpanel-app/tests/pages/layout.rs`,
@@ -158,9 +160,9 @@ inside is in its doc comment.
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `device_tab.rs` |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the title | `headset_page.rs` |
 | an action | `Button`: one filled primary per group at most, the others secondary | `restore_card.rs` |
-| parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place | `keyboard_page.rs`, `keys_page.rs` |
+| parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). A text that comes and goes stands last, with room for the longest one | `keyboard_page.rs`, `keys_page.rs` |
 | actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `Glyph::MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`). An item that asks has its question in the menu (`Menu::question`), the one place where the confirming button may lie where the item was | `profile_menu.rs` |
-| a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It takes every letter; Escape or its cross empties it | `effects_box.rs` |
+| a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It takes every letter; Escape or its cross empties it. In an `Element::wrapping_row` with `Length::Fill` it takes the rest of its line, and goes to the next one where it would get narrower than 120 | `effects_box.rs` |
 | the explanation of a group or a tile | `HelpButton`, with `Group::help` (`with_help`) or `Tile::help` | `effects_box.rs`, `setting_rows.rs`, `keyboard_page.rs` |
 | what a choice costs, under its control | `warning`: one line with an icon, only while it applies | `setting_rows.rs`, `device_tab.rs` |
 | what kind of thing something is, where a picture helps to find it | `Tiles`: the glyph or a small drawing (`Tile::map`) over a short name; `Tile::spans` for choices that differ in what happens one thing after another. `Tile::help` explains a tile: an "i", or a sign that tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound); all tiles of a group have one or none. | `effects_box.rs`, `snap_tap_page.rs` |
@@ -170,7 +172,7 @@ inside is in its doc comment.
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag | `color_card.rs` |
 | an exact color as its code, #rrggbb | `HexField` | `color_card.rs` |
 | several colors that pass into each other | `GradientBar`: the blend with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color, and the rows below change it. For keys: `KeysCard`, one color or a blend, with ready themes and directions; a theme or a direction is marked only while the keys show it | `blend_card.rs` |
-| colors of single keys | `PickingCard`, `views_head`, `picked_head_end`, `common_color`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for its view in `stored_light_tab`. `KeysCard` colors the picked keys: one color or a blend | `part_colors.rs`, `blend_card.rs`, `stored_light_page.rs`, `crates/mygearpanel-core/src/device.rs` |
+| colors of single keys | `Picking` (the drawing, the buttons and the groups of keys), `views_head`, `purpose_text`, `common_color`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for its view in `stored_light_tab`. `KeysCard` colors the picked keys: one color or a blend | `part_colors.rs`, `blend_card.rs`, `stored_light_page.rs`, `crates/mygearpanel-core/src/device.rs` |
 | light, colors and effects of a keyboard | `lighting_tab`; for effects that the device stores itself `stored_light_tab`, listed in `StoredEffects` | `keyboard_page.rs`, `stored_light_page.rs` |
 | picking parts of a drawing, such as keys | `PartMap`: a click, a dragged frame or the arrow keys pick. A part under the mouse shows it, and is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do. `PartMap::body` puts the parts on the dark body of the device; `MapPart::shorter` says what stands on a key that is too small for its label, `MapPart::titled` the name that shows under the mouse | `keyboard_page.rs`, `programmed_keys.rs` |
 | a drawing of the keys | `KeyboardLayout` and `FullSizeKeys`, shown by `keyboard_map` | `keyboard_page.rs`, `crates/mygearpanel-core/src/keyboard/full_size.rs` |

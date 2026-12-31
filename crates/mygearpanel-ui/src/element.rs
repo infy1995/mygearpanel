@@ -760,7 +760,8 @@ impl<Msg> Element<Msg> {
     }
 
     /// Creates a row that goes on in a next line where the room ends: children from
-    /// left to right, each as wide as it is by itself and in the middle of its line.
+    /// left to right, each as wide as it is by itself and in the middle of its line. One whose
+    /// width is [`Length::Fill`] also takes what the others leave of its line.
     /// [`Element::spacing`] is the gap between the children and between the lines.
     /// The order of the children stays the same, so the keyboard focus outlives the
     /// change.
@@ -2923,6 +2924,7 @@ impl<Msg> Stack<Msg> {
         for line in lines {
             let mut x = inner.x;
             let count = line.children.len();
+            let mut left = (inner.width - line.size.width).max(0.0);
             // The sizes come first, so no child of the next line is taken.
             for (at, (mut size, child)) in
                 line.children.into_iter().zip(children.by_ref()).enumerate()
@@ -2933,6 +2935,11 @@ impl<Msg> Stack<Msg> {
                         draw.show_ends(starts, ends);
                     }
                     size.width += room * f32::from(u8::from(starts) + u8::from(ends));
+                }
+                if child.width == Length::Fill {
+                    let width = child.limited(size.width + left, theme).max(size.width);
+                    left -= width - size.width;
+                    size.width = width;
                 }
                 let top = y + (line.size.height - size.height) / 2.0;
                 let rect = Rect::from_origin_size(Point::new(x, top), size);
@@ -3784,6 +3791,23 @@ mod tests {
             [(0.0, 0.0), (0.0, 10.0 + gap), (0.0, 30.0 + 2.0 * gap)]
         );
         assert_eq!(widths(35.0), [30.0, 35.0, 35.0]);
+    }
+
+    #[test]
+    fn child_that_fills_takes_the_rest_of_its_line_up_to_its_greatest_width() {
+        let gap = Theme::dark().spacing.s;
+        let widths = |width| {
+            let field = block(50.0, 10.0).width(Length::Fill);
+            let field = field.max_width_from_theme(|_| 90.0);
+            let row = Element::wrapping_row(vec![block(100.0, 10.0), field]);
+            let row = laid_out(row.spacing(Space::S), Size::new(width, 100.0));
+            let rect = row.children()[1].rect();
+            (rect.y > 0.0, rect.width)
+        };
+        assert_eq!(widths(150.0 + gap), (false, 50.0));
+        assert_eq!(widths(170.0 + gap), (false, 70.0));
+        assert_eq!(widths(300.0), (false, 90.0));
+        assert_eq!(widths(149.0 + gap), (true, 90.0));
     }
 
     #[test]

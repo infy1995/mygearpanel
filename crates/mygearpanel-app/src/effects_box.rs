@@ -4,7 +4,7 @@
 
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Button, Choices, Icon, IconTone, TextField, Tile, TileMap, Tiles};
-use mygearpanel_ui::{Align, Element, Glyph, Length, Space, Typing};
+use mygearpanel_ui::{Element, Glyph, Length, Space, Typing};
 
 use crate::app::Msg;
 use crate::search::finds;
@@ -215,7 +215,8 @@ impl EffectsBox<'_> {
         Element::from(tiles).key(self.strings.effect)
     }
 
-    /// Returns the row with the filter by `groups` and the search.
+    /// Returns the row with the filter by `groups` and the search, which goes below the filter
+    /// where it has too little room beside it.
     fn filter_row(&self, groups: &[EffectGroup]) -> Element<Msg> {
         let strings = self.strings;
         let options = groups
@@ -236,9 +237,8 @@ impl EffectsBox<'_> {
         let search = Element::from(search.sign(Glyph::SEARCH))
             .width(Length::Fill)
             .max_width_from_theme(|_| SEARCH_WIDTH);
-        Element::row(vec![choices.into(), search])
+        Element::wrapping_row(vec![choices.into(), search])
             .spacing(Space::M)
-            .align(Align::Center)
             .key("effect filter")
     }
 }

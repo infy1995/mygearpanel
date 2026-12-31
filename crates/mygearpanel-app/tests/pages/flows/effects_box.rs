@@ -341,3 +341,22 @@ fn filter_works_while_the_keyboard_is_away() {
 
     assert!((1..all).contains(&shown(&app).len()));
 }
+
+#[test]
+fn search_has_room_for_a_word_in_every_window() {
+    for size in WINDOWS {
+        for language in Language::ALL {
+            for mut app in apps(size) {
+                app.worker(Msg::SetLanguage(language));
+                let search = |app: &TestApp| app.clickables(app.strings().effects_search)[0].0;
+                let id = search(&app);
+                let place = |app: &TestApp| app.program.root().find(id).unwrap().rect();
+                let before = place(&app);
+                assert!(before.width >= 120.0, "{size:?}, {language:?}: {before:?}");
+
+                app.worker(Msg::Effects(EffectsMsg::Type(Typing::Character('a'))));
+                assert_eq!(place(&app), before, "{size:?}, {language:?}: typed in");
+            }
+        }
+    }
+}

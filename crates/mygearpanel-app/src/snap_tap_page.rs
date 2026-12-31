@@ -1,8 +1,9 @@
 //! The tab "Snap Tap": the pairs of keys that a keyboard stores, of which not both work.
 //!
 //! One card shows one pair: a scene of its two keys, which follows the keyboard and plays
-//! an example of a choice, and the choices. The drawing of the keyboard is there only
-//! while a new pair is chosen. Only a choice there is sent to the keyboard.
+//! an example of a choice, and the choices. The drawing of the keyboard shows
+//! which keys are in a pair, and the pair in view; a new one is picked on it. Only a choice on
+//! the card is sent to the keyboard.
 
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use crate::key_names::{
     arrow_of, full_name, is_on_number_pad, is_typing_key, key_part, name_after,
 };
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
+    Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
 };
 use crate::pair_pick::{NewPair, PairPick, PairsMsg, PickedKeys, ShownPair, ShownPairs};
 use crate::scan_codes::scan_code_of;
@@ -119,7 +120,7 @@ pub(crate) fn snap_tap_tab(
     });
     TabContent {
         notice,
-        drawing: None,
+        drawing: page.as_ref().map(PairsPage::drawing),
         groups: cards,
         replay,
     }
@@ -238,8 +239,7 @@ impl PairsPage<'_> {
         self.can_change && self.pairs.is_some()
     }
 
-    /// Returns the card. The drawing of the keys is there only while a new pair is
-    /// chosen.
+    /// Returns the card.
     fn card(&self) -> Element<Msg> {
         // Not the title of the group: the sign of the switch stands at its end.
         let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
@@ -258,7 +258,6 @@ impl PairsPage<'_> {
         if let Some(new) = self.pick.new_pair() {
             return card
                 .child(self.head(pairs, None))
-                .child(self.drawing(pairs, new))
                 .child(self.choosing(pairs, new))
                 .into();
         }
@@ -414,26 +413,35 @@ impl PairsPage<'_> {
         .into()
     }
 
-    /// Returns the drawing of the keys for a `new` pair, with a dot on those in a pair.
-    fn drawing(&self, pairs: &ShownPairs, new: NewPair) -> Element<Msg> {
+    /// Returns the drawing of the keys, with a dot on those in a pair and those of the pair in
+    /// view filled. Keys are picked on it only for a new pair.
+    fn drawing(&self) -> Drawing {
+        let new = self.pick.new_pair();
+        let shown = self.pairs.and_then(|pairs| self.pick.shown_in(pairs));
+        let is_shown = |key| match new {
+            Some(new) => new.has(key),
+            None => shown.is_some_and(|pair| pair.keys.contains(&key)),
+        };
+        let is_in_pair = |key| self.pairs.is_some_and(|pairs| pairs.with(key).is_some());
         let parts = key_parts(self.layout).map(|part| {
             map_part(self.layout, part, self.strings)
-                .marked(pairs.with(part.id).is_some())
-                .selected(new.has(part.id))
+                .marked(is_in_pair(part.id))
+                .selected(is_shown(part.id))
         });
         let map = PickingMap {
             map: keyboard_map(self.layout, parts.collect()),
             cursor: self.pick.cursor(),
             // Escape gives up choosing.
             has_pick: true,
-            enabled: self.is_enabled(),
+            enabled: new.is_some() && self.is_enabled(),
         };
-        let map = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
-        match new.keys {
+        let (map, proportion) = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
+        let map = match new.map(|new| new.keys) {
             // The scene asks to hold them.
-            PickedKeys::Pair(keys) => map.ignores_keys(self.scan_codes(keys)),
-            PickedKeys::None | PickedKeys::One(_) => map,
-        }
+            Some(PickedKeys::Pair(keys)) => map.ignores_keys(self.scan_codes(keys)),
+            _ => map,
+        };
+        (map, proportion)
     }
 
     /// Returns what to do next for a `new` pair, or why the last click picked nothing,
@@ -443,18 +451,19 @@ impl PairsPage<'_> {
         let name = |text: String| Label::new(text).role(TextRole::SectionTitle).into();
         let line = match (new.refused, new.keys) {
             (Some(key), _) => {
-                let mut line = vec![muted(&self.reason(key, pairs))];
-                line.extend(self.way_to_key(key, pairs));
-                line
+                // It goes on in a next line beside the button.
+                let reason = muted(&self.reason(key, pairs)).width(Length::Fill);
+                let line = std::iter::once(reason).chain(self.way_to_key(key, pairs));
+                titled_row(line.collect())
             }
-            (None, PickedKeys::None) => vec![muted(strings.pick_two_keys)],
+            (None, PickedKeys::None) => centered(vec![muted(strings.pick_two_keys)]),
             (None, PickedKeys::One(key)) => {
-                vec![name(self.name(key)), muted(strings.pick_second_key)]
+                centered(vec![name(self.name(key)), muted(strings.pick_second_key)])
             }
-            (None, PickedKeys::Pair(keys)) => vec![name(self.pair_name(keys))],
+            (None, PickedKeys::Pair(keys)) => centered(vec![name(self.pair_name(keys))]),
         };
         // The line with a button is the tallest.
-        let line = centered(line).room_for(vec![Button::secondary(strings.open_keys).into()]);
+        let line = line.room_for(vec![Button::secondary(strings.open_keys).into()]);
         let mut rows = vec![line];
         if let PickedKeys::Pair(keys) = new.keys {
             rows.extend([self.pair(keys, None), warning(strings.pair_warning)]);

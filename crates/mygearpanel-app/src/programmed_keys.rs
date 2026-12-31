@@ -28,8 +28,8 @@ use crate::work_names::{
     MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name,
 };
 
-/// How many media keys stand in one row: their signs need room.
-const MEDIA_COLUMNS: usize = 3;
+/// How many media keys, whose signs need room, or functions with long names stand in one row.
+const WIDE_COLUMNS: usize = 3;
 /// How many of the other options stand in one row.
 const COLUMNS: usize = 4;
 
@@ -376,7 +376,7 @@ impl ProgrammedKeys<'_> {
                     let icon = Some(media_icon(key));
                     (KeyWork::Media(key), media_name(key, self.strings), icon)
                 });
-                vec![self.options(works, part, media, MEDIA_COLUMNS)]
+                vec![self.options(works, part, media, WIDE_COLUMNS)]
             }
             Some(ActionKind::Mouse) => {
                 let mouse = MouseAction::ALL
@@ -388,7 +388,7 @@ impl ProgrammedKeys<'_> {
                 let functions = self.spec.functions.iter();
                 let functions = functions
                     .map(|&it| (KeyWork::Keyboard(it), function_name(it, self.strings), None));
-                vec![self.options(works, part, functions, COLUMNS)]
+                vec![self.options(works, part, functions, WIDE_COLUMNS)]
             }
             Some(ActionKind::Usual | ActionKind::Nothing) | None => Vec::new(),
         };

@@ -29,12 +29,12 @@ fn frame(root: &Element<Msg>) -> Option<Frame> {
 }
 
 /// Returns every tab of every sample device, by the name of the sample and the tab.
-fn device_pages() -> impl Iterator<Item = (String, Model)> {
+pub(super) fn device_pages() -> impl Iterator<Item = (String, Model)> {
     let pages = sample_pages(Language::Polish).into_iter();
     pages.filter(|(_, model)| model.page == Page::Main)
 }
 
-fn shown_in(model: Model, window: Size) -> Program<Model, Msg> {
+pub(super) fn shown_in(model: Model, window: Size) -> Program<Model, Msg> {
     let update = |model: &mut Model, msg| drop(app::update(model, msg));
     let mut program = Program::new(model, update, app::view, Theme::dark());
     program.resize(window, &mut RecordingCanvas::new());
@@ -45,7 +45,8 @@ fn shown_in(model: Model, window: Size) -> Program<Model, Msg> {
 fn page_without_a_drawing_is_one_panel_at_one_place_that_ends_with_the_window() {
     let theme = Theme::dark();
     let (bar, inset) = (theme.metrics.sidebar_width, theme.spacing.m);
-    for (name, model) in device_pages() {
+    let without = |(_, model): &(String, Model)| model.device_views[0].layout.is_none();
+    for (name, model) in device_pages().filter(without) {
         let mut program = shown_in(model, WINDOW_SIZE);
         for window in WINDOWS {
             program.resize(window, &mut RecordingCanvas::new());
@@ -101,12 +102,7 @@ fn wider_panel_never_makes_a_page_longer() {
         let options = program.root().regions().pop().expect("the options scroll");
         let content = options.children().last().expect("what the tab shows");
         let groups = content.children().last().expect("its groups");
-        // A drawing of the whole keyboard grows with the width, on purpose.
-        let groups = groups
-            .children()
-            .iter()
-            .filter(|it| !has_drawing(it, &theme));
-        for (index, group) in groups.enumerate() {
+        for (index, group) in groups.children().iter().enumerate() {
             let mut before = f32::INFINITY;
             for width in (396..=1144_u16).step_by(4) {
                 let room = Size::new(f32::from(width), f32::INFINITY);
@@ -121,17 +117,6 @@ fn wider_panel_never_makes_a_page_longer() {
             }
         }
     }
-}
-
-/// Returns whether `group` shows the drawing of a whole device.
-fn has_drawing(group: &Element<Msg>, theme: &Theme) -> bool {
-    let mut canvas = RecordingCanvas::new();
-    group.paint(&mut canvas, theme, &Interaction::default());
-    let ground = Fill::Solid(theme.colors.drawing_ground);
-    canvas.calls().iter().any(|call| {
-        matches!(call, DrawCall::FillRect { rect, fill, .. }
-            if *fill == ground && rect.width > theme.metrics.drawing_min_width)
-    })
 }
 
 /// Returns every state of the settings page.

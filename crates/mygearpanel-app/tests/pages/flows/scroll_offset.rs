@@ -144,8 +144,7 @@ fn tab_that_appears_before_the_open_one_keeps_the_offset() {
     };
     let mut app = TestApp::new(keyboard(LIGHTS_ALONE));
     // So low that the tab "Device" does not fit.
-    let window = Size::new(WINDOW_MIN_SIZE.width, 300.0);
-    app.program.resize(window, &mut app.canvas);
+    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
     app.click(app.strings().device);
     let tab = app.model().selected_tab;
     wheel(&mut app, -1.0);
@@ -172,4 +171,22 @@ fn page_of_another_device_begins_at_its_top_when_the_open_one_goes_away() {
     assert_eq!(scrolls(&app)[1], 0.0);
     wheel(&mut app, -100.0);
     assert!(scrolls(&app)[1] > 0.0, "it could be scrolled too");
+}
+
+#[test]
+fn keys_picked_for_their_colors_keep_the_offset() {
+    for state in [
+        SampleState::KeyboardControlled,
+        SampleState::KeyboardLightKeys,
+    ] {
+        let mut app = small(state);
+        wheel(&mut app, -2.0);
+        let before = scrolls(&app);
+        assert!(before[1] > 0.0, "{state:?}");
+
+        for key in ["Q", "E", "Tab"] {
+            app.click(key);
+            assert_eq!(scrolls(&app), before, "{state:?}, {key}");
+        }
+    }
 }

@@ -58,6 +58,7 @@ mod battery;
 mod blend;
 mod colors;
 mod debounce;
+mod drawing;
 mod effects_box;
 mod firmware;
 mod frame;
@@ -1630,7 +1631,9 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     assert!(!config(&app).enabled);
     app.click(strings.keys);
     assert!(app.shows(strings.keyboard_in_control));
-    assert!(!app.shows("Esc"));
+    // The drawing is only looked at.
+    assert!(app.shows("Esc"));
+    assert_eq!(app.clickables("Esc"), []);
     app.effects();
 
     app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Enabled(true)));
@@ -1682,7 +1685,7 @@ fn effect_names(strings: &Strings) -> [&'static str; 16] {
 }
 
 #[test]
-fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
+fn keyboard_effect_and_its_options_are_chosen_and_nothing_above_them_moves() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
@@ -1713,8 +1716,6 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     let places = |app: &TestApp| names.map(|name| app.clickables(name)[0].1);
     let before = places(&app);
     let edge = app.clickables(strings.edge_like_keys)[0].1;
-    let end = |app: &TestApp| app.page_height();
-    let height = end(&app);
 
     // Which options each effect has: speed, direction and colors.
     for (kind, name, options) in [
@@ -1753,7 +1754,6 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         assert!(stays((now, edge)), "{kind:?}");
         let mut tiles = places(&app).into_iter().zip(before);
         assert!(tiles.all(stays), "{kind:?}");
-        assert_eq!(end(&app), height, "{kind:?}");
     }
 
     app.click(strings.speed_fast);
@@ -1781,9 +1781,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     assert_eq!(config(&app).effect.to_string(), text);
     assert_eq!(app.model().selection.parts().len(), 1);
 
-    // The colors need less room than the effects.
     app.worker(Msg::ShowLights(LightsView::Colors));
-    assert!(end(&app) < height);
     assert!(!app.shows(strings.effect_wave));
 }
 
@@ -1947,16 +1945,31 @@ fn sender(app: &TestApp, msg: &Msg) -> Rect {
     element.expect("the element is there").rect()
 }
 
-/// Turns the wheel over the page until all lighting effects are in view.
+/// Turns the wheel over the options until the last lighting effects are in view.
 fn scroll_to_effects(app: &mut TestApp) {
-    let last = Msg::ToggleHelp(HelpTopic::Effect(EffectKind::HeatMap));
+    scroll_to(
+        app,
+        &Msg::ToggleHelp(HelpTopic::Effect(EffectKind::HeatMap)),
+    );
+}
+
+/// Turns the wheel over the options until the element that sends `msg` is in view, with the
+/// name that stands below the sign of an effect.
+fn scroll_to(app: &mut TestApp, msg: &Msg) {
     let page = app.program.root().regions().pop().unwrap();
     let page = page.scroll_view().unwrap();
     app.event(InputEvent::PointerMoved(page.center()));
-    while sender(app, &last).bottom() + 40.0 > page.bottom() {
-        let before = sender(app, &last);
-        app.event(InputEvent::Wheel { notches: -1.0 });
-        assert_ne!(sender(app, &last), before, "the page ends");
+    loop {
+        let before = sender(app, msg);
+        let notches = if before.bottom() + 40.0 > page.bottom() {
+            -1.0
+        } else if before.y < page.y {
+            1.0
+        } else {
+            return;
+        };
+        app.event(InputEvent::Wheel { notches });
+        assert_ne!(sender(app, msg), before, "the page ends");
     }
 }
 
@@ -2118,6 +2131,7 @@ fn every_effect_has_a_whole_name_and_an_explanation_that_fits_the_window() {
             }
             let mut seen = Vec::new();
             for kind in EffectKind::ALL {
+                scroll_to(&mut app, &Msg::ToggleHelp(HelpTopic::Effect(kind)));
                 let sign = sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind)));
                 rest_at(&mut app, sign.center());
                 let popup = app.program.root().open_popup().unwrap().rect();
@@ -2702,12 +2716,12 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
         "the own colors stand still"
     );
 
-    for pick in ["W", strings.group_arrows] {
-        app.click(strings.effect);
-        assert!(app.program.next_picture().is_some());
-        app.click(pick);
-        assert!(app.shows(strings.deselect), "{pick}");
-    }
+    app.click(strings.effect);
+    assert!(app.program.next_picture().is_some());
+    // The groups belong to the colors.
+    assert!(!app.shows(strings.group_arrows));
+    app.click("W");
+    assert!(app.shows(strings.deselect) && app.shows(strings.group_arrows));
 }
 
 #[test]
@@ -2771,7 +2785,7 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
     let whole = strings.whole_keyboard;
-    let mixed = format!("{whole} · {}", strings.several_colors);
+    let mixed = strings.several_colors;
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     assert!(app.shows(whole));
 
@@ -2787,12 +2801,16 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     let shown = app.texts().into_iter().filter(|text| text == "W");
     assert_eq!(shown.count(), 2);
     app.click(strings.deselect);
-    assert!(app.shows(&mixed));
+    assert!(app.shows(mixed));
 
     // In its own control the keyboard shows neither colors nor a selection.
     app.click("W");
+    let lit = text_color(&app, "W");
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
-    assert!(!app.shows("W") && !app.shows(whole));
+    assert_ne!(text_color(&app, "W"), lit);
+    assert_eq!(text_color(&app, "W"), text_color(&app, "Q"));
+    assert_eq!(app.clickables("W"), []);
+    assert!(!app.shows(whole) && !app.shows(strings.deselect));
     assert!(app.shows(strings.keyboard_in_control));
 }
 
@@ -3415,7 +3433,6 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
 fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
     let mut app = TestApp::new(vec![apex_pro()]);
     let strings = app.strings();
-    let height = app.page_height();
     let purple = text_color(&app, "W");
 
     app.click(strings.lighting_onboard);
@@ -3423,7 +3440,6 @@ fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
     assert!(app.shows(strings.keyboard_in_control));
     assert!(!app.shows(strings.lighting_presets) && !shows_code(&app));
     assert_ne!(text_color(&app, "W"), purple);
-    assert_eq!(app.page_height(), height);
 
     app.click(strings.lighting_static);
     assert!(!app.shows(strings.keyboard_in_control));
@@ -3589,10 +3605,6 @@ fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
     app
 }
 
-/// How far the controls of the lights may reach out of a client area of 2560x1400 while the
-/// drawing of the keyboard still scrolls with them.
-const DRAWING_ON_PANEL: f32 = 28.0;
-
 #[test]
 fn keyboard_effects_have_four_columns_and_fit_in_a_client_area_of_2560x1400() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
@@ -3613,30 +3625,25 @@ fn keyboard_effects_have_four_columns_and_fit_in_a_client_area_of_2560x1400() {
         app.worker(effects_box::show_all(shows_all));
         let regions = app.program.root().regions();
         let over = regions.last().unwrap().scroll_limit().unwrap();
-        assert!(over <= DRAWING_ON_PANEL, "{size:?}: {over}");
+        assert_eq!(over, 0.0, "{size:?}");
     }
 }
 
 #[test]
-fn keyboard_lighting_keeps_its_height_with_every_effect_at_every_width() {
+fn keyboard_lighting_keeps_no_room_for_the_options_of_another_effect() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     for size in WINDOWS {
         let mut app = app_in(size, &keyboard, true);
         app.scroll_and_click(app.strings().effect);
-        let height = app.page_height();
-        for kind in EffectKind::ALL {
-            let effect = LightEffect {
-                kind,
-                ..LightEffect::default()
-            };
-            app.worker(Msg::ChangeControl(key, ControlChange::Effect(effect)));
-            assert_eq!(app.page_height(), height, "{kind:?}, {size:?}");
-        }
-        // The other views end below their last row.
-        for view in [LightsView::Colors, LightsView::Indicators] {
-            app.worker(Msg::ShowLights(view));
-            assert!(app.page_height() < height, "{view:?}, {size:?}");
+        let mut height = |kind| {
+            app.worker(choose_effect(key, kind));
+            app.page_height()
+        };
+        // Its speed, its direction and whether it has colors.
+        let wave = height(EffectKind::Wave);
+        for kind in [EffectKind::Static, EffectKind::Breathing] {
+            assert!(height(kind) < wave, "{kind:?}, {size:?}");
         }
     }
 }
@@ -3649,12 +3656,15 @@ fn window_that_gets_wider_keeps_the_picked_keys_and_the_focus_on_the_drawing() {
     app.click("W");
     app.focus_element(map);
     let picked = app.model().selection.clone();
-    for width in (1300..1420_u16).chain((1300..1420).rev()) {
-        let size = Size::new(f32::from(width), 784.0);
-        app.program.resize(size, &mut app.canvas);
+    // From above the options to beside them and back, in a high and in a low window.
+    for (height, widths) in [(784.0, 1440..1560_u16), (680.0, 1190..1270)] {
+        for width in widths.clone().chain(widths.rev()) {
+            let size = Size::new(f32::from(width), height);
+            app.program.resize(size, &mut app.canvas);
 
-        assert_eq!(app.model().selection, picked);
-        assert!(app.has_focus(app.clickables("W")[0].0), "{width}");
+            assert_eq!(app.model().selection, picked);
+            assert!(app.has_focus(app.clickables("W")[0].0), "{size:?}");
+        }
     }
 }
 
@@ -4496,7 +4506,7 @@ fn stored_light_shows_what_was_asked_until_the_keyboard_answers() {
 }
 
 #[test]
-fn stored_light_page_keeps_its_height_when_something_else_is_chosen() {
+fn stored_light_page_keeps_no_room_for_what_is_not_chosen() {
     for window in WINDOWS {
         for language in Language::ALL {
             let height = |light| {
@@ -4510,9 +4520,8 @@ fn stored_light_page_keeps_its_height_when_something_else_is_chosen() {
                 "on wave 100 3 right rainbow",
                 "on static 100 3 - ff0000",
                 "on color_cycle 100 3 - rainbow",
-                "off wave 100 3 right rainbow",
             ] {
-                assert_eq!(height(light), tallest, "{light}, {language:?}, {window:?}");
+                assert!(height(light) < tallest, "{light}, {language:?}, {window:?}");
             }
         }
     }

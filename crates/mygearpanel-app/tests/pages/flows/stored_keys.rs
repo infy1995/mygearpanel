@@ -201,11 +201,9 @@ fn picking_opens_the_colors_and_sends_nothing() {
     app.click(strings.deselect);
     assert!(app.shows(strings.whole_keyboard));
 
-    for pick in ["W", strings.group_function_keys] {
-        app.click(strings.effect);
-        app.click(pick);
-        assert!(shows_colors(&app), "{pick}");
-    }
+    app.click(strings.effect);
+    app.click("W");
+    assert!(shows_colors(&app));
     app.click(strings.effect);
     let (from, to) = (app.clickables("U")[0].1, app.clickables("K")[0].1);
     app.event(InputEvent::PointerMoved(from));
@@ -236,8 +234,8 @@ fn color_is_for_the_picked_keys_or_for_all() {
     click_color(&mut app, RED);
     assert_eq!(asked(&mut app), Some((all(WASD, RED), true)));
     app.click(strings.deselect);
-    let mixed = format!("{} · {}", strings.whole_keyboard, strings.several_colors);
-    assert!(app.shows(&mixed));
+    let mixed = strings.several_colors;
+    assert!(app.shows(mixed));
 }
 
 #[test]
@@ -940,4 +938,18 @@ fn refused_color_leaves_no_light_that_only_it_would_turn_on() {
     refuse(&mut app, red);
 
     assert!(app.shows(strings.turn_on));
+}
+
+#[test]
+fn colors_on_bluetooth_do_not_explain_how_to_pick_keys() {
+    let help = Msg::ToggleHelp(HelpTopic::KeyColors);
+    let has_help = |state| {
+        let mut app = app_in(WINDOW_SIZE, &devices_in(state)[0], false);
+        app.worker(Msg::ShowLights(LightsView::Colors));
+        let root = app.program.root();
+        let mut ids = root.clickable_ids().into_iter();
+        ids.any(|id| root.message(id) == Some(&help))
+    };
+    assert!(has_help(SampleState::KeyboardLight));
+    assert!(!has_help(SampleState::KeyboardLightBluetooth));
 }

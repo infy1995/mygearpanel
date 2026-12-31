@@ -193,7 +193,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `device_tabs.rs` alone decides which there are, from what the device declares) and one
     panel with the options, which alone scrolls. `device_page.rs` alone builds it, for every kind of
     device: the head, the tabs, the messages, one notice and the groups of options. A tab hands over a
-    `TabContent`: its groups, its drawing if it has one, what it plays once and what it alone has to say;
+    `TabContent`: its groups, its drawing if its options are about one, what it plays once and what it
+    alone has to say. Beside every other tab of a keyboard stand its still lights;
     `device_page::notice` says why the settings cannot be changed; its message then stands in
     place of the tab's own.
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
@@ -601,8 +602,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   also while it types (`ComputerControl::watch_releases`). A change made by anything
   else, such as another keyboard or program, is noticed with the next such event. The
   states go to the page whose keyboard is shown (`Msg::IndicatorsChanged`), whoever has
-  the keyboard focus: they tell nothing of what is typed. The drawing shows them,
-  whichever controls are open below it; without the control all of them are off. They
+  the keyboard focus: they tell nothing of what is typed. The drawing of the tab
+  "Lighting" shows them, whichever controls are open; without the control all of them are off. They
   are never logged. The sign of life goes on as usual during an effect. A control that
   fails is tried twice more, then the user is told; the failures are forgotten after a
   sign of life, ten seconds of answered pictures or a new choice of the user. A key-up
@@ -793,8 +794,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - **Drawing of a keyboard:** `Device::keyboard_layout` says where the keys are,
   `DeviceView::control` whether MyGearPanel can run the keyboard
   (`Device::computer_control`). Only the second one brings profiles and the effects that
-  MyGearPanel computes; a layout alone brings a drawing that is only looked at. A
-  keyboard that computes its effects itself (`LightingCapabilities::stored`) gets another tab
+  MyGearPanel computes; a layout alone brings a drawing that is only looked at. It is on every
+  tab, but moves only on "Lighting": the others get the same pictures of `light_preview.rs`
+  at one fixed time (`still_lights`, `still_stored_lights`), so no light follows what the user
+  types. A keyboard that computes its effects itself (`LightingCapabilities::stored`) gets another tab
   "Lighting" (`stored_light_page.rs`). It does not tell what its keys show, so the
   drawing moves by our own pictures of these effects (`effects/stored.rs`, pure: the layout,
   the light and the time give a picture), always with sample keys for those that follow the

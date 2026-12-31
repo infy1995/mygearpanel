@@ -71,10 +71,11 @@ fn colors_of(app: &TestApp, gradient: &Gradient, picked: &[u8]) -> BTreeMap<Part
 /// Returns the colors of the names on the drawing.
 fn drawn(app: &TestApp) -> Vec<Color> {
     let painted = app.painted();
-    // The buttons for the groups are below it.
-    let below = app.clickables("WASD")[0].1.y;
+    // It stands beside the options.
+    let page = app.program.root().children().last().expect("the page");
+    let drawing = page.children()[1].rect();
     let keys = painted.calls().iter().filter_map(|call| match call {
-        DrawCall::Text { rect, style, .. } if rect.bottom() < below => Some(style.color),
+        DrawCall::Text { rect, style, .. } if drawing.contains(rect.center()) => Some(style.color),
         _ => None,
     });
     keys.collect()

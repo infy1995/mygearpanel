@@ -18,9 +18,9 @@ use crate::color_card::{ColorCard, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
-use crate::part_colors::{color_spread, picked_head_end};
+use crate::part_colors::{color_spread, purpose_text};
 use crate::selection::StepsOf;
-use crate::setting_rows::{HeldKey, muted, named_row, titled_row};
+use crate::setting_rows::{HeldKey, named_row, titled_row};
 use crate::stored_light_page::key_colors_layout;
 
 /// How many columns and rows of colors a small picture of a blend has. Both are odd, so one
@@ -289,20 +289,19 @@ impl<'a> KeysCard<'a> {
         Some(parts.map(|part| (part, color)).collect())
     }
 
-    /// Returns what stands at the end of the first line of the card: what the colors are for,
-    /// or what the user is asked for.
-    pub fn head_end(
+    /// Returns what the colors are for, or what the user is asked for.
+    pub fn purpose(
         &self,
         layout: &KeyboardLayout,
         has_several_colors: bool,
         strings: &Strings,
-    ) -> Vec<Element<Msg>> {
+    ) -> String {
         if self.one_color.from_key == Some(true) {
-            return vec![muted(strings.take_color_hint)];
+            return strings.take_color_hint.to_owned();
         }
         let picked = self.one_color.target.place.keys();
-        picked.map_or(Vec::new(), |picked| {
-            picked_head_end(layout, picked, has_several_colors, strings)
+        picked.map_or_else(String::new, |picked| {
+            purpose_text(layout, picked, has_several_colors, strings)
         })
     }
 
