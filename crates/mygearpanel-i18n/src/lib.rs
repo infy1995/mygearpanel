@@ -572,6 +572,7 @@ mod tests {
                 strings.theme_sunset,
                 strings.theme_forest,
                 strings.theme_lava,
+                strings.theme_own,
                 strings.direction_counterclockwise,
                 strings.direction_clockwise,
             ]

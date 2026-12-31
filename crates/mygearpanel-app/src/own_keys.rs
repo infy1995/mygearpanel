@@ -1,7 +1,9 @@
-//! Which keys have a color of their own, told from the colors that a keyboard shows.
+//! Which keys have a color of their own.
 //!
-//! Nothing about it is stored, so it is right also after Fn or another program changed the
-//! colors.
+//! The app remembers how the user filled the whole keyboard last ([`LastFills`]), until it is
+//! closed or the keyboard reports colors that nobody asked for, such as after Fn or another
+//! program changed them, or refuses some. Without it, it is told from the colors that the
+//! keyboard shows ([`whole_fill`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +13,7 @@ use crate::app::{self, Model};
 use crate::color_picker::{ColorPlace, ColorTarget};
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::part_colors::color_spread;
+use crate::settings_store::DeviceKey;
 use crate::stored_light_page::key_colors_layout;
 
 /// What a keyboard is filled with below the keys with a color of their own.
@@ -40,31 +43,105 @@ impl WholeFill {
         }
     }
 
+    /// Returns the colors that the base has on all parts of `layout`; none without a base.
+    fn base_colors(&self, layout: &KeyboardLayout) -> BTreeMap<PartId, RgbColor> {
+        match &self.base {
+            Some(BaseFill::One(color)) => layout.parts().map(|part| (part.id, *color)).collect(),
+            Some(BaseFill::Blend(gradient)) => gradient.colors(layout, &BTreeSet::new()),
+            None => BTreeMap::new(),
+        }
+    }
+
     /// Returns the colors that the base has at the place of the own keys on `layout`.
     pub fn colors_below(&self, layout: &KeyboardLayout) -> BTreeMap<PartId, RgbColor> {
-        let blend = self.blend();
-        let blend = blend.map(|gradient| gradient.colors(layout, &BTreeSet::new()));
-        let color = |part| match &self.base {
-            Some(BaseFill::One(color)) => Some(*color),
-            _ => blend.as_ref()?.get(&part).copied(),
-        };
-        let own = self.own.iter();
-        own.filter_map(|&part| Some((part, color(part)?))).collect()
+        let mut colors = self.base_colors(layout);
+        colors.retain(|part, _| self.own.contains(part));
+        colors
+    }
+
+    /// Returns this fill with every part that differs from it as an own one too; `None` if no
+    /// part beside the own ones shows it any more.
+    fn still_shown(
+        &self,
+        layout: &KeyboardLayout,
+        color_of: impl Fn(PartId) -> RgbColor,
+    ) -> Option<Self> {
+        let base = self.base_colors(layout);
+        let differs = base
+            .iter()
+            .filter(|&(&part, &color)| color_of(part) != color);
+        let mut own = self.own.clone();
+        own.extend(differs.map(|(&part, _)| part));
+        (own.len() < base.len()).then(|| Self {
+            base: self.base.clone(),
+            own,
+        })
     }
 }
 
-/// Returns how a keyboard with `layout` is filled; `color_of` tells the color of one part.
+/// How the user filled whole keyboards last. Of the own keys it needs only those that may have
+/// the color of the base.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LastFills(BTreeMap<FillPlace, WholeFill>);
+
+/// A keyboard and the number of its profile, 0 if it stores its colors itself.
+pub(crate) type FillPlace = (DeviceKey, usize);
+
+impl LastFills {
+    /// Returns the fill at `place`.
+    pub(crate) fn get(&self, place: FillPlace) -> Option<&WholeFill> {
+        self.0.get(&place)
+    }
+
+    /// Remembers `fill` at `place`, or nothing if it has no base.
+    pub(crate) fn set(&mut self, place: FillPlace, fill: Option<WholeFill>) {
+        match fill.filter(|fill| fill.base.is_some()) {
+            Some(fill) => self.0.insert(place, fill),
+            None => self.0.remove(&place),
+        };
+    }
+
+    /// Forgets all fills of the keyboard `device`.
+    pub(crate) fn forget(&mut self, device: DeviceKey) {
+        self.0.retain(|&(key, _), _| key != device);
+    }
+}
+
+/// Returns the keyboard and the profile that the keys of `target` belong to.
+pub(crate) fn place_of(target: &ColorTarget) -> FillPlace {
+    let profile = match target.place.over_keys() {
+        ColorPlace::Parts(profile, _) => *profile,
+        _ => 0,
+    };
+    (target.device, profile)
+}
+
+/// Returns how a keyboard with `layout` is filled: like `last` while that still shows, else as
+/// [`whole_fill`] tells.
+pub(crate) fn shown_fill(
+    last: Option<&WholeFill>,
+    layout: &KeyboardLayout,
+    blends: &[&Gradient],
+    color_of: impl Fn(PartId) -> RgbColor,
+) -> WholeFill {
+    let last = last.and_then(|last| last.still_shown(layout, &color_of));
+    last.unwrap_or_else(|| whole_fill(layout, blends, color_of))
+}
+
+/// Tells from the colors alone how a keyboard with `layout` is filled; `color_of` tells the
+/// color of one part.
 ///
 /// The base is the blend that most parts show, if at least a quarter of them do: one of
 /// `blends`, the one used last first, or a theme. Else it is the one color that at least half
-/// of the parts have. The limits of this:
+/// of the parts have. The limits of this, which hold only while none of [`LastFills`] counts:
 ///
 /// - A key in the color of the base is no own key. If all keys turn red while W is red, W
 ///   belongs to the fill from then on.
 /// - Of a blue keyboard on which more than half of the keys were painted red, red is the base
 ///   and the blue keys are the own ones.
-/// - A blend of the user that another one replaced in `blends` is not recognized.
-pub(crate) fn whole_fill(
+/// - A blend of the user that another one replaced in `blends`, or that is there in another
+///   direction, is not recognized.
+fn whole_fill(
     layout: &KeyboardLayout,
     blends: &[&Gradient],
     color_of: impl Fn(PartId) -> RgbColor,
@@ -101,22 +178,57 @@ pub(crate) fn whole_fill(
         })
 }
 
+/// Returns the blends to look for beside the themes: the one used `last`, then the `own` one.
+pub(crate) fn blends_of_user<'a>(
+    last: &'a Gradient,
+    own: Option<&'a Gradient>,
+) -> Vec<&'a Gradient> {
+    std::iter::once(last).chain(own).collect()
+}
+
 /// Returns how the whole keyboard of `target` is filled; `None` while keys are picked, or
 /// while nobody knows the colors.
 pub(crate) fn whole_fill_of(model: &Model, target: &ColorTarget) -> Option<WholeFill> {
-    let place = target.place.over_keys();
-    if !place.keys()?.is_empty() {
-        return None;
-    }
+    let is_whole = target.place.over_keys().keys()?.is_empty();
+    is_whole.then(|| fill_below(model, target))?
+}
+
+/// Returns how the whole keyboard of `target` is filled, also while keys are picked; `None`
+/// while nobody knows the colors.
+fn fill_below(model: &Model, target: &ColorTarget) -> Option<WholeFill> {
+    let last = model.last_fills.get(place_of(target));
     let layout = layout_of(model, target)?;
-    let blends = [&model.preferences.gradient];
-    if matches!(place, ColorPlace::StoredKeys(_)) {
+    let preferences = &model.preferences;
+    let blends = blends_of_user(&preferences.gradient, preferences.own_gradient.as_ref());
+    if matches!(target.place.over_keys(), ColorPlace::StoredKeys(_)) {
         let mut views = model.device_views.iter();
         let keys = app::shown_keys(model, views.find(|view| view.key == target.device)?)?;
-        return Some(whole_fill(layout, &blends, |part| keys.color_of(part)));
+        return Some(shown_fill(last, layout, &blends, |part| {
+            keys.color_of(part)
+        }));
     }
-    let control = model.preferences.control_config(target.device);
-    Some(whole_fill(layout, &blends, |part| control.color_of(part)))
+    let control = preferences.control_config(target.device);
+    Some(shown_fill(last, layout, &blends, |part| {
+        control.color_of(part)
+    }))
+}
+
+/// Returns what to remember once the keys of `target` have `base`. Ask before they get it, and
+/// set it after: "Undo" keeps what was there before.
+pub(crate) fn fill_after(model: &Model, target: &ColorTarget, base: BaseFill) -> Option<WholeFill> {
+    let picked = target.place.over_keys().keys()?;
+    let mut fill = fill_below(model, target)?;
+    if picked.is_empty() {
+        fill.base = Some(base);
+    } else {
+        // Without those that only differ: the keyboard may refuse their colors.
+        let last = model.last_fills.get(place_of(target));
+        if let Some(last) = last.filter(|last| last.base == fill.base) {
+            fill.own.clone_from(&last.own);
+        }
+        fill.own.retain(|part| !picked.contains(part));
+    }
+    Some(fill)
 }
 
 /// Returns the keys that a color for `target` leaves as they are: with nothing picked those
@@ -298,6 +410,26 @@ mod tests {
             );
             let expected = filled(BaseFill::Blend(own.clone()), BTreeSet::new());
             assert_eq!(found(layout, &[&ocean(), &own], &colors), expected);
+        }
+    }
+
+    #[test]
+    fn remembered_fill_counts_while_a_key_beside_the_own_ones_shows_it() {
+        for layout in LAYOUTS {
+            let wasd = PartGroup::Wasd.parts(layout);
+            let remembered = filled(BaseFill::One(BLUE), wasd.clone());
+            let shown = |colors: &Colors| remembered.still_shown(layout, |part| colors[&part]);
+            let blue = plain(layout, BLUE);
+            assert_eq!(shown(&blue), Some(remembered.clone()), "own in its color");
+
+            let parts = parts(layout);
+            let last = *parts.iter().rfind(|part| !wasd.contains(part)).unwrap();
+            let others = parts.iter().copied().filter(|part| *part != last).collect();
+            let expected = filled(BaseFill::One(BLUE), BTreeSet::clone(&others));
+            assert_eq!(shown(&painted(blue.clone(), &others, RED)), Some(expected));
+
+            let only_wasd = painted(plain(layout, RED), &wasd, BLUE);
+            assert_eq!(shown(&only_wasd), None, "only own keys have it");
         }
     }
 

@@ -413,7 +413,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   it is not shown. With nothing picked, the place of the first says what a color is for, in
   two words, and never holds another button. Below them stand pictures of the keyboard in
   one color and in each theme, four in a row where each gets `blend_tile_width`, else three;
-  their names are never cut. A click fills the picked keys, or all, at once. Of a blend
+  their names are never cut. Last comes "Own", the last blend that the user made, once there
+  is one. A click fills the picked keys at once, or the whole keyboard: then the keys with a
+  color of their own keep it. Below the pictures always stands the button
+  "Clear own keys", off while there are none, while keys are picked and while the keyboard is
+  away. On a keyboard whose keys have nothing in common the words "Changes all keys" take its
+  place; nothing below it moves. The own keys are every key that differs from the last fill of
+  the whole keyboard, and those that a new fill only happens to match; the app remembers that
+  for each keyboard and profile. After a start of the app, after a change that the keyboard
+  refused, or when something else changed its colors, it is told from the colors alone
+  (`own_keys.rs`). Of a blend
   follows its direction, as four pictures without words. The bar with its colors stands above
   the field. The marked picture and the picker always agree: with nothing picked both follow
   what the keyboard shows, with several keys the picture chosen last, and one key always has

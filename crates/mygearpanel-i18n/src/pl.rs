@@ -796,6 +796,7 @@ pub(crate) const PL: Strings = Strings {
     theme_forest: "Las",
     theme_lava: "Lawa",
     theme_neon: "Neon",
+    theme_own: "Własne",
     direction_counterclockwise: "Przeciwnie do zegara",
     direction_clockwise: "Zgodnie z zegarem",
     effect_speed: "Szybkość",

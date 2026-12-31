@@ -58,6 +58,12 @@ impl PendingKeyColors {
         self.light = light.or(self.light);
     }
 
+    /// Tells whether one of the waiting changes gives `part` the `color`.
+    pub(crate) fn asks_for(&self, part: PartId, color: RgbColor) -> bool {
+        let mut requests = self.requests.iter();
+        requests.any(|request| request.colors.color(part) == Some(color))
+    }
+
     /// Drops the light: another one was chosen, or this one was refused.
     pub(crate) const fn drop_light(&mut self) {
         self.light = None;

@@ -438,6 +438,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     .into_iter()
     .chain(sleep_states(language))
     .chain(stored_light_states(language))
+    .chain(key_color_states(language))
     .chain(snap_tap_states(language))
     .chain(programmed_keys_states(language))
     .chain(last_color_states(language))
@@ -503,12 +504,6 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
             "keyboard-light-keys-blend",
             sample(SampleState::KeyboardLightKeysBlend),
         ),
-        ("keyboard-blend", sample(SampleState::KeyboardBlend)),
-        ("keyboard-own-keys", sample(SampleState::KeyboardOwnKeys)),
-        (
-            "keyboard-take-color",
-            sample(SampleState::KeyboardTakeColor),
-        ),
         (
             "keyboard-light-asleep",
             sample(SampleState::KeyboardLightAsleep),
@@ -548,6 +543,28 @@ fn stored_light_states(language: Language) -> Vec<(&'static str, Model)> {
     ]
 }
 
+/// Returns the states of the colors of single keys on a keyboard that MyGearPanel controls, by
+/// name.
+fn key_color_states(language: Language) -> Vec<(&'static str, Model)> {
+    let sample = |state| {
+        let first = Msg::DevicesChanged(devices_in(state));
+        let msgs = std::iter::once(first).chain(steps_in(state));
+        model(Page::Main, language, msgs)
+    };
+    vec![
+        ("keyboard-blend", sample(SampleState::KeyboardBlend)),
+        ("keyboard-own-keys", sample(SampleState::KeyboardOwnKeys)),
+        ("keyboard-own-blend", sample(SampleState::KeyboardOwnBlend)),
+        (
+            "keyboard-mixed-colors",
+            sample(SampleState::KeyboardMixedColors),
+        ),
+        (
+            "keyboard-take-color",
+            sample(SampleState::KeyboardTakeColor),
+        ),
+    ]
+}
 /// Returns the states of the pairs of keys and the debounce of a keyboard, by name.
 fn snap_tap_states(language: Language) -> Vec<(&'static str, Model)> {
     let shown = |view: DeviceView, msgs: Vec<Msg>| {

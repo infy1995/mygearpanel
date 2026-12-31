@@ -161,6 +161,9 @@ pub struct Selection {
     /// What the last change was if it was a step with a key: of what, and the parts
     /// colored, none for the whole keyboard.
     stepped: Option<(StepsOf, BTreeSet<PartId>)>,
+    /// The blend before own keys were cleared that had the color of the others already. The
+    /// next change of a color drops it.
+    pub(crate) before_clear: Option<UsedBlend>,
 }
 
 impl Selection {
@@ -179,7 +182,7 @@ impl Selection {
     /// Returns whether a color change can be taken back.
     #[must_use]
     pub const fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.before_clear.is_some() || !self.undo.is_empty()
     }
 
     /// Follows the user on the drawing of `layout`.
@@ -283,6 +286,7 @@ impl Selection {
 
     /// Tells whether a change of `parts` is one more step of the last one.
     fn goes_on(&mut self, parts: BTreeSet<PartId>, steps: Option<StepsOf>) -> bool {
+        self.before_clear = None;
         let stepped = steps.map(|steps| (steps, parts));
         let goes_on = stepped.is_some() && self.stepped == stepped;
         self.stepped = stepped;
@@ -348,6 +352,18 @@ impl Selection {
                 self.undo.insert(at, Undo::Stored(undoing.change));
                 self.go_on_from(at + 1, &undoing.replaced);
             }
+        }
+    }
+
+    /// Forgets how the whole keyboard was filled at every change.
+    pub(crate) fn forget_fills(&mut self) {
+        self.before_clear = None;
+        for undo in &mut self.undo {
+            let (Undo::Controlled { blend, .. } | Undo::Stored(StoredChange { blend, .. })) = undo;
+            blend.forget_fill();
+        }
+        for undoing in &mut self.undoing {
+            undoing.change.blend.forget_fill();
         }
     }
 
@@ -428,9 +444,10 @@ mod tests {
 
     use super::*;
     use crate::app::Model;
+    use crate::settings_store::DeviceKey;
 
     fn blend() -> UsedBlend {
-        UsedBlend::of(&Model::default())
+        UsedBlend::of(&Model::default(), DeviceKey::new(1, 2))
     }
 
     fn index_of(id: u8) -> usize {

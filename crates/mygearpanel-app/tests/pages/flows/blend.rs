@@ -11,7 +11,7 @@ use mygearpanel_app::selection::DrawingMsg;
 use mygearpanel_ui::canvas::FontWeight;
 use mygearpanel_ui::widget::{BarChange, MapPick, Picking};
 
-use super::colors::{field, point_on, press, release};
+use super::colors::{field, point_on, press, release, strip};
 use super::drawing::{place_of, text_place};
 use super::*;
 
@@ -74,6 +74,7 @@ fn pictures(app: &TestApp) -> Vec<(&'static str, Rect, FontWeight)> {
         strings.theme_forest,
         strings.theme_lava,
         strings.theme_neon,
+        strings.theme_own,
     ];
     let painted = app.painted();
     let place = |name: &'static str| {
@@ -509,7 +510,7 @@ fn undo_takes_a_moved_color_of_the_blend_back() {
         app.click_undo();
         assert!(saves(&mut app), "{is_controlled}");
         assert_eq!(gradient(&app), &moved, "{is_controlled}");
-        assert_eq!(marked(&app), [""; 0], "{is_controlled}: it is no theme");
+        assert_eq!(marked(&app), [strings.theme_own], "{is_controlled}");
         assert!(button(&app, BlendChange::Add).is_some(), "{is_controlled}");
 
         app.click_undo();
@@ -900,19 +901,54 @@ fn app_with_own_keys(is_controlled: bool) -> (TestApp, Colors) {
 
 /// Gives W, A, S and D `color` while nothing is picked.
 fn paint_wasd(app: &mut TestApp, is_controlled: bool, color: RgbColor) {
-    let parts = Arc::new(WASD.into());
-    let place = if is_controlled {
-        ColorPlace::Parts(0, parts)
-    } else {
-        ColorPlace::StoredKeys(parts)
-    };
-    let device = app.model().device_views[0].key;
+    let target = target_of(app, is_controlled, &WASD);
     app.worker(Msg::PickColor {
-        target: ColorTarget { device, place },
+        target,
         color: Picked::Exact(color),
         how: Picking::Released,
     });
     app.effects();
+}
+
+/// Returns what a color for `parts` is for, as if they were picked.
+fn target_of(app: &TestApp, is_controlled: bool, parts: &[PartId]) -> ColorTarget {
+    let device = app.model().device_views[0].key;
+    let parts = Arc::new(parts.iter().copied().collect());
+    let place = if is_controlled {
+        let profiles = app.model().preferences.control_profiles(device);
+        ColorPlace::Parts(profiles.active(), parts)
+    } else {
+        ColorPlace::StoredKeys(parts)
+    };
+    ColorTarget { device, place }
+}
+
+/// Clicks a ready color while nothing is picked, and notes what the keys of `colors` get.
+fn fill_with(app: &mut TestApp, colors: &mut Colors, color: RgbColor) {
+    click_color(app, color);
+    colors.extend(asked(app).expect("the keys had another color"));
+}
+
+/// Returns the parts of the keyboard in the order of its drawing.
+fn all_parts(app: &TestApp) -> Vec<PartId> {
+    let layout = app.model().device_views[0].layout.unwrap();
+    layout.parts().map(|part| part.id).collect()
+}
+
+/// Starts the app with one color on every key, and returns the colors too.
+fn app_with_one_color(is_controlled: bool, color: RgbColor) -> (TestApp, Colors) {
+    let mut app = app(is_controlled);
+    click_color(&mut app, color);
+    app.effects();
+    let parts = all_parts(&app).into_iter();
+    let colors = parts.map(|part| (part, color)).collect();
+    (app, colors)
+}
+
+/// Tells whether exactly the keys of `own` have `color`, and the others have not.
+fn only_have(colors: &Colors, own: &[PartId], color: RgbColor) -> bool {
+    let mut all = colors.iter();
+    all.all(|(part, &shown)| (shown == color) == own.contains(part))
 }
 
 /// Clicks the picture or button `name` and returns what the keyboard was asked for. The
@@ -1004,13 +1040,13 @@ fn clear_own_keys_gives_them_the_fill() {
         colors.extend(asked.clone());
         assert_eq!(colors, colors_of(&app, gradient(&app), &[]));
         assert_eq!(asked.len(), if is_controlled { colors.len() } else { 4 });
-        assert!(!app.shows(clear), "{is_controlled}");
+        assert!(!can_clear(&app), "{is_controlled}");
 
         app.click_undo();
         colors.extend(self::asked(&mut app).unwrap());
         assert_eq!(colors, with_own, "{is_controlled}");
         assert_eq!(drawn_wasd(&app), before, "{is_controlled}");
-        assert!(app.shows(clear), "{is_controlled}");
+        assert!(can_clear(&app), "{is_controlled}");
     }
 }
 
@@ -1025,7 +1061,7 @@ fn clear_own_keys_gives_them_the_one_color_of_the_rest() {
         let asked = asked_by(&mut app, clear);
 
         assert!(WASD.iter().all(|part| asked[part] == STORED));
-        assert!(!app.shows(clear), "{is_controlled}");
+        assert!(!can_clear(&app), "{is_controlled}");
     }
 }
 
@@ -1035,7 +1071,7 @@ fn picked_keys_get_the_color_also_if_they_have_an_own_one() {
     for is_controlled in KEYBOARDS {
         let (mut app, _) = app_with_own_keys(is_controlled);
         app.click("WASD");
-        assert!(!app.shows(app.strings().clear_own_keys), "{is_controlled}");
+        assert!(!can_clear(&app), "{is_controlled}");
         // The picture chosen last is a theme.
         app.click(app.strings().stored_one_color);
         app.effects();
@@ -1109,8 +1145,8 @@ fn undo_after_painting_more_than_half_brings_back_the_exact_map() {
         let mut colors = before.clone();
         let lava = app.strings().theme_lava;
         colors.extend(asked_by(&mut app, lava));
-        let kept = colors.values().filter(|&&color| color == blue).count();
-        assert_eq!(kept, count - count / 2 - 1, "red is the fill");
+        let kept = colors.values().filter(|&&color| color == RED).count();
+        assert_eq!(kept, count / 2 + 1, "blue is still the fill");
         app.click_undo();
 
         colors.extend(asked(&mut app).unwrap());
@@ -1132,10 +1168,15 @@ fn line_for_own_keys_keeps_its_room() {
                 let what = format!("{is_controlled}, {window:?}, {language:?}");
                 let app = start();
                 let nothing = fill_places(&app);
+                let clear = app.strings().clear_own_keys;
+                let place = text_place(&app, clear);
+                assert!(!can_clear(&app), "{what}");
 
                 let mut app = start();
                 paint_wasd(&mut app, is_controlled, RED);
                 assert_eq!(fill_places(&app), nothing, "{what}: own keys");
+                assert_eq!(text_place(&app, clear), place, "{what}");
+                assert!(can_clear(&app), "{what}");
 
                 let mut app = start();
                 give_different_colors(&mut app, is_controlled);
@@ -1215,7 +1256,7 @@ fn held_enter_clears_own_keys_and_clicks_nothing_else() {
         assert!(asked(&mut app).is_some(), "{is_controlled}");
         app.event(InputEvent::KeyRepeat(Key::Activate));
         assert_eq!(app.effects(), [], "{is_controlled}");
-        assert!(!app.shows(clear), "{is_controlled}");
+        assert!(!can_clear(&app), "{is_controlled}");
     }
 }
 
@@ -1254,4 +1295,650 @@ fn theme_stays_marked_when_the_keyboard_refuses_to_take_it_back() {
     app.worker(Msg::KeyColorsRefused(key, refused));
 
     assert_eq!(marked(&app), [ocean]);
+}
+
+/// Starts the app with Ocean over all keys.
+fn app_with_ocean(is_controlled: bool, window: Size) -> TestApp {
+    let mut app = app_with_blend(is_controlled);
+    app.program.resize(window, &mut app.canvas);
+    let target = target_of_blend(&app);
+    app.worker(fill(&target, BlendChange::Theme(GradientTheme::Ocean)));
+    app.effects();
+    app
+}
+
+/// Moves the second color of the blend like the mouse on the bar does. Returns the blend.
+fn move_stop(app: &mut TestApp) -> Gradient {
+    let target = target_of_blend(app);
+    app.worker(fill(&target, BlendChange::Bar(BarChange::Move(1, 30))));
+    gradient(app).clone()
+}
+
+#[test]
+fn own_blend_comes_back_after_a_theme() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_ocean(is_controlled, LARGE_WINDOW);
+        let strings = app.strings();
+        assert!(!app.shows(strings.theme_own), "{is_controlled}");
+        let moved = move_stop(&mut app);
+        assert_eq!(marked(&app), [strings.theme_own], "{is_controlled}");
+        app.click(strings.theme_lava);
+        assert_eq!(marked(&app), [strings.theme_lava], "{is_controlled}");
+        click_change(&mut app, BlendChange::Direction(GradientDirection::Down));
+        app.effects();
+
+        let asked = asked_by(&mut app, strings.theme_own);
+
+        let moved = moved.directed(GradientDirection::Down);
+        assert_eq!(asked, colors_of(&app, &moved, &[]), "{is_controlled}");
+        assert_eq!(gradient(&app), &moved, "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_own], "{is_controlled}");
+        assert_eq!(pictures(&app).last().unwrap().0, strings.theme_own);
+    }
+}
+
+#[test]
+fn own_picture_moves_neither_the_bar_nor_the_field() {
+    for is_controlled in KEYBOARDS {
+        for window in WINDOWS {
+            let mut app = app_with_ocean(is_controlled, window);
+            let places = |app: &TestApp| {
+                [bar(app), field(app)].map(|id| app.program.root().find(id).unwrap().rect())
+            };
+            let before = places(&app);
+
+            move_stop(&mut app);
+
+            assert!(app.model().preferences.own_gradient.is_some());
+            assert!(own_picture(&app).is_some(), "{is_controlled}, {window:?}");
+            assert_eq!(places(&app), before, "{is_controlled}, {window:?}");
+        }
+    }
+}
+
+/// Returns the picture of the own blend.
+fn own_picture(app: &TestApp) -> Option<WidgetId> {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    ids.find(
+        |&id| matches!(root.message(id), Some(Msg::Fill(fill)) if fill.change == BlendChange::Own),
+    )
+}
+
+#[test]
+fn undo_takes_the_own_blend_back() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_ocean(is_controlled, LARGE_WINDOW);
+        let strings = app.strings();
+        let ocean = gradient(&app).clone();
+        let first = move_stop(&mut app);
+        let target = target_of_blend(&app);
+        app.worker(fill(&target, BlendChange::Bar(BarChange::Move(1, 60))));
+        app.effects();
+
+        app.click_undo();
+        assert_eq!(app.model().preferences.own_gradient, Some(first));
+        app.click_undo();
+
+        assert!(saves(&mut app), "{is_controlled}");
+        assert!(!app.shows(strings.theme_own), "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_ocean], "{is_controlled}");
+        assert_eq!(gradient(&app), &ocean, "{is_controlled}");
+        let preferences = &app.model().preferences;
+        assert_eq!(preferences.own_gradient, None, "{is_controlled}");
+        assert_eq!(&Preferences::parse(&preferences.to_text()), preferences);
+    }
+}
+
+#[test]
+fn own_blend_on_the_keys_is_found_after_another_one_was_used() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_ocean(is_controlled, LARGE_WINDOW);
+        let strings = app.strings();
+        let moved = move_stop(&mut app);
+        app.click("WASD");
+        app.click(strings.theme_lava);
+        app.deselect();
+
+        assert_ne!(gradient(&app), &moved, "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_own], "{is_controlled}");
+        assert!(can_clear(&app), "{is_controlled}");
+    }
+}
+
+const BLUE: RgbColor = RgbColor::new(0x00, 0x55, 0xFF);
+const DARK: RgbColor = RgbColor::new(0, 0, 0);
+const WHITE: RgbColor = RgbColor::new(0xFF, 0xFF, 0xFF);
+
+#[test]
+fn step_through_the_color_of_own_keys_leaves_them() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut colors) = app_with_one_color(is_controlled, BLUE);
+        paint_wasd(&mut app, is_controlled, DARK);
+        colors.extend(WASD.map(|part| (part, DARK)));
+
+        // The strip goes from the full color to black and back.
+        for key in [Key::Home, Key::End] {
+            app.focus_element(strip(&app));
+            app.key(key);
+            colors.extend(asked(&mut app).unwrap_or_default());
+            if colors.values().all(|&color| color == DARK) {
+                assert!(app.shows(app.strings().whole_keyboard), "one color");
+                assert!(can_clear(&app));
+            }
+        }
+        assert!(only_have(&colors, &WASD, DARK), "{is_controlled}");
+
+        // Also a ready color that is the one of the own keys.
+        fill_with(&mut app, &mut colors, DARK);
+        fill_with(&mut app, &mut colors, RED);
+        assert!(only_have(&colors, &WASD, DARK), "{is_controlled}");
+        app.click_undo();
+        app.effects();
+        colors.extend(colors.clone().into_keys().map(|part| (part, DARK)));
+        fill_with(&mut app, &mut colors, WHITE);
+        assert!(only_have(&colors, &WASD, DARK), "{is_controlled}: undo");
+    }
+}
+
+#[test]
+fn steps_on_the_field_and_the_bar_leave_own_keys() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut colors) = app_with_own_keys(is_controlled);
+        for element in [bar, field, strip] {
+            for key in [Key::Right, Key::Right, Key::Left, Key::Down, Key::Up] {
+                app.focus_element(element(&app));
+                app.key(key);
+                colors.extend(asked(&mut app).unwrap_or_default());
+            }
+        }
+        assert!(only_have(&colors, &WASD, RED), "{is_controlled}");
+        assert_ne!(gradient(&app), &Gradient::default(), "{is_controlled}");
+    }
+}
+
+#[test]
+fn many_own_keys_outlive_one_color_after_a_theme() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let mut colors = colors_of(&app, gradient(&app), &[]);
+        let own = all_parts(&app);
+        let own = &own[..own.len() * 6 / 10];
+        app.worker(Msg::PickColor {
+            target: target_of(&app, is_controlled, own),
+            color: Picked::Exact(RED),
+            how: Picking::Released,
+        });
+        colors.extend(asked(&mut app).unwrap());
+        let one_color = app.strings().stored_one_color;
+        colors.extend(asked_by(&mut app, one_color));
+
+        fill_with(&mut app, &mut colors, BLUE);
+
+        assert!(only_have(&colors, own, RED), "{is_controlled}");
+        assert!(can_clear(&app), "{is_controlled}");
+    }
+}
+
+#[test]
+fn changed_theme_stays_the_fill_under_a_theme_on_a_few_keys() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        click_color(&mut app, RED);
+        let mut colors = colors_of(&app, gradient(&app), &[]);
+        app.click("WASD");
+        app.effects();
+        let lava = app.strings().theme_lava;
+        colors.extend(asked_by(&mut app, lava));
+        // Now neither the blend used last nor the own one is that of the whole keyboard.
+        let picked = target_of(&app, is_controlled, &WASD);
+        app.worker(fill(&picked, BlendChange::Bar(BarChange::Move(1, 30))));
+        colors.extend(asked(&mut app).unwrap());
+        app.deselect();
+        let strings = app.strings();
+        assert!(can_clear(&app), "{is_controlled}");
+        let before = colors.clone();
+
+        colors.extend(asked_by(&mut app, strings.theme_neon));
+
+        let neon = GradientTheme::Neon.gradient(GradientDirection::Across);
+        let mut expected = colors_of(&app, &neon, &[]);
+        expected.extend(WASD.map(|part| (part, before[&part])));
+        assert_eq!(colors, expected, "{is_controlled}");
+    }
+}
+
+#[test]
+fn theme_on_many_picked_keys_is_not_the_fill() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut colors) = app_with_one_color(is_controlled, BLUE);
+        let own = &all_parts(&app)[..43];
+        let target = target_of(&app, is_controlled, own);
+        app.worker(fill(&target, BlendChange::Theme(GradientTheme::Lava)));
+        colors.extend(asked(&mut app).unwrap());
+        assert_eq!(marked(&app), [app.strings().stored_one_color]);
+
+        fill_with(&mut app, &mut colors, WHITE);
+
+        let mut all = colors.iter();
+        assert!(all.all(|(part, &color)| (color == WHITE) != own.contains(part)));
+    }
+}
+
+#[test]
+fn key_in_the_color_of_the_fill_is_no_own_key_any_more() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut colors) = app_with_one_color(is_controlled, BLUE);
+        paint_wasd(&mut app, is_controlled, RED);
+        colors.extend(WASD.map(|part| (part, RED)));
+        app.click("W");
+        fill_with(&mut app, &mut colors, BLUE);
+        app.deselect();
+
+        fill_with(&mut app, &mut colors, WHITE);
+
+        assert!(only_have(&colors, &WASD[1..], RED), "{is_controlled}");
+        assert_eq!(colors[&WASD[0]], WHITE, "{is_controlled}");
+    }
+}
+
+#[test]
+fn cleared_own_keys_follow_the_next_fill() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, mut colors) = app_with_one_color(is_controlled, BLUE);
+        paint_wasd(&mut app, is_controlled, RED);
+        colors.extend(WASD.map(|part| (part, RED)));
+        // Now they have the color of the others.
+        fill_with(&mut app, &mut colors, RED);
+        let clear = app.strings().clear_own_keys;
+        app.click(clear);
+        app.effects();
+        assert!(!can_clear(&app), "{is_controlled}");
+
+        fill_with(&mut app, &mut colors, WHITE);
+        assert!(colors.values().all(|&color| color == WHITE));
+    }
+}
+
+#[test]
+fn colors_changed_elsewhere_are_told_anew() {
+    for is_controlled in KEYBOARDS {
+        let (mut app, _) = app_with_own_keys(is_controlled);
+        // The keyboard has taken the red keys too.
+        let key = app.model().device_views[0].key;
+        let red = WASD.map(|part| (part, RED)).into_iter().collect();
+        app.worker(Msg::KeyColorsTaken(key, red));
+
+        give_different_colors(&mut app, is_controlled);
+
+        let strings = app.strings();
+        assert!(app.shows(strings.changes_all_keys), "{is_controlled}");
+        assert!(!app.shows(strings.clear_own_keys), "{is_controlled}");
+    }
+}
+
+#[test]
+fn own_keys_belong_to_the_profile_and_outlive_a_look_at_another() {
+    let (mut app, mut colors) = app_with_one_color(true, BLUE);
+    let key = app.model().device_views[0].key;
+    app.worker(Msg::Profile(key, ProfileMsg::Add));
+    click_color(&mut app, BLUE);
+    paint_wasd(&mut app, true, DARK);
+    let (first, second) = (ProfileMsg::Choose(0), ProfileMsg::Choose(1));
+    app.worker(Msg::Profile(key, first));
+    app.worker(Msg::Profile(key, second));
+    app.effects();
+    colors.extend(WASD.map(|part| (part, DARK)));
+    fill_with(&mut app, &mut colors, DARK);
+    assert!(can_clear(&app));
+
+    app.worker(Msg::Profile(key, first));
+    assert!(!can_clear(&app), "not of this profile");
+    app.worker(Msg::Profile(key, second));
+    app.effects();
+    fill_with(&mut app, &mut colors, WHITE);
+
+    assert!(only_have(&colors, &WASD, DARK));
+}
+
+/// Tells whether the button for the own keys is on.
+fn can_clear(app: &TestApp) -> bool {
+    button(app, BlendChange::ClearOwnKeys).is_some()
+}
+
+#[test]
+fn button_for_own_keys_is_off_while_there_is_nothing_to_clear() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let at = text_place(&app, app.strings().clear_own_keys).center();
+        app.click_at(at);
+        assert_eq!(app.effects(), [], "{is_controlled}: no own keys");
+
+        // A new start: right after the first click this one would be half of a double click.
+        let mut app = app_with_blend(is_controlled);
+        paint_wasd(&mut app, is_controlled, RED);
+        app.click_at(at);
+        assert!(asked(&mut app).is_some(), "{is_controlled}");
+        app.click_at(at);
+        assert_eq!(app.effects(), [], "{is_controlled}: second click");
+        assert!(!can_clear(&app), "{is_controlled}: cleared");
+
+        paint_wasd(&mut app, is_controlled, RED);
+        app.click("WASD");
+        app.click_at(at);
+        assert_eq!(app.effects(), [], "{is_controlled}: picked keys");
+        app.deselect();
+        assert!(can_clear(&app), "{is_controlled}");
+
+        let mut away = app.model().device_views[0].clone();
+        away.connection = None;
+        app.worker(Msg::DevicesChanged(vec![away]));
+        assert!(app.shows(app.strings().clear_own_keys), "{is_controlled}");
+        assert!(!can_clear(&app), "{is_controlled}: away");
+    }
+}
+
+/// Reports that the keyboard has `colors` now.
+fn report_colors(app: &mut TestApp, colors: &Colors) {
+    let mut view = app.model().device_views[0].clone();
+    view.key_colors = Some(colors.iter().map(|(&part, &color)| (part, color)).collect());
+    app.worker(Msg::DevicesChanged(vec![view]));
+}
+
+/// Answers what was asked of the keyboard, like the device worker: `colors` are all it has now.
+fn take_colors(app: &mut TestApp, colors: &Colors) {
+    report_colors(app, colors);
+    let key = app.model().device_views[0].key;
+    let taken = colors.iter().map(|(&part, &color)| (part, color)).collect();
+    app.worker(Msg::KeyColorsTaken(key, taken));
+}
+
+/// Returns `colors` with `color` on W, A, S and D.
+fn with_wasd(colors: &Colors, color: RgbColor) -> Colors {
+    let mut colors = colors.clone();
+    colors.extend(WASD.map(|part| (part, color)));
+    colors
+}
+
+/// Returns `colors` with `color` on every key.
+fn plain(colors: &Colors, color: RgbColor) -> Colors {
+    colors.keys().map(|&part| (part, color)).collect()
+}
+
+/// Starts the app on a keyboard that stores its colors and has taken `color` for all keys.
+fn app_with_taken_color(color: RgbColor) -> (TestApp, Colors) {
+    let (mut app, colors) = app_with_one_color(false, color);
+    take_colors(&mut app, &colors);
+    (app, colors)
+}
+
+#[test]
+fn few_keys_left_in_the_old_color_from_outside_are_not_the_fill() {
+    let (mut app, colors) = app_with_taken_color(BLUE);
+    let mut colors = with_wasd(&plain(&colors, WHITE), BLUE);
+
+    report_colors(&mut app, &colors);
+    fill_with(&mut app, &mut colors, RED);
+
+    assert!(only_have(&colors, &WASD, BLUE), "{colors:?}");
+}
+
+#[test]
+fn own_keys_that_got_the_color_of_the_others_from_outside_are_none() {
+    let (mut app, blue) = app_with_taken_color(BLUE);
+    paint_wasd(&mut app, false, DARK);
+    take_colors(&mut app, &with_wasd(&blue, DARK));
+    assert!(can_clear(&app));
+
+    report_colors(&mut app, &blue);
+
+    // Painting them noted nothing, as they differed; a fill does.
+    assert!(!can_clear(&app));
+    fill_with(&mut app, &mut plain(&blue, BLUE), WHITE);
+    take_colors(&mut app, &plain(&blue, WHITE));
+    paint_wasd(&mut app, false, DARK);
+    take_colors(&mut app, &with_wasd(&plain(&blue, WHITE), DARK));
+    fill_with(&mut app, &mut plain(&blue, WHITE), BLUE);
+    take_colors(&mut app, &with_wasd(&blue, DARK));
+
+    report_colors(&mut app, &blue);
+
+    assert!(!can_clear(&app));
+    let mut colors = blue;
+    fill_with(&mut app, &mut colors, WHITE);
+    assert!(colors.values().all(|&color| color == WHITE));
+}
+
+#[test]
+fn undo_after_a_change_from_outside_brings_no_old_fill_back() {
+    let (mut app, blue) = app_with_taken_color(BLUE);
+    paint_wasd(&mut app, false, RED);
+    take_colors(&mut app, &with_wasd(&blue, RED));
+    paint_wasd(&mut app, false, DARK);
+    take_colors(&mut app, &with_wasd(&blue, DARK));
+    let mut colors = plain(&blue, WHITE);
+    report_colors(&mut app, &colors);
+
+    for _ in 0..2 {
+        app.click_undo();
+        colors.extend(asked(&mut app).unwrap());
+    }
+    assert!(only_have(&colors, &WASD, BLUE), "{colors:?}");
+    fill_with(&mut app, &mut colors, RED);
+
+    assert!(only_have(&colors, &WASD, BLUE), "{colors:?}");
+}
+
+#[test]
+fn answers_to_own_changes_forget_no_own_keys() {
+    let (mut app, blue) = app_with_taken_color(BLUE);
+    paint_wasd(&mut app, false, DARK);
+    take_colors(&mut app, &with_wasd(&blue, DARK));
+
+    // The first answer comes when the second change waits already.
+    click_color(&mut app, WHITE);
+    click_color(&mut app, DARK);
+    take_colors(&mut app, &with_wasd(&plain(&blue, WHITE), DARK));
+    assert!(can_clear(&app), "late");
+    let dark = plain(&blue, DARK);
+    take_colors(&mut app, &dark);
+    assert!(can_clear(&app), "answered");
+    report_colors(&mut app, &dark);
+    assert!(can_clear(&app), "nothing new");
+}
+
+/// Asks a keyboard that stores its colors for `change`, and lets it refuse that.
+fn refuse(app: &mut TestApp, change: impl FnOnce(&mut TestApp)) {
+    change(app);
+    let refused = asked(app).unwrap().into_iter().collect();
+    let key = app.model().device_views[0].key;
+    app.worker(Msg::KeyColorsRefused(key, refused));
+}
+
+#[test]
+fn refused_change_leaves_no_fill_that_never_happened() {
+    let start = || {
+        let mut app = app_with_ocean(false, LARGE_WINDOW);
+        let colors = colors_of(&app, gradient(&app), &[]);
+        take_colors(&mut app, &colors);
+        app
+    };
+    let assert_lava_changes_all = |app: &mut TestApp| {
+        let lava = app.strings().theme_lava;
+        let asked = asked_by(app, lava);
+        assert_eq!(asked, colors_of(app, gradient(app), &[]));
+    };
+    for change in [
+        BlendChange::Bar(BarChange::Move(1, 30)),
+        BlendChange::Direction(GradientDirection::Diagonal),
+    ] {
+        let mut app = start();
+        refuse(&mut app, |app| {
+            let target = target_of_blend(app);
+            app.worker(fill(&target, change));
+        });
+        assert_eq!(marked(&app), [app.strings().theme_ocean], "{change:?}");
+        assert!(!can_clear(&app), "{change:?}");
+        assert_lava_changes_all(&mut app);
+    }
+
+    let mut app = start();
+    let moved = move_stop(&mut app);
+    let colors = colors_of(&app, &moved, &[]);
+    take_colors(&mut app, &colors);
+    app.effects();
+    refuse(&mut app, TestApp::click_undo);
+    assert!(!can_clear(&app), "refused undo");
+    assert_lava_changes_all(&mut app);
+}
+
+#[test]
+fn undo_after_a_refused_change_brings_no_fill_that_never_happened() {
+    let mut app = app_with_ocean(false, LARGE_WINDOW);
+    let ocean = colors_of(&app, gradient(&app), &[]);
+    take_colors(&mut app, &ocean);
+    // The second change waits while the first one is refused.
+    let moved = move_stop(&mut app);
+    app.click(app.strings().theme_neon);
+    app.effects();
+    let key = app.model().device_views[0].key;
+    let refused = colors_of(&app, &moved, &[]).into_iter().collect();
+    app.worker(Msg::KeyColorsRefused(key, refused));
+
+    app.click_undo();
+
+    assert!(!can_clear(&app));
+    assert_eq!(marked(&app), [app.strings().theme_ocean]);
+}
+
+#[test]
+fn restored_colors_forget_the_fill() {
+    let (mut app, blue) = app_with_taken_color(BLUE);
+    let mut colors = with_wasd(&plain(&blue, WHITE), BLUE);
+    // The page did not ask for them, and the answer comes before the list.
+    let key = app.model().device_views[0].key;
+    app.worker(Msg::KeyColorsTaken(
+        key,
+        colors.clone().into_iter().collect(),
+    ));
+    report_colors(&mut app, &colors);
+
+    fill_with(&mut app, &mut colors, RED);
+
+    assert!(only_have(&colors, &WASD, BLUE), "{colors:?}");
+}
+
+#[test]
+fn fill_in_another_profile_forgets_no_own_keys() {
+    let (mut app, mut colors) = app_with_one_color(true, BLUE);
+    let key = app.model().device_views[0].key;
+    app.worker(Msg::Profile(key, ProfileMsg::Add));
+    let strings = app.strings();
+    app.click(strings.theme_sunset);
+    let own = all_parts(&app);
+    let own = &own[..98];
+    app.worker(Msg::PickColor {
+        target: target_of(&app, true, own),
+        color: Picked::Exact(RED),
+        how: Picking::Released,
+    });
+    app.click(strings.stored_one_color);
+    app.worker(Msg::Profile(key, ProfileMsg::Choose(0)));
+    app.click(strings.theme_ocean);
+    app.worker(Msg::Profile(key, ProfileMsg::Choose(1)));
+    app.effects();
+
+    fill_with(&mut app, &mut colors, WHITE);
+
+    assert!(only_have(&colors, own, RED));
+}
+
+/// Starts the app on a keyboard whose dark keys W, A, S and D are own ones among dark keys.
+fn app_with_dark_own_keys(is_controlled: bool) -> TestApp {
+    let (mut app, mut colors) = app_with_one_color(is_controlled, BLUE);
+    paint_wasd(&mut app, is_controlled, DARK);
+    fill_with(&mut app, &mut colors, DARK);
+    assert!(can_clear(&app));
+    app
+}
+
+#[test]
+fn fill_of_another_keyboard_forgets_no_own_keys() {
+    let mut app = app_with_dark_own_keys(false);
+    let stored = app.model().device_views[0].clone();
+    let controlled = devices_in(SampleState::Keyboard).remove(0);
+    let key = controlled.key;
+    app.worker(Msg::DevicesChanged(vec![stored, controlled]));
+    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    for parts in [Vec::new(), WASD.to_vec()] {
+        let place = ColorPlace::Parts(0, Arc::new(parts.into_iter().collect()));
+        app.worker(Msg::PickColor {
+            target: ColorTarget { device: key, place },
+            color: Picked::Exact(RED),
+            how: Picking::Released,
+        });
+        assert!(can_clear(&app));
+    }
+    let config = app.model().preferences.control_config(key);
+    assert_eq!(config.color_of(WASD[0]), RED, "it was colored");
+}
+
+#[test]
+fn new_profile_has_the_own_keys_of_the_copied_one_and_a_deleted_one_leaves_none() {
+    let mut app = app_with_dark_own_keys(true);
+    let key = app.model().device_views[0].key;
+    app.worker(Msg::Profile(key, ProfileMsg::Add));
+    assert!(can_clear(&app), "copied");
+
+    app.click(app.strings().clear_own_keys);
+    app.worker(Msg::Profile(key, ProfileMsg::Choose(0)));
+    assert!(can_clear(&app), "of the first one");
+    app.worker(Msg::Profile(key, ProfileMsg::AskDelete(true)));
+    app.worker(Msg::Profile(key, ProfileMsg::Delete(0)));
+
+    assert_eq!(app.model().preferences.control_profiles(key).active(), 0);
+    assert!(!can_clear(&app), "the second one has this number now");
+}
+
+#[test]
+fn one_color_can_be_chosen_on_a_blend_of_equal_colors() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        click_change(&mut app, BlendChange::Remove);
+        for index in 0..2 {
+            let target = target_of_blend(&app);
+            app.worker(fill(&target, BlendChange::Bar(BarChange::Choose(index))));
+            click_color(&mut app, RED);
+        }
+        app.effects();
+        assert!(button(&app, BlendChange::Add).is_some(), "still a blend");
+
+        app.click(strings.stored_one_color);
+
+        assert_eq!(app.effects(), [], "{is_controlled}: they are red already");
+        assert_eq!(marked(&app), [strings.stored_one_color], "{is_controlled}");
+        assert_eq!(button(&app, BlendChange::Add), None, "{is_controlled}");
+        // A real blend is not one color by itself.
+        app.click(strings.theme_ocean);
+        assert_eq!(marked(&app), [strings.theme_ocean], "{is_controlled}");
+    }
+}
+
+#[test]
+fn clearing_own_keys_in_the_color_of_the_others_can_be_taken_back() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_dark_own_keys(is_controlled);
+        app.click(app.strings().clear_own_keys);
+        assert_eq!(app.effects(), [], "{is_controlled}: they are dark already");
+        assert!(!can_clear(&app), "{is_controlled}");
+
+        app.click_undo();
+
+        assert_eq!(app.effects(), [], "{is_controlled}: nothing to write");
+        assert!(can_clear(&app), "{is_controlled}");
+        app.click_undo();
+        let asked = asked(&mut app).expect("the color before");
+        assert_eq!(asked[&all_parts(&app)[0]], BLUE, "{is_controlled}");
+    }
 }
